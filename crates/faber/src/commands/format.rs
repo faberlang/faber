@@ -216,7 +216,7 @@ pub fn cmd_format(command: &FormatCommand) {
                     tally.note_header_only();
                     continue;
                 }
-                if document == source_for_compare(path, &source) {
+                if document == source {
                     tally.note_header_only();
                     continue;
                 }
@@ -254,7 +254,7 @@ pub fn cmd_format(command: &FormatCommand) {
 
         // Compare complete documents: dropping frontmatter or normalizing the baseline would hide
         // real byte changes from both report-only and write mode.
-        if formatted == source_for_compare(path, &source) {
+        if formatted == source {
             continue;
         }
 
@@ -682,6 +682,19 @@ pub(super) fn format_single_doc(
     session.config.preserve_imported_param_access_markers = true;
     if normalize_kernel_heads {
         session.config.normalize_kernel_heads = true;
+    }
+    // A file inside a package formats with that package's import-template
+    // names: `§name/…` imports validate against the manifest [paths] table
+    // exactly as the package check route resolves them. Without this, the
+    // isolated per-file analysis rejects every template-form import.
+    if let Ok(spec) = faber_cli::package::discover_package(path)
+        && !spec.templates.is_empty()
+    {
+        let mut templates = std::collections::BTreeMap::new();
+        for (name, target) in &spec.templates {
+            templates.insert(name.clone(), target.display().to_string());
+        }
+        session.config.import_path_templates = Some(templates);
     }
     let Some(emit_pack) = session.config.locale_pack.as_ref() else {
         // format_session always installs a resolved reader pack; reaching this
@@ -1452,12 +1465,6 @@ fn rewrite_frontmatter_locale(source: &str, locale: &str) -> Result<String, Stri
         &source[frontmatter_end..body_start],
         &source[body_start..]
     ))
-}
-
-/// Keep the complete authored document as the drift baseline, including frontmatter and newlines.
-/// The path is intentionally unused; no normalization or I/O occurs.
-pub(super) fn source_for_compare(_path: &Path, raw: &str) -> String {
-    raw.to_owned()
 }
 
 /// Remove trailing LF bytes only, then add one LF for a nonempty remainder.

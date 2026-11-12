@@ -4,9 +4,16 @@
 
 use super::{
     BitsWidth, Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MirBinOp, MirConstant,
-    MirOperand, MirType, MirUnOp, MirValue, MirValueKind, NumericWidth, Primitive, Reduction, Rep,
-    TrapCode, Type, Value, abi, resolve, trap_text, types, wide,
+    MirOperand, MirType, MirUnOp, MirValue, MirValueKind, Module, NumericWidth, Primitive,
+    Reduction, Rep, TrapCode, Type, Value, abi, resolve, trap_text, types, wide,
 };
+
+fn positive_power_of_two_shift(operand: &MirOperand) -> Option<u32> {
+    let MirOperand::Constant(MirConstant::Int(divisor)) = operand else {
+        return None;
+    };
+    (*divisor > 0 && divisor.count_ones() == 1).then(|| divisor.trailing_zeros())
+}
 
 impl FunctionLower<'_, '_> {
     /// Ignore a single NaN operand when selecting maximum.
@@ -45,11 +52,45 @@ impl FunctionLower<'_, '_> {
                         MirOperand::Constant(MirConstant::Float(absolute)),
                     ) if (*relative - 1e-9).abs() == 0.0 && *absolute == 0.0
                 );
-                let (a, a_rep) = self.scalar(left)?;
-                let (b, b_rep) = self.scalar(right)?;
+                let (a, a_rep) = self.scalar_wide(left)?;
+                let (b, b_rep) = self.scalar_wide(right)?;
                 let equal = if a_rep == Rep::Int && b_rep == Rep::Int && default_tolerance {
-                    self.call_runtime(&abi::APPROX_INT, &[a, b])?
-                        .ok_or_else(|| Decline::new("approximate result"))?
+                    if self.is_wide(a) || self.is_wide(b) {
+                        let a = self.widen(a);
+                        let b = self.widen(b);
+                        let zero = self.wide_const(0);
+                        let difference = self.builder.ins().isub(a, b);
+                        let difference_negative =
+                            self.builder
+                                .ins()
+                                .icmp(IntCC::SignedLessThan, difference, zero);
+                        let negated_difference = self.builder.ins().ineg(difference);
+                        let distance = self.builder.ins().select(
+                            difference_negative,
+                            negated_difference,
+                            difference,
+                        );
+                        let abs_value = |this: &mut Self, value| {
+                            let negative =
+                                this.builder.ins().icmp(IntCC::SignedLessThan, value, zero);
+                            let negated = this.builder.ins().ineg(value);
+                            this.builder.ins().select(negative, negated, value)
+                        };
+                        let abs_a = abs_value(self, a);
+                        let abs_b = abs_value(self, b);
+                        let a_larger =
+                            self.builder
+                                .ins()
+                                .icmp(IntCC::SignedGreaterThan, abs_a, abs_b);
+                        let larger = self.builder.ins().select(a_larger, abs_a, abs_b);
+                        let scaled = self.builder.ins().imul_imm_s(distance, 1_000_000_000);
+                        self.builder
+                            .ins()
+                            .icmp(IntCC::SignedLessThanOrEqual, scaled, larger)
+                    } else {
+                        self.call_runtime(&abi::APPROX_INT, &[a, b])?
+                            .ok_or_else(|| Decline::new("approximate result"))?
+                    }
                 } else {
                     let narrow = [left, right].iter().all(|operand| {
                         self.operand_type(operand).is_ok_and(|ty| {
@@ -563,6 +604,20 @@ impl FunctionLower<'_, '_> {
         }
         let exact = a_rep == Rep::Int && b_rep == Rep::Int;
         if exact && op != MirBinOp::Coalesce {
+            if !self.is_wide(a)
+                && !self.is_wide(b)
+                && let Some(shift) = positive_power_of_two_shift(rhs)
+            {
+                let computed = match op {
+                    MirBinOp::Div => self.builder.ins().sshr_imm_u(a, i64::from(shift)),
+                    MirBinOp::Mod => {
+                        let mask = self.builder.ins().iconst(types::I64, (1i64 << shift) - 1);
+                        self.builder.ins().band(a, mask)
+                    }
+                    _ => return self.int_binary(op, a, b, cap),
+                };
+                return Ok((computed, Rep::Int));
+            }
             return self.int_binary(op, a, b, cap);
         }
         if a_rep == Rep::Int {
@@ -1027,3 +1082,7 @@ impl FunctionLower<'_, '_> {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "arith_test.rs"]
+mod arith_test;

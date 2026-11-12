@@ -1450,7 +1450,7 @@ impl TypeChecker<'_> {
         let Some(raw) = self.interned_literal_payload(sym) else {
             return;
         };
-        let Ok(bytes) = radix_lexer::octeti_literal::decode_octeti_hex(raw) else {
+        let Ok(bytes) = radix_lexer::octeti_literal::decode_hex_bytes(raw) else {
             return;
         };
         let len = bytes.len();
@@ -1516,6 +1516,16 @@ impl TypeChecker<'_> {
                 if self.report_unavailable_function(&gates, qualified, object.span) {
                     return self.error_type;
                 }
+            }
+            // Namespace function values carry the same remapped signature as namespace calls.
+            // Resolving this before treating the module as an `ignotum` value lets the linked
+            // package layer replace the field with its synthetic source definition.
+            if let Some(signature) = self
+                .resolver
+                .namespace_file_function_canonical(namespace, name)
+                .cloned()
+            {
+                return self.types.function(signature);
             }
             // Imported variants use the consumer's remapped enum identity,
             // rather than the exporting module's arena-local definition.

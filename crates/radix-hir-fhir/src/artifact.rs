@@ -258,6 +258,17 @@ pub enum FileExportSnapshot {
         /// type body.
         def_id: Option<DefId>,
     },
+    /// Enum identity and the imported variant/member surface needed by source emission and MIR.
+    Enum {
+        /// Imported enum definition in the consumer's definition namespace.
+        def_id: DefId,
+        /// Resolved enum type in the consumer's type snapshot.
+        ty: TypeId,
+        /// Variants in declaration order, including consumer-local identities and payloads.
+        variants: Vec<EnumVariantSnapshot>,
+        /// Shared union fields in declaration order.
+        shared_fields: Vec<StructFieldSnapshot>,
+    },
     /// Struct identity and the member surface required by downstream consumers.
     Struct {
         /// Imported struct definition in the consumer's definition namespace.
@@ -277,6 +288,19 @@ pub enum FileExportSnapshot {
         /// contract implementations.
         implements: Vec<radix_types::ContractRef>,
     },
+}
+
+/// Imported enum variant identity and payload contract.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnumVariantSnapshot {
+    /// Consumer-local variant definition used by HIR patterns and MIR lowering.
+    pub def_id: DefId,
+    /// Variant spelling in the enclosing artifact's interner.
+    pub name: Symbol,
+    /// Payload fields in declaration order.
+    pub fields: Vec<StructFieldSnapshot>,
+    /// True when one or more payload fields could not be remapped during import.
+    pub payload_unresolved: bool,
 }
 
 /// Imported struct field contract, including any retained default initializer.
@@ -871,7 +895,7 @@ pub struct FunctionProvenanceTableWire {
 /// imported authored device contracts with their body channels, closed scalar-f32 source proof
 /// contracts for imported ordinary callables, and test-hook presentation facts alongside their
 /// hook-expanded semantic test bodies.
-pub const SCHEMA_VERSION: u32 = 69;
+pub const SCHEMA_VERSION: u32 = 71;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1177,15 +1201,15 @@ pub enum KernelRequirementFailureWire {
         /// Source byte span of the operation or requirement causing this refusal.
         span: Span,
     },
-    /// Required saturating store lowering is unavailable.
-    SaturatingLoweringDeferred {
-        /// Source byte span of the operation or requirement causing this refusal.
+    /// Required checked-store lowering is unavailable on this target.
+    CheckedStoreLoweringUnsupported {
+        /// Source byte span of the checked store.
         span: Span,
-        /// Required carrier or destination width that the target cannot satisfy here.
+        /// Destination cell width.
         width: NumericWidth,
     },
-    /// Unproven exact store needs guarded device lowering and a host-visible trap route.
-    OptionFRequired {
+    /// Required saturating store lowering is unavailable.
+    SaturatingLoweringDeferred {
         /// Source byte span of the operation or requirement causing this refusal.
         span: Span,
         /// Required carrier or destination width that the target cannot satisfy here.
@@ -1229,6 +1253,10 @@ pub struct KernelRequirementWire {
     pub name: String,
     /// Device-target reports in semantic producer order; not a list of available backends.
     pub target_reports: Vec<KernelTargetRequirementWire>,
+    /// Integer intermediates device lowering carries in 64 bits, by expression span; empty in
+    /// artifacts written before the field existed.
+    #[serde(default)]
+    pub carried_intermediates: Vec<Span>,
 }
 
 /// Persisted kernel admission reports for one analyzed module.

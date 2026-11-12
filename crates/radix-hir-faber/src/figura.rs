@@ -216,15 +216,17 @@ impl super::FaberCodegen<'_> {
                 .borrow()
                 .get(parameter)
                 .copied(),
-            RuntimeExtentId::TensorBindingAxis { .. } | RuntimeExtentId::TensorFieldAxis { .. } => {
-                None
-            }
-            RuntimeExtentId::ScalarExpression { .. }
+            RuntimeExtentId::TensorBindingAxis { .. }
+            | RuntimeExtentId::TensorBindingElementAxis { .. }
+            | RuntimeExtentId::TensorFieldAxis { .. }
+            | RuntimeExtentId::ScalarExpression { .. }
             | RuntimeExtentId::ExpressionAxis { .. }
             | RuntimeExtentId::ExpressionFieldAxis { .. }
             | RuntimeExtentId::CallArgumentAxis { .. }
+            | RuntimeExtentId::CallArgumentElementAxis { .. }
             | RuntimeExtentId::CallArgumentFieldAxis { .. }
             | RuntimeExtentId::FunctionParameterAxis { .. }
+            | RuntimeExtentId::FunctionParameterElementAxis { .. }
             | RuntimeExtentId::FunctionParameterFieldAxis { .. } => None,
         };
         if let Some(symbol) = symbol {

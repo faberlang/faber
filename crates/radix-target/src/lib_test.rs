@@ -171,6 +171,19 @@ fn device_targets_are_the_three_device_backends() {
     }
 }
 
+/// Checked implicit integer-store guards are lowered by Metal; other device targets refuse them.
+#[test]
+fn checked_implicit_store_lowering_is_metal_only() {
+    for target in Target::DEVICE_TARGETS {
+        let expected = matches!(target, Target::MirMetal);
+        assert_eq!(
+            target.lowers_checked_implicit_store(),
+            expected,
+            "checked implicit-store lowering for {target}"
+        );
+    }
+}
+
 /// Wide (64-bit integer, `d64`) kernel values are a Metal capability; WGSL and
 /// AMD refuse them by name until their emitters emulate 64-bit lanes.
 #[test]
@@ -323,7 +336,9 @@ fn import_words_name_source_languages_only() {
     }
     assert_eq!(Target::nearest_import_word("pyton"), Some("python"));
     assert_eq!(Target::nearest_import_word("goo"), Some("go"));
+    assert_eq!(Target::nearest_import_word("🦀"), Some("c"));
     assert_eq!(Target::nearest_import_word("zzzzzzzz"), None);
+    assert_eq!(Target::nearest_import_word(&"x".repeat(100_000)), None);
 }
 
 #[test]
@@ -335,5 +350,5 @@ fn evm_is_an_opt_in_emit_only_target() {
     assert!(!Target::MirEvm.is_source_language());
     assert!(!Target::MirEvm.lowers_cli_entry());
     assert!(!Target::MirEvm.is_device_target());
-    assert!(Target::MirEvm.supported_leaves().is_empty());
+    assert_eq!(Target::MirEvm.supported_leaves(), &[]);
 }

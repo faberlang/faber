@@ -17,6 +17,7 @@ crate-type = ["staticlib", "rlib"]
 workspace = true
 
 [dependencies]
+allocator-api2 = "0.2.21"
 # One archive, no feature split: the conversation core links the same native
 # leaves `faber run` and generated Rust use (sync-first; the archive-size
 # measurement is a separate decision).

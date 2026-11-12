@@ -107,6 +107,7 @@ fn en_pkg001_issue_rows_render_with_raising_site_arguments() {
 
     for issue in rows.keys() {
         let names: &[&str] = match issue.as_str() {
+            "package_target_unsupported" => &["target"],
             "contract_target_mismatch" => &["required", "target"],
             "E_INVALID_ARGS"
             | "E_DEVICE_NONE_ADMITTED"

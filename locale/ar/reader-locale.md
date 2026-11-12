@@ -84,16 +84,13 @@ is declared here so a later reviewer does not translate them as *mine* and
 declared in the row's reason line: (1) the value is an international technical
 title that Arabic engineering text prints verbatim (`nonnumerus` = nan, byte-equal
 to en line 70; `cli` = cli); (2) the key is the toolchain own name (`radix`);
-(3) there is no single Arabic equivalent and en also keeps the Latin
-(`primus_quem`, `ubi` in en lines 165–166, `cursor` keyword); (4) the word
-spelling is retired and the row survives only as a recognizer for a migration
-diagnostic (`inter`, `intra`). A row that keeps Latin for none of these reasons
+(3) the word spelling is retired and the row survives only as a recognizer for a migration diagnostic (`inter`, `intra`). A row that keeps Latin for none of these reasons
 is a finding — which is why `ratio` (line 217) is: en renders it as *record*, the
 sibling view types tensor/vector/matrix/sparsa are Arabic in this same pack, and
 `la` line 230 being `ratio` only shows that Latin is the Latin pack, not that
 Arabic may keep it. A row whose value equals its Latin key today is flagged
-`equals-latin-key: yes`: `cli` (133), `cursor` (135), `primus_quem` (90),
-`radix` (148), `ratio` (217), `ubi` (91).
+`equals-latin-key: yes`: `cli` (133), `cursor` (135), `radix` (148),
+`ratio` (217).
 
 **(f) What this reviewer could not settle.** `conversion` (line 140) has no
 counterpart row in en (`en` carries only `conversio`), so there is no concept for
@@ -190,8 +187,6 @@ are kept and marked medium.
 - row: reddet - section: keywords - current: أعد_منتظرا - proposed: أعد_منتظرا - confidence: medium - equals-latin-key: no - reason: أعد_منتظرا is the imperative return joined to the awaited participle, and the compound follows the join rule
 - row: tacebit - section: keywords - current: انتظر - proposed: انتظر - confidence: high - equals-latin-key: no - reason: انتظر is the imperative await, so the discard row follows the imperative convention
 - row: vacua - section: keywords - current: فارغ - proposed: فارغ - confidence: high - equals-latin-key: no - reason: form and sense match the en concept `empty` and the la row `vacua`
-- row: primus_quem - section: keywords - current: primus_quem - proposed: primus_quem - confidence: high - equals-latin-key: yes - reason: a two-word Latin relative-clause name has no single Arabic equivalent, and en keeps it too, so the identity is declared
-- row: ubi - section: keywords - current: ubi - proposed: حيث - confidence: medium - equals-latin-key: yes - reason: the Latin adverb is kept only because en makes Latin its own spelling, while an Arabic pack reads حيث for the same clause
 - row: summa - section: keywords - current: المجموع - proposed: المجموع - confidence: medium - equals-latin-key: no - reason: the definite article is idiomatic for the aggregate value in Arabic
 - row: filum - section: keywords - current: خيط - proposed: خيط - confidence: high - equals-latin-key: no - reason: form and sense match the en concept `thread` and the la row `filum`
 - row: maxima - section: keywords - current: الأقصى - proposed: الأقصى - confidence: medium - equals-latin-key: no - reason: the definite article is idiomatic for the aggregate value in Arabic

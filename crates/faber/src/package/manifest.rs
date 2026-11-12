@@ -100,10 +100,6 @@ pub struct FaberManifest {
     /// Format-command settings (`[format]`): the opt-in wrap width.
     #[serde(default)]
     pub format: ManifestFormat,
-
-    /// Run-command settings (`[run]`): strict engine mode.
-    #[serde(default)]
-    pub run: ManifestRun,
 }
 
 /// The `faber run --device` / `[device] device` value set.
@@ -127,6 +123,8 @@ pub enum DeviceChoice {
     Metal,
     /// Select CUDA explicitly; never silently falls back.
     Cuda,
+    /// Select AMD (HIP) explicitly; never silently falls back.
+    Amd,
 }
 
 impl DeviceChoice {
@@ -140,6 +138,7 @@ impl DeviceChoice {
             "cpu" => Some(Self::Cpu),
             "metal" => Some(Self::Metal),
             "cuda" => Some(Self::Cuda),
+            "amd" => Some(Self::Amd),
             _ => None,
         }
     }
@@ -156,6 +155,7 @@ impl DeviceChoice {
             Self::Auto | Self::Reference | Self::Cpu => None,
             Self::Metal => Some("metal-text"),
             Self::Cuda => Some("llvm-text"),
+            Self::Amd => Some("llvm-text"),
         }
     }
 
@@ -168,6 +168,7 @@ impl DeviceChoice {
             Self::Cpu => "cpu",
             Self::Metal => "metal",
             Self::Cuda => "cuda",
+            Self::Amd => "amd",
         }
     }
 
@@ -182,6 +183,7 @@ impl DeviceChoice {
             Self::Cpu => DeviceSelection::Cpu,
             Self::Metal => DeviceSelection::Metal,
             Self::Cuda => DeviceSelection::Cuda,
+            Self::Amd => DeviceSelection::Amd,
         }
     }
 }
@@ -194,7 +196,7 @@ impl DeviceChoice {
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestDevice {
-    /// Device selection default: `"auto"` | `"reference"` | `"cpu"` | `"metal"` | `"cuda"`.
+    /// Device selection default: `"auto"` | `"reference"` | `"cpu"` | `"metal"` | `"cuda"` | `"amd"`.
     /// `None` selects the portable default `auto`.
     #[serde(default)]
     pub device: Option<String>,
@@ -232,6 +234,13 @@ pub struct ManifestDevice {
     /// or contains bitcode. `None` leaves toolkit lookup to the CUDA consumer.
     #[serde(default)]
     pub cuda_libdevice: Option<String>,
+
+    /// Optional explicit directory of the ROCm device-library bitcode (`ocml.bc`, `ockl.bc`
+    /// and the `oclc_*` control libraries), relative to the manifest directory unless
+    /// absolute. This module checks only that it is nonblank, not that it exists or holds
+    /// bitcode. `None` leaves lookup to `ROCM_PATH` and the standard ROCm install.
+    #[serde(default)]
+    pub amd_device_libs: Option<String>,
 
     /// Request default-tier kernels regardless of authored relaxed or unsafe tiers.
     /// Defaults to `false`; the effective value is `ORed` with the command's `--safe` flag.
@@ -351,20 +360,6 @@ pub struct ManifestFormat {
     /// or disables wrapping if no override is supplied. A raw value lets
     /// `manifest_format_width` reject zero, negative, or non-integer values by key.
     pub width: Option<toml::Value>,
-}
-
-/// `[run]` settings for `faber run` (product view only).
-///
-/// The `radix-program` compiler projection tolerates `[run]` as an unknown product table; only
-/// this view declares and validates its shape.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-pub struct ManifestRun {
-    /// Refuse every slow engine fallback instead of announcing it: a run that would land on the
-    /// MIR interpreter, or run a kernel on the interpreted lane engine, fails with a nonzero
-    /// exit and the same reason. Defaults to `false`; the effective value is `ORed` with the
-    /// command's `--strict-engine` flag.
-    pub strict_engine: bool,
 }
 
 // Keep serde defaults in one literal-to-owned-string adapter; defaults are still subject
@@ -573,7 +568,7 @@ pub fn manifest_device_choice(
             Some(choice) => Ok(Some(choice)),
             None => Err(Box::new(
                 crate::package_diagnostic_error(format!(
-                    "faber.toml device.device '{spelling}' is not supported; use 'auto', 'reference', 'cpu', 'metal', or 'cuda'"
+                    "faber.toml device.device '{spelling}' is not supported; use 'auto', 'reference', 'cpu', 'metal', 'cuda', or 'amd'"
                 ))
                 .with_file(path.display().to_string())
                 .with_arg("issue", "package_device_unsupported")
@@ -677,15 +672,44 @@ pub fn manifest_device_cuda_libdevice(
     device: &ManifestDevice,
     manifest_path: &Path,
 ) -> Result<Option<std::path::PathBuf>, Box<Diagnostic>> {
-    let Some(value) = device.cuda_libdevice.as_deref() else {
+    manifest_device_path(
+        device.cuda_libdevice.as_deref(),
+        "cuda_libdevice",
+        manifest_path,
+    )
+}
+
+/// The `[device] amd_device_libs` directory of a manifest, resolved against the manifest's
+/// directory exactly as `cuda_libdevice` is. `None` when the key is absent.
+///
+/// # Errors
+/// Fails when the key is present but blank after trimming.
+pub fn manifest_device_amd_device_libs(
+    device: &ManifestDevice,
+    manifest_path: &Path,
+) -> Result<Option<std::path::PathBuf>, Box<Diagnostic>> {
+    manifest_device_path(
+        device.amd_device_libs.as_deref(),
+        "amd_device_libs",
+        manifest_path,
+    )
+}
+
+/// Resolve one optional `[device]` path key against the manifest directory.
+fn manifest_device_path(
+    value: Option<&str>,
+    key: &str,
+    manifest_path: &Path,
+) -> Result<Option<std::path::PathBuf>, Box<Diagnostic>> {
+    let Some(value) = value else {
         return Ok(None);
     };
     if value.trim().is_empty() {
         return Err(Box::new(
-            crate::package_diagnostic_error("faber.toml device.cuda_libdevice must not be empty")
+            crate::package_diagnostic_error(format!("faber.toml device.{key} must not be empty"))
                 .with_file(manifest_path.display().to_string())
-                .with_arg("issue", "package_device_cuda_libdevice_empty")
-                .with_arg("key", "device.cuda_libdevice"),
+                .with_arg("issue", format!("package_device_{key}_empty"))
+                .with_arg("key", format!("device.{key}")),
         ));
     }
     let path = std::path::PathBuf::from(value);
@@ -709,20 +733,6 @@ pub fn resolve_safe_kernels(cli_safe: bool, input_path: &Path) -> bool {
             .is_some_and(|(manifest, _)| manifest.device.safe)
 }
 
-/// Resolve strict engine mode: the `--strict-engine` flag, or the `[run] strict-engine` key of
-/// the manifest that owns `input_path`.
-///
-/// The flag can only turn the mode on, as `--safe` does. A missing manifest, failed discovery or
-/// a product-view read failure resolves to `false`: strict mode is a request, so an unreadable
-/// manifest does not enable it, and the run itself reports the manifest failure.
-pub fn resolve_strict_engine(cli_strict: bool, input_path: &Path) -> bool {
-    cli_strict
-        || input_manifest(input_path)
-            .ok()
-            .flatten()
-            .is_some_and(|(manifest, _)| manifest.run.strict_engine)
-}
-
 /// Resolve the explicit CUDA libdevice path for the package that owns
 /// `input_path`: the `[device] cuda_libdevice` key of its discovered `faber.toml`.
 /// `None` means discovery failed, no manifest passed the existence probe, or the key is
@@ -743,6 +753,27 @@ pub fn resolve_cuda_libdevice(
     }
     let manifest = read_manifest(&layout.manifest_path)?;
     manifest_device_cuda_libdevice(&manifest.device, &layout.manifest_path)
+}
+
+/// Resolve the explicit ROCm device-library directory for the package that owns
+/// `input_path`: the `[device] amd_device_libs` key of its discovered `faber.toml`.
+/// `None` means discovery failed, no manifest passed the existence probe, or the key is
+/// absent. The resulting path need not exist; only nonblank text is required here.
+///
+/// # Errors
+///
+/// Propagates product-read failures after successful discovery or a blank-path diagnostic.
+pub fn resolve_amd_device_libs(
+    input_path: &Path,
+) -> Result<Option<std::path::PathBuf>, Box<Diagnostic>> {
+    let Ok(layout) = super::discover_build_layout(input_path) else {
+        return Ok(None);
+    };
+    if !layout.manifest_path.exists() {
+        return Ok(None);
+    }
+    let manifest = read_manifest(&layout.manifest_path)?;
+    manifest_device_amd_device_libs(&manifest.device, &layout.manifest_path)
 }
 
 /// Resolve CPU workers: CLI `--threads N` > manifest `[device] threads` > route default.
@@ -863,7 +894,7 @@ pub fn read_manifest(path: &Path) -> Result<FaberManifest, Box<Diagnostic>> {
     if manifest.device.backend.is_some() {
         return Err(Box::new(
             crate::package_diagnostic_error(
-                "faber.toml [device] backend was renamed: use `device = \"auto\" | \"cpu\" | \"metal\" | \"cuda\"` under [device]",
+                "faber.toml [device] backend was renamed: use `device = \"auto\" | \"cpu\" | \"metal\" | \"cuda\" | \"amd\"` under [device]",
             )
             .with_file(path.display().to_string())
             .with_arg("issue", "package_device_backend_renamed")
@@ -966,6 +997,7 @@ pub(crate) fn validate_manifest(
     }
 
     manifest_device_cuda_libdevice(&manifest.device, path)?;
+    manifest_device_amd_device_libs(&manifest.device, path)?;
 
     manifest_format_width(&manifest.format, path)?;
 

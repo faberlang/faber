@@ -33,7 +33,7 @@ pub(super) fn device_session_selected(
     selection: DeviceSelection,
 ) -> bool {
     match selection {
-        DeviceSelection::Metal | DeviceSelection::Cuda => {
+        DeviceSelection::Metal | DeviceSelection::Cuda | DeviceSelection::Amd => {
             package::mir::package_declares_kernels(config, input).unwrap_or(true)
         }
         DeviceSelection::Reference => false,
@@ -76,7 +76,7 @@ pub(super) fn try_device_session(
             stats_file,
             &mut io::stdout(),
         ),
-        DeviceSelection::Metal | DeviceSelection::Cuda => {
+        DeviceSelection::Metal | DeviceSelection::Cuda | DeviceSelection::Amd => {
             run_gpu_on_device_session(config, input, selection, cpu, host, stats, stats_file)
         }
         DeviceSelection::Auto => {
@@ -127,7 +127,7 @@ pub(super) fn run_auto_on_device_session_with<H: radix_mir_runner::Host + ?Sized
     )
 }
 
-/// Attempt an explicit GPU session (`metal` or `cuda`) over the system registry.
+/// Attempt an explicit GPU session (`metal`, `cuda` or `amd`) over the system registry.
 ///
 /// Prepares the package once and decides on that unit: a package that declares no kernels yields
 /// `None` without opening a device, so the caller runs it on the host engine. Multiple Metal
@@ -475,6 +475,17 @@ pub(super) fn finish_device_run(
             eprintln!("{peak_note}");
         } else {
             writeln!(out, "{peak_note}").ok();
+        }
+        let launch_note = format!(
+            "device: launches cpu={} gpu={} total={}",
+            device.runtime.cpu_launch_count,
+            device.runtime.gpu_launch_count,
+            device.runtime.launch_count
+        );
+        if stats {
+            eprintln!("{launch_note}");
+        } else {
+            writeln!(out, "{launch_note}").ok();
         }
         let mut artifact =
             RunStatsArtifact::new(metadata, runner_stats, elapsed_wall_ms(started), exit)

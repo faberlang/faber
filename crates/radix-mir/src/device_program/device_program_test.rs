@@ -411,7 +411,7 @@ fn program_fields_and_ordered_kernels() {
     assert_eq!(program.launches[0].kernel_index, 0);
     assert_eq!(program.launches[1].kernel_index, 1);
     assert_eq!(program.lifetime, DeviceProgramLifetime::SingleRun);
-    assert!(program.results.is_empty());
+    assert_eq!(program.results.len(), 0);
     assert_eq!(program.validate(), Ok(()));
 }
 
@@ -2270,7 +2270,7 @@ fn forward_only_program_never_trips_stale_or_missing_rules() {
     // in a relation-free program is an ordinary superseding write, not a
     // stale companion.
     let (program, mut semantics) = chain_program_with_semantics();
-    assert!(semantics.relations.is_empty());
+    assert_eq!(semantics.relations.len(), 0);
     semantics.generations.push(ValueGeneration {
         value: SemanticValueId(1),
         generation: 2,

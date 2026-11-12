@@ -39,10 +39,7 @@ Traditional register and is already used by incipiet 非同步入口, praeparabi
 **(c) Script, tokens and normalization.** Every row is written in traditional
 characters only; no simplified character may appear inside a row. The review finds
 one violation, the type row 模數类型 at line 174, which carries simplified 类 where
-this pack writes 類型 (genus, line 9) and 型別 (typus, line 16). Every row is a single
-XID token with no whitespace and no separator; the only row whose value contains a
-separator is primus_quem at line 90, and its underscore is present because the value
-is byte-equal to its Latin key. Normalization is global, not per pack: NFKC applies
+this pack writes 類型 (genus, line 9) and 型別 (typus, line 16). Every row is a single XID token with no whitespace or separator. Normalization is global, not per pack: NFKC applies
 at lex entry before keyword matching (`reader-locale.md`, A3), so each row is
 compared in NFKC form; full-width punctuation collapses under NFKC (A4), while
 ideographic punctuation with no compatibility decomposition (。 and 、) remains a hard
@@ -60,9 +57,8 @@ other key present in both sections, and it breaks the same-head rule the other w
 **(e) Retaining Latin.** A row may keep its Latin spelling only when the value is
 byte-equal to the Latin key and the row is a name rather than a concept with a settled
 Traditional word; the retention is then declared by the finding line recorded here with
-equals-latin-key: yes, and the pack may add a comment naming the reason. Five rows
-qualify today: ascii at line 171, primus_quem at line 90, radix at line 148, ratio at
-line 217 and ubi at line 91. No pack comment currently states those five reasons, so
+equals-latin-key: yes, and the pack may add a comment naming the reason. Three rows
+qualify today: ascii at line 171, radix at line 148 and ratio at line 217. No pack comment currently states those three reasons, so
 the finding line is the only declaration and a future pack change should add the
 comment. Case-variant Latin values are Latin-retained but not byte-equal, so JSON at
 line 191 and nan at line 64 are recorded with equals-latin-key: no and carry their
@@ -82,8 +78,7 @@ medium confidence. Nothing in this file edits the pack.
 Current word: 在 (line 45). Traditional candidate: 於. Simplified sibling: 于.
 
 apud means at (`docs/design/llm-locale.md`), and the pack uses it for a coordinate or
-index position: `primus_quem(a apud [i], …)` names the axis position, `itera apud`
-iterates at a position, and the list read method `xs.apud(i)` reads at an index. Each
+index position: `itera apud` iterates at a position, and the list read method `xs.apud(i)` reads at an index. Each
 of the three reads as the preposition at before a position. 在 is the everyday locative
 verb and preposition: it reads first as to be at or
 to exist, so a keyword spelled 在 in a statement position reads as a verb and breaks
@@ -187,8 +182,6 @@ than one it guessed.
 - row: reddet - section: keywords - current: 等返 - proposed: 等返 - confidence: medium - equals-latin-key: no - reason: 等 plus 返 spells awaiting and returning the result, but the 等- family is a pack coinage
 - row: tacebit - section: keywords - current: 等棄 - proposed: 等棄 - confidence: medium - equals-latin-key: no - reason: 等 plus 棄 spells awaiting and discarding the result, but the 等- family is a pack coinage
 - row: vacua - section: keywords - current: 空集 - proposed: 空集 - confidence: high - equals-latin-key: no - reason: no mismatch: 空集 is the settled Traditional rendering of the empty keyword
-- row: primus_quem - section: keywords - current: primus_quem - proposed: primus_quem - confidence: low - equals-latin-key: yes - reason: retained Latin: byte-equal to the key, the only row with a separator, and no reviewed Traditional gloss exists for the first-iteration marker
-- row: ubi - section: keywords - current: ubi - proposed: ubi - confidence: medium - equals-latin-key: yes - reason: retained Latin: byte-equal to the key, and the where or index marker has no settled Traditional spelling in this pack
 - row: summa - section: keywords - current: 求和 - proposed: 求和 - confidence: high - equals-latin-key: no - reason: no mismatch: 求和 is the settled Traditional rendering of the sum keyword
 - row: filum - section: keywords - current: 執行緒 - proposed: 執行緒 - confidence: high - equals-latin-key: no - reason: 執行緒 is the Taiwan term for thread and matches the pack register
 - row: maxima - section: keywords - current: 最大 - proposed: 最大 - confidence: high - equals-latin-key: no - reason: no mismatch: 最大 is the settled Traditional rendering of the max keyword

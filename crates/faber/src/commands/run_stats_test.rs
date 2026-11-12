@@ -109,6 +109,22 @@ kind = "bin"
 }
 
 fn run_faber(package: &Path, flags: &[&str]) -> Output {
+    run_faber_with_route(package, flags)
+}
+
+fn run_faber_with_route(package: &Path, flags: &[&str]) -> Output {
+    Command::new(faber_binary())
+        .arg("run")
+        // Host-only statistics fixtures intentionally exercise the reference route.
+        .args(["--device", "reference"])
+        .args(flags)
+        .arg(package)
+        .output()
+        .expect("run faber")
+}
+
+/// Keep fixture device selection untouched for checks of non-reference routes.
+fn run_faber_with_flags(package: &Path, flags: &[&str]) -> Output {
     Command::new(faber_binary())
         .arg("run")
         .args(flags)
@@ -272,8 +288,11 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
         uploads: 2,
         downloads: 1,
         uploaded_bytes: 64,
+        device_cleared_bytes: 0,
         downloaded_bytes: 32,
         runtime: run_stats::DeviceRuntimeMetadata {
+            cpu_launch_count: 0,
+            gpu_launch_count: 4,
             launch_count: 4,
             command_submit_count: 5,
             blocking_wait_count: 6,
@@ -323,6 +342,18 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     assert_eq!(value["device"]["host_fresh_output_bytes"], 96);
     assert_eq!(value["device"]["gpu_timer_available"], true);
     assert_eq!(value["device"]["gpu_sample_launch_capacity"], 1_024);
+    assert_eq!(value["device"]["runtime"]["cpu_launch_count"], 0);
+    assert_eq!(value["device"]["runtime"]["gpu_launch_count"], 4);
+    assert_eq!(value["device"]["runtime"]["launch_count"], 4);
+    assert_eq!(
+        value["device"]["runtime"]["cpu_launch_count"]
+            .as_u64()
+            .unwrap()
+            + value["device"]["runtime"]["gpu_launch_count"]
+                .as_u64()
+                .unwrap(),
+        value["device"]["runtime"]["launch_count"].as_u64().unwrap()
+    );
     assert_eq!(value["device"]["runtime"]["buffer_alloc_count"], 3);
     assert_eq!(value["device"]["runtime"]["buffer_release_count"], 1);
     assert_eq!(value["device"]["runtime"]["buffer_pool_hits"], 9);
@@ -346,6 +377,8 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     runtime.remove("buffer_pool_hits");
     runtime.remove("buffer_pool_buffers");
     runtime.remove("buffer_pool_bytes");
+    runtime.remove("cpu_launch_count");
+    runtime.remove("gpu_launch_count");
     value["device"]["runtime"]
         .as_object_mut()
         .expect("runtime object")
@@ -452,6 +485,7 @@ fn package_metadata_uses_manifest_name_and_relative_entry() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn success_stats_frames_output_and_writes_equivalent_dual_sink_artifact() {
     let (_dir, package) = write_package("success", "main { print 42 }\n");
     let plain = run_faber(&package, &[]);
@@ -499,6 +533,7 @@ fn success_stats_frames_output_and_writes_equivalent_dual_sink_artifact() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn runtime_error_emits_stats_before_cli_failure_for_both_sinks() {
     let (_dir, package) = write_package(
         "runtime-error",
@@ -524,6 +559,7 @@ fn runtime_error_emits_stats_before_cli_failure_for_both_sinks() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn pre_execution_and_single_source_failures_emit_no_artifact() {
     let (_compile_dir, compile_package) =
         write_package("compile-error", "main { print missing }\n");
@@ -580,6 +616,7 @@ fn pre_execution_and_single_source_failures_emit_no_artifact() {
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn named_consumer_proof_discovers_hot_function_conversion_and_cursor_rows() {
     let (_dir, package) = write_package("consumer", CONSUMER_FIXTURE);
     let plain = run_faber(&package, &[]);
@@ -666,11 +703,13 @@ fn named_consumer_proof_discovers_hot_function_conversion_and_cursor_rows() {
 
 #[cfg(feature = "device-runtime")]
 #[test]
-fn device_refusal_is_observed_before_launch_with_no_artifact() {
-    const DEVICE_REFUSALS: [&str; 2] = ["E_DEVICE_NONE_ADMITTED", "E_DEVICE_UNAVAILABLE"];
+#[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
+fn kernel_free_device_selection_with_stats_is_refused_before_launch_with_no_artifact() {
+    const REFUSAL_CODE: &str = "ENGINE001:refused";
 
-    // Device-bearing fixture (manifest-declared selection): the seam receives
-    // the stats request and refuses before any device callback/launch.
+    // The manifest selects Metal, but this fixture has no kernel to dispatch. Run statistics for
+    // a kernel-free program require the interpreter, so the default route must refuse rather than
+    // silently fall back to it.
     let (dir, package) = write_package("device-refusal", "main { print 1 }\n");
     fs::write(
         dir.path().join("faber.toml"),
@@ -695,18 +734,16 @@ device = "metal"
     let output_dir = tempfile::tempdir().expect("create stats output directory");
     let stats_file = output_dir.path().join("refused.json");
     let stats_arg = stats_file.to_str().expect("UTF-8 stats path");
-    let output = run_faber(&package, &["--stats", "--stats-file", stats_arg]);
+    let output = run_faber_with_flags(&package, &["--stats", "--stats-file", stats_arg]);
     assert!(
         !output.status.success(),
-        "device route + stats request must refuse: {:?}",
+        "kernel-free device route + stats request must refuse: {:?}",
         output.status
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
-    // The explicit device selection fails closed with a device-admission issue
-    // before launch, regardless of which admission/no-kernel refusal applies.
     assert!(
-        DEVICE_REFUSALS.iter().any(|code| stderr.contains(code)),
-        "a device selection with --stats must fail closed with one of {DEVICE_REFUSALS:?}: {stderr}"
+        stderr.contains(REFUSAL_CODE),
+        "a kernel-free device selection with stats must fail closed with {REFUSAL_CODE}: {stderr}"
     );
     assert!(
         !output
@@ -963,8 +1000,11 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
         uploads: 1,
         downloads: 1,
         uploaded_bytes: 4,
+        device_cleared_bytes: 0,
         downloaded_bytes: 4,
         runtime: run_stats::DeviceRuntimeMetadata {
+            cpu_launch_count: 1,
+            gpu_launch_count: 0,
             launch_count: 1,
             command_submit_count: 1,
             blocking_wait_count: 1,
@@ -1033,6 +1073,8 @@ fn device_span_stats_appear_only_for_a_spanned_device() {
         ..SpanStats::default()
     };
     let runtime = |span| run_stats::DeviceRuntimeMetadata {
+        cpu_launch_count: 0,
+        gpu_launch_count: 4,
         launch_count: 4,
         command_submit_count: 1,
         blocking_wait_count: 1,

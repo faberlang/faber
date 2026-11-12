@@ -288,9 +288,17 @@ struct RangeIteraLowering<'a> {
     end: &'a HirExpression,
     /// Absent selects a unit stride whose sign comes from the bounds.
     step: Option<&'a HirExpression>,
+    /// An optional reduction identity evaluated after the authored bounds and stride.
+    identity: Option<&'a HirExpression>,
     kind: HirRangeKind,
     body: &'a HirBlock,
     span: Span,
+}
+
+/// Materialized result of a range walk setup, preserving its evaluated identity when present.
+pub(super) struct RangeIteraOutcome {
+    /// Value evaluated between source bounds/stride and the loop body.
+    pub(super) identity: Option<MirOperand>,
 }
 
 /// One materialized Cartesian axis; all storage IDs are local to this function.
@@ -307,6 +315,9 @@ struct RangeProductAxis {
     /// the axis unguarded (the plain add).
     guard: Option<RangeGuardParts>,
     kind: HirRangeKind,
+    /// The axis is proven to ascend with a positive stride, so it walks one
+    /// direction only: no per-iteration sign test, no descending arm.
+    ascending: bool,
     /// Shared counter/bound/step carrier selected from analyzed uses or bound types.
     index_ty: MirType,
 }
@@ -315,8 +326,9 @@ struct RangeProductAxis {
 /// by `FunctionBuilder::lower_range_guard_parts`. Every back edge reads the settled
 /// stride's sign and the carrier brink rather than recomputing them.
 struct RangeGuardParts {
-    /// Whether the settled stride is positive (`bivalens`).
-    sign: MirOperand,
+    /// Whether the settled stride is positive (`bivalens`); `None` when the
+    /// walk is proven ascending, so only the top edge is guarded.
+    sign: Option<MirOperand>,
     /// The carrier brink (`index_ty` mutable local): `max` when the stride is
     /// positive, `min` when negative, then minus the stride — an in-carrier
     /// value under either sign, unlike either edge reduced blind.
@@ -630,6 +642,11 @@ impl FunctionBuilder<'_> {
         if self.is_lane_region(expr) {
             return self.lower_lane_form_itera(coordinates, binding, name, iter, body, expr);
         }
+        if self.is_device_lowering()
+            && let Some(contraction) = self.contraction(expr)
+        {
+            return self.lower_contraction(&contraction, expr);
+        }
         let ty = self.expr_ty(expr)?;
         if !self.is_vacuum(ty) {
             self.errors
@@ -646,6 +663,7 @@ impl FunctionBuilder<'_> {
                         start,
                         end,
                         step: step.as_deref(),
+                        identity: None,
                         kind: *kind,
                         body,
                         span: expr.span,

@@ -689,7 +689,7 @@ fn shaped_list_to_tensor_conversion_emits_literal_shape() {
 fn rectangular_list_literal_to_tensor_conversion_emits_flat_structure() {
     assert_list_to_tensor_conversion_rust_emit(
         "incipit { sit tf32[2, 2] t ← [[1.0, 2.0], [3.0, 4.0]] ↦ tf32[2, 2] }",
-        &["::structa(vec![1.0, 2.0, 3.0, 4.0], &[2, 2])"],
+        &["let f0 = vec![1.0, 2.0, 3.0, 4.0]", "::structa(f0, &[2, 2])"],
         &[],
     );
 }

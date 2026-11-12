@@ -1690,8 +1690,8 @@ fn check_vector_multiplicata(
 /// and return contexts are suspended during checking and restored afterward.
 ///
 /// Arity errors are diagnosed, but traversal continues over the zipped catalog,
-/// parameter, and argument slices; extra arguments are not checked by this loop.
-/// Always returns `ret` so later constraints can inspect its shape after errors.
+/// parameter, and argument slices; excess arguments are checked without an expected
+/// type. Always returns `ret` so later constraints can inspect its shape after errors.
 fn check_tensor_method_args(
     checker: &mut TypeChecker<'_>,
     entry: &MethodIntrinsic,
@@ -1742,6 +1742,8 @@ fn check_tensor_method_args(
             checker.unify_assign_issue(arg_ty, param.ty, arg.span, ISSUE_ARGUMENT_TYPE_MISMATCH);
         }
     }
+    let extra = params.len().min(args.len());
+    checker.typecheck_call_arg_exprs(&mut args[extra..]);
     checker.current_shape_argument = previous_shape_argument;
     checker.current_shape_return_expr = previous_shape_return_expr;
     ret

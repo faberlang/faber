@@ -91,7 +91,7 @@ fn expect_issue<'a>(errors: &'a [SemanticError], issue: &str) -> &'a SemanticErr
     err
 }
 
-fn expect_decline_cause<'a>(errors: &'a [SemanticError], causa: &str) -> &'a SemanticError {
+fn expect_decline_reason<'a>(errors: &'a [SemanticError], causa: &str) -> &'a SemanticError {
     let err = errors
         .iter()
         .find(|err| {
@@ -137,13 +137,13 @@ fn repaired_accumulator_fixtures_do_not_trip_const_shared_into_var() {
     }
 }
 
-fn has_iteration(hir: &HirModule) -> bool {
+fn has_itera(hir: &HirModule) -> bool {
     let mut found = FindItera(false);
     walk_program(&mut found, hir);
     found.0
 }
 
-fn has_if(hir: &HirModule) -> bool {
+fn has_si(hir: &HirModule) -> bool {
     let mut found = FindSi(false);
     walk_program(&mut found, hir);
     found.0
@@ -235,7 +235,7 @@ functio tensor_sum(tensor<f32, [4]> x) → f32 {
 "#;
 
 #[test]
-fn tensor_from_rank1_admits_guard_free_element_lets() {
+fn tensor_ex_rank1_admits_guard_free_element_lets() {
     let result = analyze(TENSOR_EX_LOOP);
     assert!(
         result.is_ok(),
@@ -243,11 +243,8 @@ fn tensor_from_rank1_admits_guard_free_element_lets() {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(
-        !has_iteration(hir),
-        "admitted tensor iteration must be erased"
-    );
-    assert!(!has_if(hir), "tensor iteration is guard-free");
+    assert!(!has_itera(hir), "admitted tensor iteration must be erased");
+    assert!(!has_si(hir), "tensor iteration is guard-free");
     let mut gathers = CountIndexes(0);
     walk_program(&mut gathers, hir);
     assert_eq!(
@@ -274,7 +271,7 @@ functio grid_sum(tensor<f32, [2, 3]> x) → f32 {
 "#;
 
 #[test]
-fn indexed_rank2_unrolls_six_guard_free_lanes_first_bound_outer() {
+fn apud_rank2_unrolls_six_guard_free_lanes_first_bound_outer() {
     let result = analyze(APUD_RANK2_GRID);
     assert!(
         result.is_ok(),
@@ -282,11 +279,8 @@ fn indexed_rank2_unrolls_six_guard_free_lanes_first_bound_outer() {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(
-        !has_iteration(hir),
-        "admitted apud iteration must be erased"
-    );
-    assert!(!has_if(hir), "apud unroll is guard-free");
+    assert!(!has_itera(hir), "admitted apud iteration must be erased");
+    assert!(!has_si(hir), "apud unroll is guard-free");
     let mut gathers = CountIndexes(0);
     walk_program(&mut gathers, hir);
     assert_eq!(
@@ -308,7 +302,7 @@ fn indexed_rank2_unrolls_six_guard_free_lanes_first_bound_outer() {
 }
 
 #[test]
-fn indexed_rank1_driver_reaches_reverse_ad_with_lane_count() {
+fn apud_rank1_driver_reaches_reverse_ad_with_lane_count() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -328,8 +322,8 @@ functio line_sum(tensor<f32, [8]> x) → f32 {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(!has_iteration(hir), "rank-1 apud iteration must be erased");
-    assert!(!has_if(hir), "rank-1 apud unroll is guard-free");
+    assert!(!has_itera(hir), "rank-1 apud iteration must be erased");
+    assert!(!has_si(hir), "rank-1 apud unroll is guard-free");
     let mut gathers = CountIndexes(0);
     walk_program(&mut gathers, hir);
     assert_eq!(gathers.0, 8, "lane count must equal the product of dims");
@@ -341,7 +335,7 @@ functio line_sum(tensor<f32, [8]> x) → f32 {
 }
 
 #[test]
-fn indexed_rank3_driver_reaches_reverse_ad_with_lane_count() {
+fn apud_rank3_driver_reaches_reverse_ad_with_lane_count() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -361,8 +355,8 @@ functio cube_sum(tensor<f32, [2, 2, 2]> x) → f32 {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(!has_iteration(hir), "rank-3 apud iteration must be erased");
-    assert!(!has_if(hir), "rank-3 apud unroll is guard-free");
+    assert!(!has_itera(hir), "rank-3 apud iteration must be erased");
+    assert!(!has_si(hir), "rank-3 apud unroll is guard-free");
     let mut gathers = CountIndexes(0);
     walk_program(&mut gathers, hir);
     assert_eq!(gathers.0, 8, "lane count must equal 2 * 2 * 2");
@@ -383,7 +377,7 @@ functio cube_sum(tensor<f32, [2, 2, 2]> x) → f32 {
 }
 
 #[test]
-fn indexed_product_over_budget_declines_whole_with_cause() {
+fn coordinate_product_over_budget_declines_whole_with_reason() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -393,16 +387,16 @@ functio too_wide(tensor<f32, [9, 8]> x) → f32 {
 }
 "#,
     );
-    expect_decline_cause(&air_errors_from(&result), "budget");
+    expect_decline_reason(&air_errors_from(&result), "budget");
     let hir = result.hir.as_ref().expect("typed HIR despite AIR decline");
     assert!(
-        has_iteration(hir),
+        has_itera(hir),
         "the over-budget apud loop must remain whole"
     );
 }
 
 #[test]
-fn indexed_generic_template_is_retained_until_a_concrete_call() {
+fn apud_generic_template_is_retained_until_a_concrete_call() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -417,11 +411,11 @@ functio generic_grid<magnitudo M, magnitudo N>(tensor<f32, [M, N]> x) → f32 {
         "an uninstantiated generic template is not an executable AIR body: {:?}",
         result.diagnostics
     );
-    assert!(has_iteration(result.hir.as_ref().expect("typed HIR")));
+    assert!(has_itera(result.hir.as_ref().expect("typed HIR")));
 }
 
 #[test]
-fn indexed_on_non_air_lane_loop_is_left_in_place() {
+fn apud_on_non_air_lane_loop_is_left_in_place() {
     let result = analyze(
         r"
 functio host_grid(tensor<f32, [2, 3]> x) → vacuum {
@@ -436,7 +430,7 @@ functio host_grid(tensor<f32, [2, 3]> x) → vacuum {
     );
     let hir = result.hir.as_ref().expect("typed HIR");
     assert!(
-        has_iteration(hir),
+        has_itera(hir),
         "non-AIR-lane apud itera must remain untouched"
     );
 }
@@ -467,7 +461,7 @@ fn coordinate_lane_tuples(hir: &HirModule, rank: usize) -> Vec<Vec<u64>> {
 }
 
 #[test]
-fn tensor_from_generic_template_is_retained_until_a_concrete_call() {
+fn tensor_ex_generic_template_is_retained_until_a_concrete_call() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -482,11 +476,11 @@ functio generic_sum<magnitudo N>(tensor<f32, [N]> x) → f32 {
         "an uninstantiated generic template is not an executable AIR body: {:?}",
         result.diagnostics
     );
-    assert!(has_iteration(result.hir.as_ref().expect("typed HIR")));
+    assert!(has_itera(result.hir.as_ref().expect("typed HIR")));
 }
 
 #[test]
-fn tensor_from_single_loop_over_budget_declines() {
+fn tensor_ex_single_loop_over_budget_declines() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -496,11 +490,11 @@ functio too_wide(tensor<f32, [65]> x) → f32 {
 }
 "#,
     );
-    expect_decline_cause(&errors, "budget");
+    expect_decline_reason(&errors, "budget");
 }
 
 #[test]
-fn tensor_from_budget_is_per_function_total() {
+fn tensor_ex_budget_is_per_function_total() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -516,10 +510,10 @@ functio two_loops(tensor<f32, [40]> a, tensor<f32, [40]> b) → f32 {
 }
 "#,
     );
-    expect_decline_cause(&air_errors_from(&result), "budget");
+    expect_decline_reason(&air_errors_from(&result), "budget");
     let hir = result.hir.as_ref().expect("typed HIR despite AIR decline");
     assert!(
-        has_iteration(hir),
+        has_itera(hir),
         "the over-budget second loop must remain whole"
     );
 }
@@ -565,11 +559,11 @@ fn concrete_range_loop_admits_after_unroll() {
     );
     let hir = result.hir.as_ref().expect("typed HIR");
     assert!(
-        !has_iteration(hir),
+        !has_itera(hir),
         "unrolled full-prefix loop must not leave an Itera node"
     );
     assert!(
-        !has_if(hir),
+        !has_si(hir),
         "full-prefix unroll is guard-free: no If reaches later AIR"
     );
 }
@@ -597,7 +591,7 @@ functio loop_count() → f32 {{
         let hir = result.hir.as_ref().expect("typed HIR");
         let mut steps = CountBinaryInits(0);
         walk_program(&mut steps, hir);
-        (has_iteration(hir), steps.0)
+        (has_itera(hir), steps.0)
     };
     assert_eq!(lanes("0‥10 per 2"), (false, 5));
     assert_eq!(lanes("10‥0 per 2"), (false, 5));
@@ -613,11 +607,8 @@ fn full_prefix_tensor_loop_is_guard_free_straight_line() {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(
-        !has_iteration(hir),
-        "admitted unroll must erase the range loop"
-    );
-    assert!(!has_if(hir), "len == N proof emits no runtime guard");
+    assert!(!has_itera(hir), "admitted unroll must erase the range loop");
+    assert!(!has_si(hir), "len == N proof emits no runtime guard");
 }
 
 #[test]
@@ -655,12 +646,9 @@ functio boom(tensor<f32, [4]> x) → tensor<f32, [4]> ⇥ textus {
     );
     expect_issue(&result.diagnostics, "iace");
     let hir = result.hir.as_ref().expect("typed HIR");
+    assert!(!has_itera(hir), "unrolled failure body must not keep Itera");
     assert!(
-        !has_iteration(hir),
-        "unrolled failure body must not keep Itera"
-    );
-    assert!(
-        has_if(hir),
+        has_si(hir),
         "per-lane `si` must remain so the original failing lane still fails"
     );
     assert_eq!(
@@ -671,7 +659,7 @@ functio boom(tensor<f32, [4]> x) → tensor<f32, [4]> ⇥ textus {
 }
 
 #[test]
-fn budget_exceeding_n_declines_with_cause() {
+fn budget_exceeding_n_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -684,12 +672,12 @@ functio too_wide(tensor<f32, [4]> x) → f32 {
 }
 "#,
     );
-    expect_decline_cause(&errors, "budget");
+    expect_decline_reason(&errors, "budget");
     expect_issue(&errors, "itera_loop");
 }
 
 #[test]
-fn impure_effect_body_declines_with_cause() {
+fn impure_effect_body_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -701,11 +689,11 @@ functio dirty() → numerus {
 }
 "#,
     );
-    expect_decline_cause(&errors, "impure");
+    expect_decline_reason(&errors, "impure");
 }
 
 #[test]
-fn unsupported_return_declines_with_cause() {
+fn unsupported_return_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -718,7 +706,7 @@ functio early(tensor<f32, [4]> x) → f32 {
 }
 "#,
     );
-    expect_decline_cause(&errors, "unsupported_control");
+    expect_decline_reason(&errors, "unsupported_control");
 }
 
 #[test]
@@ -735,7 +723,7 @@ functio runtime_n(numerus n, tensor<f32, [4]> x) → f32 {
 }
 "#,
     );
-    expect_decline_cause(&errors, "not_concrete");
+    expect_decline_reason(&errors, "not_concrete");
 }
 
 #[test]
@@ -758,7 +746,7 @@ functio host_loop() → numerus {
     );
     let hir = result.hir.as_ref().expect("typed HIR");
     assert!(
-        has_iteration(hir),
+        has_itera(hir),
         "non-AIR-lane itera must remain for MIR lowering"
     );
 }
@@ -785,11 +773,11 @@ fn masked_len_lt_n_unrolls_guard_free() {
     );
     let hir = result.hir.as_ref().expect("typed HIR");
     assert!(
-        !has_iteration(hir),
+        !has_itera(hir),
         "mask-mode unroll must erase the range loop"
     );
     assert!(
-        !has_if(hir),
+        !has_si(hir),
         "mask-mode runs all N lanes: no If reaches later AIR"
     );
 }
@@ -815,12 +803,12 @@ functio pair_sum(tensor<f32, [4]> a, tensor<f32, [4]> b) → f32 {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(!has_iteration(hir), "full-prefix pair must still unroll");
-    assert!(!has_if(hir), "full-prefix pair stays guard-free");
+    assert!(!has_itera(hir), "full-prefix pair must still unroll");
+    assert!(!has_si(hir), "full-prefix pair stays guard-free");
 }
 
 #[test]
-fn in_region_fill_mask_declines_with_cause() {
+fn in_region_fill_mask_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -835,11 +823,11 @@ functio fill_mask(tensor<f32, [4]> x) → f32 {
 }
 "#,
     );
-    expect_decline_cause(&errors, "in_region_mask");
+    expect_decline_reason(&errors, "in_region_mask");
 }
 
 #[test]
-fn in_region_scalar_comparison_declines_with_cause() {
+fn in_region_scalar_comparison_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -856,11 +844,11 @@ functio cmp_mask(tensor<f32, [4]> x, numerus len) → f32 ⇥ textus {
 }
 "#,
     );
-    expect_decline_cause(&errors, "in_region_mask");
+    expect_decline_reason(&errors, "in_region_mask");
 }
 
 #[test]
-fn nan_unsafe_unclamped_div_declines_with_cause() {
+fn nan_unsafe_unclamped_div_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -874,11 +862,11 @@ functio unsafe_div(tensor<f32, [4]> x, tensor<f32, [4]> mask) → f32 {
 }
 "#,
     );
-    expect_decline_cause(&errors, "nan_unsafe");
+    expect_decline_reason(&errors, "nan_unsafe");
 }
 
 #[test]
-fn nan_unsafe_div_under_cast_declines_with_cause() {
+fn nan_unsafe_div_under_ascription_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -892,11 +880,11 @@ functio unsafe_div_verte(tensor<f32, [4]> x, tensor<f32, [4]> mask) → f32 {
 }
 "#,
     );
-    expect_decline_cause(&errors, "nan_unsafe");
+    expect_decline_reason(&errors, "nan_unsafe");
 }
 
 #[test]
-fn nan_unsafe_div_under_conversion_declines_with_cause() {
+fn nan_unsafe_div_under_conversion_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -910,11 +898,11 @@ functio unsafe_div_conversio(tensor<f32, [4]> x, tensor<f32, [4]> mask) → f32 
 }
 "#,
     );
-    expect_decline_cause(&errors, "nan_unsafe");
+    expect_decline_reason(&errors, "nan_unsafe");
 }
 
 #[test]
-fn unmasked_reduction_exit_declines_with_cause() {
+fn unmasked_reduction_exit_declines_with_reason() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -928,11 +916,11 @@ functio unmasked_exit(tensor<f32, [4]> x, tensor<f32, [4]> mask) → f32 {
 }
 "#,
     );
-    expect_decline_cause(&errors, "unmasked_exit");
+    expect_decline_reason(&errors, "unmasked_exit");
 }
 
 #[test]
-fn bounded_list_from_full_literal_admits_guard_free_lanes() {
+fn bounded_lista_ex_full_literal_admits_guard_free_lanes() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -954,17 +942,17 @@ functio bounded_sum() → vacuum {
     );
     let hir = result.hir.as_ref().expect("typed HIR");
     assert!(
-        !has_iteration(hir),
+        !has_itera(hir),
         "full bounded lista iteration must be erased"
     );
-    assert!(!has_if(hir), "full bounded lista iteration is guard-free");
+    assert!(!has_si(hir), "full bounded lista iteration is guard-free");
     let mut gathers = CountIndexes(0);
     walk_program(&mut gathers, hir);
     assert_eq!(gathers.0, 4, "one gather must be emitted per full slot");
 }
 
 #[test]
-fn bounded_list_from_inference_chain_preserves_fullness_fact() {
+fn bounded_lista_ex_inference_chain_preserves_fullness_fact() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -987,10 +975,7 @@ functio bounded_chain() → vacuum ⇥ textus {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(
-        !has_iteration(hir),
-        "fullness chain must still erase iteration"
-    );
+    assert!(!has_itera(hir), "fullness chain must still erase iteration");
 }
 
 #[test]
@@ -1005,11 +990,11 @@ functio bounded_partial() → vacuum ⇥ textus {
 }
 "#,
     );
-    expect_decline_cause(&errors, "not_concrete");
+    expect_decline_reason(&errors, "not_concrete");
 }
 
 #[test]
-fn bounded_list_from_full_literal_n8_admits_guard_free_lanes() {
+fn bounded_lista_ex_full_literal_n8_admits_guard_free_lanes() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1030,15 +1015,15 @@ functio bounded_sum_8() → vacuum {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(!has_iteration(hir), "full 8-slot iteration must be erased");
-    assert!(!has_if(hir), "full 8-slot iteration is guard-free");
+    assert!(!has_itera(hir), "full 8-slot iteration must be erased");
+    assert!(!has_si(hir), "full 8-slot iteration is guard-free");
     let mut gathers = CountIndexes(0);
     walk_program(&mut gathers, hir);
     assert_eq!(gathers.0, 8, "one gather must be emitted per full slot");
 }
 
 #[test]
-fn bounded_list_from_over_budget_declines_whole_with_cause() {
+fn bounded_list_from_over_budget_declines_whole_with_reason() {
     let elements = (0..65)
         .map(|index| format!("{index}.0"))
         .collect::<Vec<_>>()
@@ -1053,16 +1038,16 @@ functio too_wide() → vacuum {{
 "#
     );
     let result = analyze(&source);
-    expect_decline_cause(&air_errors_from(&result), "budget");
+    expect_decline_reason(&air_errors_from(&result), "budget");
     let hir = result.hir.as_ref().expect("typed HIR despite AIR decline");
     assert!(
-        has_iteration(hir),
+        has_itera(hir),
         "the over-budget bounded-lista loop must remain whole"
     );
 }
 
 #[test]
-fn bounded_list_from_unbounded_declines_not_concrete() {
+fn bounded_lista_ex_unbounded_declines_not_concrete() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
@@ -1072,7 +1057,7 @@ functio unbounded() → vacuum {
 }
 "#,
     );
-    expect_decline_cause(&errors, "not_concrete");
+    expect_decline_reason(&errors, "not_concrete");
 }
 
 // --- AEU-7: scalar bounded buffer forms (`octeti<N>` / `ascii<N>` / `textus<N>`)
@@ -1090,7 +1075,7 @@ impl HirVisitor for GatherTys {
     }
 }
 
-fn assert_no_iteration_decline(result: &crate::SemanticResult, why: &str) {
+fn assert_no_itera_decline(result: &crate::SemanticResult, why: &str) {
     assert!(
         air_errors_from(result).iter().all(|error| {
             !error
@@ -1103,7 +1088,7 @@ fn assert_no_iteration_decline(result: &crate::SemanticResult, why: &str) {
     );
 }
 
-fn is_integer_u8(types: &crate::TypeTable, ty: crate::TypeId) -> bool {
+fn is_numerus_u8(types: &crate::TypeTable, ty: crate::TypeId) -> bool {
     matches!(
         types.get(ty),
         crate::Type::SizedNumeric(
@@ -1113,7 +1098,7 @@ fn is_integer_u8(types: &crate::TypeTable, ty: crate::TypeId) -> bool {
     )
 }
 
-fn is_character(types: &crate::TypeTable, ty: crate::TypeId) -> bool {
+fn is_littera(types: &crate::TypeTable, ty: crate::TypeId) -> bool {
     matches!(
         types.get(ty),
         crate::Type::Primitive(radix_types::Primitive::Littera)
@@ -1131,13 +1116,10 @@ functio octeti_full() → vacuum {
 }
 "#,
     );
-    assert_no_iteration_decline(&result, "full octeti<8> must not decline its itera loop");
+    assert_no_itera_decline(&result, "full octeti<8> must not decline its itera loop");
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(
-        !has_iteration(hir),
-        "full octeti<8> iteration must be erased"
-    );
-    assert!(!has_if(hir), "full octeti<8> iteration is guard-free");
+    assert!(!has_itera(hir), "full octeti<8> iteration must be erased");
+    assert!(!has_si(hir), "full octeti<8> iteration is guard-free");
     let mut gathers = GatherTys(Vec::new());
     walk_program(&mut gathers, hir);
     assert_eq!(
@@ -1146,14 +1128,14 @@ functio octeti_full() → vacuum {
         "one gather must be emitted per full slot"
     );
     assert!(
-        gathers.0.iter().all(|ty| is_integer_u8(&result.types, *ty)),
+        gathers.0.iter().all(|ty| is_numerus_u8(&result.types, *ty)),
         "every octeti<N> lane gathers u8: {:?}",
         gathers.0
     );
 }
 
 #[test]
-fn ascii_from_full_literal_admits_guard_free_lanes() {
+fn ascii_ex_full_literal_admits_guard_free_lanes() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1163,17 +1145,17 @@ functio ascii_full() → vacuum {
 }
 "#,
     );
-    assert_no_iteration_decline(
+    assert_no_itera_decline(
         &result,
         "full ascii<magnitudo 8> must not decline its itera loop",
     );
     let hir = result.hir.as_ref().expect("typed HIR");
     assert!(
-        !has_iteration(hir),
+        !has_itera(hir),
         "full ascii<magnitudo 8> iteration must be erased"
     );
     assert!(
-        !has_if(hir),
+        !has_si(hir),
         "full ascii<magnitudo 8> iteration is guard-free"
     );
     let mut gathers = GatherTys(Vec::new());
@@ -1184,14 +1166,14 @@ functio ascii_full() → vacuum {
         "one gather must be emitted per full slot"
     );
     assert!(
-        gathers.0.iter().all(|ty| is_character(&result.types, *ty)),
+        gathers.0.iter().all(|ty| is_littera(&result.types, *ty)),
         "every ascii<size N> lane gathers littera (D10.1): {:?}",
         gathers.0
     );
 }
 
 #[test]
-fn text_from_full_literal_admits_guard_free_lanes() {
+fn textus_ex_full_literal_admits_guard_free_lanes() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1201,17 +1183,17 @@ functio textus_full() → vacuum {
 }
 "#,
     );
-    assert_no_iteration_decline(
+    assert_no_itera_decline(
         &result,
         "full textus<magnitudo 8> must not decline its itera loop",
     );
     let hir = result.hir.as_ref().expect("typed HIR");
     assert!(
-        !has_iteration(hir),
+        !has_itera(hir),
         "full textus<magnitudo 8> iteration must be erased"
     );
     assert!(
-        !has_if(hir),
+        !has_si(hir),
         "full textus<magnitudo 8> iteration is guard-free"
     );
     let mut gathers = GatherTys(Vec::new());
@@ -1224,14 +1206,14 @@ functio textus_full() → vacuum {
     // D10.1: each lane binds one Unicode scalar (`littera`); there is no
     // non-ASCII trap row on text iteration.
     assert!(
-        gathers.0.iter().all(|ty| is_character(&result.types, *ty)),
+        gathers.0.iter().all(|ty| is_littera(&result.types, *ty)),
         "every textus<magnitudo N> lane gathers littera: {:?}",
         gathers.0
     );
 }
 
 #[test]
-fn scalar_bounded_from_runtime_len_param_declines_not_concrete() {
+fn scalar_bounded_ex_runtime_len_param_declines_not_concrete() {
     for source in [
         r#"
 @ radix lane "air"
@@ -1249,12 +1231,12 @@ functio runtime(textus<magnitudo 8> xs) → vacuum {
     itera ex xs sit c { }
 }"#,
     ] {
-        expect_decline_cause(&air_errors(source), "not_concrete");
+        expect_decline_reason(&air_errors(source), "not_concrete");
     }
 }
 
 #[test]
-fn text_from_over_budget_declines_whole_with_cause() {
+fn text_from_over_budget_declines_whole_with_reason() {
     let literal = "a".repeat(65);
     let source = format!(
         r#"
@@ -1266,10 +1248,10 @@ functio too_wide() → vacuum {{
 "#
     );
     let result = analyze(&source);
-    expect_decline_cause(&air_errors_from(&result), "budget");
+    expect_decline_reason(&air_errors_from(&result), "budget");
     let hir = result.hir.as_ref().expect("typed HIR despite AIR decline");
     assert!(
-        has_iteration(hir),
+        has_itera(hir),
         "the over-budget textus loop must remain whole"
     );
 }
@@ -1309,10 +1291,7 @@ functio reduce_tensor(tensor<f32, [4]> x) → f32 {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(
-        !has_iteration(hir),
-        "the pipeline must erase the admitted loop"
-    );
+    assert!(!has_itera(hir), "the pipeline must erase the admitted loop");
 }
 
 // AC-8: index-dependent bodies and the decline catalog. Coordinate-reading
@@ -1322,7 +1301,7 @@ functio reduce_tensor(tensor<f32, [4]> x) → f32 {
 // the declined diagnostic.
 
 #[test]
-fn indexed_causal_body_if_i_le_j_admits_per_lane_conditions() {
+fn apud_causal_body_si_i_le_j_admits_per_lane_conditions() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1348,11 +1327,11 @@ functio causal(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> ⇥ textus {
     expect_issue(&result.diagnostics, "iace");
     let hir = result.hir.as_ref().expect("typed HIR");
     assert!(
-        !has_iteration(hir),
+        !has_itera(hir),
         "admitted causal apud iteration must be erased"
     );
     assert!(
-        has_if(hir),
+        has_si(hir),
         "per-lane `si` must remain so each lane keeps its own folded condition"
     );
     assert_eq!(
@@ -1366,7 +1345,7 @@ functio causal(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> ⇥ textus {
 }
 
 #[test]
-fn indexed_triangular_arithmetic_body_admits_per_lane_conditions() {
+fn apud_triangular_arithmetic_body_admits_per_lane_conditions() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1393,7 +1372,7 @@ functio triangular(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> ⇥ textus {
     expect_issue(&result.diagnostics, "iace");
     let hir = result.hir.as_ref().expect("typed HIR");
     assert!(
-        !has_iteration(hir),
+        !has_itera(hir),
         "admitted triangular apud iteration must be erased"
     );
     assert_eq!(
@@ -1407,7 +1386,7 @@ functio triangular(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> ⇥ textus {
 }
 
 #[test]
-fn indexed_ragged_nested_list_declines_fail_closed() {
+fn apud_ragged_nested_lista_declines_fail_closed() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1432,14 +1411,11 @@ functio ragged(lista<lista<f32>> pairs) → f32 {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR despite the decline");
-    assert!(
-        has_iteration(hir),
-        "ragged apud iteration must remain whole"
-    );
+    assert!(has_itera(hir), "ragged apud iteration must remain whole");
 }
 
 #[test]
-fn indexed_mixed_admit_and_decline_reports_only_the_declined_loop() {
+fn apud_mixed_admit_and_decline_reports_only_the_declined_loop() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1527,7 +1503,7 @@ impl HirVisitor for CountBinaryInits {
 }
 
 #[test]
-fn indexed_iteration_from_nest_admits_product_lanes_in_source_order() {
+fn apud_itera_ab_nest_admits_product_lanes_in_source_order() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1554,9 +1530,9 @@ functio nested_sum(tensor<f32, [2, 3]> x) → f32 ⇥ textus {
     );
     expect_issue(&result.diagnostics, "iace");
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(!has_iteration(hir), "admitted nest must be fully erased");
+    assert!(!has_itera(hir), "admitted nest must be fully erased");
     assert!(
-        has_if(hir),
+        has_si(hir),
         "per-lane inner conditions must remain (failure lanes preserved)"
     );
     let mut steps = CountBinaryInits(0);
@@ -1588,7 +1564,7 @@ functio nested_sum(tensor<f32, [2, 3]> x) → f32 ⇥ textus {
 }
 
 #[test]
-fn iteration_from_indexed_nest_admits_product_lanes() {
+fn itera_ab_apud_nest_admits_product_lanes() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1609,7 +1585,7 @@ functio nested_ab_outer(tensor<f32, [2, 3]> x) → f32 {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(!has_iteration(hir), "admitted nest must be fully erased");
+    assert!(!has_itera(hir), "admitted nest must be fully erased");
     let mut steps = CountBinaryInits(0);
     walk_program(&mut steps, hir);
     assert_eq!(
@@ -1637,7 +1613,7 @@ functio nested_ab_outer(tensor<f32, [2, 3]> x) → f32 {
 }
 
 #[test]
-fn nested_indexed_loops_admit_product_lanes() {
+fn apud_apud_nest_admits_product_lanes() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1663,10 +1639,7 @@ functio nested_apud(tensor<f32, [2, 3]> x, tensor<f32, [4]> y) → f32 ⇥ textu
     );
     expect_issue(&result.diagnostics, "iace");
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(
-        !has_iteration(hir),
-        "admitted apud x apud nest must be erased"
-    );
+    assert!(!has_itera(hir), "admitted apud x apud nest must be erased");
     let mut steps = CountBinaryInits(0);
     walk_program(&mut steps, hir);
     assert_eq!(
@@ -1690,7 +1663,7 @@ functio nested_apud(tensor<f32, [2, 3]> x, tensor<f32, [4]> y) → f32 ⇥ textu
 }
 
 #[test]
-fn nested_product_over_budget_declines_whole_with_cause() {
+fn nested_product_over_budget_declines_whole_with_reason() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1705,7 +1678,7 @@ functio too_deep(tensor<f32, [8]> x) → f32 {
 }
 "#,
     );
-    expect_decline_cause(&air_errors_from(&result), "budget");
+    expect_decline_reason(&air_errors_from(&result), "budget");
     let hir = result.hir.as_ref().expect("typed HIR despite AIR decline");
     let mut iteras = CountIteras(0);
     walk_program(&mut iteras, hir);
@@ -1716,7 +1689,7 @@ functio too_deep(tensor<f32, [8]> x) → f32 {
 }
 
 #[test]
-fn nested_not_concrete_inner_declines_whole_with_cause() {
+fn nested_not_concrete_inner_declines_whole_with_reason() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1731,7 +1704,7 @@ functio runtime_inner(tensor<f32, [2, 3]> x, numerus n) → f32 {
 }
 "#,
     );
-    expect_decline_cause(&air_errors_from(&result), "not_concrete");
+    expect_decline_reason(&air_errors_from(&result), "not_concrete");
     let hir = result.hir.as_ref().expect("typed HIR despite AIR decline");
     let mut iteras = CountIteras(0);
     walk_program(&mut iteras, hir);
@@ -1742,7 +1715,7 @@ functio runtime_inner(tensor<f32, [2, 3]> x, numerus n) → f32 {
 }
 
 #[test]
-fn if_conditioned_nested_iteration_declines_fail_closed() {
+fn si_conditioned_nested_itera_declines_fail_closed() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1759,7 +1732,7 @@ functio conditioned(tensor<f32, [2, 3]> x) → f32 {
 }
 "#,
     );
-    expect_decline_cause(&air_errors_from(&result), "unsupported_control");
+    expect_decline_reason(&air_errors_from(&result), "unsupported_control");
     let hir = result.hir.as_ref().expect("typed HIR despite AIR decline");
     let mut iteras = CountIteras(0);
     walk_program(&mut iteras, hir);
@@ -1767,7 +1740,7 @@ functio conditioned(tensor<f32, [2, 3]> x) → f32 {
 }
 
 #[test]
-fn sequential_indexed_and_from_share_the_function_budget() {
+fn sequential_apud_and_ab_share_the_function_budget() {
     let result = analyze(
         r#"
 @ radix lane "air"
@@ -1789,7 +1762,7 @@ functio two_units(tensor<f32, [2, 3]> x) → f32 {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(!has_iteration(hir), "both units must be erased");
+    assert!(!has_itera(hir), "both units must be erased");
     let mut steps = CountBinaryInits(0);
     walk_program(&mut steps, hir);
     assert_eq!(steps.0, 10, "lanes add for sequential units (6 + 4)");
@@ -1868,7 +1841,7 @@ functio host_nested(tensor<f32, [2, 3]> x) → vacuum {
 }
 
 #[test]
-fn indexed_route_a_bounded_list_nest_admits_product_lanes() {
+fn apud_route_a_bounded_lista_nest_admits_product_lanes() {
     // `apud` x the sibling Route A (full-literal bounded list, AEU-3 live):
     // the nest admits with the product lane count like any other unit pair.
     let result = analyze(
@@ -1897,12 +1870,55 @@ functio nested_lista(tensor<f32, [4]> x) → f32 {
         result.diagnostics
     );
     let hir = result.hir.as_ref().expect("typed HIR");
-    assert!(!has_iteration(hir), "admitted Route A nest must be erased");
+    assert!(!has_itera(hir), "admitted Route A nest must be erased");
     let mut steps = CountBinaryInits(0);
     walk_program(&mut steps, hir);
     assert_eq!(
         steps.0, 16,
         "total lanes must be the product: 4 outer x 4 inner"
+    );
+}
+
+#[test]
+fn nested_range_clauses_reach_air_unroll() {
+    let result = analyze(
+        r#"
+@ radix lane "air"
+functio grid(numerus m, numerus n) → numerus {
+    varia numerus total ← 0
+    itera ab 0‥m, ab 0‥n sit i, j {
+        total ← i
+    }
+    redde total
+}
+"#,
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|error| error.issue() == Some("itera_nested_clause_unsupported")),
+        "nested clauses must reach AIR unroll: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
+fn nested_range_clauses_reach_off_air_checks() {
+    let result = analyze(
+        r"
+functio grid(numerus m, numerus n) → vacuum {
+    itera ab 0‥m, ab 0‥n sit i, j { }
+}
+",
+    );
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|error| error.issue() == Some("itera_nested_clause_unsupported")),
+        "nested clauses must reach ordinary checking: {:?}",
+        result.diagnostics
     );
 }
 
@@ -1962,7 +1978,7 @@ functio tail_loop() → vacuum {
         &result.types,
     )
     .expect("tail-position loop must unroll");
-    assert!(!has_iteration(&hir), "tail-position loop must be unrolled");
+    assert!(!has_itera(&hir), "tail-position loop must be unrolled");
 
     let body = hir
         .items

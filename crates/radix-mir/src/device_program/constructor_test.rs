@@ -4,7 +4,7 @@ use super::build_device_program;
 use super::constructor::cycle_from;
 use crate::abi::{MirKernelResourceAccess, MirKernelResourceKind};
 use crate::device::MirCompanionMap;
-use crate::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap};
+use crate::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap, MirRefusedBackends};
 use crate::device_program::{
     BufferId, BufferLifetime, BufferRole, DeviceGradientLink, DeviceProgram, DeviceProgramLifetime,
     DeviceTrainableParam, DeviceTrainingFacts, LaunchId, ObservationCadence,
@@ -264,7 +264,7 @@ fn fixture_metadata(functions: &[MirFunction]) -> MirDeviceFunctionMetadataMap {
                     visibility: MirFunctionVisibility::Public,
                     origin: MirFunctionOrigin::Source,
                     lane_domain_local: None,
-                    refused_backends: Default::default(),
+                    refused_backends: MirRefusedBackends::default(),
                     width_refusal: None,
                     tier: crate::device::KernelTier::Default,
                 },
@@ -425,7 +425,7 @@ fn constructor_returns_program_and_semantics_from_validated_mir() {
     assert_eq!(device_program.results.len(), 1);
     assert_eq!(semantics.values.len(), 2);
     assert_eq!(semantics.bindings.len(), 2);
-    assert!(semantics.dependencies.is_empty());
+    assert_eq!(semantics.dependencies.len(), 0);
     device_program
         .validate_with_semantics(&semantics)
         .expect("constructor output passes the shared semantic gate");
@@ -1011,7 +1011,7 @@ fn constructor_binds_the_final_subchain_to_the_explicit_output_parameter() {
 /// matmul's subchain holds it, the second returns `e`) fails closed at the
 /// constructor with a named refusal instead of dropping the store.
 #[test]
-fn constructor_refuses_an_output_parameter_stored_before_the_final_subchain() {
+fn constructor_refuses_an_output_subchain_that_also_feeds_a_later_one() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let x = rank2_tensor_ty(&mut types, [4, 3]);
@@ -1055,9 +1055,9 @@ fn constructor_refuses_an_output_parameter_stored_before_the_final_subchain() {
         0,
         &fixture_metadata(&validated.program().functions),
     )
-    .expect_err("the early store to the output parameter has no kernel to carry it");
+    .expect_err("the subchain storing `y` also produces `c` for the second matmul");
     assert!(
-        error.to_string().contains("only the final subchain"),
+        error.to_string().contains("has no second output"),
         "named refusal: {error}"
     );
 }
@@ -1481,9 +1481,66 @@ fn sequential_buffer_reuse_orders_independent_calls_before_overwrite() {
         vec![(2, 1), (1, 0)],
         "reader runs before the writer despite the reversed declaration order"
     );
+    assert_eq!(
+        semantics.ordering_dependencies,
+        vec![crate::device_semantics::LaunchOrderDependency {
+            caller: MirFunctionId(3),
+            before: LaunchId(2),
+            after: LaunchId(1),
+        }],
+        "the hazard is recorded separately from value flow"
+    );
+    let mut region_semantics = semantics.clone();
+    region_semantics.observations.clear();
+    assert_eq!(
+        region_semantics.derive_prepared_regions(
+            &program
+                .launches
+                .iter()
+                .map(|launch| launch.id)
+                .collect::<Vec<_>>(),
+        ),
+        vec![crate::device_program::PreparedRegion {
+            id: crate::device_program::RegionId(0),
+            launches: vec![LaunchId(2), LaunchId(1)],
+        }],
+        "the read-before-overwrite hazard must keep both launches in one ordered region"
+    );
+    let actual_regions = semantics.derive_prepared_regions(
+        &program
+            .launches
+            .iter()
+            .map(|launch| launch.id)
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(
+        actual_regions
+            .iter()
+            .flat_map(|region| region.launches.iter().copied())
+            .collect::<Vec<_>>(),
+        vec![LaunchId(2), LaunchId(1)],
+        "observation splitting still emits the earlier read region before the overwrite"
+    );
     assert!(
         semantics.dependencies.is_empty(),
         "call ordering does not invent a value dependency"
+    );
+    let reversed = vec![crate::device_program::PreparedRegion {
+        id: crate::device_program::RegionId(0),
+        launches: vec![LaunchId(1), LaunchId(2)],
+    }];
+    assert!(
+        matches!(
+            semantics.validate_regions(&[LaunchId(1), LaunchId(2)], &reversed),
+            Err(
+                crate::device_program::DeviceProgramError::RegionOrderViolation {
+                    caller: MirFunctionId(3),
+                    before: LaunchId(2),
+                    after: LaunchId(1),
+                }
+            )
+        ),
+        "region validation rejects a sequence that reverses its hazard"
     );
     assert_eq!(
         semantics.roots,
@@ -1559,7 +1616,7 @@ fn host_order_candidates_require_a_shared_buffer_with_a_write() {
 
 #[test]
 fn host_call_order_does_not_order_disjoint_buffers() {
-    let (program, _) = build_disjoint_host_order().expect("disjoint calls build");
+    let (program, semantics) = build_disjoint_host_order().expect("disjoint calls build");
     assert_eq!(
         program
             .launches
@@ -1568,6 +1625,181 @@ fn host_call_order_does_not_order_disjoint_buffers() {
             .collect::<Vec<_>>(),
         vec![(1, 0), (2, 1)],
         "disjoint calls retain deterministic declaration order, not host-call order"
+    );
+    assert!(
+        semantics.ordering_dependencies.is_empty(),
+        "disjoint buffers do not create order dependencies"
+    );
+}
+
+#[test]
+fn caller_local_host_orders_may_form_a_nonfatal_union_cycle() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let tensor = rank1_tensor_ty(&mut types, 4);
+    let vacuum = vacuum_ty(&mut types);
+    let caller = |id, name, sequence: &[u32], interner: &mut Interner| {
+        device_function(
+            id,
+            interner,
+            name,
+            &[(20, "shared", tensor), (21, "stage", tensor)],
+            &[],
+            sequence
+                .iter()
+                .map(|&kernel| host_call_into(kernel, &[20], 21))
+                .collect(),
+            None,
+            Vec::new(),
+            vacuum,
+            false,
+        )
+    };
+    let hosts = vec![
+        caller(10, "f", &[1, 2], &mut interner),
+        caller(11, "g", &[2, 3], &mut interner),
+        caller(12, "h", &[3, 1], &mut interner),
+    ];
+    let host_program = MirProgram { functions: hosts };
+    let wiring = super::host_wiring::collect_host_wiring(
+        &host_program,
+        &BTreeSet::from([MirFunctionId(1), MirFunctionId(2), MirFunctionId(3)]),
+    );
+
+    let (mut program, _) = build_independent_reuse().expect("base launch fixture builds");
+    let shared = program.kernels[0]
+        .resources
+        .iter()
+        .find(|resource| resource.access == MirKernelResourceAccess::Write)
+        .expect("writer output resource")
+        .clone();
+    for kernel in &mut program.kernels {
+        kernel.resources = vec![crate::device_program::DeviceResource {
+            access: MirKernelResourceAccess::Write,
+            ..shared.clone()
+        }];
+    }
+    let mut third = program.kernels[0].clone();
+    third.function = MirFunctionId(3);
+    third.entry = "third".to_owned();
+    program.kernels[0].function = MirFunctionId(1);
+    program.kernels[1].function = MirFunctionId(2);
+    program.kernels.push(third);
+    program.launches = vec![
+        crate::device_program::LaunchUnit {
+            id: LaunchId(1),
+            kernel_index: 0,
+        },
+        crate::device_program::LaunchUnit {
+            id: LaunchId(2),
+            kernel_index: 1,
+        },
+        crate::device_program::LaunchUnit {
+            id: LaunchId(3),
+            kernel_index: 2,
+        },
+    ];
+
+    let order_edges = super::constructor::retained_host_order_dependencies(&program, &wiring);
+    assert_eq!(
+        order_edges,
+        vec![
+            crate::device_semantics::LaunchOrderDependency {
+                caller: MirFunctionId(10),
+                before: LaunchId(1),
+                after: LaunchId(2),
+            },
+            crate::device_semantics::LaunchOrderDependency {
+                caller: MirFunctionId(11),
+                before: LaunchId(2),
+                after: LaunchId(3),
+            },
+            crate::device_semantics::LaunchOrderDependency {
+                caller: MirFunctionId(12),
+                before: LaunchId(3),
+                after: LaunchId(1),
+            },
+        ],
+        "f, g, and h contribute their own retained orders"
+    );
+    let launches = super::constructor::dependency_ordered_launches(&program, &[], &wiring)
+        .expect("a cycle created only by unioning caller-local orders is not a refusal");
+    assert_eq!(
+        launches.iter().map(|launch| launch.id).collect::<Vec<_>>(),
+        vec![LaunchId(1), LaunchId(2), LaunchId(3)],
+        "the flat launch inventory is not any caller's execution schedule"
+    );
+    let semantics = DeviceSemantics {
+        roots: vec![LaunchId(1), LaunchId(2), LaunchId(3)],
+        ordering_dependencies: order_edges,
+        ..DeviceSemantics::default()
+    };
+    semantics
+        .validate(&[LaunchId(1), LaunchId(2), LaunchId(3)])
+        .expect("order-only cycles are not value-flow cycles");
+    assert_eq!(
+        semantics.derive_prepared_regions(&[LaunchId(1), LaunchId(2), LaunchId(3)]),
+        vec![crate::device_program::PreparedRegion {
+            id: crate::device_program::RegionId(0),
+            launches: vec![LaunchId(1), LaunchId(2), LaunchId(3)],
+        }],
+        "the cyclic union retains connectivity, but is not a usable execution schedule"
+    );
+    for (caller, scope_launches, expected) in [
+        (
+            MirFunctionId(10),
+            vec![LaunchId(1), LaunchId(2)],
+            vec![LaunchId(1), LaunchId(2)],
+        ),
+        (
+            MirFunctionId(11),
+            vec![LaunchId(2), LaunchId(3)],
+            vec![LaunchId(2), LaunchId(3)],
+        ),
+        (
+            MirFunctionId(12),
+            vec![LaunchId(3), LaunchId(1)],
+            vec![LaunchId(3), LaunchId(1)],
+        ),
+    ] {
+        let scoped = semantics.derive_prepared_regions_for_caller(caller, &scope_launches);
+        let order = scoped
+            .iter()
+            .flat_map(|region| region.launches.iter().copied())
+            .collect::<Vec<_>>();
+        assert_eq!(order, expected, "caller {caller:?} keeps its full order");
+        semantics
+            .validate_regions_for_caller(caller, &scope_launches, &scoped)
+            .expect("each caller-local schedule validates independently");
+    }
+    let bad = vec![crate::device_program::PreparedRegion {
+        id: crate::device_program::RegionId(0),
+        launches: vec![LaunchId(2), LaunchId(1)],
+    }];
+    assert!(matches!(
+        semantics
+            .validate_regions_for_caller(MirFunctionId(10), &[LaunchId(1), LaunchId(2)], &bad,),
+        Err(
+            crate::device_program::DeviceProgramError::RegionOrderViolation {
+                caller: MirFunctionId(10),
+                before: LaunchId(1),
+                after: LaunchId(2),
+            }
+        )
+    ));
+    let regions = semantics.derive_prepared_regions(&[LaunchId(1), LaunchId(2), LaunchId(3)]);
+    assert!(
+        matches!(
+            semantics.validate_regions(&[LaunchId(1), LaunchId(2), LaunchId(3)], &regions),
+            Err(
+                crate::device_program::DeviceProgramError::RegionOrderViolation {
+                    caller: MirFunctionId(12),
+                    before: LaunchId(3),
+                    after: LaunchId(1),
+                }
+            )
+        ),
+        "the context-free union must not pass as an execution schedule by dropping h's order"
     );
 }
 
@@ -2758,7 +2990,7 @@ fn single_lane_plan_is_selected_for_a_function_with_no_lane_loop() {
             &interner,
         )
         .expect("the single-lane shape has an ABI signature");
-    assert!(signature.builtin_inputs.is_empty());
+    assert_eq!(signature.builtin_inputs.len(), 0);
     assert_eq!(
         (
             signature.dispatch_size.x,
@@ -3438,7 +3670,7 @@ fn single_lane_named_kernel(
     }
 }
 
-/// Two SingleRun kernels that declare the same slot names and shapes own
+/// Two `SingleRun` kernels that declare the same slot names and shapes own
 /// their slots: the cross-kernel name join belongs to training and
 /// device-resident programs, so four distinct buffers result.
 #[test]

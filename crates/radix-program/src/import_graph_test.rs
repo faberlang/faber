@@ -65,7 +65,7 @@ fn resolve_import_local_relative_module() {
     let resolver = LibraryResolver::with_optional_home(None);
 
     match resolve_import(&package, &resolver, &from_file, "./lib") {
-        ImportResolution::Local(target) => {
+        ImportResolution::Local(target) | ImportResolution::Template { path: target, .. } => {
             assert!(target.ends_with("lib.fab"), "target: {target:?}");
         }
         other => panic!("expected local resolution, got {other:?}"),
@@ -87,7 +87,7 @@ fn resolve_import_local_source_root_form() {
     let resolver = LibraryResolver::with_optional_home(None);
 
     match resolve_import(&package, &resolver, &from_file, "math") {
-        ImportResolution::Local(target) => {
+        ImportResolution::Local(target) | ImportResolution::Template { path: target, .. } => {
             assert!(target.ends_with("src/math.fab"), "target: {target:?}");
         }
         other => panic!("expected local resolution, got {other:?}"),
@@ -109,7 +109,7 @@ fn resolve_import_local_parent_import_inside_package_resolves() {
     let resolver = LibraryResolver::with_optional_home(None);
 
     match resolve_import(&package, &resolver, &from_file, "../b") {
-        ImportResolution::Local(target) => {
+        ImportResolution::Local(target) | ImportResolution::Template { path: target, .. } => {
             assert!(target.ends_with("b.fab"), "target: {target:?}");
         }
         other => panic!("expected in-package parent import to resolve, got {other:?}"),
@@ -198,8 +198,8 @@ fn resolve_import_relative_inside_template_base_resolves() {
     let resolver = LibraryResolver::with_optional_home(None);
 
     match resolve_import(&package, &resolver, &from_file, "./format") {
-        ImportResolution::Local(target) => {
-            assert!(target.ends_with("format.fab"), "target: {target:?}")
+        ImportResolution::Local(target) | ImportResolution::Template { path: target, .. } => {
+            assert!(target.ends_with("format.fab"), "target: {target:?}");
         }
         other => panic!("expected template-base sibling import to resolve, got {other:?}"),
     }
@@ -226,7 +226,7 @@ fn resolve_import_self_provider_module_is_local() {
         LibraryResolver::with_optional_home(None).with_package_lock(BTreeMap::new(), locked);
 
     match resolve_import(&package, &resolver, &from_file, "web:dom") {
-        ImportResolution::Local(target) => {
+        ImportResolution::Local(target) | ImportResolution::Template { path: target, .. } => {
             assert!(
                 target.ends_with("src/dom.fab"),
                 "self-provider import must resolve in-tree: {target:?}"
@@ -445,20 +445,128 @@ fn resolve_template_import_rejects_traversal_in_rest() {
     let from_file = pkg.join("src/main.fab");
 
     match resolve_import(&package, &resolver, &from_file, "§gnu/inner.fab") {
-        ImportResolution::Local(target) => {
-            assert!(target.ends_with("inner.fab"), "target: {target:?}");
+        ImportResolution::Template { alias, path } => {
+            assert_eq!(alias, "gnu");
+            assert!(path.ends_with("inner.fab"), "target: {path:?}");
         }
-        other => panic!("expected escaping base with clean rest to resolve, got {other:?}"),
+        other => panic!("expected template resolution retaining its alias, got {other:?}"),
     }
 
     match resolve_import(&package, &resolver, &from_file, "§gnu/../../outside.fab") {
         ImportResolution::Unsupported => {}
-        ImportResolution::Local(target) => {
+        ImportResolution::Local(target) | ImportResolution::Template { path: target, .. } => {
             panic!("template rest traversal resolved outside its scope: {target:?}")
         }
         other => panic!("expected traversal rest to be rejected, got {other:?}"),
     }
     let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(feature = "hir-rust")]
+#[test]
+fn template_import_rust_output_is_independent_of_package_location() {
+    fn copy_tree(source: &std::path::Path, destination: &std::path::Path) {
+        fs::create_dir_all(destination).expect("create copied directory");
+        for entry in fs::read_dir(source).expect("read fixture directory") {
+            let entry = entry.expect("fixture entry");
+            let target = destination.join(entry.file_name());
+            if entry.file_type().expect("fixture type").is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), target).expect("copy fixture file");
+            }
+        }
+    }
+
+    fn emit(package_dir: &std::path::Path) -> String {
+        let seams = crate::test_support::test_analysis_seams();
+        let config = radix_module::driver::Config::default()
+            .with_target(radix_module::codegen::Target::HirRust);
+        let analyzed = crate::analyze::analyze_package(&config, package_dir, &seams)
+            .unwrap_or_else(|diagnostics| panic!("package analysis failed: {diagnostics:?}"));
+        let resolver = analyzed.library_resolver.clone();
+        let result = crate::rust_target::compile_package_rust(
+            analyzed,
+            &resolver,
+            None,
+            seams.locale_loader,
+        );
+        assert!(
+            !result
+                .compile_result
+                .diagnostics
+                .iter()
+                .any(radix_module::Diagnostic::is_error),
+            "Rust emission failed: {:?}",
+            result.compile_result.diagnostics
+        );
+        match result.compile_result.output {
+            Some(radix_module::Output::Rust(output)) => output.code,
+            _ => panic!("expected Rust output"),
+        }
+    }
+
+    let first_root = temp_root("template-rust-first");
+    let second_root = temp_root("template-rust-second");
+    let first_package = first_root.join("consumer");
+    fs::create_dir_all(first_package.join("src")).expect("create package source");
+    fs::create_dir_all(first_root.join("shared")).expect("create template source");
+    fs::write(
+        first_package.join("faber.toml"),
+        r#"
+[package]
+name = "stable-template-import"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[paths.templates]
+common = "../shared"
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write package manifest");
+    fs::write(
+        first_package.join("src/main.fab"),
+        "import from \"§common/helper\" helper\n\nmain {\n    print helper.value()\n}\n",
+    )
+    .expect("write package entry");
+    fs::write(
+        first_root.join("shared/helper.fab"),
+        "@ public\nfn value() → int {\n    return 7\n}\n",
+    )
+    .expect("write template module");
+
+    let second_package = second_root.join("consumer");
+    copy_tree(&first_package, &second_package);
+    copy_tree(&first_root.join("shared"), &second_root.join("shared"));
+
+    let first_code = emit(&first_package);
+    let second_code = emit(&second_package);
+    assert_eq!(first_code, second_code, "location changed emitted Rust");
+    for root in [&first_root, &second_root] {
+        let unique_component = root
+            .file_name()
+            .expect("temporary root name")
+            .to_string_lossy();
+        let unique_module = crate::modules::sanitize_rust_module_ident(&unique_component);
+        assert!(
+            !first_code.contains(&unique_module),
+            "output contains a temp-directory-derived module {unique_module}:\n{first_code}"
+        );
+    }
+    assert!(
+        first_code.contains("pub mod common") || first_code.contains("mod common"),
+        "template alias should name the emitted module:\n{first_code}"
+    );
+
+    let _ = fs::remove_dir_all(first_root);
+    let _ = fs::remove_dir_all(second_root);
 }
 
 // ── cycle detection ────────────────────────────────────────────────────────

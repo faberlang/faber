@@ -1,7 +1,7 @@
 //! Parser contract for the `@ conversion` standalone-function marker.
 
 use crate::{ParseResult, parse};
-use radix_lexer::{KeywordPack, TokenKind, lex, lex_with_locale_pack};
+use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{AnnotationKind, StmtKind};
 
 struct EnPack;
@@ -110,9 +110,9 @@ fn standalone_latin_conversion_marker_parses_in_latin_and_english_surfaces() {
 
 #[test]
 fn conversion_marker_stacks_with_a_preceding_annotation() {
-    let result = parse(lex(
+    let result = crate::test_support::parse_program_la(
         "@ kernel\n@ conversio\nfunctio f(Source err) → Dest { redde finge From(err) }",
-    ));
+    );
     assert!(result.success(), "parse errors: {:?}", result.errors);
     let program = result.program.as_ref().expect("program");
     assert!(matches!(&program.statements[0].kind, StmtKind::Func(_)));
@@ -129,7 +129,8 @@ fn union_arm_form_is_rejected() {
     assert!(!latin.success());
     let english = parse_en("union Dest { @ conversion Source err {} Variant }");
     assert!(!english.success());
-    let after_variant = parse(lex("discretio Dest { First, @ conversio Source {} }"));
+    let after_variant =
+        crate::test_support::parse_program_la("discretio Dest { First, @ conversio Source {} }");
     assert!(!after_variant.success());
 }
 
@@ -153,9 +154,9 @@ fn wrong_locale_conversion_spellings_are_parse018() {
 
 #[test]
 fn union_parses_as_pure_shape() {
-    let result = parse(lex(
+    let result = crate::test_support::parse_program_la(
         "discretio Dest {\n    @ commune\n    textus prefix\n    First,\n    Source { textus message }\n}",
-    ));
+    );
     assert!(result.success(), "parse errors: {:?}", result.errors);
     let StmtKind::Union(union) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected union declaration");

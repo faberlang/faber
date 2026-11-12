@@ -32,8 +32,7 @@ right form is left alone and marked high confidence.
 standard CS terms where Chinese has settled one (函数, 模块, 枚举, 断言, 张量),
 not literary or classical vocabulary and not a translation of the Latin
 etymology. A Latin or Japanese-kanji-derived term is kept only when the concept
-*is* the loan (ASCII, JSON, regex, NaN, `radix` as the annotation family,
-`primus_quem`/`ubi` as Latin-kept words), never when Chinese has a settled word
+*is* the loan (ASCII, JSON, regex, NaN, `radix` as the annotation family), never when Chinese has a settled word
 for the concept. Two rows show the failure this rule prevents: `praefixum` is
 spelled 前缀 ("prefix"), which translates the Latin word while the concept is
 comptime evaluation (编译期); `errata` is 勘误 ("errata/corrections"), not the
@@ -41,10 +40,8 @@ declared error types (错误).
 
 **(c) Script, token shape, width.** Rows are Simplified Chinese in Han script,
 one token per row, with no separator character inside a row — including the
-paired words, so `sin` is the single token 否则如果 and `solum_in` is 仅于; the
-only row whose value carries a separator (`_`) is `primus_quem` (line 90), a
-multi-part Latin name that is kept Latin (see e); it is spelled the same in
-every pack. Punctuation width is not a pack concern:
+paired words, so `sin` is the single token 否则如果 and `solum_in` is 仅于; no row
+value carries a separator (`_`). Punctuation width is not a pack concern:
 the lexer applies NFKC globally before keyword matching (see
 `docs/design/reader-locale.md`, which names full/half-width punctuation as
 handled by global NFKC, not per locale), so a full-width comma or bracket in
@@ -75,8 +72,7 @@ row, so its row is judged with that row.
 the technical name the reader will meet in every other language, and (iii) the
 row says so: the keep-Latin rows are declared here and marked
 `equals-latin-key: yes` in the findings. This review keeps `json` (line 191),
-`regex` (line 190), `radix` (line 148), `primus_quem` (line 90), `ubi` (line 91)
-and `ascii` (line 171, proposed from 窄字串) on that ground. `ratio` at line 217
+`regex` (line 190), `radix` (line 148) and `ascii` (line 171, proposed from 窄字串) on that ground. `ratio` at line 217
 is *not* kept: the en concept is record and the pack already translates its
 siblings (`filtrum`, `series`, `census`), so keeping `ratio` there is an omission,
 not a loan. `nonnumerus` (line 64) is kept as `nan` — byte-equal to the en row at
@@ -207,8 +203,6 @@ included, so the pack's `apud` at line 3595 is deliberately unjudged here.
 - row: reddet - section: keywords - current: 等返 - proposed: 等返 - confidence: high - equals-latin-key: no - reason: the compound is the regular return-await form (等 await + 返 return) and matches return_await
 - row: tacebit - section: keywords - current: 等弃 - proposed: 等弃 - confidence: high - equals-latin-key: no - reason: the compound is the regular await-and-discard form (等 await + 弃 discard) and matches await
 - row: vacua - section: keywords - current: 空集 - proposed: 空集 - confidence: high - equals-latin-key: no - reason: empty-collection marker; 空集 says empty collection in one token and matches empty
-- row: primus_quem - section: keywords - current: primus_quem - proposed: primus_quem - confidence: high - equals-latin-key: yes - reason: Latin kept by declaration: the first-match reduction has no settled Chinese word, and the en row also keeps the Latin
-- row: ubi - section: keywords - current: ubi - proposed: ubi - confidence: high - equals-latin-key: yes - reason: Latin kept by declaration: the find-index method names a predicate position and the en row also keeps the Latin
 - row: summa - section: keywords - current: 求和 - proposed: 求和 - confidence: high - equals-latin-key: no - reason: sum reduce; 求和 is the standard summation verb and matches sum
 - row: filum - section: keywords - current: 线程 - proposed: 线程 - confidence: high - equals-latin-key: no - reason: thread; 线程 is the standard Chinese word and matches thread
 - row: maxima - section: keywords - current: 最大 - proposed: 最大 - confidence: high - equals-latin-key: no - reason: max reduction; 最大 is the standard maximum word and matches max

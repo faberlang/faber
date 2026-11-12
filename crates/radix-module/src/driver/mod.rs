@@ -601,6 +601,7 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
                 &analysis.types,
                 &analysis.interner,
                 cli_program,
+                &analysis.presentation,
                 &analysis.display_tokens,
             ) {
                 Ok(output) => {
@@ -672,9 +673,9 @@ fn cli_codegen_diagnostic(target: Target, name: &str, analysis: &AnalyzedModule)
         // TypeScript lowers the narrow CLI slice inside its own emitter; a
         // surface beyond the slice fails closed there with a stable issue.
         // An unsupported `exitus` expression is reported early here so the
-        // diagnostic is identical to the Rust arm's CODEGEN004. Swift shares
-        // the same early refusal for its own narrow slice.
-        Target::HirTypeScript | Target::HirSwift | Target::HirC => {
+        // diagnostic is identical to the Rust arm's CODEGEN004. Swift, C,
+        // and the s-expression target share the same early refusal.
+        Target::HirTypeScript | Target::HirSwift | Target::HirC | Target::MirSexp => {
             if matches!(cli_program.exit, Some(crate::cli::CliExit::Unsupported)) {
                 return Some(codegen_diagnostic(
                     name,
@@ -701,24 +702,6 @@ fn cli_codegen_diagnostic(target: Target, name: &str, analysis: &AnalyzedModule)
                         DiagnosticArg::new("target", "python"),
                     ]),
                 );
-            }
-            None
-        }
-        // Wasm text routes CLI programs through the ordinary emit path (the
-        // shared MIR CLI lowering already produced the entry/argv/exit
-        // shapes); the emitter fails closed on unsupported shapes itself.
-        // Any other capable target reaches the `compile_cli_program`
-        // backstop when it has no dispatch arm.
-        // The s-expression target shares the wasm route; its exit contract
-        // rides the MIR return, so only an unsupported exit surface refuses
-        // here, with the Rust arm's diagnostic.
-        Target::MirSexp => {
-            if matches!(cli_program.exit, Some(crate::cli::CliExit::Unsupported)) {
-                return Some(codegen_diagnostic(
-                    name,
-                    "CODEGEN004",
-                    "CLI exitus code generation supports numeric literals, bindings, and args fields in Phase 03",
-                ));
             }
             None
         }
@@ -1395,7 +1378,12 @@ fn generate_clif_output(
     };
     match engine {
         crate::ClifEngine::Object => {
-            let object = radix_mir_clif::emit_object(&mir.validated, &mir.interner).map_err(codegen_error)?;
+            // The empty route binds the runtime archive's host-tensor entries
+            // (dense tensor values, the tensor collection and arithmetic
+            // operations); kernel dispatch stays refused by name.
+            let route = radix_mir_clif::capability::DeviceRoute::default();
+            let object = radix_mir_clif::emit_object_with_device(&mir.validated, &mir.interner, &route)
+                .map_err(codegen_error)?;
             Ok(crate::Output::ClifObject(crate::ClifObjectOutput { bytes: object.bytes }))
         }
         crate::ClifEngine::Jit(runtime) => {
@@ -4031,6 +4019,19 @@ fn empty_presentation() -> HirPresentation {
         test_hooks: Vec::new(),
         region: None,
     }
+}
+
+/// Rebuild the source-stage shader summaries and contract rows carried only by HIR.
+///
+/// FHIR intentionally omits this derived table. Recollecting it from the reconstructed HIR
+/// keeps backend emission independent of whether the analyzed unit came from source or an artifact.
+#[cfg(feature = "mir-core")]
+pub(crate) fn rebuild_graphics_source_facts(
+    analysis: &AnalyzedModule,
+    name: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> GraphicsSourceFacts {
+    collect_graphics_source_facts(&analysis.hir, &analysis.types, &analysis.interner, name, diagnostics)
 }
 
 /// Collect stage summaries and identity-resolved contract rows, appending contract diagnostics.

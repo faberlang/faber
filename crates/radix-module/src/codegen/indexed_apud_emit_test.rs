@@ -73,7 +73,7 @@ fn ts_builds_value_keyed_tuple_map() {
     assert!(lista.contains("for (const [l_i, l_x] of (l_xs).entries())"), "{lista}");
     let composite = emit(Target::HirTypeScript, COMPOSITE);
     assert!(
-        composite.contains("new tuple.TupleMap<[string, number], number>()"),
+        composite.contains("new tuple.TupleMap<[string, number | bigint], number | bigint>()"),
         "{composite}"
     );
     assert!(

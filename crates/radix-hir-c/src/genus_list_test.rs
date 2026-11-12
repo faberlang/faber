@@ -48,6 +48,25 @@ fn d64_field_and_return_store_integer_constants_as_decimal_cells() {
 }
 
 #[test]
+fn optional_class_list_cells_keep_null_and_present_pointers() {
+    let code = emitted(
+        "class Cell {\n    let int value\n}\nmain {\n    let Cell cell ← Cell { value = 17 }\n    let list<Cell ∪ none> cells ← [null, cell]\n    for from cells let item {\n        print item is none\n    }\n}",
+    );
+    assert!(
+        code.contains("faber_list_g_Cell_of(faber_a, 2, (faber_elem_g_Cell[]){NULL, l_cell}"),
+        "{code}"
+    );
+    assert!(
+        code.contains("FABER_LIST_POINTER_GET(g_Cell, faber_elem_g_Cell)"),
+        "{code}"
+    );
+    let output = crate::test_support::run_c(
+        "class Cell {\n    let int value\n}\nmain {\n    let Cell cell ← Cell { value = 17 }\n    let list<Cell ∪ none> cells ← [null, cell]\n    for from cells let item {\n        print item is none\n    }\n}",
+    );
+    assert_eq!(output.trim(), "true\nfalse");
+}
+
+#[test]
 fn class_lists_use_pointer_families_and_preserve_object_identity() {
     let code = emitted(
         "class Point {\n    mut int x = 0\n}\nfn make_points() → list<Point> {\n    let Point p ← { x = 1 }\n    return [p]\n}\nmain {\n    mut list<Point> points ← make_points()\n    let Point alias ← points[0]\n    points[0] ← alias\n    for from points let point {\n        print point.x\n    }\n}",
@@ -70,6 +89,24 @@ fn class_lists_use_pointer_families_and_preserve_object_identity() {
 }
 
 #[test]
+fn genus_list_get_returns_a_nullable_pointer() {
+    let code = emitted(
+        "class Cell {\n    let int value\n}\nmain {\n    let list<Cell> cells ← [Cell { value = 17 }]\n    let Cell ∪ none found ← cells.get(0)\n    print found!.value\n}",
+    );
+    assert!(
+        code.contains("FABER_LIST_POINTER_GET(g_Cell, faber_elem_g_Cell)"),
+        "{code}"
+    );
+    assert!(code.contains("faber_list_g_Cell_get("), "{code}");
+    assert!(code.contains("faber_o"), "{code}");
+
+    let output = crate::test_support::run_c(
+        "class Cell {\n    let int value\n}\nmain {\n    let list<Cell> cells ← [Cell { value = 17 }]\n    let Cell ∪ none found ← cells.get(0)\n    let Cell ∪ none missing ← cells.get(2)\n    print found!.value, missing is none\n}",
+    );
+    assert_eq!(output.trim(), "17 true");
+}
+
+#[test]
 fn an_entry_local_class_list_requests_its_family_before_declarations() {
     let code = emitted(
         "class Point {\n    mut int x = 0\n}\nmain {\n    let Point point ← { x = 3 }\n    let list<Point> points ← [point]\n    print points[0].x\n}",
@@ -80,6 +117,28 @@ fn an_entry_local_class_list_requests_its_family_before_declarations() {
         "{code}"
     );
     assert!(code.contains("faber_list_g_Point_of(faber_a, 1"), "{code}");
+}
+
+#[test]
+fn class_list_families_precede_structural_records_that_store_them() {
+    let code = emitted(
+        "class Point {\n    mut int x = 0\n}\nmain {\n    let record<items: list<Point>> record ← record<items: list<Point>> { items = [] }\n    print record.items.length()\n}",
+    );
+
+    let family = code
+        .find("FABER_LIST_FAMILY(g_Point, faber_elem_g_Point, NULL)")
+        .expect("the Point list family must be emitted");
+    let record_body = code
+        .find("\nstruct faber_record_")
+        .expect("the structural record body must be emitted");
+    assert!(
+        code.contains("faber_list_g_Point *f_items;"),
+        "the structural record must store its Point list:\n{code}"
+    );
+    assert!(
+        family < record_body,
+        "the Point list family must precede the record field that uses it:\n{code}"
+    );
 }
 
 #[test]

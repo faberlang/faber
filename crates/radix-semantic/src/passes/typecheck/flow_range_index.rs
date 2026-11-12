@@ -22,7 +22,8 @@
 //! bounds checking. It mutates the proof table, suppression depth, and index canonicalization
 //! state as needed, but emits no diagnostics and performs no file or process I/O.
 
-use radix_hir::{HirArrayElement, HirExpression, HirExpressionKind, HirId};
+use handroll::FxHashSet;
+use radix_hir::{DefId, HirArrayElement, HirExpression, HirExpressionKind, HirId};
 
 use super::flow_range::{BoundKey, IntRange};
 use super::{IndexId, Type, TypeChecker};
@@ -83,7 +84,34 @@ impl TypeChecker<'_> {
             return false;
         }
         let range: IntRange = self.range_of_expr(component);
-        range.proves_at_least(&BoundKey::Const(0), false) && range.proves_at_most(bound, true)
+        range.proves_at_least(&BoundKey::Const(0), false)
+            && self.range_proves_at_most(&range, bound, true, &mut FxHashSet::default())
+    }
+
+    /// Follow current upper facts through immutable bindings, combining strictness at every edge.
+    /// `Binding` keys have no mutable form; the visited set fails closed on contradictory cycles.
+    fn range_proves_at_most(
+        &self,
+        range: &IntRange,
+        bound: &BoundKey,
+        strict: bool,
+        visited: &mut FxHashSet<DefId>,
+    ) -> bool {
+        if range.proves_at_most(bound, strict) {
+            return true;
+        }
+        let Some(endpoint) = &range.hi else {
+            return false;
+        };
+        let BoundKey::Binding(intermediate) = &endpoint.key else {
+            return false;
+        };
+        if !visited.insert(*intermediate) {
+            return false;
+        }
+        self.range_flow.get(*intermediate).is_some_and(|next| {
+            self.range_proves_at_most(next, bound, strict || endpoint.strict, visited)
+        })
     }
 
     /// Dispatch after peeling access markers and references from the receiver's value type.

@@ -686,9 +686,6 @@ use radix_module::diagnostics::DiagnosticConvert;
 struct LibraryInterfaceItem {
     /// Source spelling used as an item/provenance lookup key; not proof the item is exported.
     exported_name: String,
-    /// Name inside the analyzed unit. Currently always equal to
-    /// `exported_name`: the interface scan itself applies no import aliases.
-    local_name: String,
     /// Declaration kind, mapped onto the registry's kind vocabulary.
     kind: LibraryItemKind,
     /// Whether calls to this item can fail (declared or host-stream shape).
@@ -2115,7 +2112,7 @@ pub fn attach_library_provenance_with_links(
             );
             let def_id = lookup_library_item_def_id(
                 &hir_items,
-                &interface_item.local_name,
+                &interface_item.exported_name,
                 &interface_item.kind,
             )
             .or_else(|| {
@@ -2458,7 +2455,6 @@ fn library_interface_item(
     };
     Ok(Some(LibraryInterfaceItem {
         exported_name: name.to_owned(),
-        local_name: name.to_owned(),
         kind,
         is_failable,
         is_async: false,

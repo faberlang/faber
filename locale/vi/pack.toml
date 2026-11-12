@@ -750,6 +750,10 @@ help = "use `@ nucleum lane \"position\"` or braced `lane = \"position\"`"
 message = "annotation `@ {annotation}` chưa được khai báo trên bề mặt reader này"
 help = "dùng `@ {expected}` cho locale reader của tệp này"
 
+[diagnostics.PARSE018.issues.ad_pattern_route_deferred]
+message = "route dạng mẫu sau `@ {ad}` chưa được hỗ trợ"
+help = "chỉ phục vụ một route chính xác: `@ {ad} 'prefix:name'`"
+
 [diagnostics.PARSE018.issues.duplicate_nucleum]
 message = "một khai báo mang nhiều hơn một annotation `@ nucleum`"
 help = "giữ lại một annotation nucleum duy nhất"
@@ -822,6 +826,10 @@ help = "thêm một biểu thức điều kiện"
 message = "cần khối '{block}' hoặc thân '{ergo}'"
 help = "thêm '{block}' hoặc giới thiệu một câu lệnh duy nhất bằng '{ergo}'"
 
+[diagnostics.PARSE022.issues.block_absent]
+message = "cần khối '{block}' hoặc thân '{ergo}'"
+help = "thêm '{block}' hoặc giới thiệu một câu lệnh duy nhất bằng '{ergo}'"
+
 [diagnostics.PARSE026]
 message = "∴ chỉ dùng cho clausura rút gọn; dùng ergo cho thân một câu lệnh"
 help = "dùng 'ergo' cho thân một câu lệnh, hoặc đặt thân trong dấu ngoặc nhọn"
@@ -854,6 +862,10 @@ help = "kiểm tra cú pháp biểu thức"
 message = "`⇜` không nối chuỗi"
 help = "viết mỗi câu lệnh một dạng 'sink ⇜ item'; '⇜' là một lần ghi và không có kết quả để nối chuỗi"
 
+[diagnostics.PARSE030.issues.copy_into_chain]
+message = "`⇇` không nối chuỗi"
+help = "viết mỗi câu lệnh một dạng 'target ⇇ value'; '⇇' không có kết quả để nối chuỗi"
+
 [diagnostics.PARSE030.issues.ceiling_floor_delimiters]
 message = "dấu phân cách trần `⌈` và `⌉` đóng một phép lấy trần; `⌈x⌋` không phải dạng làm tròn"
 help = "viết `⌊x⌉` để làm tròn tới số nguyên gần nhất, khi hòa chọn số chẵn lân cận; viết `⌈x⌉` cho trần hoặc `⌊x⌋` cho sàn"
@@ -885,6 +897,10 @@ help = "viết hint thành mệnh đề via sau đích: `{lista}<b8, {magnitudo}
 [diagnostics.PARSE030.issues.expected_expression]
 message = "cần biểu thức"
 help = "cung cấp một biểu thức hợp lệ ở vị trí này"
+
+[diagnostics.PARSE030.issues.wrong_locale_keyword]
+message = "từ khóa '{keyword}' không được khai báo trên bề mặt trình đọc này"
+help = "dùng '{expected}' theo ngôn ngữ đọc của tệp này"
 
 [diagnostics.PARSE030.issues.expression_ad_block]
 message = "ad dạng biểu thức không được có khối"
@@ -1663,8 +1679,8 @@ message = "f64 không được hỗ trợ trong kernel nucleum"
 help = "dùng f32 cho các giá trị kernel dấu phẩy động"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
-message = "việc ghi với độ rộng {width} có thể gây lỗi trong kernel nucleum"
-help = "chứng minh việc ghi nằm trong phạm vi hoặc dùng cell bao hoặc bão hòa"
+message = "việc ghi với độ rộng {width} không thể vừa trong kernel nucleum: không giá trị nào nó tạo ra là vừa"
+help = "mọi lần thực thi việc ghi này đều gây lỗi; hãy đổi giá trị, hoặc ghi vào cell rộng hơn, cell bao hoặc bão hòa"
 
 [diagnostics.SEM008.issues.fac_machina_nested]
 message = "vùng '{fac} {machina}' không được chứa vùng '{fac} {machina}' khác"
@@ -4172,9 +4188,19 @@ radix_cubica = "căn_bậc_ba"
 exponentia = "hàm_mũ"
 logarithmus = "lôgarit_tự_nhiên"
 logarithmus_decimalis = "lôgarit_thập_phân"
-sinus = "sin"
-cosinus = "cos"
-tangens = "tan"
+sin = "sin"
+cos = "cos"
+tan = "tan"
+asin = "asin"
+acos = "acos"
+atan = "atan"
+sinh = "sinh"
+cosh = "cosh"
+tanh = "tanh"
+asinh = "asinh"
+acosh = "acosh"
+atanh = "atanh"
+atan2 = "atan2"
 activatio_relu = "kích_hoạt_relu"
 crux_entropia = "entropy_chéo"
 activatio_softmax = "kích_hoạt_softmax"
@@ -4880,9 +4906,6 @@ help = "Dùng một nguồn de; không kết hợp de với các mệnh đề l�
 message = "Các nhóm biến liên kết vòng lặp không khớp với số mệnh đề"
 help = "Viết một nhóm biến liên kết phân cách bằng dấu phẩy cho mỗi mệnh đề vòng lặp"
 
-[diagnostics.SEM008.issues.itera_nested_clause_unsupported]
-message = "Các mệnh đề vòng lặp lồng nhau chưa được hỗ trợ"
-help = "Tạm thời chỉ dùng một mệnh đề vòng lặp"
 
 [diagnostics.SEM010.issues.itera_lockstep_length_unproven]
 message = "Không thể chứng minh độ dài các nguồn chạy đồng bộ bằng nhau"
@@ -4892,25 +4915,73 @@ help = "Dùng các nguồn có độ dài bằng nhau được biết tĩnh"
 message = "Bản đồ và tập hợp không được hỗ trợ làm nguồn chạy đồng bộ"
 help = "Dùng các nguồn danh sách nối bằng {et}"
 
-[diagnostics.SEM010.issues.itera_lockstep_mixed_source_modes]
+[diagnostics.SEM008.issues.itera_lockstep_mixed_source_modes]
 message = "Mệnh đề {ex} chạy đồng bộ không thể trộn một khoảng với các nguồn có thể lặp"
 help = "Dùng mệnh đề khoảng {ab} hoặc chỉ dùng nguồn có thể lặp với {ex}"
 
-[diagnostics.SEM010.issues.itera_range_lockstep_sources_unsupported]
+[diagnostics.SEM008.issues.itera_range_lockstep_sources_unsupported]
 message = "Mệnh đề khoảng {ab} không thể nối các nguồn bằng {et}"
 help = "Viết mỗi khoảng thành một mệnh đề riêng sau dấu phẩy"
 
+[diagnostics.SEM008.issues.itera_binder_pattern_unsupported]
+message = "Mẫu liên kết của vòng lặp không được hỗ trợ"
+help = "Dùng một tên đơn giản cho mỗi nguồn range hoặc lockstep; giải cấu trúc được hỗ trợ trong vòng lặp một nguồn"
+
+[diagnostics.SEM008.issues.itera_filum_requires_single_source]
+message = "Lặp filum yêu cầu một nguồn duy nhất"
+help = "Dùng {filum} với vòng lặp một nguồn"
+
+[diagnostics.SEM008.issues.itera_lockstep_binder_pattern_unsupported]
+message = "Mẫu liên kết lockstep không được hỗ trợ"
+help = "Liên kết một tên đơn giản cho mỗi nguồn lockstep"
+
+[diagnostics.SEM010.issues.itera_apud_requires_indexed_iterable]
+message = "{apud} yêu cầu nguồn lặp có chỉ mục"
+help = "Dùng nguồn hỗ trợ lập chỉ mục tọa độ"
+
+[diagnostics.SEM010.issues.itera_source_not_iterable]
+message = "Nguồn lặp không thể lặp"
+help = "Dùng tập hợp, range hoặc nguồn có thể lặp"
+
+[diagnostics.SEM010.issues.itera_lockstep_at_coordinate_cardinality]
+message = "Lockstep chỉ nhận tối đa một tọa độ dùng chung"
+help = "Dùng nhiều nhất một tọa độ chung với {apud} trong lockstep"
+
+[diagnostics.SEM010.issues.itera_lockstep_length_mismatch]
+message = "Độ dài các nguồn lockstep không bằng nhau"
+help = "Dùng các nguồn có độ dài bằng nhau"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_binder_arity_mismatch]
+message = "Số liên kết lockstep không khớp với số nguồn"
+help = "Liên kết một tên cho mỗi nguồn lockstep"
+
+[diagnostics.SEM010.issues.itera_lockstep_source_requires_lista]
+message = "Nguồn lockstep không phải danh sách"
+help = "Dùng các nguồn danh sách trong vòng lặp lockstep"
+
+[diagnostics.SEM010.issues.itera_range_extent_binder_shadowing]
+message = "Liên kết giới hạn range che khuất liên kết khác"
+help = "Đổi tên biến liên kết để không trùng tên được dùng trong giới hạn range"
+
+[diagnostics.SEM010.issues.itera_range_mixed_source]
+message = "Lặp range trộn nguồn range với nguồn không phải range"
+help = "Chỉ dùng range sau {ab}, hoặc dùng {ex} cho nguồn danh sách"
+
+[diagnostics.SEM010.issues.itera_range_source_binder_arity_mismatch]
+message = "Số liên kết range không khớp với số nguồn"
+help = "Liên kết một tên cho mỗi nguồn range"
+
 [diagnostics.ENGINE001]
-message = 'đang chạy trên trình thông dịch MIR (chậm): {detail}'
+message = 'từ chối chạy trên trình thông dịch MIR: {detail}'
 
 [diagnostics.ENGINE001.issues.refused]
-message = 'từ chối chạy trên trình thông dịch MIR (chế độ máy thực thi nghiêm ngặt): {detail}'
+message = 'từ chối chạy trên trình thông dịch MIR: {detail}'
 
 [diagnostics.ENGINE002]
-message = 'kernel `{kernel}` chạy trên máy thực thi lane thông dịch (chậm): {detail}'
+message = 'từ chối chạy kernel `{kernel}` trên máy thực thi lane thông dịch: {detail}'
 
 [diagnostics.ENGINE002.issues.refused]
-message = 'từ chối chạy kernel `{kernel}` trên máy thực thi lane thông dịch (chế độ máy thực thi nghiêm ngặt): {detail}'
+message = 'từ chối chạy kernel `{kernel}` trên máy thực thi lane thông dịch: {detail}'
 
 [diagnostics.PARSE001.issues.adfirma_message_particle]
 message = 'cần `{mori}` trước thông điệp {adfirma}'

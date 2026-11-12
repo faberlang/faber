@@ -7,7 +7,7 @@ use super::{
     MirAggregateItem, MirAggregateKind, MirBinOp, MirBlockId, MirCollectionOp, MirConstant, MirError, MirFilumForm,
     MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirOptionOp, MirOptionUnwrapMode, MirPlace, MirProjection,
     MirStatement, MirStatementKind, MirSwitchCase, MirTerminatorKind, MirType, MirValueKind, Primitive,
-    ReductionBucket, ReductionFoldContext, Span, Symbol, Type, TypeId, i64s_from_literal_index,
+    RangeIteraLowering, ReductionBucket, ReductionFoldContext, Span, Symbol, Type, TypeId, i64s_from_literal_index,
     reduction_coordinate_type,
 };
 
@@ -16,7 +16,8 @@ impl FunctionBuilder<'_> {
     ///
     /// Absent `body` folds source elements; a body yields terms through valued
     /// `redde`, intercepted by `stmt.rs` rather than returning from the function.
-    /// Absent `group` uses one bucket; grouping requires literal result dimensions.
+    /// Absent `group` uses one bucket; a dynamic grouped sum allocates and updates its tensor
+    /// directly, while other grouped reductions require literal result dimensions.
     /// Absent `identity` uses operator-specific initial/optional-result behavior.
     /// Sequential traversal is row-major. Device lane regions build grid reductions;
     /// ungrouped non-host-kernel `filum` sums use the declared form instead.
@@ -38,11 +39,41 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         use radix_hir::HirReductionOp as Op;
+        // A written range is walked by the range loop; the checker refused every clause a
+        // range cannot carry (coordinates, groups, lanes, positional operators).
+        if matches!(source.kind, radix_hir::HirExpressionKind::Intervallum { .. }) {
+            return self.lower_range_reduction_expr(op, source, binding, body, identity, expr);
+        }
+        // A grouped reduction a device runs as a whole-grid collective.
+        let grouped_grid_op = matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min);
+        // A grouped reduction selected as the kernel's lane region takes the grid form even
+        // without a `thread lane` term: its term is then the element itself.
+        if group.is_some()
+            && filum.is_none()
+            && grouped_grid_op
+            && self.is_device_lowering()
+            && self.is_lane_region(expr)
+        {
+            return self.lower_filum_reduce_expr(
+                &FilumReduceLowering {
+                    op,
+                    form: MirFilumForm::Grid,
+                    source,
+                    group,
+                    coordinates,
+                    filum: None,
+                    binding,
+                    body,
+                    identity,
+                },
+                expr,
+            );
+        }
         // Device lane regions need reduction nodes; host kernels keep sequential folds.
         // Outside grid regions, only ungrouped sums select the declared recipe.
         if let Some(filum) = filum
             && self.is_device_lowering()
-            && (group.is_none() || matches!(op, Op::Sum | Op::Count))
+            && (group.is_none() || grouped_grid_op)
         {
             let form = if self.is_lane_region(expr) {
                 MirFilumForm::Grid
@@ -71,18 +102,35 @@ impl FunctionBuilder<'_> {
         if self.is_device_lowering() && filum.is_some() && group.is_some() {
             self.errors.push(MirError::unsupported(
                 expr.span,
-                "grouped grid reduction must be the top-level lane region",
+                if grouped_grid_op {
+                    "grouped grid reduction must be the top-level lane region"
+                } else {
+                    "a grouped `thread` reduction on the device supports sum, count, max and min"
+                },
             ));
             return None;
         }
-        if op == Op::Sum && group.is_none() {
-            // Reference execution keeps host reduction terms in an exact accumulator rather than
-            // lowering this language reduction to an ordinary rounded add loop. A flat nested form
-            // carries no authored lane binder or coordinate binders.
-            let form = if self.is_host_kernel_lowering() {
-                MirFilumForm::Nested
-            } else {
+        if op == Op::Sum
+            && group.is_none()
+            && matches!(
+                self.normalized_type(self.types.peel_access_marker(source.ty?).1),
+                Type::Tensor(..)
+            )
+            && (self.is_host_kernel_lowering() || self.is_device_lowering())
+            && matches!(
+                self.normalized_type(expr.ty?),
+                Type::Primitive(Primitive::Fractus)
+                    | Type::SizedNumeric(Primitive::Fractus, _)
+                    | Type::PolicyFloat(_, _)
+            )
+        {
+            // Float sums use the runtime reduction recipe only where a host-kernel or device
+            // reduction consumer exists. Ordinary host functions keep the portable sequential
+            // fold below, including explicit term bodies; integer sums do too.
+            let form = if self.is_device_lowering() {
                 MirFilumForm::Declared
+            } else {
+                MirFilumForm::Nested
             };
             return self.lower_filum_reduce_expr(
                 &FilumReduceLowering {
@@ -195,30 +243,81 @@ impl FunctionBuilder<'_> {
         };
         let source_value = self.lower_expr_value(source)?;
         let source_place = self.materialize_operand_place(source_value, MirType::semantic(source_ty), expr.span);
+        let bounds = self.tensor_axis_bounds(&source_place, dimensions.as_deref(), rank, expr.span)?;
         let identity = match identity {
             Some(identity) => Some(self.lower_expr_value(identity)?),
             None => None,
         };
-        let group_dims: Vec<usize> = if group.is_some() {
+        let literal_group_dims: Option<Vec<usize>> = if group.is_some() {
             let Type::Tensor(_, shape) = self.normalized_type(expr.ty?) else {
                 return None;
             };
-            i64s_from_literal_index(*shape, self.types)?
-                .into_iter()
-                .map(|dim| usize::try_from(dim).ok())
-                .collect::<Option<_>>()?
+            i64s_from_literal_index(*shape, self.types).and_then(|dims| {
+                dims.into_iter()
+                    .map(|dim| usize::try_from(dim).ok())
+                    .collect()
+            })
         } else {
-            Vec::new()
+            Some(Vec::new())
         };
-        let bucket_count = if group.is_some() {
-            group_dims.iter().product()
-        } else {
-            1
-        };
+        let dynamic_group = group.is_some() && literal_group_dims.is_none();
+        if dynamic_group && op != Op::Sum {
+            self.errors.push(MirError::unsupported(
+                expr.span,
+                "dynamic grouped reduction currently supports sum",
+            ));
+            return None;
+        }
+        let group_dims = literal_group_dims.unwrap_or_default();
         let zero = match self.types.get(accumulator_ty.semantic_id()) {
             Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => MirConstant::Float(0.0),
             Type::Primitive(Primitive::Bivalens) => MirConstant::Bool(false),
             _ => MirConstant::Int(0),
+        };
+        let dynamic_output = if dynamic_group {
+            let group = group?;
+            let keys = radix_hir::reduction_group_keys(group);
+            let mut result_bounds = Vec::with_capacity(keys.len());
+            for key in keys {
+                let radix_hir::HirExpressionKind::Path(id) = &key.kind else {
+                    self.errors
+                        .push(MirError::unsupported(key.span, "dynamic reduction key must be a coordinate"));
+                    return None;
+                };
+                let Some(axis) = coordinates
+                    .iter()
+                    .position(|(coordinate, _)| *coordinate == *id)
+                else {
+                    self.errors.push(MirError::unsupported(
+                        key.span,
+                        "dynamic reduction key is not a source coordinate",
+                    ));
+                    return None;
+                };
+                result_bounds.push(bounds[axis].clone());
+            }
+            let dims = self.reduction_indices(result_bounds, integer.semantic_id(), expr.span)?;
+            let seed = self.construct_temp(
+                MirAggregateKind::Tensor,
+                MirAggregateFields::Ordered(Vec::new()),
+                result_ty,
+                expr.span,
+            );
+            Some(self.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+                vec![seed, MirOperand::Constant(zero.clone()), dims],
+                result_ty,
+                expr.span,
+            ))
+        } else {
+            None
+        };
+        let bucket_count = if dynamic_group {
+            0
+        } else if group.is_some() {
+            group_dims.iter().product()
+        } else {
+            1
         };
         let initial = match op {
             Op::Product => match zero {
@@ -268,7 +367,7 @@ impl FunctionBuilder<'_> {
             }
             buckets.push(ReductionBucket { accumulator, score, seen, coordinates: winner });
         }
-        let error_tensor = if group.is_some() {
+        let error_tensor = if group.is_some() && !dynamic_group {
             Some(self.reduction_tensor(&buckets, result_ty, accumulator_ty, &group_dims, expr.span)?)
         } else {
             None
@@ -302,7 +401,6 @@ impl FunctionBuilder<'_> {
             self.bindings
                 .insert(*id, LocalBinding { local: element_local, ty: MirType::semantic(element) });
         }
-        let bounds = self.tensor_axis_bounds(&source_place, dimensions.as_deref(), rank, expr.span)?;
         let fold = ReductionFoldContext {
             op,
             term_ty,
@@ -313,6 +411,7 @@ impl FunctionBuilder<'_> {
             group: group.cloned(),
             group_dims: group_dims.clone(),
             error_tensor,
+            dynamic_output: dynamic_output.clone(),
             element: Some(element_local),
         };
         let previous = self.reduction_fold.replace(fold);
@@ -334,6 +433,9 @@ impl FunctionBuilder<'_> {
         self.reduction_fold = previous;
         self.bindings = saved_bindings;
         if group.is_some() {
+            if let Some(output) = dynamic_output {
+                return Some(output);
+            }
             if matches!(op, Op::Max | Op::Min) {
                 for bucket in &buckets {
                     self.reduction_empty_identity(bucket, identity.clone()?, accumulator_ty, expr.span);
@@ -403,6 +505,158 @@ impl FunctionBuilder<'_> {
             return Some(MirOperand::Temp(destination));
         }
         Some(result)
+    }
+
+    /// Lower `reduce via <op> from a ‥ b let k { … }`: one accumulator, folded by the term
+    /// body's `redde` on every step of the ordinary range loop. The loop owns the stride, the
+    /// direction and the binder, so a range reduction walks exactly what `for range` walks.
+    /// Extrema without an identity are optional unless the checker proved the range nonempty,
+    /// which shows as a non-optional result type.
+    fn lower_range_reduction_expr(
+        &mut self,
+        op: radix_hir::HirReductionOp,
+        source: &HirExpression,
+        binding: Option<&(DefId, Symbol)>,
+        body: Option<&HirBlock>,
+        identity: Option<&HirExpression>,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        use radix_hir::HirReductionOp as Op;
+        let radix_hir::HirExpressionKind::Intervallum { start, end, step, kind } = &source.kind else {
+            return None;
+        };
+        let (Some((binding, name)), Some(body)) = (binding, body) else {
+            self.errors
+                .push(MirError::unsupported(expr.span, "range reduction without a term body"));
+            return None;
+        };
+        let result_ty = MirType::semantic(expr.ty?);
+        let term = {
+            struct TermType(Option<TypeId>);
+            impl HirVisitor for TermType {
+                fn visit_stmt(&mut self, stmt: &HirStatement) {
+                    if let HirStatementKind::Redde(Some(value)) = &stmt.kind {
+                        self.0 = value.ty;
+                    }
+                    radix_hir::visit::walk_stmt(self, stmt);
+                }
+            }
+            let mut term = TermType(None);
+            term.visit_block(body);
+            term.0?
+        };
+        let term_ty = MirType::semantic(term);
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let optional = matches!(self.types.get(result_ty.semantic_id()), Type::Option(_));
+        let value_ty = match self.types.get(result_ty.semantic_id()) {
+            Type::Option(inner) => MirType::semantic(*inner),
+            _ => result_ty,
+        };
+        let accumulator_ty = match op {
+            Op::All | Op::Any => boolean,
+            Op::Max | Op::Min => term_ty,
+            _ => value_ty,
+        };
+        let zero = match self.types.get(accumulator_ty.semantic_id()) {
+            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => MirConstant::Float(0.0),
+            Type::Primitive(Primitive::Bivalens) => MirConstant::Bool(false),
+            _ => MirConstant::Int(0),
+        };
+        let initial = match op {
+            Op::Product => match zero {
+                MirConstant::Float(_) => MirConstant::Float(1.0),
+                _ => MirConstant::Int(1),
+            },
+            Op::All => MirConstant::Bool(true),
+            _ => zero.clone(),
+        };
+        let accumulator = self.push_temp(accumulator_ty, expr.span);
+        self.assign(
+            MirPlace::temp(accumulator),
+            MirOperand::Constant(initial),
+            accumulator_ty,
+            expr.span,
+        );
+        let score = self.push_temp(term_ty, expr.span);
+        let score_zero = match self.types.get(term) {
+            Type::Primitive(Primitive::Bivalens) => MirConstant::Bool(false),
+            Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => MirConstant::Float(0.0),
+            _ => MirConstant::Int(0),
+        };
+        self.assign(MirPlace::temp(score), MirOperand::Constant(score_zero), term_ty, expr.span);
+        let seen = self.push_temp(boolean, expr.span);
+        self.assign(
+            MirPlace::temp(seen),
+            MirOperand::Constant(MirConstant::Bool(false)),
+            boolean,
+            expr.span,
+        );
+        let bucket = ReductionBucket { accumulator, score, seen, coordinates: Vec::new() };
+        let fold = ReductionFoldContext {
+            op,
+            term_ty,
+            accumulator_ty,
+            buckets: vec![bucket.clone()],
+            coordinates: Vec::new(),
+            coordinate_ty: value_ty,
+            group: None,
+            group_dims: Vec::new(),
+            error_tensor: None,
+            dynamic_output: None,
+            element: None,
+        };
+        let previous = self.reduction_fold.replace(fold);
+        let lowered = self.lower_range_itera(&RangeIteraLowering {
+            binding: *binding,
+            name: *name,
+            mutable: false,
+            start,
+            end,
+            step: step.as_deref(),
+            identity,
+            kind: *kind,
+            body,
+            span: expr.span,
+        });
+        self.reduction_fold = previous;
+        let identity = lowered?.identity;
+        if matches!(op, Op::Max | Op::Min) {
+            if let Some(identity) = identity {
+                self.reduction_empty_identity(&bucket, identity, accumulator_ty, expr.span);
+            } else if optional {
+                let destination = self.push_temp(result_ty, expr.span);
+                let nonempty = self.fresh_block(expr.span);
+                let empty = self.fresh_block(expr.span);
+                let join = self.fresh_block(expr.span);
+                self.terminate_current(
+                    MirTerminatorKind::Branch {
+                        condition: MirOperand::Temp(seen),
+                        then_block: nonempty,
+                        else_block: empty,
+                    },
+                    expr.span,
+                );
+                self.switch_to(nonempty);
+                let some = self.assign_temp(
+                    MirValueKind::Option(MirOptionOp::Some(MirOperand::Temp(accumulator))),
+                    result_ty,
+                    expr.span,
+                );
+                self.assign(MirPlace::temp(destination), some, result_ty, expr.span);
+                self.terminate_current(MirTerminatorKind::Goto(join), expr.span);
+                self.switch_to(empty);
+                self.assign(
+                    MirPlace::temp(destination),
+                    MirOperand::Constant(MirConstant::Nil),
+                    result_ty,
+                    expr.span,
+                );
+                self.terminate_current(MirTerminatorKind::Goto(join), expr.span);
+                self.switch_to(join);
+                return Some(MirOperand::Temp(destination));
+            }
+        }
+        Some(MirOperand::Temp(accumulator))
     }
 
     /// Materialize bucket accumulators in row-major order with `TensorFromFlat`.
@@ -686,6 +940,48 @@ impl FunctionBuilder<'_> {
                 keys.push(key);
             }
             let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+            if let Some(output) = &fold.dynamic_output {
+                let Some(key_ty) = radix_hir::reduction_group_keys(group)
+                    .first()
+                    .and_then(|key| key.ty)
+                else {
+                    return;
+                };
+                let Some(indices) = self.reduction_indices(keys, key_ty, span) else {
+                    return;
+                };
+                let Some(option_ty) = self
+                    .types
+                    .find_equal(&Type::Option(fold.accumulator_ty.semantic_id()))
+                else {
+                    self.errors
+                        .push(MirError::missing_type(span, "dynamic reduction bucket option"));
+                    return;
+                };
+                let previous = self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                    vec![output.clone(), indices.clone()],
+                    MirType::semantic(option_ty),
+                    span,
+                );
+                let previous = self.assign_temp(
+                    MirValueKind::Option(MirOptionOp::Unwrap { value: previous, mode: MirOptionUnwrapMode::Assume }),
+                    fold.accumulator_ty,
+                    span,
+                );
+                let next = self.assign_temp(
+                    MirValueKind::Binary { op: MirBinOp::Add, lhs: previous, rhs: value },
+                    fold.accumulator_ty,
+                    span,
+                );
+                self.runtime_call_value(
+                    MirIntrinsic::Collection(MirCollectionOp::TensorSet),
+                    vec![output.clone(), indices, next],
+                    MirType::semantic(self.types.primitive(Primitive::Vacuum)),
+                    span,
+                );
+                return;
+            }
             let join = self.fresh_block(span);
             for (index, bucket) in fold.buckets.iter().enumerate() {
                 let selected = self.fresh_block(span);

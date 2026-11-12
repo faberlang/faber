@@ -1,0 +1,20 @@
++++ toml
+term = "approx-f32-integer-llvm-regression"
+kind = "conformance"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "sit_decl", "type_annotation", "owned_type", "base_type", "width_type_sugar", "expression", "literal", "equality", "equality_tail"]
+category = "comparison"
+canonical = false
+summary = "An integer and f32 approximate comparison must not select f64 mixed LLVM lowering."
+syntax = "<integer> ≈ <f32>"
+related = ["≈", "f32", "llvm"]
+locale = "en"
+
++++ faber
+main {
+    mut f32 f ← 1.0
+    mut int i ← 1
+    print i ≈ f
+}
+
++++ text stdout
+true

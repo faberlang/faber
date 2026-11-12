@@ -130,7 +130,7 @@ impl BackendLeaf {
     /// Returns `Some` only for Metal and CUDA; AMD and unknown IDs return `None`. This conversion
     /// does not check Cargo features, runtime availability, or target capabilities.
     #[must_use]
-    pub fn from_fmir_backend(backend: FmirDeviceBackend) -> Option<Self> {
+    pub fn from_fmir_backend(backend: &FmirDeviceBackend) -> Option<Self> {
         match backend {
             FmirDeviceBackend::Metal => Some(Self::Metal),
             FmirDeviceBackend::Cuda => Some(Self::Cuda),
@@ -1360,6 +1360,7 @@ fn plan_spelling(plan: &CollectionKernelPlan) -> &'static str {
     match plan {
         CollectionKernelPlan::Elementwise => "elementwise",
         CollectionKernelPlan::TiledMatMul(_) => "tiled-matmul",
+        CollectionKernelPlan::SharedInputGemv(_) => "shared-input-gemv",
         CollectionKernelPlan::TreeReduction(_) => "tree-reduction",
         CollectionKernelPlan::Transpose(_) => "transpose",
         CollectionKernelPlan::AxisReduction(_) => "axis-reduction",

@@ -533,9 +533,9 @@ fn validate_shim(
 
 /// Render exact callable wrappers from the owning analyzed units. Empty function
 /// maps need no Rust proof; otherwise only the literal `rust` key is supported.
-/// Rendering errors accumulate, and shape-only mode stops before Cargo execution. Contract files
-/// and definition IDs originate in `collect_binding_contracts` on this same package; missing
-/// route/unit lookups are skipped here rather than reported as a second analysis failure.
+/// Rendering errors accumulate, and shape-only mode stops before Cargo execution. Route/unit
+/// lookups are invariants established by route validation and contract collection; a broken
+/// lookup is reported rather than silently omitting a requested probe.
 #[allow(clippy::too_many_arguments)]
 #[cfg(feature = "hir-rust")]
 fn prove_rust_bindings(
@@ -568,9 +568,28 @@ fn prove_rust_bindings(
     let mut diagnostics = Vec::new();
     for (index, (key, binding)) in manifest.functions.iter().enumerate() {
         let Some(declaration) = by_key.get(key.as_str()).copied() else {
+            diagnostics.push(
+                crate::package_diagnostic_error(format!(
+                    "binding `{key}` has no matching analyzed declaration"
+                ))
+                .with_phase(DiagnosticPhase::Analysis)
+                .with_file(binding_path.display().to_string())
+                .with_arg("issue", "binding_probe_declaration_missing")
+                .with_arg("binding", key.clone()),
+            );
             continue;
         };
         let Some((_, unit)) = package.node_by_path(&declaration.file) else {
+            diagnostics.push(
+                crate::package_diagnostic_error(format!(
+                    "binding `{key}` has no owning analyzed source unit"
+                ))
+                .with_phase(DiagnosticPhase::Analysis)
+                .with_file(declaration.file.display().to_string())
+                .with_span(declaration.span)
+                .with_arg("issue", "binding_probe_unit_missing")
+                .with_arg("binding", key.clone()),
+            );
             continue;
         };
         match render_binding_probe(

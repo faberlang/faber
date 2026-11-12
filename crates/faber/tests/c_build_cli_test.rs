@@ -91,6 +91,7 @@ kind = "bin"
 }
 
 #[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn two_file_c_build_output_matches_the_runner() {
     if host_c_compiler().is_none() {
         eprintln!(

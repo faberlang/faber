@@ -1,0 +1,357 @@
+//! Behavior proofs for the host-tensor registry, collector and arithmetic.
+
+use super::{
+    __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_duplicate, __faber_clif_v1_tensor_get,
+    __faber_clif_v1_tensor_lift, __faber_clif_v1_tensor_matmul, __faber_clif_v1_tensor_set,
+    __faber_clif_v1_tensor_sum, DenseKind, TAG_FLOAT, TAG_INT, Tensor, TensorHost, host,
+};
+use crate::arena_region::{RegionAllocator, collect};
+use crate::{Arena, List, list_new_from, test_arena_ptr};
+
+/// The test arena pointer; one arena per test thread.
+fn arena() -> *const Arena {
+    test_arena_ptr()
+}
+
+fn allocator() -> RegionAllocator {
+    // SAFETY: the test's thread-local arena outlives all tensors and hosts.
+    unsafe { RegionAllocator::new(arena()) }
+}
+
+/// A shape list handle of integer cells.
+fn shape_list(arena: *const Arena, extents: &[i64]) -> *mut List {
+    let cells: Vec<(i32, i64)> = extents.iter().map(|&extent| (TAG_INT, extent)).collect();
+    list_new_from(arena, &cells)
+}
+
+/// Create one filled f64 tensor and return its handle.
+fn f64_tensor(arena: *const Arena, fill: f64, shape: &[i64]) -> i64 {
+    let fill_bits = fill.to_bits() as i64;
+    // SAFETY: the test arena is live; the shape list is a live handle.
+    unsafe {
+        __faber_clif_v1_tensor_create(arena, TAG_FLOAT, fill_bits, shape_list(arena, shape), 1)
+    }
+}
+
+/// One tensor's element as f64.
+fn element(arena: *const Arena, handle: i64, index: &[i64]) -> f64 {
+    let cells: Vec<(i32, i64)> = index.iter().map(|&i| (TAG_INT, i)).collect();
+    let index = list_new_from(arena, &cells);
+    // SAFETY: live handles for the call.
+    let bits = unsafe { __faber_clif_v1_tensor_get(arena, handle, index) };
+    f64::from_bits(bits as u64)
+}
+
+/// A collection is due after enough registrations; force one for the test.
+fn force_collection(host: &mut TensorHost) {
+    host.registered_since_collection = usize::MAX;
+}
+
+/// Handles are generational: a freed slot's old handle stops resolving instead of
+/// naming the tensor that reuses the slot.
+#[test]
+fn freed_handles_stop_resolving_by_generation() {
+    let mut host = TensorHost::new(allocator());
+    let first = host.register(
+        Tensor::filled(
+            allocator(),
+            DenseKind::F64,
+            (TAG_FLOAT, f64::to_bits(0.0) as i64),
+            collect(allocator(), [1]),
+        )
+        .unwrap(),
+    );
+    force_collection(&mut host);
+    host.collect_if_due(&[]);
+    assert!(host.live(first).is_none());
+    let second = host.register(
+        Tensor::filled(
+            allocator(),
+            DenseKind::F64,
+            (TAG_FLOAT, f64::to_bits(0.0) as i64),
+            collect(allocator(), [1]),
+        )
+        .unwrap(),
+    );
+    assert_ne!(first, second);
+    assert!(host.live(second).is_some());
+}
+
+/// A root frame keeps its tensors across a collection; closing it lets the next
+/// collection free them.
+#[test]
+fn root_frames_keep_tensors_across_collections() {
+    let arena = arena();
+    // SAFETY: the test arena is live for the whole test.
+    let handle = unsafe { host(arena) }.register(
+        Tensor::filled(
+            allocator(),
+            DenseKind::F64,
+            (TAG_FLOAT, f64::to_bits(1.0) as i64),
+            collect(allocator(), [1]),
+        )
+        .unwrap(),
+    );
+    // SAFETY: the test arena is live; one word is within the root stack.
+    let frame = unsafe { host(arena) }.roots.enter(1).expect("root frame");
+    // SAFETY: the frame is one word inside the allocation.
+    unsafe { *frame = handle };
+    force_collection(unsafe { host(arena) });
+    unsafe { host(arena) }.collect_if_due(&[]);
+    assert!(
+        unsafe { host(arena) }.live(handle).is_some(),
+        "rooted tensor survives"
+    );
+    unsafe { host(arena) }.roots.leave(frame);
+    force_collection(unsafe { host(arena) });
+    unsafe { host(arena) }.collect_if_due(&[]);
+    assert!(
+        unsafe { host(arena) }.live(handle).is_none(),
+        "unrooted tensor frees"
+    );
+}
+
+/// A pinned tensor survives collections forever, as an aggregate-stored handle must.
+#[test]
+fn pinned_tensors_survive_collections() {
+    let arena = arena();
+    // SAFETY: the test arena is live for the whole test.
+    let handle = unsafe { host(arena) }.register(
+        Tensor::filled(
+            allocator(),
+            DenseKind::F64,
+            (TAG_FLOAT, f64::to_bits(2.0) as i64),
+            collect(allocator(), [1]),
+        )
+        .unwrap(),
+    );
+    assert!(unsafe { host(arena) }.pin(handle));
+    for _ in 0..3 {
+        force_collection(unsafe { host(arena) });
+        unsafe { host(arena) }.collect_if_due(&[]);
+    }
+    assert!(unsafe { host(arena) }.live(handle).is_some());
+}
+
+/// Elementwise add over two tensors, read back by coordinate.
+#[test]
+fn tensor_lift_adds_two_tensors() {
+    let arena = arena();
+    let left = f64_tensor(arena, 2.0, &[2, 3]);
+    let right = f64_tensor(arena, 3.5, &[2, 3]);
+    // SAFETY: live arena; both handles name registry tensors.
+    let sum = unsafe { __faber_clif_v1_tensor_lift(arena, 0, 19, left, 19, right, 1) };
+    for row in 0..2 {
+        for column in 0..3 {
+            assert_eq!(element(arena, sum, &[row, column]), 5.5);
+        }
+    }
+}
+
+/// A scalar operand broadcasts over the whole tensor.
+#[test]
+fn tensor_lift_broadcasts_a_scalar() {
+    let arena = arena();
+    let tensor = f64_tensor(arena, 1.5, &[4]);
+    let scalar = 3.0_f64.to_bits() as i64;
+    // SAFETY: live arena; the handle names a registry tensor.
+    let product =
+        unsafe { __faber_clif_v1_tensor_lift(arena, 2, 19, tensor, TAG_FLOAT, scalar, 1) };
+    for index in 0..4 {
+        assert_eq!(element(arena, product, &[index]), 4.5);
+    }
+}
+
+/// An integer tensor and a float scalar compute in the float domain and store
+/// rounded once at the result width.
+#[test]
+fn tensor_lift_widens_int_tensor_by_float_scalar() {
+    let arena = arena();
+    let tensor = f64_tensor_of_ints(arena, &[3]);
+    let scalar = 0.5_f64.to_bits() as i64;
+    // SAFETY: live arena; the handle names a registry tensor.
+    let sum = unsafe { __faber_clif_v1_tensor_lift(arena, 0, 19, tensor, TAG_FLOAT, scalar, 1) };
+    assert_eq!(element(arena, sum, &[0]), 3.5);
+}
+
+/// One i64-kind tensor filled from integer cells.
+fn f64_tensor_of_ints(arena: *const Arena, values: &[i64]) -> i64 {
+    // SAFETY: live arena; the shape list is a live handle.
+    let tensor = unsafe {
+        __faber_clif_v1_tensor_create(
+            arena,
+            TAG_INT,
+            0,
+            shape_list(arena, &[values.len() as i64]),
+            3,
+        )
+    };
+    for (index, value) in values.iter().enumerate() {
+        let cells: Vec<(i32, i64)> = vec![(TAG_INT, i64::try_from(index).unwrap())];
+        let index = list_new_from(arena, &cells);
+        // SAFETY: live arena and handles; the store fits i64.
+        unsafe { __faber_clif_v1_tensor_set(arena, tensor, index, TAG_INT, *value) };
+    }
+    tensor
+}
+
+/// The matrix product follows the interpreter's i/k/j accumulation, which the
+/// checksum oracle observes; prove it on a small known product.
+#[test]
+fn tensor_matmul_multiplies_rank_two() {
+    let arena = arena();
+    let left = f64_tensor(arena, 2.0, &[2, 2]);
+    let right = f64_tensor(arena, 3.0, &[2, 2]);
+    // SAFETY: live arena; both handles name registry tensors.
+    let product = unsafe { __faber_clif_v1_tensor_matmul(arena, left, right, 1) };
+    assert_eq!(element(arena, product, &[0, 0]), 12.0);
+    assert_eq!(element(arena, product, &[1, 1]), 12.0);
+}
+
+/// The float sum is the exact dyadic sum rounded once, not the naive left fold:
+/// these terms lose the ones to cancellation in a naive sum.
+#[test]
+fn tensor_sum_is_exact_dyadic() {
+    let arena = arena();
+    let tensor = f64_tensor(arena, 0.0, &[4]);
+    let terms = [1.0e100_f64, 1.0, -1.0e100, 1.0];
+    for (index, term) in terms.iter().enumerate() {
+        let cells: Vec<(i32, i64)> = vec![(TAG_INT, index as i64)];
+        let index = list_new_from(arena, &cells);
+        // SAFETY: live arena and handles; the store is a float cell.
+        unsafe {
+            __faber_clif_v1_tensor_set(arena, tensor, index, TAG_FLOAT, term.to_bits() as i64);
+        }
+    }
+    // SAFETY: live arena; the handle names a registry tensor.
+    let bits = unsafe { __faber_clif_v1_tensor_sum(arena, tensor, 1) };
+    assert_eq!(
+        f64::from_bits(bits as u64),
+        2.0,
+        "exact dyadic sum keeps the lost ones"
+    );
+}
+
+/// A copy binding is independent storage: writes through one name never cross.
+#[test]
+fn tensor_duplicate_keeps_stores_independent() {
+    let arena = arena();
+    let source = f64_tensor(arena, 1.5, &[4]);
+    // SAFETY: live arena; the handle names a registry tensor.
+    let copy = unsafe { __faber_clif_v1_tensor_duplicate(arena, source) };
+    let cells: Vec<(i32, i64)> = vec![(TAG_INT, 0)];
+    let index = list_new_from(arena, &cells);
+    // SAFETY: live arena and handles; the store is a float cell.
+    unsafe { __faber_clif_v1_tensor_set(arena, copy, index, TAG_FLOAT, f64::to_bits(9.0) as i64) };
+    assert_eq!(element(arena, source, &[0]), 1.5, "source keeps its value");
+    assert_eq!(element(arena, copy, &[0]), 9.0, "copy takes the store");
+}
+
+/// Batched matmul with a prefix right operand broadcasts the right's matrices
+/// across the left's trailing batch axis, and each batch's values stay
+/// independent. Two batches, distinct rights, distinct expected dots.
+#[test]
+fn batched_matmul_broadcasts_the_prefix_right() {
+    let arena = arena();
+    // left: two batches of [[1, 2]] (shape [2, 1, 2]); right: one rank-two
+    // matrix [[3], [5]] (shape [2, 1], no batch axes) broadcast to both batches.
+    let left = f64_tensor(arena, 0.0, &[2, 1, 2]);
+    let right = f64_tensor(arena, 0.0, &[2, 1]);
+    let set = |handle: i64, index: &[i64], value: f64| {
+        let cells: Vec<(i32, i64)> = index.iter().map(|&i| (TAG_INT, i)).collect();
+        let index = list_new_from(arena, &cells);
+        // SAFETY: live arena and handles; the store is a float cell.
+        unsafe {
+            __faber_clif_v1_tensor_set(arena, handle, index, TAG_FLOAT, f64::to_bits(value) as i64);
+        }
+    };
+    // Batch zero: [[1, 2]]; batch one: [[10, 20]].
+    set(left, &[0, 0, 0], 1.0);
+    set(left, &[0, 0, 1], 2.0);
+    set(left, &[1, 0, 0], 10.0);
+    set(left, &[1, 0, 1], 20.0);
+    set(right, &[0, 0], 3.0);
+    set(right, &[1, 0], 5.0);
+    // SAFETY: live arena; both handles name registry tensors.
+    let product = unsafe { __faber_clif_v1_tensor_matmul(arena, left, right, 1) };
+    // Batch zero: 1*3 + 2*5 = 13; batch one: 10*3 + 20*5 = 130.
+    assert_eq!(element(arena, product, &[0, 0, 0]), 13.0);
+    assert_eq!(element(arena, product, &[1, 0, 0]), 130.0);
+}
+
+/// Collection must recycle payloads, not merely invalidate handles while
+/// retaining every allocation until the program exits.
+#[test]
+fn collectible_tensor_storage_plateaus_and_live_payloads_stay_independent() {
+    let arena = Arena::new();
+    // SAFETY: this local arena stays stationary until the host and all its
+    // region-backed objects are dropped by arena teardown.
+    let alloc = unsafe { RegionAllocator::new(&raw const arena) };
+    let host = unsafe { host(&raw const arena) };
+    let make =
+        || Tensor::filled(alloc, DenseKind::I64, (TAG_INT, 7), collect(alloc, [256])).unwrap();
+    let pinned = host.register(make());
+    assert!(host.pin(pinned));
+    let mut plateau = 0;
+    for round in 0..100 {
+        let mut last = 0;
+        for _ in 0..64 {
+            last = host.register(make());
+        }
+        force_collection(host);
+        host.collect_if_due(&[]);
+        assert!(host.live(last).is_none());
+        assert!(host.get(pinned).cells.iter().all(|&cell| cell == 7));
+        if round == 2 {
+            plateau = arena.allocations();
+        } else if round > 2 {
+            assert_eq!(arena.allocations(), plateau);
+        }
+    }
+}
+
+#[test]
+fn decoded_tensor_series_borrow_existing_operand_storage() {
+    let floats = super::Operand::Tensor {
+        shape: collect(allocator(), [2]),
+        floats: Some(vec![1.0, 2.0]),
+        ints: None,
+    };
+    assert!(matches!(
+        super::float_series(&floats, 2),
+        std::borrow::Cow::Borrowed(_)
+    ));
+    let ints = super::Operand::Tensor {
+        shape: collect(allocator(), [2]),
+        floats: None,
+        ints: Some(vec![1, 2]),
+    };
+    assert!(matches!(
+        super::int_series(&ints, 2),
+        std::borrow::Cow::Borrowed(_)
+    ));
+    let widened = super::float_series(&ints, 2);
+    assert_eq!(widened[0].to_bits(), 1.0_f64.to_bits());
+    assert_eq!(widened[1].to_bits(), 2.0_f64.to_bits());
+}
+
+#[test]
+fn nested_lane_copies_keep_independent_collectible_buffers() {
+    let arena = Arena::new();
+    // SAFETY: the stationary arena outlives both handles and owns their host.
+    let alloc = unsafe { RegionAllocator::new(&raw const arena) };
+    let lanes = crate::arena_region::repeated(alloc, collect(alloc, [(TAG_INT, 7)]), 2);
+    let tensor = Tensor {
+        kind: DenseKind::F64,
+        shape: collect(alloc, [2]),
+        cells: crate::arena_region::RegionVec::new_in(alloc),
+        lanes: Some(lanes),
+    };
+    let source = unsafe { host(&raw const arena) }.register(tensor);
+    let copy = unsafe { __faber_clif_v1_tensor_duplicate(&raw const arena, source) };
+    let host = unsafe { host(&raw const arena) };
+    host.get_mut(copy).lanes.as_mut().unwrap()[0][0].1 = 99;
+    assert_eq!(host.get(source).lanes.as_ref().unwrap()[0][0].1, 7);
+    assert_eq!(host.get(copy).lanes.as_ref().unwrap()[0][0].1, 99);
+    assert_eq!(host.get(copy).lanes.as_ref().unwrap()[1][0].1, 7);
+}

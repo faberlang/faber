@@ -194,25 +194,10 @@ fn wasm_displays_a_list_of_bits_in_module_at_full_width() {
 
 #[cfg(feature = "mir-wasm")]
 #[test]
-fn wasm_refuses_display_of_a_nested_list_of_bits_by_name() {
-    let source = "incipit {\nsit lista<b8> xs ← [0x00]\nsit lista<lista<b8>> ys ← [xs, xs]\nnota ys\n}\n";
-    let session = Session::new(
-        Config::default()
-            .with_latin_locale()
-            .with_target(Target::MirWasm)
-            .with_dev_locale_root(),
-    );
-    let result = crate::driver::compile(&session, "<test>", source, ModuleCompileRequest::default());
-    assert!(result.output.is_none(), "{:?}", result.diagnostics);
-    let issue = "mir_wasm_bits_collection_display_unsupported";
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.issue() == Some(issue)),
-        "{:?}",
-        result.diagnostics
-    );
+fn wasm_displays_nested_list_of_bits_by_name() {
+    let text = wasm_text("sit lista<b8> xs ← [0x00]\nsit lista<lista<b8>> ys ← [xs, xs]\nnota ys");
+    assert!(text.contains("$faber_bits_nested_list_hex_2"), "{text}");
+    assert!(text.contains("$faber_bits_list_hex_2"), "{text}");
 }
 
 #[cfg(feature = "mir-sexp")]

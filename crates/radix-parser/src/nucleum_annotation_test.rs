@@ -4,11 +4,13 @@
 //! an untyped name/argument. Standalone `@ fragment` stays the graphics
 //! annotation.
 
-use crate::test_support::{ParseExpectation, assert_parse_error_matches, parse_ok, symbol_name};
+use crate::test_support::{
+    ParseExpectation, assert_parse_error_matches_la, parse_ok_la, symbol_name,
+};
 use radix_syntax::AnnotationKind;
 
 fn first_annotation_kind(source: &str) -> AnnotationKindSnapshot {
-    let result = parse_ok(source);
+    let result = parse_ok_la(source);
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1, "expected one statement");
     assert_eq!(
@@ -57,7 +59,7 @@ fn parses_kernel_fragment_sugar_as_structured_modifier() {
 
 #[test]
 fn kernel_fragment_sugar_is_not_untyped_argument() {
-    let result = parse_ok("@ nucleum fragment\nfunctio h() → vacuum { }\n");
+    let result = parse_ok_la("@ nucleum fragment\nfunctio h() → vacuum { }\n");
     let program = result.program.as_ref().expect("program");
     match &program.statements[0].annotations[0].kind {
         AnnotationKind::Nucleum(nucleum) => assert!(nucleum.is_fragment),
@@ -72,7 +74,7 @@ fn kernel_fragment_sugar_is_not_untyped_argument() {
 
 #[test]
 fn rejects_same_line_kernel_fragment_sugar_before_functio() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "@ nucleum fragment functio h() → vacuum { }\n",
         ParseExpectation::Args(&[
             ("issue", "unexpected_annotation_token"),
@@ -129,7 +131,7 @@ fn parses_kernel_braced_fragment_falsum_as_structured_entry() {
 
 #[test]
 fn rejects_removed_lane_sugar_with_the_migration_issue() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "@ nucleum lane \"position\"\nfunctio k() → vacuum { }\n",
         ParseExpectation::Args(&[("issue", "nucleum_lane_removed"), ("name", "position")]),
     );
@@ -137,7 +139,7 @@ fn rejects_removed_lane_sugar_with_the_migration_issue() {
 
 #[test]
 fn rejects_removed_lane_beside_fragment_in_braced_form() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "@ nucleum { lane = \"position\", fragment = verum }\nfunctio k() → vacuum { }\n",
         ParseExpectation::Args(&[("issue", "nucleum_lane_removed"), ("name", "position")]),
     );
@@ -145,7 +147,7 @@ fn rejects_removed_lane_beside_fragment_in_braced_form() {
 
 #[test]
 fn rejects_unexpected_token_after_kernel_sugar() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "@ nucleum 5\nfunctio k() → vacuum { }\n",
         ParseExpectation::Args(&[
             ("issue", "unexpected_annotation_token"),
@@ -156,7 +158,7 @@ fn rejects_unexpected_token_after_kernel_sugar() {
 
 #[test]
 fn rejects_an_unknown_word_after_kernel_as_an_unknown_tier() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "@ nucleum ignotum\nfunctio k() → vacuum { }\n",
         ParseExpectation::Args(&[("issue", "unknown_nucleum_tier"), ("name", "ignotum")]),
     );
@@ -164,7 +166,7 @@ fn rejects_an_unknown_word_after_kernel_as_an_unknown_tier() {
 
 #[test]
 fn rejects_unexpected_token_after_kernel_fragment_sugar() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "@ nucleum fragment 5\nfunctio h() → vacuum { }\n",
         ParseExpectation::Args(&[
             ("issue", "unexpected_annotation_token"),
@@ -174,7 +176,7 @@ fn rejects_unexpected_token_after_kernel_fragment_sugar() {
 }
 
 fn kernel_tier(source: &str) -> radix_syntax::KernelTier {
-    let result = parse_ok(source);
+    let result = parse_ok_la(source);
     let program = result.program.as_ref().expect("program");
     match &program.statements[0].annotations[0].kind {
         AnnotationKind::Nucleum(nucleum) => nucleum.tier,
@@ -201,7 +203,7 @@ fn kernel_tier_words_parse_to_their_tier() {
 
 #[test]
 fn a_second_tier_word_is_a_duplicate_tier() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "@ nucleum laxus intutus\nfunctio k() → vacuum { }\n",
         ParseExpectation::Args(&[("issue", "duplicate_nucleum_tier")]),
     );
@@ -213,7 +215,7 @@ fn a_tier_beside_fragment_is_refused_in_either_order() {
         "@ nucleum fragment laxus\nfunctio k() → vacuum { }\n",
         "@ nucleum laxus fragment\nfunctio k() → vacuum { }\n",
     ] {
-        assert_parse_error_matches(
+        assert_parse_error_matches_la(
             source,
             ParseExpectation::Args(&[("issue", "nucleum_tier_on_fragment")]),
         );
@@ -222,7 +224,7 @@ fn a_tier_beside_fragment_is_refused_in_either_order() {
 
 #[test]
 fn the_braced_form_takes_no_tier_field() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "@ nucleum { laxus = verum }\nfunctio k() → vacuum { }\n",
         ParseExpectation::Args(&[("issue", "invalid_nucleum_field")]),
     );

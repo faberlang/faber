@@ -18,6 +18,10 @@ const SEMANTIC_CATALOG: &str = include_str!("../../radix-semantic/src/catalog_se
 const SYNTAX_CATALOG: &str = include_str!("../../radix-semantic/src/catalog_syntax.rs");
 
 const INSTALLED_LOCALES: &[&str] = &["en", "la", "ar", "hi", "th-TH", "vi", "zh-Hans", "zh-Hant"];
+const GAS001_ISSUES: &[&str] = &[
+    "generic_air_instance_provider_missing",
+    "generic_air_library_import_missing",
+];
 const SEM008_ISSUES: &[&str] = &["callable_posture_conflict", "comment_without_owner"];
 /// SEM064 issues raised by build-time evaluation, outside the catalog `match`.
 const SEM064_ISSUES: &[&str] = &["praefixum_import_unavailable"];
@@ -213,6 +217,7 @@ fn en_and_la_cover_every_catalog_issue_key() {
     catalog_issues.insert(radix_lexer::HOMOGLYPH_ISSUE.to_owned());
     catalog_issues.extend(SEM008_ISSUES.iter().map(|issue| (*issue).to_owned()));
     catalog_issues.extend(SEM064_ISSUES.iter().map(|issue| (*issue).to_owned()));
+    catalog_issues.extend(GAS001_ISSUES.iter().map(|issue| (*issue).to_owned()));
 
     let en = owned_installed_pack("en");
     let la = owned_installed_pack("la");
@@ -232,6 +237,49 @@ fn en_and_la_cover_every_catalog_issue_key() {
             issue_families(&la, issue),
             "en and la must keep {issue} under the same diagnostic code"
         );
+    }
+}
+
+#[test]
+fn gas001_is_a_catalogued_diagnostic_code() {
+    assert!(
+        radix_semantic::all_diagnostic_specs()
+            .iter()
+            .any(|spec| spec.code == "GAS001"),
+        "GAS001 must be included in the diagnostic catalog"
+    );
+
+    for locale in ["en", "la"] {
+        let path = crate::locale::workspace_locale_pack_path(locale);
+        let source =
+            std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read installed {locale} pack: {err:?}"));
+        let pack: toml::Value = toml::from_str(&source)
+            .unwrap_or_else(|err| panic!("installed {locale} pack should be valid TOML: {err:?}"));
+        let gas001 = pack
+            .get("diagnostics")
+            .and_then(|diagnostics| diagnostics.get("GAS001"))
+            .unwrap_or_else(|| panic!("{locale} needs its own GAS001 family"));
+        assert!(
+            gas001
+                .get("message")
+                .and_then(toml::Value::as_str)
+                .is_some(),
+            "{locale} GAS001 needs a base message"
+        );
+        for issue in GAS001_ISSUES {
+            let row = gas001
+                .get("issues")
+                .and_then(|issues| issues.get(*issue))
+                .unwrap_or_else(|| panic!("{locale} needs GAS001.issues.{issue}"));
+            for field in ["message", "help"] {
+                assert!(
+                    row.get(field)
+                        .and_then(toml::Value::as_str)
+                        .is_some_and(|text| !text.trim().is_empty()),
+                    "{locale} GAS001.{issue} needs a nonempty {field}"
+                );
+            }
+        }
     }
 }
 

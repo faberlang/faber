@@ -7,7 +7,7 @@
 //! source count, reorder the lists, or turn the product into lockstep iteration.
 //!
 //! Each source is checked through `intervallum.rs` with direct steps permitted. Its bound type
-//! becomes the corresponding binder type, recorded with nonmutable checker metadata.
+//! becomes the corresponding binder type, with mutability inherited from the loop head.
 //! `flow_range_produce.rs` seeds integer interval facts for the body. Ranges and binders must
 //! have equal counts, and a binder spelling must not also name a path in any extent. These rules
 //! diagnose ambiguous or malformed input; they do not prevent the recovery walk from installing
@@ -28,7 +28,7 @@ use radix_lexer::Span;
 
 /// Every source must have an interval type; a non-range member diagnoses here.
 const ISSUE_ITERA_RANGE_MIXED_SOURCE: &str = "itera_range_mixed_source";
-/// N ranges bind N binders; a count mismatch never binds partially.
+/// Source and binder counts must match; recovery installs only paired bindings.
 const ISSUE_ITERA_RANGE_SOURCE_BINDER_ARITY_MISMATCH: &str =
     "itera_range_source_binder_arity_mismatch";
 /// A binder spelling may not also name an extent reference.
@@ -77,6 +77,7 @@ pub(super) fn check_range_product_expr(
     checker: &mut TypeChecker<'_>,
     ranges: &mut [HirExpression],
     bindings: &[(DefId, Symbol)],
+    mutable: bool,
     body: &mut HirBlock,
     span: Span,
 ) -> TypeId {
@@ -143,7 +144,7 @@ pub(super) fn check_range_product_expr(
 
     checker.push_scope();
     for ((def_id, _), element) in bindings.iter().zip(element_tys.iter()) {
-        checker.insert_binding(*def_id, *element);
+        checker.insert_binding_with_scalar(*def_id, *element, false, mutable);
     }
     // Seeding hands each binder to the integer-interval flow facts, so the
     // body can narrow against the walked range; the release below forgets

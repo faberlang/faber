@@ -6,6 +6,8 @@
 #include "faber.h"
 #include "faber_regex.h"
 
+#include <locale.h>
+
 /* Backed literals: text values fed into helpers that read the header. */
 FABER_TEXT_LITERAL(faber_LTA, "a", 1, 1);
 FABER_TEXT_LITERAL(faber_LBC, "bc", 2, 2);
@@ -28,6 +30,21 @@ static void check_text(const char *what, faber_text got, const char *want) {
     }
 }
 
+static void check_text_list(const char *what, const faber_list_text *got,
+                            const char *const *want, size_t count) {
+    size_t at;
+    if (got->len != (int64_t)count) {
+        fprintf(stderr, "FAIL %s length: got %" PRId64 ", want %zu\n", what, got->len, count);
+        failures++;
+        return;
+    }
+    for (at = 0; at < count; ++at) {
+        char label[128];
+        (void)snprintf(label, sizeof label, "%s[%zu]", what, at);
+        check_text(label, got->items[at], want[at]);
+    }
+}
+
 static void check_int(const char *what, faber_i128 got, faber_i128 want) {
     if (got != want) {
         char a[41];
@@ -36,6 +53,20 @@ static void check_int(const char *what, faber_i128 got, faber_i128 want) {
                 faber_i128_text(want, b));
         failures++;
     }
+}
+
+static faber_text regex_test_replacer(faber_arena *arena, void *environment,
+                                      faber_match *match) {
+    (void)environment;
+    return faber_match_named(arena, match->regex, match, "val");
+}
+
+static faber_text regex_counting_replacer(faber_arena *arena, void *environment,
+                                          faber_match *match) {
+    int *count = environment;
+    (void)match;
+    ++*count;
+    return faber_text_make(arena, "-", 1, 1);
 }
 
 int main(int argc, char **argv) {
@@ -47,7 +78,12 @@ int main(int argc, char **argv) {
     faber_list_bool *flags;
     faber_list_b8 *bits;
     int64_t index;
+    (void)setlocale(LC_CTYPE, "C");
 
+    if (argc == 2 && strcmp(argv[1], "--nul-char-text") == 0) {
+        (void)faber_char_text(&arena, 0);
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--overflow-capacity") == 0) {
         (void)faber_list_i64_new(&arena, INT64_C(2305843009213693952));
         return 0;
@@ -62,7 +98,7 @@ int main(int argc, char **argv) {
         faber_trap_class("runtime class test", (int)exit_class);
     }
     if (argc != 1) {
-        fprintf(stderr, "usage: faber_test [--overflow-capacity | --trap-class N]\n");
+        fprintf(stderr, "usage: faber_test [--nul-char-text | --overflow-capacity | --trap-class N]\n");
         return 2;
     }
 
@@ -81,6 +117,18 @@ int main(int argc, char **argv) {
     check_int("fmod -7%-3", faber_fmod_i64(-7, -3), -1);
     check_int("fmod max%-2", faber_fmod_i64(INT64_MAX, -2), -1);
     check_int("fdiv min/2", faber_fdiv_i64(INT64_MIN, 2), INT64_MIN / 2);
+    {
+        int retry = 0;
+        check_int("fmod_o -7%2", faber_fmod_o(-7, 2, &retry), 1);
+        check_int("fmod_o 7%-2", faber_fmod_o(7, -2, &retry), -1);
+        check_int("fmod_o -7%-2", faber_fmod_o(-7, -2, &retry), -1);
+        check_int("fmod_o ordinary does not retry", retry, 0);
+        (void)faber_fmod_o(INT64_MIN, -1, &retry);
+        check_int("fmod_o signed edge retries", retry, 1);
+        retry = 0;
+        (void)faber_fmod_o(7, 0, &retry);
+        check_int("fmod_o zero divisor retries", retry, 1);
+    }
 
     /* The cap admits 2^64 - 1 and an intermediate beyond int64. */
     check_int("cap top", faber_add(INT64_MAX, (faber_i128)INT64_MAX + 1), (faber_i128)UINT64_MAX);
@@ -95,6 +143,33 @@ int main(int argc, char **argv) {
         current = faber_range_advance(current, INT64_MIN, 1, false, true, &done);
         check_int("range terminal update is held", current, INT64_MIN);
         check_int("range terminal update completes", done, true);
+    }
+    {
+        bool done = false;
+        int64_t current = faber_range_advance_i64(0, 3, 1, true, false, &done);
+        check_int("native range ascends", current, 1);
+        check_int("native range remains active", done, false);
+        current = faber_range_advance_i64(INT64_MAX - 1, INT64_MAX, 1, true, true, &done);
+        check_int("native range reaches signed maximum", current, INT64_MAX);
+        check_int("native range maximum remains active", done, false);
+        current = faber_range_advance_i64(current, INT64_MAX, 1, true, true, &done);
+        check_int("native range maximum update is held", current, INT64_MAX);
+        check_int("native range maximum completes", done, true);
+        done = false;
+        current = faber_range_advance_i64(INT64_MIN + 1, INT64_MIN, 1, false, true, &done);
+        check_int("native range reaches signed minimum", current, INT64_MIN);
+        check_int("native range minimum remains active", done, false);
+        current = faber_range_advance_i64(current, INT64_MIN, 1, false, true, &done);
+        check_int("native range minimum update is held", current, INT64_MIN);
+        check_int("native range minimum completes", done, true);
+        done = false;
+        current = faber_range_advance_i64(INT64_MAX - 1, INT64_MAX, 2, true, true, &done);
+        check_int("native range overflowing step is held", current, INT64_MAX - 1);
+        check_int("native range overflowing step completes", done, true);
+        done = false;
+        current = faber_range_advance_i64(INT64_MAX - 1, INT64_MAX, 1, true, false, &done);
+        check_int("native range exclusive endpoint is held", current, INT64_MAX - 1);
+        check_int("native range exclusive endpoint completes", done, true);
     }
 
     /* The fast path flags overflow and keeps going without UB. */
@@ -162,11 +237,28 @@ int main(int argc, char **argv) {
         }
     }
 
-    /* Regex carrier and dialect scanner: only scanning is provided, not matching. */
+    /* Regex carrier, dialect scanner and POSIX-backed replacement helpers. */
     {
         const char *error = NULL;
         unsigned options = 0;
-        const char *translated = faber_regex_scan(&arena, "^(?:\\d+)$", "", &options, &error);
+        const char *translated;
+        translated = faber_regex_scan(&arena, "a|ab", "", &options, &error);
+        if (translated != NULL || error == NULL || strncmp(error, "leftmost_first:", 15) != 0) {
+            fprintf(stderr, "FAIL regex rejects alternatives that differ under POSIX matching\n");
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(a)|(b)", "", &options, &error);
+        if (translated == NULL || error != NULL) {
+            fprintf(stderr, "FAIL regex admits disjoint ordered alternatives: %s\n",
+                    error == NULL ? "no error" : error);
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?i)a|A", "", &options, &error);
+        if (translated != NULL || error == NULL || strncmp(error, "leftmost_first:", 15) != 0) {
+            fprintf(stderr, "FAIL regex rejects case-insensitive ordered alternatives\n");
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "^(?:\\d+)$", "", &options, &error);
         if (translated == NULL || strcmp(translated, "^([0-9]+)$") != 0 || error != NULL) {
             fprintf(stderr, "FAIL regex digit translation: got [%s] (%s)\n",
                     translated == NULL ? "<rejected>" : translated,
@@ -181,19 +273,19 @@ int main(int argc, char **argv) {
             failures++;
         }
         translated = faber_regex_scan(&arena, "a.b", "", &options, &error);
-        if (translated == NULL || strcmp(translated, "a[^\\n]b") != 0) {
+        if (translated == NULL || strcmp(translated, "a[^\n]b") != 0) {
             fprintf(stderr, "FAIL regex dot translation: got [%s]\n",
                     translated == NULL ? "<rejected>" : translated);
             failures++;
         }
         translated = faber_regex_scan(&arena, "(?s:a.b).c", "", &options, &error);
-        if (translated == NULL || strcmp(translated, "(a.b)[^\\n]c") != 0 || options != 0) {
+        if (translated == NULL || strcmp(translated, "(a.b)[^\n]c") != 0 || options != 0) {
             fprintf(stderr, "FAIL regex scoped flag restoration: got [%s]\n",
                     translated == NULL ? "<rejected>" : translated);
             failures++;
         }
         translated = faber_regex_scan(&arena, "(?x)a # ignored\n .", "", &options, &error);
-        if (translated == NULL || strcmp(translated, "a[^\\n]") != 0 ||
+        if (translated == NULL || strcmp(translated, "a[^\n]") != 0 ||
             (options & FABER_REGEX_VERBOSE) == 0) {
             fprintf(stderr, "FAIL regex verbose flag: got [%s]\n",
                     translated == NULL ? "<rejected>" : translated);
@@ -206,9 +298,48 @@ int main(int argc, char **argv) {
             failures++;
         }
         translated = faber_regex_scan(&arena, "(?=x)", "", &options, &error);
-        if (translated != NULL || error == NULL || strcmp(error, "lookahead is not supported") != 0) {
+        if (translated != NULL || error == NULL || strcmp(error, "lookahead: lookahead is not supported") != 0) {
             fprintf(stderr, "FAIL regex lookahead rejection\n");
             failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?<=x)", "", &options, &error);
+        if (translated != NULL || error == NULL || strcmp(error, "lookbehind: lookbehind is not supported") != 0) {
+            fprintf(stderr, "FAIL regex lookbehind rejection\n");
+            failures++;
+        }
+        translated = faber_regex_scan(&arena, "(?:a)(?<name>b)(?P<other>c)", "", &options, &error);
+        if (translated == NULL || strcmp(translated, "(a)(b)(c)") != 0 || error != NULL) {
+            fprintf(stderr, "FAIL regex named-group translation: got [%s]\n",
+                    translated == NULL ? "<rejected>" : translated);
+            failures++;
+        }
+        {
+            static const char *const backreferences[] = {
+                "(a)\\1", "(?P<n>a)\\k<n>", "(?P<n>a)(?P=n)", "\\0", "\\012"
+            };
+            size_t i;
+            for (i = 0; i < sizeof backreferences / sizeof backreferences[0]; ++i) {
+                translated = faber_regex_scan(&arena, backreferences[i], "", &options, &error);
+                if (translated != NULL || error == NULL || strncmp(error, "backreference: ", 15) != 0) {
+                    fprintf(stderr, "FAIL regex backreference rejection [%s]: %s\n",
+                            backreferences[i], error == NULL ? "no error" : error);
+                    failures++;
+                }
+            }
+        }
+        {
+            static const char *const unsupported_flags[] = {
+                "(?g)a", "(?y)a", "(?U)a+", "(?u)a", "(?-u)a"
+            };
+            size_t i;
+            for (i = 0; i < sizeof unsupported_flags / sizeof unsupported_flags[0]; ++i) {
+                translated = faber_regex_scan(&arena, unsupported_flags[i], "", &options, &error);
+                if (translated != NULL || error == NULL || strncmp(error, "unsupported_flag: ", 18) != 0) {
+                    fprintf(stderr, "FAIL regex unsupported-flag rejection [%s]: %s\n",
+                            unsupported_flags[i], error == NULL ? "no error" : error);
+                    failures++;
+                }
+            }
         }
         translated = faber_regex_scan(&arena, "(?i)", "ii", &options, &error);
         if (translated != NULL || error == NULL || strcmp(error, "duplicate regex flag") != 0) {
@@ -219,6 +350,21 @@ int main(int argc, char **argv) {
         if (translated != NULL || error == NULL || strcmp(error, "unclosed group") != 0) {
             fprintf(stderr, "FAIL regex unclosed group rejection\n");
             failures++;
+        }
+        {
+            static const char *const malformed_repetitions[] = {
+                "a{2,1}", "*a", "a**", "a{100000}"
+            };
+            size_t i;
+            for (i = 0; i < sizeof malformed_repetitions / sizeof malformed_repetitions[0]; ++i) {
+                translated = faber_regex_scan(
+                    &arena, malformed_repetitions[i], "", &options, &error);
+                if (translated != NULL || error == NULL || strncmp(error, "syntax:", 7) != 0) {
+                    fprintf(stderr, "FAIL regex malformed repetition [%s]: %s\n",
+                            malformed_repetitions[i], error == NULL ? "no error" : error);
+                    failures++;
+                }
+            }
         }
         {
             faber_regex *literal = faber_regex_literal(&arena, "x+", "im");
@@ -242,6 +388,184 @@ int main(int argc, char **argv) {
                 failures++;
             }
         }
+    }
+
+    /* POSIX-backed regex matching, finding, and splitting. */
+    {
+        static const char *const edge_want[] = {"", "a", ""};
+        static const char *const adjacent_want[] = {"a", "", "b"};
+        static const char *const empty_pattern_want[] = {"", "a", "b", "c", ""};
+        static const char *const star_want[] = {"", "b", "c", ""};
+        static const char *const spaces_want[] = {"", "a", "b", ""};
+        static const char *const capture_want[] = {"a", "b"};
+        static const char *const astral_want[] = {"😀", "a"};
+        faber_regex *digits = faber_regex_literal(&arena, "\\d+", "");
+        faber_regex *comma = faber_regex_literal(&arena, ",", "");
+        faber_regex *dot = faber_regex_literal(&arena, "^.$", "");
+        faber_regex *empty = faber_regex_literal(&arena, "", "");
+        faber_regex *star = faber_regex_literal(&arena, "a*", "");
+        faber_regex *spaces = faber_regex_literal(&arena, "\\s+", "");
+        faber_regex *capture = faber_regex_literal(&arena, "(,)", "");
+        faber_text order = faber_text_make(&arena, "order 42 placed", 15, 15);
+        faber_text edge = faber_text_make(&arena, ",a,", 3, 3);
+        faber_text adjacent = faber_text_make(&arena, "a,,b", 4, 4);
+        faber_text letters = faber_text_make(&arena, "abc", 3, 3);
+        faber_text repeated = faber_text_make(&arena, "baaac", 5, 5);
+        faber_text spaced = faber_text_make(&arena, " a b ", 5, 5);
+        faber_text captured = faber_text_make(&arena, "a,b", 3, 3);
+        faber_text astral = faber_text_make(&arena, "😀,a", 6, 3);
+        faber_match *found = faber_regex_find(&arena, digits, order);
+        if (!faber_regex_matches(digits, order) || faber_regex_matches(digits, "nothing")) {
+            fprintf(stderr, "FAIL regex matching\n");
+            failures++;
+        }
+        if (faber_regex_matches(dot, "\n")) {
+            fprintf(stderr, "FAIL regex dot matches line feed\n");
+            failures++;
+        }
+        if (!faber_regex_matches(dot, "n")) {
+            fprintf(stderr, "FAIL regex dot rejects letter n\n");
+            failures++;
+        }
+        check_text("regex find text", faber_match_text(&arena, found), "42");
+        check_text_list("regex split edges", faber_regex_split(&arena, comma, edge),
+                        edge_want, sizeof edge_want / sizeof edge_want[0]);
+        check_text_list("regex split adjacent", faber_regex_split(&arena, comma, adjacent),
+                        adjacent_want, sizeof adjacent_want / sizeof adjacent_want[0]);
+        check_text_list("regex split empty pattern", faber_regex_split(&arena, empty, letters),
+                        empty_pattern_want,
+                        sizeof empty_pattern_want / sizeof empty_pattern_want[0]);
+        check_text_list("regex split a-star", faber_regex_split(&arena, star, repeated),
+                        star_want, sizeof star_want / sizeof star_want[0]);
+        check_text_list("regex split whitespace", faber_regex_split(&arena, spaces, spaced),
+                        spaces_want, sizeof spaces_want / sizeof spaces_want[0]);
+        check_text_list("regex split capture", faber_regex_split(&arena, capture, captured),
+                        capture_want, sizeof capture_want / sizeof capture_want[0]);
+        check_text_list("regex split astral", faber_regex_split(&arena, comma, astral),
+                        astral_want, sizeof astral_want / sizeof astral_want[0]);
+    }
+
+    /* Capture lookup must skip POSIX-only groups inserted by the scanner. */
+    {
+        faber_regex *synthetic = faber_regex_literal(&arena, "(?:a)(?P<x>b)", "");
+        faber_regex *scoped = faber_regex_literal(&arena, "(?i:a)(?<x>b)", "");
+        faber_regex *verbose_comment = faber_regex_literal(&arena, "(?x)#(?:ignored)\n(a)", "");
+        faber_regex *scoped_verbose_comment = faber_regex_literal(
+            &arena, "(?x:#(?:ignored)\n)(a)", "");
+        faber_match *synthetic_match = faber_regex_find(
+            &arena, synthetic, faber_text_make(&arena, "ab", 2, 2));
+        faber_match *scoped_match = faber_regex_find(
+            &arena, scoped, faber_text_make(&arena, "ab", 2, 2));
+        faber_match *verbose_match = faber_regex_find(
+            &arena, verbose_comment, faber_text_make(&arena, "a", 1, 1));
+        faber_match *scoped_verbose_match = faber_regex_find(
+            &arena, scoped_verbose_comment, faber_text_make(&arena, "a", 1, 1));
+        check_text("regex group after noncapturing group",
+                   faber_match_group(&arena, synthetic_match, 1), "b");
+        check_text("regex named group after noncapturing group",
+                   faber_match_named(&arena, synthetic, synthetic_match, "x"), "b");
+        check_text("regex group after scoped flags",
+                   faber_match_group(&arena, scoped_match, 1), "b");
+        check_text("regex named group after scoped flags",
+                   faber_match_named(&arena, scoped, scoped_match, "x"), "b");
+        if (verbose_match == NULL || verbose_match->group_count != 2) {
+            fprintf(stderr, "FAIL regex verbose comment contains no POSIX captures\n");
+            failures++;
+        } else {
+            faber_text verbose_capture = faber_match_group(&arena, verbose_match, 1);
+            if (verbose_capture == NULL) {
+                fprintf(stderr, "FAIL regex group after verbose-mode comment: got no capture\n");
+                failures++;
+            } else {
+                check_text("regex group after verbose-mode comment", verbose_capture, "a");
+            }
+        }
+        if (scoped_verbose_match == NULL || scoped_verbose_match->group_count != 3) {
+            fprintf(stderr, "FAIL regex scoped verbose comment capture slots\n");
+            failures++;
+        } else {
+            faber_text scoped_capture = faber_match_group(&arena, scoped_verbose_match, 1);
+            if (scoped_capture == NULL) {
+                fprintf(stderr, "FAIL regex group after scoped verbose-mode comment: got no capture\n");
+                failures++;
+            } else {
+                check_text("regex group after scoped verbose-mode comment", scoped_capture, "a");
+            }
+        }
+    }
+
+    /* POSIX-backed regex replacement, literal output, captures, and empty matches. */
+    {
+        faber_regex *literal = faber_regex_literal(&arena, "[a-z]+", "");
+        faber_regex *empty = faber_regex_literal(&arena, "", "");
+        faber_regex *named = faber_regex_literal(
+            &arena, "(?P<key>[a-z]+)=(?P<val>[0-9]+)", "");
+        faber_regex *disjoint_alternatives = faber_regex_literal(&arena, "(a)|(b)", "");
+        faber_regex *stars = faber_regex_literal(&arena, "a*", "");
+        int callback_count = 0;
+        faber_text replaced = faber_regex_replace(&arena, literal, "ab cd", "$1");
+        faber_text disjoint = faber_regex_replace(&arena, disjoint_alternatives, "ab", "x");
+        faber_text empties = faber_regex_replace(&arena, empty, "ab", "-");
+        faber_text terminal = faber_regex_replace(&arena, stars, "aa", "-");
+        faber_text closure = faber_regex_replace_each(
+            &arena, named, "x=1 yy=22",
+            (faber_fn){(void (*)(void))regex_test_replacer, NULL});
+        faber_text terminal_closure = faber_regex_replace_each(
+            &arena, stars, "aa",
+            (faber_fn){(void (*)(void))regex_counting_replacer, &callback_count});
+        check_text("regex literal replacement", replaced, "$1 $1");
+        check_text("regex disjoint alternatives remain supported", disjoint, "xx");
+        check_text("regex empty replacement", empties, "-a-b-");
+        check_text("regex terminal empty replacement suppression", terminal, "-");
+        check_text("regex callback terminal empty replacement suppression", terminal_closure, "-");
+        check_int("regex callback terminal empty invocation suppression", callback_count, 1);
+        check_text("regex callback and named captures", closure, "1 22");
+    }
+
+    /* Persistent find_all matches retain captures and Unicode code-point spans;
+     * split applies the same non-overlapping empty-match advancement rule. */
+    {
+        faber_regex *stars = faber_regex_literal(&arena, "a*", "");
+        faber_regex *named = faber_regex_literal(
+            &arena, "(?P<key>[a-z]+)=([0-9]+)?", "");
+        faber_regex *empty = faber_regex_literal(&arena, "", "");
+        faber_regex *dot = faber_regex_literal(&arena, ".", "");
+        faber_text accented = faber_text_make(&arena, "\303\251", 2, 1);
+        regmatch_t partial_utf8[] = {{0, 1}};
+        faber_list_match *matches = faber_regex_find_all(&arena, stars, "baaac");
+        faber_list_match *named_matches = faber_regex_find_all(&arena, named, "a=1 b= c=3");
+        faber_list_match *empty_matches = faber_regex_find_all(&arena, empty, "ab");
+        faber_list_match *unicode_matches = faber_regex_find_all(&arena, dot, accented);
+        faber_list_text *pieces = faber_regex_split(&arena, stars, "baaac");
+        faber_list_text *empty_pieces = faber_regex_split(&arena, empty, "ab");
+        check_int("regex find_all empty-match count", matches->len, 3);
+        check_int("regex find_all first empty start", faber_match_start(matches->items[0]), 0);
+        check_int("regex find_all nonempty start", faber_match_start(matches->items[1]), 1);
+        check_int("regex find_all nonempty end", faber_match_end(matches->items[1]), 4);
+        check_text("regex find_all text", faber_match_text(&arena, matches->items[1]), "aaa");
+        check_int("regex find_all last empty start", faber_match_start(matches->items[2]), 5);
+        check_text("regex find_all named capture",
+                   faber_match_named(&arena, named, named_matches->items[0], "key"), "a");
+        check_text("regex find_all numeric capture",
+                   faber_match_group(&arena, named_matches->items[0], 2), "1");
+        check_int("regex find_all empty pattern count", empty_matches->len, 3);
+        check_int("regex find_all rejects partial UTF-8 spans",
+                  faber_regex_utf8_groups(accented, 2, 1, partial_utf8), 0);
+        check_int("regex find_all Unicode scalar count", unicode_matches->len, 1);
+        if (unicode_matches->len == 1) {
+            check_text("regex find_all Unicode scalar text",
+                       faber_match_text(&arena, unicode_matches->items[0]), "\303\251");
+            check_int("regex find_all Unicode scalar start",
+                      faber_match_start(unicode_matches->items[0]), 0);
+            check_int("regex find_all Unicode scalar end",
+                      faber_match_end(unicode_matches->items[0]), 1);
+        }
+        check_int("regex split empty-match count", pieces->len, 4);
+        check_text("regex split leading empty", pieces->items[0], "");
+        check_text("regex split interior", pieces->items[1], "b");
+        check_text("regex split trailing empty", pieces->items[3], "");
+        check_int("regex split empty pattern count", empty_pieces->len, 4);
+        check_text("regex split first character", empty_pieces->items[1], "a");
     }
 
     /* Lists of genus store pointers and keep the pointed-to objects aliased. */
@@ -379,6 +703,36 @@ int main(int argc, char **argv) {
             want[325] = '5';
             want[326] = '\0';
             check_text("f64 tiny", faber_f64_text(5e-324, text), want);
+        }
+        {
+            faber_list_f64 *empty = faber_list_f64_new(&arena, 0);
+            faber_list_f64 *ordinary =
+                faber_list_f64_of(&arena, 2, (double[]){1.5, 2.5});
+            faber_list_f64 *cancellation =
+                faber_list_f64_of(&arena, 3, (double[]){1.0e16, 1.0, -1.0e16});
+            faber_list_f64 *tie =
+                faber_list_f64_of(&arena, 2, (double[]){1.0, 0x1p-53});
+            faber_list_f64 *above_tie =
+                faber_list_f64_of(&arena, 3, (double[]){1.0, 0x1p-53, 0x1p-107});
+            faber_list_f64 *subnormal =
+                faber_list_f64_of(&arena, 1, (double[]){0x0.0000000000001p-1022});
+            faber_list_f32 *singles =
+                faber_list_f32_of(&arena, 2, (float[]){1.5F, 2.5F});
+            check_text("empty f64 list sum", faber_f64_text(faber_list_f64_sum(empty), text),
+                       "0.0");
+            check_text("f64 list sum", faber_f64_text(faber_list_f64_sum(ordinary), text),
+                       "4.0");
+            check_text("exact f64 list cancellation",
+                       faber_f64_text(faber_list_f64_sum(cancellation), text), "1.0");
+            check_text("f64 list halfway rounds even",
+                       faber_f64_text(faber_list_f64_sum(tie), text), "1.0");
+            check_text("f64 list above halfway rounds up",
+                       faber_f64_text(faber_list_f64_sum(above_tie), text),
+                       "1.0000000000000002");
+            check_int("f64 list least subnormal",
+                      faber_list_f64_sum(subnormal) == 5e-324, 1);
+            check_text("f32 list sum", faber_f64_text(faber_list_f32_sum(singles), text),
+                       "4.0");
         }
     }
     check_int("fmod -7.5%2", (faber_i128)(faber_fmod_f64(-7.5, 2.0) * 10), 5);
@@ -523,6 +877,50 @@ int main(int argc, char **argv) {
         check_int("stress map final len", map->keys->len, 1);
         check_int("stress map get survivor", faber_map_i64_i64_get(map, 199, &value), 1);
         check_int("stress map survivor value", value, 199 * 3);
+    }
+
+    /* The typed integer sort keeps numeric order across extremes and duplicates,
+     * returns an independent sorted copy, and sorts the same storage in place. */
+    {
+        const int64_t unordered[] = {3, -1, 3, INT64_MIN, 0, INT64_MAX, -1};
+        const int64_t expected[] = {INT64_MIN, -1, -1, 0, 3, 3, INT64_MAX};
+        faber_list_i64 *list = faber_list_i64_of(&arena, 7, unordered);
+        faber_list_i64 *sorted = faber_list_i64_sorted(&arena, list);
+        int64_t *storage = list->items;
+        check_int("i64 sorted copy is independent", sorted != list, 1);
+        for (index = 0; index < 7; index++) {
+            check_int("i64 sorted copy value", sorted->items[index], expected[index]);
+            check_int("i64 sorted source value", list->items[index], unordered[index]);
+        }
+        faber_list_i64_sort(list);
+        check_int("i64 sort keeps storage", list->items == storage, 1);
+        for (index = 0; index < 7; index++) {
+            check_int("i64 in-place value", list->items[index], expected[index]);
+        }
+    }
+
+    /* Past the insertion-sort cutoff, compare partitioned input, reversed input,
+     * and already sorted input against the original qsort comparator. */
+    {
+        int64_t unordered[257];
+        faber_list_i64 *control;
+        faber_list_i64 *list;
+        for (index = 0; index < 257; index++) {
+            unordered[index] = (index * 73 % 41) - 20;
+        }
+        control = faber_list_i64_of(&arena, 257, unordered);
+        list = faber_list_i64_of(&arena, 257, unordered);
+        qsort(control->items, 257, sizeof *control->items, faber_list_i64_compare);
+        faber_list_i64_sort(list);
+        check_int("i64 partition sort matches qsort",
+                  memcmp(list->items, control->items, sizeof unordered), 0);
+        faber_list_i64_reverse(list);
+        faber_list_i64_sort(list);
+        check_int("i64 reversed sort matches qsort",
+                  memcmp(list->items, control->items, sizeof unordered), 0);
+        faber_list_i64_sort(list);
+        check_int("i64 sorted input matches qsort",
+                  memcmp(list->items, control->items, sizeof unordered), 0);
     }
 
     /* `push_all` reserves once and copies in bulk; a spread of a list into

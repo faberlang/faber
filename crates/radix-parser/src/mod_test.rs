@@ -1,12 +1,14 @@
+#![allow(clippy::assert_is_empty)]
+
 //! Parser behavior and structured diagnostic contract tests.
 //!
 //! Rendered diagnostic prose belongs in renderer/reader-pack contract tests,
 //! not here. Shared parse plumbing lives in `parser::test_support`.
 
 use crate::test_support::{
-    ParseExpectation, assert_parse_error_has_no_legacy_message, assert_parse_error_issue,
-    assert_parse_error_matches, has_arg, parse_ok, parse_program, parse_program_la, span_for,
-    symbol_name, test_span_between,
+    ParseExpectation, assert_parse_error_has_no_legacy_message, assert_parse_error_issue_la,
+    assert_parse_error_matches_la, has_arg, parse_ok_la, parse_program_la, span_for, symbol_name,
+    test_span_between,
 };
 use crate::{ParseError, ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
@@ -25,10 +27,62 @@ fn generic_arg_type(arg: &radix_syntax::GenericArgExpr) -> &radix_syntax::TypeEx
 }
 
 #[test]
+fn name_holes_parse_in_each_positional_binding_slot_without_binding_a_name() {
+    let result = parse_ok_la(
+        "functio f(numerus ?) → numerus { redde 1 }\nfunctio g() → vacuum {\nsit numerus ? ← 3\nsit magnitudo ? ← 6\nsit _ closure ← numerus ? ∴ 2\nsit [?, medius, ?] ← [1, 2, 3]\nitera ex [4, 5] ? { nota 0 }\n}\n",
+    );
+    assert!(
+        result.errors.is_empty(),
+        "name-hole forms parse: {:?}",
+        result.errors
+    );
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Func(function) = &program.statements[0].kind else {
+        panic!("expected function");
+    };
+    assert_eq!(symbol_name(&result, function.params[0].name.name), "?");
+    let StmtKind::Func(body) = &program.statements[1].kind else {
+        panic!("expected function");
+    };
+    let statements = &body.body.as_ref().expect("body").statements;
+    let StmtKind::Var(local) = &statements[0].kind else {
+        panic!("expected discarded let");
+    };
+    assert!(matches!(local.binding, BindingPattern::NameHole(_)));
+    let StmtKind::SizeDecl(size) = &statements[1].kind else {
+        panic!("expected discarded size binding");
+    };
+    assert_eq!(symbol_name(&result, size.name.name), "?");
+    let StmtKind::Var(closure) = &statements[2].kind else {
+        panic!("expected closure initializer");
+    };
+    let Some(closure_init) = &closure.init else {
+        panic!("expected closure initializer expression");
+    };
+    let ExprKind::Clausura(closure_expr) = &closure_init.kind else {
+        panic!("expected closure expression");
+    };
+    assert_eq!(symbol_name(&result, closure_expr.params[0].name.name), "?");
+    let StmtKind::Var(array) = &statements[3].kind else {
+        panic!("expected array destructuring");
+    };
+    let BindingPattern::Array { elements, .. } = &array.binding else {
+        panic!("expected array pattern");
+    };
+    assert!(matches!(elements[0], BindingPattern::NameHole(_)));
+    assert!(matches!(elements[2], BindingPattern::NameHole(_)));
+    let StmtKind::Itera(iter) = &statements[4].kind else {
+        panic!("expected loop");
+    };
+    assert!(matches!(iter.bindings[0][0], BindingPattern::NameHole(_)));
+    assert_eq!(iter.mutability, AstMutability::Immutable);
+}
+
+#[test]
 fn parses_capta_trap_expression() {
     // UT: `capta { ... }` parses in expression position; the block body is an
     // ordinary statement block whose trailing expression is the success value.
-    let result = parse_ok(
+    let result = parse_ok_la(
         "functio f() → numerus ⇥ textus { redde 1 }\nfunctio g() → vacuum { sit ∪ r ← capta { f() } nota r }\n",
     );
     assert!(
@@ -48,7 +102,7 @@ fn parses_capta_trap_expression() {
 fn capta_stays_usable_as_ordinary_identifier() {
     // The keyword is contextual (expression-primary position only): a
     // binding named `capta` and a call `capta()` stay ordinary identifiers.
-    let result = parse_ok(
+    let result = parse_ok_la(
         "functio capta(numerus x) → numerus { redde x }\nfunctio g() → vacuum { sit numerus capta ← capta(1) nota capta }\n",
     );
     assert!(
@@ -60,14 +114,14 @@ fn capta_stays_usable_as_ordinary_identifier() {
 
 #[test]
 fn parses_empty_source() {
-    let result = parse_ok("");
+    let result = parse_ok_la("");
     let program = result.program.as_ref().expect("program");
     assert!(program.statements.is_empty());
 }
 
 #[test]
 fn missing_function_name_emits_structured_parse_error() {
-    let result = parse_program("functio () → vacuum {}\n");
+    let result = parse_program_la("functio () → vacuum {}\n");
 
     let err = result
         .errors
@@ -83,7 +137,7 @@ fn missing_function_name_emits_structured_parse_error() {
 
 #[test]
 fn missing_class_name_emits_structured_parse_error() {
-    let result = parse_program("genus {}\n");
+    let result = parse_program_la("genus {}\n");
     let err = result
         .errors
         .iter()
@@ -98,7 +152,7 @@ fn missing_class_name_emits_structured_parse_error() {
 
 #[test]
 fn missing_class_body_emits_structured_parse_error() {
-    let result = parse_program("genus Nomen\n");
+    let result = parse_program_la("genus Nomen\n");
     let err = result
         .errors
         .iter()
@@ -113,7 +167,7 @@ fn missing_class_body_emits_structured_parse_error() {
 
 #[test]
 fn bare_cli_optio_requires_string_default() {
-    let result = parse_program(
+    let result = parse_program_la(
         r"
 @ cli
 incipit argumenta args {}
@@ -136,7 +190,7 @@ incipit argumenta args {}
 
 #[test]
 fn bare_optio_annotation_expected_identifier() {
-    let result = parse_program(
+    let result = parse_program_la(
         r"
 @ optio
 ",
@@ -158,7 +212,7 @@ fn bare_optio_annotation_expected_identifier() {
 
 #[test]
 fn incipit_tacet_expected_brace() {
-    let result = parse_program("incipit tacet");
+    let result = parse_program_la("incipit tacet");
     let err = result
         .errors
         .iter()
@@ -176,7 +230,7 @@ fn incipit_tacet_expected_brace() {
 
 #[test]
 fn functio_missing_close_paren_expected() {
-    let result = parse_program("functio f(textus name → vacuum {}");
+    let result = parse_program_la("functio f(textus name → vacuum {}");
     let err = result
         .errors
         .iter()
@@ -193,7 +247,7 @@ fn functio_missing_close_paren_expected() {
 
 #[test]
 fn futura_annotation_precedes_functio_declaration_on_next_line() {
-    let result = parse_ok("@ futura\nfunctio f() → vacuum { }");
+    let result = parse_ok_la("@ futura\nfunctio f() → vacuum { }");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
 
@@ -218,7 +272,7 @@ fn publica_annotation_stops_before_type_alias_declaration() {
     // Type aliases are declaration starts after a visibility annotation; the
     // alias declaration must not be swallowed as annotation args (MB-U1 / tela
     // U5: `@ publica type Nomen = string` joins the import surface).
-    let result = parse_ok("@ publica\ntypus Nomen = string\n");
+    let result = parse_ok_la("@ publica\ntypus Nomen = string\n");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1, "type alias is a statement");
 
@@ -237,7 +291,7 @@ fn publica_annotation_stops_before_type_alias_declaration() {
 fn publica_annotation_rejects_same_line_type_alias() {
     // A bare annotation is NEWLINE-terminated ([043]); the alias declaration
     // it annotates must start on the next physical line, not share it.
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "@ publica typus Nomen = string\n",
         ParseExpectation::Args(&[
             ("issue", "unexpected_annotation_token"),
@@ -248,7 +302,7 @@ fn publica_annotation_rejects_same_line_type_alias() {
 
 #[test]
 fn parses_braced_futura_cli_and_optio_annotations() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 @ futura { }
 @ cli { nomen = "smoke" }
@@ -289,7 +343,7 @@ functio f() → vacuum { }
 
 #[test]
 fn parses_interna_annotation_on_function() {
-    let result = parse_ok("@ interna\nfunctio hidden() → vacuum {\n}\n");
+    let result = parse_ok_la("@ interna\nfunctio hidden() → vacuum {\n}\n");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
     assert_eq!(program.statements[0].annotations.len(), 1);
@@ -302,7 +356,7 @@ fn parses_interna_annotation_on_function() {
 #[test]
 fn parses_interna_annotation_on_class_member() {
     let result =
-        parse_ok("genus Demo {\n    @ interna\n    functio hidden() → vacuum {\n    }\n}\n");
+        parse_ok_la("genus Demo {\n    @ interna\n    functio hidden() → vacuum {\n    }\n}\n");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Class(class) = &program.statements[0].kind else {
         panic!("expected class declaration");
@@ -317,7 +371,7 @@ fn parses_interna_annotation_on_class_member() {
 
 #[test]
 fn stacked_braced_annotations_on_one_line_before_functio() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         "@ futura { } @ optio { binding = verbose, brevis = \"v\" } functio f() → vacuum { }",
     );
     let program = result.program.as_ref().expect("program");
@@ -336,7 +390,7 @@ fn stacked_braced_annotations_on_one_line_before_functio() {
 
 #[test]
 fn parses_compact_braced_futura_before_functio_without_whitespace() {
-    let result = parse_ok("@futura{}functio f() → vacuum { }");
+    let result = parse_ok_la("@futura{}functio f() → vacuum { }");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
     assert_eq!(program.statements[0].annotations.len(), 1);
@@ -349,7 +403,7 @@ fn parses_compact_braced_futura_before_functio_without_whitespace() {
 
 #[test]
 fn parses_cli_and_imperium_annotations_as_structured_ast() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 @ cli "faber"
 @ versio "0.1.0"
@@ -391,7 +445,7 @@ functio emit() {}
 
 #[test]
 fn keeps_other_cli_metadata_annotations_generic() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 @ descriptio "Compile source files"
 @ imperia "jobs" ex jobsModulum
@@ -417,7 +471,7 @@ incipit argumenta args {}
 
 #[test]
 fn parses_radix_typus_domain_annotation_as_structured_ast() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 @ radix typus T in textus lista<textus> octeti
 functio load<T>(textus via) → T {}
@@ -447,7 +501,7 @@ functio load<T>(textus via) → T {}
 
 #[test]
 fn parses_repeated_radix_typus_domain_annotations() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 @ radix typus T in i8 i16 i32 i64
 @ radix typus T in u8 u16 u32 u64
@@ -468,7 +522,7 @@ functio numeric<T>(T value) → T {}
 
 #[test]
 fn parses_radix_lane_annotation_as_structured_ast() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 @ radix lane "air"
 functio compute() → vacuum {}
@@ -484,7 +538,7 @@ functio compute() → vacuum {}
 
 #[test]
 fn parses_radix_lane_with_mir_annotation() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 @ radix lane "mir"
 functio process() → vacuum {}
@@ -500,7 +554,7 @@ functio process() → vacuum {}
 
 #[test]
 fn parses_radix_lane_with_hir_direct_annotation() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 @ radix lane "hir-direct"
 functio render() → vacuum {}
@@ -516,7 +570,7 @@ functio render() → vacuum {}
 
 #[test]
 fn parses_canonical_optio_annotation_as_structured_ast() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 @ optio target brevis "t" longum "target" typus lista<textus> descriptio "Target language" ubique vel "rust"
 incipit argumenta args {}
@@ -554,7 +608,7 @@ incipit argumenta args {}
 
 #[test]
 fn parses_bivalens_optio_type_as_boolean_flag() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 @ optio verbose longum "verbose" typus bivalens
 incipit argumenta args {}
@@ -576,7 +630,7 @@ incipit argumenta args {}
 
 #[test]
 fn parses_numeric_optio_default() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 @ optio limit longum "limit" typus numerus vel 100
 incipit argumenta args {}
@@ -594,7 +648,7 @@ incipit argumenta args {}
 
 #[test]
 fn parses_bivalens_optio_default() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 @ optio strict longum "strict" typus bivalens vel verum
 incipit argumenta args {}
@@ -616,7 +670,7 @@ incipit argumenta args {}
 
 #[test]
 fn omitted_optio_type_is_left_for_string_defaulting() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 @ optio output longum "output" descriptio "Output path"
 incipit argumenta args {}
@@ -637,7 +691,7 @@ incipit argumenta args {}
 
 #[test]
 fn parses_operandus_annotation_with_rest_type_global_and_default() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 @ operandus ceteri lista<textus> files descriptio "Input files" ubique vel "src"
 incipit argumenta args {}
@@ -667,7 +721,7 @@ incipit argumenta args {}
 
 #[test]
 fn optio_historical_type_first_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r#"
 @ optio textus output longum "output"
 incipit argumenta args {}
@@ -678,7 +732,7 @@ incipit argumenta args {}
 
 #[test]
 fn optio_bare_bivalens_form_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r#"
 @ optio verbose longum "verbose" bivalens
 incipit argumenta args {}
@@ -689,7 +743,7 @@ incipit argumenta args {}
 
 #[test]
 fn optio_ignotum_modifier_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r"
 @ optio output ignotum
 incipit argumenta args {}
@@ -700,7 +754,7 @@ incipit argumenta args {}
 
 #[test]
 fn operandus_longum_modifier_in_annotation_error() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r#"
 @ operandus textus input longum "input"
 incipit argumenta args {}
@@ -711,7 +765,7 @@ incipit argumenta args {}
 
 #[test]
 fn radix_typus_empty_domain_as_invalid_annotation() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r"
 @ radix typus T in
 functio load<T>() → T {}
@@ -722,7 +776,7 @@ functio load<T>() → T {}
 
 #[test]
 fn cli_extra_token_as_invalid_annotation() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r#"
 @ cli "faber" extra
 incipit argumenta args {}
@@ -735,16 +789,8 @@ incipit argumenta args {}
 }
 
 #[test]
-fn secus_si_else_if_rejected() {
-    assert_parse_error_matches(
-        "si verum { tacet } secus si falsum { tacet }",
-        ParseExpectation::Args(&[("issue", "secus_si_else_if")]),
-    );
-}
-
-#[test]
 fn ex_without_mutability_marker_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r"ex data name",
         ParseExpectation::Args(&[
             ("issue", "mutability_marker"),
@@ -755,7 +801,7 @@ fn ex_without_mutability_marker_rejected() {
 
 #[test]
 fn itera_pro_mode_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r"itera pro 0‥3 fixum i { nota i }",
         ParseExpectation::Args(&[("issue", "itera_mode"), ("expected", "'ex', 'de', or 'ab'")]),
     );
@@ -774,7 +820,7 @@ fn parses_itera_loop_apud_clause_and_preserves_coordinate_order() {
             &["i", "j", "k"][..],
         ),
     ] {
-        let result = parse_ok(source);
+        let result = parse_ok_la(source);
         let program = result.program.as_ref().expect("program");
         let StmtKind::Itera(iter_stmt) = &program.statements[0].kind else {
             panic!("expected itera statement");
@@ -817,7 +863,7 @@ fn rejects_malformed_itera_apud_clauses_with_structured_errors() {
             "expected_identifier",
         ),
     ] {
-        let result = parse_program(source);
+        let result = parse_program_la(source);
         assert!(
             result.errors.iter().any(|error| {
                 error.kind == ParseErrorKind::Expected && has_arg(error, arg, value)
@@ -831,7 +877,7 @@ fn rejects_malformed_itera_apud_clauses_with_structured_errors() {
 #[test]
 fn sit_destructuring_parses_as_an_immutable_pattern_binding() {
     for source in [r"sit [a, b] ← [1, 2]", r"sit { a, b } ← point"] {
-        let result = parse_ok(source);
+        let result = parse_ok_la(source);
         let program = result.program.as_ref().expect("program");
         let StmtKind::Var(decl) = &program.statements[0].kind else {
             panic!("expected a binding declaration for {source}");
@@ -850,7 +896,7 @@ fn sit_destructuring_parses_as_an_immutable_pattern_binding() {
 
 #[test]
 fn duplicate_rest_pattern_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r"sit [a, ceteri rest, ceteri again] ← values",
         ParseExpectation::Args(&[("issue", "duplicate_rest_pattern")]),
     );
@@ -858,7 +904,7 @@ fn duplicate_rest_pattern_rejected() {
 
 #[test]
 fn enum_member_negative_missing_number_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r"ordo Color { Red = - }",
         ParseExpectation::Arg {
             name: "expected",
@@ -869,7 +915,7 @@ fn enum_member_negative_missing_number_rejected() {
 
 #[test]
 fn enum_member_missing_value_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r"ordo Color { Red = }",
         ParseExpectation::Arg {
             name: "expected",
@@ -880,7 +926,7 @@ fn enum_member_missing_value_rejected() {
 
 #[test]
 fn proba_temporis_modifier_requires_integer() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r#"probandum "suite" { proba "case" temporis { adfirma verum } }"#,
         ParseExpectation::Args(&[("issue", "test_modifier_integer"), ("modifier", "temporis")]),
     );
@@ -888,7 +934,7 @@ fn proba_temporis_modifier_requires_integer() {
 
 #[test]
 fn bare_at_annotation_name_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "@\n",
         ParseExpectation::Args(&[("issue", "annotation_name")]),
     );
@@ -896,7 +942,7 @@ fn bare_at_annotation_name_rejected() {
 
 #[test]
 fn cli_annotation_extra_token_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r#"
 @ cli "faber" extra
 incipit argumenta args {}
@@ -910,7 +956,7 @@ incipit argumenta args {}
 
 #[test]
 fn imperium_annotation_extra_token_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r#"
 @ imperium "run" extra
 functio run() {}
@@ -924,7 +970,7 @@ functio run() {}
 
 #[test]
 fn radix_typus_domain_missing_in_clause_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r"
 @ radix typus T
 functio load<T>() → T {}
@@ -935,7 +981,7 @@ functio load<T>() → T {}
 
 #[test]
 fn radix_typus_domain_comma_separated_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r"
 @ radix typus T in textus, octeti
 functio load<T>() → T {}
@@ -949,7 +995,7 @@ functio load<T>() → T {}
 
 #[test]
 fn operandus_longum_modifier_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r#"
 @ operandus textus input longum "input"
 incipit argumenta args {}
@@ -960,7 +1006,7 @@ incipit argumenta args {}
 
 #[test]
 fn recovery_stops_at_transfer_statement_boundaries() {
-    let result = parse_program(
+    let result = parse_program_la(
         r"
 fixum = 1
 rumpe
@@ -982,7 +1028,7 @@ rumpe
 
 #[test]
 fn recovery_stops_at_block_closure() {
-    let result = parse_program(
+    let result = parse_program_la(
         r"
 incipit {
     fixum = 1
@@ -1016,7 +1062,7 @@ incipit {
 
 #[test]
 fn recovery_consumes_modulus_when_it_is_not_a_statement_start() {
-    let result = parse_program(
+    let result = parse_program_la(
         r#"
 incipit {
     nota { "a": 1 ∷ modulus<u32> }
@@ -1036,7 +1082,7 @@ incipit {
 
 #[test]
 fn recovery_preserves_annotated_following_statements() {
-    let result = parse_program(
+    let result = parse_program_la(
         r"
 fixum = 1
 @ futura
@@ -1069,7 +1115,7 @@ functio vale() {}
 
 #[test]
 fn parses_following_variable_after_if_body_error() {
-    let result = parse_program(
+    let result = parse_program_la(
         r"
 si verum
 sit numerus postea ← 2
@@ -1100,7 +1146,7 @@ sit numerus postea ← 2
 
 #[test]
 fn genus_field_defaults_with_literals_do_not_consume_following_fields() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 genus Thing {
     varia bivalens visible = falsum
@@ -1125,7 +1171,7 @@ genus Thing {
 
 #[test]
 fn parses_import_with_public_alias() {
-    let result = parse_ok(r#"importa ex "mod" publica Value ut Alias"#);
+    let result = parse_ok_la(r#"importa ex "mod" publica Value ut Alias"#);
     let program = result
         .program
         .as_ref()
@@ -1152,7 +1198,7 @@ fn parses_import_with_public_alias() {
 
 #[test]
 fn import_with_empty_path_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r#"importa ex "" Value"#,
         ParseExpectation::Kind(ParseErrorKind::ImportInvalid),
     );
@@ -1160,7 +1206,7 @@ fn import_with_empty_path_rejected() {
 
 #[test]
 fn import_without_marker_binds_explicit_name() {
-    let result = parse_ok(r#"importa ex "norma:solum" solum"#);
+    let result = parse_ok_la(r#"importa ex "norma:solum" solum"#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Import(import) = &program.statements[0].kind else {
         panic!("expected import");
@@ -1176,7 +1222,7 @@ fn import_without_marker_binds_explicit_name() {
 fn import_after_expression_start_infers_binding() {
     // The identifier starts a following expression statement, so the import
     // binding is inferred from the path and the statement is preserved.
-    let result = parse_ok("importa ex \"norma:chorda\"\nchorda.retorta(\"abc\")\n");
+    let result = parse_ok_la("importa ex \"norma:chorda\"\nchorda.retorta(\"abc\")\n");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 2, "import + expression statement");
     let StmtKind::Import(import) = &program.statements[0].kind else {
@@ -1190,18 +1236,18 @@ fn import_after_expression_start_infers_binding() {
 
 #[test]
 fn import_privata_marker_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r#"importa ex "norma:solum" privata solum"#,
         ParseExpectation::Kind(ParseErrorKind::ImportInvalid),
     );
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r#"importa ex "norma:solum" privata solum"#,
         ParseExpectation::Issue("import_privata_removed"),
     );
     // The marker and re-export words belong to the reader pack's keyword
     // rows; the parser passes no `keyword` argument, which would override
     // the pack.
-    let result = parse_program(r#"importa ex "norma:solum" privata solum"#);
+    let result = parse_program_la(r#"importa ex "norma:solum" privata solum"#);
     let error = result
         .errors
         .iter()
@@ -1216,11 +1262,11 @@ fn import_privata_marker_rejected() {
 
 #[test]
 fn import_record_privata_visibility_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r#"importa { ex = "norma:solum", visibilitas = privata, nomen = solum }"#,
         ParseExpectation::Kind(ParseErrorKind::ImportInvalid),
     );
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r#"importa { ex = "norma:solum", visibilitas = privata, nomen = solum }"#,
         ParseExpectation::Issue("invalid_import_visibility"),
     );
@@ -1228,7 +1274,7 @@ fn import_record_privata_visibility_rejected() {
 
 #[test]
 fn parses_fixum_typed_variable() {
-    let result = parse_ok("sit numerus count ← 1");
+    let result = parse_ok_la("sit numerus count ← 1");
     let program = result
         .program
         .as_ref()
@@ -1243,7 +1289,7 @@ fn parses_fixum_typed_variable() {
 
 #[test]
 fn parses_varia_destructuring() {
-    let result = parse_ok("varia [head, ceteri tail] ← values");
+    let result = parse_ok_la("varia [head, ceteri tail] ← values");
     let program = result
         .program
         .as_ref()
@@ -1270,7 +1316,7 @@ fn parses_varia_destructuring() {
 
 #[test]
 fn parses_object_destructuring() {
-    let result = parse_ok("sit { nomen ut n, aetas } ← persona");
+    let result = parse_ok_la("sit { nomen ut n, aetas } ← persona");
     let program = result
         .program
         .as_ref()
@@ -1299,7 +1345,7 @@ fn parses_object_destructuring() {
 
 #[test]
 fn parses_functio_with_all_modifiers() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         "@ futura\nfunctio mitte<T>(de textus nomen sponte ut alias vel \"anon\", own numerus item, ceteri T reliqua) errata Error exitus 7 immutata iacit optiones Opts → textus {}",
     );
     let program = result
@@ -1335,7 +1381,7 @@ fn parses_functio_with_all_modifiers() {
 
 #[test]
 fn rejects_functio_without_body() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "functio greet(textus name) → textus",
         ParseExpectation::Kind(ParseErrorKind::FunctionBodyAbsent),
     );
@@ -1343,7 +1389,7 @@ fn rejects_functio_without_body() {
 
 #[test]
 fn parses_typus_alias() {
-    let result = parse_ok("typus Nomen = textus");
+    let result = parse_ok_la("typus Nomen = textus");
     let program = result
         .program
         .as_ref()
@@ -1358,7 +1404,7 @@ fn parses_typus_alias() {
 
 #[test]
 fn parses_ordo_enum() {
-    let result = parse_ok("ordo Status { Bonus = 1, Malus = -1, Textus = \"x\" }");
+    let result = parse_ok_la("ordo Status { Bonus = 1, Malus = -1, Textus = \"x\" }");
     let program = result
         .program
         .as_ref()
@@ -1373,7 +1419,7 @@ fn parses_ordo_enum() {
 
 #[test]
 fn parses_empty_ordo() {
-    let result = parse_ok("ordo Empty {}");
+    let result = parse_ok_la("ordo Empty {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Enum(enum_decl) = &program.statements[0].kind else {
         panic!("expected enum declaration");
@@ -1383,7 +1429,7 @@ fn parses_empty_ordo() {
 
 #[test]
 fn parses_discretio_union() {
-    let result = parse_ok("discretio Resultatus<T> { Ok { T valor }, Err { textus nuntius } }");
+    let result = parse_ok_la("discretio Resultatus<T> { Ok { T valor }, Err { textus nuntius } }");
     let program = result
         .program
         .as_ref()
@@ -1400,7 +1446,7 @@ fn parses_discretio_union() {
 
 #[test]
 fn parses_empty_discretio() {
-    let result = parse_ok("discretio Empty {}");
+    let result = parse_ok_la("discretio Empty {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Union(union_decl) = &program.statements[0].kind else {
         panic!("expected union declaration");
@@ -1410,7 +1456,7 @@ fn parses_empty_discretio() {
 
 #[test]
 fn parses_minimal_import_sugar_with_default_private_name() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 importa ex "norma:json/solve"
 functio f() → vacuum { }
@@ -1439,7 +1485,7 @@ functio f() → vacuum { }
 
 #[test]
 fn minimal_import_sugar_does_not_consume_following_statement_keyword() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 importa ex "norma:chorda"
 nota "importa-minimal"
@@ -1461,7 +1507,7 @@ nota "importa-minimal"
 
 #[test]
 fn parses_braced_import_defaults() {
-    let result = parse_ok(r#"importa { ex = "norma:chorda" }"#);
+    let result = parse_ok_la(r#"importa { ex = "norma:chorda" }"#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Import(import) = &program.statements[0].kind else {
         panic!("expected import statement");
@@ -1484,8 +1530,9 @@ fn parses_braced_import_defaults() {
 
 #[test]
 fn parses_braced_import_alias_and_visibility() {
-    let result =
-        parse_ok(r#"importa { ex = "norma:json/solve", visibilitas = publica, ut = solve_mod }"#);
+    let result = parse_ok_la(
+        r#"importa { ex = "norma:json/solve", visibilitas = publica, ut = solve_mod }"#,
+    );
     let program = result.program.as_ref().expect("program");
     let StmtKind::Import(import) = &program.statements[0].kind else {
         panic!("expected import statement");
@@ -1510,7 +1557,7 @@ fn parses_braced_import_alias_and_visibility() {
 
 #[test]
 fn parses_braced_wildcard_import() {
-    let result = parse_ok(r#"importa { ex = "lodash", omnia = lodash }"#);
+    let result = parse_ok_la(r#"importa { ex = "lodash", omnia = lodash }"#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Import(import) = &program.statements[0].kind else {
         panic!("expected import statement");
@@ -1524,7 +1571,7 @@ fn parses_braced_wildcard_import() {
 
 #[test]
 fn minimal_import_requires_inferrable_name() {
-    let result = parse_program(r#"importa ex "faber:*""#);
+    let result = parse_program_la(r#"importa ex "faber:*""#);
     let err = result
         .errors
         .iter()
@@ -1549,7 +1596,7 @@ fn last_span_for(source: &str, needle: &str) -> radix_lexer::Span {
 #[test]
 fn import_unknown_field_error_spans_field_name() {
     let source = r#"importa { ex = "norma:chorda", alienum = 5, nomen = chorda }"#;
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     let err = result
         .errors
         .iter()
@@ -1561,7 +1608,7 @@ fn import_unknown_field_error_spans_field_name() {
 #[test]
 fn import_duplicate_ex_field_rejected_at_second_field() {
     let source = r#"importa { ex = "norma:chorda", nomen = chorda, ex = "norma:solum" }"#;
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     let err = result
         .errors
         .iter()
@@ -1574,7 +1621,7 @@ fn import_duplicate_ex_field_rejected_at_second_field() {
 #[test]
 fn import_duplicate_nomen_field_rejected_at_second_field() {
     let source = r#"importa { ex = "norma:chorda", nomen = chorda, nomen = solum }"#;
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     let err = result
         .errors
         .iter()
@@ -1586,7 +1633,7 @@ fn import_duplicate_nomen_field_rejected_at_second_field() {
 
 #[test]
 fn import_name_inference_failed_rejected() {
-    let result = parse_program(r#"importa ex "faber:*""#);
+    let result = parse_program_la(r#"importa ex "faber:*""#);
     let err = result
         .errors
         .iter()
@@ -1608,7 +1655,7 @@ fn import_name_inference_failed_rejected() {
 
 #[test]
 fn parses_infer_marker_as_type_annotation() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 sit _ name ← "Marcus"
 varia _ count ← 1
@@ -1637,7 +1684,7 @@ functio answer() → _ { redde 42 }
 
 #[test]
 fn parses_sit_as_inferred_immutable_binding() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 sit _ nomen ← "Marcus"
 sit _ annus ← 42
@@ -1664,7 +1711,7 @@ sit _ annus ← 42
 fn parses_sit_deferred_binding_without_initializer() {
     // TARGET: `sit _ x` (no initializer) is the inferred deferred immutable.
     // It parses with an inferred type slot and no init.
-    let result = parse_ok("sit _ nomen");
+    let result = parse_ok_la("sit _ nomen");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
     let StmtKind::Var(var) = &program.statements[0].kind else {
@@ -1684,7 +1731,7 @@ fn parses_sit_deferred_binding_without_initializer() {
 #[test]
 fn parses_fixum_deferred_binding_without_initializer() {
     // TARGET: typed deferred immutable — `fixum number x` with no initializer.
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 sit numerus pending
 sit _ label
@@ -1719,7 +1766,7 @@ sit _ label
 
 #[test]
 fn sit_underscore_binding_is_the_inferred_slot() {
-    let result = parse_ok(r"sit _ nomen ← 1");
+    let result = parse_ok_la(r"sit _ nomen ← 1");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -1736,7 +1783,7 @@ fn sit_accepts_tokenless_keyword_as_binding_name() {
     // `varia` is tokenless since Batch E: `sit varia ← 1` binds a variable
     // named `varia`. Pre-migration the reserved Varia token made any binding
     // named `varia` a parse error (`sit_varia_modifier_rejected`).
-    let result = parse_ok("sit _ varia ← 1");
+    let result = parse_ok_la("sit _ varia ← 1");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -1749,7 +1796,7 @@ fn sit_accepts_tokenless_keyword_as_binding_name() {
 
 #[test]
 fn parses_generic_genus_with_implements_and_members() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 genus Animal<T> implet Canens, Currens {
     @ futura
@@ -1776,7 +1823,7 @@ genus Animal<T> implet Canens, Currens {
 
 #[test]
 fn parses_implendum_interface_with_type_params() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 implendum Canens<T> {
     functio canta(textus vox) iacit → vacuum
@@ -1795,7 +1842,7 @@ implendum Canens<T> {
 
 #[test]
 fn parses_probandum_with_all_modifiers() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 probandum "suite" tag "parser" {
     praepara omnia {}
@@ -1834,7 +1881,7 @@ probandum "suite" tag "parser" {
 
 #[test]
 fn parses_structural_equals_fields_and_typed_construction() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 genus Point {
     varia numerus x = 0
@@ -1911,7 +1958,7 @@ fn parses_applied_generic_typed_constructor_with_size_argument() {
     // `Gen<3> { lanes = … }` routes the applied head to the typed-constructor
     // branch, not comparison: the `verte` target carries the kinded size
     // argument on the existing applied `TypeExpr` form (S0-G1).
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 genus Gen<magnitudo N> {
     varia vector<f32, magnitudo N> lanes
@@ -1957,7 +2004,7 @@ fn parses_list_hole_bracket_constructor() {
     // claims the `[ … ]` element list and the array becomes the `verte`
     // target, instead of `list` falling back to an identifier and `<` to a
     // comparison.
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 functio facere() → lista<numerus> {
     redde lista<_>[1, 2]
@@ -1996,7 +2043,7 @@ functio facere() → lista<numerus> {
     assert_eq!(params.len(), 1);
 
     // The empty-brace collection head stays unclaimed (no typed zero).
-    assert_parse_error_issue(
+    assert_parse_error_issue_la(
         "functio facere() → lista<numerus> { redde lista<numerus> {} }",
         "constructor_type_not_claimed",
     );
@@ -2007,7 +2054,7 @@ fn parses_list_bracket_constructor_in_nested_positions() {
     // The stated bracket constructor is a value expression at any depth: a
     // call argument, a parenthesized initializer, and the elements of another
     // list constructor all build the `verte` over an array.
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 functio f(lista<numerus> xs) → vacuum {}
 
@@ -2069,7 +2116,7 @@ functio facere() → lista<lista<numerus>> {
 
 #[test]
 fn parses_qualified_applied_generic_typed_constructor() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 genus Gen<magnitudo N> {
     varia vector<f32, magnitudo N> lanes
@@ -2111,7 +2158,7 @@ fn applied_generic_head_without_field_block_stays_comparison() {
     // The speculative argument list must restore when no constructor field
     // block follows, so `a ≺ b` comparison parsing stays owned by the
     // binary operator branch (S0-G1 ambiguity guard).
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 functio facere(numerus a, numerus b) → boolean {
     redde a ≺ b
@@ -2143,7 +2190,7 @@ functio facere(numerus a, numerus b) → boolean {
 fn applied_generic_head_without_field_block_stays_comparison_with_natural() {
     // `flag ≺ 3` — a natural literal argument alone must not claim the head;
     // only `< … > { fields }` does.
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 functio facere(numerus flag) → boolean {
     redde flag ≺ 3
@@ -2174,7 +2221,7 @@ functio facere(numerus flag) → boolean {
 #[test]
 fn malformed_json_negative_number_reports_structured_unexpected_error() {
     let source = r#"sit _ value ← { "x": - }"#;
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     let err = result
         .errors
         .iter()
@@ -2198,13 +2245,13 @@ fn bare_brace_equals_form_is_the_inferred_constructor() {
     // Operator ruling 2026-10-10: a bare `{ field = value }`
     // is sugar for `_ { field = value }`; the retired anonymous-record form
     // is gone, and the cell supplies the type (no cell is a checker error).
-    let result = parse_ok(r"sit _ point ← { x = 10 }");
+    let result = parse_ok_la(r"sit _ point ← { x = 10 }");
     assert!(result.errors.is_empty());
 }
 
 #[test]
 fn inline_union_types_parse_flat() {
-    let result = parse_ok("typus Maybe = textus ∪ numerus ∪ nihil");
+    let result = parse_ok_la("typus Maybe = textus ∪ numerus ∪ nihil");
     let program = result.program.as_ref().expect("program");
     let StmtKind::TypeAlias(alias) = &program.statements[0].kind else {
         panic!("expected type alias");
@@ -2217,7 +2264,7 @@ fn inline_union_types_parse_flat() {
 
 #[test]
 fn proba_temporis_modifier_requires_number() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r#"probandum "suite" { proba "case" temporis { adfirma verum } }"#,
         ParseExpectation::Args(&[("issue", "test_modifier_integer"), ("modifier", "temporis")]),
     );
@@ -2225,7 +2272,7 @@ fn proba_temporis_modifier_requires_number() {
 
 #[test]
 fn proba_repete_modifier_requires_number() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r#"probandum "suite" { proba "case" repete { adfirma verum } }"#,
         ParseExpectation::Args(&[("issue", "test_modifier_integer"), ("modifier", "repete")]),
     );
@@ -2233,7 +2280,7 @@ fn proba_repete_modifier_requires_number() {
 
 #[test]
 fn proba_fragilis_modifier_requires_number() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r#"probandum "suite" { proba "case" fragilis { adfirma verum } }"#,
         ParseExpectation::Args(&[("issue", "test_modifier_integer"), ("modifier", "fragilis")]),
     );
@@ -2241,7 +2288,7 @@ fn proba_fragilis_modifier_requires_number() {
 
 #[test]
 fn parses_si_control_flow() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"si verum ergo nota "yes" cape err {} sin falsum ergo redde 1 secus ergo tacet"#,
     );
     let program = result
@@ -2268,7 +2315,7 @@ fn parses_si_control_flow() {
 
 #[test]
 fn parses_dum_while_loop() {
-    let result = parse_ok("dum verum { perge } cape err {}");
+    let result = parse_ok_la("dum verum { perge } cape err {}");
     let program = result
         .program
         .as_ref()
@@ -2284,7 +2331,7 @@ fn parses_dum_while_loop() {
 
 #[test]
 fn parses_itera_loop() {
-    let result = parse_ok("itera ab items sit item ergo redde item cape err {}");
+    let result = parse_ok_la("itera ab items sit item ergo redde item cape err {}");
     let program = result
         .program
         .as_ref()
@@ -2301,7 +2348,7 @@ fn parses_itera_loop() {
 
 #[test]
 fn parses_itera_array_pattern_binder() {
-    let result = parse_ok("itera ex xs sit [a, b] { nota a }");
+    let result = parse_ok_la("itera ex xs sit [a, b] { nota a }");
     let program = result
         .program
         .as_ref()
@@ -2327,7 +2374,7 @@ fn parses_itera_array_pattern_binder() {
 
 #[test]
 fn parses_itera_object_pattern_binder() {
-    let result = parse_ok("itera ex xs sit {gx} { nota gx }");
+    let result = parse_ok_la("itera ex xs sit {gx} { nota gx }");
     let program = result
         .program
         .as_ref()
@@ -2352,7 +2399,7 @@ fn parses_itera_pattern_binder_all_modes() {
         ("itera de xs sit [a] { nota a }", IteraMode::De),
         ("itera ab items sit [a] { nota a }", IteraMode::Ab),
     ] {
-        let result = parse_ok(source);
+        let result = parse_ok_la(source);
         let program = result
             .program
             .as_ref()
@@ -2376,7 +2423,7 @@ fn parses_itera_pattern_binder_all_modes() {
 
 #[test]
 fn parses_itera_pattern_binder_element_forms() {
-    let result = parse_ok("itera ex xs varia [_, secundus, ceteri cauda] { nota secundum }");
+    let result = parse_ok_la("itera ex xs varia [_, secundus, ceteri cauda] { nota secundum }");
     let program = result
         .program
         .as_ref()
@@ -2399,7 +2446,7 @@ fn parses_itera_pattern_binder_element_forms() {
 
 #[test]
 fn parses_itera_object_pattern_alias() {
-    let result = parse_ok("itera ex xs sit {gx ut caput} ergo redde caput cape err {}");
+    let result = parse_ok_la("itera ex xs sit {gx ut caput} ergo redde caput cape err {}");
     let program = result
         .program
         .as_ref()
@@ -2417,7 +2464,7 @@ fn parses_itera_object_pattern_alias() {
 
 #[test]
 fn parses_elige_switch() {
-    let result = parse_ok("elige value { casu 1 ergo redde 1 ceterum ergo tacet } cape err {}");
+    let result = parse_ok_la("elige value { casu 1 ergo redde 1 ceterum ergo tacet } cape err {}");
     let program = result
         .program
         .as_ref()
@@ -2434,7 +2481,7 @@ fn parses_elige_switch() {
 
 #[test]
 fn parses_discerne_match() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         "discerne omnia value et other { casu Ok ut result et _ ergo redde result ceterum ergo mori \"bad\" }",
     );
     let program = result
@@ -2460,7 +2507,7 @@ fn parses_discerne_match() {
 
 #[test]
 fn parses_custodi_guard() {
-    let result = parse_ok("custodi { si verum ergo redde 1 si falsum ergo nota \"no\" }");
+    let result = parse_ok_la("custodi { si verum ergo redde 1 si falsum ergo nota \"no\" }");
     let program = result
         .program
         .as_ref()
@@ -2475,7 +2522,7 @@ fn parses_custodi_guard() {
 
 #[test]
 fn parses_fac_do_while() {
-    let result = parse_ok("fac {} cape err {} dum verum");
+    let result = parse_ok_la("fac {} cape err {} dum verum");
     let program = result
         .program
         .as_ref()
@@ -2645,9 +2692,9 @@ fn surface_args_parser(source: &str) -> crate::Parser {
     )
 }
 
-/// Parser over `source` on the plain Latin surface (no reader pack).
+/// Parser over `source` with direct-registry semantics after explicit Latin lexing.
 fn plain_parser(source: &str) -> crate::Parser {
-    let lexed = radix_lexer::lex(source);
+    let lexed = crate::test_support::lex_source_la(source);
     crate::Parser::new(lexed.tokens, lexed.interner, crate::ParseOptions::default())
 }
 
@@ -2836,7 +2883,7 @@ fn parses_en_for_range_series_at_surface() {
 
 #[test]
 fn parses_adfirma_assert() {
-    let result = parse_ok("adfirma verum mori \"msg\"");
+    let result = parse_ok_la("adfirma verum mori \"msg\"");
     let program = result
         .program
         .as_ref()
@@ -2858,7 +2905,7 @@ fn parses_adfirma_assert() {
 
 #[test]
 fn rejects_adfirma_comma_message() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "adfirma verum, \"msg\"",
         ParseExpectation::Args(&[("issue", "expected_expression")]),
     );
@@ -2866,7 +2913,7 @@ fn rejects_adfirma_comma_message() {
 
 #[test]
 fn parses_adfirma_without_message() {
-    let result = parse_ok("adfirma verum");
+    let result = parse_ok_la("adfirma verum");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
     assert!(matches!(program.statements[0].kind, StmtKind::Adfirma(_)));
@@ -2874,7 +2921,7 @@ fn parses_adfirma_without_message() {
 
 #[test]
 fn parses_requirit_statement() {
-    let result = parse_ok("requirit verum iace \"bad\"");
+    let result = parse_ok_la("requirit verum iace \"bad\"");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
     let StmtKind::Require(require_stmt) = &program.statements[0].kind else {
@@ -2910,7 +2957,7 @@ fn value_literal_keywords_keep_their_spelling() {
         ("reice nulla iace \"bad\"", "nulla"),
         ("reice nonnumerus iace \"bad\"", "nonnumerus"),
     ] {
-        let result = parse_ok(source);
+        let result = parse_ok_la(source);
         let program = result.program.as_ref().expect("program");
         let StmtKind::Reject(reject_stmt) = &program.statements[0].kind else {
             panic!("expected reice statement");
@@ -2927,7 +2974,7 @@ fn value_literal_keywords_keep_their_spelling() {
 
 #[test]
 fn parses_reice_statement() {
-    let result = parse_ok("reice verum iace \"bad\"");
+    let result = parse_ok_la("reice verum iace \"bad\"");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
     let StmtKind::Reject(reject_stmt) = &program.statements[0].kind else {
@@ -2953,7 +3000,7 @@ fn parses_reice_statement() {
 
 #[test]
 fn rejects_reice_without_secus_payload() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "reice verum",
         ParseExpectation::Args(&[("issue", "reice_iace")]),
     );
@@ -2961,7 +3008,7 @@ fn rejects_reice_without_secus_payload() {
 
 #[test]
 fn rejects_reice_else() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "reice verum secus \"bad\"",
         ParseExpectation::Args(&[("issue", "reice_else_rejected")]),
     );
@@ -2971,7 +3018,7 @@ fn rejects_reice_else() {
 #[test]
 fn parses_requirit_error_expression_forms() {
     let result =
-        parse_ok(r#"requirit conditio.finita iace finge SchedulaInvalida { causa = "bad" }"#);
+        parse_ok_la(r#"requirit conditio.finita iace finge SchedulaInvalida { causa = "bad" }"#);
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
     assert!(matches!(program.statements[0].kind, StmtKind::Require(_)));
@@ -2979,7 +3026,7 @@ fn parses_requirit_error_expression_forms() {
 
 #[test]
 fn rejects_requirit_without_secus_payload() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "requirit verum",
         ParseExpectation::Args(&[("issue", "requirit_iace")]),
     );
@@ -2987,7 +3034,7 @@ fn rejects_requirit_without_secus_payload() {
 
 #[test]
 fn rejects_requirit_else() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "requirit verum secus \"bad\"",
         ParseExpectation::Args(&[("issue", "requirit_else_rejected")]),
     );
@@ -2996,7 +3043,7 @@ fn rejects_requirit_else() {
 
 #[test]
 fn rejects_adfirma_else() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "adfirma verum secus \"msg\"",
         ParseExpectation::Args(&[("issue", "adfirma_else_rejected")]),
     );
@@ -3005,7 +3052,7 @@ fn rejects_adfirma_else() {
 
 #[test]
 fn rejects_adfirma_message_without_mori() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         "adfirma 1 > 2 \"msg\"",
         ParseExpectation::Args(&[("issue", "adfirma_message_particle")]),
     );
@@ -3014,14 +3061,14 @@ fn rejects_adfirma_message_without_mori() {
 
 #[test]
 fn adfirma_string_on_next_line_stays_a_separate_statement() {
-    let result = parse_ok("adfirma verum\n\"msg\"");
+    let result = parse_ok_la("adfirma verum\n\"msg\"");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 2);
 }
 
 #[test]
 fn parses_nota_diagnostic() {
-    let result = parse_ok("nota \"a\", \"b\"");
+    let result = parse_ok_la("nota \"a\", \"b\"");
     let program = result
         .program
         .as_ref()
@@ -3035,7 +3082,7 @@ fn parses_nota_diagnostic() {
 
 #[test]
 fn parses_vide_diagnostic() {
-    let result = parse_ok("vide \"c\"");
+    let result = parse_ok_la("vide \"c\"");
     let program = result
         .program
         .as_ref()
@@ -3049,7 +3096,7 @@ fn parses_vide_diagnostic() {
 
 #[test]
 fn parses_mone_diagnostic() {
-    let result = parse_ok("mone \"d\"");
+    let result = parse_ok_la("mone \"d\"");
     let program = result
         .program
         .as_ref()
@@ -3063,7 +3110,7 @@ fn parses_mone_diagnostic() {
 
 #[test]
 fn parses_scribe_diagnostic() {
-    let result = parse_ok("scribe \"e\"");
+    let result = parse_ok_la("scribe \"e\"");
     let program = result
         .program
         .as_ref()
@@ -3078,7 +3125,7 @@ fn parses_scribe_diagnostic() {
 /// KW-U1: bare `nota 5` stays the output statement (next token is not `(`).
 #[test]
 fn statement_initial_bare_nota_stays_scribe() {
-    let result = parse_ok("nota 5");
+    let result = parse_ok_la("nota 5");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
     match &program.statements[0].kind {
@@ -3090,7 +3137,7 @@ fn statement_initial_bare_nota_stays_scribe() {
 /// KW-U1: `nota (5)` at statement start is a user call, not the output statement.
 #[test]
 fn statement_initial_nota_paren_form_is_a_call() {
-    let result = parse_ok("nota (5)");
+    let result = parse_ok_la("nota (5)");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
     let StmtKind::Expr(expr_stmt) = &program.statements[0].kind else {
@@ -3111,7 +3158,7 @@ fn statement_initial_nota_paren_form_is_a_call() {
 /// KW-U1: the paren lookahead applies only to the scribe family.
 #[test]
 fn statement_initial_si_with_paren_condition_stays_if() {
-    let result = parse_ok("si (x) { }");
+    let result = parse_ok_la("si (x) { }");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
     assert!(
@@ -3123,7 +3170,7 @@ fn statement_initial_si_with_paren_condition_stays_if() {
 
 #[test]
 fn parses_redde_return() {
-    let result = parse_ok("redde 1");
+    let result = parse_ok_la("redde 1");
     let program = result
         .program
         .as_ref()
@@ -3134,7 +3181,7 @@ fn parses_redde_return() {
 
 #[test]
 fn parses_bare_redde_return() {
-    let result = parse_ok("redde");
+    let result = parse_ok_la("redde");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
     assert!(matches!(program.statements[0].kind, StmtKind::Redde(_)));
@@ -3142,7 +3189,7 @@ fn parses_bare_redde_return() {
 
 #[test]
 fn bare_redde_ends_at_newline() {
-    let result = parse_ok("redde\nf(1)");
+    let result = parse_ok_la("redde\nf(1)");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 2);
     let StmtKind::Redde(redde) = &program.statements[0].kind else {
@@ -3156,7 +3203,7 @@ fn bare_redde_ends_at_newline() {
 
 #[test]
 fn parses_rumpe_break() {
-    let result = parse_ok("rumpe");
+    let result = parse_ok_la("rumpe");
     let program = result
         .program
         .as_ref()
@@ -3167,7 +3214,7 @@ fn parses_rumpe_break() {
 
 #[test]
 fn parses_perge_continue() {
-    let result = parse_ok("perge");
+    let result = parse_ok_la("perge");
     let program = result
         .program
         .as_ref()
@@ -3178,7 +3225,7 @@ fn parses_perge_continue() {
 
 #[test]
 fn parses_iace_throw() {
-    let result = parse_ok("iace \"err\"");
+    let result = parse_ok_la("iace \"err\"");
     let program = result
         .program
         .as_ref()
@@ -3189,7 +3236,7 @@ fn parses_iace_throw() {
 
 #[test]
 fn parses_mori_panic() {
-    let result = parse_ok("mori \"panic\"");
+    let result = parse_ok_la("mori \"panic\"");
     let program = result
         .program
         .as_ref()
@@ -3200,7 +3247,7 @@ fn parses_mori_panic() {
 
 #[test]
 fn parses_tacet_noop() {
-    let result = parse_ok("tacet");
+    let result = parse_ok_la("tacet");
     let program = result
         .program
         .as_ref()
@@ -3211,7 +3258,7 @@ fn parses_tacet_noop() {
 
 #[test]
 fn invalid_discerne_pattern_emits_structured_parse_error() {
-    let result = parse_program("discerne value { casu + ergo tacet }");
+    let result = parse_program_la("discerne value { casu + ergo tacet }");
     let err = result
         .errors
         .iter()
@@ -3228,7 +3275,7 @@ fn invalid_discerne_pattern_emits_structured_parse_error() {
 
 #[test]
 fn elige_missing_casu_rejected() {
-    let result = parse_program("elige value { tacet }");
+    let result = parse_program_la("elige value { tacet }");
     let err = result
         .errors
         .iter()
@@ -3245,7 +3292,7 @@ fn elige_missing_casu_rejected() {
 
 #[test]
 fn discerne_missing_casu_rejected() {
-    let result = parse_program("discerne value { tacet }");
+    let result = parse_program_la("discerne value { tacet }");
     let err = result
         .errors
         .iter()
@@ -3262,7 +3309,7 @@ fn discerne_missing_casu_rejected() {
 
 #[test]
 fn parses_ergo_keyword_as_statement_tail() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 si verum ergo nota "yes"
 dum falsum ergo tacet
@@ -3283,7 +3330,7 @@ itera ab items sit item ergo redde item
 
 #[test]
 fn rejects_therefore_glyph_as_statement_body_joint() {
-    let result = parse_program(
+    let result = parse_program_la(
         r#"
 si verum ∴ nota "yes"
 "#,
@@ -3300,7 +3347,7 @@ si verum ∴ nota "yes"
 
 #[test]
 fn rejects_ergo_keyword_as_clausura_joint() {
-    let result = parse_program(
+    let result = parse_program_la(
         r"
 incipit {
     sit _ dupla ← numerus x ergo x * 2
@@ -3319,7 +3366,7 @@ incipit {
 
 #[test]
 fn parses_block_si_when_condition_ends_with_star_string_literal() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 functio f(textus segmentum) → vacuum {
     si segmentum ≡ "*" {
@@ -3341,7 +3388,7 @@ functio f(textus segmentum) → vacuum {
 
 #[test]
 fn rejects_itera_pro_mode() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r"itera pro 0‥3 fixum i { nota i }",
         ParseExpectation::Arg {
             name: "expected",
@@ -3352,7 +3399,7 @@ fn rejects_itera_pro_mode() {
 
 #[test]
 fn parses_single_param_implicit_type_closure() {
-    let result = parse_ok("sit _ a ← users.filtrata(_ user ∴ non user.activus)");
+    let result = parse_ok_la("sit _ a ← users.filtrata(_ user ∴ non user.activus)");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable");
@@ -3368,7 +3415,7 @@ fn parses_single_param_implicit_type_closure() {
 
 #[test]
 fn parses_single_param_explicit_type_closure() {
-    let result = parse_ok("sit _ b ← users.filtrata(User user ∴ non user.activus)");
+    let result = parse_ok_la("sit _ b ← users.filtrata(User user ∴ non user.activus)");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable");
@@ -3384,7 +3431,7 @@ fn parses_single_param_explicit_type_closure() {
 
 #[test]
 fn parses_multi_param_implicit_type_closure() {
-    let result = parse_ok("sit _ c ← numeri.compone((_ a, _ b) ∴ a + b)");
+    let result = parse_ok_la("sit _ c ← numeri.compone((_ a, _ b) ∴ a + b)");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable");
@@ -3400,7 +3447,8 @@ fn parses_multi_param_implicit_type_closure() {
 
 #[test]
 fn parses_multi_param_explicit_type_fac_closure() {
-    let result = parse_ok("sit _ d ← numeri.compone((numerus a, numerus b) ∴ fac { redde a + b })");
+    let result =
+        parse_ok_la("sit _ d ← numeri.compone((numerus a, numerus b) ∴ fac { redde a + b })");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(block_var) = &program.statements[0].kind else {
         panic!("expected variable");
@@ -3417,7 +3465,7 @@ fn parses_multi_param_explicit_type_fac_closure() {
 
 #[test]
 fn parses_fallible_typed_closure() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         "sit _ e ← texts.mappata(textus s → numerus ⇥ ParseError ∴ fac { redde parse(s) } cape err { redde 0 })",
     );
     let program = result.program.as_ref().expect("program");
@@ -3438,7 +3486,7 @@ fn parses_fallible_typed_closure() {
 #[test]
 fn closure_block_body_rejected_with_structured_error() {
     let result =
-        parse_program("sit _ inactive ← users.filtrata(_ user ∴ { redde non user.activus })");
+        parse_program_la("sit _ inactive ← users.filtrata(_ user ∴ { redde non user.activus })");
     let err = result
         .errors
         .iter()
@@ -3467,7 +3515,7 @@ fn fac_cape_after_dum_rejected_at_cape() {
     // written after the loop condition is a parse error at the `cape` token,
     // never a stray `cape err { … }` statement of unknown identifiers.
     let source = "fac { tacet } dum verum cape err { tacet }";
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     let err = result
         .errors
         .iter()
@@ -3489,7 +3537,7 @@ fn fac_cape_after_dum_rejected_at_cape() {
 
 #[test]
 fn parses_structured_cape_attachment_targets() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 si verum { tacet } cape err {} sin falsum { tacet } cape err {} secus { tacet } cape err {}
 dum verum { tacet } cape err {}
@@ -3530,7 +3578,7 @@ fac { tacet } cape err {}
 fn cape_keyword_usable_as_identifier_after_block() {
     // No reserved words: `cape` (catch) is an ordinary identifier outside its
     // recovery-clause slot, so it is a valid expression statement.
-    let result = parse_ok(r"functio f() → vacuum { { tacet } cape }");
+    let result = parse_ok_la(r"functio f() → vacuum { { tacet } cape }");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
 }
@@ -3539,7 +3587,7 @@ fn cape_keyword_usable_as_identifier_after_block() {
 fn removed_spellings_are_usable_as_identifiers() {
     // The retired spellings become ordinary identifiers where the grammar
     // permits identifiers: function names, binding names, and members.
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 functio tempta() → vacuum { tacet }
 functio demum() → vacuum { tacet }
@@ -3560,7 +3608,7 @@ incipit {
 fn modulus_type_and_itera_ab_range_iteration_stay_live() {
     // Positive regression proof: `modulus<W>` types and `itera ab <range>`
     // range iteration are canonical and must keep parsing after the removals.
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 functio checksum() → numerus {
   sit modulus<u32> m ← 1779033703
@@ -3647,7 +3695,7 @@ fn migrated_keywords_usable_as_contextual_identifiers() {
     for word in words {
         for template in name_position_templates {
             let source = template.replace("{word}", word);
-            let result = parse_program(&source);
+            let result = parse_program_la(&source);
             assert!(
                 result.success(),
                 "keyword '{word}' must be usable as an identifier:\n{source}\nerrors: {:?}",
@@ -3700,7 +3748,7 @@ fn migrated_keywords_usable_as_contextual_identifiers() {
         "tacet",
     ] {
         let source = format!("functio f() → numerus {{ sit _ {word} ← 5\nredde {word}\n}}\n");
-        let result = parse_program(&source);
+        let result = parse_program_la(&source);
         assert!(
             result.success(),
             "keyword '{word}' must be usable in value position:\n{source}\nerrors: {:?}",
@@ -3711,7 +3759,7 @@ fn migrated_keywords_usable_as_contextual_identifiers() {
 
 #[test]
 fn statement_level_ad_rejected_with_structured_error() {
-    let result = parse_program("incipit { ad 'noop:ping' { meus { } } }");
+    let result = parse_program_la("incipit { ad 'noop:ping' { meus { } } }");
     let err = result
         .errors
         .iter()
@@ -3735,7 +3783,7 @@ fn statement_level_ad_rejected_with_structured_error() {
 #[test]
 fn legacy_ad_route_expression_rejected_with_structured_error() {
     let source = r#"incipit { ad "legacy:route" () → textus x ⇥ textus { } }"#;
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     let err = result
         .errors
         .iter()
@@ -3755,7 +3803,7 @@ fn legacy_ad_route_expression_rejected_with_structured_error() {
 
 #[test]
 fn si_without_block_or_ergo_rejected() {
-    let result = parse_program("si verum tacet");
+    let result = parse_program_la("si verum tacet");
     let err = result
         .errors
         .iter()
@@ -3763,16 +3811,18 @@ fn si_without_block_or_ergo_rejected() {
         .expect("missing block diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 2);
+    assert_eq!(err.args.len(), 3);
     assert_eq!(err.args[0].name, "block");
     assert_eq!(err.args[0].value, "{ ... }");
     assert_eq!(err.args[1].name, "ergo");
     assert_eq!(err.args[1].value, "ergo");
+    assert_eq!(err.args[2].name, "issue");
+    assert_eq!(err.args[2].value, "block_absent");
 }
 
 #[test]
 fn si_secus_without_block_or_ergo_rejected() {
-    let result = parse_program("si verum ergo tacet secus tacet");
+    let result = parse_program_la("si verum ergo tacet secus tacet");
     let err = result
         .errors
         .iter()
@@ -3780,16 +3830,18 @@ fn si_secus_without_block_or_ergo_rejected() {
         .expect("missing block diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 2);
+    assert_eq!(err.args.len(), 3);
     assert_eq!(err.args[0].name, "block");
     assert_eq!(err.args[0].value, "{ ... }");
     assert_eq!(err.args[1].name, "ergo");
     assert_eq!(err.args[1].value, "ergo");
+    assert_eq!(err.args[2].name, "issue");
+    assert_eq!(err.args[2].value, "block_absent");
 }
 
 #[test]
 fn elige_without_block_rejected() {
-    let result = parse_program("elige value { casu 1 tacet }");
+    let result = parse_program_la("elige value { casu 1 tacet }");
     let err = result
         .errors
         .iter()
@@ -3797,16 +3849,18 @@ fn elige_without_block_rejected() {
         .expect("missing block diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 2);
+    assert_eq!(err.args.len(), 3);
     assert_eq!(err.args[0].name, "block");
     assert_eq!(err.args[0].value, "{ ... }");
     assert_eq!(err.args[1].name, "ergo");
     assert_eq!(err.args[1].value, "ergo");
+    assert_eq!(err.args[2].name, "issue");
+    assert_eq!(err.args[2].value, "block_absent");
 }
 
 #[test]
 fn dum_without_block_rejected() {
-    let result = parse_program("dum verum tacet");
+    let result = parse_program_la("dum verum tacet");
     let err = result
         .errors
         .iter()
@@ -3814,16 +3868,18 @@ fn dum_without_block_rejected() {
         .expect("missing block diagnostic");
 
     assert_parse_error_has_no_legacy_message(err);
-    assert_eq!(err.args.len(), 2);
+    assert_eq!(err.args.len(), 3);
     assert_eq!(err.args[0].name, "block");
     assert_eq!(err.args[0].value, "{ ... }");
     assert_eq!(err.args[1].name, "ergo");
     assert_eq!(err.args[1].value, "ergo");
+    assert_eq!(err.args[2].name, "issue");
+    assert_eq!(err.args[2].value, "block_absent");
 }
 
 #[test]
 fn parses_entry_endpoint_and_extract_keywords() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 incipit argumenta args exitus 1 {}
 incipiet argumenta argv {}
@@ -3874,7 +3930,8 @@ ex source varia nomen ut name, ceteri reliqua
 
 #[test]
 fn parses_function_alternate_exit_type() {
-    let result = parse_ok(r"functio divide(numerus a, numerus b) → numerus ⇥ textus { redde a }");
+    let result =
+        parse_ok_la(r"functio divide(numerus a, numerus b) → numerus ⇥ textus { redde a }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function declaration");
@@ -3899,7 +3956,7 @@ fn parses_function_alternate_exit_type() {
 
 #[test]
 fn parses_implendum_method_alternate_exit_type() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 implendum Divisor {
   functio divide(numerus a, numerus b) → numerus ⇥ textus
@@ -3917,7 +3974,7 @@ implendum Divisor {
 
 #[test]
 fn preserves_implendum_method_annotations() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"
 implendum Horologium {
   @ nondum rs "timer handles are not implemented"
@@ -3940,7 +3997,7 @@ implendum Horologium {
 
 #[test]
 fn parses_failable_function_type() {
-    let result = parse_ok(r"typus Op = (numerus) → numerus ⇥ textus");
+    let result = parse_ok_la(r"typus Op = (numerus) → numerus ⇥ textus");
     let program = result.program.as_ref().expect("program");
     let StmtKind::TypeAlias(alias) = &program.statements[0].kind else {
         panic!("expected type alias");
@@ -3957,7 +4014,7 @@ fn param_binds_tokenless_keyword_as_identifier() {
     // `si` is tokenless since Batch F: `functio f(_ si)` names a parameter
     // `si`. Pre-migration the reserved Si token made any parameter named
     // `si` a parse error (`legacy_si_in_param_prefix_rejected`).
-    let result = parse_ok("functio f(_ si) → vacuum {}");
+    let result = parse_ok_la("functio f(_ si) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function declaration");
@@ -3980,7 +4037,7 @@ fn si_is_usable_as_a_type_name_after_tokenless_migration() {
         "typus MaybeSi = si\n",
         "genus User { varia si email }\n",
     ] {
-        let result = parse_program(source);
+        let result = parse_program_la(source);
         assert!(
             result.success(),
             "'si' must be usable as a type name:\n{source}\nerrors: {:?}",
@@ -3994,7 +4051,7 @@ fn varia_binds_tokenless_keyword_as_identifier() {
     // `si` is tokenless since Batch F: `varia _ si ← 5` binds a variable
     // named `si`. Pre-migration the reserved Si token made any binding named
     // `si` a parse error (`legacy_si_in_varia_declaration_rejected`).
-    let result = parse_ok("varia _ si ← 5");
+    let result = parse_ok_la("varia _ si ← 5");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -4017,7 +4074,7 @@ fn name_slots_accept_keyword_spellings_on_latin_surface() {
         "sit textus nota ← \"print\"\n",
         "sit textus print ← \"print\"\n",
     ] {
-        let result = parse_program(source);
+        let result = parse_program_la(source);
         assert!(
             result.success(),
             "name slot must accept keyword spelling:\n{source}\nerrors: {:?}",
@@ -4025,7 +4082,7 @@ fn name_slots_accept_keyword_spellings_on_latin_surface() {
         );
     }
 
-    let func = parse_ok("functio lege(textus lege) → vacuum {}\n");
+    let func = parse_ok_la("functio lege(textus lege) → vacuum {}\n");
     let program = func.program.as_ref().expect("program");
     let StmtKind::Func(decl) = &program.statements[0].kind else {
         panic!("expected function declaration");
@@ -4033,7 +4090,7 @@ fn name_slots_accept_keyword_spellings_on_latin_surface() {
     assert_eq!(symbol_name(&func, decl.name.name), "lege");
     assert_eq!(symbol_name(&func, decl.params[0].name.name), "lege");
 
-    let bind = parse_ok("sit textus lege ← \"data\"\n");
+    let bind = parse_ok_la("sit textus lege ← \"data\"\n");
     let program = bind.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -4046,7 +4103,7 @@ fn name_slots_accept_keyword_spellings_on_latin_surface() {
 
 #[test]
 fn legacy_question_mark_in_function_return_rejected() {
-    assert_parse_error_matches(
+    assert_parse_error_matches_la(
         r"functio find() → textus? { redde nulla }",
         ParseExpectation::Kind(ParseErrorKind::FunctionBodyAbsent),
     );
@@ -4054,7 +4111,7 @@ fn legacy_question_mark_in_function_return_rejected() {
 
 #[test]
 fn fixus_in_param_rejected() {
-    let result = parse_program(r"functio f(textus name fixus) → vacuum {}");
+    let result = parse_program_la(r"functio f(textus name fixus) → vacuum {}");
     assert!(
         !result.success(),
         "fixus parameter marker must be rejected, got {:?}",
@@ -4065,7 +4122,7 @@ fn fixus_in_param_rejected() {
 
 #[test]
 fn fixus_in_genus_field_rejected() {
-    let result = parse_program(r"genus User { textus email fixus }");
+    let result = parse_program_la(r"genus User { textus email fixus }");
     assert!(
         !result.success(),
         "fixus field marker must be rejected, got {:?}",
@@ -4075,7 +4132,7 @@ fn fixus_in_genus_field_rejected() {
 }
 
 fn assert_parameter_access_modifier_pair_rejected(source: &str) {
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     assert!(
         !result.success(),
         "parameter access-modifier pair must be rejected, got {:?}",
@@ -4110,7 +4167,7 @@ fn mut_mut_parameter_pair_is_parse_rejected() {
 }
 
 fn assert_parameter_prefix_rejected(source: &str) {
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     assert!(
         !result.success(),
         "parameter prefix must be a parse error, got {:?}",
@@ -4136,7 +4193,7 @@ fn from_parameter_prefix_is_invalid() {
 
 #[test]
 fn parses_contextual_keywords_in_declaration_and_param_positions() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 functio retorque(textus via) → textus { redde via }
 functio genera(lista<textus> argumenta) → vacuum { tacet }
@@ -4166,7 +4223,7 @@ implendum Par {
 fn solum_keyword_usable_as_binding_name() {
     // No reserved words: `solum` (test annotation) is an ordinary identifier
     // outside its annotation slot.
-    let result = parse_ok(r"sit _ solum ← 1");
+    let result = parse_ok_la(r"sit _ solum ← 1");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -4181,7 +4238,7 @@ fn solum_keyword_usable_as_binding_name() {
 fn mori_keyword_usable_as_binding_name() {
     // No reserved words: `mori` (panic statement) is an ordinary identifier
     // outside its statement slot.
-    let result = parse_ok(r"sit _ mori ← 1");
+    let result = parse_ok_la(r"sit _ mori ← 1");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -4194,7 +4251,7 @@ fn mori_keyword_usable_as_binding_name() {
 
 #[test]
 fn parses_test_annotation_keywords_as_import_binding_names() {
-    let result = parse_ok(r#"importa ex "norma:solum" solum"#);
+    let result = parse_ok_la(r#"importa ex "norma:solum" solum"#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Import(import) = &program.statements[0].kind else {
         panic!("expected import");
@@ -4208,7 +4265,7 @@ fn parses_test_annotation_keywords_as_import_binding_names() {
 
 #[test]
 fn parses_tensor_bridge_member_method_names() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"incipit {
   sit tensor<f32, []> t ← vacua
   sit _ g ← t.strue(flat, shape)
@@ -4247,14 +4304,14 @@ fn parses_tensor_bridge_member_method_names() {
 #[test]
 fn rejects_prae_typus_in_param_lists() {
     let source = "functio old(prae typus T, T x) → T {}";
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     assert!(!result.success());
     assert_parse_error_has_no_legacy_message(result.errors.first().expect("parse diagnostic"));
 }
 
 #[test]
 fn parses_function_and_declaration_generic_params() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r"
 functio matmul<T, magnitudo N, magnitudo K>(lista<T> a) → vacuum {}
 typus Vector<T, magnitudo N> = lista<T>
@@ -4282,9 +4339,9 @@ typus Vector<T, magnitudo N> = lista<T>
 #[test]
 fn rejects_type_params_after_magnitudo_params() {
     let source = "functio invalid<magnitudo N, T>(lista<T> values) → vacuum {}";
-    assert_parse_error_issue(source, "type_param_after_magnitudo");
+    assert_parse_error_issue_la(source, "type_param_after_magnitudo");
 
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     let err = result
         .errors
         .iter()
@@ -4303,7 +4360,7 @@ fn rejects_type_params_after_magnitudo_params() {
 
 #[test]
 fn parses_generic_type_default() {
-    let result = parse_ok("functio identity<T = textus>(T value) → T { redde value }");
+    let result = parse_ok_la("functio identity<T = textus>(T value) → T { redde value }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -4322,7 +4379,7 @@ fn parses_generic_type_default() {
 
 #[test]
 fn parses_generic_size_default() {
-    let result = parse_ok("functio bounded<magnitudo D = 64>(numerus x) → vacuum {}");
+    let result = parse_ok_la("functio bounded<magnitudo D = 64>(numerus x) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -4338,7 +4395,7 @@ fn parses_generic_size_default() {
 
 #[test]
 fn parses_trailing_generic_defaults_across_sorts() {
-    let result = parse_ok("functio pair<T = textus, magnitudo D = 64>() → vacuum {}");
+    let result = parse_ok_la("functio pair<T = textus, magnitudo D = 64>() → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -4349,12 +4406,12 @@ fn parses_trailing_generic_defaults_across_sorts() {
 
 #[test]
 fn rejects_non_trailing_generic_default() {
-    assert_parse_error_issue(
+    assert_parse_error_issue_la(
         "functio f<T = textus, U>(numerus x) → vacuum {}",
         "generic_default_not_trailing",
     );
 
-    let result = parse_program("functio f<T = textus, U>(numerus x) → vacuum {}");
+    let result = parse_program_la("functio f<T = textus, U>(numerus x) → vacuum {}");
     let err = result
         .errors
         .iter()
@@ -4367,7 +4424,7 @@ fn rejects_non_trailing_generic_default() {
 
 #[test]
 fn rejects_vel_generic_default_spelling() {
-    assert_parse_error_issue(
+    assert_parse_error_issue_la(
         "functio f<T vel 64>(numerus x) → vacuum {}",
         "removed_vel_generic_default",
     );
@@ -4384,7 +4441,7 @@ fn rejects_vel_generic_default_spelling() {
 
 #[test]
 fn mori_without_si_is_unconditional() {
-    let result = parse_ok(r#"incipit { mori "boom" }"#);
+    let result = parse_ok_la(r#"incipit { mori "boom" }"#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
@@ -4400,7 +4457,7 @@ fn mori_without_si_is_unconditional() {
 
 #[test]
 fn mori_with_si_desugars_to_si_block() {
-    let result = parse_ok(r#"incipit { mori "boom" si x ≺ 0 }"#);
+    let result = parse_ok_la(r#"incipit { mori "boom" si x ≺ 0 }"#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
@@ -4422,7 +4479,7 @@ fn mori_with_si_desugars_to_si_block() {
 
 #[test]
 fn iace_without_si_is_unconditional() {
-    let result = parse_ok(r#"incipit { iace "err" }"#);
+    let result = parse_ok_la(r#"incipit { iace "err" }"#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
@@ -4438,7 +4495,7 @@ fn iace_without_si_is_unconditional() {
 
 #[test]
 fn iace_with_si_desugars_to_si_block() {
-    let result = parse_ok(r#"incipit { iace "err" si ok }"#);
+    let result = parse_ok_la(r#"incipit { iace "err" si ok }"#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
@@ -4460,7 +4517,7 @@ fn iace_with_si_desugars_to_si_block() {
 
 #[test]
 fn mori_si_inside_function_body() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"functio f(numerus x) → vacuum {
   mori "bad" si x ≺ 0
   redde
@@ -4483,7 +4540,7 @@ fn mori_si_inside_function_body() {
 
 #[test]
 fn mori_si_with_gt_comparison() {
-    let result = parse_ok(r#"incipit { mori "bad" si a ≻ b }"#);
+    let result = parse_ok_la(r#"incipit { mori "bad" si a ≻ b }"#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
@@ -4500,7 +4557,7 @@ fn mori_si_with_gt_comparison() {
 #[test]
 fn mori_with_si_on_next_line_stays_unconditional() {
     // When si is on the next line, it is a new statement, not a guard.
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"incipit {
   mori "boom"
   si ok ergo tacet
@@ -4527,7 +4584,7 @@ fn mori_with_si_on_next_line_stays_unconditional() {
 
 #[test]
 fn mori_si_inside_ergo_body() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"functio f(bivalens ok) → vacuum {
   si ok ergo mori "bad" si ok
 }"#,
@@ -4554,7 +4611,7 @@ fn mori_si_inside_ergo_body() {
 
 #[test]
 fn mori_si_with_complex_expression() {
-    let result = parse_ok(r#"incipit { mori "bad" si x ≺ 0 aut x ≻ 100 }"#);
+    let result = parse_ok_la(r#"incipit { mori "bad" si x ≺ 0 aut x ≻ 100 }"#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Incipit(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
@@ -4571,7 +4628,7 @@ fn mori_si_with_complex_expression() {
 #[test]
 fn mori_si_does_not_consume_next_si_statement() {
     // Regression: mori si guard should not eat the next statement's si keyword.
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"custodi {
   si n ≡ 0 ergo mori "first" si n ≺ 0
   si n ≡ 1 ergo mori "second"
@@ -4603,25 +4660,25 @@ fn func_posture(result: &super::ParseResult) -> CallablePosture {
 
 #[test]
 fn parses_fiet_posture() {
-    let result = parse_ok("functio f() fiet → vacuum { tacet }");
+    let result = parse_ok_la("functio f() fiet → vacuum { tacet }");
     assert_eq!(func_posture(&result), CallablePosture::AsyncFinite);
 }
 
 #[test]
 fn parses_fiunt_posture() {
-    let result = parse_ok("functio f() fiunt → numerus { cede 1 }");
+    let result = parse_ok_la("functio f() fiunt → numerus { cede 1 }");
     assert_eq!(func_posture(&result), CallablePosture::SyncStream);
 }
 
 #[test]
 fn parses_fient_posture() {
-    let result = parse_ok("functio f() fient → numerus { cede 1 }");
+    let result = parse_ok_la("functio f() fient → numerus { cede 1 }");
     assert_eq!(func_posture(&result), CallablePosture::AsyncStream);
 }
 
 #[test]
 fn parses_cede_as_yield_statement_only() {
-    let result = parse_ok("functio f() fiunt → numerus { cede 1 }");
+    let result = parse_ok_la("functio f() fiunt → numerus { cede 1 }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -4637,7 +4694,7 @@ fn parses_cede_as_yield_statement_only() {
 fn cede_keyword_usable_as_identifier_in_initializer() {
     // No reserved words: `cede` (yield) is an ordinary identifier outside its
     // generator-yield slot, so it is a valid initializer expression.
-    let result = parse_ok("functio f() fiunt → numerus { sit _ x ← cede }");
+    let result = parse_ok_la("functio f() fiunt → numerus { sit _ x ← cede }");
     assert_eq!(
         result.program.as_ref().expect("program").statements.len(),
         1
@@ -4648,7 +4705,7 @@ fn cede_keyword_usable_as_identifier_in_initializer() {
 fn cede_keyword_usable_as_identifier_in_call_argument() {
     // No reserved words: `cede` is an ordinary identifier in call-argument
     // position (its generator-yield claim is statement-shaped).
-    let result = parse_ok("functio f() fiunt → numerus { nota cede }");
+    let result = parse_ok_la("functio f() fiunt → numerus { nota cede }");
     assert_eq!(
         result.program.as_ref().expect("program").statements.len(),
         1
@@ -4657,13 +4714,13 @@ fn cede_keyword_usable_as_identifier_in_call_argument() {
 
 #[test]
 fn parses_bare_posture_is_sync_finite() {
-    let result = parse_ok("functio f() → vacuum { tacet }");
+    let result = parse_ok_la("functio f() → vacuum { tacet }");
     assert_eq!(func_posture(&result), CallablePosture::SyncFinite);
 }
 
 #[test]
 fn parses_figendum_await_binding() {
-    let result = parse_ok("functio f() fiet → vacuum { figendum numerus x ← fut redde x }");
+    let result = parse_ok_la("functio f() fiet → vacuum { figendum numerus x ← fut redde x }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -4679,7 +4736,7 @@ fn parses_figendum_await_binding() {
 
 #[test]
 fn parses_variandum_await_binding() {
-    let result = parse_ok("functio f() fiet → vacuum { variandum numerus x ← fut redde x }");
+    let result = parse_ok_la("functio f() fiet → vacuum { variandum numerus x ← fut redde x }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -4695,7 +4752,7 @@ fn parses_variandum_await_binding() {
 
 #[test]
 fn parses_await_directed_let_binding() {
-    let result = parse_ok("functio f() fiet → vacuum { sit numerus x ↢ fut redde x }");
+    let result = parse_ok_la("functio f() fiet → vacuum { sit numerus x ↢ fut redde x }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -4712,7 +4769,7 @@ fn parses_await_directed_let_binding() {
 #[test]
 fn parses_await_directed_varia_and_sit_bindings() {
     let result =
-        parse_ok("functio f() fiet → vacuum { varia numerus x ↢ fut sit _ y ↢ fut redde y }");
+        parse_ok_la("functio f() fiet → vacuum { varia numerus x ↢ fut sit _ y ↢ fut redde y }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -4734,7 +4791,7 @@ fn parses_await_directed_varia_and_sit_bindings() {
 
 #[test]
 fn await_directed_assignment_is_not_a_general_expression_operator() {
-    let result = parse_program("functio f() fiet → vacuum { x ↢ fut }");
+    let result = parse_program_la("functio f() fiet → vacuum { x ↢ fut }");
     assert!(!result.success());
 }
 
@@ -4744,7 +4801,7 @@ fn rejects_await_directed_destructuring_and_missing_initializers() {
         "functio f() fiet { fixum [x] ↢ future }",
         "functio f() fiet { sit numerus x ↢ }",
     ] {
-        let result = parse_program(source);
+        let result = parse_program_la(source);
         assert!(
             !result.errors.is_empty(),
             "expected parse failure for {source:?}"
@@ -4754,7 +4811,7 @@ fn rejects_await_directed_destructuring_and_missing_initializers() {
 
 #[test]
 fn parses_reddet_await_return() {
-    let result = parse_ok("functio f() fiet → vacuum { reddet fut }");
+    let result = parse_ok_la("functio f() fiet → vacuum { reddet fut }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -4765,7 +4822,7 @@ fn parses_reddet_await_return() {
 
 #[test]
 fn parses_tacebit_await_discard() {
-    let result = parse_ok("functio f() fiet → vacuum { tacebit fut }");
+    let result = parse_ok_la("functio f() fiet → vacuum { tacebit fut }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -4778,13 +4835,13 @@ fn parses_tacebit_await_discard() {
 fn posture_words_remain_legal_identifiers() {
     // fiet/fiunt/fient/figendum/variandum/reddet/tacebit must remain usable as
     // ordinary identifiers outside their grammar slots.
-    let result = parse_ok("functio f() → vacuum { sit numerus fiet ← 1 redde fiet }");
+    let result = parse_ok_la("functio f() → vacuum { sit numerus fiet ← 1 redde fiet }");
     assert!(result.success());
 }
 
 #[test]
 fn parses_posture_before_error_channel() {
-    let result = parse_ok("functio f() fiet → vacuum ⇥ textus { tacet }");
+    let result = parse_ok_la("functio f() fiet → vacuum ⇥ textus { tacet }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");
@@ -4795,7 +4852,7 @@ fn parses_posture_before_error_channel() {
 
 #[test]
 fn parses_posture_in_genus_method() {
-    let result = parse_ok("genus C { functio m() fiet → vacuum { tacet } }");
+    let result = parse_ok_la("genus C { functio m() fiet → vacuum { tacet } }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Class(cls) = &program.statements[0].kind else {
         panic!("expected class");
@@ -4808,7 +4865,7 @@ fn parses_posture_in_genus_method() {
 
 #[test]
 fn parses_posture_in_implendum_method_signature() {
-    let result = parse_ok("implendum C { functio m() fient → numerus ⇥ textus }");
+    let result = parse_ok_la("implendum C { functio m() fient → numerus ⇥ textus }");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Interface(interface) = &program.statements[0].kind else {
         panic!("expected interface");
@@ -4829,7 +4886,7 @@ fn parses_posture_in_implendum_method_signature() {
 
 #[test]
 fn conversion_assign_typed_fixum_and_varia_initializers_parse() {
-    let result = parse_ok("sit numerus n ↤ \"42\"\nvaria numerus count ↤ raw ⊥ 0");
+    let result = parse_ok_la("sit numerus n ↤ \"42\"\nvaria numerus count ↤ raw ⊥ 0");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 2);
     for stmt in &program.statements {
@@ -4862,7 +4919,7 @@ fn conversion_assign_awaited_binding_initializer_rejects_with_await_issue() {
         "incipit {\n  figendum numerus n ↤ \"42\"\n}",
         "incipit {\n  variandum numerus n ↤ \"42\"\n}",
     ] {
-        assert_parse_error_issue(source, "conversio_assign_await_unsupported");
+        assert_parse_error_issue_la(source, "conversio_assign_await_unsupported");
     }
 }
 
@@ -4887,7 +4944,7 @@ fn eot_selective_import_is_currently_rejected_at_the_expression_boundary() {
     // EOT-2S: the selective form now parses as one declaration instead of
     // failing at the expression boundary; this is the EOT-1 driver flip.
     let source = r#"importa ex "norma:consolum" fixum dic ut output, funde ut output_bytes,"#;
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     assert!(
         result.success(),
         "selective import must parse as one declaration; errors={:?}",
@@ -4908,7 +4965,7 @@ fn eot_selective_import_is_currently_rejected_at_the_expression_boundary() {
 #[test]
 fn eot_selective_import_acceptance_red_driver() {
     let source = r#"importa ex "norma:consolum" fixum dic ut output, funde ut output_bytes,"#;
-    let result = parse_program(source);
+    let result = parse_program_la(source);
     assert!(
         result.success(),
         "EOT-2S red driver: selective imports must parse as one declaration; current errors={:?}; later issue names={EOT_SELECTIVE_IMPORT_ISSUES:?}",
@@ -4918,7 +4975,7 @@ fn eot_selective_import_acceptance_red_driver() {
 
 #[test]
 fn eot_transfer_expression_acceptance_red_driver() {
-    let result = parse_program("incipit { output ⇇ \"salve\\n\" }");
+    let result = parse_program_la("incipit { output ⇇ \"salve\\n\" }");
     assert!(
         result.success(),
         "EOT-3S red driver: glyph-only transfer must parse; current errors={:?}; later issue names={EOT_TRANSFER_ISSUES:?}",
@@ -4936,7 +4993,7 @@ fn eot_legacy_import_output_and_input_forms_remain_accepted() {
         "scribe \"legacy compatibility\"",
         "incipit { sit _ input ← lege nota input }",
     ] {
-        let result = parse_program(source);
+        let result = parse_program_la(source);
         assert!(
             result.success(),
             "legacy EOT baseline must remain accepted for {source:?}: {:?}",
@@ -4952,7 +5009,7 @@ fn eot_legacy_import_output_and_input_forms_remain_accepted() {
 #[test]
 fn eot_selective_import_preserves_member_order_and_exact_spans() {
     let source = r#"importa ex "norma:consolum" fixum dic ut output, funde ut output_bytes,"#;
-    let result = parse_ok(source);
+    let result = parse_ok_la(source);
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1, "one selective declaration");
 
@@ -4995,7 +5052,7 @@ fn eot_selective_import_preserves_member_order_and_exact_spans() {
 
 #[test]
 fn eot_selective_import_mixed_aliased_and_unaliased_members() {
-    let result = parse_ok(r#"importa ex "norma:consolum" fixum dic, funde ut output_bytes,"#);
+    let result = parse_ok_la(r#"importa ex "norma:consolum" fixum dic, funde ut output_bytes,"#);
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
     let StmtKind::Import(import) = &program.statements[0].kind else {
@@ -5019,7 +5076,7 @@ fn eot_selective_import_mixed_aliased_and_unaliased_members() {
 
 #[test]
 fn eot_selective_import_trailing_comma_without_following_member() {
-    let result = parse_ok(r#"importa ex "norma:consolum" fixum dic ut output,"#);
+    let result = parse_ok_la(r#"importa ex "norma:consolum" fixum dic ut output,"#);
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
     let StmtKind::Import(import) = &program.statements[0].kind else {
@@ -5034,7 +5091,7 @@ fn eot_selective_import_trailing_comma_without_following_member() {
 
 #[test]
 fn eot_selective_import_does_not_consume_following_declaration() {
-    let result = parse_ok(
+    let result = parse_ok_la(
         r#"importa ex "norma:consolum" fixum dic ut output, funde ut output_bytes,
 nota "importa-selective"
 "#,
@@ -5063,7 +5120,7 @@ nota "importa-selective"
 
 #[test]
 fn eot_selective_import_visibility_marker_preserved() {
-    let result = parse_ok(r#"importa ex "norma:consolum" publica fixum dic ut output,"#);
+    let result = parse_ok_la(r#"importa ex "norma:consolum" publica fixum dic ut output,"#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Import(import) = &program.statements[0].kind else {
         panic!("expected import statement");
@@ -5095,7 +5152,7 @@ fn eot_transfer_expr(result: &ParseResult) -> &radix_syntax::Expr {
 
 #[test]
 fn copy_into_one_target_one_value() {
-    let result = parse_ok(r#"output ⇇ "salve\n""#);
+    let result = parse_ok_la(r#"output ⇇ "salve\n""#);
     let expr = eot_transfer_expr(&result);
     let ExprKind::CopyInto(copy) = &expr.kind else {
         panic!("expected copy-into expression, got {:?}", expr.kind);
@@ -5115,7 +5172,7 @@ fn copy_into_one_target_one_value() {
 fn eot_transfer_groups_around_calls_conversions_and_templates() {
     // The target is a complete postfix call; the value is a complete
     // conversion. The ⇇ sits outside both.
-    let result = parse_ok(r#"scribe("x") ⇇ payload ↦ textus"#);
+    let result = parse_ok_la(r#"scribe("x") ⇇ payload ↦ textus"#);
     let expr = eot_transfer_expr(&result);
     let ExprKind::CopyInto(copy) = &expr.kind else {
         panic!("expected copy-into expression, got {:?}", expr.kind);
@@ -5131,7 +5188,7 @@ fn eot_transfer_groups_around_calls_conversions_and_templates() {
         copy.value.kind
     );
 
-    let result = parse_ok(r#"output ⇇ "§ §\n"(a, b)"#);
+    let result = parse_ok_la(r#"output ⇇ "§ §\n"(a, b)"#);
     let expr = eot_transfer_expr(&result);
     let ExprKind::CopyInto(copy) = &expr.kind else {
         panic!("expected copy-into expression, got {:?}", expr.kind);
@@ -5153,7 +5210,7 @@ fn eot_transfer_groups_around_calls_conversions_and_templates() {
 fn eot_transfer_binary_operators_group_into_the_value() {
     // ⇇ is locked at low precedence: every binary operator binds into the
     // value, never around the statement.
-    let result = parse_ok(r"output ⇇ (q · kt) ⊙ s");
+    let result = parse_ok_la(r"output ⇇ (q · kt) ⊙ s");
     let expr = eot_transfer_expr(&result);
     let ExprKind::CopyInto(copy) = &expr.kind else {
         panic!("expected copy-into expression, got {:?}", expr.kind);
@@ -5170,7 +5227,7 @@ fn eot_transfer_inside_assignment_value() {
     // `⇇` binds tighter than `←`: the copy-into is the assigned value. The
     // parser admits the shape; the semantic layer rejects it as a result used
     // as a value (`copy_into_value_used`).
-    let result = parse_ok(r#"sit _ sink ← output ⇇ "a""#);
+    let result = parse_ok_la(r#"sit _ sink ← output ⇇ "a""#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -5189,7 +5246,7 @@ fn eot_transfer_inside_assignment_value() {
 
 #[test]
 fn sink_into_statement_parses() {
-    let result = parse_ok("output \u{21dc} \"salve\\n\"");
+    let result = parse_ok_la("output \u{21dc} \"salve\\n\"");
     let ExprKind::SinkInto(sink) = &eot_transfer_expr(&result).kind else {
         panic!(
             "expected sink-into expression, got {:?}",
@@ -5372,7 +5429,7 @@ fn with_inferred_constructor_init(init: &str, check: impl FnOnce(&ExprKind)) {
 /// [`with_inferred_constructor_init`] plus the parse result, so checks can
 /// resolve member-key and type-head symbols.
 fn with_inferred_constructor_init_result(init: &str, check: impl FnOnce(&ParseResult, &ExprKind)) {
-    let result = parse_ok(&format!(
+    let result = parse_ok_la(&format!(
         "incipit {{ sit tabula<textus, numerus> m ← {init} }}"
     ));
     let program = result.program.as_ref().expect("program");

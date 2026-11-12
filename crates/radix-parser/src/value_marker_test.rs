@@ -1,9 +1,11 @@
+#![allow(clippy::match_same_arms)]
+
 //! Parser coverage for value-side `copy`/`own` markers (operator ruling
 //! 2026-10-08): `mut T b ← copy a`, `mut T b ← own a`, `b ← copy c`, and the
 //! retired binding-side spelling (`mut copy T b ← a`, need), which is
 //! PARSE010 `binding_marker_moved_to_value`.
 
-use crate::test_support::{has_arg, parse_ok, parse_program};
+use crate::test_support::{has_arg, parse_ok_la, parse_program_la};
 use crate::{ParseErrorKind, ParseResult, parse};
 use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{AssignOp, ExprKind, IfBody, StmtKind, TypeMode};
@@ -64,7 +66,7 @@ fn assert_binding_marker_retired(result: &ParseResult, keyword: &str, marker: &s
 }
 
 fn entry_statement(source: &str) -> radix_syntax::Stmt {
-    let result = parse_ok(source);
+    let result = parse_ok_la(source);
     let program = result.program.expect("program");
     let stmt = program.statements.into_iter().last().expect("statement");
     let StmtKind::Incipit(entry) = stmt.kind else {
@@ -132,13 +134,13 @@ fn value_marker_words_stay_identifiers_without_an_operand() {
 
 #[test]
 fn binding_marker_copy_is_retired_in_the_latin_surface() {
-    let result = parse_program("incipit {\n    sit copy lista<numerus> b ← a\n}");
+    let result = parse_program_la("incipit {\n    sit copy lista<numerus> b ← a\n}");
     assert_binding_marker_retired(&result, "sit", "copy", "b");
 }
 
 #[test]
 fn binding_marker_own_is_retired_in_the_latin_surface() {
-    let result = parse_program("incipit {\n    varia own lista<numerus> b ← a\n}");
+    let result = parse_program_la("incipit {\n    varia own lista<numerus> b ← a\n}");
     assert_binding_marker_retired(&result, "varia", "own", "b");
 }
 
@@ -164,7 +166,7 @@ fn binding_marker_is_retired_in_the_la_surface_spellings() {
 
 #[test]
 fn binding_marker_retirement_leaves_parameter_markers_alone() {
-    let _ = parse_ok("functio f(copy lista<numerus> xs, own lista<numerus> ys) → vacuum {}");
+    let _ = parse_ok_la("functio f(copy lista<numerus> xs, own lista<numerus> ys) → vacuum {}");
 }
 
 #[test]

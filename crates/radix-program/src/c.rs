@@ -196,12 +196,12 @@ pub fn build_package_c_from_graph(
         let (code, unit_allocates) =
             emit_unit(&package.nodes[id], plan, false, options.host_worker_count)?;
         allocates |= unit_allocates;
-        emitted.insert(id.clone(), (code, unit_allocates));
+        emitted.insert(id.clone(), code);
     }
     if allocates {
         for (id, plan) in &plans {
             let (code, _) = emit_unit(&package.nodes[id], plan, true, options.host_worker_count)?;
-            emitted.insert(id.clone(), (code, true));
+            emitted.insert(id.clone(), code);
         }
     }
 
@@ -396,6 +396,13 @@ fn emit_unit(
 ) -> Result<(String, bool), Vec<Diagnostic>> {
     let mut emitter = CCodegen::new(&unit.analysis.hir, &unit.analysis.interner);
     emitter.set_display_tokens(unit.analysis.display_tokens.clone());
+    emitter.set_discard_binding_exprs(
+        unit.analysis
+            .presentation
+            .discard_binding_stmts
+            .iter()
+            .map(|binding| binding.expr_id),
+    );
     // Every unit of the set is package emission, entry or not, so the
     // export-surface annotations are ignorable across the whole package —
     // including an entry unit that installs no facts of its own.
@@ -432,7 +439,7 @@ fn write_unit_set(
     package: &AnalyzedProgram,
     options: &CPackageOptions,
     plans: &Plans,
-    emitted: &BTreeMap<ModuleId, (String, bool)>,
+    emitted: &BTreeMap<ModuleId, String>,
 ) -> Result<CPackageBuild, Vec<Diagnostic>> {
     std::fs::create_dir_all(&options.output_dir).map_err(|error| {
         vec![crate::package_diagnostic_error(format!(
@@ -442,7 +449,7 @@ fn write_unit_set(
     })?;
     let mut units = Vec::with_capacity(emitted.len());
     let mut entry_path = None;
-    for (id, (code, _)) in emitted {
+    for (id, code) in emitted {
         let Some(plan) = plans.get(id) else {
             continue;
         };

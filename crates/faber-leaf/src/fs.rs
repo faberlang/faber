@@ -455,9 +455,14 @@ fn replace_durably(route: &'static str, target: &Path, data: &[u8]) -> Result<()
     let directory =
         File::open(parent).map_err(|err| FsError::from_io(route, path_text.clone(), &err))?;
 
+    let mut owns_temp = false;
     let staged = (|| -> Result<(), FsError> {
-        let mut file =
-            File::create(&temp).map_err(|err| FsError::from_io(route, path_text.clone(), &err))?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .map_err(|err| FsError::from_io(route, path_text.clone(), &err))?;
+        owns_temp = true;
         file.write_all(data)
             .map_err(|err| FsError::from_io(route, path_text.clone(), &err))?;
         file.sync_all()
@@ -473,8 +478,11 @@ fn replace_durably(route: &'static str, target: &Path, data: &[u8]) -> Result<()
     })();
     if let Err(error) = staged {
         // WHY: staging cleanup is best-effort; the staging error is the
-        // actionable outcome and a failed removal is not.
-        drop(fs::remove_file(&temp));
+        // actionable outcome and a failed removal is not. Never remove a
+        // pre-existing path when exclusive creation failed.
+        if owns_temp {
+            drop(fs::remove_file(&temp));
+        }
         return Err(error);
     }
     Ok(())

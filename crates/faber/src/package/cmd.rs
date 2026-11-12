@@ -1087,9 +1087,10 @@ fn should_treat_as_package(path: &std::path::Path) -> bool {
 /// This is a routing decision, not an inventory of implemented package artifact builders.
 ///
 /// Cranelift uses the package-MIR object route when the file declares a non-kernel, non-`norma:`
-/// import: an entry-only object cannot link sibling definitions. The probe reads existing source
-/// with the default reader pack and suppresses read/parse failures; it is not full locale-aware
-/// import resolution. C keeps its single-file emit/refusal route here; only the build predicate
+/// import: an entry-only object cannot link sibling definitions. The probe uses the file's
+/// frontmatter locale or the supplied locale and lexes once, scanning only top-level import
+/// source strings; read and lexical failures return false. It does not perform import resolution.
+/// C keeps its single-file emit/refusal route here; only the build predicate
 /// widens it for linking.
 ///
 /// Relative paths are interpreted against the current directory, not normalized here. Neither a
@@ -1141,6 +1142,14 @@ pub fn use_package_compiler_with_locale(
         {
             return true;
         }
+        // A `norma:` library import is package-shaped for `clif` as well: the package emitter
+        // links the library's source bodies into the program, while the single-file route
+        // leaves every library call a provider call, which the object declines.
+        if target == Target::MirClif
+            && super::manifestless_file_declares_norma_import_with_locale(path, locale)
+        {
+            return true;
+        }
     }
     false
 }
@@ -1182,10 +1191,11 @@ pub fn use_package_compiler_for_build_with_locale(
         && super::manifestless_file_declares_non_kernel_import_with_locale(path, locale)
 }
 
-/// Emit-specific routing that preserves the direct compiler lane for one `.fab` input.
+/// Emit-specific routing that preserves the direct compiler lane for one import-free `.fab` input.
 ///
-/// Rust, FHIR, Metal text, Wasm text, and LLVM-host have package compiler routes for builds and
-/// checks, but `emit` on a lone source file is a compiler emission operation, not a package build.
+/// Rust retains package discovery for a lone file with any declared import, including selective
+/// imports from sibling and `norma:` modules whose emitted `crate::...` paths need package module
+/// assembly. FHIR, Metal text, Wasm text, and LLVM-host retain their direct single-file lane.
 /// Explicit `--package`, directories, and manifest inputs retain package routing. All other target
 /// decisions continue through [`use_package_compiler_from_args`].
 pub fn use_package_compiler_for_emit_from_args(
@@ -1203,7 +1213,9 @@ pub fn use_package_compiler_for_emit_from_args(
             && !path.is_dir()
             && path.extension().is_some_and(|extension| extension == "fab")
         {
-            return false;
+            if target.as_str() != "rust" || !super::manifestless_file_declares_import(&path) {
+                return false;
+            }
         }
     }
 
@@ -1300,7 +1312,7 @@ pub type CheckTargetRefusalStep =
 /// fails. A normal return means this command's selected checks passed, including its permissive
 /// policy; it is not by itself a certificate of fully typed HIR or executable target output.
 pub fn cmd_check_package(
-    command: radix::services::CheckCommand,
+    command: &radix::services::CheckCommand,
     complexity_budget: Option<u32>,
     kernel_complexity_budget: Option<u32>,
     lower: bool,
@@ -1328,24 +1340,29 @@ pub fn cmd_check_package(
     // default must not turn plain checking into compilation. Libraries are exempt from a
     // declaration-only probe because image builders require an entry that libraries lack.
     // An explicit target still asks for the full refusal surface, even for a library.
-    let refusal_target = if let Some(target) = check_target {
-        Some(target)
-    } else {
-        let declared = match super::manifest_declared_build_target(&input_path) {
-            Ok(declared) => declared,
-            Err(diag) => fail_with_diagnostic(&diag),
-        };
-        match declared {
-            Some(target) => {
-                let library = match super::manifest_declares_library(&input_path) {
-                    Ok(library) => library,
-                    Err(diag) => fail_with_diagnostic(&diag),
-                };
-                if library { None } else { Some(target) }
+    let refusal_target =
+        if lower && check_target == Some(radix::module::codegen::Target::MirStepper) {
+            // `check --lower --target runner` asks for the runner's MIR admission and validation, not
+            // an emitted artifact: the stepper is an execution target and has no codegen artifact.
+            None
+        } else if let Some(target) = check_target {
+            Some(target)
+        } else {
+            let declared = match super::manifest_declared_build_target(&input_path) {
+                Ok(declared) => declared,
+                Err(diag) => fail_with_diagnostic(&diag),
+            };
+            match declared {
+                Some(target) => {
+                    let library = match super::manifest_declares_library(&input_path) {
+                        Ok(library) => library,
+                        Err(diag) => fail_with_diagnostic(&diag),
+                    };
+                    if library { None } else { Some(target) }
+                }
+                None => None,
             }
-            None => None,
-        }
-    };
+        };
     if let Some(target) = refusal_target
         && !super::target_gate::target_compiled_in(target)
     {
@@ -1619,8 +1636,19 @@ fn advice_target(request: DeviceAdviceRequest) -> (super::device::AdviceDevice, 
         DeviceChoice::Cpu => AdviceDevice::Cpu,
         DeviceChoice::Metal => AdviceDevice::Metal,
         DeviceChoice::Cuda => AdviceDevice::Cuda,
+        DeviceChoice::Amd => {
+            if request.partitions.unwrap_or(1) > 1 {
+                let refusal =
+                    super::host_factory::amd_partitions_refusal(request.partitions.unwrap_or(1));
+                eprintln!("error: {}", refusal.message);
+                crate::exit_status::exit_usage();
+            }
+            AdviceDevice::Amd
+        }
         DeviceChoice::Auto | DeviceChoice::Reference => {
-            eprintln!("error: `check --device` names the device to advise for: cpu, metal or cuda");
+            eprintln!(
+                "error: `check --device` names the device to advise for: cpu, metal, cuda or amd"
+            );
             crate::exit_status::exit_usage();
         }
     };

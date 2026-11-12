@@ -44,5 +44,9 @@ fn route_selection_spellings_parse_without_runtime() {
         DeviceSelection::from_spelling("cuda"),
         Some(DeviceSelection::Cuda)
     );
+    assert_eq!(
+        DeviceSelection::from_spelling("amd"),
+        Some(DeviceSelection::Amd)
+    );
     assert_eq!(DeviceSelection::from_spelling("nope"), None);
 }

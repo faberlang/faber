@@ -157,7 +157,7 @@ impl TypeChecker<'_> {
             | Type::SizedInstans(_)
             | Type::Error
             | Type::Infer(_) => {}
-            Type::Array(inner) | Type::Option(inner) | Type::Alias(_, inner) => {
+            Type::Array(inner) | Type::Option(inner) => {
                 self.check_json_safe_type(inner, span);
             }
             Type::Map(key, value) => {

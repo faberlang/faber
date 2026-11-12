@@ -212,6 +212,7 @@ impl CollectionKernelPlan {
                     oob_padding: OobPaddingPolicy::ZeroFill,
                     batch,
                     right_batch,
+                    right_transposed: false,
                 }))
             }
             // Runtime dimensions are unavailable during recipe construction. Start with
@@ -245,6 +246,7 @@ impl CollectionKernelPlan {
                     oob_padding: OobPaddingPolicy::ZeroFill,
                     batch: 1,
                     right_batch: 1,
+                    right_transposed: false,
                 }))
             }
             CollectionOpContract::Transpose { m, n } => {
@@ -477,7 +479,7 @@ impl CollectionKernelPlan {
     ///
     /// Literal recipes compare flattened input/output counts, not workgroup or dispatch geometry.
     /// Sum-axis admits ranks 1-2 and a literal in-range axis. Row softmax admits literal ranks 1-4
-    /// (runtime ranks 1-2); higher literal ranks fold leading axes into rows and may carry a
+    /// (runtime ranks 1-4, unmasked); higher literal ranks fold leading axes into rows and may carry a
     /// restricted additive mask. Layer norm and RMS norm admit ranks 1-2 with a last-axis const;
     /// RMS norm also checks that its gamma local has a read-only input resource. `RoPE` admits
     /// literal ranks 1-2 and checks the explicit table operand. Causal softmax requires rank 2.
@@ -528,10 +530,13 @@ impl CollectionKernelPlan {
                     transformer_recipe_shape_typed(function, validation, op)
                         .filter(|(dims, _)| dims.iter().any(|dim| matches!(dim, Dim::Runtime)))
                 {
-                    // Runtime row-softmax currently has no batched recipe
-                    // facts: rank-3/4 is intentionally left to the caller's
-                    // typed diagnostic until that body is supported.
-                    if op == MirCollectionOp::TensorSoftmax && typed_dims.len() > 2 {
+                    // A run-time row softmax runs over the contiguous rows of its
+                    // operand: the body reads the last axis as the width and the
+                    // element count from every axis, so leading head/query axes
+                    // (ranks 3-4) fold into the rows exactly as rank 2's one row
+                    // axis does. A masked (`scores + mask`) operand is a temp, which
+                    // `runtime_rowop_dims` refuses: the mask is not a run-time fact.
+                    if op == MirCollectionOp::TensorSoftmax && typed_dims.len() > 4 {
                         return None;
                     }
                     let dims = runtime_rowop_dims(signature, function, op)?;
@@ -552,6 +557,7 @@ impl CollectionKernelPlan {
                     });
                 }
                 let (dims, axis) = transformer_recipe_shape(function, validation, op)?;
+                let axis_index = usize::try_from(axis).ok()?;
                 let count = dims_product(&dims)?;
                 if !signature_matches_transformer_counts(signature, count, count) {
                     return None;
@@ -567,8 +573,8 @@ impl CollectionKernelPlan {
                 let plan = if op == MirCollectionOp::TensorSoftmax {
                     CollectionKernelPlan::RowSoftmax(RowSoftmaxPlan {
                         dims: RowOpDims::Literal {
-                            rows: count.checked_div(dims[axis as usize])?,
-                            width: dims[axis as usize],
+                            rows: count.checked_div(dims[axis_index])?,
+                            width: dims[axis_index],
                         },
                         axis,
                         batched: None,
@@ -579,8 +585,8 @@ impl CollectionKernelPlan {
                         layer_norm_const_facts(function, validation, &typed_dims, axis)?;
                     CollectionKernelPlan::LayerNormalization(LayerNormalizationPlan {
                         dims: RowOpDims::Literal {
-                            rows: count.checked_div(dims[axis as usize])?,
-                            width: dims[axis as usize],
+                            rows: count.checked_div(dims[axis_index])?,
+                            width: dims[axis_index],
                         },
                         axis,
                         epsilon_bits,
@@ -668,9 +674,14 @@ impl CollectionKernelPlan {
                     transformer_recipe_shape_typed(function, validation, op)
                         .filter(|(dims, _)| dims.iter().any(|dim| matches!(dim, Dim::Runtime)))
                 {
+                    // Ranks 3-4 fold leading head axes into rows; the causal
+                    // matrix is the trailing two axes (row = query, col = key).
+                    if !(2..=4).contains(&typed_dims.len()) {
+                        return None;
+                    }
                     let dims = runtime_rowop_dims(signature, function, op)?;
-                    let rows = literal_dim_or_zero(typed_dims.first().copied()?);
-                    let cols = literal_dim_or_zero(typed_dims.get(1).copied()?);
+                    let rows = literal_dim_or_zero(typed_dims[typed_dims.len() - 2]);
+                    let cols = literal_dim_or_zero(typed_dims[typed_dims.len() - 1]);
                     return Some(CollectionKernelPlan::CausalMaskedSoftmax(
                         CausalMaskedSoftmaxPlan { dims, rows, cols },
                     ));
@@ -727,6 +738,13 @@ impl CollectionKernelPlan {
     /// Success does not imply that a backend implements or can launch the recipe.
     pub fn validate(&self) -> Result<(), PlanValidationError> {
         match self {
+            CollectionKernelPlan::SharedInputGemv(plan) => {
+                if plan.is_valid() {
+                    Ok(())
+                } else {
+                    Err(PlanValidationError::SharedInputGemvInvalid)
+                }
+            }
             CollectionKernelPlan::TreeReduction(plan) => validate_reduction_plan(plan),
             CollectionKernelPlan::TiledMatMul(plan) => validate_matmul_plan(plan),
             CollectionKernelPlan::Transpose(plan) => validate_transpose_plan(plan),
@@ -1380,12 +1398,15 @@ fn runtime_rowop_dims(
     // Assigning a whole row to one lane changes when other lanes can observe its stores.
     // Without synchronization, only a result with no same-kernel computation reading it
     // can use that mapping; all other admitted results retain the per-element body.
-    let row_mapped = signature.output.source_local.is_some_and(|output_local| {
-        destination.as_ref().is_some_and(|destination| {
-            destination.projections.is_empty()
-                && destination.base == MirPlaceBase::Local(output_local)
-                && crate::result_use::result_only_returned(function, destination)
-        })
+    // The result may reach the output through plain forwards: `out ⇇ x.softmax()` lowers to
+    // `t = softmax(x); out = t`, and `return x.softmax()` returns the temp.
+    let row_mapped = destination.as_ref().is_some_and(|destination| {
+        destination.projections.is_empty()
+            && crate::result_use::result_ends_as_output(
+                function,
+                destination,
+                signature.output.source_local,
+            )
     });
     Some(RowOpDims::Runtime {
         class: if row_mapped {
@@ -1807,14 +1828,16 @@ pub(crate) fn transformer_recipe_shape_typed(
             Some((dims, axis))
         }
         MirCollectionOp::TensorCausalMaskedSoftmax => {
-            // The causal masked-row softmax consumes a rank-2 score matrix.
+            // The causal masked-row softmax consumes a score matrix, or (ranks 3-4)
+            // a batch of them over leading head axes; the last axis is the row.
             let args =
                 transformer_statement_args(function, MirCollectionOp::TensorCausalMaskedSoftmax)?;
             let dims = transformer_operand_dims_typed(function, &args[0], validation)?;
-            if dims.len() != 2 {
+            if !(2..=4).contains(&dims.len()) {
                 return None;
             }
-            Some((dims, 1))
+            let axis = (dims.len() - 1) as u64;
+            Some((dims, axis))
         }
         _ => None,
     }

@@ -140,6 +140,11 @@ pub(crate) fn coverage(
         let mut arm_rows = vec![Vec::with_capacity(columns.len())];
         for (pattern, (space, ty)) in arm.patterns.iter().zip(&columns) {
             let alternatives = pattern_alternatives(pattern);
+            // An empty `Or` admits no normalized rows, which would otherwise look like an ordinary
+            // uncovered case. It is not a pattern shape this matrix can certify.
+            if alternatives.is_empty() {
+                return Coverage::Unchecked;
+            }
             let mut next_rows = Vec::with_capacity(arm_rows.len() * alternatives.len());
             for row in arm_rows {
                 for alternative in &alternatives {

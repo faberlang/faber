@@ -5,8 +5,8 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 501,
-    "analyzable": 574
+    "capable": 512,
+    "analyzable": 586
   },
   "terms": [
     {
@@ -156,8 +156,8 @@
     {
       "term": "clausura",
       "rule": "keyword",
-      "capable": 7,
-      "analyzable": 7
+      "capable": 8,
+      "analyzable": 8
     },
     {
       "term": "cli",
@@ -355,7 +355,7 @@
       "term": "functio",
       "rule": "keyword",
       "capable": 15,
-      "analyzable": 16
+      "analyzable": 17
     },
     {
       "term": "futura",
@@ -374,6 +374,12 @@
       "rule": "keyword",
       "capable": 25,
       "analyzable": 25
+    },
+    {
+      "term": "gregatim",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
     },
     {
       "term": "guillemet",
@@ -432,8 +438,8 @@
     {
       "term": "importa",
       "rule": "keyword",
-      "capable": 9,
-      "analyzable": 14
+      "capable": 10,
+      "analyzable": 15
     },
     {
       "term": "in",
@@ -504,8 +510,8 @@
     {
       "term": "lista",
       "rule": "keyword",
-      "capable": 21,
-      "analyzable": 25
+      "capable": 23,
+      "analyzable": 27
     },
     {
       "term": "manifest",
@@ -540,8 +546,8 @@
     {
       "term": "modulus<u64>",
       "rule": "operator-group",
-      "capable": 3,
-      "analyzable": 3
+      "capable": 4,
+      "analyzable": 4
     },
     {
       "term": "modulus<u8>",
@@ -912,8 +918,8 @@
     {
       "term": "tensor",
       "rule": "type",
-      "capable": 25,
-      "analyzable": 27
+      "capable": 29,
+      "analyzable": 31
     },
     {
       "term": "textus",
@@ -1128,8 +1134,8 @@
     {
       "term": "∈",
       "rule": "operator-group",
-      "capable": 4,
-      "analyzable": 4
+      "capable": 5,
+      "analyzable": 5
     },
     {
       "term": "∧",

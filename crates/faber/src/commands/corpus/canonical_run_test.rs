@@ -49,6 +49,7 @@ fn case(dir: &Path) -> Case {
         id: "nullable-list-type-test".to_owned(),
         category: None,
         domain: None,
+        inherits_suite_group_not_applicable: false,
         dir: dir.to_owned(),
         input: dir.join("main.fab"),
         args: Vec::new(),
@@ -117,13 +118,17 @@ fn canonical_run_compares_stdout_and_exit_instead_of_accepting_lint_success() {
 #[cfg(unix)]
 #[test]
 fn canonical_run_uses_case_arguments_stdin_working_directory_and_stderr() {
-    let dir = tempfile::tempdir().expect("case directory");
+    let temp = tempfile::tempdir().expect("case workspace");
+    let case_dir = temp.path().join("case");
+    let binary_dir = temp.path().join("bin");
+    fs::create_dir_all(&case_dir).expect("create case directory");
+    fs::create_dir_all(&binary_dir).expect("create binary directory");
     let binary = script(
-        dir.path(),
+        &binary_dir,
         "cat; printf '%s\\n' \"$1\"; cat relative.txt >&2",
     );
-    fs::write(dir.path().join("relative.txt"), b"relative\n").expect("relative input");
-    let mut case = case(dir.path());
+    fs::write(case_dir.join("relative.txt"), b"relative\n").expect("relative input");
+    let mut case = case(&case_dir);
     case.args = vec!["argument".to_owned()];
     case.stdin = Some(Fixture::text("input\n"));
     let oracle = case.expect.as_mut().expect("oracle");

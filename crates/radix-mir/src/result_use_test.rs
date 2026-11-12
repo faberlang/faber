@@ -396,3 +396,124 @@ fn a_write_through_a_projection_is_not_written_at_most_once() {
     assert!(!written_at_most_once(&f, &local_place(1)));
     assert!(!written_at_most_once(&f, &element));
 }
+
+#[test]
+fn tensor_fill_call_argument_survives_a_conditional_join() {
+    let fill = crate::MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(0))),
+            call: crate::MirRuntimeCall {
+                intrinsic: crate::MirIntrinsic::Collection(crate::MirCollectionOp::TensorFill),
+                args: vec![],
+                return_ty: ty(),
+            },
+        },
+        span: Span::default(),
+    };
+    let mut f = function(vec![fill], MirTerminatorKind::Return(None));
+    f.blocks[0].terminator.kind = MirTerminatorKind::Branch {
+        condition: MirOperand::Constant(crate::MirConstant::Bool(true)),
+        then_block: MirBlockId(1),
+        else_block: MirBlockId(2),
+    };
+    f.blocks.push(MirBlock {
+        id: MirBlockId(1),
+        statements: vec![assign(
+            MirPlace::temp(MirTempId(1)),
+            MirValueKind::Operand(MirOperand::Constant(crate::MirConstant::Bool(true))),
+        )],
+        terminator: MirTerminator {
+            kind: MirTerminatorKind::Goto(MirBlockId(3)),
+            span: Span::default(),
+        },
+        span: Span::default(),
+    });
+    f.blocks.push(MirBlock {
+        id: MirBlockId(2),
+        statements: vec![assign(
+            MirPlace::temp(MirTempId(1)),
+            MirValueKind::Operand(MirOperand::Constant(crate::MirConstant::Bool(false))),
+        )],
+        terminator: MirTerminator {
+            kind: MirTerminatorKind::Goto(MirBlockId(3)),
+            span: Span::default(),
+        },
+        span: Span::default(),
+    });
+    f.blocks.push(MirBlock {
+        id: MirBlockId(3),
+        statements: vec![crate::MirStatement {
+            kind: MirStatementKind::Call {
+                destination: None,
+                callee: crate::MirCallee::Function(MirFunctionId(1)),
+                args: vec![
+                    MirOperand::Temp(MirTempId(0)),
+                    MirOperand::Temp(MirTempId(1)),
+                ],
+            },
+            span: Span::default(),
+        }],
+        terminator: MirTerminator {
+            kind: MirTerminatorKind::Return(None),
+            span: Span::default(),
+        },
+        span: Span::default(),
+    });
+
+    assert!(!tensor_fill_result_is_dropped(
+        &f.blocks[0].statements[0],
+        &f,
+        f.blocks[0].id,
+        0
+    ));
+}
+
+#[test]
+fn tensor_fill_posture_follows_exhaustive_result_reads() {
+    let fill = crate::MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(0))),
+            call: crate::MirRuntimeCall {
+                intrinsic: crate::MirIntrinsic::Collection(crate::MirCollectionOp::TensorFill),
+                args: vec![],
+                return_ty: ty(),
+            },
+        },
+        span: Span::default(),
+    };
+    let dropped = function(vec![fill.clone()], MirTerminatorKind::Return(None));
+    assert!(tensor_fill_result_is_dropped(
+        &dropped.blocks[0].statements[0],
+        &dropped,
+        dropped.blocks[0].id,
+        0
+    ));
+
+    let bound = function(
+        vec![
+            fill.clone(),
+            assign(
+                MirPlace::local(MirLocalId(0)),
+                MirValueKind::Option(crate::MirOptionOp::Some(MirOperand::Temp(MirTempId(0)))),
+            ),
+        ],
+        MirTerminatorKind::Return(None),
+    );
+    assert!(!tensor_fill_result_is_dropped(
+        &bound.blocks[0].statements[0],
+        &bound,
+        bound.blocks[0].id,
+        0
+    ));
+
+    let returned = function(
+        vec![fill],
+        MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+    );
+    assert!(!tensor_fill_result_is_dropped(
+        &returned.blocks[0].statements[0],
+        &returned,
+        returned.blocks[0].id,
+        0
+    ));
+}

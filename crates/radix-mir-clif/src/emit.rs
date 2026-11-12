@@ -175,6 +175,7 @@ fn prepare(
             .iter()
             .map(|(def, name)| (*def, name.clone()))
             .collect(),
+        type_params: validation.struct_type_params.clone(),
         json_keys: validation.json_struct_field_keys.clone(),
         enum_variants: validation
             .enum_variants
@@ -260,6 +261,37 @@ pub fn emit_object(
         prepared.entry,
         prepared.tokens,
         &prepared.structs,
+    )
+}
+
+/// [`emit_object`] with an embedder route, as [`emit_jit_with_device`] is to [`emit_jit`].
+///
+/// A route admits the host-tensor shapes the tensor ABI serves: dense tensor
+/// values, the tensor collection operations and the elementwise add, subtract,
+/// multiply and matrix product lowerings. An empty [`DeviceRoute`] keeps every
+/// kernel dispatch refused by name while the runtime archive serves the tensor
+/// entries the object imports, so a kernel-free tensor program links and runs
+/// against `runtime/clif` alone. Everything else about [`emit_object`] applies
+/// unchanged, including the C `main` shim and the object-return convention.
+///
+/// # Errors
+///
+/// As [`emit_object`]; a kernel the route did not take stays a named policy
+/// refusal, and an unsupported tensor shape keeps its subset refusal.
+pub fn emit_object_with_device(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    device: &crate::capability::DeviceRoute,
+) -> Result<ClifObject, ClifError> {
+    let prepared = prepare(validated, interner, Some(device))?;
+    emit_program_with_device(
+        validated.program(),
+        &prepared.table,
+        interner,
+        prepared.entry,
+        prepared.tokens,
+        &prepared.structs,
+        Some(device),
     )
 }
 
@@ -573,6 +605,25 @@ pub fn emit_program(
     tokens: [String; 4],
     structs: &StructMeta,
 ) -> Result<ClifObject, ClifError> {
+    emit_program_with_device(program, types, interner, entry, tokens, structs, None)
+}
+
+/// [`emit_program`] with an optional embedder device route; see [`emit_object_with_device`].
+///
+/// # Errors
+///
+/// As [`emit_program`]: a named late lowering refusal returns the subset
+/// category, and host-ISA or object-serialization failures return their
+/// Cranelift error.
+pub fn emit_program_with_device(
+    program: &MirProgram,
+    types: &TypeTable,
+    interner: &Interner,
+    entry: Option<radix_mir::MirFunctionId>,
+    tokens: [String; 4],
+    structs: &StructMeta,
+    device: Option<&crate::capability::DeviceRoute>,
+) -> Result<ClifObject, ClifError> {
     let input = ProgramInput {
         structs,
         program,
@@ -580,7 +631,7 @@ pub fn emit_program(
         interner,
         entry,
         tokens,
-        device: None,
+        device,
     };
     lower_program(&input)
         .map(|bytes| ClifObject { bytes })

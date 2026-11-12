@@ -1230,6 +1230,9 @@ fn invalid_expression_message(args: &[DiagnosticArg]) -> Option<String> {
         "conversio_hint_tail_argument" => {
             Some("a convert hint does not follow the target in angle brackets".to_owned())
         }
+        "conversio_before_binary_operator" => Some(
+            "a conversion ends the expression, so an operator cannot follow it here".to_owned(),
+        ),
         "conditional_nested" => {
             Some("a '✓ ✗' conditional cannot appear inside another '✓ ✗'".to_owned())
         }
@@ -1255,6 +1258,12 @@ fn invalid_expression_message(args: &[DiagnosticArg]) -> Option<String> {
         ),
         "default_requires_failable" => {
             Some("'⊥' default follows a failable call or a conversion '↦ T' or '↤'".to_owned())
+        }
+        "wrong_locale_keyword" => {
+            let keyword = arg_value(args, "keyword")?;
+            Some(format!(
+                "keyword `{keyword}` is not declared on this reader surface"
+            ))
         }
         "expected_expression" => Some("expected expression".to_owned()),
         "expression_ad_block" => Some("expression-form ad must not have a block".to_owned()),
@@ -1287,6 +1296,10 @@ fn invalid_expression_help(args: &[DiagnosticArg]) -> Option<String> {
         "conversio_hint_tail_argument" => Some(
             "write the hint as a via clause after the target: `octeti<16> via Le`".to_owned(),
         ),
+        "conversio_before_binary_operator" => Some(
+            "wrap the conversion and apply the operator to its result: `(x ↦ float) / 1.0e9`"
+                .to_owned(),
+        ),
         "conditional_nested" => {
             Some("use 'si'/'sin', 'discerne', or a function that 'redde's each case".to_owned())
         }
@@ -1312,6 +1325,12 @@ fn invalid_expression_help(args: &[DiagnosticArg]) -> Option<String> {
             "put '⊥' right after the call or conversion it defaults; use 'capta' to inspect the error"
                 .to_owned(),
         ),
+        "wrong_locale_keyword" => {
+            let expected = quote_arg(args, "expected")?;
+            Some(format!(
+                "use `{expected}` for this file's reader locale"
+            ))
+        }
         "expected_expression" => Some("provide a valid expression in this position".to_owned()),
         "expression_ad_block" => Some("use ad 'route' (opener) ↦ T without a block".to_owned()),
         "closure_block_body" => {

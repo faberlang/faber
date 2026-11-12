@@ -174,9 +174,8 @@ pub(super) fn check_scan_expr(
     }
     checker.seed_coordinates(dispatch, None, coordinates);
     checker.insert_binding(thread.0, coordinate_ty);
-    let mut grouped = false;
+    let grouped = group.is_some();
     if let Some(group) = group {
-        grouped = true;
         let checked_group_ty = checker.check_expr(group);
         let group_ty = checker.resolve_inferred_type(checked_group_ty);
         let keys = scan_group_components(checker, group, group_ty, span);

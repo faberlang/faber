@@ -15,7 +15,7 @@ mod cli;
 mod commands;
 mod script;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "hir-faber"))]
 #[path = "cli_test.rs"]
 mod cli_test;
 

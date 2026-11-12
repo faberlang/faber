@@ -310,6 +310,20 @@ fn a_binder_the_body_assigns_loses_its_fact() {
 }
 
 #[test]
+fn nested_range_clause_preserves_range_facts() {
+    let _ = test_support::analyze_ok(
+        r"
+functio f(numerus x) → numerus {
+    varia numerus n ← 0
+    itera ab 0‥3, ab 1…5 sit i, j { n ← i
+        n ← j }
+    redde n
+}
+",
+    );
+}
+
+#[test]
 fn a_loop_binders_fact_does_not_outlive_the_loop() {
     let source = int_fn("numerus x", "    itera ab 0‥10 sit i { n ← i }\n    n ← x");
     assert_eq!(reads(&source, "x"), vec![None]);
@@ -374,8 +388,8 @@ fn a_list_coordinate_over_an_unnamed_source_has_a_floor_only() {
 #[test]
 fn a_lockstep_coordinate_is_below_the_first_sources_length() {
     let source = int_fn(
-        "lista<numerus> xs, lista<numerus> ys",
-        "    itera ex xs et ys apud [i] sit a et b { n ← i }",
+        "lista<numerus> xs",
+        "    itera ex xs et xs apud [i] sit a et b { n ← i }",
     );
     let seen = reads(&source, "i");
     assert_eq!(lower_const(&seen[0]), Some(0));

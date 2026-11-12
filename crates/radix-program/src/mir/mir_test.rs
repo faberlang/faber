@@ -1,7 +1,7 @@
 use super::cli_bind::{FmirTextCliBinding, patch_fmir_text_cli_record};
 use super::cli_plan::{fmir_text_cli_value_type, fmir_text_runtime_cli_value_type};
 use super::lower::{append_shifted_parts, checked_shifted_function_id};
-use super::manifest::escape_manifest_value;
+use super::manifest::escape_toml_basic_string;
 use super::requirements::{is_known_fmir_kernel_requirement, is_known_fmir_runtime_requirement};
 use super::*;
 use radix_mir::MirTempId;
@@ -372,34 +372,37 @@ fn fnv1a64_long_input_is_deterministic() {
     assert_eq!(fnv1a64(long), fnv1a64(long));
 }
 
-// ── escape_manifest_value ──────────────────────────────────────────────────
+// ── escape_toml_basic_string ──────────────────────────────────────────────────
 
 #[test]
-fn escape_manifest_value_passes_through_plain_text() {
-    assert_eq!(escape_manifest_value("hello"), "hello");
+fn escape_toml_basic_string_passes_through_plain_text() {
+    assert_eq!(escape_toml_basic_string("hello"), "hello");
 }
 
 #[test]
-fn escape_manifest_value_escapes_backslashes() {
-    assert_eq!(escape_manifest_value("a\\b"), "a\\\\b");
+fn escape_toml_basic_string_escapes_backslashes() {
+    assert_eq!(escape_toml_basic_string("a\\b"), "a\\\\b");
 }
 
 #[test]
-fn escape_manifest_value_escapes_double_quotes() {
-    assert_eq!(escape_manifest_value("say \"hello\""), "say \\\"hello\\\"");
-}
-
-#[test]
-fn escape_manifest_value_escapes_both_backslashes_and_quotes() {
+fn escape_toml_basic_string_escapes_double_quotes() {
     assert_eq!(
-        escape_manifest_value("path\\to\\\"file\""),
+        escape_toml_basic_string("say \"hello\""),
+        "say \\\"hello\\\""
+    );
+}
+
+#[test]
+fn escape_toml_basic_string_escapes_both_backslashes_and_quotes() {
+    assert_eq!(
+        escape_toml_basic_string("path\\to\\\"file\""),
         "path\\\\to\\\\\\\"file\\\""
     );
 }
 
 #[test]
-fn escape_manifest_value_escapes_empty_string() {
-    assert_eq!(escape_manifest_value(""), "");
+fn escape_toml_basic_string_escapes_empty_string() {
+    assert_eq!(escape_toml_basic_string(""), "");
 }
 
 // ── relative_or_display ────────────────────────────────────────────────────

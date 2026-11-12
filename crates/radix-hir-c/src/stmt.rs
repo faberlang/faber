@@ -246,6 +246,7 @@ impl Emitter<'_> {
             let name = self.scope.claim(&prefixed_binding_name(kind, raw));
             let line = format!("{};", self.declare(class, &name, true)?);
             self.line(out, &line);
+            self.mutable_defs.insert(local.def_id);
             self.locals.insert(
                 local.def_id,
                 Local {
@@ -256,12 +257,14 @@ impl Emitter<'_> {
             );
             return Ok(());
         };
-        let value = self.expr(init)?;
+        let value =
+            if let (Ty::List(elem), HirExpressionKind::Array(elements)) = (class, &init.kind) {
+                self.list_literal_with_elem(init, elements, elem, !self.is_bounded_type(ty))?
+            } else {
+                self.expr(init)?
+            };
         let value = if copy { self.copy_value(value)? } else { value };
-        let value = self.settle(value, class)?;
-        if value.value != Value::from(class) {
-            return Err(unsupported("value stored without a store check"));
-        }
+        let value = self.store_value(value, class)?;
         self.need_class(class);
         let Some(kind) = self.names.binding_kind(local.def_id) else {
             return Err(unsupported("local the name catalog does not classify"));
@@ -274,6 +277,9 @@ impl Emitter<'_> {
             value.text
         );
         self.line(out, &line);
+        if local.mutable {
+            self.mutable_defs.insert(local.def_id);
+        }
         let constant = if local.mutable { None } else { value.constant };
         self.locals.insert(
             local.def_id,
@@ -338,15 +344,27 @@ impl Emitter<'_> {
         out: &mut String,
         expr: &HirExpression,
     ) -> Result<(), CodegenError> {
+        if self.discard_binding_exprs.contains(&expr.id) {
+            let value = self.expr(expr)?;
+            let line = if value.value == Value::Void {
+                format!("{};", value.text)
+            } else {
+                format!("(void){};", value.text)
+            };
+            self.line(out, &line);
+            return Ok(());
+        }
         match &expr.kind {
             HirExpressionKind::Scribe(kind, args) => self.print(out, *kind, args),
             HirExpressionKind::Throw(value) => self.throw(out, value),
-            HirExpressionKind::Call(..) | HirExpressionKind::MethodCall(..) => {
-                let call = self.expr(expr)?;
-                let line = if call.value == Value::Void {
-                    format!("{};", call.text)
+            HirExpressionKind::Call(..)
+            | HirExpressionKind::MethodCall(..)
+            | HirExpressionKind::Conversio { .. } => {
+                let value = self.expr(expr)?;
+                let line = if value.value == Value::Void {
+                    format!("{};", value.text)
                 } else {
-                    format!("(void){};", call.text)
+                    format!("(void){};", value.text)
                 };
                 self.line(out, &line);
                 Ok(())
@@ -361,10 +379,26 @@ impl Emitter<'_> {
             HirExpressionKind::Si {
                 cond,
                 then_block,
-                then_catch: None,
+                then_catch,
                 else_block,
-            } => self.si(out, cond, then_block, else_block.as_ref()),
+            } => self.si(
+                out,
+                cond,
+                then_block,
+                then_catch.as_deref(),
+                else_block.as_ref(),
+            ),
             HirExpressionKind::Dum(cond, body) => self.dum(out, cond, body),
+            HirExpressionKind::Itera {
+                mode: HirIteraMode::De,
+                filum: _,
+                binding,
+                binding_name,
+                iter,
+                body,
+                mutable,
+                ..
+            } => self.itera_de(out, (*binding, *binding_name), iter, body, *mutable),
             HirExpressionKind::Itera {
                 mode: HirIteraMode::Ex,
                 coordinates,
@@ -501,19 +535,28 @@ impl Emitter<'_> {
     /// through `faber_e` and the function's `faber_fail` path. The channel ABI stores
     /// the payload as `const void *`; this is not a general scalar error container.
     fn throw(&mut self, out: &mut String, value: &HirExpression) -> Result<(), CodegenError> {
-        let Some(err) = self
+        let channel = self.channels.last().cloned();
+        let function_error = self
             .current
             .and_then(|def_id| self.functions.get(&def_id))
-            .and_then(|function| function.err)
-        else {
+            .and_then(|function| function.err);
+        let error_class = channel
+            .as_ref()
+            .and_then(|channel| self.channel_types.get(channel).copied())
+            .unwrap_or(function_error);
+        if channel.is_none() && error_class.is_none() {
             return Err(unsupported("throw without an error channel"));
-        };
+        }
         let value = self.expr(value)?;
-        let value = self.settle(value, err)?;
-        if value.value != Value::from(err) {
+        let value = if let Some(error_class) = error_class {
+            self.settle(value, error_class)?
+        } else {
+            value
+        };
+        if error_class.is_some_and(|class| value.value != Value::from(class)) {
             return Err(unsupported("error payload stored without a store check"));
         }
-        if let Some(channel) = self.channels.last().cloned() {
+        if let Some(channel) = channel {
             self.channel_handlers.insert(channel.clone());
             self.line(
                 out,
@@ -556,8 +599,13 @@ impl Emitter<'_> {
         self.line(out, "{");
         self.depth += 1;
         self.line(out, &format!("faber_chan {channel} = {{false, NULL}};"));
+        let channel_type = catch
+            .binding_ty
+            .and_then(|ty| classify(self.types, ty).ok());
         self.channels.push(channel.clone());
+        self.channel_types.insert(channel.clone(), channel_type);
         let body_result = self.block_contents(out, body);
+        self.channel_types.remove(&channel);
         let popped = self.channels.pop();
         debug_assert_eq!(popped.as_deref(), Some(channel.as_str()));
         if let Err(error) = body_result {
@@ -821,6 +869,215 @@ impl Emitter<'_> {
         Ok(())
     }
 
+    /// Emit `de` over collection indices or map keys.
+    ///
+    /// A list-like source binds its integer index; a map binds the stored key. The
+    /// source is evaluated once, and map size changes are trapped just as they are
+    /// during value iteration. Collections without a C list/map carrier are refused
+    /// instead of being mistaken for ranges or value iteration.
+    fn itera_de(
+        &mut self,
+        out: &mut String,
+        (binding, binding_name): (radix_hir::DefId, radix_lexer::Symbol),
+        iter: &HirExpression,
+        body: &HirBlock,
+        mutable: bool,
+    ) -> Result<(), CodegenError> {
+        let source = self.expr(iter)?;
+        match source.value {
+            Value::Map(key, value) => self.itera_de_map(
+                out,
+                (binding, binding_name),
+                &source,
+                key,
+                value,
+                body,
+                mutable,
+            ),
+            Value::List(elem) | Value::Set(elem) => {
+                self.itera_de_list(out, (binding, binding_name), &source, elem, body, mutable)
+            }
+            _ => Err(unsupported(
+                "de iteration over a value without a list or map carrier",
+            )),
+        }
+    }
+
+    /// Walk list-backed storage while binding each position, not its element.
+    fn itera_de_list(
+        &mut self,
+        out: &mut String,
+        (binding, binding_name): (radix_hir::DefId, radix_lexer::Symbol),
+        source: &Operand,
+        elem: crate::ty::Elem,
+        body: &HirBlock,
+        mutable: bool,
+    ) -> Result<(), CodegenError> {
+        let Some(kind) = self.names.binding_kind(binding) else {
+            return Err(unsupported(
+                "loop binding the name catalog does not classify",
+            ));
+        };
+        let raw = self.names.resolve_symbol(binding_name);
+        let name = self.scope.claim(&prefixed_binding_name(kind, raw));
+        let list = format!("faber_t{}", self.temps);
+        let index = format!("faber_i{}", self.temps);
+        self.temps += 1;
+        self.need_class(Ty::List(elem));
+        self.need_class(Ty::Int);
+        self.line(out, "{");
+        self.depth += 1;
+        self.line(
+            out,
+            &format!(
+                "faber_list_{} *const {list} = {};",
+                self.elem_suffix(elem)?,
+                source.text
+            ),
+        );
+        self.line(out, &format!("int64_t {index};"));
+        self.line(
+            out,
+            &format!("for ({index} = 0; {index} < {list}->len; {index}++) {{"),
+        );
+        self.depth += 1;
+        self.line(
+            out,
+            &format!("{} = {index};", self.declare(Ty::Int, &name, mutable)?),
+        );
+        self.locals.insert(
+            binding,
+            Local {
+                name,
+                ty: Ty::Int,
+                constant: None,
+            },
+        );
+        // WHY: a mutable binder's C cell is writable, so a closure capturing it
+        // must be refused like any other mutable capture, not copied at creation.
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
+        self.loops += 1;
+        let result = self.block(out, body);
+        self.loops -= 1;
+        self.depth -= 1;
+        self.line(out, "}");
+        self.depth -= 1;
+        self.line(out, "}");
+        result
+    }
+
+    /// Walk map keys while guarding the held key-list length against mutation.
+    #[allow(clippy::too_many_arguments)]
+    fn itera_de_map(
+        &mut self,
+        out: &mut String,
+        (binding, binding_name): (radix_hir::DefId, radix_lexer::Symbol),
+        map: &Operand,
+        key: crate::ty::Elem,
+        value: crate::ty::Elem,
+        body: &HirBlock,
+        mutable: bool,
+    ) -> Result<(), CodegenError> {
+        let Some(kind) = self.names.binding_kind(binding) else {
+            return Err(unsupported(
+                "loop binding the name catalog does not classify",
+            ));
+        };
+        let raw = self.names.resolve_symbol(binding_name);
+        let name = self.scope.claim(&prefixed_binding_name(kind, raw));
+        let source = format!("faber_t{}", self.temps);
+        let index = format!("faber_i{}", self.temps);
+        self.temps += 1;
+        let class = key.ty();
+        self.need_class(Ty::Map(key, value));
+        self.need_class(class);
+        self.support.need(Helper::Trap);
+        let suffix = self.map_suffix(key, value)?;
+        let trap = crate::trap::c_trap_lit(
+            "map changed size during iteration",
+            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+        );
+        self.line(out, "{");
+        self.depth += 1;
+        self.line(
+            out,
+            &format!("faber_map_{suffix} *const {source} = {};", map.text),
+        );
+        self.line(
+            out,
+            &format!("const int64_t {source}len = {source}->keys->len;"),
+        );
+        self.line(out, &format!("int64_t {index};"));
+        self.line(
+            out,
+            &format!("for ({index} = 0; {index} < {source}->keys->len; {index}++) {{"),
+        );
+        self.depth += 1;
+        self.line(
+            out,
+            &format!("if ({source}->keys->len != {source}len) {{ {trap}; }}"),
+        );
+        self.line(
+            out,
+            &format!(
+                "{} = {source}->keys->items[{index}];",
+                self.declare(class, &name, mutable)?
+            ),
+        );
+        self.locals.insert(
+            binding,
+            Local {
+                name,
+                ty: class,
+                constant: None,
+            },
+        );
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
+        self.loops += 1;
+        let result = self.block(out, body);
+        self.loops -= 1;
+        self.depth -= 1;
+        self.line(out, "}");
+        self.line(
+            out,
+            &format!("if ({source}->keys->len != {source}len) {{ {trap}; }}"),
+        );
+        self.depth -= 1;
+        self.line(out, "}");
+        result
+    }
+
+    /// Recover an optional list cell's semantic class from its source type when the
+    /// C list family erases a pointer optional to the same genus pointer cell.
+    fn list_element_class(
+        &self,
+        collection_ty: Option<radix_types::TypeId>,
+        fallback: Elem,
+    ) -> Result<Ty, CodegenError> {
+        let Some(collection_ty) = collection_ty else {
+            return Ok(fallback.ty());
+        };
+        let mut raw = self.types.peel_access_marker(collection_ty).1;
+        while let Type::Alias(_, inner) = self.types.get(raw) {
+            raw = *inner;
+        }
+        let element = match self.types.get(raw) {
+            Type::Array(element)
+            | Type::Queue(element)
+            | Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. } => Some(*element),
+            _ => None,
+        };
+        element.map_or_else(
+            || Ok(fallback.ty()),
+            |element| classify(self.types, element),
+        )
+    }
+
     /// Emit a single-source list walk, or delegate map iteration before list checks.
     ///
     /// The source is held once; an optional coordinate binds the current list index.
@@ -864,8 +1121,20 @@ impl Emitter<'_> {
                 mutable,
             );
         }
+        if let Value::Text = list.value {
+            return self.itera_text(
+                out,
+                coordinates,
+                (binding, binding_name),
+                &list,
+                body,
+                mutable,
+            );
+        }
         let Value::List(elem) = list.value else {
-            return Err(unsupported("iteration over a value that is not a list"));
+            return Err(unsupported(
+                "iteration over a value that is not a list or text",
+            ));
         };
         let Some(kind) = self.names.binding_kind(binding) else {
             return Err(unsupported(
@@ -879,7 +1148,7 @@ impl Emitter<'_> {
             format!("faber_i{}", self.temps),
         );
         self.temps += 1;
-        let class = elem.ty();
+        let class = self.list_element_class(iter.ty, elem)?;
         self.need_class(class);
         self.line(out, "{");
         self.depth += 1;
@@ -904,6 +1173,9 @@ impl Emitter<'_> {
                 self.declare(class, &name, mutable)?
             ),
         );
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
         if let Some((position, position_name)) = coordinates.first().copied() {
             let Some(position_kind) = self.names.binding_kind(position) else {
                 return Err(unsupported(
@@ -935,6 +1207,94 @@ impl Emitter<'_> {
         self.loops += 1;
         self.block(out, body)?;
         self.loops -= 1;
+        self.line(out, "}");
+        self.depth -= 1;
+        self.line(out, "}");
+        Ok(())
+    }
+
+    /// Walk Unicode scalar values in counted UTF-8 text. The runtime decoder advances by a
+    /// complete UTF-8 sequence and yields one 32-bit scalar for each iteration.
+    fn itera_text(
+        &mut self,
+        out: &mut String,
+        coordinates: &[(radix_hir::DefId, radix_lexer::Symbol)],
+        (binding, binding_name): (radix_hir::DefId, radix_lexer::Symbol),
+        text: &Operand,
+        body: &HirBlock,
+        mutable: bool,
+    ) -> Result<(), CodegenError> {
+        if coordinates.len() > 1 {
+            return Err(unsupported("text iteration with several coordinates"));
+        }
+        let Some(kind) = self.names.binding_kind(binding) else {
+            return Err(unsupported(
+                "loop binding the name catalog does not classify",
+            ));
+        };
+        let raw = self.names.resolve_symbol(binding_name);
+        let name = self.scope.claim(&prefixed_binding_name(kind, raw));
+        self.need_class(Ty::Char);
+        let source = format!("faber_t{}", self.temps);
+        let cursor = format!("faber_p{}", self.temps);
+        let character = format!("faber_c{}", self.temps);
+        let index = format!("faber_i{}", self.temps);
+        self.temps += 1;
+        self.line(out, "{");
+        self.depth += 1;
+        self.line(out, &format!("const char *const {source} = {};", text.text));
+        self.line(out, &format!("const char *{cursor} = {source};"));
+        if coordinates.is_empty() {
+            self.line(out, &format!("for (; *{cursor} != '\\0';) {{"));
+        } else {
+            self.line(out, &format!("int64_t {index} = 0;"));
+            self.line(out, &format!("for (; *{cursor} != '\\0'; {index}++) {{"));
+        }
+        self.depth += 1;
+        self.line(
+            out,
+            &format!("uint32_t {character} = faber_text_next(&{cursor});"),
+        );
+        self.line(
+            out,
+            &format!("{} = {character};", self.declare(Ty::Char, &name, mutable)?),
+        );
+        if let Some((coordinate, coordinate_name)) = coordinates.first().copied() {
+            let Some(coordinate_kind) = self.names.binding_kind(coordinate) else {
+                return Err(unsupported(
+                    "loop coordinate the name catalog does not classify",
+                ));
+            };
+            let raw = self.names.resolve_symbol(coordinate_name);
+            let coordinate_c = self
+                .scope
+                .claim(&prefixed_binding_name(coordinate_kind, raw));
+            let declaration = self.declare(Ty::Int, &coordinate_c, false)?;
+            self.line(out, &format!("{declaration} = {index};"));
+            self.locals.insert(
+                coordinate,
+                Local {
+                    name: coordinate_c,
+                    ty: Ty::Int,
+                    constant: None,
+                },
+            );
+        }
+        self.locals.insert(
+            binding,
+            Local {
+                name,
+                ty: Ty::Char,
+                constant: None,
+            },
+        );
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
+        self.loops += 1;
+        self.block(out, body)?;
+        self.loops -= 1;
+        self.depth -= 1;
         self.line(out, "}");
         self.depth -= 1;
         self.line(out, "}");
@@ -1043,6 +1403,9 @@ impl Emitter<'_> {
                 constant: None,
             },
         );
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
         self.loops += 1;
         self.block(out, body)?;
         self.loops -= 1;
@@ -1124,6 +1487,9 @@ impl Emitter<'_> {
                 self.declare(class, &name, mutable)?
             ),
         );
+        if mutable {
+            self.mutable_defs.insert(binding);
+        }
         if let Some((position, position_name)) = coordinate {
             let Some(position_kind) = self.names.binding_kind(position) else {
                 return Err(unsupported(
@@ -1206,13 +1572,13 @@ impl Emitter<'_> {
             let Value::List(elem) = value.value else {
                 return Err(unsupported("lockstep source that is not a list"));
             };
-            lists.push((value.text, elem));
+            lists.push((value.text, elem, self.list_element_class(source.ty, elem)?));
         }
         self.support.need(Helper::Trap);
         self.line(out, "{");
         self.depth += 1;
         let mut names = Vec::with_capacity(lists.len());
-        for (text, elem) in &lists {
+        for (text, elem, _) in &lists {
             let name = format!("faber_t{}", self.temps);
             self.temps += 1;
             self.line(
@@ -1248,7 +1614,9 @@ impl Emitter<'_> {
             ),
         );
         self.depth += 1;
-        for ((name, (_, elem)), (binding, binding_name)) in names.iter().zip(lists).zip(bindings) {
+        for ((name, (_, _, class)), (binding, binding_name)) in
+            names.iter().zip(lists).zip(bindings)
+        {
             let Some(kind) = self.names.binding_kind(*binding) else {
                 return Err(unsupported(
                     "loop binding the name catalog does not classify",
@@ -1256,7 +1624,6 @@ impl Emitter<'_> {
             };
             let raw = self.names.resolve_symbol(*binding_name);
             let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
-            let class = elem.ty();
             self.need_class(class);
             let declaration = self.declare(class, &c_name, mutable)?;
             self.line(out, &format!("{declaration} = {name}->items[{index}];"));
@@ -1268,6 +1635,9 @@ impl Emitter<'_> {
                     constant: None,
                 },
             );
+            if mutable {
+                self.mutable_defs.insert(*binding);
+            }
         }
         if let Some((position, position_name)) = coordinate {
             let Some(kind) = self.names.binding_kind(*position) else {
@@ -1332,11 +1702,12 @@ impl Emitter<'_> {
         out: &mut String,
         cond: &HirExpression,
         then_block: &HirBlock,
+        then_catch: Option<&HirCape>,
         else_block: Option<&HirBlock>,
     ) -> Result<(), CodegenError> {
         let test = self.condition(cond)?;
         self.line(out, &format!("if {test} {{"));
-        self.block(out, then_block)?;
+        self.conditional_arm(out, then_block, then_catch)?;
         let mut otherwise = else_block;
         // Flattening is safe only for a tail-only conditional: statements in
         // the else block would have to run before testing the nested condition.
@@ -1349,18 +1720,18 @@ impl Emitter<'_> {
                             HirExpressionKind::Si {
                                 cond,
                                 then_block,
-                                then_catch: None,
+                                then_catch,
                                 else_block,
                             },
                         ..
                     }),
-                ) => Some((cond, then_block, else_block.as_ref())),
+                ) => Some((cond, then_block, then_catch.as_deref(), else_block.as_ref())),
                 _ => None,
             };
-            if let Some((cond, then_block, next)) = chained {
+            if let Some((cond, then_block, then_catch, next)) = chained {
                 let test = self.condition(cond)?;
                 self.line(out, &format!("}} else if {test} {{"));
-                self.block(out, then_block)?;
+                self.conditional_arm(out, then_block, then_catch)?;
                 otherwise = next;
             } else {
                 self.line(out, "} else {");
@@ -1370,6 +1741,22 @@ impl Emitter<'_> {
         }
         self.line(out, "}");
         Ok(())
+    }
+
+    /// Emit one conditional arm with its own handler when the source attached one.
+    ///
+    /// The handler is deliberately scoped to the selected arm: a throw in another
+    /// arm must continue through that arm's own route rather than this catch.
+    fn conditional_arm(
+        &mut self,
+        out: &mut String,
+        body: &HirBlock,
+        catch: Option<&HirCape>,
+    ) -> Result<(), CodegenError> {
+        match catch {
+            Some(catch) => self.handled(out, body, catch),
+            None => self.block(out, body),
+        }
     }
 
     /// Emit a pretest loop with its condition expression in the C `while` header.
@@ -1438,10 +1825,7 @@ impl Emitter<'_> {
         };
         let (name, class) = (local.name.clone(), local.ty);
         let value = self.expr(value)?;
-        let value = self.settle(value, class)?;
-        if value.value != Value::from(class) {
-            return Err(unsupported("value stored without a store check"));
-        }
+        let value = self.store_value(value, class)?;
         // A `ref`/`mut` scalar parameter stores through the caller's pointer.
         let target = if self.ref_params.contains(def_id) {
             format!("(*{name})")
@@ -1563,6 +1947,12 @@ impl Emitter<'_> {
         kind: HirScribeKind,
         args: &[HirExpression],
     ) -> Result<(), CodegenError> {
+        if args.iter().any(|arg| {
+            arg.ty
+                .is_some_and(|ty| crate::ty::instans_precision(self.types, ty).is_some())
+        }) {
+            return Err(unsupported("printing an instant"));
+        }
         let mut operands = Vec::with_capacity(args.len());
         for arg in args {
             operands.push(self.expr(arg)?);
@@ -1585,11 +1975,21 @@ impl Emitter<'_> {
                     Ty::Bits(width) => Some(width),
                     _ => None,
                 });
+            let char_value = arg
+                .ty
+                .and_then(|ty| classify(self.types, ty).ok())
+                .is_some_and(|class| class == Ty::Char);
             let (spec, text) = if let Some(width) = bits_width {
                 self.support.need_ints();
                 (
                     bits_display_spec(width),
                     format!("({}){}", int_width_of_bits(width).c_type(), value.text),
+                )
+            } else if char_value {
+                self.support.need(Helper::TextAlloc);
+                (
+                    "%s",
+                    format!("faber_char_text(faber_a, (uint32_t)({}))", value.text),
                 )
             } else {
                 match value.value {
@@ -1633,11 +2033,13 @@ impl Emitter<'_> {
                     }
                     Value::Map(..) => return Err(unsupported("printing a map")),
                     Value::Regex => ("%s", self.show(&value)?),
+                    Value::Match => return Err(unsupported("printing a regex match value")),
                     Value::Tensor(_) => return Err(unsupported("printing a tensor")),
                     Value::Vector(element, width) => {
                         ("%s", self.vector_show(&value, element, width)?)
                     }
                     Value::Genus(def_id) => ("%s", self.show_genus(&value.text, def_id)?),
+                    Value::Record(_) => return Err(unsupported("printing a structural record")),
                     Value::Opt(inner) => ("%s", self.show_option(&value.text, inner)?),
                     Value::Float => (
                         "%s",

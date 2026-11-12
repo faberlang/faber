@@ -1,0 +1,306 @@
+# Global flood: run parameters, the device parameter block, the device clock,
+# and the host-side crust-flip profile.
+#
+# Binary64 only. Every value a kernel reads is f64. Kernel scalar parameters
+# of 8-byte types have no CPU device encoding (only 32-bit scalars), so the
+# run parameters travel to the device as one f64 tensor of PRM_SIZE slots,
+# read as `prm[params.PRM_…]`, exactly as the clock does. Kernels take
+# `tensor<f64, [32]> prm` and `tensor<f64, [32]> clock`; the literal 32 in a
+# kernel signature is PRM_SIZE / CLOCK_SIZE.
+
+import from "norma:math" math
+
+# --- Corpus-size run -----------------------------------------------------------
+
+# Cells along one cube-face edge of the corpus-size grid (C8: 6 x 8 x 8).
+@ public
+const int CORPUS_N = 8
+
+# Ghost width: the second-order (MUSCL) stencil reads two cells past a face.
+@ public
+const int GHOST = 2
+
+# Ocean depth of the corpus-size aquaplanet (m).
+@ public
+const float AQUA_DEPTH = 4000.0
+
+# Steps between centrifugal-potential updates (A2 / donor POTENTIAL_EVERY).
+@ public
+const int POTENTIAL_EVERY = 10
+
+# --- Physical constants ----------------------------------------------------------
+
+@ public
+const float EARTH_RADIUS = 6371000.0
+
+@ public
+const float EARTH_OMEGA = 0.000072921
+
+@ public
+const float GRAVITY = 9.81
+
+@ public
+const float CFL = 0.4
+
+@ public
+const float DT_MAX = 60.0
+
+@ public
+const float H_DRY = 0.01
+
+# Degree-2 Love numbers (IERS 2010) for the body-tide factor.
+@ public
+const float LOVE_K2 = 0.3019
+
+@ public
+const float LOVE_H2 = 0.6078
+
+@ public
+const float MANNING = 0.025
+
+@ public
+const float SEA_LEVEL = 0.0
+
+# --- Device parameter block (f64, PRM_SIZE slots) --------------------------------
+
+@ public
+const int PRM_SIZE = 32
+
+# Grid layout, as exact f64 integers.
+@ public
+const i32 PRM_N = 0
+
+@ public
+const i32 PRM_G = 1
+
+# Rows per face block, N + 2G.
+@ public
+const i32 PRM_P = 2
+
+@ public
+const i32 PRM_ROWS = 3
+
+@ public
+const i32 PRM_COLS = 4
+
+# Angular cell width pi / (2N).
+@ public
+const i32 PRM_DELTA = 5
+
+@ public
+const i32 PRM_RADIUS = 6
+
+@ public
+const i32 PRM_GRAVITY = 7
+
+@ public
+const i32 PRM_CFL = 8
+
+@ public
+const i32 PRM_DT_MAX = 9
+
+@ public
+const i32 PRM_H_DRY = 10
+
+@ public
+const i32 PRM_MANNING = 11
+
+@ public
+const i32 PRM_SEA_LEVEL = 12
+
+@ public
+const i32 PRM_OMEGA0 = 13
+
+@ public
+const i32 PRM_FLIP_START = 14
+
+@ public
+const i32 PRM_FLIP_DURATION = 15
+
+@ public
+const i32 PRM_FLIP_POWER = 16
+
+@ public
+const i32 PRM_FLIP_K = 17
+
+# The flip axis, a unit vector in the crust frame (3 slots).
+@ public
+const i32 PRM_AXIS = 18
+
+# The rest spin axis, the direction the spin points before any flip (3
+# slots). The corpus runs leave it at +z; the Williamson-2 probe tilts it
+# 45 degrees so the steady flow crosses seams and corners.
+@ public
+const i32 PRM_SPIN = 21
+
+# The elastic body-tide factor gamma = 1 + k2 - h2 (IERS 2010 degree-2
+# Love numbers): the ocean feels the full centrifugal change, the ground
+# rises by h2 and the deformed rock adds k2 of gravity, so the
+# effective-bed change scales by gamma ~ 0.694. 1.0 is the rigid bound.
+@ public
+const i32 PRM_GAMMA = 24
+
+# --- Device clock (f64, CLOCK_SIZE slots) -----------------------------------------
+
+# One f64 tensor holds the device-resident clock, as in A2. `advance` rewrites
+# it each step and `wave_speed` writes the CFL signal into it; the host reads
+# it only on its readback schedule. Time is one f64 (A2's whole + fraction
+# split existed only for f32).
+@ public
+const int CLOCK_SIZE = 32
+
+@ public
+const i32 CLK_T = 0
+
+@ public
+const i32 CLK_DT = 1
+
+# Max over cells of (wave speed / cell width), in 1/s. dt = CFL / this.
+@ public
+const i32 CLK_RATE = 2
+
+@ public
+const i32 CLK_THETA = 3
+
+@ public
+const i32 CLK_THETA_RATE = 4
+
+# Frame rotation and its rate of change at step start and end (3 slots each).
+@ public
+const i32 CLK_OM_START = 5
+
+@ public
+const i32 CLK_OM_END = 8
+
+@ public
+const i32 CLK_AL_START = 11
+
+@ public
+const i32 CLK_AL_END = 14
+
+# The dt the step just consumed (advance stashes it before setting the new
+# CLK_DT; kinematics integrates theta over it, as A2's advance did in one body).
+@ public
+const i32 CLK_DT_PREV = 17
+
+# --- Stats block (f64, host-read diagnostics) ---------------------------------------
+
+@ public
+const int STATS_SIZE = 32
+
+@ public
+const i32 ST_AREA = 0
+
+@ public
+const i32 ST_MASS = 1
+
+@ public
+const i32 ST_GHOSTS_OK = 2
+
+@ public
+const i32 ST_MIRRORS_OK = 3
+
+@ public
+const i32 ST_INTERIOR = 4
+
+# --- Crust-flip profile (A2 / donor flipProfile) ----------------------------------
+
+@ public
+class FlipProfile {
+    let float axis_x
+    let float axis_y
+    let float axis_z
+    let float power
+    let float k
+    let float duration_seconds
+}
+
+# Pole (-13.5, 32) as in A2. The flip duration is a run value (A2's own
+# 1.5 h profile was 16x faster than the crust can take: its peak rate ran
+# ~12x Earth's spin and the centrifugal potential swung by hundreds of km;
+# the default here is an end-to-end flip around 24 hours, peak rate about
+# 0.75x Earth's spin).
+const float POLE_LAT = -13.5
+
+const float POLE_LON = 32.0
+
+@ public
+const float FLIP_START_HOURS = 0.0
+
+# The default duration (hours); pass another value to flip_profile.
+@ public
+const float FLIP_DURATION_HOURS = 24.0
+
+# A2's flip_profile, already binary64 on the host, with the duration as a
+# run value: the core stays duration / 3 (A2's 0.5 h of 1.5 h), so another
+# duration is a pure time stretch of the same shape.
+@ public
+fn flip_profile(float duration_hours) → FlipProfile {
+    let float rad ← math.PI() / 180.0
+    let float cos_lat ← math.cos(POLE_LAT * rad)
+    let float pole_x ← cos_lat * math.cos(POLE_LON * rad)
+    let float pole_y ← cos_lat * math.sin(POLE_LON * rad)
+    # The crust turns the new pole up to the spin axis: axis = pole x north.
+    let float len ← math.sqrt(pole_y * pole_y + pole_x * pole_x)
+    let float axis_x ← pole_y ÷ len
+    let float axis_y ← -pole_x ÷ len
+    # norma:math has no acos; for a latitude in [-90, 90], acos(sin(lat)) is
+    # pi/2 - lat exactly.
+    let float angle ← math.PI() ÷ 2.0 - POLE_LAT * rad
+    let float duration_seconds ← duration_hours * 3600.0
+    let float core ← duration_seconds ÷ 3.0
+    let float delta ← (math.PI() * core ÷ (2.0 * duration_seconds)).minimum(math.PI() ÷ 2.0 - 0.000001)
+    let float power ← 0.5.maximum(-math.ln(2.0) ÷ (2.0 * math.ln(math.cos(delta))))
+    # Normalize so the rate integrates to the full angle over the duration.
+    let int n ← 4000
+    mut float integral ← 0.0
+    for range 0 ‥ n let i {
+        let float s ← ((i ↦ float) + 0.5) ÷ (n ↦ float) * duration_seconds
+        integral ← integral + math.sin(math.PI() * s ÷ duration_seconds).power(2.0 * power)
+    }
+    let float k ← angle ÷ (integral * duration_seconds ÷ (n ↦ float))
+    return FlipProfile { axis_x = axis_x, axis_y = axis_y, axis_z = 0.0, power = power, k = k, duration_seconds = duration_seconds }
+}
+
+# The parameter block for a C`n` grid, in slot order. Unused slots are zero.
+@ public
+fn parameter_block(int n, FlipProfile flip) → list<f64> {
+    mut list<f64> block ← []
+    for range 0 ‥ PRM_SIZE let k {
+        block.append(0.0)
+    }
+    let int g ← GHOST
+    let int p ← n + 2 * g
+    block[PRM_N ↦ int] ← n ↦ f64
+    block[PRM_G ↦ int] ← g ↦ f64
+    block[PRM_P ↦ int] ← p ↦ f64
+    block[PRM_ROWS ↦ int] ← 6 * p ↦ f64
+    block[PRM_COLS ↦ int] ← p ↦ f64
+    block[PRM_DELTA ↦ int] ← math.PI() ÷ (2.0 * (n ↦ float)) ↦ f64
+    block[PRM_RADIUS ↦ int] ← EARTH_RADIUS ↦ f64
+    block[PRM_GRAVITY ↦ int] ← GRAVITY ↦ f64
+    block[PRM_CFL ↦ int] ← CFL ↦ f64
+    block[PRM_DT_MAX ↦ int] ← DT_MAX ↦ f64
+    block[PRM_H_DRY ↦ int] ← H_DRY ↦ f64
+    block[PRM_MANNING ↦ int] ← MANNING ↦ f64
+    block[PRM_SEA_LEVEL ↦ int] ← SEA_LEVEL ↦ f64
+    block[PRM_OMEGA0 ↦ int] ← EARTH_OMEGA ↦ f64
+    block[PRM_FLIP_START ↦ int] ← FLIP_START_HOURS * 3600.0 ↦ f64
+    block[PRM_FLIP_DURATION ↦ int] ← flip.duration_seconds ↦ f64
+    block[PRM_FLIP_POWER ↦ int] ← flip.power ↦ f64
+    block[PRM_FLIP_K ↦ int] ← flip.k ↦ f64
+    block[PRM_AXIS ↦ int] ← flip.axis_x ↦ f64
+    block[(PRM_AXIS ↦ int) + 1] ← flip.axis_y ↦ f64
+    block[(PRM_AXIS ↦ int) + 2] ← flip.axis_z ↦ f64
+    block[PRM_SPIN ↦ int] ← 0.0
+    block[(PRM_SPIN ↦ int) + 1] ← 0.0
+    block[(PRM_SPIN ↦ int) + 2] ← 1.0
+    block[PRM_GAMMA ↦ int] ← (1.0 + LOVE_K2 - LOVE_H2) ↦ f64
+    return block
+}
+
++++ faber test
+test "parameter block keeps the profile duration" {
+    let list<f64> block ← parameter_block(CORPUS_N, flip_profile(12.0))
+    assert block[PRM_FLIP_DURATION ↦ int] ≡ 12.0 * 3600.0
+}

@@ -35,6 +35,7 @@ Prefer:
 - bare width markers (`i32`, `u8`, `f32`, `inf`) in every type position
 - the parameter's access marker at the call: `bump(mut a)`, `eat(own a)`, `dup(copy a)` (la `in` / `own` / `copy`), optional `ref`; a bare argument to a marked parameter is `SEM057 call_marker_missing`
 - parameters take no `let`/`mut`/`const`: `own` and `copy` parameters are writable by the callee, `mut` writes the caller's value, unmarked and `ref` are read-only; `own` takes only a whole local binding or a fresh value (`eat(own make())`), and `a` is dead after `eat(own a)` (`SEM050 use_after_own`); to give away a field write `dup(copy b.xs)` instead
+- distinct holes for distinct slots: `_` fills a type/shape slot (`let _ value ← expr`, `tf32[_]`), while `?` fills a positional name slot and binds nothing (`let int ? ← expr`, a parameter `int ?`, an array pattern element, or a loop binder). The name hole cannot be read, may repeat in one scope, and raises no unused warning. `_` remains the catch-all `case _`, but is retired as a loop binder and array-pattern element. `let` may be omitted from a `for` head
 - a comment on its own line: `#` must be the first non-whitespace token, and `code # note` is `LEX007 inline_hash_after_code`
 - `async` / `generator` / `async_generator` (la `fiet` / `fiunt` / `fient`) for new async and stream code
 - the long type spellings (`list<f32>`, `tensor<f32, [2, 2]>`) in general code; the width sugar (`lf32`, `tf32[2, 2]`, bare `f32`) belongs in numeric and tensor code. Match the surrounding file
@@ -372,15 +373,22 @@ Before writing any loop, check whether a dedicated construct states the intent:
 - Element walk with coordinates → `for from x at [i]` (la `itera … apud`).
   Never hand-index with a counter loop when `at [...]` exists.
 - Lockstep walk of N aligned lists → `for from a and b let x and y`
-  (la `itera ex a et b sit x et y`). N sources carry N name binders; one
-  optional shared `at [i]` names the common index and never grows with N.
-  Lengths must be equal — statically known lengths are compared at check and
-  dynamic lengths abort before the first body visit (fail-closed, never
-  truncated to the shorter list). Binders are names in v1; patterns stay on
-  the single-source form. Authority: `corpus/reference/keyword/itera/lockstep-n2.fab`,
-  `lockstep-n3.fab`, `lockstep-at-index.fab`; declines in
-  `lockstep-decline.fab`. Never keep aligned lists together with a hand-written
-  counter — the lockstep series exists exactly for that index-free shape.
+  (la `itera ex a et b sit x et y`). N sources carry N positional name slots;
+  use `?` for any element you do not need, and `let` may be omitted from the
+  `for` head. An optional shared `at [i]` names the common index and never
+  grows with N. An equal-length proof may be an exact static length, a common
+  immutable source binding, a dominating `require a.length() ≡ b.length()` or
+  `reject a.length() ≢ b.length()` on immutable bindings, or the adjacent
+  windows `X[0 ‥ n - 1]` and `X[1 ‥ n]` of one immutable list. The guard itself
+  remains in the program; lockstep adds no runtime length check. Calls or stores
+  that can mutate an aliased list invalidate a flow equality. Lengths must be
+  equal — statically known mismatches are refused at check and unproven lengths
+  are refused (fail-closed, never truncated to the shorter list). Patterns stay
+  on the single-source form. Authority: `corpus/reference/keyword/itera/lockstep-n2.fab`,
+  `lockstep-n3.fab`, `lockstep-at-index.fab`, and
+  `lockstep-proven-length.fab`; declines in `lockstep-decline.fab`. Never keep
+  aligned lists together with a hand-written counter — the lockstep series
+  exists exactly for that index-free shape.
 - **Nested range walk** — `for range a ‥ b, range c ‥ d let i, j` opens a loop inward at each comma; `i` is outermost and `j` innermost. The same comma rule applies when a range and a `from` clause are mixed. A range clause has one range source; joining ranges with `and` is refused. Aligned lists instead use lockstep `for from a and b let x and y`. Range walks visit the same product coordinates as the nested loops they spell, but the AST is clause-grouped. Reductions stay explicit (`reduce via sum` and its sibling operators). Authority: `corpus/reference/keyword/itera/range-product-n2.fab`, `range-product-n3.fab`.
 - Sum/reduce over an axis → `reduce via sum from` (la `reducta via summa ex`).
   A body returns one term per element:

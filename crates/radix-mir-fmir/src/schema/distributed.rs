@@ -761,6 +761,7 @@ fn wire_tiled_matmul_plan(plan: &super::wire::WireMatMulPlan) -> CollectionKerne
         // `BatchedTiledMatMul` variant, never a silent default.
         batch: 1,
         right_batch: 1,
+        right_transposed: false,
     })
 }
 
@@ -790,6 +791,7 @@ fn wire_batched_tiled_matmul_plan(
         oob_padding: wire_oob_padding(plan.oob_padding),
         batch: plan.batch,
         right_batch: plan.right_batch,
+        right_transposed: false,
     })
 }
 

@@ -20,7 +20,7 @@
 
 use super::*;
 use crate::boundary_abi::HOST_CALL_ABI_VERSION;
-use crate::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap};
+use crate::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap, MirRefusedBackends};
 use crate::device_program::{Binding, BufferLifetime, BufferRole, ObservationCadence};
 use crate::device_semantics::DeviceEffectFact;
 use crate::layout::MirTensorStorageLayout;
@@ -117,7 +117,7 @@ fn fixture_metadata(program: &MirProgram) -> MirDeviceFunctionMetadataMap {
                     visibility: MirFunctionVisibility::Private,
                     origin: MirFunctionOrigin::SyntheticKernelClosure,
                     lane_domain_local: None,
-                    refused_backends: Default::default(),
+                    refused_backends: MirRefusedBackends::default(),
                     width_refusal: None,
                     tier: crate::device::KernelTier::Default,
                 },
@@ -847,7 +847,7 @@ fn partition_record_cpu_host_ad_positive_fixture_stays_valid() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();
     let record = derive_u11_record(&mut types, &mut interner);
-    assert!(record.effect_boundaries.is_empty());
+    assert_eq!(record.effect_boundaries.len(), 0);
     assert_eq!(record.membership.len(), 2);
     assert_eq!(record.regions.len(), 1);
     assert_eq!(record.callsites.len(), 1);
@@ -898,7 +898,7 @@ fn synthetic_row(function_id: u32) -> (MirFunctionId, MirDeviceFunctionMetadata)
             visibility: MirFunctionVisibility::Private,
             origin: MirFunctionOrigin::SyntheticKernelClosure,
             lane_domain_local: None,
-            refused_backends: Default::default(),
+            refused_backends: MirRefusedBackends::default(),
             width_refusal: None,
             tier: crate::device::KernelTier::Default,
         },

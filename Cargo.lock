@@ -597,7 +597,7 @@ dependencies = [
 
 [[package]]
 name = "faber"
-version = "1.18.1"
+version = "1.19.1"
 dependencies = [
  "clap",
  "faber-host-clif",
@@ -631,6 +631,7 @@ dependencies = [
 name = "faber-host-clif"
 version = "0.84.0"
 dependencies = [
+ "allocator-api2",
  "faber-leaf",
  "radix-runtime-contract",
  "regex",
@@ -1249,9 +1250,6 @@ dependencies = [
 [[package]]
 name = "radix-hygiene"
 version = "0.1.0"
-dependencies = [
- "serde_json",
-]
 
 [[package]]
 name = "radix-intrinsics"

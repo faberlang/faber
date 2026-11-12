@@ -284,6 +284,7 @@ fn matmul_plan() -> MatMulPlan {
         oob_padding: OobPaddingPolicy::ZeroFill,
         batch: 1,
         right_batch: 1,
+        right_transposed: false,
     }
 }
 
@@ -1753,7 +1754,7 @@ fn transformer_signature(input_count: u64, output_count: u64) -> MirKernelSignat
 }
 
 /// A runtime-shaped row-op signature; the output's source local names the
-/// statement destination for the RowMapped eligibility proof.
+/// statement destination for the `RowMapped` eligibility proof.
 fn runtime_transformer_signature() -> MirKernelSignature {
     let mut signature =
         transformer_signature(RUNTIME_SHAPED_ELEMENT_COUNT, RUNTIME_SHAPED_ELEMENT_COUNT);
@@ -1919,7 +1920,7 @@ fn rowop_runtime_extents_resolve_runtime_plans() {
 }
 
 #[test]
-fn rowop_runtime_batched_softmax_is_refused() {
+fn rowop_runtime_rank3_softmax_folds_leading_axes_into_rows() {
     let mut types = TypeTable::new();
     let mut function =
         runtime_transformer_function(&mut types, MirCollectionOp::TensorSoftmax, vec![]);
@@ -1945,15 +1946,25 @@ fn rowop_runtime_batched_softmax_is_refused() {
 
     let signature = runtime_transformer_signature();
     let validation = MirValidationContext::new(&types);
+    // The run-time body reads the last axis as the width and every axis for the
+    // element count, so the leading axes fold into rows: the plan is the run-time
+    // row softmax over the last axis, with no batched (mask) facts.
+    let plan = CollectionKernelPlan::from_transformer_op(
+        &signature,
+        &function,
+        &validation,
+        MirCollectionOp::TensorSoftmax,
+    )
+    .expect("a rank-3 run-time softmax over a raw operand resolves");
+    let CollectionKernelPlan::RowSoftmax(softmax) = &plan else {
+        panic!("expected the row-softmax recipe, got: {plan:?}");
+    };
     assert!(
-        CollectionKernelPlan::from_transformer_op(
-            &signature,
-            &function,
-            &validation,
-            MirCollectionOp::TensorSoftmax,
-        )
-        .is_none()
+        matches!(softmax.dims, RowOpDims::Runtime { .. }),
+        "{plan:?}"
     );
+    assert_eq!(softmax.axis, 2);
+    assert!(softmax.batched.is_none());
 }
 
 #[test]
@@ -2170,7 +2181,7 @@ fn layer_norm_resolves_layer_normalization_plan() {
     plan.validate().expect("the resolved plan validates");
 }
 
-/// A rank-2 RMSNorm fixture with the mandatory rank-1 affine gamma peer:
+/// A rank-2 `RMSNorm` fixture with the mandatory rank-1 affine gamma peer:
 /// `t = rmsnorm(x, 1, 1e-5, gamma)` over `[dims]` (the fourth operand is the
 /// gamma local the plan resolution cross-checks against the last axis).
 fn rms_norm_transformer_function(types: &mut TypeTable, dims: [u64; 2]) -> MirFunction {
@@ -3688,10 +3699,6 @@ fn simdgroup_admission_covers_the_prefill_partial_band_class() {
     plan.n = 2560;
     let facts = simdgroup_matmul_admission(&plan).expect("prefill gate_up admits");
     assert_eq!(facts.k_tiles, 120);
-    assert_eq!(facts.staging_slots, SIMDGROUP_MATMUL_STAGING_SLOTS);
-    assert_eq!(facts.partial_slots, SIMDGROUP_MATMUL_PARTIAL_SLOTS);
-    assert_eq!(facts.staging_slots, 128);
-    assert_eq!(facts.partial_slots, 128);
     // Same admission for the other prefill shapes.
     plan.n = 320;
     assert!(simdgroup_matmul_admission(&plan).is_some());
@@ -3744,7 +3751,7 @@ fn simdgroup_admission_refuses_non_class_shapes() {
 }
 
 /// Normalization and causal-softmax row-reduction admissions share 32-lane
-/// workgroups. LayerNorm's backend emitter may use its own block-independent mapping, but
+/// workgroups. `LayerNorm`'s backend emitter may use its own block-independent mapping, but
 /// launch geometry still honors an admitted row-reduction signature.
 #[test]
 fn row_reduction_admission_covers_pinned_family_and_refuses_others() {

@@ -2,16 +2,19 @@
 //!
 //! Inputs are the parsed `Program` (possibly the driver's filtered recovered tree) and its source
 //! name. The Go collector currently rejects async-stream declarations in functions, class methods,
-//! and interface methods; the Rust traversal currently adds no refusals. These are narrow policy
-//! scans, not proofs that a backend exists or accepts the rest of the program. Type legality,
+//! interface methods; Rust currently has no syntax refusals. These are narrow policy scans, not
+//! proofs that a backend exists or accepts the rest of the program. Type legality,
 //! package discovery, and emitter-specific subset checks remain with their owning phases.
 //! The driver dispatches these collectors by target identity, independently of whether a backend
 //! is compiled in. A policy pass is therefore not an availability check.
 //!
-//! Walkers cover statement bodies and expression children, including test hooks and closures,
-//! but not parameter defaults, class field initializers, annotations, or type syntax. They are
-//! policy-specific walks, not an exhaustive AST visitor. Refusals depend on declaration posture,
-//! not reachability: an unused declaration in a visited body is still rejected.
+//! The Go walker covers statement bodies and expression children, including test hooks and
+//! closures, but not parameter defaults, class field initializers, annotations, or type syntax.
+//! It is a policy-specific walk, not an exhaustive AST visitor. Refusals depend on declaration
+//! posture, not reachability: an unused declaration in a visited body is still rejected.
+//!
+//! Retain the Rust statement traversal even while it installs no refusals: it records the
+//! executable surfaces where a future Rust syntax policy would need to look.
 //!
 //! Walkers borrow syntax without rewriting it or resolving names. They append analysis-phase
 //! `TARGET001` errors carrying an `issue`, source file, and original body-relative byte span;

@@ -209,6 +209,10 @@ pub(crate) struct DeviceMetadata {
     pub(crate) downloads: u64,
     /// Bytes transferred by the dispatcher's uploads, cumulative over the run.
     pub(crate) uploaded_bytes: u64,
+    /// Bytes of first-use buffers the device cleared itself instead of
+    /// receiving an upload (fresh zero tensors), cumulative over the run.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) device_cleared_bytes: u64,
     /// Bytes transferred by the dispatcher's range reads, cumulative over the run.
     pub(crate) downloaded_bytes: u64,
     /// Adapter counters and resource snapshot accompanying these dispatcher measurements.
@@ -465,7 +469,13 @@ impl DeviceClusterMetadata {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DeviceRuntimeMetadata {
-    /// Cumulative encoded kernel launches, not necessarily submitted command buffers.
+    /// CPU-device dispatches, cumulative; zero on GPU runtimes.
+    #[serde(default)]
+    pub(crate) cpu_launch_count: u64,
+    /// GPU kernel launches, cumulative; zero on CPU runtimes.
+    #[serde(default)]
+    pub(crate) gpu_launch_count: u64,
+    /// Sum of `cpu_launch_count` and `gpu_launch_count`.
     pub(crate) launch_count: u64,
     /// Actually committed command buffers; one flush can contain many launches.
     pub(crate) command_submit_count: u64,
@@ -1135,12 +1145,15 @@ impl DeviceMetadata {
             uploads: receipt.uploads,
             downloads: receipt.downloads,
             uploaded_bytes: receipt.uploaded_bytes,
+            device_cleared_bytes: receipt.device_cleared_bytes,
             downloaded_bytes: receipt.downloaded_bytes,
             cluster: runtime
                 .cluster
                 .as_ref()
                 .map(DeviceClusterMetadata::from_stats),
             runtime: DeviceRuntimeMetadata {
+                cpu_launch_count: runtime.cpu_launch_count,
+                gpu_launch_count: runtime.gpu_launch_count,
                 launch_count: runtime.launch_count,
                 command_submit_count: runtime.command_submit_count,
                 blocking_wait_count: runtime.blocking_wait_count,

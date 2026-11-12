@@ -1,5 +1,5 @@
 //! The default engine's kernel route prepares a package once, even when the JIT refuses the host
-//! half and the interpreter takes the run over.
+//! half and the run is refused (`ENGINE001`); nothing hands it to the interpreter.
 //!
 //! Preparation is counted through the product's library-cache seam, the same one the device-route
 //! tests use. The JIT refusal is forced through the emission seam, so this test pins the route's
@@ -16,9 +16,13 @@ use crate::package::mir::run_package_on_cpu_device_session;
 
 /// A kernel program that checks its own result: it completes only if the kernel ran and the host
 /// half read its output, and it aborts on a wrong value, so no output needs capturing.
-const PROGRAM: &str = r#"@ public
-kernel scale_into(tf32[4] input, f32 factor, mut tf32[4] output) → void {
-    output ⇇ input * factor
+/// The kernel is a lane kernel the native CPU lane compiler accepts, so the device session opens.
+const PROGRAM: &str = r#"@ kernel
+@ public
+fn scale_into(tensor<f32, [4]> input, f32 factor, mut tensor<f32, [4]> output) → void {
+    for from input at [i] thread lane let e {
+        output[[i]] ← input[[i]] * factor
+    }
 }
 
 fn checksum(tf32[4] values) → f32 {
@@ -48,6 +52,82 @@ fn entry_for(source: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     let entry = dir.path().join("main.fab");
     std::fs::write(&entry, source).expect("write entry");
     (dir, entry)
+}
+
+#[test]
+fn tensor_duplicate_propagates_residency_download_failures() {
+    use radix::module::lexer::Span;
+    use radix_mir::MirFunctionId;
+    use radix_mir_runner::dense::DenseStorage;
+    use radix_mir_runner::kernel_dispatch::{
+        DeviceToken, ElementRange, KernelDispatcher, ResidencyHook,
+    };
+    use radix_mir_runner::value::TensorValue;
+    use radix_mir_runner::{RunnerError, Value};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct FailingDownload;
+
+    impl KernelDispatcher for FailingDownload {
+        fn dispatch(
+            &mut self,
+            _function: MirFunctionId,
+            _args: &mut [Value],
+            _span: Span,
+        ) -> Result<Option<Value>, RunnerError> {
+            Ok(None)
+        }
+
+        fn make_host_current(
+            &mut self,
+            _token: DeviceToken,
+            _range: ElementRange,
+        ) -> Result<(), RunnerError> {
+            Err(RunnerError::internal_with_issue(
+                Span::default(),
+                "device fault while duplicating",
+                "stub_device_fault",
+            ))
+        }
+    }
+
+    let hook: ResidencyHook = Rc::new(RefCell::new(FailingDownload));
+    let tensor = TensorValue::try_contiguous_typed(DenseStorage::F32(vec![1.5, 2.5]), vec![2])
+        .expect("typed tensor");
+    tensor.mark_device_resident(DeviceToken(7), hook, false);
+    let source = Rc::new(RefCell::new(tensor));
+
+    let error = duplicate_tensor_value(&source).expect_err("failed read must not return a copy");
+    assert_eq!(error.issue, "stub_device_fault");
+    assert!(source.borrow().take_residency_error().is_none());
+}
+
+#[test]
+fn reference_kernel_device_unavailability_has_structured_diagnostic_identity() {
+    let diagnostic = clif_jit_reference_kernel_device_unavailable();
+
+    assert_eq!(diagnostic.code, Some("PKG001"));
+    assert_eq!(
+        diagnostic.issue(),
+        Some("clif_jit_reference_kernel_device_unavailable")
+    );
+    for (name, value) in [
+        (crate::exit_status::DEVICE_ARG, "reference"),
+        ("target", "clif-jit"),
+        ("exit_class", "usage"),
+    ] {
+        assert!(
+            diagnostic
+                .args
+                .contains(&radix::module::diagnostics::DiagnosticArg::new(name, value)),
+            "missing diagnostic argument {name}={value}: {diagnostic:?}"
+        );
+    }
+    assert_eq!(
+        crate::exit_status::status_for_diagnostic(&diagnostic),
+        crate::exit_status::USAGE
+    );
 }
 
 /// Library-cache builds made by `work` on this thread: one per package preparation.
@@ -92,9 +172,8 @@ fn a_host_declined_kernel_package_is_prepared_exactly_once() {
     );
     assert!(floor > 0, "the seam must observe a preparation");
 
-    // The default route's JIT refuses the host half, so the interpreter takes the run over.
-    let hook_runs = Cell::new(0);
-    let before_interpreter = || hook_runs.set(hook_runs.get() + 1);
+    // The default route's JIT refuses the host half, and ENGINE001 refuses the run before any
+    // program effects; nothing hands it to the interpreter.
     let (outcome, prepared) = preparations(|| {
         run_clif_jit_on_device_with(
             &config(),
@@ -108,24 +187,19 @@ fn a_host_declined_kernel_package_is_prepared_exactly_once() {
                     mode: radix::services::DiagnosticMode::Normal,
                     pack: None,
                 },
-                before_interpreter: &before_interpreter,
                 stats_reporter: None,
             },
             false,
             refuse_host,
         )
     });
-    assert!(
-        matches!(outcome, DeviceJitOutcome::Interpreted(Ok(()))),
-        "the refused host half runs to completion on the interpreter"
-    );
+    let DeviceJitOutcome::Refused(diagnostics) = outcome else {
+        panic!("the default route must return the ENGINE001 refusal");
+    };
+    assert_eq!(diagnostics[0].code.as_deref(), Some("ENGINE001"));
+    assert_eq!(diagnostics[0].issue(), Some("refused"));
     assert_eq!(
         prepared, floor,
-        "the package is prepared once, not once for the JIT attempt and again to interpret it"
-    );
-    assert_eq!(
-        hook_runs.get(),
-        1,
-        "the interpreter's setup runs once, when it takes over"
+        "the package is prepared once before refusal, not prepared again by an interpreter retry"
     );
 }

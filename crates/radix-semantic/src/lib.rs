@@ -131,6 +131,9 @@ pub mod lower;
 #[cfg(test)]
 #[path = "test_support.rs"]
 pub mod test_support;
+#[cfg(test)]
+#[path = "test_support_test.rs"]
+mod test_support_test;
 /// Hash-map implementation re-exported from `handroll` for semantic table APIs.
 pub use handroll::FxHashMap;
 /// Hash-set implementation re-exported from `handroll` for semantic set APIs.
@@ -183,6 +186,7 @@ pub fn all_diagnostic_specs() -> Vec<DiagnosticSpec> {
         radix_diagnostics::locale_unknown_spec(),
         radix_diagnostics::mixed_script_identifier_spec(),
         radix_diagnostics::package_diagnostic_spec(),
+        radix_diagnostics::generic_air_specialization_spec(),
         radix_diagnostics::serialized_by_backend_spec(),
         radix_diagnostics::host_interpreter_spec(),
         radix_diagnostics::lane_interpreter_spec(),

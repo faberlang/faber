@@ -5,8 +5,8 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 418,
-    "analyzable": 574
+    "capable": 456,
+    "analyzable": 586
   },
   "terms": [
     {
@@ -157,7 +157,7 @@
       "term": "clausura",
       "rule": "keyword",
       "capable": 3,
-      "analyzable": 7
+      "analyzable": 8
     },
     {
       "term": "cli",
@@ -354,8 +354,8 @@
     {
       "term": "functio",
       "rule": "keyword",
-      "capable": 12,
-      "analyzable": 16
+      "capable": 13,
+      "analyzable": 17
     },
     {
       "term": "futura",
@@ -372,8 +372,14 @@
     {
       "term": "genus",
       "rule": "keyword",
-      "capable": 19,
+      "capable": 22,
       "analyzable": 25
+    },
+    {
+      "term": "gregatim",
+      "rule": "keyword",
+      "capable": 1,
+      "analyzable": 1
     },
     {
       "term": "guillemet",
@@ -432,8 +438,8 @@
     {
       "term": "importa",
       "rule": "keyword",
-      "capable": 9,
-      "analyzable": 14
+      "capable": 10,
+      "analyzable": 15
     },
     {
       "term": "in",
@@ -474,7 +480,7 @@
     {
       "term": "iuncta",
       "rule": "keyword",
-      "capable": 0,
+      "capable": 3,
       "analyzable": 3
     },
     {
@@ -498,14 +504,14 @@
     {
       "term": "list<b8>",
       "rule": "keyword",
-      "capable": 1,
+      "capable": 2,
       "analyzable": 3
     },
     {
       "term": "lista",
       "rule": "keyword",
-      "capable": 15,
-      "analyzable": 25
+      "capable": 19,
+      "analyzable": 27
     },
     {
       "term": "manifest",
@@ -540,8 +546,8 @@
     {
       "term": "modulus<u64>",
       "rule": "operator-group",
-      "capable": 3,
-      "analyzable": 3
+      "capable": 4,
+      "analyzable": 4
     },
     {
       "term": "modulus<u8>",
@@ -870,7 +876,7 @@
     {
       "term": "summa",
       "rule": "concept",
-      "capable": 6,
+      "capable": 7,
       "analyzable": 11
     },
     {
@@ -912,13 +918,13 @@
     {
       "term": "tensor",
       "rule": "type",
-      "capable": 14,
-      "analyzable": 27
+      "capable": 20,
+      "analyzable": 31
     },
     {
       "term": "textus",
       "rule": "keyword",
-      "capable": 8,
+      "capable": 10,
       "analyzable": 10
     },
     {
@@ -984,7 +990,7 @@
     {
       "term": "vector",
       "rule": "type",
-      "capable": 4,
+      "capable": 13,
       "analyzable": 17
     },
     {
@@ -1038,13 +1044,13 @@
     {
       "term": "·",
       "rule": "operator-group",
-      "capable": 0,
+      "capable": 1,
       "analyzable": 2
     },
     {
       "term": "×",
       "rule": "operator-group",
-      "capable": 0,
+      "capable": 1,
       "analyzable": 1
     },
     {
@@ -1092,7 +1098,7 @@
     {
       "term": "↦",
       "rule": "operator-group",
-      "capable": 16,
+      "capable": 17,
       "analyzable": 45
     },
     {
@@ -1128,8 +1134,8 @@
     {
       "term": "∈",
       "rule": "operator-group",
-      "capable": 4,
-      "analyzable": 4
+      "capable": 5,
+      "analyzable": 5
     },
     {
       "term": "∧",
@@ -1188,7 +1194,7 @@
     {
       "term": "⊗",
       "rule": "operator-group",
-      "capable": 0,
+      "capable": 1,
       "analyzable": 1
     },
     {

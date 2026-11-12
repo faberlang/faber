@@ -52,6 +52,26 @@ fn compile_probe_kernel(
     op: Option<MirBinOp>,
     rhs_constant: Option<MirConstant>,
 ) -> crate::kernel::LaneKernelJit {
+    compile_probe_kernel_projected(
+        left_element,
+        right_element,
+        output_element,
+        value_element,
+        op,
+        rhs_constant,
+        None,
+    )
+}
+
+fn compile_probe_kernel_projected(
+    left_element: ProbeElement,
+    right_element: Option<ProbeElement>,
+    output_element: ProbeElement,
+    value_element: ProbeElement,
+    op: Option<MirBinOp>,
+    rhs_constant: Option<MirConstant>,
+    vector_lane: Option<u8>,
+) -> crate::kernel::LaneKernelJit {
     let mut types = TypeTable::new();
     let left_scalar = probe_element_type(&mut types, left_element);
     let right_scalar = right_element.map(|element| probe_element_type(&mut types, element));
@@ -59,7 +79,11 @@ fn compile_probe_kernel(
     let value_scalar = probe_element_type(&mut types, value_element);
     let extent = types.intern_index(IndexExpr::Literal(4));
     let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
-    let left_tensor = MirType::semantic(types.tensor_with_shape(left_scalar.semantic_id(), shape));
+    let left_type = if vector_lane.is_some() {
+        MirType::semantic(types.vector_with_width(left_scalar.semantic_id(), extent))
+    } else {
+        MirType::semantic(types.tensor_with_shape(left_scalar.semantic_id(), shape))
+    };
     let right_tensor =
         right_scalar.map(|ty| MirType::semantic(types.tensor_with_shape(ty.semantic_id(), shape)));
     let output_tensor =
@@ -89,7 +113,13 @@ fn compile_probe_kernel(
             projections: vec![MirProjection::Index(lane.clone())],
         })
     };
-    let left = indexed(0);
+    let left = MirOperand::Place(MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(0)),
+        projections: vector_lane.map_or_else(
+            || vec![MirProjection::Index(lane.clone())],
+            |lane| vec![MirProjection::VectorLane(lane)],
+        ),
+    });
     let right = if let Some(constant) = rhs_constant {
         MirOperand::Constant(constant)
     } else {
@@ -119,8 +149,8 @@ fn compile_probe_kernel(
         },
         span: span(),
     };
-    let mut params = vec![param(0, left_tensor, MirParamMode::Ref)];
-    let mut locals = vec![local(0, left_tensor, false)];
+    let mut params = vec![param(0, left_type, MirParamMode::Ref)];
+    let mut locals = vec![local(0, left_type, false)];
     if let Some(right_tensor) = right_tensor {
         params.push(param(1, right_tensor, MirParamMode::Ref));
         locals.push(local(1, right_tensor, false));
@@ -197,6 +227,7 @@ fn compile_probe_kernel(
         params,
         bindings,
         recoverable: Vec::new(),
+        checked_slots: Vec::new(),
     })
     .expect("compile probe lane kernel")
 }
@@ -370,6 +401,7 @@ fn compile_decimal_kernel(
             },
         ],
         recoverable: Vec::new(),
+        checked_slots: Vec::new(),
     };
     crate::kernel::compile_lane_kernel(&request)
 }
@@ -404,11 +436,11 @@ fn execute_decimal_kernel(op: MirBinOp, lhs: &[i64], rhs: &[i64]) -> (Vec<i64>, 
     unsafe {
         (jit.entry())(
             0,
-            lhs.len() as u32,
+            u32::try_from(lhs.len()).expect("fixture lane count fits u32"),
             args.as_ptr(),
             args.len(),
             status.as_mut_ptr(),
-        )
+        );
     };
     (output, status)
 }
@@ -438,9 +470,8 @@ fn rhe(numerator: i128, denominator: i128) -> i128 {
 
 #[test]
 fn d64_lane_intermediates_decline_with_a_named_reason() {
-    let error = match compile_decimal_kernel(MirBinOp::Mul, false) {
-        Ok(_) => panic!("a scale-carrying intermediate must not be rounded early"),
-        Err(error) => error,
+    let Err(error) = compile_decimal_kernel(MirBinOp::Mul, false) else {
+        panic!("a scale-carrying intermediate must not be rounded early");
     };
     assert_eq!(error, "d64 intermediate scale retention");
 }
@@ -473,7 +504,11 @@ fn d64_lane_products_rescale_fractional_and_negative_carriers() {
     for index in 0..lhs.len() {
         assert_eq!(
             got[index],
-            rhe(i128::from(lhs[index]) * i128::from(rhs[index]), 100_000_000) as i64,
+            i64::try_from(rhe(
+                i128::from(lhs[index]) * i128::from(rhs[index]),
+                100_000_000
+            ))
+            .expect("fixture product fits i64"),
             "product lane {index}"
         );
     }
@@ -526,7 +561,11 @@ fn d64_lane_quotients_prescale_and_round_half_even() {
     for index in 0..lhs.len() {
         assert_eq!(
             got[index],
-            rhe(i128::from(lhs[index]) * 100_000_000, i128::from(rhs[index])) as i64,
+            i64::try_from(rhe(
+                i128::from(lhs[index]) * 100_000_000,
+                i128::from(rhs[index])
+            ))
+            .expect("fixture quotient fits i64"),
             "quotient lane {index}"
         );
     }
@@ -534,6 +573,114 @@ fn d64_lane_quotients_prescale_and_round_half_even() {
     assert_eq!(&got[2..6], &[2, -2, 2, -2]);
     assert_eq!(got[6], 100_000_000);
     assert_eq!(got[7], i64::MIN);
+}
+
+#[test]
+fn vector_lane_projection_loads_the_selected_packed_cell() {
+    let jit = compile_probe_kernel_projected(
+        ProbeElement::I64,
+        None,
+        ProbeElement::I64,
+        ProbeElement::I64,
+        Some(MirBinOp::Add),
+        Some(MirConstant::Int(5)),
+        Some(2),
+    );
+    let input = [10_i64, 20, 30, 40];
+    let mut output = [0_i64; 4];
+    let mut args = [descriptor(&input, 0), writable_descriptor(&mut output, 8)];
+    assert_eq!(
+        invoke_probe(&jit, &mut args),
+        [abi::STATUS_OK, abi::LANE_NONE, 0]
+    );
+    assert_eq!(output, [35, 35, 35, 35]);
+}
+
+#[test]
+fn vector_lane_stores_decline_without_a_writable_vector_binding() {
+    let mut types = TypeTable::new();
+    let scalar = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let width = types.intern_index(IndexExpr::Literal(4));
+    let vector = MirType::semantic(types.vector_with_width(scalar, width));
+    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let function = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: vector,
+            mode: MirParamMode::MutRef,
+            span: span(),
+        }],
+        locals: vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: vector,
+            mutable: true,
+            span: span(),
+        }],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace {
+                        base: MirPlaceBase::Local(MirLocalId(0)),
+                        projections: vec![MirProjection::VectorLane(1)],
+                    },
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(7))),
+                        ty: MirType::semantic(scalar),
+                        span: span(),
+                    },
+                },
+                span: span(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: unit,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let validated = ValidatedMir::new(
+        MirProgram {
+            functions: vec![function],
+        },
+        MirValidationContext::new(&types),
+    )
+    .expect("vector store MIR validates");
+    let interner = Interner::new();
+    let result = crate::kernel::compile_lane_kernel(&LaneKernelRequest {
+        validated: &validated,
+        types: &types,
+        interner: &interner,
+        function: MirFunctionId(0),
+        params: vec![ParamSeed::Tensor {
+            local: MirLocalId(0),
+            binding: 0,
+        }],
+        bindings: vec![BindingFact::Tensor {
+            codec: CellCodec::I64,
+            extent_args: Vec::new(),
+        }],
+        recoverable: Vec::new(),
+        checked_slots: Vec::new(),
+    });
+    assert_eq!(
+        result.err().as_deref(),
+        Some("kernel tensor projection"),
+        "read-only packed vector support must not emit a store through a null scratch pointer"
+    );
 }
 
 #[test]
@@ -558,7 +705,7 @@ fn kernel_u64_constant_lowers_as_its_full_bit_pattern() {
 
 #[test]
 fn kernel_signed_and_unsigned_shifts_match_runner_edges() {
-    let signed_shl = compile_probe_kernel(
+    let signed_left_shift = compile_probe_kernel(
         ProbeElement::I64,
         Some(ProbeElement::I64),
         ProbeElement::I64,
@@ -575,7 +722,7 @@ fn kernel_signed_and_unsigned_shifts_match_runner_edges() {
         writable_descriptor(&mut output, 8),
     ];
     assert_eq!(
-        invoke_probe(&signed_shl, &mut args),
+        invoke_probe(&signed_left_shift, &mut args),
         [abi::STATUS_OK, abi::LANE_NONE, 0]
     );
     assert_eq!(output, [-2, 16, 0, i64::MIN]);
@@ -589,11 +736,11 @@ fn kernel_signed_and_unsigned_shifts_match_runner_edges() {
         writable_descriptor(&mut output, 8),
     ];
     assert_eq!(
-        invoke_probe(&signed_shl, &mut args),
+        invoke_probe(&signed_left_shift, &mut args),
         [abi::STATUS_FATAL, 0, abi::FATAL_ARITHMETIC]
     );
 
-    let signed_shr = compile_probe_kernel(
+    let signed_right_shift = compile_probe_kernel(
         ProbeElement::I64,
         Some(ProbeElement::I64),
         ProbeElement::I64,
@@ -610,12 +757,12 @@ fn kernel_signed_and_unsigned_shifts_match_runner_edges() {
         writable_descriptor(&mut output, 8),
     ];
     assert_eq!(
-        invoke_probe(&signed_shr, &mut args),
+        invoke_probe(&signed_right_shift, &mut args),
         [abi::STATUS_OK, abi::LANE_NONE, 0]
     );
     assert_eq!(output, [-3, -1, -1, 0]);
 
-    let unsigned_shl = compile_probe_kernel(
+    let unsigned_left_shift = compile_probe_kernel(
         ProbeElement::U64,
         Some(ProbeElement::I64),
         ProbeElement::U64,
@@ -632,12 +779,12 @@ fn kernel_signed_and_unsigned_shifts_match_runner_edges() {
         writable_descriptor(&mut output, 8),
     ];
     assert_eq!(
-        invoke_probe(&unsigned_shl, &mut args),
+        invoke_probe(&unsigned_left_shift, &mut args),
         [abi::STATUS_OK, abi::LANE_NONE, 0]
     );
     assert_eq!(output, [0, 1_u64 << 63, 2, 3]);
 
-    let unsigned_shr = compile_probe_kernel(
+    let unsigned_right_shift = compile_probe_kernel(
         ProbeElement::U64,
         Some(ProbeElement::I64),
         ProbeElement::U64,
@@ -654,7 +801,7 @@ fn kernel_signed_and_unsigned_shifts_match_runner_edges() {
         writable_descriptor(&mut output, 8),
     ];
     assert_eq!(
-        invoke_probe(&unsigned_shr, &mut args),
+        invoke_probe(&unsigned_right_shift, &mut args),
         [abi::STATUS_OK, abi::LANE_NONE, 0]
     );
     assert_eq!(output, [1_u64 << 62, 0, 1, 0]);
@@ -693,7 +840,7 @@ fn kernel_signed_and_unsigned_shifts_match_runner_edges() {
         writable_descriptor(&mut output, 8),
     ];
     assert_eq!(
-        invoke_probe(&signed_shl, &mut args),
+        invoke_probe(&signed_left_shift, &mut args),
         [abi::STATUS_FATAL, 0, abi::FATAL_ARITHMETIC]
     );
 }

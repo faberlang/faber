@@ -105,6 +105,7 @@ fn matmul() -> KernelUnit {
         oob_padding: OobPaddingPolicy::ZeroFill,
         batch: 1,
         right_batch: 1,
+        right_transposed: false,
     });
     unit(
         plan,
@@ -152,6 +153,75 @@ fn generic_1d_geometry_table() {
             "elements {elements}"
         );
     }
+}
+
+#[test]
+fn runtime_elementwise_shapes_cover_equal_and_rank_extension_broadcast_operands() {
+    use crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+
+    let mut runtime = elementwise();
+    for resource in &mut runtime.resources {
+        resource.version.element_count = RUNTIME_SHAPED_ELEMENT_COUNT;
+        resource.version.shape = None;
+    }
+
+    let output = vec![2, 3];
+    let valid = geometry_for_call(&runtime, &[output.clone(), vec![3], output.clone()])
+        .expect("the runtime bias width is supplied by its call-site extent");
+    assert_eq!(
+        valid,
+        CallGeometry {
+            grid: [1, 1, 1],
+            block: [crate::device_program::GENERIC_1D_WORKGROUP_X, 1, 1]
+        }
+    );
+
+    let mismatch = geometry_for_call(&runtime, &[output.clone(), vec![4], output])
+        .expect_err("a runtime bias width unlike the output trailing axis is not covered");
+    assert_eq!(mismatch.code, GEOMETRY_SHAPE_NOT_COVERED);
+}
+
+#[test]
+fn runtime_elementwise_scalar_result_has_no_tensor_shape_relation_to_check() {
+    use crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+    use MirKernelResourceAccess::{Read, Write};
+
+    let mut runtime = unit(
+        CollectionKernelPlan::Elementwise,
+        vec![
+            resource(0, Read, None),
+            resource(1, Write, Some(Vec::new())),
+        ],
+    );
+    runtime.resources[0].version.element_count = RUNTIME_SHAPED_ELEMENT_COUNT;
+    let geometry = geometry_for_call(&runtime, &[vec![6], Vec::new()])
+        .expect("a scalar result is not an elementwise tensor output");
+    assert_eq!(
+        geometry,
+        CallGeometry {
+            grid: [1, 1, 1],
+            block: [1, 1, 1]
+        }
+    );
+}
+
+#[test]
+fn runtime_elementwise_readwrite_buffer_is_an_output_domain() {
+    use crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+    use MirKernelResourceAccess::ReadWrite;
+
+    let mut runtime = unit(
+        CollectionKernelPlan::Elementwise,
+        vec![resource(0, ReadWrite, None)],
+    );
+    runtime.resources[0].version.element_count = RUNTIME_SHAPED_ELEMENT_COUNT;
+    assert_eq!(
+        geometry_for_call(&runtime, &[vec![6]]),
+        Ok(CallGeometry {
+            grid: [1, 1, 1],
+            block: [crate::device_program::GENERIC_1D_WORKGROUP_X, 1, 1]
+        })
+    );
 }
 
 #[test]
@@ -225,9 +295,10 @@ fn rowop_runtime_geometry() {
 
     // A single run-time plan handles different row counts and widths on successive calls.
     for (rows, width) in [(3, 960), (5, 2560)] {
+        // Layer normalization takes the widened generic block.
         let layer_expected = Ok(CallGeometry {
-            grid: [(rows * width) as u32, 1, 1],
-            block: [1, 1, 1],
+            grid: [(rows * width as u64).div_ceil(128) as u32, 1, 1],
+            block: [128, 1, 1],
         });
         let row_expected = Ok(CallGeometry {
             grid: [rows as u32, 1, 1],
@@ -286,11 +357,14 @@ fn causal_softmax_geometry_tracks_runtime_and_row_reduction_bodies() {
         }),
         vec![resource(0, Read, None), resource(1, Write, None)],
     );
+    // The run-time body is the row softmax's guarded flat body, so its one-lane
+    // placeholder workgroup widens to 128 lanes like the row softmax's: six
+    // elements fit one workgroup.
     assert_eq!(
         geometry_for_call(&runtime, &[vec![2, 3], vec![2, 3]]),
         Ok(CallGeometry {
-            grid: [6, 1, 1],
-            block: [1, 1, 1],
+            grid: [1, 1, 1],
+            block: [128, 1, 1],
         })
     );
     let mut stale_row_workgroup = runtime.clone();
@@ -299,11 +373,13 @@ fn causal_softmax_geometry_tracks_runtime_and_row_reduction_bodies() {
         y: 1,
         z: 1,
     };
+    // A stale row-reduction workgroup does not select the literal plan's
+    // row-per-workgroup launch: the run-time plan keeps its flat body.
     assert_eq!(
         geometry_for_call(&stale_row_workgroup, &[vec![2, 3], vec![2, 3]]),
         Ok(CallGeometry {
-            grid: [6, 1, 1],
-            block: [1, 1, 1],
+            grid: [1, 1, 1],
+            block: [128, 1, 1],
         })
     );
 
@@ -359,10 +435,10 @@ fn layer_normalization_geometry_tracks_the_per_element_or_row_mapped_body() {
     ];
     let shapes = [vec![3, 512], vec![3, 512]];
     // The stale 32-lane signature cannot choose a workgroup-reduction geometry for this
-    // per-element body. The flat launch retains one lane per output and the conservative block.
+    // per-element body. The flat launch covers one lane per output in the widened generic block.
     let expected = CallGeometry {
-        grid: [1536, 1, 1],
-        block: [1, 1, 1],
+        grid: [12, 1, 1],
+        block: [128, 1, 1],
     };
 
     let mut stale_row_signature = unit(plan.clone(), resources.clone());
@@ -398,6 +474,40 @@ fn tiled_matmul_geometry_is_the_verbatim_tile_grid() {
     );
     // Inner dimensions that disagree are not covered.
     let shapes = vec![vec![8, 8], vec![9, 8], vec![8, 8]];
+    assert_eq!(
+        geometry_for_call(&matmul(), &shapes),
+        Err(error(
+            GEOMETRY_SHAPE_NOT_COVERED,
+            &[("reason", "matmul inner dimensions differ")]
+        ))
+    );
+}
+
+#[test]
+fn resident_transposed_right_operand_reads_its_physical_shape_reversed() {
+    // The right resource is bound as the `[N, K]` source of a resident transposed view; the
+    // operand law and the grid read it as the logical `[K, N]`.
+    let mut unit = matmul();
+    let CollectionKernelPlan::TiledMatMul(plan) = &mut unit.plan else {
+        panic!("matmul fixture carries a tiled matmul plan");
+    };
+    plan.right_transposed = true;
+    let shapes = vec![vec![10, 16], vec![20, 16], vec![10, 20]];
+    assert_eq!(
+        geometry_for_call(&unit, &shapes),
+        Ok(CallGeometry {
+            grid: [3, 2, 1],
+            block: [8, 8, 1]
+        })
+    );
+    let CollectionKernelPlan::TiledMatMul(plan) = &unit.plan else {
+        unreachable!();
+    };
+    assert_eq!(
+        matmul_operand_shapes(plan, &shapes).as_ref(),
+        [vec![10, 16], vec![16, 20], vec![10, 20]].as_slice()
+    );
+    // The same physical shape without the flag disagrees on K.
     assert_eq!(
         geometry_for_call(&matmul(), &shapes),
         Err(error(
@@ -473,7 +583,14 @@ fn extent_product_overflow_is_an_error() {
 
 #[test]
 fn elementwise_runtime_bias_width_mismatch_is_recoverable_before_dispatch() {
-    let mismatch = geometry_for_call(&elementwise(), &[vec![3, 4], vec![5], vec![3, 4]])
+    use crate::abi::RUNTIME_SHAPED_ELEMENT_COUNT;
+
+    let mut runtime = elementwise();
+    for resource in &mut runtime.resources {
+        resource.version.element_count = RUNTIME_SHAPED_ELEMENT_COUNT;
+        resource.version.shape = None;
+    }
+    let mismatch = geometry_for_call(&runtime, &[vec![3, 4], vec![5], vec![3, 4]])
         .expect_err("a runtime bias width that differs from the result is not silently reshaped");
     assert_eq!(mismatch.code, GEOMETRY_SHAPE_NOT_COVERED);
 }
@@ -499,8 +616,8 @@ fn rms_normalization_generic_body_has_flat_output_geometry() {
     assert_eq!(
         geometry_for_call(&unit, &[vec![3, 4], vec![4], vec![3, 4]]),
         Ok(CallGeometry {
-            grid: [12, 1, 1],
-            block: [1, 1, 1],
+            grid: [1, 1, 1],
+            block: [128, 1, 1],
         })
     );
 }
@@ -547,8 +664,8 @@ fn layer_normalization_generic_geometry_uses_flat_output_count() {
     assert_eq!(
         geometry_for_call(&unit, &[vec![4], vec![4]]),
         Ok(CallGeometry {
-            grid: [4, 1, 1],
-            block: [1, 1, 1],
+            grid: [1, 1, 1],
+            block: [128, 1, 1],
         })
     );
 }
@@ -969,7 +1086,7 @@ fn runtime_matmul_class_equals_the_literal_selection_per_shape() {
             MatMulClass::OneRow
         } else if literal.n == 1 {
             MatMulClass::Gemv
-        } else if simdgroup_matmul_admission(&literal).is_some() && literal.n % 4 == 0 {
+        } else if simdgroup_matmul_admission(&literal).is_some() && literal.n.is_multiple_of(4) {
             MatMulClass::Simdgroup
         } else {
             MatMulClass::Tiled
@@ -1060,7 +1177,7 @@ fn runtime_batched_matmul_geometry_refuses_a_batch_prefix_mismatch() {
 }
 
 /// A batched call always launches the batched Tiled body, even where the same
-/// extents would select OneRow unbatched (`m == 1`).
+/// extents would select `OneRow` unbatched (`m == 1`).
 #[test]
 fn runtime_batched_matmul_launch_plan_selects_the_tiled_class() {
     use crate::kernel_plan::{MatMulClass, MatMulDims};
@@ -1177,8 +1294,10 @@ fn grouped_scan_lane_limit_refuses_only_an_unaddressable_first_stage() {
         .expect("the acceptance fixture reduces rows to fit the lane range");
     assert_eq!(fixture_layout.blocks, 1023);
     assert!(
-        fixture_layout.blocks * fixture_layout.groups * u64::from(fixture_layout.workgroup)
-            <= u64::from(u32::MAX)
+        u32::try_from(
+            fixture_layout.blocks * fixture_layout.groups * u64::from(fixture_layout.workgroup),
+        )
+        .is_ok()
     );
 
     // One 256-lane block over 2^24 buckets requires exactly 2^32 lanes.
@@ -1244,7 +1363,7 @@ fn grouped_grid_reduce_with_many_buckets_shrinks_its_source_rows() {
         panic!("GridReduce remains a two-stage plan");
     };
     assert_eq!(stage1.grid, [1023 * 16_384, 1, 1]);
-    assert!(u64::from(stage1.grid[0]) * u64::from(stage1.block[0]) <= u64::from(u32::MAX));
+    assert!(u32::try_from(u64::from(stage1.grid[0]) * u64::from(stage1.block[0])).is_ok());
 }
 
 fn tree_reduction(partials: u64, workgroup_x: u32) -> KernelUnit {
@@ -1307,4 +1426,29 @@ fn tree_reduction_grid_past_u32_is_an_extent_overflow() {
         result.map_err(|error| error.code),
         Err(GEOMETRY_EXTENT_OVERFLOW)
     );
+}
+
+#[test]
+fn direct_gemv_effective_launch_keeps_64_lanes_and_retiles_rows() {
+    for m in [2, 3, 4, 7, 320, 960, 1023] {
+        let mut unit = matmul();
+        let CollectionKernelPlan::TiledMatMul(plan) = &mut unit.plan else {
+            unreachable!()
+        };
+        plan.m = m;
+        plan.k = 37;
+        plan.n = 1;
+        plan.dims = MatMulDims::Literal { m, k: 37, n: 1 };
+        unit.launch.workgroup = MirWorkgroupSize { x: 16, y: 4, z: 1 };
+        let shapes = [vec![m, 37], vec![37, 1], vec![m, 1]];
+        let geometry = geometry_for_call(&unit, &shapes).expect("four-row GEMV");
+        assert_eq!(geometry.grid, [1, m.div_ceil(4) as u32, 1]);
+        assert_eq!(geometry.block, [16, 4, 1]);
+        let mut wrong = shapes;
+        wrong[0][0] += 1;
+        assert_eq!(
+            geometry_for_call(&unit, &wrong).unwrap_err().code,
+            GEOMETRY_SHAPE_NOT_COVERED
+        );
+    }
 }

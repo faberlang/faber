@@ -793,19 +793,34 @@ fn validate_host_calls(
                         });
                     }
 
+                    // Kernel lane coordinates are launch builtins, not source call arguments.
+                    // The prepared-region launcher supplies each lane independently.
+                    let boundary_params = kernel
+                        .params
+                        .iter()
+                        .filter(|param| param.mode != crate::MirParamMode::Lane)
+                        .collect::<Vec<_>>();
                     // Establish arity before per-argument code indexes parameters;
                     // this also fixes error precedence ahead of type/shape checks.
-                    if args.len() != kernel.params.len() {
+                    if args.len() != boundary_params.len() {
                         return Err(BoundaryAbiError::Arity {
                             host: host.id,
                             kernel: kernel.id,
-                            expected: kernel.params.len(),
+                            expected: boundary_params.len(),
                             found: args.len(),
                         });
                     }
 
                     let arg_locals = args.iter().map(operand_base_local).collect::<Vec<_>>();
-                    check_call_argument_boundary(args, kernel, host, validation, &values, &scope)?;
+                    check_call_argument_boundary(
+                        args,
+                        &boundary_params,
+                        kernel,
+                        host,
+                        validation,
+                        &values,
+                        &scope,
+                    )?;
 
                     check_call_observation(
                         args,
@@ -878,6 +893,7 @@ fn validate_host_calls(
 /// the declared count resolves; unresolved element types skip exact comparison.
 fn check_call_argument_boundary(
     args: &[MirOperand],
+    kernel_params: &[&crate::MirParam],
     kernel: &MirFunction,
     host: &MirFunction,
     validation: &MirValidationContext<'_>,
@@ -893,7 +909,7 @@ fn check_call_argument_boundary(
         let Some(argument_ty) = operand_ty(scope, values, argument) else {
             continue;
         };
-        let declared = &kernel.params[position];
+        let declared = kernel_params[position];
 
         let argument_element = element_type_of(argument_ty, validation);
         let declared_element = element_type_of(declared.ty, validation);

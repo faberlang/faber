@@ -8,11 +8,13 @@
 //! Numeric identities retain their unit-local meaning: the ordered string table, type snapshot,
 //! resolver snapshot, HIR, presentation, and analysis side tables must describe the same unit.
 //! Reconstruction restores cached lookups and carried facts without parsing, resolving, inferring,
-//! or reading provider source. Diagnostic vectors are not persisted; annotation contracts,
-//! qualified identities, and graphics-source facts start at their defaults. Package import
-//! identities and embedded inputs are not restored here. The resolver restores only its
-//! emission-facing snapshot, not lexical scopes, ordinary symbol metadata, or builtin
-//! registrations; it must not be reused for new source resolution or definition allocation.
+//! or reading provider source. Diagnostic vectors are not persisted; annotation contracts and
+//! qualified identities start at their defaults. Graphics-source facts are derived again from the
+//! reconstructed HIR, type table, and interner because their source annotations and contract calls
+//! are all carried by that unit. Package import identities and embedded inputs are not restored
+//! here. The resolver restores only its emission-facing snapshot, not lexical scopes, ordinary
+//! symbol metadata, or builtin registrations; it must not be reused for new source resolution or
+//! definition allocation.
 //!
 //! Codec acceptance is a structural boundary, not proof of successful semantic analysis: recovery
 //! expressions and missing optional expression types can pass it. Producers remain responsible
@@ -519,6 +521,13 @@ pub(crate) fn reconstruct_unit(artifact: radix_hir_fhir::HirArtifact) -> Result<
     unit.shape_obligations = map_shape_obligations(artifact.shape_obligations);
     unit.kernel_requirements = map_kernel_requirements(artifact.kernel_requirements);
     unit.kernel_requirements.apply_tiers(&kernel_tiers);
+    #[cfg(feature = "mir-core")]
+    {
+        let mut graphics_diagnostics = Vec::new();
+        unit.graphics_source =
+            crate::driver::rebuild_graphics_source_facts(&unit, "loaded FHIR artifact", &mut graphics_diagnostics);
+        unit.diagnostics.extend(graphics_diagnostics);
+    }
     // Display words are part of the analyzed unit's locale, not the loader's current default.
     unit.display_tokens = crate::runtime_contract::display_tokens::DisplayTokens {
         true_: artifact.display_tokens.true_,
@@ -545,6 +554,7 @@ fn map_kernel_requirements(
                 def_id: kernel.def_id,
                 name: kernel.name,
                 tier: radix_hir::KernelTier::Default,
+                carried_intermediates: kernel.carried_intermediates,
                 target_reports: kernel
                     .target_reports
                     .into_iter()
@@ -683,11 +693,11 @@ fn map_kernel_requirement_failure(
         radix_hir_fhir::KernelRequirementFailureWire::TensorEdgePolicyDeferred { span } => {
             Live::TensorEdgePolicyDeferred { span }
         }
+        radix_hir_fhir::KernelRequirementFailureWire::CheckedStoreLoweringUnsupported { span, width } => {
+            Live::CheckedStoreLoweringUnsupported { span, width }
+        }
         radix_hir_fhir::KernelRequirementFailureWire::SaturatingLoweringDeferred { span, width } => {
             Live::SaturatingLoweringDeferred { span, width }
-        }
-        radix_hir_fhir::KernelRequirementFailureWire::OptionFRequired { span, width } => {
-            Live::OptionFRequired { span, width }
         }
     }
 }
@@ -798,14 +808,6 @@ fn provider_units_live(
     Ok(crate::driver::ProviderUnitView { units })
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-#[cfg(test)]
-#[path = "artifact_test.rs"]
-mod tests;
-
 /// Restore the original typed-body eligibility report without rerunning its checker.
 ///
 /// Proven, conditional, rejected, and unproven states remain distinct, with their dependency IDs
@@ -856,3 +858,11 @@ fn map_kernel_eligibility(
             .collect(),
     }
 }
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+#[path = "artifact_test.rs"]
+mod tests;

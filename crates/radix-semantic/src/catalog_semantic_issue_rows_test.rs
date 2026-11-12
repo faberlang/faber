@@ -330,6 +330,48 @@ fn air_purity_method_issues_require_the_template_argument() {
     }
 }
 
+/// The range-reduction refusal issues need issue-specific catalog help as well as
+/// locale rows; otherwise checker emissions have no catalog-recognized identity.
+#[test]
+fn range_reduction_refusal_issues_render_through_the_catalog() {
+    let cases = [
+        (
+            "reducta_range_source_apud",
+            "drop the `at` clause: the binder already holds the range's value at each step",
+        ),
+        (
+            "reducta_range_source_grouped",
+            "a range has no buckets; reduce over a tensor to group, or fold the range into one result",
+        ),
+        (
+            "reducta_range_source_filum",
+            "drop `thread`: the enclosing lane loop runs in parallel, and each lane folds its range in order",
+        ),
+        (
+            "reducta_range_source_positional",
+            "over a range the selected position is the binder's own value; fold it with max, min or count instead",
+        ),
+        (
+            "reducta_range_source_requires_body",
+            "bind the range value and return the term: `reduce via … from a ‥ b let k { return … }`",
+        ),
+    ];
+    for (issue, expected) in cases {
+        let args = [DiagnosticArg::new("issue", issue)];
+        assert_eq!(
+            super::semantic_help(SemanticErrorKind::TypeMismatch, &args).as_deref(),
+            Some(expected),
+            "catalog must recognize SEM010:{issue}"
+        );
+    }
+
+    let unknown = [DiagnosticArg::new("issue", "unknown_range_reduction_issue")];
+    assert!(
+        super::semantic_help(SemanticErrorKind::TypeMismatch, &unknown).is_none(),
+        "unknown SEM010 issues must not receive guessed catalog help"
+    );
+}
+
 /// WARN003 explain help must tell users that a conversion reached by `↦` is used.
 #[test]
 fn unused_function_explain_help_mentions_conversion_usage_by_arrow() {
