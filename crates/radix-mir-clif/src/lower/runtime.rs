@@ -1,8 +1,8 @@
 //! Small runtime intrinsics: assert, duplicate, cede, abort, and result definition.
 
 use super::{
-    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirPlace, MirRuntimeCall, Rep, TrapCode,
-    Value, abi, types,
+    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirPlace, MirRuntimeCall,
+    Rep, TrapCode, Value, abi, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -12,7 +12,22 @@ impl FunctionLower<'_, '_> {
         if let Some(error) = self.pending_shape_error.take() {
             let zero = self.builder.ins().iconst(types::I64, 0);
             let failed = self.builder.ins().icmp(IntCC::NotEqual, error, zero);
-            self.trap_if(failed, "tensor runtime shape check failed")?;
+            let failing = self.builder.create_block();
+            self.builder.set_cold_block(failing);
+            let next = self.builder.create_block();
+            self.builder.ins().brif(failed, failing, &[], next, &[]);
+            self.builder.switch_to_block(failing);
+            let length = self
+                .builder
+                .ins()
+                .load(types::I64, MemFlagsData::new(), error, 0);
+            let bytes = self
+                .builder
+                .ins()
+                .iadd_imm_s(error, abi::TEXT_HEADER as i64);
+            self.call_runtime(&abi::TRAP, &[bytes, length])?;
+            self.builder.ins().trap(TrapCode::unwrap_user(1));
+            self.builder.switch_to_block(next);
         }
         Ok(())
     }

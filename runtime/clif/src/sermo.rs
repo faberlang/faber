@@ -289,6 +289,8 @@ impl Conversation {
     pub fn bytes(&mut self) -> Result<Vec<u8>, Fault> {
         match self.materialize()? {
             Reply::Bytes(value) => Ok(value.clone()),
+            Reply::Str(value) => Ok(value.as_bytes().to_vec()),
+            Reply::Strs(values) => Ok(values.concat().into_bytes()),
             _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
         }
     }
@@ -302,6 +304,7 @@ impl Conversation {
     pub fn strs(&mut self) -> Result<Vec<String>, Fault> {
         match self.materialize()? {
             Reply::Strs(value) => Ok(value.clone()),
+            Reply::Str(value) => Ok(vec![value.clone()]),
             _ => Err(Fault::closed(LeafErrorKind::InvalidArgument, &self.route)),
         }
     }
@@ -1252,3 +1255,13 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_fault_path(
 #[cfg(test)]
 #[path = "sermo_test.rs"]
 mod sermo_test;
+
+/// Render a live conversation's route without serving it.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_text(arena: *const super::Arena, handle: i64) -> *const u8 {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let route = slot(&mut table, handle).map_or("", |slot| slot.conversation.route());
+    super::text_new(arena, format!("sermo({route})").as_bytes())
+}
