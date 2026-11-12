@@ -750,7 +750,7 @@ impl Emitter<'_> {
     /// parameter, including omissions and scalar-pointer posture.
     ///
     /// # Errors
-    /// Rejects generic, async/generator/device/command/test functions, missing bodies or return
+    /// Rejects generic, async/generator, graphics-stage, command/test functions, missing bodies or return
     /// types, unsupported parameter classes/modes, nonpointer or void-like error payloads, and
     /// export-name collisions. Partial claims/requirements survive errors within this pass.
     ///
@@ -769,11 +769,7 @@ impl Emitter<'_> {
         if function.is_async || function.is_generator {
             return Err(unsupported("async or generator function"));
         }
-        if function.is_kernel
-            || function.nucleum_fragment
-            || function.is_vertex
-            || function.is_fragment
-        {
+        if function.nucleum_fragment || function.is_vertex || function.is_fragment {
             return Err(unsupported("device function"));
         }
         let err = if let Some(err_ty) = function.err_ty {
@@ -939,7 +935,7 @@ impl Emitter<'_> {
         // the same idea for a cell. `ref string` is the identity pointer a
         // plain string already is; `mut string` would need a pointer to the
         // caller's pointer, which this subset does not emit.
-        let shared = matches!(class, Ty::List(_) | Ty::Genus(_));
+        let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
         match param.mode {
             HirParamMode::Owned | HirParamMode::Ex => {}
             HirParamMode::De if shared || pointee.is_some() || class == Ty::Text => {}

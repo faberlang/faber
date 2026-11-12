@@ -115,7 +115,15 @@ pub(crate) fn emitted(body: &str) -> String {
 /// # Panics
 /// Panics when Faber compilation, native compilation, execution, or UTF-8 decoding fails.
 pub(crate) fn run_c(body: &str) -> String {
-    let code = program("run-c.fab", &inline(body));
+    run_c_with_worker_count(body, radix_codegen_shared::HostWorkerCount::RuntimeDefault)
+}
+
+/// Compile and run the C route with a pinned worker count, returning stdout.
+pub(crate) fn run_c_with_worker_count(
+    body: &str,
+    workers: radix_codegen_shared::HostWorkerCount,
+) -> String {
+    let code = crate::with_host_worker_count(program("run-c.fab", &inline(body)), workers);
     let sequence = NEXT_C_PROGRAM.fetch_add(1, Ordering::Relaxed);
     let directory =
         std::env::temp_dir().join(format!("radix-hir-c-{}-{sequence}", std::process::id()));
@@ -127,6 +135,7 @@ pub(crate) fn run_c(body: &str) -> String {
     let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
     let build = Command::new(compiler)
         .arg("-std=gnu11")
+        .arg("-pthread")
         .arg("-I")
         .arg(runtime)
         .arg(&source)

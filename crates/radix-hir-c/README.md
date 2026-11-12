@@ -113,6 +113,7 @@ report. It checks the runtime first: `faber.h` compiles on its own and
 | elementwise list operators | `xs + ys` / `xs - ys` (equal-length pairing), `+ - * /` against a scalar on either side, the per-element comparisons `≺ ≻ ≤ ≥ ≅ ≇` (a `list<bool>`), and whole-list `≡` / `≢`. A length mismatch aborts `lista elementwise length mismatch`; integer elements run on the exact helpers and store at the element |
 | `wrapping<W>` (and `modulus<W>`) | the plain C width; reads widen, arithmetic and shifts are uncapped (`faber_*_wide`), and only the store reduces modulo 2^W (`faber_store_wrapping_<w>`). Division and remainder floor on the representatives, `¬` and `↑`/`↓` land through the same store. `list<wrapping<W>>` is a width family (`faber_list_u8_*` …, display as the width prints, ordering by the width's own comparison) |
 | `saturating<W>` | the plain C width; arithmetic is exact until the store, which clamps to the width's ends (`faber_store_saturating_<w>`); `↦ saturating<W>` clamps and cannot fail. `list<saturating<W>>` uses the same width-specific `faber_list_<w>` storage, with every element store clamped exactly once |
+| Floating grid reductions | Non-generic kernel functions with tensor inputs lower as host-callable C functions. Floating `sum` and `product` reduce row-major terms in fixed 1,024-lane blocks, then fold partials in block order; term lanes and block partials run on configured workers. The term must be pure, non-capturing and f32/f64. |
 | local names | the shared binding policy (`prefixed_binding_name`): `l_<name>`. Nothing C reserves starts with `l_`, so `char`, `goto`, `stdout` or `INT64_MAX` need no keyword table |
 | type aliases | resolved in the type table, nothing emitted |
 
@@ -124,9 +125,9 @@ other list methods,
 `ref` / `mut` on scalars, generic genera,
 contracts, shorthand object-literal fields,
 bitwise operators, shifts, other `for` loops (lockstep, map and text sources),
-generic functions, async functions (including `@ futura`), async entries, device,
+generic functions, async functions (including `@ futura`), async entries, graphics-stage/device fragments,
 error-channel and command functions, parameter access markers, capturing closures,
-the other collections, tensors, annotations, imports, `match` values, and every other expression and statement kind. Regex matcher operations outside the POSIX-compatible subset are refused by name. Each is an
+the other collections, tensor operations outside the supported scalar/tensor subset, annotations, imports, `match` values, and every other expression and statement kind. Regex matcher operations outside the POSIX-compatible subset are refused by name. Each is an
 `unsupported(<construct>)` site; async posture is refused as `futura annotation`
 or `async entry`, and the construct name tables are in `expr.rs` and `ty.rs`.
 

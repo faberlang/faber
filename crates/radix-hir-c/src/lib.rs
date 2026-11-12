@@ -524,6 +524,7 @@ impl CCodegen<'_> {
             loops: 0,
             returns: Returns::Main,
             temps: 0,
+            grid_reduction_seq: 0,
             arena,
             genera: FxHashMap::default(),
             genus_list_elements: FxHashSet::default(),
@@ -539,6 +540,7 @@ impl CCodegen<'_> {
             equals: Vec::new(),
             ref_params: FxHashSet::default(),
             closures: Vec::new(),
+            grid_reduction_helpers: Vec::new(),
             thunks: Vec::new(),
             thunk_names: FxHashMap::default(),
             mutable_defs: FxHashSet::default(),
@@ -620,6 +622,8 @@ pub(crate) struct Emitter<'a> {
     returns: Returns,
     /// Sequencing temporaries claimed so far (`faber_t<n>`).
     temps: u32,
+    /// Translation-unit-unique names for synthesized grid-term callbacks.
+    grid_reduction_seq: u32,
     /// The chosen ABI includes hidden first parameter `faber_a` on generated program functions.
     /// When `main` is emitted it owns the root arena; actual allocation discovery is in `support`.
     arena: bool,
@@ -627,6 +631,8 @@ pub(crate) struct Emitter<'a> {
     genera: FxHashMap<DefId, crate::genus::Genus>,
     /// The genera whose list families are required by a concrete list type.
     genus_list_elements: FxHashSet<DefId>,
+    /// Synthesized callbacks for independently evaluated grid-reduction terms.
+    grid_reduction_helpers: Vec<String>,
     /// The concrete fixed-lane vector struct families reached by signatures and expressions.
     pub(crate) vectors: std::collections::BTreeSet<(crate::ty::TensorElem, u8)>,
     /// Vector carrier families whose runner-style display helpers are needed.
@@ -950,6 +956,10 @@ impl Emitter<'_> {
         // the definition lives in the exporting unit's translation unit.
         let import_prototypes = self.import_prototypes()?;
         out.push_str(&import_prototypes);
+        for helper in &self.grid_reduction_helpers {
+            out.push_str(helper);
+            out.push('\n');
+        }
         out.push_str(&items.definitions(&self.called));
         for instance in &self.generic_instances {
             out.push_str(&instance.definition);
