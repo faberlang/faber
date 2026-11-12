@@ -37,6 +37,7 @@ mod error;
 mod expr;
 mod float;
 mod genus;
+mod grid;
 mod helpers;
 mod host_worker_count;
 mod items;
@@ -176,8 +177,8 @@ pub struct CImportedParam {
     /// Resolved parameter type in the `TypeTable` supplied for the importing module.
     /// Borrowed scalar parameters must retain the reference type used by `classify_ref`.
     pub ty: radix_types::TypeId,
-    /// Declared access mode. `Ref` and `MutRef` require a classifiable scalar reference and
-    /// pass the caller's cell address; other modes use ordinary value classification.
+    /// Declared access mode. `Ref` and `MutRef` pass scalar references by cell address;
+    /// already-shared tensor/list/text handles retain their ordinary carrier.
     pub mode: radix_types::SemanticParamMode,
     /// Whether the declaration permits omission. Currently `true` rejects every imported call,
     /// even one supplying the argument: cross-module defaults and optional slots are not emitted.
@@ -920,6 +921,10 @@ impl Emitter<'_> {
         // Without structural records, retain the families beside genus declarations.
         items.genera = self.genus_declarations(&genus_order, record_declarations.is_empty())?;
         let mut out = self.support.text(self.arena);
+        if !self.grid_reduction_helpers.is_empty() {
+            out =
+                with_host_worker_count(out, radix_codegen_shared::HostWorkerCount::RuntimeDefault);
+        }
         out.push_str(&vector_declarations);
         out.push_str(&nested_list_families);
         out.push_str(&record_declarations);

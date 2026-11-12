@@ -772,6 +772,7 @@ impl Emitter<'_> {
         if function.nucleum_fragment || function.is_vertex || function.is_fragment {
             return Err(unsupported("device function"));
         }
+        crate::grid::admit_kernel(function)?;
         let err = if let Some(err_ty) = function.err_ty {
             if is_void_or_none(self.types, err_ty) {
                 return Err(unsupported("void or none error channel type"));

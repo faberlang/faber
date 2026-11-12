@@ -124,6 +124,11 @@ pub(crate) fn run_c_with_worker_count(
     workers: radix_codegen_shared::HostWorkerCount,
 ) -> String {
     let code = crate::with_host_worker_count(program("run-c.fab", &inline(body)), workers);
+    run_c_code(&code)
+}
+
+/// Compile and execute an already emitted C program (also used for runtime-only regression tests).
+pub(crate) fn run_c_code(code: &str) -> String {
     let sequence = NEXT_C_PROGRAM.fetch_add(1, Ordering::Relaxed);
     let directory =
         std::env::temp_dir().join(format!("radix-hir-c-{}-{sequence}", std::process::id()));

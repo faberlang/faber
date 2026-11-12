@@ -34,7 +34,6 @@
 //! discard the failed emission. No files are read or written and no tools are launched.
 
 use crate::Emitter;
-use crate::Local;
 use crate::error::unsupported;
 use crate::genus::Shape;
 use crate::helpers::Helper;
@@ -42,7 +41,6 @@ use crate::items::Omission;
 use crate::leaf_routes;
 use crate::ty::{Elem, Inner, IntWidth, TensorElem, Ty, classify, int_width_of_bits, returns};
 use radix_codegen_shared::CodegenError;
-use radix_codegen_shared::names::prefixed_binding_name;
 use radix_hir::{
     DefId, HirBinOp, HirConversioTarget, HirExpression, HirExpressionKind, HirLiteral,
     HirStoreKind, HirStoreSite, HirUnOp,
@@ -1098,7 +1096,7 @@ impl Emitter<'_> {
                 return Err(unsupported("named or spread argument"));
             }
             let class = classify(self.types, param.ty)?;
-            let shared = matches!(class, Ty::List(_) | Ty::Genus(_));
+            let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
             match arg.marker {
                 Some(radix_hir::HirArgMarker::Ref | radix_hir::HirArgMarker::Mut) if !shared => {
                     return Err(unsupported(
@@ -1348,15 +1346,34 @@ impl Emitter<'_> {
                 if param.optional {
                     return Err(unsupported("imported function with an optional parameter"));
                 }
-                let class = match param.mode {
-                    radix_types::SemanticParamMode::Ref
-                    | radix_types::SemanticParamMode::MutRef => {
-                        crate::ty::classify_ref(self.types, param.ty)?.ok_or_else(|| {
-                            unsupported("borrowed parameter without a scalar class")
-                        })?
-                    }
-                    _ => classify(self.types, param.ty)?,
+                let borrowed = matches!(
+                    param.mode,
+                    radix_types::SemanticParamMode::Ref | radix_types::SemanticParamMode::MutRef
+                );
+                let pointee = if borrowed {
+                    crate::ty::classify_ref(self.types, param.ty)?
+                } else {
+                    None
                 };
+                let class = match pointee {
+                    Some(class) => class,
+                    None => classify(self.types, param.ty)?,
+                };
+                if borrowed
+                    && pointee.is_none()
+                    && !matches!(
+                        class,
+                        Ty::List(_)
+                            | Ty::Tensor(_)
+                            | Ty::Text
+                            | Ty::Regex
+                            | Ty::Match
+                            | Ty::Genus(_)
+                            | Ty::Opt(Inner::Genus(_))
+                    )
+                {
+                    return Err(unsupported("borrowed parameter without a scalar class"));
+                }
                 if crate::ty::mentions_genus(class) {
                     return Err(unsupported(
                         "imported function with a genus-typed parameter",
@@ -1364,10 +1381,7 @@ impl Emitter<'_> {
                 }
                 self.need_class(class);
                 params.push(class);
-                Ok(matches!(
-                    param.mode,
-                    radix_types::SemanticParamMode::Ref | radix_types::SemanticParamMode::MutRef
-                ))
+                Ok(pointee.is_some())
             })
             .collect::<Result<Vec<bool>, CodegenError>>()?;
         let ret = import
@@ -1529,7 +1543,7 @@ impl Emitter<'_> {
         expr: Option<&HirExpression>,
         marker: Option<radix_hir::HirArgMarker>,
     ) -> Result<Operand, CodegenError> {
-        let shared = matches!(param, Ty::List(_) | Ty::Genus(_));
+        let shared = matches!(param, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
         match marker {
             // Lists and genera already alias through their pointer representation; scalars
             // require a pointer parameter to expose the caller's cell. `copy_value` only
@@ -3287,192 +3301,6 @@ impl Emitter<'_> {
             }
             _ => Err(unsupported("conversion between value classes")),
         }
-    }
-
-    /// Emit the supported floating grid reduction using the device contract's canonical
-    /// 1,024-element blocks. Each block folds row-major terms from left to right, then
-    /// the block partials fold left to right. This is deliberately separate from the
-    /// exact host-list/range sum path.
-    fn grid_float_reduction(
-        &mut self,
-        expression: &HirExpression,
-    ) -> Result<Operand, CodegenError> {
-        let HirExpressionKind::Reduction {
-            op,
-            source,
-            coordinates,
-            group,
-            filum,
-            binding,
-            body,
-            identity,
-            mutable: _,
-        } = &expression.kind
-        else {
-            return Err(unsupported("grid reduction outside the C floating subset"));
-        };
-        if !matches!(
-            op,
-            radix_hir::HirReductionOp::Sum | radix_hir::HirReductionOp::Product
-        ) || group.is_some()
-            || filum.is_none()
-            || identity.is_some()
-        {
-            return Err(unsupported("grid reduction outside the C floating subset"));
-        }
-        let (Some(binding), Some(body)) = (*binding, body.as_ref()) else {
-            return Err(unsupported("grid reduction without an element body"));
-        };
-        let term = match (body.statements.as_slice(), body.expr.as_deref()) {
-            ([], Some(term)) => term,
-            ([statement], None) => match &statement.kind {
-                radix_hir::HirStatementKind::Redde(Some(term)) => term,
-                _ => return Err(unsupported("grid reduction term outside a single return")),
-            },
-            _ => return Err(unsupported("grid reduction term outside a single return")),
-        };
-        let source_value = self.expr(source)?;
-        let Value::Tensor(elem @ (TensorElem::Float | TensorElem::Float32)) = source_value.value
-        else {
-            return Err(unsupported("grid reduction source outside f32/f64"));
-        };
-        let Some(result_ty) = expression
-            .ty
-            .map(|ty| classify(self.types, ty))
-            .transpose()?
-        else {
-            return Err(unsupported("grid reduction without a result type"));
-        };
-        let result_elem = match result_ty {
-            Ty::Float => TensorElem::Float,
-            Ty::Float32 => TensorElem::Float32,
-            _ => return Err(unsupported("grid reduction result outside f32/f64")),
-        };
-        if elem != result_elem || coordinates.is_empty() {
-            return Err(unsupported(
-                "grid reduction source and result type mismatch",
-            ));
-        }
-        self.support.need(Helper::GridReduce);
-        self.support.need(Helper::Trap);
-
-        let sequence = self.temps;
-        self.temps += 1;
-        let tensor = format!("faber_grid_tensor_{sequence}");
-        let length = format!("faber_grid_length_{sequence}");
-        let terms = format!("faber_grid_terms_{sequence}");
-        let output = format!("faber_grid_result_{sequence}");
-        let scalar = elem.c_type();
-        let marker = elem.marker();
-        let helper_id = self.grid_reduction_seq;
-        self.grid_reduction_seq += 1;
-        let helper_name = format!("faber_grid_term_{helper_id}");
-        let context_name = format!("faber_grid_context_{helper_id}");
-        let source_field = format!("faber_grid_source_{helper_id}");
-        let terms_field = format!("faber_grid_terms_{helper_id}");
-        let context = format!("faber_grid_ctx_{helper_id}");
-        let mut helper = format!(
-            "typedef struct {context_name} {{ faber_tensor_{marker} {source_field}; {scalar} *{terms_field};"
-        );
-        if self.arena {
-            helper.push_str(" faber_arena *arena;");
-        }
-        helper.push_str(&format!(
-            " }} {context_name};\nstatic void {helper_name}(void *opaque, size_t linear) {{\n    {context_name} *{context} = opaque;\n"
-        ));
-
-        let outer_locals = std::mem::take(&mut self.locals);
-        for (def_id, local) in &outer_locals {
-            if local.name.starts_with("k_") {
-                self.locals.insert(
-                    *def_id,
-                    Local {
-                        name: local.name.clone(),
-                        ty: local.ty,
-                        constant: local.constant,
-                    },
-                );
-            }
-        }
-        for (axis, (def_id, name)) in coordinates.iter().enumerate() {
-            let Some(kind) = self.names.binding_kind(*def_id) else {
-                self.locals = outer_locals;
-                return Err(unsupported(
-                    "grid coordinate the name catalog does not classify",
-                ));
-            };
-            let raw = self.names.resolve_symbol(*name);
-            let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
-            let trailing = (axis + 1..coordinates.len()).fold("INT64_C(1)".to_owned(), |stride, trailing_axis| {
-                format!("({stride} * faber_tensor_{marker}_shape({context}->{source_field})[{trailing_axis}])")
-            });
-            let coordinate = if axis + 1 == coordinates.len() {
-                format!(
-                    "(int64_t)linear % faber_tensor_{marker}_shape({context}->{source_field})[{axis}]"
-                )
-            } else {
-                format!(
-                    "((int64_t)linear / {trailing}) % faber_tensor_{marker}_shape({context}->{source_field})[{axis}]"
-                )
-            };
-            helper.push_str(&format!(
-                "    int32_t {c_name} = (int32_t)({coordinate});\n"
-            ));
-            self.locals.insert(
-                *def_id,
-                Local {
-                    name: c_name,
-                    ty: Ty::Sized(IntWidth::I32),
-                    constant: None,
-                },
-            );
-        }
-        let Some(kind) = self.names.binding_kind(binding.0) else {
-            self.locals = outer_locals;
-            return Err(unsupported(
-                "grid element binding the name catalog does not classify",
-            ));
-        };
-        let raw = self.names.resolve_symbol(binding.1);
-        let value_name = self.scope.claim(&prefixed_binding_name(kind, raw));
-        helper.push_str(&format!(
-            "    {scalar} {value_name} = faber_tensor_{marker}_flat_at({context}->{source_field}, (int64_t)linear);\n"
-        ));
-        self.locals.insert(
-            binding.0,
-            Local {
-                name: value_name,
-                ty: elem.ty(),
-                constant: None,
-            },
-        );
-        if self.arena {
-            helper.push_str(&format!("    faber_arena *faber_a = {context}->arena;\n"));
-        }
-        let term_value = self.expr(term)?;
-        if term_value.value != Value::from(result_ty) || term_value.effect {
-            self.locals = outer_locals;
-            return Err(unsupported(
-                "capturing, effectful or mismatched floating grid term",
-            ));
-        }
-        helper.push_str(&format!(
-            "    {context}->{terms_field}[linear] = ({scalar})({});\n}}\n",
-            term_value.text
-        ));
-        self.locals = outer_locals;
-        self.grid_reduction_helpers.push(helper);
-        let arena_field = if self.arena { ", faber_a" } else { "" };
-        let text = format!(
-            "(__extension__ ({{ faber_tensor_{marker} {tensor} = {}; \\\n             int64_t {length} = faber_tensor_{marker}_length({tensor}); \\\n             /* Canonical grid fold: fixed 1,024-lane blocks, then ordered partials. */ \\\n             if ((uint64_t){length} > SIZE_MAX / sizeof({scalar})) faber_trap(\"out of memory\"); \\\n             {scalar} *{terms} = {length} == 0 ? NULL : malloc((size_t){length} * sizeof({scalar})); \\\n             if ({length} != 0 && {terms} == NULL) faber_trap(\"out of memory\"); \\\n             {context_name} {context} = {{ {tensor}, {terms}{arena_field} }}; \\\n             faber_grid_parallel((size_t){length}, faber_generated_worker_count(), {helper_name}, &{context}); \\\n             {scalar} {output} = faber_grid_reduce_{marker}({terms}, {length}, {}, faber_generated_worker_count()); \\\n             free({terms}); {output}; }}))",
-            source_value.text,
-            if *op == radix_hir::HirReductionOp::Product {
-                "true"
-            } else {
-                "false"
-            },
-        );
-        Ok(Operand::new(text, Value::from(result_ty)).with_effect(true))
     }
 
     /// Emit the C-supported scalar range-sum reduction. Its term is evaluated once per
