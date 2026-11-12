@@ -75,7 +75,7 @@ impl KernelLowerer<'_, '_> {
                 MirPlaceBase::Local(_) => None,
             })
             .ok_or("native CPU matmul result must be returned or copied into a binding")?;
-        if left.codec != CellCodec::F32
+        if !matches!(left.codec, CellCodec::F32 | CellCodec::Bf16)
             || right.codec != CellCodec::F32
             || target.codec != CellCodec::F32
         {
@@ -119,7 +119,10 @@ impl KernelLowerer<'_, '_> {
         ] {
             // Each extent is at most i32::MAX; the product times four fits u64.
             let cells = self.builder.ins().imul(rows, cols);
-            let bytes = self.builder.ins().imul_imm_s(cells, 4);
+            let bytes = self
+                .builder
+                .ins()
+                .imul_imm_s(cells, i64::from(tensor.codec.width()));
             let len = self.binding_len(tensor.binding);
             self.matmul_equal(bytes, len);
         }
@@ -141,7 +144,12 @@ impl KernelLowerer<'_, '_> {
             signature.params.push(AbiParam::new(ty));
         }
         let signature = self.builder.import_signature(signature);
-        let address = super::super::matmul::product as *const () as usize;
+        let product = if left.codec == CellCodec::Bf16 {
+            super::super::matmul::product_bf16
+        } else {
+            super::super::matmul::product
+        };
+        let address = product as *const () as usize;
         let address = i64::from_ne_bytes(address.to_ne_bytes());
         let callee = self.builder.ins().iconst(self.pointer, address);
         let rows = self.builder.ins().ireduce(types::I32, rows);

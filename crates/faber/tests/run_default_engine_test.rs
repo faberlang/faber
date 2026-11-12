@@ -344,21 +344,17 @@ fn kernel_free_files_and_packages_run_in_host_mode_under_explicit_devices() {
 fn kernel_declaring_inputs_keep_the_device_route() {
     let source = root().join("corpus/reference/kernel/cuda/addita-proof.fab");
     let plain = outcome(faber().arg("run").arg(&source));
-    // The explicit JIT on the CPU device refuses the whole-tensor `addita` kernel by name: it
-    // has no native lane executor and is never run on the interpreted lane engine.
+    // The explicit CPU JIT now compiles the whole-tensor library kernel
+    // natively; the automatic device-selection route remains independent.
     let jit = outcome(
         faber()
             .args(["run", "--target", "clif-jit", "--device", "cpu"])
             .arg(&source),
     );
-    assert_eq!(jit.status, Some(69), "{:?}", jit.stderr);
+    assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
     assert!(jit.stdout.is_empty());
-    assert!(
-        has_diagnostic_identity(&jit.stderr, "error[ENGINE002:refused]")
-            && jit.stderr.contains("`addita`"),
-        "{}",
-        jit.stderr
-    );
+    assert!(jit.stderr.contains("kernels: cpu"), "{}", jit.stderr);
+    assert!(!jit.stderr.contains("ENGINE002"), "{}", jit.stderr);
     assert_ne!(plain.status, Some(0), "{plain:?}");
 }
 

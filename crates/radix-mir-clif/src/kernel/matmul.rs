@@ -81,3 +81,32 @@ pub(super) unsafe extern "C" fn product(
         }
     }
 }
+
+/// Expand BF16 weights once per product, then use the same optimized BLAS path.
+///
+/// # Safety
+/// Same shape/disjointness contract as `product`; left has rows*inner u16 cells.
+#[cfg(target_os = "macos")]
+pub(super) unsafe extern "C" fn product_bf16(
+    left: *const f32,
+    right: *const f32,
+    out: *mut f32,
+    rows: i32,
+    inner: i32,
+    cols: i32,
+) {
+    if rows == 0 || inner == 0 || cols == 0 {
+        // SAFETY: the zero-size path never reads either input.
+        unsafe { product(left, right, out, rows, inner, cols) };
+        return;
+    }
+    let count = rows.cast_unsigned() as usize * inner.cast_unsigned() as usize;
+    // SAFETY: the caller validated the complete BF16 byte span.
+    let weights = unsafe { std::slice::from_raw_parts(left.cast::<u16>(), count) };
+    let expanded: Vec<f32> = weights
+        .iter()
+        .map(|bits| f32::from_bits(u32::from(*bits) << 16))
+        .collect();
+    // SAFETY: expansion preserves shape and is disjoint from the output.
+    unsafe { product(expanded.as_ptr(), right, out, rows, inner, cols) };
+}

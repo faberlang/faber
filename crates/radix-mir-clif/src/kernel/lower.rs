@@ -40,6 +40,8 @@ use radix_types::{MirMathFunction, NumericWidth, Primitive, Type as SemanticType
 
 #[path = "matmul_lower.rs"]
 mod matmul_lower;
+#[path = "tensor_lower.rs"]
+mod tensor_lower;
 
 use super::abi::{self, PackedArgRepr};
 use super::{BindingFact, CellCodec, LaneKernelJit, LaneKernelRequest, ParamSeed};
@@ -616,6 +618,7 @@ struct KernelLowerer<'a, 'f> {
     blocks: FxHashMap<MirBlockId, Block>,
     /// Carrier variables for locals and temps.
     slots: FxHashMap<SlotKey, (Variable, Carrier)>,
+    vectors: FxHashMap<SlotKey, Vec<(Variable, Carrier)>>,
     /// Tensor parameters by their base local.
     tensors: FxHashMap<MirLocalId, TensorBinding>,
     /// Folded bodies route tensor parameters through synthetic tensor
@@ -741,6 +744,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             .filter(|_| entry_kind == EntryKind::Chunk);
         let bulk_targets = bulk_result_targets(function, &tensors, output.as_ref());
         let mut slots = FxHashMap::default();
+        let mut vectors = FxHashMap::default();
         // Tensor parameters have no scalar slot; every other local and temp
         // gets a variable of its carrier type.
         let mut declare = |builder: &mut FunctionBuilder,
@@ -766,6 +770,23 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             ) {
                 // Synthetic tensor-valued storage (lane iteration sources) has
                 // no scalar carrier; bodies never read it as a value.
+                return Ok(());
+            }
+            if let SemanticType::Vector(element, width) = request.types.get(ty.semantic_id()) {
+                let width = radix_mir::vector_width::literal_vector_width(*width, request.types)
+                    .map(usize::from)
+                    .filter(|n| (1..=4).contains(n))
+                    .ok_or("kernel vector width")?;
+                let carrier = carrier_of(request.types, MirType::semantic(*element))?;
+                if carrier != Carrier::F32 {
+                    return Err("kernel local vector requires f32 lanes".to_owned());
+                }
+                vectors.insert(
+                    key,
+                    (0..width)
+                        .map(|_| (builder.declare_var(carrier.clif_type()), carrier))
+                        .collect(),
+                );
                 return Ok(());
             }
             // A slot with no scalar carrier (a bounded array or other aggregate
@@ -811,6 +832,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             function,
             blocks: FxHashMap::default(),
             slots,
+            vectors,
             tensors,
             tensor_aliases: FxHashMap::default(),
             statement_values: FxHashMap::default(),
@@ -945,6 +967,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
 
     /// Emit all MIR body blocks in order, with the lane loop head first.
     fn emit_body_blocks(&mut self) -> Result<(), String> {
+        if self.emit_tensor_expression()? {
+            return Ok(());
+        }
         if self.entry_kind == EntryKind::Chunk {
             self.create_body_blocks();
             self.emit_loop_head();
@@ -1092,11 +1117,73 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             MirStatementKind::RuntimeCall { destination, call } => {
                 self.lower_runtime_call(destination.as_ref(), call)
             }
-            MirStatementKind::Construct { .. } => Err("kernel body construct statement".to_owned()),
+            MirStatementKind::Construct {
+                destination,
+                aggregate,
+            } => self.lower_vector_construct(destination, aggregate),
         }
     }
 
+    fn vector_operand(&mut self, operand: &MirOperand) -> Result<Vec<Scalar>, String> {
+        let key = match operand {
+            MirOperand::Temp(temp) => SlotKey::Temp(*temp),
+            MirOperand::Place(place) if place.projections.is_empty() => Self::slot_key(place),
+            _ => return Err("kernel vector operand".to_owned()),
+        };
+        let lanes = self.vectors.get(&key).ok_or("kernel vector slot")?.clone();
+        Ok(lanes
+            .into_iter()
+            .map(|(v, c)| (self.builder.use_var(v), c))
+            .collect())
+    }
+
+    fn store_vector(&mut self, place: &MirPlace, values: Vec<Scalar>) -> Result<(), String> {
+        let lanes = self
+            .vectors
+            .get(&Self::slot_key(place))
+            .ok_or("kernel vector destination")?
+            .clone();
+        if lanes.len() != values.len() {
+            return Err("kernel vector arity".to_owned());
+        }
+        for ((var, want), (value, have)) in lanes.into_iter().zip(values) {
+            let value = self.coerce(value, have, want)?;
+            self.builder.def_var(var, value);
+        }
+        Ok(())
+    }
+
+    fn lower_vector_construct(
+        &mut self,
+        destination: &MirPlace,
+        aggregate: &radix_mir::MirAggregate,
+    ) -> Result<(), String> {
+        if aggregate.kind != radix_mir::MirAggregateKind::Vector
+            || !destination.projections.is_empty()
+        {
+            return Err("kernel body construct statement".to_owned());
+        }
+        let radix_mir::MirAggregateFields::Ordered(items) = &aggregate.fields else {
+            return Err("kernel vector fields".to_owned());
+        };
+        let mut values = Vec::with_capacity(items.len());
+        for item in items {
+            let radix_mir::MirAggregateItem::Operand(operand) = item else {
+                return Err("kernel vector spread".to_owned());
+            };
+            values.push(self.eval_operand(operand)?);
+        }
+        self.store_vector(destination, values)
+    }
+
     fn lower_assign(&mut self, place: &MirPlace, value: &MirValue) -> Result<(), String> {
+        if place.projections.is_empty() && self.vectors.contains_key(&Self::slot_key(place)) {
+            let MirValueKind::Operand(operand) = &value.kind else {
+                return Err("kernel vector assignment value".to_owned());
+            };
+            let lanes = self.vector_operand(operand)?;
+            return self.store_vector(place, lanes);
+        }
         // A bulk operation already wrote its proven sink's storage;
         // forwarding its result temp moves nothing.
         if place.projections.is_empty()
@@ -2157,6 +2244,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     }
                     _ => Err("kernel extremum boolean".to_owned()),
                 }
+            }
+            MirIntrinsic::Collection(MirCollectionOp::Sum) => {
+                self.lower_tensor_sum(destination, &call.args)
             }
             MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) => {
                 self.lower_matmul(destination, &call.args)
@@ -3352,6 +3442,12 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     }
 
     fn eval_place(&mut self, place: &MirPlace) -> Result<Scalar, String> {
+        if let [MirProjection::VectorLane(lane)] = place.projections.as_slice()
+            && let Some(lanes) = self.vectors.get(&Self::slot_key(place))
+        {
+            let (variable, carrier) = *lanes.get(usize::from(*lane)).ok_or("kernel vector lane")?;
+            return Ok((self.builder.use_var(variable), carrier));
+        }
         // Tensor read: one flat index projection on a tensor parameter.
         if place.projections.len() == 1
             && let Some(binding) = self.tensor_binding_of(place)
@@ -3440,6 +3536,21 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             .ok_or("store to undeclared slot")?;
         let value = self.coerce(value, carrier, slot_carrier)?;
         let ty = self.place_type(place)?;
+        let value = if matches!(
+            self.types.get(ty.semantic_id()),
+            SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::BF16)
+        ) {
+            let narrow = self.builder.ins().fdemote(types::F32, value);
+            let bits = self.bf16_store_bits(narrow);
+            let bits = self.builder.ins().ishl_imm_u(bits, 16);
+            let stored = self
+                .builder
+                .ins()
+                .bitcast(types::F32, MemFlagsData::new(), bits);
+            self.builder.ins().fpromote(types::F64, stored)
+        } else {
+            value
+        };
         let value = self.reduce_wrapping_store(value, ty);
         self.builder.def_var(variable, value);
         Ok(())
@@ -3521,6 +3632,17 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     /// Load a typed cell from `address`, widening into the carrier.
     fn load_cell(&mut self, codec: CellCodec, address: Value) -> Value {
         match codec {
+            CellCodec::Bf16 => {
+                let bits = self
+                    .builder
+                    .ins()
+                    .load(types::I16, MemFlagsData::new(), address, 0);
+                let bits = self.builder.ins().uextend(types::I32, bits);
+                let bits = self.builder.ins().ishl_imm_u(bits, 16);
+                self.builder
+                    .ins()
+                    .bitcast(types::F32, MemFlagsData::new(), bits)
+            }
             CellCodec::F32 => self
                 .builder
                 .ins()
@@ -3651,6 +3773,13 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.bounds_guard(index, total);
         let address = self.cell_address_scratch(binding, index);
         match binding.codec {
+            CellCodec::Bf16 => {
+                let bits = self.bf16_store_bits(value);
+                let bits = self.builder.ins().ireduce(types::I16, bits);
+                self.builder
+                    .ins()
+                    .store(MemFlagsData::new(), bits, address, 0);
+            }
             // A binary32 cell takes the binary32 value as is: the store
             // boundary's rounding already happened when the value was made.
             CellCodec::F32 | CellCodec::F64 | CellCodec::I64 | CellCodec::U64 | CellCodec::Bool => {
@@ -3662,6 +3791,23 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 self.checked_int_store(binding.codec, value, address);
             }
         }
+    }
+
+    /// Nearest-even BF16 store bits, preserving signed zeros and infinities
+    /// and explicitly quieting NaNs without rounding them into infinity.
+    fn bf16_store_bits(&mut self, value: Value) -> Value {
+        let bits = self
+            .builder
+            .ins()
+            .bitcast(types::I32, MemFlagsData::new(), value);
+        let high = self.builder.ins().ushr_imm_u(bits, 16);
+        let odd = self.builder.ins().band_imm_u(high, 1);
+        let bias = self.builder.ins().iadd_imm_s(odd, 0x7fff);
+        let rounded = self.builder.ins().iadd(bits, bias);
+        let rounded = self.builder.ins().ushr_imm_u(rounded, 16);
+        let quiet = self.builder.ins().bor_imm_u(high, 0x40);
+        let nan = self.builder.ins().fcmp(FloatCC::Unordered, value, value);
+        self.builder.ins().select(nan, quiet, rounded)
     }
 
     /// Address of cell `index` in the launch snapshot view.
@@ -4024,7 +4170,7 @@ fn rounds_f32(table: &TypeTable, ty: MirType) -> bool {
 /// Cell carrier of a codec.
 fn cell_carrier(codec: CellCodec) -> Carrier {
     match codec {
-        CellCodec::F32 => Carrier::F32,
+        CellCodec::Bf16 | CellCodec::F32 => Carrier::F32,
         CellCodec::F64 => Carrier::Float,
         CellCodec::Bool => Carrier::Bool,
         _ => Carrier::Int,
