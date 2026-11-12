@@ -880,6 +880,141 @@ fn reshape_shares_storage_and_materialize_owns_a_logical_copy() {
 }
 
 #[test]
+fn tensor_unary_edges_preserve_unsigned_abs_and_activation_ieee_values() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-unary-edges"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let register = |values, kind| {
+            with_bridge(arena, |state| {
+                let Value::Tensor(tensor) =
+                    tensor_value_kind(values, Some(kind), vec![1], Span::default())
+                        .expect("tensor")
+                else {
+                    panic!("tensor carrier");
+                };
+                tensor_handle(state, &tensor)
+            })
+        };
+        let cells = |handle| {
+            with_bridge(arena, |state| {
+                lookup_tensor(arena, state, handle)
+                    .borrow()
+                    .logical_values()
+                    .expect("logical cells")
+            })
+        };
+        let signed = register(vec![Value::Int(i64::MIN)], DenseKind::I64);
+        // SAFETY: registered tensor handles and live arena.
+        let absolute = unsafe { tensor_map(arena, signed, 0, device::DENSE_KIND_U64) };
+        assert_eq!(cells(absolute), [Value::UInt(1_u64 << 63)]);
+        for value in [f64::NAN, -0.0] {
+            let input = register(vec![Value::Float(value)], DenseKind::F64);
+            // SAFETY: registered tensor handle and live arena.
+            let relu = unsafe { tensor_map(arena, input, 100, device::DENSE_KIND_F64) };
+            let Value::Float(actual) = cells(relu)[0] else {
+                panic!("float carrier")
+            };
+            assert_eq!(actual.to_bits(), value.max(0.0).to_bits());
+        }
+        let input = register(vec![Value::Float(1.0)], DenseKind::F32);
+        // SAFETY: registered tensor handle and live arena.
+        let gelu = unsafe { tensor_map(arena, input, 101, device::DENSE_KIND_F32) };
+        let expected = 0.5 * (1.0 + ((2.0 / std::f64::consts::PI).sqrt() * 1.044_715).tanh());
+        assert_eq!(cells(gelu), [Value::Float(expected)]);
+        let input = register(vec![Value::Int(3)], DenseKind::I32);
+        // SAFETY: registered tensor handle and live arena.
+        let promoted = unsafe { tensor_map(arena, input, 102, device::DENSE_KIND_F64) };
+        assert_eq!(cells(promoted), [Value::Float(3.0)]);
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the C ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn tensor_row_bridge_preserves_batches_and_unrounded_normalization_cells() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-row-edges"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let register = |values: Vec<f64>, shape| {
+            with_bridge(arena, |state| {
+                let values = values.into_iter().map(Value::Float).collect();
+                let Value::Tensor(tensor) =
+                    tensor_value_kind(values, Some(DenseKind::F32), shape, Span::default())
+                        .expect("tensor")
+                else {
+                    panic!("tensor carrier");
+                };
+                tensor_handle(state, &tensor)
+            })
+        };
+        let cells = |handle| {
+            with_bridge(arena, |state| {
+                lookup_tensor(arena, state, handle)
+                    .borrow()
+                    .logical_values()
+                    .expect("logical cells")
+            })
+        };
+        let input = register(vec![0.0; 8], vec![2, 1, 2, 2]);
+        // SAFETY: registered handles and live arena; causal softmax masks each matrix separately.
+        let causal = unsafe { tensor_rows::tensor_rows(arena, input, 1, -1, 0.0, 0, 0) };
+        assert_eq!(
+            cells(causal),
+            [1.0, 0.0, 0.5, 0.5, 1.0, 0.0, 0.5, 0.5].map(Value::Float)
+        );
+        assert_eq!(cells(input), vec![Value::Float(0.0); 8]);
+        let input = register(vec![1.0, 2.0], vec![1, 2]);
+        let gamma = register(vec![1.0, 2.0], vec![2]);
+        let beta = register(vec![0.25, -0.25], vec![2]);
+        let epsilon = 0.00001;
+        // SAFETY: registered same-axis affine tensors and live arena.
+        let rms = unsafe { tensor_rows::tensor_rows(arena, input, 2, 1, epsilon, gamma, 0) };
+        let scale = f64::from(1.0_f32 / (2.5_f32 + epsilon as f32).sqrt());
+        assert_eq!(
+            cells(rms),
+            [Value::Float(scale), Value::Float(2.0 * scale * 2.0)]
+        );
+        // SAFETY: registered same-axis affine tensors and live arena.
+        let layer = unsafe { tensor_rows::tensor_rows(arena, input, 3, 1, epsilon, gamma, beta) };
+        let scale = 1.0 / (0.25 + epsilon).sqrt();
+        assert_eq!(
+            cells(layer),
+            [
+                Value::Float(-0.5 * scale + 0.25),
+                Value::Float(0.5 * scale * 2.0 - 0.25)
+            ]
+        );
+        let logits = register(vec![0.0, 0.0, 0.0, 0.0], vec![2, 2]);
+        let targets = register(vec![1.0, 0.0, 0.0, 1.0], vec![2, 2]);
+        // SAFETY: registered equal-shaped targets and logits and live arena.
+        let loss = unsafe { tensor_rows::tensor_rows(arena, logits, 4, -1, 0.0, targets, 0) };
+        assert_eq!(f64::from_bits(loss as u64), -(0.5_f64 + 1e-7).ln());
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the C ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
 fn host_tensor_views_share_storage_and_integer_mean_uses_binary64() {
     unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
         // SAFETY: run_program supplies its live root arena.
@@ -920,6 +1055,8 @@ fn host_tensor_views_share_storage_and_integer_mean_uses_binary64() {
             }
             let expanded = tensor_expand(arena, source, shape);
             let transposed = tensor_transpose(arena, expanded);
+            assert_eq!(tensor_mean(arena, expanded), 3.0);
+            assert_eq!(tensor_mean(arena, transposed), 3.0);
             with_bridge(arena, |state| {
                 let source = lookup_tensor(arena, state, source);
                 let expanded = lookup_tensor(arena, state, expanded);

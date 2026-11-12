@@ -85,6 +85,21 @@ impl FunctionLower<'_, '_> {
             }
             return self.finish_collection(destination, (Some(handle), rep));
         }
+        if conversion.store.is_none()
+            && conversion.params.is_empty()
+            && shape.is_none()
+            && let Some(kind) = super::tensor_float_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let (handle, _) = self.scalar(argument)?;
+            let operation = self.builder.ins().iconst(types::I64, 102);
+            let kind = self.builder.ins().iconst(types::I64, kind);
+            let result = self.call_runtime(&abi::device::TENSOR_MAP, &[handle, operation, kind])?;
+            return self.finish_collection(destination, (result, Rep::Tensor));
+        }
         if shape.is_some() {
             return Err(Decline::new("conversion shape operand"));
         }

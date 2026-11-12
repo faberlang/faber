@@ -72,14 +72,6 @@ fn first_error_code(stderr: &str) -> Option<&str> {
     })
 }
 
-fn first_error_issue(stderr: &str) -> Option<&str> {
-    stderr.lines().find_map(|line| {
-        let rest = line.strip_prefix("error[")?;
-        let (identity, _) = rest.split_once(']')?;
-        identity.split_once(':').map(|(_, issue)| issue)
-    })
-}
-
 fn assert_refused(source: &Path, shape: &str) {
     let jit = run(source, "clif-jit");
     let object = Command::new(env!("CARGO_BIN_EXE_faber"))
@@ -122,29 +114,32 @@ fn corpus_tensor_matmul_matches_the_runner_on_the_jit() {
 }
 
 #[test]
-fn corpus_tensor_mean_refuses_by_target_name_when_the_clif_route_cannot_run_it() {
-    let case = "method/tensor/arithmetic-reduction";
-    let issue = "clif_jit_tensor_mean_unsupported";
-    let source = root()
-        .join("corpus")
-        .join("reference")
-        .join(format!("{case}.fab"));
-    let runner = run(&source, "runner");
-    assert_eq!(runner.status.code(), Some(0), "{case}: runner succeeds");
-    assert_eq!(runner.stdout, golden(case), "{case}: runner oracle");
-    let jit = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["run", "--target", "clif-jit"])
-        .arg(&source)
-        .stdin(Stdio::null())
-        .output()
-        .expect("run clif-jit");
-    assert_eq!(jit.status.code(), Some(65), "{case}: {jit:?}");
-    assert!(jit.stdout.is_empty(), "{case}: refusal precedes execution");
-    assert_eq!(
-        first_error_issue(&String::from_utf8_lossy(&jit.stderr)),
-        Some(issue),
-        "{case}: target refusal names the unsupported method"
-    );
+fn corpus_tensor_methods_match_the_runner_on_clif_jit() {
+    for case in [
+        "method/matrix/lift-scalar",
+        "method/sum/sum-widths",
+        "method/tensor/activations",
+        "method/tensor/arithmetic-reduction",
+        "method/tensor/axis-builtins-la",
+        "method/tensor/axis-builtins-rank-n",
+        "method/tensor/axis-builtins",
+        "method/tensor/axis-int-mean",
+        "method/tensor/formata",
+        "method/tensor/math-functions",
+        "method/tensor/store-exact-intermediate",
+    ] {
+        let source = root().join("corpus/reference").join(format!("{case}.fab"));
+        let runner = run(&source, "runner");
+        assert_eq!(
+            runner.status.code(),
+            Some(0),
+            "{case}: runner succeeds: {runner:?}"
+        );
+        assert_eq!(runner.stdout, golden(case), "{case}: runner oracle");
+        let jit = run(&source, "clif-jit");
+        assert_eq!(jit.status.code(), Some(0), "{case}: {jit:?}");
+        assert_eq!(jit.stdout, runner.stdout, "{case}: jit matches the runner");
+    }
 }
 
 #[test]

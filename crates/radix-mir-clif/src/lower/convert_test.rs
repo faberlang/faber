@@ -654,6 +654,37 @@ fn tensor_representation_changes_require_matching_elements_and_shapes() {
 }
 
 #[test]
+fn tensor_float_conversions_require_matching_shapes_and_floating_targets() {
+    use radix_types::IndexExpr;
+    let mut table = TypeTable::new();
+    let i32_type = table.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let f32_type = table.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f64_type = table.sized_numeric(Primitive::Fractus, NumericWidth::F64);
+    let shape = table.intern_index(IndexExpr::Literal(2));
+    let other_shape = table.intern_index(IndexExpr::Literal(3));
+    let integers = table.intern(Type::Tensor(i32_type, shape));
+    let narrow = table.intern(Type::Tensor(f32_type, shape));
+    let wide = table.intern(Type::Tensor(f64_type, shape));
+    let other = table.intern(Type::Tensor(f64_type, other_shape));
+    assert_eq!(
+        super::tensor_float_conversion(&table, integers, wide),
+        Some(crate::abi::device::DENSE_KIND_F64)
+    );
+    assert_eq!(
+        super::tensor_float_conversion(&table, wide, narrow),
+        Some(crate::abi::device::DENSE_KIND_F32)
+    );
+    assert_eq!(
+        super::tensor_float_conversion(&table, narrow, integers),
+        None
+    );
+    assert_eq!(
+        super::tensor_float_conversion(&table, integers, other),
+        None
+    );
+}
+
+#[test]
 fn array_cursor_conversions_reuse_the_list_carrier() {
     let mut f = Fixture::new();
     let integer = f.primitive(Primitive::Numerus);

@@ -1557,6 +1557,15 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorTranspose
                         | MirCollectionOp::TensorMaterialize
                         | MirCollectionOp::TensorShape
+                        | MirCollectionOp::TensorMean
+                        | MirCollectionOp::TensorMath(_)
+                        | MirCollectionOp::TensorRelu
+                        | MirCollectionOp::TensorGelu
+                        | MirCollectionOp::TensorSoftmax
+                        | MirCollectionOp::TensorCausalMaskedSoftmax
+                        | MirCollectionOp::TensorRmsNorm
+                        | MirCollectionOp::TensorLayerNorm
+                        | MirCollectionOp::TensorCruxEntropia
                         | MirCollectionOp::TensorRank
                         | MirCollectionOp::SparseGet
                         | MirCollectionOp::SparseSet
@@ -1565,17 +1574,11 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorAdd
                         | MirCollectionOp::TensorSub
                         | MirCollectionOp::TensorMul
+                        | MirCollectionOp::TensorDiv
+                        | MirCollectionOp::TensorNeg
                         | MirCollectionOp::TensorMatMul
                 )
             ) || (matches!(
-                call.intrinsic,
-                MirIntrinsic::Collection(MirCollectionOp::TensorMean)
-            ) && matches!(
-                self.types
-                    .get(self.resolve_alias(call.return_ty.semantic_id())),
-                Type::Primitive(Primitive::Fractus)
-                    | Type::SizedNumeric(Primitive::Fractus, radix_types::NumericWidth::F64)
-            )) || (matches!(
                 self.types
                     .get(self.resolve_alias(call.return_ty.semantic_id())),
                 Type::Tensor(..)
@@ -1626,6 +1629,11 @@ impl MirVisitor for ClifCapability<'_> {
                         conversion.target_ty.semantic_id(),
                     )
                     .is_some())
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                    if conversion.store.is_none() && conversion.params.is_empty()
+                        && crate::lower::tensor_float_conversion(
+                            self.types, conversion.source_ty.semantic_id(),
+                            conversion.target_ty.semantic_id()).is_some())
                 || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                     if crate::lower::tensor_integer_store(self.types, conversion).is_some())
                 || matches!(&call.intrinsic, MirIntrinsic::TensorShapeCheck(check)

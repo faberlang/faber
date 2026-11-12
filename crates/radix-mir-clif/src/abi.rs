@@ -300,6 +300,12 @@ pub const LIST_SUM_I64: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(I64),
 };
+/// Checked sum of unsigned 64-bit payloads, returned in the exact `u64` bit pattern.
+pub const LIST_SUM_U64: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_sum_u64",
+    params: &[Ptr],
+    ret: Some(I64),
+};
 /// Left-to-right sum of a list of binary64 payload bits; empty returns `0.0`.
 /// Element tags are not checked and do not select a different accumulator precision.
 pub const LIST_SUM_F64: RuntimeSymbol = RuntimeSymbol {
@@ -1176,6 +1182,12 @@ pub const LIST_SUM_DEC: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(Ptr),
 };
+/// Exact unbounded-integer sum of a list of inf handles; empty input yields inf zero.
+pub const LIST_SUM_INF: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_sum_inf",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
 /// `-value` over a decimal.
 pub const DEC_NEG: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dec_neg",
@@ -1375,7 +1387,8 @@ pub const INF_DIGITS: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(Ptr),
 };
-/// `left op right` over infs, op 0 `+`, 1 `-`, 2 `*`, 3 `/` (floor), 4 `%` (floor).
+/// `left op right` over infs, op 0 `+`, 1 `-`, 2 `*`, 3 `/` (floor), 4 `%` (floor),
+/// or 5 `<<` (exact unbounded left shift).
 /// Allocates an exact unbounded result; a zero divisor traps.
 pub const INF_BINARY: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_inf_binary",
@@ -1889,6 +1902,32 @@ pub mod device {
         params: &[I64, I64],
         ret: Some(I64),
     };
+    /// Apply a unary tensor operation with an explicit output backing kind:
+    /// (handle, operation code, dense kind) -> handle. Codes 0..18 are the
+    /// catalogued tensor math functions (0..=17); 100..101 are relu and gelu,
+    /// 102 converts numeric cells to the requested floating kind, and 103 is the
+    /// checked tensor Exp MIR unary operation (unrounded, unlike TensorMath(Exp)).
+    pub const TENSOR_MAP: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_map",
+        params: &[I64, I64, I64],
+        ret: Some(I64),
+    };
+    /// Legacy tensor arithmetic methods, whose floating cells retain f64 intermediates:
+    /// (operation, left tag/bits, right tag/bits, element kind) -> tensor handle.
+    /// Unlike `TensorLift`, these methods apply element policies without float-width rounding.
+    pub const TENSOR_METHOD: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_method",
+        params: &[I64, I32, I64, I32, I64, I64],
+        ret: Some(I64),
+    };
+    /// Row operations: (handle, op, axis, epsilon, gamma/target handle, beta handle)
+    /// -> tensor handle, or binary64 bits for cross entropy. Ops: 0 softmax, 1 causal
+    /// softmax, 2 RMS normalization, 3 layer normalization, 4 cross entropy.
+    pub const TENSOR_ROWS: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_rows",
+        params: &[I64, I64, I64, F64, I64, I64],
+        ret: Some(I64),
+    };
     /// Runtime rank (number of axes), without materializing a shape list: (handle) -> rank.
     /// JIT bridge only.
     pub const TENSOR_RANK: RuntimeSymbol = RuntimeSymbol {
@@ -2145,6 +2184,9 @@ pub mod device {
             TENSOR_LIFT.name,
             TENSOR_ARITHMETIC.name,
             TENSOR_MATMUL.name,
+            TENSOR_MAP.name,
+            TENSOR_METHOD.name,
+            TENSOR_ROWS.name,
             TENSOR_STORE.name,
             TENSOR_DUPLICATE.name,
             TENSOR_RESHAPE.name,
@@ -2326,6 +2368,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     MAP_GET_OPEN,
     LIST_GET_OPT,
     LIST_SUM_I64,
+    LIST_SUM_U64,
     LIST_SUM_F64,
     LIST_EXTREMUM,
     TEXT_MAP,
@@ -2416,6 +2459,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     DEC_INT,
     DEC_BINARY,
     LIST_SUM_DEC,
+    LIST_SUM_INF,
     DEC_NEG,
     DEC_COMPARE,
     DEC_FLOAT_COMPARE,

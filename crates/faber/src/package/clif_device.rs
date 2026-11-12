@@ -56,6 +56,9 @@ use super::clif_registry::{RootStack, Tensor, TensorRegistry};
 use super::device::SessionKernelDispatcher;
 use super::mir::{AdmittedDeviceSession, CpuDeviceShape, DeviceGpuTiming, DeviceRunReceipt};
 
+#[path = "clif_tensor_rows.rs"]
+mod tensor_rows;
+
 const CLIF_JIT_REFERENCE_KERNEL_DEVICE_UNAVAILABLE: &str =
     "clif_jit_reference_kernel_device_unavailable";
 
@@ -1328,6 +1331,12 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
             tensor_arithmetic as *const u8,
         ),
         (device::TENSOR_MATMUL.name, tensor_matmul as *const u8),
+        (device::TENSOR_MAP.name, tensor_map as *const u8),
+        (device::TENSOR_METHOD.name, tensor_method as *const u8),
+        (
+            device::TENSOR_ROWS.name,
+            tensor_rows::tensor_rows as *const u8,
+        ),
         (device::TENSOR_DUPLICATE.name, tensor_duplicate as *const u8),
         (device::TENSOR_PIN.name, tensor_pin as *const u8),
         (device::DEVICE_CALL.name, device_call as *const u8),
@@ -2487,6 +2496,110 @@ fn lift_result_value(arena: &Arena, kind: i64, float: Option<f64>, int: Option<i
     }
 }
 
+/// Apply a unary math or activation operation and preserve the tensor's declared backing kind.
+///
+/// # Safety
+///
+/// The arena pointer is the run's live root arena; `handle` names a registered tensor.
+#[allow(clippy::cast_precision_loss)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_map(arena: *const Arena, handle: i64, op: i64, kind: i64) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let output_kind = tensor_kind_from_code(arena, kind);
+    with_bridge(arena, move |state| {
+        collect_if_due(arena, state, &[handle]);
+        let source = lookup_tensor(arena, state, handle);
+        let (shape, values) = {
+            let source = source.borrow();
+            let values = source
+                .logical_values()
+                .unwrap_or_else(|| trap(arena, "tensor unary layout is invalid"));
+            (source.shape.clone(), values)
+        };
+        let mapped = values
+            .into_iter()
+            .map(|value| {
+                let result = match (op, value) {
+                    (0, Value::Float(value)) => Value::Float(value.abs()),
+                    (0, Value::Int(value)) if output_kind == Some(DenseKind::U64) => {
+                        Value::UInt(value.unsigned_abs())
+                    }
+                    (0, Value::Int(value)) => Value::Int(
+                        value
+                            .checked_abs()
+                            .unwrap_or_else(|| trap(arena, "numerus overflow")),
+                    ),
+                    (0, Value::UInt(value)) => Value::UInt(value),
+                    (100, Value::Float(value)) => Value::Float(value.max(0.0)),
+                    (100, Value::Int(value)) => Value::Int(value.max(0)),
+                    (101, Value::Float(value)) => {
+                        let alpha = (2.0 / std::f64::consts::PI).sqrt();
+                        let beta = 0.044_715;
+                        Value::Float(
+                            0.5 * value
+                                * (1.0 + (alpha * (value + beta * (value * value * value))).tanh()),
+                        )
+                    }
+                    (103, Value::Float(value)) => {
+                        let result = value.exp();
+                        if !result.is_finite() {
+                            trap(arena, "tensor exp overflow");
+                        }
+                        Value::Float(result)
+                    }
+                    (102, Value::Float(value)) => Value::Float(value),
+                    (102, Value::Int(value)) => Value::Float(value as f64),
+                    (102, Value::UInt(value)) => Value::Float(value as f64),
+                    (op @ 1..=17, Value::Float(value)) => {
+                        let result = match op {
+                            1 => value.sqrt(),
+                            2 => value.cbrt(),
+                            3 => value.exp(),
+                            4 => value.ln(),
+                            5 => value.log10(),
+                            6 => value.sin(),
+                            7 => value.cos(),
+                            8 => value.tan(),
+                            9 => value.asin(),
+                            10 => value.acos(),
+                            11 => value.atan(),
+                            12 => value.sinh(),
+                            13 => value.cosh(),
+                            14 => value.tanh(),
+                            15 => value.asinh(),
+                            16 => value.acosh(),
+                            _ => value.atanh(),
+                        };
+                        Value::Float(result)
+                    }
+                    _ => trap(arena, "tensor unary element type mismatch"),
+                };
+                match (output_kind, result) {
+                    (Some(DenseKind::F32), Value::Float(value)) if !matches!(op, 101 | 103) => {
+                        Value::Float(f64::from(value as f32))
+                    }
+                    (Some(DenseKind::U32), Value::Int(value)) if value >= 0 => {
+                        Value::UInt(u64::from(
+                            u32::try_from(value)
+                                .unwrap_or_else(|_| trap(arena, "numerus overflow")),
+                        ))
+                    }
+                    (Some(DenseKind::U64), Value::Int(value)) if value >= 0 => Value::UInt(
+                        u64::try_from(value).unwrap_or_else(|_| trap(arena, "numerus overflow")),
+                    ),
+                    (_, result) => result,
+                }
+            })
+            .collect::<Vec<_>>();
+        match tensor_value_kind(mapped, output_kind, shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor unary result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
 /// Publish cells whose result-width policy has already been applied by `lift_result_value`.
 /// F32 cells can be packed directly: asking `from_values_exact` to prove them again adds
 /// a full scan, while keeping an inexact result boxed would violate the declared width.
@@ -2584,6 +2697,83 @@ unsafe extern "C" fn tensor_store(
         match tensor_value_kind(data, Some(kind), shape, Span::default()) {
             Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
             Ok(_) => trap(arena, "integer tensor store result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
+/// Tensor methods retain floating intermediates; explicit lifted operators round them.
+/// Keep this separate from the existing lift paths so their packing and hot loops are unchanged.
+///
+/// # Safety
+/// `arena` is live and tensor-tagged operands are registered bridge handles.
+unsafe extern "C" fn tensor_method(
+    arena: *const Arena,
+    op: i64,
+    left_tag: i32,
+    left_bits: i64,
+    right_tag: i32,
+    right_bits: i64,
+    kind: i64,
+) -> i64 {
+    if !matches!(kind, device::DENSE_KIND_F32 | device::DENSE_KIND_F64) {
+        // SAFETY: the method's operands obey the identical lift ABI.
+        return unsafe {
+            if op <= 2 {
+                tensor_lift(arena, op, left_tag, left_bits, right_tag, right_bits, kind)
+            } else {
+                tensor_arithmetic(arena, op, left_tag, left_bits, right_tag, right_bits, kind)
+            }
+        };
+    }
+    // SAFETY: the generated caller owns the live arena.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        collect_if_due(arena, state, &[left_bits, right_bits]);
+        let left = lift_operand(arena, state, left_tag, left_bits);
+        let right = if op == 5 {
+            LiftOperand::Scalar(Value::Float(0.0))
+        } else {
+            lift_operand(arena, state, right_tag, right_bits)
+        };
+        let shape = match (&left, &right) {
+            (LiftOperand::Tensor { shape: left, .. }, LiftOperand::Tensor { shape: right, .. }) => {
+                if left != right {
+                    trap(arena, "tensor method shape mismatch");
+                }
+                left.clone()
+            }
+            (LiftOperand::Tensor { shape, .. }, _) | (_, LiftOperand::Tensor { shape, .. }) => {
+                shape.clone()
+            }
+            _ => trap(arena, "tensor method has no tensor operand"),
+        };
+        let count = tensor_shape_element_count(&shape)
+            .unwrap_or_else(|| trap(arena, "tensor method shape is invalid"));
+        let left = lift_floats(arena, &left, count);
+        let right = lift_floats(arena, &right, count);
+        let data = left
+            .into_iter()
+            .zip(right)
+            .map(|(left, right)| {
+                Value::Float(match op {
+                    0 => left + right,
+                    1 => left - right,
+                    2 => left * right,
+                    3 => left / right,
+                    5 => -left,
+                    _ => trap(arena, "tensor method operator"),
+                })
+            })
+            .collect();
+        match tensor_value_kind(
+            data,
+            Some(kind_from_code(arena, kind)),
+            shape,
+            Span::default(),
+        ) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor method result carrier"),
             Err(error) => trap(arena, &error.message),
         }
     })
@@ -3193,21 +3383,20 @@ unsafe extern "C" fn tensor_mean(arena: *const Arena, handle: i64) -> f64 {
     with_bridge(arena, |state| {
         let source = lookup_tensor(arena, state, handle);
         let source = source.borrow();
-        let length = source
-            .logical_len()
-            .unwrap_or_else(|| trap(arena, "tensor logical layout is invalid"));
+        // Bulk logical reads synchronize once and avoid revalidating the layout per cell.
+        // Noncontiguous views still follow their logical order, not backing order.
+        let values =
+            source
+                .logical_values()
+                .unwrap_or_else(|| match source.take_residency_error() {
+                    Some(error) => fail_run(arena, state, &error),
+                    None => trap(arena, "tensor logical layout is invalid"),
+                });
         let mut sum = 0.0;
-        for index in 0..length {
-            let value =
-                source
-                    .value_at(index)
-                    .unwrap_or_else(|| match source.take_residency_error() {
-                        Some(error) => fail_run(arena, state, &error),
-                        None => trap(arena, "tensor logical layout is invalid"),
-                    });
-            sum += value_as_float(arena, &value);
+        for value in &values {
+            sum += value_as_float(arena, value);
         }
-        sum / length as f64
+        sum / values.len() as f64
     })
 }
 

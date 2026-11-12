@@ -210,6 +210,26 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_binary(
     make(arena, value)
 }
 
+/// Exact sum of a list of inf handles; an empty list returns inf zero.
+///
+/// # Safety
+///
+/// `list` is a live runtime list whose elements carry `TAG_INF` handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_sum_inf(
+    arena: *const super::Arena,
+    list: *const super::List,
+) -> *const u8 {
+    let mut total = Magnus::zero();
+    for &(tag, bits) in &unsafe { super::list_ref(list) }.items {
+        if tag != super::TAG_INF {
+            exact_trap("inf sum element type mismatch");
+        }
+        total = &total + unsafe { big(bits as *const u8) };
+    }
+    make(arena, total)
+}
+
 /// Shift an inf left (0) or right (1), enforcing the runner's shift errors and size ceiling.
 ///
 /// # Safety

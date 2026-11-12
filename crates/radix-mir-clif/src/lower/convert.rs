@@ -630,6 +630,29 @@ pub(crate) fn tensor_representation_conversion(
     }
 }
 
+/// Numeric promotion of same-shape tensor cells to a floating element. Integer targets
+/// need rounding/recovery and are deliberately not admitted by this infallible bridge.
+pub(crate) fn tensor_float_conversion(
+    table: &TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> Option<i64> {
+    let (Type::Tensor(from, from_shape), Type::Tensor(to, to_shape)) =
+        (resolve(table, source), resolve(table, target))
+    else {
+        return None;
+    };
+    if !table.index_equals(*from_shape, *to_shape) {
+        return None;
+    }
+    match (num_of(table, *from)?, num_of(table, *to)?) {
+        (Num::Int(_) | Num::Float(_), Num::Float(NumericWidth::F32 | NumericWidth::F64)) => {
+            super::tensor_kind_code(table, *to)
+        }
+        _ => None,
+    }
+}
+
 /// The element of a tensor read as a list of the same element: `tensor<E, dims> ↦ list<E>`.
 ///
 /// The cells are the tensor's logical cells in row-major order, copied unchanged; a list of any

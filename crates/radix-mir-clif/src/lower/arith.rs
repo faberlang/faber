@@ -637,6 +637,22 @@ impl FunctionLower<'_, '_> {
         let read = self.scalar_wide(operand);
         self.raw_optional_read = previous;
         let (value, rep) = read?;
+        if rep == Rep::Tensor && op == MirUnOp::Exp {
+            let Type::Tensor(element, _) = resolve(
+                self.state.input.types,
+                self.operand_type(operand)?.semantic_id(),
+            ) else {
+                return Err(Decline::new("tensor exp element type"));
+            };
+            let kind = super::tensor_kind_code(self.state.input.types, *element)
+                .ok_or_else(|| Decline::new("tensor exp element kind"))?;
+            let operation = self.builder.ins().iconst(types::I64, 103);
+            let kind = self.builder.ins().iconst(types::I64, kind);
+            let result = self
+                .call_runtime(&abi::device::TENSOR_MAP, &[value, operation, kind])?
+                .ok_or_else(|| Decline::new("tensor exp result"))?;
+            return Ok((result, Rep::Tensor));
+        }
         if rep == Rep::Inf && op == MirUnOp::Neg {
             let negated = self.call_runtime(&abi::INF_NEG, &[value])?;
             return Ok((negated.ok_or_else(|| Decline::new("inf result"))?, Rep::Inf));
