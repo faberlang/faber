@@ -446,14 +446,19 @@ fn run_build_and_format_print_help_by_default_and_omit_it_when_disabled() {
 // `faber check --target T`: check agrees with build
 // ---------------------------------------------------------------------------
 
-/// A Latin-surface async stream: checks clean, and refuses on Go by the
-/// analysis-level target policy (`TARGET001:go_target_async_stream_unsupported`).
+/// An async stream with an await-binding: Go emits the stream as a lazy iterator and materializes
+/// the awaited call synchronously, while Rust accepts the same posture.
 const CHECK_TARGET_ASYNC_SOURCE: &str = "\
 +++
 locale = \"la\"
 +++
+functio responde() fiet → numerus {
+    redde 1
+}
+
 functio stream() fient → numerus {
-    cede 1
+    figendum numerus n ← responde()
+    cede n
 }
 ";
 
@@ -474,7 +479,7 @@ main {
 #[cfg(all(feature = "hir-go", feature = "hir-rust"))]
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
-fn check_target_refuses_what_the_target_policy_refuses() {
+fn check_target_accepts_go_async_stream_and_rust() {
     let root = tempfile::tempdir().expect("create fixture root");
     let file = root.path().join("stream.fab");
     std::fs::write(&file, CHECK_TARGET_ASYNC_SOURCE).expect("write source");
@@ -485,15 +490,10 @@ fn check_target_refuses_what_the_target_policy_refuses() {
         .arg(&file)
         .output()
         .expect("run faber check --target go");
-    assert_eq!(
-        go.status.code(),
-        Some(65),
-        "the Go target policy must refuse an async stream at check time"
-    );
-    let stderr = String::from_utf8_lossy(&go.stderr);
     assert!(
-        stderr.contains("TARGET001:go_target_async_stream_unsupported"),
-        "refusal identity is code+issue, never prose:\n{stderr}"
+        go.status.success(),
+        "the Go emitter must accept async streams and await them synchronously:\n{}",
+        String::from_utf8_lossy(&go.stderr)
     );
 
     #[cfg(feature = "hir-rust")]
@@ -583,16 +583,10 @@ entry = "main.fab"
         .arg(&package)
         .output()
         .expect("run faber check");
-    assert_eq!(
-        plain.status.code(),
-        Some(65),
-        "plain check must refuse what the declared target refuses:\n{}",
-        String::from_utf8_lossy(&plain.stderr)
-    );
-    let stderr = String::from_utf8_lossy(&plain.stderr);
     assert!(
-        stderr.contains("TARGET001:go_target_async_stream_unsupported"),
-        "refusal identity is code+issue, never prose:\n{stderr}"
+        plain.status.success(),
+        "plain check must accept async streams for the declared Go target:\n{}",
+        String::from_utf8_lossy(&plain.stderr)
     );
 
     // An explicit --target beats the manifest's declaration, as in build.
