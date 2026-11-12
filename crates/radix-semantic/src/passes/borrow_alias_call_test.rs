@@ -38,6 +38,11 @@ fn list_first(ref list<int> selected, ref list<int> ignored) → ref list<int> {
     return selected
 }
 
+fn list_rebound(ref list<int> selected, ref list<int> ignored) → ref list<int> {
+    selected ← ignored
+    return selected
+}
+
 fn mut_list_read(mut list<int> target, list<int> view) → void {
     target.append(9)
     print view.length()
@@ -275,6 +280,23 @@ fn returned_list_alias_is_limited_to_the_parameter_that_is_returned() {
 fn returned_list_still_conflicts_with_its_actual_source() {
     assert_rejects(
         "    mut list<int> xs ← [1]\n    mut list<int> ys ← [2]\n    let ref list<int> result ← list_first(xs, ys)\n    mut_list_read(mut xs, result)",
+        "use_while_mutably_borrowed",
+    );
+}
+
+#[test]
+fn returned_list_tracks_a_rebound_parameter_source() {
+    let original_source = errors(
+        "    mut list<int> xs ← [1]\n    mut list<int> ys ← [2]\n    let ref list<int> result ← list_rebound(xs, ys)\n    mut_list_read(mut xs, result)",
+    );
+    assert!(
+        !original_source
+            .iter()
+            .any(|(_, issue)| issue == "use_while_mutably_borrowed"),
+        "a rebind to the second parameter must detach the first source: {original_source:?}"
+    );
+    assert_rejects(
+        "    mut list<int> xs ← [1]\n    mut list<int> ys ← [2]\n    let ref list<int> result ← list_rebound(xs, ys)\n    mut_list_read(mut ys, result)",
         "use_while_mutably_borrowed",
     );
 }
