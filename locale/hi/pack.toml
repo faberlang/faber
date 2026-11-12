@@ -5079,3 +5079,7 @@ help = '`{vel}` मान हटाएँ; यह केवल `{maxima}`, `{min
 [diagnostics.SEM010.issues.reducta_identity_type_mismatch]
 message = '`{vel}` मान reduction के परिणाम प्रकार से मेल नहीं खाता'
 help = 'Reduction के परिणाम प्रकार वाला `{vel}` मान दें।'
+
+[diagnostics.PARSE030.issues.reducta_identity_retired]
+message = "reduction में `{keyword}` fallback clause को हटा दिया गया है"
+help = "clause हटाएँ और सिद्ध करें कि अधिकतम या न्यूनतम का स्रोत खाली नहीं है"

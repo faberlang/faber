@@ -5061,3 +5061,7 @@ help = '請移除 `{vel}` 值；只有 `{maxima}`、`{minima}`、`{argmaxima}` �
 [diagnostics.SEM010.issues.reducta_identity_type_mismatch]
 message = '`{vel}` 值與歸約結果型別不相符'
 help = '請使用與歸約結果型別相符的 `{vel}` 值。'
+
+[diagnostics.PARSE030.issues.reducta_identity_retired]
+message = "歸約中的 `{keyword}` 或取子句已移除"
+help = "刪除此子句，並證明最大值或最小值的來源非空"

@@ -882,7 +882,7 @@ fn rank_one_argmax_over_a_literal_extent_stores_into_i32() {
 @ kernel
 @ public
 fn peak(tensor<f32, [32]> src, mut tensor<i32, [1]> out) → void {
-    out[0] ← reduce via argmax from src at [i] thread lane let v { return v } coalesce 0
+    out[0] ← reduce via argmax from src at [i] thread lane let v { return v }
 }
 main {}
 ",
@@ -897,29 +897,25 @@ main {}
 }
 
 #[test]
-fn rank_one_argmin_over_a_symbolic_extent_is_admitted_under_an_extent_condition() {
-    let (fixture, report) = reduction_store_report(
+fn rank_one_argmin_over_a_symbolic_extent_keeps_its_nullable_result() {
+    let fixture = analyze_en(
         r"
 @ kernel
 @ public
 fn trough(tensor<f32, [_]> src, mut tensor<i32, [1]> out) → void {
-    out[0] ← reduce via argmin from src at [i] thread lane let v { return v } coalesce 0
+    out[0] ← reduce via argmin from src at [i] thread lane let v { return v }
 }
 main {}
 ",
-        "trough",
     );
-    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
-    // Operator ruling: a launch-time extent condition counts as proof, so a
-    // symbolic extent is admitted rather than an unproven integer range.
-    assert!(report.admitted, "{:?}", report.failures);
     assert!(
-        report
-            .extent_conditions
+        fixture
+            .diagnostics
             .iter()
-            .any(|condition| condition.maximum == i128::from(i32::MAX)),
-        "the symbolic extent is bounded by the cell: {:?}",
-        report.extent_conditions
+            .any(|diagnostic| diagnostic.issue()
+                == Some("reducta_nullable_result_requires_coalesce")),
+        "a symbolic extent may be empty, so the argmin result remains optional: {:?}",
+        fixture.diagnostics
     );
 }
 
@@ -947,7 +943,7 @@ fn an_integer_max_reduction_into_i32_is_a_checked_store() {
 @ kernel
 @ public
 fn widest(tensor<int, [32]> src, mut tensor<i32, [1]> out) → void {
-    out[0] ← reduce via max from src at [i] thread lane let v { return v } coalesce 0
+    out[0] ← reduce via max from src at [i] thread lane let v { return v }
 }
 main {}
 ",

@@ -5079,3 +5079,7 @@ help = 'นำค่า `{vel}` ออก เพราะใช้ได้เ�
 [diagnostics.SEM010.issues.reducta_identity_type_mismatch]
 message = 'ค่า `{vel}` ไม่ตรงกับชนิดผลลัพธ์ของการลดค่า'
 help = 'ใช้ค่า `{vel}` ที่มีชนิดตรงกับผลลัพธ์ของการลดค่า'
+
+[diagnostics.PARSE030.issues.reducta_identity_retired]
+message = "ยกเลิกส่วน fallback `{keyword}` ของ reduction แล้ว"
+help = "ลบส่วนนี้และพิสูจน์ว่าแหล่งข้อมูลของค่าสูงสุดหรือค่าต่ำสุดไม่ว่างเปล่า"

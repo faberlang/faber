@@ -2181,13 +2181,10 @@ impl Parser {
         matches!(self.peek().kind, TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some(key))
     }
 
-    /// Parse `reducta via Op ex source` and its optional reduction clauses.
+    /// Parse `reducta via Op ex source` and its remaining optional clauses.
     ///
-    /// The cursor is on the already-claimed head. `apud` clauses, group key,
-    /// `thread` name, binder/body, and identity are retained for semantic checking;
-    /// this does not evaluate the reduction or validate source shape. Absent
-    /// clauses use empty vectors or `None`. With no body the mutability field is
-    /// immutable and does not describe the source's actual access posture.
+    /// coordinate binders, group key, `thread` name, and binder/body are retained for
+    /// semantic checking; this does not evaluate the reduction or validate source shape.
     /// A barred loop-source context must not consume the loop's binder as a body.
     /// Missing introducers and unknown operators return named parse errors.
     fn parse_reducta_expr(&mut self) -> Result<Expr, ParseError> {
@@ -2217,7 +2214,7 @@ impl Parser {
         // Captured before the source parses (see `parse_sort_expr`): a loop
         // head's `fixum name {` binder is not this expression's body.
         let body_barred = self.sort_body_barred_at == Some(self.expression_contexts);
-        let mut source = self.parse_expression()?;
+        let source = self.parse_expression()?;
         let apud = if self.eat_keyword_ident(TokenKind::Apud) {
             self.parse_apud_clause()?
         } else {
@@ -2252,27 +2249,30 @@ impl Parser {
         } else {
             (AstMutability::Immutable, None, None)
         };
-        let mut identity = if self.eat_keyword_ident(TokenKind::Vel) {
-            Some(Box::new(self.parse_expression()?))
-        } else {
-            None
-        };
-        // Source parsing already claims tight `vel` as coalescing. With no
-        // intervening body/group/apud clauses, reinterpret that outermost node
-        // as the reduction's identity instead of defaulting its input source.
-        if identity.is_none()
-            && body.is_none()
+        if self.is_keyword_key("vel") {
+            let span = self.current_span();
+            self.advance();
+            self.parse_expression()?;
+            return Err(self.reducta_identity_retired_error(span));
+        }
+        // An unparenthesized coalesce parsed as part of a plain source is
+        // ambiguous with the former trailing reduction identity. Keep source
+        // coalescing available when it is explicitly grouped, but refuse the
+        // retired clause by name.
+        if body.is_none()
             && group.is_none()
             && apud.is_empty()
-            && let ExprKind::Binary(BinaryExpr {
-                op: BinOp::Coalesce,
-                lhs,
-                rhs,
-            }) = source.kind
+            && matches!(
+                source.kind,
+                ExprKind::Binary(BinaryExpr {
+                    op: BinOp::Coalesce,
+                    ..
+                })
+            )
         {
-            source = *lhs;
-            identity = Some(rhs);
+            return Err(self.reducta_identity_retired_error(source.span));
         }
+        let identity = None;
         Ok(Expr {
             id: self.next_id(),
             kind: ExprKind::Reducta(Box::new(ReductaExpr {
@@ -2531,6 +2531,17 @@ impl Parser {
         ParseError::structured(ParseErrorKind::Expected, self.current_span())
             .with_arg("issue", issue)
             .with_arg("operators", operators)
+    }
+
+    /// Build the named parse diagnostic for the retired reduction fallback clause.
+    fn reducta_identity_retired_error(&self, span: Span) -> ParseError {
+        let keyword = self
+            .reader_keyword_surfaces
+            .get("vel")
+            .map_or("vel", String::as_str);
+        ParseError::structured(ParseErrorKind::ExpressionInvalid, span)
+            .with_arg("issue", "reducta_identity_retired")
+            .with_arg("keyword", keyword)
     }
 
     /// Whether a binder-mutability word, identifier, and `{` start at the cursor.

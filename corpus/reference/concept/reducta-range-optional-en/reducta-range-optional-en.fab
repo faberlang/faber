@@ -3,11 +3,11 @@ locale = "en"
 term = "reducta-range-optional-en"
 kind = "concept"
 category = "reduction"
-grammar = ["reducta_expr", "reducta_op", "reducta_body", "reducta_identity", "range_expr"]
+grammar = ["reducta_expr", "reducta_op", "reducta_body", "range_expr"]
 canonical = false
 summary = "max and min over a range whose bounds are not constant are optional: an empty range has no extremum."
 syntax = "reduce via min from <a> ‥ <b> let <binder> { return <term> }"
-related = ["reduce", "range", "none", "coalesce"]
+related = ["reduce", "range", "none"]
 
 +++ faber
 # =============================================================================
@@ -18,12 +18,12 @@ related = ["reduce", "range", "none", "coalesce"]
 #   • an extremum has no value over an empty range, so `max` and `min` over a
 #     range are optional (`T ∪ none`) unless the range's constant bounds prove
 #     it nonempty (`0 ‥ 6` does; `n ‥ 3` with a runtime `n` does not)
-#   • `coalesce` supplies the value for the empty case and makes the result
-#     plain again
+#   • the optional result represents an empty range directly; there is no
+#     reduction fallback clause
 #
 # Worked values:
 #   10 − k over k in n ‥ 3 with n = 0 is 10, 9, 8: min 8
-#   the same with n = 3 is empty: none, or 77 with coalesce 77
+#   the same with n = 3 is empty: none
 #
 # See also: reducta-range-en
 # =============================================================================
@@ -39,10 +39,10 @@ main {
     print least(3)
     print reduce via min from 3 ‥ 3 let k {
         return 10 - k
-    } coalesce 77
+    }
 }
 
 +++ text stdout
 8
 none
-77
+none

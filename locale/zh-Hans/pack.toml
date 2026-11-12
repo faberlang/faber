@@ -5068,3 +5068,7 @@ help = '请移除 `{vel}` 值；只有 `{maxima}`、`{minima}`、`{argmaxima}` �
 [diagnostics.SEM010.issues.reducta_identity_type_mismatch]
 message = '`{vel}` 值与归约结果类型不匹配'
 help = '请使用与归约结果类型匹配的 `{vel}` 值。'
+
+[diagnostics.PARSE030.issues.reducta_identity_retired]
+message = "归约中的 `{keyword}` 兜底子句已被移除"
+help = "删除此子句，并证明最大值或最小值的来源非空"

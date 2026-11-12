@@ -515,7 +515,7 @@ scriptum_expr ::= 'حرر' '(' STRING (',' expression)* ')'
 # [252] lege_expr
 lege_expr ::= 'اقرأ' 'سطرا'?
 # [253] reducta_expr
-reducta_expr ::= 'اختزل' 'عبر' reducta_op 'من' expression apud_clause? reducta_group? (filum_clause? reducta_body)? reducta_identity?
+reducta_expr ::= 'اختزل' 'عبر' reducta_op 'من' expression apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [254] reducta_op
 reducta_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'فهرس_الأكبر' | 'فهرس_الأصغر' | 'الكل' | 'أي' | 'العدّ' | 'الأول'
 # [255] reducta_group
@@ -524,111 +524,109 @@ reducta_group ::= 'حسب' (group_key | '[' expression (',' expression)* ']')
 group_key ::= unary_expr
 # [257] reducta_body
 reducta_body ::= ('ليكن' | 'متغير') IDENTIFIER block_stmt
-# [258] reducta_identity
-reducta_identity ::= 'عوض' expression
-# [259] scan_expr
+# [258] scan_expr
 scan_expr ::= 'scan' 'عبر' scan_op ('total' ('inclusive' | 'exclusive'))? 'من' expression apud_clause scan_group? scan_order_clause? filum_clause 'ليكن' IDENTIFIER block_stmt
-# [260] scan_op
+# [259] scan_op
 scan_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'الكل' | 'أي' | 'العدّ'
-# [261] scan_group
+# [260] scan_group
 scan_group ::= 'حسب' expression
-# [262] scan_order_clause
+# [261] scan_order_clause
 scan_order_clause ::= 'order' ('تصاعدي' | 'تنازلي')
-# [263] sort_expr
+# [262] sort_expr
 sort_expr ::= 'رتب' 'عبر' sort_direction ('من' | 'عن') expression sort_body?
-# [264] sort_direction
+# [263] sort_direction
 sort_direction ::= 'تصاعدي' | 'تنازلي'
-# [265] sort_body
+# [264] sort_body
 sort_body ::= ('ليكن' | 'متغير') IDENTIFIER block_stmt
-# [266] filum_clause
+# [265] filum_clause
 filum_clause ::= 'خيط' IDENTIFIER
-# [267] capta_expr
+# [266] capta_expr
 capta_expr ::= 'فخ' block_stmt
-# [268] object_pattern
+# [267] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [269] pattern_property
+# [268] pattern_property
 pattern_property ::= 'باقي'? IDENTIFIER ('كـ' IDENTIFIER)?
-# [270] array_pattern
+# [269] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [271] array_pattern_element
+# [270] array_pattern_element
 array_pattern_element ::= '?' | 'باقي'? name_slot
-# [272] nota_stmt
+# [271] nota_stmt
 nota_stmt ::= ('اعرض' | 'شاهد' | 'نبه' | 'اكتب') expression (',' expression)*
-# [273] entry_header
+# [272] entry_header
 entry_header ::= ('وسائط' IDENTIFIER)? ('مخرج' expression)?
-# [274] incipit_stmt
+# [273] incipit_stmt
 incipit_stmt ::= 'بداية' entry_header block_stmt
-# [275] incipiet_stmt
+# [274] incipiet_stmt
 incipiet_stmt ::= 'استهلال' entry_header block_stmt
-# [276] probandum_decl
+# [275] probandum_decl
 probandum_decl ::= 'مختبر' STRING proba_modifier* '{' probandum_body '}'
-# [277] probandum_body
+# [276] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [278] proba_stmt
+# [277] proba_stmt
 proba_stmt ::= 'اختبر' STRING proba_modifier* block_stmt
-# [279] proba_modifier
+# [278] proba_modifier
 proba_modifier ::= 'توقع_الفشل' | 'أهمل' STRING | 'مستقبلي' STRING | 'فقط' | 'وسم' STRING | 'زمني' NATURAL | 'قس' | 'معاد' NATURAL | 'هش' NATURAL | 'حصري' STRING
-# [280] praepara_block
+# [279] praepara_block
 praepara_block ::= ('جهز' | 'سيهيئ' | 'لاحق' | 'سيلحق') 'الكل'? block_stmt
-# [281] fac_stmt
+# [280] fac_stmt
 fac_stmt ::= 'افعل' fac_modifier? block_stmt cape_clause? ('طالما' expression)?
-# [282] fac_modifier
+# [281] fac_modifier
 fac_modifier ::= 'الكل' | 'gregatim' | 'جهاز' | 'مؤهل'
-# [283] IDENTIFIER
+# [282] IDENTIFIER
 IDENTIFIER ::=
-# [284] MATH_WORD
+# [283] MATH_WORD
 MATH_WORD ::=
-# [285] NUMBER
+# [284] NUMBER
 NUMBER ::=
-# [286] NATURAL
+# [285] NATURAL
 NATURAL ::=
-# [287] STRING
+# [286] STRING
 STRING ::=
-# [288] ASCII_STRING
+# [287] ASCII_STRING
 ASCII_STRING ::=
-# [289] BACKTICK_STRING
+# [288] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [290] OCTETI_STRING
+# [289] OCTETI_STRING
 OCTETI_STRING ::=
-# [291] REGEX_TYPE_WORD
+# [290] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [292] REGEX_BODY
+# [291] REGEX_BODY
 REGEX_BODY ::=
-# [293] NEWLINE
+# [292] NEWLINE
 NEWLINE ::=
-# [294] WIDTH_MARKER
+# [293] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [295] LISTA_WIDTH_SUGAR
+# [294] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [296] TENSOR_WIDTH_SUGAR
+# [295] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [297] SPARSA_WIDTH_SUGAR
+# [296] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [298] VECTOR_WIDTH_SUGAR
+# [297] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [299] MATRIX_WIDTH_SUGAR
+# [298] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [300] FRONTMATTER_DELIMITER
+# [299] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [301] TOML_LINES
+# [300] TOML_LINES
 TOML_LINES ::=
-# [302] TOML_MARKER
+# [301] TOML_MARKER
 TOML_MARKER ::=
-# [303] FABER_MARKER
+# [302] FABER_MARKER
 FABER_MARKER ::=
-# [304] FABER_TEST_MARKER
+# [303] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [305] STREAM_MARKER
+# [304] STREAM_MARKER
 STREAM_MARKER ::=
-# [306] STREAM_LINES
+# [305] STREAM_LINES
 STREAM_LINES ::=
-# [307] ANNOTATION_NAME
+# [306] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [308] ANNOTATION_FIELD_NAME
+# [307] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [309] NON_NEWLINE_TOKEN
+# [308] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [310] NO_NEWLINE
+# [309] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -921,7 +919,6 @@ NO_NEWLINE ::=
 | [`reducta_group`](#reducta-group) | `#اختزل-group` | live |
 | [`group_key`](#group-key) | `#group-key` | live |
 | [`reducta_body`](#reducta-body) | `#اختزل-body` | live |
-| [`reducta_identity`](#reducta-identity) | `#اختزل-identity` | live |
 | [`scan_expr`](#scan-expr) | `#scan-expr` | live |
 | [`scan_op`](#scan-op) | `#scan-op` | live |
 | [`scan_group`](#scan-group) | `#scan-group` | live |
@@ -3258,7 +3255,7 @@ call arguments. Copy-with-changes is planned as `Genus { … } من source`.
 ### Special Expressions
 
 
-`اختزل عبر <op> من source [عند [coords]] [حسب key | حسب [key, …]] ([خيط f] (ثابت | متغير) x { أعد term })? [عوض identity]?` is the general reduction form. The optional body may carry an optional `خيط`; the optional identity follows the body or, when there is no body, the source. Without a body, the source elements are the terms. `عبر` is mandatory and selects exactly one of `المجموع`, `حاصل_الضرب`, `الأقصى`, `الأدنى`, `فهرس_الأكبر`, `فهرس_الأصغر`, `الكل`, `أي`, `العدّ`, or `الأول`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `عبر` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.اختزل(f)` (en `xs.reduce(f)`).
+`اختزل عبر <op> من source [عند [coords]] [حسب key | حسب [key, …]] ([خيط f] (ثابت | متغير) x { أعد term })?` is the general reduction form. There is no `coalesce` (`عوض`) fallback clause on a reduction; write the source so that an extremum is known to be non-empty. Without a body, the source elements are the terms. `عبر` is mandatory and selects exactly one of `المجموع`, `حاصل_الضرب`, `الأقصى`, `الأدنى`, `فهرس_الأكبر`, `فهرس_الأصغر`, `الكل`, `أي`, `العدّ`, or `الأول`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `عبر` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.اختزل(f)` (en `xs.reduce(f)`).
 
 The source is a shaped tensor or matrix; lists keep their methods. An optional `عند [coords]` binds one integer coordinate per source axis. A body is claimed only when `(ثابت | متغير) IDENTIFIER '{'` follows, so a declaration such as `ثابت numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `أعد` term per element. Without a body, each source element is the term. `خيط f` requires a body and a kernel context; it retains the existing sum path, while other `خيط` operators fail closed by name until their lowering is implemented. Without `خيط`, the reduction is sequential in row-major order. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 
@@ -3266,13 +3263,13 @@ The source is a shaped tensor or matrix; lists keep their methods. An optional `
 | --- | --- | --- | --- |
 | `المجموع` | numeric scalar | integer terms use the signed or unsigned 64-bit cap by the range rule outside device functions; otherwise the term type | identity `0` |
 | `حاصل_الضرب` | numeric scalar | term type | identity `1` |
-| `الأقصى`, `الأدنى` | numeric scalar | `T` when statically non-empty; otherwise `T ∪ nihil`; `T` with `عوض` | `nihil` or the supplied identity |
-| `فهرس_الأكبر`, `فهرس_الأصغر` | numeric scalar | rank-one coordinate `numerus`; higher-rank `توبل<numerus, …>` with one coordinate per axis; `∪ nihil` unless statically non-empty; plain coordinate result with `عوض` | `nihil` or the supplied coordinate identity |
+| `الأقصى`, `الأدنى` | numeric scalar | `T` when statically non-empty; otherwise `T ∪ nihil` | `nihil` |
+| `فهرس_الأكبر`, `فهرس_الأصغر` | numeric scalar | rank-one coordinate `numerus`; higher-rank `توبل<numerus, …>` with one coordinate per axis; `∪ nihil` unless statically non-empty | `nihil` |
 | `الكل`, `أي` | `bivalens` | `bivalens` | `صواب`, `خطأ` |
 | `العدّ` | `bivalens` | `numerus`, the number of true terms | `0` |
 | `الأول` | `bivalens` predicate, required body | the first element whose predicate holds: `T ∪ nihil`, always optional | `nihil` |
 
-`الأول` (en `first`) takes a required body that is the predicate over the element and yields the first element in row-major order for which it holds, or `nihil` for an empty source or no match. Evaluation is total: the predicate runs on every element, including those after the first match, and a predicate error is never turned into `nihil`. It takes no `حسب` group (`reducta_group_op_unsupported`) and no `عوض` identity, and a source that is not a tensor or matrix, like every reduction source, is refused; first-match over lists is not a reduction source. `الأول` is the one reduction operator whose result is always optional, even over a statically non-empty source. On `@ radix مسار "air"` it is admitted over a statically bounded source only (`reducta_first_unbounded_source`), forward-only: it never becomes an AIR tensor op, so reverse AD stays closed.
+`الأول` (en `first`) takes a required body that is the predicate over the element and yields the first element in row-major order for which it holds, or `nihil` for an empty source or no match. Evaluation is total: the predicate runs on every element, including those after the first match, and a predicate error is never turned into `nihil`. It takes no `حسب` group (`reducta_group_op_unsupported`) and no fallback clause, and a source that is not a tensor or matrix, like every reduction source, is refused; first-match over lists is not a reduction source. `الأول` is the one reduction operator whose result is always optional, even over a statically non-empty source. On `@ radix مسار "air"` it is admitted over a statically bounded source only (`reducta_first_unbounded_source`), forward-only: it never becomes an AIR tensor op, so reverse AD stays closed.
 
 **List predicate methods.** `xs.all(pred)`, `xs.any(pred)` and `xs.find(pred)` (la `الكل`, `أي`, `reperta`) are list methods that take a closure, not reduction operators. They evaluate the predicate left to right in list order, once per element, and stop at the first decisive element: the first false for `all`, the first true for `any`, the first true for `find`. No element after the decisive one is visited, so a predicate side effect or error after it never runs; this is the opposite of the tensor `reduce عبر first`, which runs the predicate on every element. `all` is `true` and `any` is `false` for an empty list. `find` returns `T ∪ none` (la `T ∪ nihil`): the first element for which the predicate holds, or `none` when no element matches or the list is empty. The result stays optional even for a bounded list whose minimum size is at least one, because a match is not guaranteed. `xs.first()` (la `primus`) is unchanged, and `find` on a regex (la `inventa`) is a different method found by the receiver type.
 
@@ -3280,7 +3277,7 @@ The source is a shaped tensor or matrix; lists keep their methods. An optional `
 
 For arg-extrema, ties choose the lowest coordinate in row-major order. A NaN never wins while a number participates; an all-NaN source keeps its first coordinate. Runner sum and product visit terms sequentially in row-major order. Device reassociation and its numeric tolerance belong to the device contract, not this grammar.
 
-`حسب key` or `حسب [key, …]` groups terms into a new result tensor; it does not mutate the source or key tensor. A bare key is one key, while the bracketed form requires a non-empty expression list, with one key per axis of the result. One key (`حسب k` or `حسب [k]`) keeps the rank-one result `tensor<R, [K]>`; a bracketed list of N keys gives a result of rank N, `tensor<R, [K0, …, KN-1]>`, where `R` is the operator's result type. A bare key stops before `coalesce` (la `عوض`), so a following identity belongs to the reduction. Each key is evaluated per element with the coordinates in scope and must be integral. The bucket extents come from the expected result type, so the key count must equal its rank (`reducta_group_rank_mismatch`), and a term lands in the row-major bucket its keys name. A multi-key list must be written as a literal `[k0, k1, …]` of plain keys: a key list held in a tensor or list value, an empty list, or a list with a spread element is refused (`reducta_group_keys_not_literal`). Inside the list a key is one scalar expression: `ka[i, j]` is `PARSE001` and `ka[i][j]` on a rank-two key tensor is `SEM011`, so read one rank-one key tensor per key, as in `حسب [rows[i], cols[i]]`. A key outside its own extent uses the existing tensor-write failure. Grouped `المجموع`, `حاصل_الضرب`, `العدّ`, `الكل`, and `أي` have empty-bucket identities; grouped `الأقصى` and `الأدنى` require `عوض identity`. Grouped `فهرس_الأكبر` and `فهرس_الأصغر` are unsupported by name because their result is a coordinate, not a tensor element. The Rust, TypeScript, and Go targets emit the multi-key group and the MIR runner runs it; no other target is claimed for it here.
+`حسب key` or `حسب [key, …]` groups terms into a new result tensor; it does not mutate the source or key tensor. A bare key is one key, while the bracketed form requires a non-empty expression list, with one key per axis of the result. One key (`حسب k` or `حسب [k]`) keeps the rank-one result `tensor<R, [K]>`; a bracketed list of N keys gives a result of rank N, `tensor<R, [K0, …, KN-1]>`, where `R` is the operator's result type. Each key is evaluated per element with the coordinates in scope and must be integral. The bucket extents come from the expected result type, so the key count must equal its rank (`reducta_group_rank_mismatch`), and a term lands in the row-major bucket its keys name. A multi-key list must be written as a literal `[k0, k1, …]` of plain keys: a key list held in a tensor or list value, an empty list, or a list with a spread element is refused (`reducta_group_keys_not_literal`). Inside the list a key is one scalar expression: `ka[i, j]` is `PARSE001` and `ka[i][j]` on a rank-two key tensor is `SEM011`, so read one rank-one key tensor per key, as in `حسب [rows[i], cols[i]]`. A key outside its own extent uses the existing tensor-write failure. Grouped `المجموع`, `حاصل_الضرب`, `العدّ`, `الكل`, and `أي` have empty-bucket identities. Grouped `فهرس_الأكبر` and `فهرس_الأصغر` are unsupported by name because their result is a coordinate, not a tensor element. The Rust, TypeScript, and Go targets emit the multi-key group and the MIR runner runs it; no other target is claimed for it here.
 
 The axis sugar `t.المجموع(محور n)` (en `t.sum(محور n)`) on a tensor of literal rank 2 to 8 is the grouped sum whose key list is the coordinates other than `n`, in order. `n` is a compile-time constant in `0..rank`, and the result is the receiver shape with axis `n` removed.
 

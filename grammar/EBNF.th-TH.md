@@ -515,7 +515,7 @@ scriptum_expr ::= 'จารึก' '(' STRING (',' expression)* ')'
 # [252] lege_expr
 lege_expr ::= 'อ่าน' 'บรรทัด'?
 # [253] reducta_expr
-reducta_expr ::= 'ลดรูป' 'ผ่านทาง' reducta_op 'ออก' expression apud_clause? reducta_group? (filum_clause? reducta_body)? reducta_identity?
+reducta_expr ::= 'ลดรูป' 'ผ่านทาง' reducta_op 'ออก' expression apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [254] reducta_op
 reducta_op ::= 'ผลรวม' | 'ผลคูณ' | 'สูงสุด' | 'ต่ำสุด' | 'ดัชนีค่าสูงสุด' | 'ดัชนีค่าต่ําสุด' | 'ทั้งหมด' | 'ใดก็ได้' | 'นับ' | 'ตัวแรก'
 # [255] reducta_group
@@ -524,111 +524,109 @@ reducta_group ::= 'ตาม' (group_key | '[' expression (',' expression)* ']')
 group_key ::= unary_expr
 # [257] reducta_body
 reducta_body ::= ('กำหนด' | 'แปร') IDENTIFIER block_stmt
-# [258] reducta_identity
-reducta_identity ::= 'หรือว่าง' expression
-# [259] scan_expr
+# [258] scan_expr
 scan_expr ::= 'scan' 'ผ่านทาง' scan_op ('total' ('inclusive' | 'exclusive'))? 'ออก' expression apud_clause scan_group? scan_order_clause? filum_clause 'กำหนด' IDENTIFIER block_stmt
-# [260] scan_op
+# [259] scan_op
 scan_op ::= 'ผลรวม' | 'ผลคูณ' | 'สูงสุด' | 'ต่ำสุด' | 'ทั้งหมด' | 'ใดก็ได้' | 'นับ'
-# [261] scan_group
+# [260] scan_group
 scan_group ::= 'ตาม' expression
-# [262] scan_order_clause
+# [261] scan_order_clause
 scan_order_clause ::= 'order' ('น้อยไปมาก' | 'มากไปน้อย')
-# [263] sort_expr
+# [262] sort_expr
 sort_expr ::= 'เรียง' 'ผ่านทาง' sort_direction ('ออก' | 'จาก') expression sort_body?
-# [264] sort_direction
+# [263] sort_direction
 sort_direction ::= 'น้อยไปมาก' | 'มากไปน้อย'
-# [265] sort_body
+# [264] sort_body
 sort_body ::= ('กำหนด' | 'แปร') IDENTIFIER block_stmt
-# [266] filum_clause
+# [265] filum_clause
 filum_clause ::= 'เส้นใย' IDENTIFIER
-# [267] capta_expr
+# [266] capta_expr
 capta_expr ::= 'ดัก' block_stmt
-# [268] object_pattern
+# [267] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [269] pattern_property
+# [268] pattern_property
 pattern_property ::= 'ที่เหลือ'? IDENTIFIER ('ในชื่อ' IDENTIFIER)?
-# [270] array_pattern
+# [269] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [271] array_pattern_element
+# [270] array_pattern_element
 array_pattern_element ::= '?' | 'ที่เหลือ'? name_slot
-# [272] nota_stmt
+# [271] nota_stmt
 nota_stmt ::= ('บันทึก' | 'ดู' | 'เตือน' | 'เขียน') expression (',' expression)*
-# [273] entry_header
+# [272] entry_header
 entry_header ::= ('อาร์กิวเมนต์' IDENTIFIER)? ('ทางออก' expression)?
-# [274] incipit_stmt
+# [273] incipit_stmt
 incipit_stmt ::= 'เริ่ม' entry_header block_stmt
-# [275] incipiet_stmt
+# [274] incipiet_stmt
 incipiet_stmt ::= 'เริ่มอะซิงก์' entry_header block_stmt
-# [276] probandum_decl
+# [275] probandum_decl
 probandum_decl ::= 'ทดสอบชุด' STRING proba_modifier* '{' probandum_body '}'
-# [277] probandum_body
+# [276] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [278] proba_stmt
+# [277] proba_stmt
 proba_stmt ::= 'ทดสอบ' STRING proba_modifier* block_stmt
-# [279] proba_modifier
+# [278] proba_modifier
 proba_modifier ::= 'คาดหวัง_ล้มเหลว' | 'ละเว้น' STRING | 'ค้าง' STRING | 'เฉพาะ' | 'แท็ก' STRING | 'เวลา' NATURAL | 'วัด' | 'ทำซ้ำ' NATURAL | 'เปราะบาง' NATURAL | 'เฉพาะใน' STRING
-# [280] praepara_block
+# [279] praepara_block
 praepara_block ::= ('เตรียม' | 'จะเตรียม' | 'หลังเตรียม' | 'จะหลังเตรียม') 'ทั้งหมด'? block_stmt
-# [281] fac_stmt
+# [280] fac_stmt
 fac_stmt ::= 'ทำ' fac_modifier? block_stmt cape_clause? ('ขณะ' expression)?
-# [282] fac_modifier
+# [281] fac_modifier
 fac_modifier ::= 'ทั้งหมด' | 'gregatim' | 'อุปกรณ์' | 'เข้าเกณฑ์'
-# [283] IDENTIFIER
+# [282] IDENTIFIER
 IDENTIFIER ::=
-# [284] MATH_WORD
+# [283] MATH_WORD
 MATH_WORD ::=
-# [285] NUMBER
+# [284] NUMBER
 NUMBER ::=
-# [286] NATURAL
+# [285] NATURAL
 NATURAL ::=
-# [287] STRING
+# [286] STRING
 STRING ::=
-# [288] ASCII_STRING
+# [287] ASCII_STRING
 ASCII_STRING ::=
-# [289] BACKTICK_STRING
+# [288] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [290] OCTETI_STRING
+# [289] OCTETI_STRING
 OCTETI_STRING ::=
-# [291] REGEX_TYPE_WORD
+# [290] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [292] REGEX_BODY
+# [291] REGEX_BODY
 REGEX_BODY ::=
-# [293] NEWLINE
+# [292] NEWLINE
 NEWLINE ::=
-# [294] WIDTH_MARKER
+# [293] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [295] LISTA_WIDTH_SUGAR
+# [294] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [296] TENSOR_WIDTH_SUGAR
+# [295] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [297] SPARSA_WIDTH_SUGAR
+# [296] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [298] VECTOR_WIDTH_SUGAR
+# [297] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [299] MATRIX_WIDTH_SUGAR
+# [298] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [300] FRONTMATTER_DELIMITER
+# [299] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [301] TOML_LINES
+# [300] TOML_LINES
 TOML_LINES ::=
-# [302] TOML_MARKER
+# [301] TOML_MARKER
 TOML_MARKER ::=
-# [303] FABER_MARKER
+# [302] FABER_MARKER
 FABER_MARKER ::=
-# [304] FABER_TEST_MARKER
+# [303] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [305] STREAM_MARKER
+# [304] STREAM_MARKER
 STREAM_MARKER ::=
-# [306] STREAM_LINES
+# [305] STREAM_LINES
 STREAM_LINES ::=
-# [307] ANNOTATION_NAME
+# [306] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [308] ANNOTATION_FIELD_NAME
+# [307] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [309] NON_NEWLINE_TOKEN
+# [308] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [310] NO_NEWLINE
+# [309] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -921,7 +919,6 @@ NO_NEWLINE ::=
 | [`reducta_group`](#reducta-group) | `#ลดรูป-group` | live |
 | [`group_key`](#group-key) | `#group-key` | live |
 | [`reducta_body`](#reducta-body) | `#ลดรูป-body` | live |
-| [`reducta_identity`](#reducta-identity) | `#ลดรูป-identity` | live |
 | [`scan_expr`](#scan-expr) | `#scan-expr` | live |
 | [`scan_op`](#scan-op) | `#scan-op` | live |
 | [`scan_group`](#scan-group) | `#scan-group` | live |
@@ -3258,7 +3255,7 @@ call arguments. Copy-with-changes is planned as `Genus { … } ออก source`
 ### Special Expressions
 
 
-`ลดรูป ผ่านทาง <op> ออก source [ที่ [coords]] [ตาม key | ตาม [key, …]] ([เส้นใย f] (คงที่ | แปร) x { คืน term })? [หรือว่าง identity]?` is the general reduction form. The optional body may carry an optional `เส้นใย`; the optional identity follows the body or, when there is no body, the source. Without a body, the source elements are the terms. `ผ่านทาง` is mandatory and selects exactly one of `ผลรวม`, `ผลคูณ`, `สูงสุด`, `ต่ำสุด`, `ดัชนีค่าสูงสุด`, `ดัชนีค่าต่ําสุด`, `ทั้งหมด`, `ใดก็ได้`, `นับ`, or `ตัวแรก`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `ผ่านทาง` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.ลดรูป(f)` (en `xs.reduce(f)`).
+`ลดรูป ผ่านทาง <op> ออก source [ที่ [coords]] [ตาม key | ตาม [key, …]] ([เส้นใย f] (คงที่ | แปร) x { คืน term })?` is the general reduction form. There is no `coalesce` (`หรือว่าง`) fallback clause on a reduction; write the source so that an extremum is known to be non-empty. Without a body, the source elements are the terms. `ผ่านทาง` is mandatory and selects exactly one of `ผลรวม`, `ผลคูณ`, `สูงสุด`, `ต่ำสุด`, `ดัชนีค่าสูงสุด`, `ดัชนีค่าต่ําสุด`, `ทั้งหมด`, `ใดก็ได้`, `นับ`, or `ตัวแรก`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `ผ่านทาง` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.ลดรูป(f)` (en `xs.reduce(f)`).
 
 The source is a shaped tensor or matrix; lists keep their methods. An optional `ที่ [coords]` binds one integer coordinate per source axis. A body is claimed only when `(คงที่ | แปร) IDENTIFIER '{'` follows, so a declaration such as `คงที่ numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `คืน` term per element. Without a body, each source element is the term. `เส้นใย f` requires a body and a kernel context; it retains the existing sum path, while other `เส้นใย` operators fail closed by name until their lowering is implemented. Without `เส้นใย`, the reduction is sequential in row-major order. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 
@@ -3266,13 +3263,13 @@ The source is a shaped tensor or matrix; lists keep their methods. An optional `
 | --- | --- | --- | --- |
 | `ผลรวม` | numeric scalar | integer terms use the signed or unsigned 64-bit cap by the range rule outside device functions; otherwise the term type | identity `0` |
 | `ผลคูณ` | numeric scalar | term type | identity `1` |
-| `สูงสุด`, `ต่ำสุด` | numeric scalar | `T` when statically non-empty; otherwise `T ∪ nihil`; `T` with `หรือว่าง` | `nihil` or the supplied identity |
-| `ดัชนีค่าสูงสุด`, `ดัชนีค่าต่ําสุด` | numeric scalar | rank-one coordinate `numerus`; higher-rank `ทูเพิล<numerus, …>` with one coordinate per axis; `∪ nihil` unless statically non-empty; plain coordinate result with `หรือว่าง` | `nihil` or the supplied coordinate identity |
+| `สูงสุด`, `ต่ำสุด` | numeric scalar | `T` when statically non-empty; otherwise `T ∪ nihil` | `nihil` |
+| `ดัชนีค่าสูงสุด`, `ดัชนีค่าต่ําสุด` | numeric scalar | rank-one coordinate `numerus`; higher-rank `ทูเพิล<numerus, …>` with one coordinate per axis; `∪ nihil` unless statically non-empty | `nihil` |
 | `ทั้งหมด`, `ใดก็ได้` | `bivalens` | `bivalens` | `จริง`, `เท็จ` |
 | `นับ` | `bivalens` | `numerus`, the number of true terms | `0` |
 | `ตัวแรก` | `bivalens` predicate, required body | the first element whose predicate holds: `T ∪ nihil`, always optional | `nihil` |
 
-`ตัวแรก` (en `first`) takes a required body that is the predicate over the element and yields the first element in row-major order for which it holds, or `nihil` for an empty source or no match. Evaluation is total: the predicate runs on every element, including those after the first match, and a predicate error is never turned into `nihil`. It takes no `ตาม` group (`reducta_group_op_unsupported`) and no `หรือว่าง` identity, and a source that is not a tensor or matrix, like every reduction source, is refused; first-match over lists is not a reduction source. `ตัวแรก` is the one reduction operator whose result is always optional, even over a statically non-empty source. On `@ radix เลน "air"` it is admitted over a statically bounded source only (`reducta_first_unbounded_source`), forward-only: it never becomes an AIR tensor op, so reverse AD stays closed.
+`ตัวแรก` (en `first`) takes a required body that is the predicate over the element and yields the first element in row-major order for which it holds, or `nihil` for an empty source or no match. Evaluation is total: the predicate runs on every element, including those after the first match, and a predicate error is never turned into `nihil`. It takes no `ตาม` group (`reducta_group_op_unsupported`) and no fallback clause, and a source that is not a tensor or matrix, like every reduction source, is refused; first-match over lists is not a reduction source. `ตัวแรก` is the one reduction operator whose result is always optional, even over a statically non-empty source. On `@ radix เลน "air"` it is admitted over a statically bounded source only (`reducta_first_unbounded_source`), forward-only: it never becomes an AIR tensor op, so reverse AD stays closed.
 
 **List predicate methods.** `xs.all(pred)`, `xs.any(pred)` and `xs.find(pred)` (la `ทั้งหมด`, `ใดก็ได้`, `reperta`) are list methods that take a closure, not reduction operators. They evaluate the predicate left to right in list order, once per element, and stop at the first decisive element: the first false for `all`, the first true for `any`, the first true for `find`. No element after the decisive one is visited, so a predicate side effect or error after it never runs; this is the opposite of the tensor `reduce ผ่านทาง first`, which runs the predicate on every element. `all` is `true` and `any` is `false` for an empty list. `find` returns `T ∪ none` (la `T ∪ nihil`): the first element for which the predicate holds, or `none` when no element matches or the list is empty. The result stays optional even for a bounded list whose minimum size is at least one, because a match is not guaranteed. `xs.first()` (la `primus`) is unchanged, and `find` on a regex (la `inventa`) is a different method found by the receiver type.
 
@@ -3280,7 +3277,7 @@ The source is a shaped tensor or matrix; lists keep their methods. An optional `
 
 For arg-extrema, ties choose the lowest coordinate in row-major order. A NaN never wins while a number participates; an all-NaN source keeps its first coordinate. Runner sum and product visit terms sequentially in row-major order. Device reassociation and its numeric tolerance belong to the device contract, not this grammar.
 
-`ตาม key` or `ตาม [key, …]` groups terms into a new result tensor; it does not mutate the source or key tensor. A bare key is one key, while the bracketed form requires a non-empty expression list, with one key per axis of the result. One key (`ตาม k` or `ตาม [k]`) keeps the rank-one result `tensor<R, [K]>`; a bracketed list of N keys gives a result of rank N, `tensor<R, [K0, …, KN-1]>`, where `R` is the operator's result type. A bare key stops before `coalesce` (la `หรือว่าง`), so a following identity belongs to the reduction. Each key is evaluated per element with the coordinates in scope and must be integral. The bucket extents come from the expected result type, so the key count must equal its rank (`reducta_group_rank_mismatch`), and a term lands in the row-major bucket its keys name. A multi-key list must be written as a literal `[k0, k1, …]` of plain keys: a key list held in a tensor or list value, an empty list, or a list with a spread element is refused (`reducta_group_keys_not_literal`). Inside the list a key is one scalar expression: `ka[i, j]` is `PARSE001` and `ka[i][j]` on a rank-two key tensor is `SEM011`, so read one rank-one key tensor per key, as in `ตาม [rows[i], cols[i]]`. A key outside its own extent uses the existing tensor-write failure. Grouped `ผลรวม`, `ผลคูณ`, `นับ`, `ทั้งหมด`, and `ใดก็ได้` have empty-bucket identities; grouped `สูงสุด` and `ต่ำสุด` require `หรือว่าง identity`. Grouped `ดัชนีค่าสูงสุด` and `ดัชนีค่าต่ําสุด` are unsupported by name because their result is a coordinate, not a tensor element. The Rust, TypeScript, and Go targets emit the multi-key group and the MIR runner runs it; no other target is claimed for it here.
+`ตาม key` or `ตาม [key, …]` groups terms into a new result tensor; it does not mutate the source or key tensor. A bare key is one key, while the bracketed form requires a non-empty expression list, with one key per axis of the result. One key (`ตาม k` or `ตาม [k]`) keeps the rank-one result `tensor<R, [K]>`; a bracketed list of N keys gives a result of rank N, `tensor<R, [K0, …, KN-1]>`, where `R` is the operator's result type. Each key is evaluated per element with the coordinates in scope and must be integral. The bucket extents come from the expected result type, so the key count must equal its rank (`reducta_group_rank_mismatch`), and a term lands in the row-major bucket its keys name. A multi-key list must be written as a literal `[k0, k1, …]` of plain keys: a key list held in a tensor or list value, an empty list, or a list with a spread element is refused (`reducta_group_keys_not_literal`). Inside the list a key is one scalar expression: `ka[i, j]` is `PARSE001` and `ka[i][j]` on a rank-two key tensor is `SEM011`, so read one rank-one key tensor per key, as in `ตาม [rows[i], cols[i]]`. A key outside its own extent uses the existing tensor-write failure. Grouped `ผลรวม`, `ผลคูณ`, `นับ`, `ทั้งหมด`, and `ใดก็ได้` have empty-bucket identities. Grouped `ดัชนีค่าสูงสุด` and `ดัชนีค่าต่ําสุด` are unsupported by name because their result is a coordinate, not a tensor element. The Rust, TypeScript, and Go targets emit the multi-key group and the MIR runner runs it; no other target is claimed for it here.
 
 The axis sugar `t.ผลรวม(แกน n)` (en `t.sum(แกน n)`) on a tensor of literal rank 2 to 8 is the grouped sum whose key list is the coordinates other than `n`, in order. `n` is a compile-time constant in `0..rank`, and the result is the receiver shape with axis `n` removed.
 

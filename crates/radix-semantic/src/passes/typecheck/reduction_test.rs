@@ -3,7 +3,7 @@
 use crate::test_support::assert_accepts;
 
 #[test]
-fn identity_coalesce_diagnostic_is_emitted_for_reproduction() {
+fn reduction_fallback_clause_is_rejected_during_parsing() {
     use crate::PassConfig;
     use crate::locale::{LocalePack, workspace_locale_pack_path};
     use crate::test_support::analyze_source_with_config;
@@ -24,9 +24,9 @@ main {}
         .result
         .diagnostics
         .iter()
-        .find(|error| error.issue() == Some("reducta_identity_not_applicable"))
-        .expect("identity-bearing reduction rejects coalesce");
-    assert_eq!(error.issue(), Some("reducta_identity_not_applicable"));
+        .find(|error| error.issue() == Some("reducta_identity_retired"))
+        .expect("reduction fallback clause is rejected by name during parsing");
+    assert_eq!(error.issue(), Some("reducta_identity_retired"));
 }
 
 #[test]

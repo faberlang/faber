@@ -67,7 +67,7 @@ fn assert_parse_ok(result: &ParseResult, source: &str) {
 }
 
 #[test]
-fn bare_group_key_stops_before_reduction_coalesce_identity_in_both_locales() {
+fn reduction_coalesce_clause_is_rejected_in_both_locales() {
     let cases = [
         (
             "reduce via max from w at [i] per k[i] coalesce 0.5",
@@ -81,35 +81,16 @@ fn bare_group_key_stops_before_reduction_coalesce_identity_in_both_locales() {
         ),
     ];
     for (source, result) in cases {
-        assert_parse_ok(&result, source);
-        let program = result.program.as_ref().expect("program");
-        let radix_syntax::StmtKind::Expr(statement) = &program.statements[0].kind else {
-            panic!("expected expression statement");
-        };
-        let radix_syntax::ExprKind::Reducta(reduction) = &statement.expr.kind else {
-            panic!("expected reduction expression");
-        };
-        assert_eq!(reduction.op, radix_syntax::ReductaOp::Max);
-        let Some(key) = reduction.group.as_deref() else {
-            panic!("expected bare grouping key");
-        };
-        let radix_syntax::ExprKind::Index(index) = &key.kind else {
-            panic!("expected indexed key, got {:?}", key.kind);
-        };
-        let radix_syntax::ExprKind::Ident(key_name) = &index.object.kind else {
-            panic!("expected key tensor name");
-        };
-        assert_eq!(result.interner.resolve(key_name.name), "k");
-        let Some(identity) = reduction.identity.as_deref() else {
-            panic!("expected reduction identity");
-        };
-        assert!(matches!(
-            identity.kind,
-            radix_syntax::ExprKind::Literal(
-                radix_syntax::Literal::Float(value)
-                    | radix_syntax::Literal::FloatText { value, .. }
-            ) if value == 0.5
-        ));
+        assert!(
+            result.errors.iter().any(|error| {
+                error
+                    .args
+                    .iter()
+                    .any(|arg| arg.name == "issue" && arg.value == "reducta_identity_retired")
+            }),
+            "expected named retired-clause error for {source:?}, got {:?}",
+            result.errors
+        );
     }
 }
 

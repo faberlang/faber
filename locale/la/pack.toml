@@ -6075,3 +6075,7 @@ help = "indica valorem `{vel}` aut utere reductione quae exitum certum habet"
 [diagnostics.SEM010.issues.reducta_group_key_not_integer]
 message = "clavis reductionis gregatae integer esse debet"
 help = "clavem integram e sententia gregationis redde"
+
+[diagnostics.PARSE030.issues.reducta_identity_retired]
+message = "clausula fallback `{keyword}` in reductione ablata est"
+help = "remove the clause and prove that any maximum or minimum source is non-empty"

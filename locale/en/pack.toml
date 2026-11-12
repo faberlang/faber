@@ -6636,3 +6636,7 @@ help = "provide a `{vel}` value or use a reduction with a guaranteed result"
 [diagnostics.SEM010.issues.reducta_group_key_not_integer]
 message = "a grouped reduction key must be an integer"
 help = "return an integer key from the grouping expression"
+
+[diagnostics.PARSE030.issues.reducta_identity_retired]
+message = "the reduction `{keyword}` fallback clause has been retired"
+help = "remove the clause and prove that any maximum or minimum source is non-empty"
