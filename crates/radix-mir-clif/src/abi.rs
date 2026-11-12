@@ -1094,12 +1094,6 @@ pub const TEXT_PACK: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, I64, I32],
     ret: Some(Ptr),
 };
-/// An unbounded integer as fixed-width zero-padded digits in radix 2, 8 or 16.
-pub const INF_PACK: RuntimeSymbol = RuntimeSymbol {
-    name: "__faber_clif_v1_inf_pack",
-    params: &[Ptr, I64, I32],
-    ret: Some(Ptr),
-};
 /// A list of unit patterns to text: mode 8, 16 or 32 decodes UTF-8, UTF-16 or
 /// UTF-32, mode 1 narrows bytes to ascii. Null when the list is malformed.
 pub const LIST_DECODE: RuntimeSymbol = RuntimeSymbol {
@@ -1356,6 +1350,43 @@ pub const INF_BINARY: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_inf_binary",
     params: &[Ptr, Ptr, I32],
     ret: Some(Ptr),
+};
+/// Exact arithmetic shifts: (inf value, inf count, direction) -> inf; direction 0 is left, 1 right.
+/// Negative counts trap, and left-shift resource exhaustion matches the runner.
+pub const INF_SHIFT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_shift",
+    params: &[Ptr, Ptr, I32],
+    ret: Some(Ptr),
+};
+/// An inf converted to the float width code (0 `f64`, 1 `f32`, 2 `f16`, 3 `bf16`).
+pub const INF_FLOAT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_float",
+    params: &[Ptr, I32],
+    ret: Some(F64),
+};
+/// Exact three-way comparison between an inf and a decimal handle.
+pub const INF_DEC_COMPARE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_dec_compare",
+    params: &[Ptr, Ptr],
+    ret: Some(I32),
+};
+/// Exact comparison between an inf and an f64; result 2 means unordered (NaN).
+pub const INF_FLOAT_COMPARE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_float_compare",
+    params: &[Ptr, F64],
+    ret: Some(I32),
+};
+/// Nonnegative inf to fixed-width radix text: (inf, digits, radix) -> text or null.
+pub const INF_PACK: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_pack",
+    params: &[Ptr, I64, I32],
+    ret: Some(Ptr),
+};
+/// Trap an unbounded integer store using its exact decimal spelling and contextual suffix.
+pub const TRAP_STORE_INF: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_trap_store_inf",
+    params: &[Ptr, Ptr, I64, I8],
+    ret: None,
 };
 /// Exact text parse into an inf: (text, radix) -> handle, radix 2, 8, 10 or 16. Malformed
 /// text sets [`PARSE_STATUS`] to 1 and returns null; success sets 0. A token longer than the
@@ -2272,7 +2303,6 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_REWIDTH,
     TEXT_ENCODE,
     TEXT_PACK,
-    INF_PACK,
     LIST_DECODE,
     UNION_HAS_TAG,
     UNION_IS_STRUCT,
@@ -2307,6 +2337,12 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     INF_WIDE,
     INF_DIGITS,
     INF_BINARY,
+    INF_SHIFT,
+    INF_FLOAT,
+    INF_DEC_COMPARE,
+    INF_FLOAT_COMPARE,
+    INF_PACK,
+    TRAP_STORE_INF,
     INF_PARSE,
     INF_NEG,
     INF_COMPARE,

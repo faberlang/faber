@@ -1295,6 +1295,28 @@ impl FunctionLower<'_, '_> {
                     let literal = self.builder.ins().iconst(types::I64, literal);
                     self.builder.ins().icmp(IntCC::Equal, value, literal)
                 }
+                (MirConstant::Int(literal), Rep::Inf) => {
+                    let literal = self.builder.ins().iconst(types::I64, *literal);
+                    let case = self
+                        .call_runtime(&abi::INF_INT, &[literal])?
+                        .ok_or_else(|| Decline::new("switch inf case"))?;
+                    self.inf_switch_equal(value, case)?
+                }
+                (MirConstant::UInt(literal), Rep::Inf) => {
+                    let exact = self.wide_const(i128::from(*literal));
+                    let (low, high) = self.split_wide(exact);
+                    let case = self
+                        .call_runtime(&abi::INF_WIDE, &[low, high])?
+                        .ok_or_else(|| Decline::new("switch inf case"))?;
+                    self.inf_switch_equal(value, case)?
+                }
+                (MirConstant::Magnus(digits), Rep::Inf) => {
+                    let text = self.text_literal(digits.as_bytes())?;
+                    let case = self
+                        .call_runtime(&abi::INF_DIGITS, &[text])?
+                        .ok_or_else(|| Decline::new("switch inf case"))?;
+                    self.inf_switch_equal(value, case)?
+                }
                 (MirConstant::Bool(literal), Rep::Bool) => {
                     let literal = self.builder.ins().iconst(types::I8, i64::from(*literal));
                     self.builder.ins().icmp(IntCC::Equal, value, literal)
@@ -1321,6 +1343,15 @@ impl FunctionLower<'_, '_> {
         let default = self.block(default)?;
         self.builder.ins().jump(default, &[]);
         Ok(())
+    }
+
+    /// Compare a switch's inf subject with a materialized inf constant.
+    fn inf_switch_equal(&mut self, value: Value, case: Value) -> Lowered<Value> {
+        let order = self
+            .call_runtime(&abi::INF_COMPARE, &[value, case])?
+            .ok_or_else(|| Decline::new("switch inf comparison"))?;
+        let zero = self.builder.ins().iconst(types::I32, 0);
+        Ok(self.builder.ins().icmp(IntCC::Equal, order, zero))
     }
 
     /// Require a mapped function-local block ID.

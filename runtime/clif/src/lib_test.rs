@@ -467,6 +467,142 @@ fn text_concat_and_integer_text_keep_exact_bytes() {
 }
 
 #[test]
+fn inf_shift_float_decimal_compare_and_radix_pack_match_exact_values() {
+    let arena = crate::test_arena_ptr();
+    let integer = |digits: &str| unsafe {
+        inf::__faber_clif_v1_inf_digits(arena, text_new(arena, digits.as_bytes()))
+    };
+    let one = integer("1");
+    let count = integer("64");
+    let shifted = unsafe { inf::__faber_clif_v1_inf_shift(arena, one, count, 0) };
+    assert_eq!(unsafe { inf::text(shifted) }, "18446744073709551616");
+    let packed = unsafe { inf::__faber_clif_v1_inf_pack(arena, shifted, 17, 16) };
+    assert_eq!(unsafe { text_str(text_bytes(packed)) }, "10000000000000000");
+
+    let decimal = unsafe { dec::__faber_clif_v1_dec_from_text(arena, text_new(arena, b"1.5")) };
+    assert_eq!(
+        unsafe { inf::__faber_clif_v1_inf_dec_compare(arena, integer("1"), decimal) },
+        -1
+    );
+    assert_eq!(
+        unsafe { inf::__faber_clif_v1_inf_dec_compare(arena, integer("2"), decimal) },
+        1
+    );
+    assert_eq!(
+        unsafe { inf::__faber_clif_v1_inf_float(arena, integer("7"), 0) },
+        7.0
+    );
+    assert_eq!(
+        unsafe { inf::__faber_clif_v1_inf_float_compare(arena, integer("1"), 1.5) },
+        -1
+    );
+    assert_eq!(
+        unsafe {
+            inf::__faber_clif_v1_inf_float_compare(
+                arena,
+                integer("9007199254740993"),
+                9_007_199_254_740_992.0,
+            )
+        },
+        1
+    );
+}
+
+#[test]
+fn inf_shifts_keep_sign_and_accept_huge_counts_without_materializing_them() {
+    let arena = crate::test_arena_ptr();
+    let integer = |digits: &str| unsafe {
+        inf::__faber_clif_v1_inf_digits(arena, text_new(arena, digits.as_bytes()))
+    };
+    let huge = integer("18446744073709551616");
+    for (value, count, direction, expected) in [
+        ("0", huge, 0, "0"),
+        ("5", huge, 1, "0"),
+        ("-5", huge, 1, "-1"),
+        ("-5", integer("1"), 1, "-3"),
+        ("-5", integer("0"), 0, "-5"),
+    ] {
+        let result =
+            unsafe { inf::__faber_clif_v1_inf_shift(arena, integer(value), count, direction) };
+        assert_eq!(unsafe { inf::text(result) }, expected);
+    }
+}
+
+#[test]
+fn inf_float_rounding_keeps_sticky_bits_and_overflow_boundaries() {
+    let arena = crate::test_arena_ptr();
+    let integer = |digits: &str| unsafe {
+        inf::__faber_clif_v1_inf_digits(arena, text_new(arena, digits.as_bytes()))
+    };
+    // 2^60 + 2^36 + 1 lies just above an f32 midpoint. Rounding first to
+    // nearest-even f64 would erase the final bit and incorrectly round down.
+    let above_tie = integer("1152921573326323713");
+    let below_negative_tie = integer("-1152921573326323713");
+    let rounded = f64::from(f32::from_bits(0x5d80_0001));
+    for width in [1, 3] {
+        assert_eq!(
+            unsafe { inf::__faber_clif_v1_inf_float(arena, above_tie, width) },
+            rounded
+        );
+        assert_eq!(
+            unsafe { inf::__faber_clif_v1_inf_float(arena, below_negative_tie, width) },
+            -rounded
+        );
+    }
+    for (digits, width, expected) in [
+        ("9007199254740993", 0, 9_007_199_254_740_992.0),
+        ("9007199254740995", 0, 9_007_199_254_740_996.0),
+        ("65519", 2, 65_519.0),
+        ("65520", 2, f64::INFINITY),
+        ("-65520", 2, f64::NEG_INFINITY),
+    ] {
+        assert_eq!(
+            unsafe { inf::__faber_clif_v1_inf_float(arena, integer(digits), width) },
+            expected
+        );
+    }
+}
+
+#[test]
+fn inf_mixed_comparisons_keep_fraction_sign_and_unordered_values() {
+    let arena = crate::test_arena_ptr();
+    let integer = |digits: &str| unsafe {
+        inf::__faber_clif_v1_inf_digits(arena, text_new(arena, digits.as_bytes()))
+    };
+    for (digits, fraction, expected) in [
+        ("-2", "-1.5", -1),
+        ("-1", "-1.5", 1),
+        ("0", "-0.5", 1),
+        ("0", "0.5", -1),
+        ("-1", "-1.0", 0),
+        ("18446744073709551616", "1.5", 1),
+        ("-18446744073709551616", "1.5", -1),
+    ] {
+        let decimal = unsafe {
+            dec::__faber_clif_v1_dec_from_text(arena, text_new(arena, fraction.as_bytes()))
+        };
+        assert_eq!(
+            unsafe { inf::__faber_clif_v1_inf_dec_compare(arena, integer(digits), decimal) },
+            expected
+        );
+    }
+    let zero = integer("0");
+    for (float, expected) in [
+        (f64::NAN, 2),
+        (f64::NEG_INFINITY, 1),
+        (f64::INFINITY, -1),
+        (-0.0, 0),
+        (-0.5, 1),
+        (0.5, -1),
+    ] {
+        assert_eq!(
+            unsafe { inf::__faber_clif_v1_inf_float_compare(arena, zero, float) },
+            expected
+        );
+    }
+}
+
+#[test]
 fn open_data_boxes_inf_with_canonical_integer_tags_and_exact_payloads() {
     let arena = crate::test_arena_ptr();
     for (digits, tag) in [

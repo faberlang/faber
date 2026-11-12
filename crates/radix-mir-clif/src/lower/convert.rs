@@ -272,7 +272,10 @@ pub(crate) fn numeric_conversion(
         (Num::Int(_), Num::Int(to)) => match to.policy {
             IntPolicy::Trap | IntPolicy::Saturate | IntPolicy::Wrap => true,
         },
-        (Num::Int(_) | Num::Bool | Num::Float(_) | Num::Text | Num::Dec, Num::Float(_))
+        (
+            Num::Int(_) | Num::Bool | Num::Float(_) | Num::Text | Num::Dec | Num::Inf,
+            Num::Float(_),
+        )
         | (Num::Text | Num::Float(_) | Num::Int(_), Num::Bool)
         | (Num::Text | Num::Int(_), Num::Char)
         | (Num::Text, Num::Regex)
@@ -288,9 +291,10 @@ pub(crate) fn numeric_conversion(
         (Num::Bool | Num::Char, Num::Int(to)) => to.policy == IntPolicy::Trap,
         // Decimal, open-data, instant and unbounded-integer targets take an
         // integer only when its trapping cell fits the carrier.
-        (Num::Int(from), Num::Dec | Num::Dyn | Num::Ins(_) | Num::Inf) => {
+        (Num::Int(from), Num::Dec | Num::Dyn | Num::Ins(_)) => {
             from.policy == IntPolicy::Trap && carrier_exact(from)
         }
+        (Num::Int(from), Num::Inf) => from.policy == IntPolicy::Trap,
         // Open data boxes a scalar and unboxes by its tag; a mismatch fails.
         (Num::Dyn, Num::Int(to)) => to.policy == IntPolicy::Trap && carrier_exact(to),
         (Num::Dyn, Num::Float(width)) => width == NumericWidth::F64,
@@ -2743,6 +2747,19 @@ impl FunctionLower<'_, '_> {
             (Num::Float(_), Num::Inf) => self.convert_float_inf(conversion, value)?,
             (Num::Dec, Num::Inf) => self.convert_dec_inf(conversion, value)?,
             (Num::Int(_), Num::Inf) => self.convert_int_inf(value)?,
+            (Num::Inf, Num::Float(width)) => {
+                let code = match width {
+                    NumericWidth::F32 => 1,
+                    NumericWidth::F16 => 2,
+                    NumericWidth::BF16 => 3,
+                    _ => 0,
+                };
+                let code = self.builder.ins().iconst(types::I32, code);
+                let float = self
+                    .call_runtime(&abi::INF_FLOAT, &[value, code])?
+                    .ok_or_else(|| Decline::new("inf float result"))?;
+                (float, None)
+            }
             (Num::Text, Num::Inf) => self.text_to_inf(conversion, value)?,
             (Num::Inf, Num::Int(to)) => self.convert_inf_int(value, to)?,
             (Num::Inf, Num::Dyn) => self.convert_inf_dyn(value)?,
@@ -3431,7 +3448,7 @@ impl FunctionLower<'_, '_> {
     ///
     /// Zero means success. Call immediately after the status-producing operation: the runtime
     /// slot is shared state, not an error code carried by the payload itself.
-    fn parse_status(&mut self) -> Lowered<Value> {
+    pub(super) fn parse_status(&mut self) -> Lowered<Value> {
         self.call_runtime(&abi::PARSE_STATUS, &[])?
             .ok_or_else(|| Decline::new("parse status result"))
     }
