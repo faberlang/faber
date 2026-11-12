@@ -985,6 +985,23 @@ impl FunctionLower<'_, '_> {
         destination: Option<&MirPlace>,
         call: &MirRuntimeCall,
     ) -> Lowered<()> {
+        if let MirIntrinsic::Collection(op) = call.intrinsic
+            && let Some(receiver) = call.args.first()
+            && let Ok(ty) = self.operand_type(receiver)
+            && matches!(
+                super::resolve(self.state.input.types, ty.semantic_id()),
+                Type::Matrix(..)
+            )
+            && matches!(
+                op,
+                MirCollectionOp::TensorGet
+                    | MirCollectionOp::TensorSet
+                    | MirCollectionOp::TensorShape
+                    | MirCollectionOp::TensorFlatten
+            )
+        {
+            return self.matrix_collection(destination, op, call);
+        }
         match &call.intrinsic {
             // Eligibility markers are interpreter bookkeeping, not native instructions.
             MirIntrinsic::EligibilityScope(_) => Ok(()),

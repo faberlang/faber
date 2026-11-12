@@ -2321,10 +2321,9 @@ impl FunctionLower<'_, '_> {
                 );
                 self.call_runtime(&abi::RECORD_GET, &[current, position])?
             }
-            MirProjection::MatrixCell { .. } => {
-                return Err(Decline::new(format!(
-                    "place projection {projection:?} read"
-                )));
+            MirProjection::MatrixCell { row, column } => {
+                let index = self.matrix_cell_index(ty, *row, *column)?;
+                self.call_runtime(&abi::LIST_GET, &[current, index])?
             }
         }
         .ok_or_else(|| Decline::new("projection result"))?;

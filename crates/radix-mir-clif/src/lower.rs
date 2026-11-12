@@ -61,6 +61,7 @@ pub(crate) use jit::jit_libcall_symbols;
 mod call;
 mod conversation;
 mod lift;
+pub(crate) mod matrix;
 mod operand;
 mod option;
 mod place;
@@ -163,7 +164,7 @@ pub(crate) enum Rep {
     Bool,
     /// Zero-extended raw pattern in `i64`.
     Bits(BitsWidth),
-    /// Tagged list; whole-vector stores copy this carrier.
+    /// Tagged list; whole-vector and whole-matrix stores copy this carrier.
     List,
     /// Record/environment handle.
     Record,
@@ -292,7 +293,8 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             rep_of(table, MirType::semantic(*inner))?;
             Ok(Rep::Opt)
         }
-        Type::Vector(element, _)
+        Type::Matrix(element, _)
+        | Type::Vector(element, _)
         | Type::Array(element)
         | Type::BoundedArray { element, .. }
         | Type::Cursor(element)
@@ -348,7 +350,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         // A scalar tensor is a bridge registry handle; the element selects the storage
         // kind both the creation call and the bridge agree on (BF16 stays boxed). A vector element whose lanes
         // are one dense scalar is also a bridge handle: the storage keeps boxed vectors, as
-        // the interpreter's construction does. Matrix, sparse and atomic device values have
+        // the interpreter's construction does. Sparse and atomic device values have
         // no bridge carrier and keep falling through.
         Type::Tensor(element, _)
             if tensor_kind_code(table, *element).is_some()
@@ -898,9 +900,40 @@ impl FunctionLower<'_, '_> {
         self.finish_tensor_roots()
     }
 
-    /// Record before fitting storage; copy vectors, unbox proven union reads.
+    /// Record before fitting storage; copy register aggregates, unbox proven union reads.
     fn assign(&mut self, place: &MirPlace, value: &MirValue) -> Lowered<()> {
-        let target_rep = rep_of(self.state.input.types, self.place_type(place)?)?;
+        let target_ty = self.place_type(place)?;
+        let target_rep = rep_of(self.state.input.types, target_ty)?;
+        // Typed zero matrix initializers arrive as a retyped nested list operand,
+        // not an explicit conversion. Normalize that boundary before storing its carrier.
+        if place.projections.is_empty()
+            && matches!(
+                resolve(self.state.input.types, target_ty.semantic_id()),
+                Type::Matrix(..)
+            )
+            && let MirValueKind::Operand(argument) = &value.kind
+            && let Ok(source_ty) = self.operand_type(argument)
+            && matrix::matrix_conversion(
+                self.state.input.types,
+                source_ty.semantic_id(),
+                target_ty.semantic_id(),
+            )
+        {
+            let conversion = MirConversion {
+                store: None,
+                flavor: radix_mir::MirConversionFlavor::Runtime,
+                source_ty,
+                target_ty,
+                params: Vec::new(),
+                recovery: None,
+                struct_defaults: Vec::new(),
+            };
+            self.matrix_convert(place, &conversion, argument)?;
+            let (variable, rep) = self.place_slot(place)?;
+            let computed = self.builder.use_var(variable);
+            self.values.insert(value.id, (Some(computed), rep));
+            return Ok(());
+        }
         let wrapping_reduction = match place.base {
             MirPlaceBase::Temp(id) => self.wrapping_temps.get(&id).copied(),
             MirPlaceBase::Local(_) => None,
@@ -946,7 +979,7 @@ impl FunctionLower<'_, '_> {
                     self.state.input.types,
                     self.place_type(place)?.semantic_id()
                 ),
-                Type::Vector(..)
+                Type::Vector(..) | Type::Matrix(..)
             ) {
             let Some(value) = computed else {
                 return Err(Decline::new("unit vector assignment"));
@@ -1009,7 +1042,7 @@ impl FunctionLower<'_, '_> {
                 destination,
                 aggregate,
             } => match aggregate.kind {
-                MirAggregateKind::Array | MirAggregateKind::Vector => {
+                MirAggregateKind::Array | MirAggregateKind::Vector | MirAggregateKind::Matrix => {
                     self.construct_array(destination, aggregate)
                 }
                 MirAggregateKind::Map | MirAggregateKind::Set => {
@@ -1027,9 +1060,7 @@ impl FunctionLower<'_, '_> {
                     self.construct_environment(destination, id, aggregate)
                 }
                 MirAggregateKind::Tensor => self.construct_empty_tensor(destination, aggregate),
-                MirAggregateKind::SparseTensor | MirAggregateKind::Matrix => {
-                    Err(Decline::new("aggregate construction"))
-                }
+                MirAggregateKind::SparseTensor => Err(Decline::new("aggregate construction")),
             },
         }
     }

@@ -156,6 +156,8 @@ pub struct ClifCapability<'a> {
     bit_pattern_ok: bool,
     /// Which functions pass an exact `u64` across a call as its pattern (see `PatternFacts`).
     patterns: crate::lower::PatternFacts,
+    /// Storage types for checking direct matrix projections in the current function.
+    place_types: Vec<(radix_mir::MirPlaceBase, MirType)>,
 }
 
 /// The semantic types conversations are opened as, across the whole program.
@@ -322,6 +324,7 @@ impl<'a> ClifCapability<'a> {
             gaps: Vec::new(),
             bit_pattern_ok: true,
             patterns: crate::lower::PatternFacts::default(),
+            place_types: Vec::new(),
         }
     }
 
@@ -469,7 +472,9 @@ impl<'a> ClifCapability<'a> {
                 Type::Primitive(Primitive::Numerus)
             ))
             .then(|| Gap::Subset("interval value".to_owned())),
-            Type::Vector(element, _) => self.type_gap(MirType::semantic(*element)),
+            Type::Vector(element, _) | Type::Matrix(element, _) => {
+                self.type_gap(MirType::semantic(*element))
+            }
             // The object route has no device session for tensor handles; retain the value family
             // in this policy refusal instead of lumping it in with other device payloads.
             // A vector element of dense scalar lanes is also carried (boxed vectors), so a
@@ -482,7 +487,7 @@ impl<'a> ClifCapability<'a> {
             Type::Tensor(..) => Some(Gap::Policy(
                 "device value (tensor): conversion requires the device bridge".to_owned(),
             )),
-            Type::Matrix(..) | Type::Atomic(_) | Type::TensorEdgePolicy(_) => {
+            Type::Atomic(_) | Type::TensorEdgePolicy(_) => {
                 Some(Gap::Policy("device value".to_owned()))
             }
             Type::Sparsa(..) => Some(Gap::Policy("sparse tensor".to_owned())),
@@ -727,17 +732,17 @@ impl<'a> ClifCapability<'a> {
             | MirAggregateKind::ClosureEnvironment(_)
             | MirAggregateKind::SharedCell
             | MirAggregateKind::Interval { .. }
-            | MirAggregateKind::Vector => None,
+            | MirAggregateKind::Vector
+            | MirAggregateKind::Matrix => None,
             // A dense tensor construct carries no elements (the interpreter admits
-            // only the empty form); the bridge serves it. Sparse and matrix
-            // construction have no bridge carrier.
+            // only the empty form); the bridge serves it. Register matrices use
+            // ordinary host lists, while sparse construction still has no carrier.
             MirAggregateKind::Tensor => {
                 (self.device.is_none()).then(|| Gap::Policy("device construction".to_owned()))
             }
             MirAggregateKind::SparseTensor => {
                 Some(Gap::Policy("sparse tensor construction".to_owned()))
             }
-            MirAggregateKind::Matrix => Some(Gap::Policy("device construction".to_owned())),
         }
     }
 
@@ -820,7 +825,12 @@ impl<'a> ClifCapability<'a> {
                         Type::Struct(_)
                     )
         );
-        renders_text
+        let matrix = matches!(intrinsic, MirIntrinsic::Convert(conversion)
+            if conversion.store.is_none()
+                && crate::lower::matrix::matrix_conversion(self.types,
+                    conversion.source_ty.semantic_id(), conversion.target_ty.semantic_id()));
+        matrix
+            || renders_text
             || sermo_materialization
             || numeric
             || sequence
@@ -1135,6 +1145,23 @@ impl MirVisitor for ClifCapability<'_> {
     /// Source signature metadata supplies optionality erased from the parameter's plain type;
     /// missing source/signature entries skip that check rather than proving non-optionality.
     fn visit_function(&mut self, function: &MirFunction) {
+        self.place_types = function
+            .params
+            .iter()
+            .map(|p| (radix_mir::MirPlaceBase::Local(p.local), p.ty))
+            .chain(
+                function
+                    .locals
+                    .iter()
+                    .map(|p| (radix_mir::MirPlaceBase::Local(p.id), p.ty)),
+            )
+            .chain(
+                function
+                    .temps
+                    .iter()
+                    .map(|p| (radix_mir::MirPlaceBase::Temp(p.id), p.ty)),
+            )
+            .collect();
         self.bit_pattern_ok =
             crate::lower::bit_pattern_admitted(self.types, function, &self.patterns);
         if let Some(reachable) = &self.reachable
@@ -1268,18 +1295,31 @@ impl MirVisitor for ClifCapability<'_> {
     /// Record one gap for an unsupported projection chain, then inspect its index operands.
     /// Field identity, bounds and resulting types remain validation/lowering obligations.
     fn visit_place(&mut self, place: &MirPlace) {
-        if place.projections.iter().any(|projection| {
-            !matches!(
-                projection,
-                MirProjection::Index(_)
-                    | MirProjection::ProvenIndex(_)
-                    | MirProjection::VectorLane(_)
-                    | MirProjection::Field(_)
-                    | MirProjection::VariantField { .. }
-                    | MirProjection::ClosureCapture { .. }
-                    | MirProjection::SharedCell
-            )
-        }) {
+        let invalid_matrix = matches!(
+            place.projections.first(),
+            Some(MirProjection::MatrixCell { .. })
+        ) && !self.place_types.iter().any(|(base, ty)| {
+            *base == place.base
+                && matches!(
+                    self.types.get(self.resolve_alias(ty.semantic_id())),
+                    Type::Matrix(..)
+                )
+        });
+        if invalid_matrix
+            || place.projections.iter().any(|projection| {
+                !matches!(
+                    projection,
+                    MirProjection::Index(_)
+                        | MirProjection::ProvenIndex(_)
+                        | MirProjection::VectorLane(_)
+                        | MirProjection::MatrixCell { .. }
+                        | MirProjection::Field(_)
+                        | MirProjection::VariantField { .. }
+                        | MirProjection::ClosureCapture { .. }
+                        | MirProjection::SharedCell
+                )
+            })
+        {
             self.record(Gap::Subset("place projection".to_owned()));
         }
         radix_mir::visit::walk_place(self, place);
@@ -1361,6 +1401,34 @@ impl MirVisitor for ClifCapability<'_> {
             return;
         }
         if matches!(call.intrinsic, MirIntrinsic::Diagnostic(_)) && call.args.len() == 1 {
+            radix_mir::visit::walk_runtime_call(self, call);
+            return;
+        }
+        let matrix_receiver = call.args.first().is_some_and(|operand| {
+            let base = match operand {
+                MirOperand::Temp(id) => radix_mir::MirPlaceBase::Temp(*id),
+                MirOperand::Place(place) if place.projections.is_empty() => place.base.clone(),
+                _ => return false,
+            };
+            self.place_types.iter().any(|(place, ty)| {
+                *place == base
+                    && matches!(
+                        self.types.get(self.resolve_alias(ty.semantic_id())),
+                        Type::Matrix(..)
+                    )
+            })
+        });
+        if matrix_receiver
+            && matches!(
+                call.intrinsic,
+                MirIntrinsic::Collection(
+                    MirCollectionOp::TensorGet
+                        | MirCollectionOp::TensorSet
+                        | MirCollectionOp::TensorShape
+                        | MirCollectionOp::TensorFlatten
+                )
+            )
+        {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }

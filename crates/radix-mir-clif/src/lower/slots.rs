@@ -303,7 +303,8 @@ impl FunctionLower<'_, '_> {
             Type::Array(element)
             | Type::BoundedArray { element, .. }
             | Type::Queue(element)
-            | Type::Vector(element, _) => Ok(MirType::semantic(*element)),
+            | Type::Vector(element, _)
+            | Type::Matrix(element, _) => Ok(MirType::semantic(*element)),
             Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
                 convert::byte_element(self.state.input.types)
                     .map(MirType::semantic)
@@ -479,7 +480,9 @@ impl FunctionLower<'_, '_> {
                     _ => self.element_type(ty),
                 }
             }
-            MirProjection::VectorLane(_) => self.element_type(ty),
+            MirProjection::VectorLane(_) | MirProjection::MatrixCell { .. } => {
+                self.element_type(ty)
+            }
             MirProjection::Field(name) => Ok(self.field_slot(ty, *name)?.1),
             MirProjection::VariantField { variant, field } => {
                 Ok(self.variant_slot(*variant, *field)?.1)
@@ -489,9 +492,6 @@ impl FunctionLower<'_, '_> {
                 source,
             } => Ok(self.capture_slot(*environment, *source)?.1),
             MirProjection::SharedCell => Ok(ty),
-            MirProjection::MatrixCell { .. } => Err(Decline::new(format!(
-                "place projection {projection:?} type"
-            ))),
         }
     }
 

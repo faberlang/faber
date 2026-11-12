@@ -24,6 +24,15 @@ impl FunctionLower<'_, '_> {
             [argument, shape] => (argument, Some(shape)),
             _ => return Err(Decline::new("conversion arity")),
         };
+        if super::matrix::matrix_conversion(
+            self.state.input.types,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        ) {
+            let destination =
+                destination.ok_or_else(|| Decline::new("matrix conversion without destination"))?;
+            return self.matrix_convert(destination, conversion, argument);
+        }
         if conversion.store.is_none()
             && let Some(plan) = bytes_tensor_conversion(
                 self.state.input.types,
