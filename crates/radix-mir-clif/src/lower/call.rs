@@ -1051,13 +1051,13 @@ impl FunctionLower<'_, '_> {
                 let letters = self.call_runtime(&abi::TEXT_CHARS, &[text])?;
                 self.define_result(destination, letters, Rep::List)
             }
-            MirIntrinsic::Sermo(MirSermoOp::ViewMeus) => {
+            MirIntrinsic::Sermo(MirSermoOp::ViewMeus | MirSermoOp::ViewTuus) => {
                 let ([handle], Some(destination)) = (call.args.as_slice(), destination) else {
-                    return Err(Decline::new("sermo outbound view shape"));
+                    return Err(Decline::new("sermo directional view shape"));
                 };
                 let (handle, rep) = self.scalar(handle)?;
                 if rep != Rep::Record {
-                    return Err(Decline::new("sermo outbound view receiver"));
+                    return Err(Decline::new("sermo directional view receiver"));
                 }
                 self.define_result(destination, Some(handle), Rep::Record)
             }

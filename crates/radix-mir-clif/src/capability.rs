@@ -1607,6 +1607,7 @@ impl MirVisitor for ClifCapability<'_> {
                     | MirIntrinsic::SermoSetOpener
                     | MirIntrinsic::Sermo(
                         MirSermoOp::ViewMeus
+                            | MirSermoOp::ViewTuus
                             | MirSermoOp::DrainCursor
                             | MirSermoOp::ReleaseStorage,
                     )
