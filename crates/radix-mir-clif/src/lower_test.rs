@@ -2248,3 +2248,69 @@ fn matrix_float_conversion_checks_shape_and_rounds_cells_with_valid_control_flow
     )
     .expect("both shape failure and float-loop success paths verify");
 }
+
+#[test]
+fn extended_tensor_arithmetic_uses_a_distinct_collecting_bridge() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(element, extent)));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    for op in [
+        MirLiftOp::Add,
+        MirLiftOp::Div,
+        MirLiftOp::Mod,
+        MirLiftOp::Neg,
+        MirLiftOp::TrueDiv,
+        MirLiftOp::Max,
+        MirLiftOp::Min,
+    ] {
+        let args = if op == MirLiftOp::Neg {
+            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))]
+        } else {
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Constant(MirConstant::Int(2)),
+            ]
+        };
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, tensor), local(1, tensor)],
+            temps: Vec::new(),
+            statements: vec![runtime_call(
+                MirIntrinsic::TensorLift(op),
+                args,
+                Some(MirPlace::local(MirLocalId(1))),
+                tensor,
+            )],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let interner = Interner::new();
+        let route = crate::capability::DeviceRoute::default();
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            device: Some(&route),
+        };
+        let bytes = lower_program(&input).expect("extended tensor arithmetic lowers");
+        let symbol = if op == MirLiftOp::Add {
+            &crate::abi::device::TENSOR_LIFT
+        } else {
+            &crate::abi::device::TENSOR_ARITHMETIC
+        };
+        assert!(
+            bytes
+                .windows(symbol.name.len())
+                .any(|window| window == symbol.name.as_bytes())
+        );
+        assert!(crate::abi::device::collects_tensors(symbol));
+    }
+}

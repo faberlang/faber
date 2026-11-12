@@ -1963,6 +1963,14 @@ pub mod device {
         params: &[I64, I32, I64, I32, I64, I64],
         ret: Some(I64),
     };
+    /// Embedder-only extended arithmetic uses a separate entry so admitted add/subtract/multiply loops
+    /// remain unchanged. Codes: 3 floor divide, 4 floor remainder, 5 negate,
+    /// 6 true divide, 7 maximum, 8 minimum; cells follow the lift ABI above.
+    pub const TENSOR_ARITHMETIC: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_arithmetic",
+        params: &[I64, I32, I64, I32, I64, I64],
+        ret: Some(I64),
+    };
     /// Multiply a rank-two tensor by a rank-two tensor or a vector in the interpreter's
     /// i/k/j accumulation order: (left handle, right handle, result element kind) -> handle.
     /// Contracted extents must agree; a wider receiver or argument ends the run with the
@@ -1993,6 +2001,7 @@ pub mod device {
             TENSOR_FROM_FLAT.name,
             TENSOR_FROM_FLAT_LANES.name,
             TENSOR_LIFT.name,
+            TENSOR_ARITHMETIC.name,
             TENSOR_MATMUL.name,
             TENSOR_STORE.name,
             TENSOR_DUPLICATE.name,

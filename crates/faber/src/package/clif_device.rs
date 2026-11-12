@@ -1260,6 +1260,10 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::FRAME_ENTER.name, frame_enter as *const u8),
         (device::FRAME_LEAVE.name, frame_leave as *const u8),
         (device::TENSOR_LIFT.name, tensor_lift as *const u8),
+        (
+            device::TENSOR_ARITHMETIC.name,
+            tensor_arithmetic as *const u8,
+        ),
         (device::TENSOR_MATMUL.name, tensor_matmul as *const u8),
         (device::TENSOR_DUPLICATE.name, tensor_duplicate as *const u8),
         (device::TENSOR_PIN.name, tensor_pin as *const u8),
@@ -2551,6 +2555,152 @@ unsafe extern "C" fn tensor_lift(
             Err(error) => trap(arena, &error.message),
         }
     })
+}
+
+/// Apply one elementwise operator over a tensor and a tensor or broadcast scalar:
+/// (op, left tag, left bits, right tag, right bits, result element kind) -> handle.
+///
+/// # Safety
+///
+/// The arena pointer is the run's live root arena; tensor tags name registry tensors.
+unsafe extern "C" fn tensor_arithmetic(
+    arena: *const Arena,
+    op: i64,
+    left_tag: i32,
+    left_bits: i64,
+    right_tag: i32,
+    right_bits: i64,
+    kind: i64,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let kind_code = kind;
+    let kind = kind_from_code(arena, kind_code);
+    if !matches!(op, 3..=8) {
+        trap(arena, "device bridge tensor lift operator");
+    }
+    with_bridge(arena, move |state| {
+        let left = lift_operand(arena, state, left_tag, left_bits);
+        let right = if op == 5 {
+            LiftOperand::Scalar(Value::Int(0))
+        } else {
+            lift_operand(arena, state, right_tag, right_bits)
+        };
+        let (shape, count, extra) = match (&left, &right) {
+            (
+                LiftOperand::Tensor {
+                    shape: left,
+                    values: a,
+                },
+                LiftOperand::Tensor {
+                    shape: right,
+                    values: b,
+                },
+            ) => {
+                if left != right {
+                    trap(
+                        arena,
+                        &format!("tensor lift shapes {left:?} and {right:?} differ"),
+                    );
+                }
+                if a.len() != b.len() {
+                    trap(arena, "tensor lift backing-length mismatch");
+                }
+                (left.clone(), a.len(), vec![left_bits, right_bits])
+            }
+            (LiftOperand::Tensor { shape, values }, LiftOperand::Scalar(_)) => {
+                (shape.clone(), values.len(), vec![left_bits])
+            }
+            (LiftOperand::Scalar(_), LiftOperand::Tensor { shape, values }) => {
+                (shape.clone(), values.len(), vec![right_bits])
+            }
+            (LiftOperand::Scalar(_), LiftOperand::Scalar(_)) => {
+                trap(arena, "tensor lift has no tensor operand")
+            }
+        };
+        let float_domain = float_lifted(&left) || float_lifted(&right);
+        let data: Vec<Value> = if float_domain {
+            let left = lift_floats(arena, &left, count);
+            let right = lift_floats(arena, &right, count);
+            (0..count)
+                .map(|index| {
+                    let (a, b) = (left[index], right[index]);
+                    let value = match op {
+                        3 | 6 => a / b,
+                        4 => {
+                            let remainder = a % b;
+                            if remainder == 0.0 {
+                                0.0_f64.copysign(b)
+                            } else if (remainder < 0.0) != (b < 0.0) {
+                                remainder + b
+                            } else {
+                                remainder
+                            }
+                        }
+                        5 => -a,
+                        7 => tensor_float_extremum(a, b, true),
+                        _ => tensor_float_extremum(a, b, false),
+                    };
+                    lift_result_value(arena, kind_code, Some(value), None)
+                })
+                .collect()
+        } else {
+            let overflow = || trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW);
+            let left = lift_ints(arena, &left, count);
+            let right = lift_ints(arena, &right, count);
+            (0..count)
+                .map(|index| {
+                    let (a, b) = (left[index], right[index]);
+                    if matches!(op, 3 | 4 | 6) && b == 0 {
+                        trap(arena, "numerus division failed");
+                    }
+                    if op == 6 {
+                        #[allow(clippy::cast_precision_loss)]
+                        let quotient = a as f64 / b as f64;
+                        return lift_result_value(arena, kind_code, Some(quotient), None);
+                    }
+                    let exact = match op {
+                        3 | 4 => {
+                            let quotient = a.checked_div(b).unwrap_or_else(&overflow);
+                            let remainder = a.checked_rem(b).unwrap_or_else(&overflow);
+                            let adjust = remainder != 0 && ((remainder < 0) != (b < 0));
+                            if op == 3 {
+                                quotient - i128::from(adjust)
+                            } else if adjust {
+                                remainder + b
+                            } else {
+                                remainder
+                            }
+                        }
+                        5 => a.checked_neg().unwrap_or_else(&overflow),
+                        7 => a.max(b),
+                        _ => a.min(b),
+                    };
+                    lift_result_value(arena, kind_code, None, Some(exact))
+                })
+                .collect()
+        };
+        collect_if_due(arena, state, &extra);
+        match tensor_value_kind(data, Some(kind), shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor lift result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
+/// IEEE extrema propagate NaN and choose +0 for maximum and -0 for minimum.
+#[allow(clippy::float_cmp)] // IEEE extrema need exact signed-zero ties.
+fn tensor_float_extremum(a: f64, b: f64, maximum: bool) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        return a + b;
+    }
+    let pick_left = if maximum {
+        a > b || (a == b && a.is_sign_positive())
+    } else {
+        a < b || (a == b && a.is_sign_negative())
+    };
+    if pick_left { a } else { b }
 }
 
 /// Whether a lift operand carries float values.

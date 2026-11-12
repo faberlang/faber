@@ -1507,9 +1507,26 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorMul
                         | MirCollectionOp::TensorMatMul
                 )
-            ) || matches!(
+            ) || (matches!(
+                self.types
+                    .get(self.resolve_alias(call.return_ty.semantic_id())),
+                Type::Tensor(..)
+            ) && matches!(
                 &call.intrinsic,
-                MirIntrinsic::TensorLift(MirLiftOp::Add | MirLiftOp::Sub | MirLiftOp::Mul)
+                MirIntrinsic::Collection(MirCollectionOp::Maximum | MirCollectionOp::Minimum)
+            )) || matches!(
+                &call.intrinsic,
+                MirIntrinsic::TensorLift(
+                    MirLiftOp::Add
+                        | MirLiftOp::Sub
+                        | MirLiftOp::Mul
+                        | MirLiftOp::Div
+                        | MirLiftOp::Mod
+                        | MirLiftOp::Neg
+                        | MirLiftOp::TrueDiv
+                        | MirLiftOp::Max
+                        | MirLiftOp::Min
+                )
             ) || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
             if conversion.store.is_none()
                 && crate::lower::tensor_representation_conversion(

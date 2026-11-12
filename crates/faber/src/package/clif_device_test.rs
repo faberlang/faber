@@ -470,3 +470,105 @@ fn integer_tensor_store_copies_checked_cells_without_aliasing_the_source() {
     // SAFETY: entry obeys the runtime's C ABI and does not retain its arena.
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
 }
+
+#[test]
+fn extended_tensor_arithmetic_keeps_floor_signs_broadcasts_and_exact_extrema() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-arithmetic-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let flat = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: all cells and tensors belong to this run's arena and registry.
+        unsafe {
+            for value in [-7, 7, i64::MAX] {
+                push_cell(arena, flat, abi::TAG_INT as i32, value);
+            }
+            push_cell(arena, shape, abi::TAG_INT as i32, 3);
+            let source = tensor_from_flat(arena, flat, shape, device::DENSE_KIND_I64, 0, 0, 0);
+            for (op, scalar, expected) in [
+                (3, 2, vec![-4, 3, i64::MAX / 2]),
+                (3, -2, vec![3, -4, -4_611_686_018_427_387_904]),
+                (4, 2, vec![1, 1, 1]),
+                (4, -2, vec![-1, -1, -1]),
+                (5, 0, vec![7, -7, -i64::MAX]),
+                (7, i64::MAX - 1, vec![i64::MAX - 1, i64::MAX - 1, i64::MAX]),
+                (8, -8, vec![-8, -8, -8]),
+            ] {
+                let result = tensor_arithmetic(
+                    arena,
+                    op,
+                    abi::TAG_TENSOR as i32,
+                    source,
+                    abi::TAG_INT as i32,
+                    scalar,
+                    device::DENSE_KIND_I64,
+                );
+                let actual = tensor_flatten(arena, result, abi::TAG_INT as i32);
+                assert_eq!(
+                    list_cells(arena, actual)
+                        .into_iter()
+                        .map(|(_, bits)| bits)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+            }
+            let result = tensor_arithmetic(
+                arena,
+                6,
+                abi::TAG_TENSOR as i32,
+                source,
+                abi::TAG_INT as i32,
+                2,
+                device::DENSE_KIND_F64,
+            );
+            let actual = tensor_flatten(arena, result, abi::TAG_FLOAT as i32);
+            let cells = list_cells(arena, actual);
+            assert_eq!(f64::from_bits(cells[0].1 as u64), -3.5);
+            assert_eq!(f64::from_bits(cells[1].1 as u64), 3.5);
+            let actual = tensor_flatten(arena, source, abi::TAG_INT as i32);
+            assert_eq!(
+                list_cells(arena, actual)
+                    .into_iter()
+                    .map(|(_, bits)| bits)
+                    .collect::<Vec<_>>(),
+                [-7, 7, i64::MAX]
+            );
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn tensor_extrema_propagate_nan_and_preserve_ieee_zero_signs() {
+    for maximum in [true, false] {
+        for (left, right) in [(f64::NAN, 1.0), (1.0, f64::NAN)] {
+            assert!(tensor_float_extremum(left, right, maximum).is_nan());
+        }
+        for (left, right) in [(0.0, -0.0), (-0.0, 0.0)] {
+            let expected: f64 = if maximum { 0.0 } else { -0.0 };
+            assert_eq!(
+                tensor_float_extremum(left, right, maximum).to_bits(),
+                expected.to_bits()
+            );
+        }
+        assert_eq!(
+            tensor_float_extremum(-0.0, -0.0, maximum).to_bits(),
+            (-0.0_f64).to_bits()
+        );
+        assert_eq!(
+            tensor_float_extremum(0.0, 0.0, maximum).to_bits(),
+            0.0_f64.to_bits()
+        );
+    }
+}
