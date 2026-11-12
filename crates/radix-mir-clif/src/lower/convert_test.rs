@@ -355,12 +355,16 @@ fn decimals_convert_with_integers_floats_and_texts() {
     let d64 = f.sized(Primitive::Numerus, NumericWidth::D64);
     let int = f.primitive(Primitive::Numerus);
     let u64_ = f.sized(Primitive::Numerus, NumericWidth::U64);
+    let wrapping_u8 = f.modular(NumericWidth::U8);
+    let saturating_u8 = f.saturating(NumericWidth::U8);
     let float = f.primitive(Primitive::Fractus);
     let text = f.primitive(Primitive::Textus);
     assert!(f.supported(int, d64));
     assert!(f.supported(float, d64));
     assert!(f.supported(text, d64));
     assert!(f.supported(d64, int));
+    assert!(f.supported(d64, wrapping_u8));
+    assert!(f.supported(d64, saturating_u8));
     assert!(f.supported(d64, float));
     assert!(f.supported(d64, d64));
     // A 64-bit unsigned cell reaches beyond the carrier, and a decimal does
@@ -368,6 +372,18 @@ fn decimals_convert_with_integers_floats_and_texts() {
     assert!(!f.supported(u64_, d64));
     assert!(!f.supported(d64, u64_));
     assert!(!f.supported(d64, text));
+}
+
+#[test]
+fn infinite_integer_ascii_radix_pack_is_admitted() {
+    let mut f = Fixture::new();
+    let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
+    let capacity = f.types.intern_index(radix_types::IndexExpr::Literal(17));
+    let ascii = f.types.intern(Type::BoundedAscii { capacity });
+    assert_eq!(
+        sequence_conversion(&f.types, inf, ascii),
+        Some(Seq::Pack { capacity: 17 })
+    );
 }
 
 #[test]
@@ -383,10 +399,12 @@ fn open_data_and_unbounded_integers_convert_by_tag_and_range() {
     let decimal = f.sized(Primitive::Numerus, NumericWidth::D64);
     let regex = f.primitive(Primitive::Regex);
     assert!(f.supported(int, inf));
+    assert!(f.supported(u64_, inf));
     assert!(f.supported(float, inf));
     assert!(f.supported(decimal, inf));
     assert!(f.supported(text, regex));
     assert!(f.supported(inf, u8_));
+    assert!(f.supported(inf, float));
     assert!(f.supported(inf, value));
     assert!(f.supported(value, inf));
     assert!(f.supported(int, value));

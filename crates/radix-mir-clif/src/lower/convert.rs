@@ -261,13 +261,12 @@ pub(crate) fn numeric_conversion(
     let source = num_of(table, source)?;
     let target = num_of(table, target)?;
     let supported = match (source, target) {
-        // A `wrapping<u64>` is a bit pattern in the `i64` carrier. It is read zero-extended, so
-        // only the consumers that take the full unsigned value are admitted: integers, which wrap
-        // or check their range exactly, and the unbounded integer. Anything else would narrow it
-        // through a signed carrier.
+        // A `wrapping<u64>` is a bit pattern in the `i64` carrier. It is read zero-extended,
+        // so consumers that preserve the full unsigned value (including conversion to a float)
+        // must not route it through a signed cast.
         (Num::Int(from), target) if pattern_word(from) => match target {
             Num::Int(to) => to.policy != IntPolicy::Saturate,
-            Num::Float(_) | Num::Inf => true,
+            Num::Inf | Num::Float(_) => true,
             _ => false,
         },
         (Num::Int(_), Num::Int(to)) => match to.policy {
@@ -287,21 +286,24 @@ pub(crate) fn numeric_conversion(
         )
         | (Num::Dyn, Num::Bool | Num::Text | Num::Inf)
         | (Num::Text | Num::Ins(_) | Num::Dyn, Num::Ins(_)) => true,
-        (Num::Float(_) | Num::Dec, Num::Int(to)) if to.policy != IntPolicy::Trap => true,
         (Num::Text, Num::Int(to))
             if to.policy == IntPolicy::Trap && to.width == NumericWidth::U64 =>
         {
             true
         }
-        (Num::Float(_) | Num::Text | Num::Dec | Num::Inf, Num::Int(to)) => {
-            to.policy == IntPolicy::Trap && carrier_exact(to)
-        }
+        (Num::Text | Num::Inf, Num::Int(to)) => to.policy == IntPolicy::Trap && carrier_exact(to),
+        (Num::Float(_), Num::Int(to)) => carrier_exact(to),
+        (Num::Dec, Num::Int(to)) => match to.policy {
+            IntPolicy::Trap => carrier_exact(to),
+            IntPolicy::Wrap | IntPolicy::Saturate => true,
+        },
         (Num::Bool | Num::Char, Num::Int(to)) => to.policy == IntPolicy::Trap,
         // Decimal, open-data, instant and unbounded-integer targets take an
         // integer only when its trapping cell fits the carrier.
-        (Num::Int(from), Num::Dec | Num::Dyn | Num::Ins(_) | Num::Inf) => {
+        (Num::Int(from), Num::Dec | Num::Dyn | Num::Ins(_)) => {
             from.policy == IntPolicy::Trap && carrier_exact(from)
         }
+        (Num::Int(from), Num::Inf) => from.policy == IntPolicy::Trap,
         // Open data boxes a scalar and unboxes by its tag; a mismatch fails.
         (Num::Dyn, Num::Int(to)) => to.policy == IntPolicy::Trap && carrier_exact(to),
         (Num::Dyn, Num::Float(width)) => width == NumericWidth::F64,
@@ -2711,7 +2713,7 @@ impl FunctionLower<'_, '_> {
                 value,
                 Some((
                     over,
-                    Failure::Static("text to bounded text conversion failed"),
+                    Failure::Static("textus to bounded textus conversion failed"),
                 )),
                 Rep::Text,
             )
@@ -2860,7 +2862,7 @@ impl FunctionLower<'_, '_> {
         }
         Ok(match (plan.source, plan.target) {
             (Num::Int(from), Num::Float(width)) => {
-                self.convert_int_float(value, width, from.width == NumericWidth::U64)
+                self.convert_int_float(value, width, pattern_word(from))
             }
             (Num::Bool, Num::Float(_)) => {
                 let wide = self.builder.ins().uextend(types::I64, value);
@@ -2870,12 +2872,6 @@ impl FunctionLower<'_, '_> {
             (Num::Float(_), Num::Float(width)) => {
                 // Each narrow format rounds at its declared width before it reaches the f64 carrier.
                 (self.round_float_width(value, width), None)
-            }
-            (Num::Inf, Num::Float(width)) => {
-                let float = self
-                    .call_runtime(&abi::INF_TO_FLOAT, &[value])?
-                    .ok_or_else(|| Decline::new("inf float result"))?;
-                (self.round_float_width(float, width), None)
             }
             (Num::Nil, Num::Dyn) => (value, None),
             (Num::Float(_), Num::Int(to)) => self.float_to_int(conversion, to, value)?,
@@ -2896,6 +2892,19 @@ impl FunctionLower<'_, '_> {
             (Num::Float(_), Num::Inf) => self.convert_float_inf(conversion, value)?,
             (Num::Dec, Num::Inf) => self.convert_dec_inf(conversion, value)?,
             (Num::Int(_), Num::Inf) => self.convert_int_inf(value)?,
+            (Num::Inf, Num::Float(width)) => {
+                let code = match width {
+                    NumericWidth::F32 => 1,
+                    NumericWidth::F16 => 2,
+                    NumericWidth::BF16 => 3,
+                    _ => 0,
+                };
+                let code = self.builder.ins().iconst(types::I32, code);
+                let float = self
+                    .call_runtime(&abi::INF_FLOAT, &[value, code])?
+                    .ok_or_else(|| Decline::new("inf float result"))?;
+                (float, None)
+            }
             (Num::Text, Num::Inf) => self.text_to_inf(conversion, value)?,
             (Num::Inf, Num::Int(to)) => self.convert_inf_int(value, to)?,
             (Num::Inf, Num::Dyn) => self.convert_inf_dyn(value)?,
@@ -2943,18 +2952,21 @@ impl FunctionLower<'_, '_> {
         width: NumericWidth,
         unsigned: bool,
     ) -> (Value, Option<(Value, Failure)>) {
+        let convert = |this: &mut Self, target| {
+            if unsigned {
+                this.builder.ins().fcvt_from_uint(target, value)
+            } else {
+                this.builder.ins().fcvt_from_sint(target, value)
+            }
+        };
         let widened = if width == NumericWidth::F32 {
             // Rounded once, nearest-even, straight from the integer.
-            let narrow = if unsigned {
-                self.builder.ins().fcvt_from_uint(types::F32, value)
-            } else {
-                self.builder.ins().fcvt_from_sint(types::F32, value)
-            };
+            let narrow = convert(self, types::F32);
             self.builder.ins().fpromote(types::F64, narrow)
         } else if unsigned {
             self.builder.ins().fcvt_from_uint(types::F64, value)
         } else {
-            self.builder.ins().fcvt_from_sint(types::F64, value)
+            convert(self, types::F64)
         };
         (widened, None)
     }
@@ -3303,9 +3315,11 @@ impl FunctionLower<'_, '_> {
         })
     }
 
-    /// Convert decimal to a bounded integer with explicit rounding, defaulting to half-even.
+    /// Convert decimal to an integer with explicit rounding, defaulting to half-even.
     ///
-    /// The runtime checks the supplied bounds and records a status code for failure routing.
+    /// Trapping cells retain the runtime's checked bounds. Saturating cells clamp an out-of-range
+    /// rounded value by its sign; wrapping cells round into the i64 carrier before applying the
+    /// target-width mask. Values outside the i64 carrier still take the named conversion failure.
     fn convert_dec_int(
         &mut self,
         conversion: &MirConversion,
@@ -3319,31 +3333,60 @@ impl FunctionLower<'_, '_> {
             Rounding::Trunc => 3,
         };
         let mode = self.builder.ins().iconst(types::I32, mode);
-        let bounded = if to.policy == IntPolicy::Trap {
-            (to.low, to.high)
-        } else {
+        let (low_bound, high_bound) = if to.policy == IntPolicy::Wrap {
             (i64::MIN, i64::MAX)
+        } else {
+            (to.low, to.high)
         };
-        let low = self.builder.ins().iconst(types::I64, bounded.0);
-        let high = self.builder.ins().iconst(types::I64, bounded.1);
+        let low = self.builder.ins().iconst(types::I64, low_bound);
+        let high = self.builder.ins().iconst(types::I64, high_bound);
         let integer = self
             .call_runtime(&abi::DEC_TO_INT, &[value, mode, low, high])?
             .ok_or_else(|| Decline::new("decimal integer result"))?;
         let status = self.parse_status()?;
-        let zero = self.builder.ins().iconst(types::I32, 0);
-        let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
-        if to.policy == IntPolicy::Trap {
-            Ok((integer, Some((failed, Failure::Code(status)))))
-        } else {
-            let from = IntKind {
-                policy: IntPolicy::Trap,
-                width: NumericWidth::I64,
-                low: i64::MIN,
-                high: i64::MAX,
-                ranged: false,
-            };
-            let (converted, policy_failure) = self.int_to_int(from, to, integer)?;
-            Ok((converted, policy_failure))
+        let zero_status = self.builder.ins().iconst(types::I32, 0);
+        let not_zero = self
+            .builder
+            .ins()
+            .icmp(IntCC::NotEqual, status, zero_status);
+
+        match to.policy {
+            IntPolicy::Trap => Ok((integer, Some((not_zero, Failure::Code(status))))),
+            IntPolicy::Wrap => {
+                let from = IntKind {
+                    policy: IntPolicy::Trap,
+                    width: NumericWidth::I64,
+                    low: i64::MIN,
+                    high: i64::MAX,
+                    ranged: false,
+                };
+                let (wrapped, _) = self.int_to_int(from, to, integer)?;
+                Ok((wrapped, Some((not_zero, Failure::Code(status)))))
+            }
+            IntPolicy::Saturate => {
+                let range_status = self.builder.ins().iconst(types::I32, 4);
+                let out_of_range = self.builder.ins().icmp(IntCC::Equal, status, range_status);
+                let low_integer = self.builder.ins().iconst(types::I64, to.low);
+                let low_decimal = self
+                    .call_runtime(&abi::DEC_INT, &[low_integer])?
+                    .ok_or_else(|| Decline::new("decimal lower bound result"))?;
+                let order = self
+                    .call_runtime(&abi::DEC_COMPARE, &[value, low_decimal])?
+                    .ok_or_else(|| Decline::new("decimal lower bound comparison result"))?;
+                let zero_order = self.builder.ins().iconst(types::I32, 0);
+                let negative = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::SignedLessThan, order, zero_order);
+                let low = self.builder.ins().iconst(types::I64, to.low);
+                let high = self.builder.ins().iconst(types::I64, to.high);
+                let bound = self.builder.ins().select(negative, low, high);
+                let saturated = self.builder.ins().select(out_of_range, bound, integer);
+                let one = self.builder.ins().iconst(types::I8, 1);
+                let range_status_is_not_set = self.builder.ins().bxor(out_of_range, one);
+                let failed = self.builder.ins().band(not_zero, range_status_is_not_set);
+                Ok((saturated, Some((failed, Failure::Code(status)))))
+            }
         }
     }
 
@@ -3580,7 +3623,7 @@ impl FunctionLower<'_, '_> {
     ///
     /// Zero means success. Call immediately after the status-producing operation: the runtime
     /// slot is shared state, not an error code carried by the payload itself.
-    fn parse_status(&mut self) -> Lowered<Value> {
+    pub(super) fn parse_status(&mut self) -> Lowered<Value> {
         self.call_runtime(&abi::PARSE_STATUS, &[])?
             .ok_or_else(|| Decline::new("parse status result"))
     }
@@ -3913,7 +3956,7 @@ impl FunctionLower<'_, '_> {
                     results.push(zero);
                 }
                 results.push(message);
-                self.leave_tensor_roots()?;
+                self.leave_function_frame()?;
                 self.builder.ins().return_(&results);
             }
             Some(Rep::Opt) => {

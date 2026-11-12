@@ -334,7 +334,7 @@ impl FunctionLower<'_, '_> {
             results.push(zero);
         }
         results.push(payload);
-        self.leave_tensor_roots()?;
+        self.leave_function_frame()?;
         self.builder.ins().return_(&results);
         Ok(())
     }

@@ -389,6 +389,112 @@ pub unsafe extern "C" fn __faber_clif_v1_dec_cell(
     }
 }
 
+/// Exact order of a decimal rational and a binary64 value; 2 denotes unordered NaN.
+/// No conversion, rounding, allocation, or decimal slot bound is involved.
+///
+/// # Safety
+/// `decimal` is a live decimal handle from this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dec_float_compare(
+    _arena: *const super::Arena,
+    decimal: *const u8,
+    float: f64,
+) -> i32 {
+    // SAFETY: the caller supplies a live decimal handle.
+    let (carrier, scale) = unsafe { parts(decimal) };
+    let order = decimal_float_order(carrier, scale, float);
+    match order {
+        Some(Ordering::Less) => -1,
+        Some(Ordering::Equal) => 0,
+        Some(Ordering::Greater) => 1,
+        None => 2,
+    }
+}
+
+/// Compare magnitudes by exact cross-products, checking bit lengths before any shift.
+fn decimal_float_order(carrier: i128, scale: u32, float: f64) -> Option<Ordering> {
+    if float.is_nan() {
+        return None;
+    }
+    if float == f64::INFINITY {
+        return Some(Ordering::Less);
+    }
+    if float == f64::NEG_INFINITY {
+        return Some(Ordering::Greater);
+    }
+    if float == 0.0 {
+        return Some(carrier.cmp(&0));
+    }
+    if carrier == 0 {
+        return Some(if float.is_sign_negative() {
+            Ordering::Greater
+        } else {
+            Ordering::Less
+        });
+    }
+    let negative = carrier < 0;
+    if negative != float.is_sign_negative() {
+        return Some(if negative {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        });
+    }
+    let bits = float.abs().to_bits();
+    let exponent = i32::try_from((bits >> 52) & 0x7ff).unwrap_or(0);
+    let fraction = bits & ((1_u64 << 52) - 1);
+    let (mantissa, exponent) = if exponent == 0 {
+        (u128::from(fraction), -1074)
+    } else {
+        (u128::from(fraction | (1_u64 << 52)), exponent - 1075)
+    };
+    let scale = pow10(scale).unwrap_or_else(overflow).unsigned_abs();
+    let left = carrier.unsigned_abs();
+    let right = comparison_product(mantissa, scale);
+    let left_bits = 128 - left.leading_zeros();
+    let right_bits = if right.0 == 0 {
+        128 - right.1.leading_zeros()
+    } else {
+        256 - right.0.leading_zeros()
+    };
+    let order = if exponent >= 0 {
+        let shift = u32::try_from(exponent).unwrap_or(0);
+        match left_bits.cmp(&(right_bits + shift)) {
+            Ordering::Equal => left.cmp(&(right.1 << shift)),
+            other => other,
+        }
+    } else {
+        let shift = exponent.unsigned_abs();
+        match (left_bits + shift).cmp(&right_bits) {
+            Ordering::Equal => comparison_shift(left, shift).cmp(&right),
+            other => other,
+        }
+    };
+    Some(if negative { order.reverse() } else { order })
+}
+
+/// A bounded 256-bit comparison intermediate; the caller checked its bit length.
+fn comparison_shift(value: u128, shift: u32) -> (u128, u128) {
+    match shift {
+        0 => (0, value),
+        1..=127 => (value >> (128 - shift), value << shift),
+        128 => (value, 0),
+        _ => (value << (shift - 128), 0),
+    }
+}
+
+/// Exact 128-by-128 multiplication without heap-backed big integers.
+fn comparison_product(a: u128, b: u128) -> (u128, u128) {
+    const MASK: u128 = u64::MAX as u128;
+    let (a_hi, a_lo) = (a >> 64, a & MASK);
+    let (b_hi, b_lo) = (b >> 64, b & MASK);
+    let low = a_lo * b_lo;
+    let (middle, carry) = (a_hi * b_lo).overflowing_add(a_lo * b_hi);
+    let (low, carry_low) = low.overflowing_add(middle << 64);
+    let high = a_hi * b_hi + (middle >> 64) + (u128::from(carry) << 64) + u128::from(carry_low);
+    (high, low)
+}
+
 /// Exact order of an integer and a float: -1, 0, 1, or 2 when unordered.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_int_float_compare(

@@ -4149,3 +4149,31 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_json(
 #[cfg(test)]
 #[path = "lib_test.rs"]
 mod lib_test;
+
+/// Enter one native Faber frame; the runner's limit includes the entry frame.
+///
+/// # Safety
+/// `arena` is the current run's live root arena.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_call_enter(arena: *const Arena) {
+    // SAFETY: caller supplies its live arena, used by one host thread.
+    let depth = unsafe { &(*arena).call_depth };
+    if depth.get() >= 10_000 {
+        exit_trap(
+            "call depth limit of 10000 exceeded",
+            radix_runtime_contract::trap::TrapKind::ProgramLogic,
+        );
+    }
+    depth.set(depth.get() + 1);
+}
+
+/// Leave a native Faber frame, including a recoverable alternate exit.
+///
+/// # Safety
+/// `arena` is live and this frame has a matching call-enter.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_call_leave(arena: *const Arena) {
+    // SAFETY: caller supplies its live arena, used by one host thread.
+    let depth = unsafe { &(*arena).call_depth };
+    depth.set(depth.get() - 1);
+}

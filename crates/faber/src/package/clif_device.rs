@@ -858,14 +858,16 @@ fn has_host_tensors(validated: &radix_mir::ValidatedMir<'_>) -> bool {
                         }
                         radix_mir::MirStatementKind::RuntimeCall { call, .. } => matches!(
                             call.intrinsic,
-                            radix_mir::MirIntrinsic::Collection(
-                                radix_mir::MirCollectionOp::TensorCreate
-                                    | radix_mir::MirCollectionOp::TensorFlatten
-                                    | radix_mir::MirCollectionOp::TensorFromFlat
-                                    | radix_mir::MirCollectionOp::TensorGet
-                                    | radix_mir::MirCollectionOp::TensorSet
-                                    | radix_mir::MirCollectionOp::TensorShape
-                            )
+                            radix_mir::MirIntrinsic::TensorShapeCheck(_)
+                                | radix_mir::MirIntrinsic::TensorShapeSize(_)
+                                | radix_mir::MirIntrinsic::Collection(
+                                    radix_mir::MirCollectionOp::TensorCreate
+                                        | radix_mir::MirCollectionOp::TensorFlatten
+                                        | radix_mir::MirCollectionOp::TensorFromFlat
+                                        | radix_mir::MirCollectionOp::TensorGet
+                                        | radix_mir::MirCollectionOp::TensorSet
+                                        | radix_mir::MirCollectionOp::TensorShape
+                                )
                         ),
                         _ => false,
                     })
@@ -1288,11 +1290,15 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_FLATTEN.name, tensor_flatten as *const u8),
         (device::TENSOR_LENGTH.name, tensor_length as *const u8),
         (device::TENSOR_GET.name, tensor_get as *const u8),
+        (device::TENSOR_GET_RANK1.name, tensor_get_rank1 as *const u8),
         (device::TENSOR_GET_OPT.name, tensor_get_opt as *const u8),
         (device::TENSOR_SET.name, tensor_set as *const u8),
         (device::TENSOR_FILL.name, tensor_fill as *const u8),
         (device::TENSOR_COPY_INTO.name, tensor_copy_into as *const u8),
         (device::TENSOR_RESHAPE.name, tensor_reshape as *const u8),
+        (device::TENSOR_EXPAND.name, tensor_expand as *const u8),
+        (device::TENSOR_TRANSPOSE.name, tensor_transpose as *const u8),
+        (device::TENSOR_MEAN.name, tensor_mean as *const u8),
         (
             device::TENSOR_MATERIALIZE.name,
             tensor_materialize as *const u8,
@@ -2073,6 +2079,34 @@ unsafe extern "C" fn tensor_get(arena: *const Arena, handle: i64, index: *mut Li
         match borrow.value_at(offset) {
             Some(value) => value_cell(arena, state, &value).1,
             None => match borrow.take_residency_error() {
+                Some(error) => fail_run(arena, state, &error),
+                None => trap(arena, ERR_ACCIPE_INVALID_INDEX),
+            },
+        }
+    })
+}
+
+/// Checked rank-one host projection without a temporary coordinate list.
+///
+/// # Safety
+/// The arena is live and the handle names a registered tensor.
+unsafe extern "C" fn tensor_get_rank1(arena: *const Arena, handle: i64, index: i64) -> i64 {
+    // SAFETY: generated code passes its live root arena.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        let tensor = lookup_tensor(arena, state, handle);
+        let tensor = tensor.borrow();
+        let [extent] = tensor.shape.as_slice() else {
+            trap(arena, ERR_ACCIPE_INVALID_INDEX);
+        };
+        if index < 0 || index >= *extent {
+            trap(arena, ERR_ACCIPE_INVALID_INDEX);
+        }
+        let index =
+            usize::try_from(index).unwrap_or_else(|_| trap(arena, ERR_ACCIPE_INVALID_INDEX));
+        match tensor.value_at(index) {
+            Some(value) => value_cell(arena, state, &value).1,
+            None => match tensor.take_residency_error() {
                 Some(error) => fail_run(arena, state, &error),
                 None => trap(arena, ERR_ACCIPE_INVALID_INDEX),
             },
@@ -3108,6 +3142,72 @@ unsafe extern "C" fn tensor_reshape(arena: *const Arena, handle: i64, shape: *mu
             .reshaped_view(shape)
             .unwrap_or_else(|| trap(arena, "tensor reshape requires a layout-preserving view"));
         tensor_handle(state, &Rc::new(RefCell::new(view)))
+    })
+}
+
+/// Broadcast as a shared-storage view; no cells are copied or downloaded.
+///
+/// # Safety
+/// The arena, tensor handle and shape list are live for the call.
+unsafe extern "C" fn tensor_expand(arena: *const Arena, handle: i64, shape: *mut List) -> i64 {
+    // SAFETY: generated code passes its live root arena.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        collect_if_due(arena, state, &[handle]);
+        let shape = shape_from_list(arena, shape, ERR_CREA_INVALID_SHAPE);
+        let source = lookup_tensor(arena, state, handle);
+        let view = source
+            .borrow()
+            .expanded_view(shape)
+            .unwrap_or_else(|| trap(arena, "tensor expanded shape is incompatible with receiver"));
+        tensor_handle(state, &Rc::new(RefCell::new(view)))
+    })
+}
+
+/// Transpose the last two axes as a shared-storage view, without a readback.
+///
+/// # Safety
+/// The arena and tensor handle are live for the call.
+unsafe extern "C" fn tensor_transpose(arena: *const Arena, handle: i64) -> i64 {
+    // SAFETY: generated code passes its live root arena.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        collect_if_due(arena, state, &[handle]);
+        let source = lookup_tensor(arena, state, handle);
+        let source = source.borrow();
+        let view = source
+            .transposed_view()
+            .unwrap_or_else(|| trap(arena, "tensor transpose view is invalid"));
+        tensor_handle(state, &Rc::new(RefCell::new(view)))
+    })
+}
+
+/// Mean uses binary64 accumulation in logical order, including NaN for empty input.
+///
+/// # Safety
+/// The arena and tensor handle are live for the call.
+#[allow(clippy::cast_precision_loss)]
+unsafe extern "C" fn tensor_mean(arena: *const Arena, handle: i64) -> f64 {
+    // SAFETY: generated code passes its live root arena.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        let source = lookup_tensor(arena, state, handle);
+        let source = source.borrow();
+        let length = source
+            .logical_len()
+            .unwrap_or_else(|| trap(arena, "tensor logical layout is invalid"));
+        let mut sum = 0.0;
+        for index in 0..length {
+            let value =
+                source
+                    .value_at(index)
+                    .unwrap_or_else(|| match source.take_residency_error() {
+                        Some(error) => fail_run(arena, state, &error),
+                        None => trap(arena, "tensor logical layout is invalid"),
+                    });
+            sum += value_as_float(arena, &value);
+        }
+        sum / length as f64
     })
 }
 
