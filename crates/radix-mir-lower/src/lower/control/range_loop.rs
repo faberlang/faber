@@ -593,7 +593,7 @@ impl FunctionBuilder<'_> {
                 .and_then(|floor| (start <= floor).then_some(true)),
             _ => None,
         };
-        RangeFacts { step, ascends }
+        RangeFacts { step, ascends, specialize_direction: self.device_role.is_some() }
     }
 
     /// The least value a range end can hold, when its expression bounds it.
@@ -1073,6 +1073,9 @@ pub(super) enum StepFact {
 pub(super) struct RangeFacts {
     step: StepFact,
     ascends: Option<bool>,
+    /// Direction-only fast paths target device functions; applying them to ordinary
+    /// scalar host loops changes their backend CFG shape.
+    specialize_direction: bool,
 }
 
 impl RangeFacts {
@@ -1085,7 +1088,9 @@ impl RangeFacts {
     /// The walk ascends with a positive stride, so it needs no sign test and
     /// no descending arm.
     pub(super) fn ascending_walk(self) -> bool {
-        self.ascends == Some(true) && (matches!(self.step, StepFact::Default) || self.positive_step())
+        self.specialize_direction
+            && self.ascends == Some(true)
+            && (matches!(self.step, StepFact::Default) || self.positive_step())
     }
 
     /// An exclusive ascending unit walk cannot overflow its carrier: the
