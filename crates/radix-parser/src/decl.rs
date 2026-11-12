@@ -719,7 +719,7 @@ impl Parser {
             None
         } else {
             let first = self.current_span();
-            let ty = self.parse_type()?;
+            let ty = self.parse_type_before_name()?;
             // A lone word read as a type and followed by an initializer
             // operator was the name: the type slot is missing.
             if let TypeExprKind::Named(ident, args) = &ty.kind
@@ -1585,7 +1585,7 @@ impl Parser {
 
             let rest = self.eat_keyword_ident(TokenKind::Ceteri);
             let axis = self.parse_axis_marker();
-            let ty = self.parse_type()?;
+            let ty = self.parse_type_before_name()?;
 
             let name = if self.check(&TokenKind::Question) {
                 let span = self.advance().span;

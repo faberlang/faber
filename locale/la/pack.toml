@@ -1186,6 +1186,10 @@ help = "write `{bare}`, not `{form}`; a width marker is its own type"
 message = "ambitus utrumque finem requirit"
 help = "scribe utrumque finem spatiis: 0 ‥ 8 aut 0 … 7; ∞ aut -∞ terminum omittit"
 
+[diagnostics.PARSE040.issues.nullable_type_suffix_retired]
+message = "`?` suffixum typi nullabilis non est; scribe `{replacement}`"
+help = "typus nullabilis forma unionis scribitur: `{replacement}`"
+
 [diagnostics.PARSE040.issues.iuncta_arity_exceeded]
 message = "iuncta arity {count} exceeds maximum of 16; use a genus instead"
 help = "reduce the iuncta arity to 16 or fewer, or declare a genus for more fields"
@@ -1196,7 +1200,7 @@ help = "utere scriptura typi in hac lectoris lingua declarata{?expected|: '|'}"
 
 [diagnostics.PARSE040.issues.null_value_in_type_position]
 message = "'{value}' est valor nullus, non typus"
-help = "typus nullus est '{type}'; scribe '{type}' ubi typus requiritur"
+help = "typus nullus est '{type}'; scribe '{type}' cum typus requiritur"
 
 [diagnostics.PARSE040.issues.est_value_literal_names_equality]
 message = "`est` typos probat; '{value}' est valor"
@@ -1891,7 +1895,7 @@ help = "parametrum omitte et coordinatam iterationis per `{apud}` in ansa `{filu
 
 [diagnostics.SEM008.issues.nucleum_recovery]
 message = "corpus nuclei tractatorem localem ('{construct}') ponere non potest"
-help = "errorem ad vocationem lancientem perveniat, ubi hospes eum tractat"
+help = "errorem ad vocationem lancientem perveniat, et hospes eum tractat"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
 message = "conditio latitudinis {width} in nucleo capi non potest: nullus valor quem gignit capitur"
@@ -3263,7 +3267,7 @@ help = "choose one of the allowed type arguments for this generic parameter"
 
 [diagnostics.SEM011.issues.signature_extent_bare_value_name]
 message = "parametrum valoris {param} locum figurae in signatura tenere non potest"
-help = "parametrum genericum `<magnitudo {param}>` crea et in figura adhibe, aut scribe `magnitudo {param}` ubi elevatio temporis executio intenditur"
+help = "parametrum genericum `<magnitudo {param}>` crea et in figura adhibe, aut scribe `magnitudo {param}` si elevatio temporis executionis intenditur"
 
 [diagnostics.SEM011.issues.generic_type_arg_sort]
 message = "generic parameter {param} expects {expected}, but the positional argument has the other kind"
@@ -4987,11 +4991,11 @@ help = "scribe `{varia} {name} ← {copy} {binding}` pro valore independente, au
 
 [diagnostics.SEM066]
 message = "`copy` recusatur: {head} duplicari non potest{?path| — semita membrorum est `|`}"
-help = "{head} res cum identitate est: valorem sine `{copy}` communicato, aut rem cum `{own}` suscipe ubi accipiens eam possidere potest"
+help = "{head} res cum identitate est: valorem sine `{copy}` communicato, aut rem cum `{own}` suscipe si accipiens eam possidere potest"
 
 [diagnostics.SEM066.issues.copy_nonduplicable_member]
 message = "`copy` recusatur: {head} duplicari non potest{?path| — semita membrorum est `|`}"
-help = "{head} res cum identitate est: valorem sine `{copy}` communicato, aut rem cum `{own}` suscipe ubi accipiens eam possidere potest"
+help = "{head} res cum identitate est: valorem sine `{copy}` communicato, aut rem cum `{own}` suscipe si accipiens eam possidere potest"
 
 [diagnostics.WARN001]
 message = "unused variable"
@@ -5861,7 +5865,7 @@ help = "Causam inspice et forma nuclei utere quam machina electa sustinet."
 
 [diagnostics.INFO001.issues.avoidable_sync]
 message = "kernel `{kernel}`: its {kind} across the {partitions} partitions is avoidable: {avoidable} ({reason})"
-help = "Sequere causam inspectionis ut dependentiam invenias. Lectiones et scripturas per partitiones divisas intra singulas vias contine, et dispositionibus bufferorum congruentibus utere ubi fieri potest."
+help = "Sequere causam inspectionis ut dependentiam invenias. Lectiones et scripturas per partitiones divisas intra singulas vias contine, et dispositionibus bufferorum congruentibus utere si fieri potest."
 
 [diagnostics.PKG001.issues.evm_unsupported]
 message = "Experimentum EVM recusat {shape} ({reason})"

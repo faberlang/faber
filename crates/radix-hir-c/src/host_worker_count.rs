@@ -21,7 +21,15 @@ pub fn with_host_worker_count(code: String, count: HostWorkerCount) -> String {
             workers.get()
         ),
     };
-    let code = format!("{declaration}{code}");
+    let start = "/* faber worker policy begin */\n";
+    let end = "/* faber worker policy end */\n";
+    let mut code = code;
+    if let Some(begin) = code.find(start)
+        && let Some(finish) = code[begin..].find(end)
+    {
+        code.replace_range(begin..begin + finish + end.len(), "");
+    }
+    let code = format!("{start}{declaration}{end}{code}");
     let Some(main) = code.find("int main(") else {
         return code;
     };
@@ -29,7 +37,11 @@ pub fn with_host_worker_count(code: String, count: HostWorkerCount) -> String {
         return code;
     };
     let initializer = "\n    unsigned int faberGeneratedWorkerCount = faber_generated_worker_count();\n    (void)faberGeneratedWorkerCount;";
-    code[..=open].to_owned() + initializer + &code[open + 1..]
+    if code.contains(initializer) {
+        code
+    } else {
+        code[..=open].to_owned() + initializer + &code[open + 1..]
+    }
 }
 
 #[cfg(test)]

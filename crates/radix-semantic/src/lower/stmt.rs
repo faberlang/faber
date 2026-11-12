@@ -1031,11 +1031,10 @@ impl Lowerer<'_> {
     /// Compile-time identifier initializers enter `lower_compile_time_initializer`,
     /// which tracks embed legality and recognizes whole-initializer `praefixum`.
     ///
-    /// A wildcard creates no local: its initializer becomes an expression statement
-    /// and its annotation/mutability/await spelling is stored in a discard witness
-    /// keyed by that expression's ID. A missing wildcard initializer supplies an
-    /// error expression without a diagnostic here. Array/object bindings diagnose
-    /// missed expansion and also return an error expression.
+    /// A wildcard or name hole creates no local: its initializer becomes an expression statement
+    /// and its annotation/mutability/await spelling is stored in a discard witness keyed by that
+    /// expression's ID. A missing initializer supplies an error expression without a diagnostic
+    /// here. Array/object bindings diagnose missed expansion and also return an error expression.
     fn lower_var_stmt(&mut self, decl: &radix_syntax::VarDecl) -> HirStatementKind {
         match &decl.binding {
             radix_syntax::BindingPattern::Ident(ident) => {

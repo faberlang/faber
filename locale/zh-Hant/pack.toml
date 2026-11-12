@@ -366,6 +366,10 @@ help = "請將註解放在完整陳述式或左大括號之後；不要放在尚
 message = "無法重新產生原始碼"
 help = "請先修復重新產生問題，再進行格式化或轉換"
 
+[diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
+message = "C 常數初始化中存在循環相依：{cycle}"
+help = "打破此循環，使每個常數在其所讀取的常數之後初始化"
+
 [diagnostics.PARSE000]
 message = "剖析時發生詞法分析器錯誤"
 help = "先修正詞法分析器錯誤；剖析會從乾淨的標記繼續"
@@ -993,6 +997,10 @@ help = "寫 `{bare}`，不要寫 `{form}`；寬度標記本身就是型別"
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "範圍需要兩個端點"
 help = "寫出兩個端點，例如 0 ‥ 8 或 0 … 7；某一側無界時用 ∞ 或 -∞"
+
+[diagnostics.PARSE040.issues.nullable_type_suffix_retired]
+message = "`?` 不是可空型別後綴；請寫 `{replacement}`"
+help = "可空型別使用聯集形式 `{replacement}`"
 
 [diagnostics.PARSE040.issues.wrong_locale_type]
 message = "型別 '{type}' 未在此讀者語言介面上宣告"

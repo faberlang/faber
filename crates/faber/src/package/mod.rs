@@ -58,6 +58,9 @@ pub(crate) mod composite_plan;
 #[cfg(feature = "device-runtime")]
 mod device;
 mod device_eligibility_report;
+#[cfg(all(feature = "runner", feature = "device", feature = "device-runtime"))]
+/// Stable device KIR, target text and migration diffs (compile-time only).
+pub mod device_kernels;
 mod dispatch;
 mod embedded_locale;
 /// Extraction of runtime support sources embedded in this binary.
