@@ -216,13 +216,9 @@ fn gaps_keep_storage_order() {
 
     let verdict = classify_with_types(&program, &types);
     let gaps = verdict.gaps();
-    assert_eq!(
-        gaps.len(),
-        1,
-        "one unsupported collection expected: {gaps:?}"
-    );
-    assert_eq!(gaps[0].shape(), "collection value");
-    assert_eq!(gaps[0].slug(), SLUG_CLIF_SUBSET);
+    assert_eq!(gaps.len(), 1, "one device gap expected: {gaps:?}");
+    assert_eq!(gaps[0].shape(), "device value");
+    assert_eq!(gaps[0].slug(), SLUG_CLIF_POLICY);
 
     let policy_program = single_function(FunctionShape {
         params: Vec::new(),
