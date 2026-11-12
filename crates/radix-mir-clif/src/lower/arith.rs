@@ -428,11 +428,21 @@ impl FunctionLower<'_, '_> {
         Ok((value, rep))
     }
 
-    /// Unsigned quotient or remainder of two 64-bit patterns; a zero divisor fails.
     pub(super) fn unsigned_div(&mut self, a: Value, b: Value, remainder: bool) -> Lowered<Value> {
+        self.unsigned_div_with_message(a, b, remainder, "numerus division failed")
+    }
+
+    /// Unsigned quotient or remainder with a caller-specific zero-divisor diagnostic.
+    pub(super) fn unsigned_div_with_message(
+        &mut self,
+        a: Value,
+        b: Value,
+        remainder: bool,
+        zero_message: &'static str,
+    ) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
-        self.trap_if(is_zero, "numerus division failed")?;
+        self.trap_if(is_zero, zero_message)?;
         Ok(if remainder {
             self.builder.ins().urem(a, b)
         } else {
@@ -722,14 +732,11 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<(Value, Rep)> {
         let (mut a, a_rep) = self.scalar_wide(lhs)?;
         let (mut b, b_rep) = self.scalar_wide(rhs)?;
-        let is_modular = |ty: MirType| {
-            matches!(
-                resolve(self.state.input.types, ty.semantic_id()),
-                Type::ModularWord(_)
-            )
-        };
-        let modular_word = self.operand_type(lhs).is_ok_and(is_modular)
-            || self.operand_type(rhs).is_ok_and(is_modular);
+        let modular_reduction = [lhs, rhs].into_iter().find_map(|operand| {
+            self.operand_type(operand)
+                .ok()
+                .and_then(|ty| self.word_reduction(ty))
+        });
         if matches!((a_rep, b_rep), (Rep::Inf, Rep::Dec) | (Rep::Dec, Rep::Inf))
             && matches!(
                 op,
@@ -774,15 +781,36 @@ impl FunctionLower<'_, '_> {
         {
             return self.inf_binary(op, (a, a_rep), (b, b_rep));
         }
-        if modular_word
+        if let Some(reduction) = modular_reduction
             && matches!(op, MirBinOp::Div | MirBinOp::Mod)
             && a_rep == Rep::Int
             && b_rep == Rep::Int
         {
-            return Ok((
-                self.floor_div_with_message(a, b, op == MirBinOp::Mod, "modulus division failed")?,
-                Rep::Int,
-            ));
+            // `scalar_wide` can leave U64 patterns in I128 temporaries. Materialize the
+            // modular operands in their word carrier before emitting the I64 division.
+            let a = if self.is_wide(a) {
+                self.builder.ins().ireduce(types::I64, a)
+            } else {
+                a
+            };
+            let b = if self.is_wide(b) {
+                self.builder.ins().ireduce(types::I64, b)
+            } else {
+                b
+            };
+            let a = self.reduce_word(a, reduction);
+            let b = self.reduce_word(b, reduction);
+            let result = if reduction == Reduction::Pattern64 {
+                self.unsigned_div_with_message(
+                    a,
+                    b,
+                    op == MirBinOp::Mod,
+                    "modulus division failed",
+                )?
+            } else {
+                self.floor_div_with_message(a, b, op == MirBinOp::Mod, "modulus division failed")?
+            };
+            return Ok((self.reduce_word(result, reduction), Rep::Int));
         }
         if matches!(
             (a_rep, b_rep),
