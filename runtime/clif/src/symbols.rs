@@ -161,6 +161,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(root, __faber_clif_v1_wide_mul),
         sym!(dec, __faber_clif_v1_dec_binary),
         sym!(dec, __faber_clif_v1_dec_compare),
+        sym!(dec, __faber_clif_v1_dec_float_compare),
         sym!(dec, __faber_clif_v1_dec_from_float),
         sym!(dec, __faber_clif_v1_dec_from_int),
         sym!(dec, __faber_clif_v1_dec_from_text),

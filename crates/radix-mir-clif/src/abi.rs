@@ -1181,6 +1181,12 @@ pub const DEC_COMPARE: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, Ptr],
     ret: Some(I32),
 };
+/// Exact decimal/binary64 order: -1, 0, 1, or 2 for unordered NaN.
+pub const DEC_FLOAT_COMPARE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dec_float_compare",
+    params: &[Ptr, F64],
+    ret: Some(I32),
+};
 /// A decimal rounded half-even to a scale-8 `d64` slot, or null if its scaled
 /// carrier does not fit `i64`. Does not set [`PARSE_STATUS`]; a failed implicit
 /// store is reported separately through [`DEC_TRAP_STORE`].
@@ -2331,6 +2337,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_SUM_DEC,
     DEC_NEG,
     DEC_COMPARE,
+    DEC_FLOAT_COMPARE,
     DEC_STORE,
     DEC_TEXT,
     DEC_TRAP_STORE,

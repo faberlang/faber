@@ -223,6 +223,29 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Mod => Some(4),
             _ => None,
         };
+        if arithmetic.is_none()
+            && matches!(
+                (lhs.1, rhs.1),
+                (Rep::Dec, Rep::Float) | (Rep::Float, Rep::Dec)
+            )
+        {
+            let (decimal, float, flipped) = if lhs.1 == Rep::Dec {
+                (lhs.0, rhs.0, false)
+            } else {
+                (rhs.0, lhs.0, true)
+            };
+            let order = self
+                .call_runtime(&abi::DEC_FLOAT_COMPARE, &[decimal, float])?
+                .ok_or_else(|| Decline::new("decimal float comparison result"))?;
+            let op = match (op, flipped) {
+                (MirBinOp::Lt, true) => MirBinOp::Gt,
+                (MirBinOp::Gt, true) => MirBinOp::Lt,
+                (MirBinOp::LtEq, true) => MirBinOp::GtEq,
+                (MirBinOp::GtEq, true) => MirBinOp::LtEq,
+                (other, _) => other,
+            };
+            return self.numeric_comparison_result(op, order);
+        }
         let a = self.decimal_operand(lhs.0, lhs.1, arithmetic.is_some())?;
         let b = self.decimal_operand(rhs.0, rhs.1, arithmetic.is_some())?;
         if let Some(code) = arithmetic {
@@ -271,6 +294,11 @@ impl FunctionLower<'_, '_> {
         let order = self
             .call_runtime(&abi::INT_FLOAT_COMPARE, &[int, float])?
             .ok_or_else(|| Decline::new("comparison result"))?;
+        self.numeric_comparison_result(op, order)
+    }
+
+    /// Compare an exact runtime order; unordered (2) is unequal and orders nowhere.
+    fn numeric_comparison_result(&mut self, op: MirBinOp, order: Value) -> Lowered<(Value, Rep)> {
         let at = |this: &mut Self, cc: IntCC, value: i64| {
             let value = this.builder.ins().iconst(types::I32, value);
             this.builder.ins().icmp(cc, order, value)

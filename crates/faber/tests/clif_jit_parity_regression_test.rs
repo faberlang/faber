@@ -514,3 +514,23 @@ fn cursor_conversation_shape_and_numeric_corpus_rows_execute_natively() {
         assert_eq!(summary["status"], "pass", "{case}: {stdout}");
     }
 }
+
+#[test]
+fn projected_decimals_compare_with_floats_without_rounding_them_to_d64() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let path = dir.path().join("decimal-order.fab");
+    fs::write(
+        &path,
+        "main {\n    let list<d64> xs ← [0.1, -0.1, 0.0]\n    let f64 positive ← 0.1\n    let f64 negative ← -0.1\n    let f64 tiny ← 0.000000000001\n    let f64 huge ← 1e100\n    print xs[0] ≺ positive\n    print positive ≻ xs[0]\n    print xs[0] ≅ positive\n    print positive ≅ xs[0]\n    print xs[1] ≻ negative\n    print negative ≺ xs[1]\n    print xs[2] ≺ tiny\n    print tiny ≻ xs[2]\n    print xs[0] ≺ huge\n    print huge ≻ xs[0]\n    print xs[0] ≤ positive\n    print positive ≥ xs[0]\n    print xs[0] ≥ positive\n    print positive ≤ xs[0]\n}\n",
+    )
+    .expect("fixture");
+    let runner = run(&path, "runner");
+    let jit = run(&path, "clif-jit");
+    assert_eq!(runner.status.code(), Some(0), "{runner:?}");
+    assert_eq!(jit.status.code(), Some(0), "{jit:?}");
+    assert_eq!(
+        runner.stdout,
+        b"true\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\nfalse\n"
+    );
+    assert_eq!(jit.stdout, runner.stdout);
+}
