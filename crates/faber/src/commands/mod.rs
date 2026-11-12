@@ -25,7 +25,7 @@ mod check_air;
 #[path = "check_air_test.rs"]
 mod check_air_test;
 mod check_library;
-#[cfg(all(test, feature = "hir-faber"))]
+#[cfg(test)]
 #[path = "check_library_test.rs"]
 mod check_library_test;
 #[cfg(all(test, feature = "hir-faber"))]
@@ -34,12 +34,12 @@ mod check_test;
 mod convert;
 mod corpus;
 mod cost;
-#[cfg(all(test, feature = "hir-faber"))]
+#[cfg(test)]
 #[path = "cost_test.rs"]
 mod cost_test;
 mod doc;
 mod doctor;
-#[cfg(all(test, feature = "hir-faber"))]
+#[cfg(test)]
 #[path = "doctor_test.rs"]
 mod doctor_test;
 mod emit;
