@@ -919,14 +919,18 @@ static inline void faber_regex_builder_match(faber_regex_builder *builder,
     faber_regex_builder_append(builder, input + start, end - start);
 }
 
+static inline void faber_regex_validate(const faber_regex *value) {
+    if (value == NULL) faber_trap("regex matcher received no regex");
+    if (value->error != NULL || value->translated == NULL) faber_trap("regex syntax error");
+}
+
 static inline regex_t faber_regex_compile(const faber_regex *value) {
     regex_t compiled;
     int flags = REG_EXTENDED;
     const char *pattern;
     int result;
     faber_regex_init_locale();
-    if (value == NULL) faber_trap("regex matcher received no regex");
-    if (value->error != NULL || value->translated == NULL) faber_trap("regex syntax error");
+    faber_regex_validate(value);
     if ((value->options & FABER_REGEX_CASE_INSENSITIVE) != 0) flags |= REG_ICASE;
     if ((value->options & FABER_REGEX_MULTILINE) != 0) flags |= REG_NEWLINE;
     /* POSIX ERE rejects an empty pattern; an empty capture has the same zero-width match. */
@@ -1243,6 +1247,7 @@ static inline void faber_regex_variants_free(faber_regex_variants *variants) {
 }
 
 static inline regex_t faber_regex_compile_posix(const faber_regex *value) {
+    faber_regex_validate(value);
     if (faber_regex_needs_ordered(value->translated, value->options)) {
         faber_trap("regex selection semantics are unsupported for this operation");
     }
@@ -1263,6 +1268,7 @@ static inline faber_match *faber_regex_find(faber_arena *arena, const faber_rege
     regex_t compiled;
     size_t group_count;
     regmatch_t *groups;
+    faber_regex_validate(value);
     if (!faber_regex_needs_ordered(value->translated, value->options)) {
         compiled = faber_regex_compile(value);
         group_count = value->translated[0] == '\0' ? 1 : compiled.re_nsub + 1;
