@@ -207,6 +207,21 @@ pub(super) fn run_default_kernel_package(
 
 type JitStatsReporter = Rc<dyn Fn(DeviceRunReceipt, Option<radix_mir_runner::RunnerStats>, i32)>;
 
+/// Preparation and image-build clocks retained by the JIT bridge until device completion.
+#[derive(Debug, Clone, Copy, Default)]
+struct JitBuildPhases {
+    prepare_ns: u64,
+    package_analysis_ns: u64,
+    mir_lowering_ns: u64,
+    image_build_ns: u64,
+    image_kernel_count: u64,
+    image_build_ns_per_kernel: u64,
+    image_emission_ns: u64,
+    image_ptx_compile_ns: u64,
+    metal_pipeline_compile_ns: u64,
+    module_compile_ns: u64,
+}
+
 /// Which command route drives the bridge, and so when it reports and what a refusal means.
 #[derive(Clone)]
 enum Route<'a> {
@@ -336,16 +351,16 @@ fn run_clif_jit_on_device_with(
     let prepare_started = Instant::now();
     let mut host = radix_mir_runner::StdioHost::with_argumenta(program_args.to_vec());
     let args = program_args.to_vec();
-    let outcome = radix::program::mir::with_interpreted_bound_package_mir(
+    let preparation_started = std::time::Instant::now();
+    let outcome = radix::program::mir::with_interpreted_bound_package_mir_with_timing(
         config,
         &input_path,
         &mut host,
         &crate::package::mir::faber_mir_seams(),
-        |lowered, validated, exit_code, _host| {
-            let prepare_ns = wall_nanoseconds(prepare_started);
-            if !crate::package::mir::lowered_declares_kernels(lowered)
-                || !has_reachable_kernels(validated)
-            {
+        |lowered, validated, exit_code, _host, preparation_timing| {
+            let prepare_ns =
+                u64::try_from(preparation_started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            if !crate::package::mir::lowered_declares_kernels(lowered) {
                 if matches!(
                     &route,
                     Route::Default {
@@ -417,6 +432,8 @@ fn run_clif_jit_on_device_with(
                 shape,
                 &route,
                 emit,
+                preparation_timing,
+                prepare_ns,
             ) {
                 Ok(never) => Ok(DeviceJitOutcome::Ran(never)),
                 Err(BoundFailure::Failed(diagnostics)) => Ok(DeviceJitOutcome::Failed(diagnostics)),
@@ -525,6 +542,8 @@ fn run_bound_clif_jit_on_device(
     shape: CpuDeviceShape,
     route: &Route<'_>,
     emit: EmitHost,
+    preparation_timing: radix::program::mir::MirPreparationTiming,
+    prepare_ns: u64,
 ) -> Result<Infallible, BoundFailure> {
     let PreparedJitHost {
         validated,
@@ -591,6 +610,23 @@ fn run_bound_clif_jit_on_device(
         .map_err(|diagnostics| {
         BoundFailure::Failed(clif_jit_refusal_diagnostics(input, validated, diagnostics))
     })?;
+    let image_kernel_count = dispatcher.image_kernel_count;
+    let build_phases = JitBuildPhases {
+        prepare_ns,
+        package_analysis_ns: preparation_timing.package_analysis_ns,
+        mir_lowering_ns: preparation_timing.mir_lowering_ns,
+        image_build_ns: dispatcher.image_build_ns,
+        image_kernel_count,
+        image_build_ns_per_kernel: if image_kernel_count == 0 {
+            0
+        } else {
+            dispatcher.image_build_ns / image_kernel_count
+        },
+        image_emission_ns: dispatcher.image_timing.emission_ns,
+        image_ptx_compile_ns: dispatcher.image_timing.ptx_compile_ns,
+        metal_pipeline_compile_ns: dispatcher.metal_pipeline_compile_ns,
+        module_compile_ns: dispatcher.module_compile_ns,
+    };
     if let Some(refusal) = status_refusal {
         return Err(BoundFailure::Refused(vec![refusal]));
     }
@@ -656,6 +692,7 @@ fn run_bound_clif_jit_on_device(
         route.rendering().clone(),
         stats_reporter,
         specs,
+        build_phases,
     );
     BRIDGE.with(|bridge| {
         if let Some(state) = bridge.borrow_mut().as_mut() {
@@ -1073,6 +1110,8 @@ struct BridgeState {
     stats_reporter: Option<JitStatsReporter>,
     /// Startup and execution clocks, absent for host-only tensor bridges.
     timing: Option<JitRunTiming>,
+    /// Source preparation and device-image build phase clocks for this run.
+    build_phases: JitBuildPhases,
 }
 
 /// One dispatch target's by-value struct parameter: its definition and declaration-ordered
@@ -1235,8 +1274,9 @@ fn install(
     rendering: FailureRendering,
     stats_reporter: Option<JitStatsReporter>,
     specs: DispatchValueSpecs,
+    build_phases: JitBuildPhases,
 ) {
-    install_bridge(
+    install_bridge_with_build_phases(
         Some(dispatcher),
         args,
         report,
@@ -1244,6 +1284,7 @@ fn install(
         rendering,
         stats_reporter,
         specs,
+        build_phases,
     );
 }
 
@@ -1269,6 +1310,28 @@ fn install_bridge(
     stats_reporter: Option<JitStatsReporter>,
     specs: DispatchValueSpecs,
 ) {
+    install_bridge_with_build_phases(
+        dispatcher,
+        args,
+        report,
+        input,
+        rendering,
+        stats_reporter,
+        specs,
+        JitBuildPhases::default(),
+    );
+}
+
+fn install_bridge_with_build_phases(
+    dispatcher: Option<Rc<RefCell<SessionKernelDispatcher>>>,
+    args: Vec<String>,
+    report: bool,
+    input: PathBuf,
+    rendering: FailureRendering,
+    stats_reporter: Option<JitStatsReporter>,
+    specs: DispatchValueSpecs,
+    build_phases: JitBuildPhases,
+) {
     BRIDGE.with(|bridge| {
         *bridge.borrow_mut() = Some(BridgeState {
             dispatcher,
@@ -1282,6 +1345,7 @@ fn install_bridge(
             value_specs: specs,
             stats_reporter,
             timing: None,
+            build_phases,
         });
     });
 }
@@ -1404,6 +1468,7 @@ fn fail_run(arena: &Arena, state: &BridgeState, error: &radix_mir_runner::Runner
             &receipt,
             state.timing.as_ref(),
             error.exit_status(),
+            state.build_phases,
         );
     }
     let diagnostic = radix::program::mir::mir_diag(&state.input, error.message.clone())
@@ -4299,7 +4364,7 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
                 .map(|dispatcher| dispatcher.receipt())
                 .unwrap_or_else(|_| trap(arena, "kernel dispatcher is busy"));
             let exit = if leftover.is_some() { 70 } else { 0 };
-            emit_jit_device_stats(&reporter, &receipt, state.timing.as_ref(), exit);
+            emit_jit_device_stats(&reporter, &receipt, state.timing.as_ref(), exit, state.build_phases);
         }
         if let Some(fault) = leftover {
             trap(arena, &format!("unhandled kernel fault: {}", fault.text));
@@ -4314,6 +4379,7 @@ fn emit_jit_device_stats(
     receipt: &super::device::DispatcherReceipt,
     timing: Option<&JitRunTiming>,
     exit: i32,
+    phases: JitBuildPhases,
 ) {
     let runtime = receipt.runtime.clone();
     let gpu_timing = if runtime.timed_launch_count == 0 {
@@ -4325,10 +4391,17 @@ fn emit_jit_device_stats(
     };
     let device_receipt = DeviceRunReceipt {
         admit_ns: timing.map_or(0, |timing| timing.admit_ns),
-        prepare_ns: timing.map_or(0, |timing| timing.prepare_ns),
+        prepare_ns: timing.map_or(phases.prepare_ns, |timing| timing.prepare_ns),
         host_compile_ns: timing.map_or(0, |timing| timing.host_compile_ns),
-        image_build_ns: timing.map_or(0, |timing| timing.image_build_ns),
-        module_compile_ns: timing.map_or(0, |timing| timing.module_compile_ns),
+        package_analysis_ns: phases.package_analysis_ns,
+        mir_lowering_ns: phases.mir_lowering_ns,
+        image_build_ns: timing.map_or(phases.image_build_ns, |timing| timing.image_build_ns),
+        image_kernel_count: phases.image_kernel_count,
+        image_build_ns_per_kernel: phases.image_build_ns_per_kernel,
+        image_emission_ns: phases.image_emission_ns,
+        image_ptx_compile_ns: phases.image_ptx_compile_ns,
+        metal_pipeline_compile_ns: phases.metal_pipeline_compile_ns,
+        module_compile_ns: timing.map_or(phases.module_compile_ns, |timing| timing.module_compile_ns),
         execution_ns: timing.map_or(0, |timing| wall_nanoseconds(timing.execution_started)),
         runtime,
         uploads: receipt.transfers.uploads,

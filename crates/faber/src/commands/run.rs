@@ -455,7 +455,20 @@ fn default_engine_route(
                                 partitions: u32::try_from(partitions).unwrap_or(u32::MAX),
                             }
                         });
-                        artifact = artifact.with_engine("clif-jit", None, kernel_engine);
+                        artifact = artifact
+                            .with_engine("clif-jit", None, kernel_engine)
+                            .with_cold_start(run_stats::ColdStartMetadata {
+                                package_analysis_ns: device.package_analysis_ns,
+                                mir_lowering_ns: device.mir_lowering_ns,
+                                image_build_ns: device.image_build_ns,
+                                image_kernel_count: device.image_kernel_count,
+                                image_build_ns_per_kernel: device.image_build_ns_per_kernel,
+                                emission_ns: device.image_emission_ns,
+                                ptx_compile_ns: device.image_ptx_compile_ns,
+                                metal_pipeline_compile_ns: device.metal_pipeline_compile_ns,
+                                module_compile_ns: device.module_compile_ns,
+                                execution_ns: device.execution_ns,
+                            });
                         artifact.device = Some(run_stats::DeviceMetadata::from_receipt(&device));
                         let launch_note = format!(
                             "device: launches cpu={} gpu={} total={}",
@@ -711,7 +724,19 @@ fn interpret_path(
                         elapsed_wall_ms(started),
                         exit,
                     )
-                    .with_engine(host_engine, None, None);
+                    .with_engine(host_engine, None, None)
+                    .with_cold_start(run_stats::ColdStartMetadata {
+                        package_analysis_ns: outcome.timing.package_analysis_ns,
+                        mir_lowering_ns: outcome.timing.mir_lowering_ns,
+                        image_build_ns: 0,
+                        image_kernel_count: 0,
+                        image_build_ns_per_kernel: 0,
+                        emission_ns: 0,
+                        ptx_compile_ns: 0,
+                        metal_pipeline_compile_ns: 0,
+                        module_compile_ns: 0,
+                        execution_ns: 0,
+                    });
                     if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {
                         drop(archive);
                         run_stats::exit_for_emit_error("run statistics", &error);
@@ -824,7 +849,19 @@ fn interpret_path(
                         elapsed_wall_ms(started),
                         exit,
                     )
-                    .with_engine(host_engine, None, None);
+                    .with_engine(host_engine, None, None)
+                    .with_cold_start(run_stats::ColdStartMetadata {
+                        package_analysis_ns: outcome.timing.package_analysis_ns,
+                        mir_lowering_ns: outcome.timing.mir_lowering_ns,
+                        image_build_ns: 0,
+                        image_kernel_count: 0,
+                        image_build_ns_per_kernel: 0,
+                        emission_ns: 0,
+                        ptx_compile_ns: 0,
+                        metal_pipeline_compile_ns: 0,
+                        module_compile_ns: 0,
+                        execution_ns: 0,
+                    });
                     if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {
                         run_stats::exit_for_emit_error("run statistics", &error);
                     }

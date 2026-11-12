@@ -499,8 +499,22 @@ pub struct DeviceRunReceipt {
     pub prepare_ns: u64,
     /// Host JIT compilation wall time before execution; zero on interpreted host routes.
     pub host_compile_ns: u64,
+    /// Package semantic-analysis time, or zero when not supplied by a source preparation receipt.
+    pub package_analysis_ns: u64,
+    /// Qualification/linking/MIR-lowering/validation time, or zero when unavailable.
+    pub mir_lowering_ns: u64,
     /// Time spent building the per-kernel device image, in nanoseconds.
     pub image_build_ns: u64,
+    /// Emitted device-image kernel-unit count.
+    pub image_kernel_count: u64,
+    /// Amortized image build per emitted kernel unit, with shared work included.
+    pub image_build_ns_per_kernel: u64,
+    /// Backend artifact emission time inside image building.
+    pub image_emission_ns: u64,
+    /// PTX compilation time inside image building; zero outside CUDA.
+    pub image_ptx_compile_ns: u64,
+    /// Metal module and compute-pipeline construction wall time; zero on other backends.
+    pub metal_pipeline_compile_ns: u64,
     /// Wall time constructing the dispatcher and compiling its session modules, in nanoseconds;
     /// includes resource-layout preparation immediately before dispatcher construction.
     pub module_compile_ns: u64,
@@ -738,12 +752,12 @@ fn run_package_with_admitted_session<H: radix_mir_runner::Host + ?Sized>(
     // WHY: taken here, before the preparation call, so the closure can read
     // the analysis/lowering time before any device work starts.
     let route_start = std::time::Instant::now();
-    let outcome = radix::program::mir::with_interpreted_bound_package_mir(
+    let outcome = radix::program::mir::with_interpreted_bound_package_mir_with_timing(
         config,
         input,
         host,
         &faber_mir_seams(),
-        |lowered, validated, exit_code, host| {
+        |lowered, validated, exit_code, host, preparation_timing| {
             let prepare_ns = elapsed_nanoseconds(route_start.elapsed())
                 .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
             Ok(run_admitted_device_session(
@@ -755,6 +769,7 @@ fn run_package_with_admitted_session<H: radix_mir_runner::Host + ?Sized>(
                 host,
                 collect_stats,
                 prepare_ns,
+                preparation_timing,
             ))
         },
     )?;
@@ -838,12 +853,12 @@ pub fn run_package_on_gpu_session_if_kernels<
     // WHY: taken here, before the preparation call, so the closure can read
     // the analysis/lowering time before any device work starts.
     let route_start = std::time::Instant::now();
-    let prepared = radix::program::mir::with_interpreted_bound_package_mir(
+    let prepared = radix::program::mir::with_interpreted_bound_package_mir_with_timing(
         config,
         input,
         host,
         &faber_mir_seams(),
-        |lowered, validated, exit_code, host| {
+        |lowered, validated, exit_code, host, preparation_timing| {
             let prepare_ns = elapsed_nanoseconds(route_start.elapsed())
                 .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
             if !lowered_declares_kernels(lowered) {
@@ -860,6 +875,7 @@ pub fn run_package_on_gpu_session_if_kernels<
                 host,
                 collect_stats,
                 prepare_ns,
+                preparation_timing,
             ))
         },
     );
@@ -902,6 +918,7 @@ fn run_declared_kernels_on_device_session<H: radix_mir_runner::Host + ?Sized>(
     host: &mut H,
     collect_stats: bool,
     prepare_ns: u64,
+    preparation_timing: radix::program::mir::MirPreparationTiming,
 ) -> Result<Option<DeviceSessionRun>, DeviceSessionFailure> {
     let admitted = admit_device_session(input, selection, registry, shape)?;
     let receipt = admitted.receipt.clone();
@@ -914,6 +931,7 @@ fn run_declared_kernels_on_device_session<H: radix_mir_runner::Host + ?Sized>(
         host,
         collect_stats,
         prepare_ns,
+        preparation_timing,
     )
     .map(|(stats, phases)| Some(DeviceSessionRun::new(receipt.clone(), stats, phases)))
     .map_err(|failure| failure.into_session_failure(receipt))
@@ -1035,6 +1053,10 @@ pub struct DeviceRunPhases {
     admit_ns: u64,
     /// Preparation/binding/revalidation wall time before the device image is requested.
     prepare_ns: u64,
+    /// Package-analysis wall time from the source package analyzer.
+    pub package_analysis_ns: u64,
+    /// Qualification, linking, MIR lowering, and MIR validation wall time.
+    pub mir_lowering_ns: u64,
     /// Host time spent building the per-kernel device image, in nanoseconds.
     pub image_build_ns: u64,
     /// Host time of the image build spent emitting the backend artifact, in
@@ -1043,6 +1065,12 @@ pub struct DeviceRunPhases {
     /// Image-build wall time spent compiling the emitted NVVM module to PTX, in nanoseconds;
     /// zero when no PTX compilation occurs, including Metal and CPU images.
     pub image_ptx_compile_ns: u64,
+    /// Number of emitted kernel units included in the image build.
+    pub image_kernel_count: u64,
+    /// Amortized image-build time per emitted kernel unit; shared image work is included.
+    pub image_build_ns_per_kernel: u64,
+    /// Metal module/pipeline construction wall time within dispatcher setup; zero for other routes.
+    pub metal_pipeline_compile_ns: u64,
     /// Dispatcher setup and session-module compilation wall time, in nanoseconds, including
     /// the resource-layout preparation immediately before construction.
     pub module_compile_ns: u64,
@@ -1072,7 +1100,14 @@ impl DeviceRunPhases {
             admit_ns: self.admit_ns,
             prepare_ns: self.prepare_ns,
             host_compile_ns: 0,
+            package_analysis_ns: self.package_analysis_ns,
+            mir_lowering_ns: self.mir_lowering_ns,
             image_build_ns: self.image_build_ns,
+            image_kernel_count: self.image_kernel_count,
+            image_build_ns_per_kernel: self.image_build_ns_per_kernel,
+            image_emission_ns: self.image_emission_ns,
+            image_ptx_compile_ns: self.image_ptx_compile_ns,
+            metal_pipeline_compile_ns: self.metal_pipeline_compile_ns,
             module_compile_ns: self.module_compile_ns,
             execution_ns: self.execution_ns,
             runtime,
@@ -1112,7 +1147,9 @@ impl DeviceRunPhases {
 pub(crate) struct SessionDispatcher {
     pub(crate) dispatcher: std::rc::Rc<std::cell::RefCell<super::device::SessionKernelDispatcher>>,
     pub(crate) image_build_ns: u64,
-    image_timing: super::device::DeviceImageTiming,
+    pub(crate) image_timing: super::device::DeviceImageTiming,
+    pub(crate) image_kernel_count: u64,
+    pub(crate) metal_pipeline_compile_ns: u64,
     pub(crate) module_compile_ns: u64,
 }
 
@@ -1345,6 +1382,7 @@ on the CPU device",
     let fusions = std::mem::take(&mut image.fusions);
     let units: Vec<radix_mir::KernelUnit> =
         image.kernels.into_iter().map(|(_, unit)| unit).collect();
+    let image_kernel_count = u64::try_from(units.len()).unwrap_or(u64::MAX);
     let dispatcher_start = Instant::now();
     let fused_entries = fusions
         .iter()
@@ -1363,6 +1401,14 @@ on the CPU device",
         records,
     )
     .map_err(|error| vec![host_error_diagnostic(&error)])?;
+    let metal_pipeline_compile_ns = if matches!(
+        backend,
+        super::device::DeviceImageBackend::Metal | super::device::DeviceImageBackend::MetalSpanned
+    ) {
+        dispatcher.borrow().module_compile_ns()
+    } else {
+        0
+    };
     let module_compile_ns = elapsed_nanoseconds(dispatcher_start.elapsed())
         .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
     // Emission may omit/refuse only some kernels. Keep their source-facing names so reaching
@@ -1429,6 +1475,8 @@ on the CPU device",
         dispatcher,
         image_build_ns,
         image_timing,
+        image_kernel_count,
+        metal_pipeline_compile_ns,
         module_compile_ns,
     })
 }
@@ -1456,6 +1504,7 @@ pub(crate) fn run_admitted_device_session<H: radix_mir_runner::Host + ?Sized>(
     host: &mut H,
     collect_stats: bool,
     prepare_ns: u64,
+    preparation_timing: radix::program::mir::MirPreparationTiming,
 ) -> Result<(Option<radix_mir_runner::RunnerStats>, DeviceRunPhases), DeviceRunFailure> {
     let admit_ns = admitted.admit_ns;
     let trace_kernels = admitted.trace_kernels;
@@ -1474,6 +1523,7 @@ pub(crate) fn run_admitted_device_session<H: radix_mir_runner::Host + ?Sized>(
         host,
         collect_stats,
         prepare_ns,
+        preparation_timing,
     )
 }
 
@@ -1500,6 +1550,7 @@ pub(crate) fn run_dispatched_device_session<H: radix_mir_runner::Host + ?Sized>(
     host: &mut H,
     collect_stats: bool,
     prepare_ns: u64,
+    preparation_timing: radix::program::mir::MirPreparationTiming,
 ) -> Result<(Option<radix_mir_runner::RunnerStats>, DeviceRunPhases), DeviceRunFailure> {
     use std::time::Instant;
 
@@ -1507,6 +1558,8 @@ pub(crate) fn run_dispatched_device_session<H: radix_mir_runner::Host + ?Sized>(
         dispatcher,
         image_build_ns,
         image_timing,
+        image_kernel_count,
+        metal_pipeline_compile_ns,
         module_compile_ns,
     } = built;
     let interner = validated
@@ -1581,9 +1634,18 @@ pub(crate) fn run_dispatched_device_session<H: radix_mir_runner::Host + ?Sized>(
     let phases = DeviceRunPhases {
         admit_ns,
         prepare_ns,
+        package_analysis_ns: preparation_timing.package_analysis_ns,
+        mir_lowering_ns: preparation_timing.mir_lowering_ns,
         image_build_ns,
         image_emission_ns: image_timing.emission_ns,
         image_ptx_compile_ns: image_timing.ptx_compile_ns,
+        image_kernel_count,
+        image_build_ns_per_kernel: if image_kernel_count == 0 {
+            0
+        } else {
+            image_build_ns / image_kernel_count
+        },
+        metal_pipeline_compile_ns,
         module_compile_ns,
         execution_ns,
         dispatcher: dispatcher_receipt,
@@ -1748,12 +1810,12 @@ pub fn run_package_on_cpu_device_session<H: radix_mir_runner::Host + ?Sized>(
     // WHY: taken here, before the preparation call, so the closure can read
     // the analysis/lowering time before any device work starts.
     let route_start = std::time::Instant::now();
-    let prepared = radix::program::mir::with_interpreted_bound_package_mir(
+    let prepared = radix::program::mir::with_interpreted_bound_package_mir_with_timing(
         config,
         input,
         host,
         &faber_mir_seams(),
-        |lowered, validated, exit_code, host| {
+        |lowered, validated, exit_code, host, preparation_timing| {
             let prepare_ns = elapsed_nanoseconds(route_start.elapsed())
                 .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
             if !lowered_declares_kernels(lowered) {
@@ -1770,6 +1832,7 @@ pub fn run_package_on_cpu_device_session<H: radix_mir_runner::Host + ?Sized>(
                 host,
                 collect_stats,
                 prepare_ns,
+                preparation_timing,
             ))
         },
     );

@@ -491,9 +491,14 @@ pub(super) fn finish_device_run(
             RunStatsArtifact::new(metadata, runner_stats, elapsed_wall_ms(started), exit)
                 .with_engine("runner", None, kernel_engine)
                 .with_cold_start(run_stats::ColdStartMetadata {
+                    package_analysis_ns: phases.package_analysis_ns,
+                    mir_lowering_ns: phases.mir_lowering_ns,
                     image_build_ns: phases.image_build_ns,
+                    image_kernel_count: phases.image_kernel_count,
+                    image_build_ns_per_kernel: phases.image_build_ns_per_kernel,
                     emission_ns: phases.image_emission_ns,
                     ptx_compile_ns: phases.image_ptx_compile_ns,
+                    metal_pipeline_compile_ns: phases.metal_pipeline_compile_ns,
                     module_compile_ns: phases.module_compile_ns,
                     execution_ns: phases.execution_ns,
                 });

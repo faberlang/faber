@@ -141,16 +141,35 @@ pub(crate) struct RunStatsArtifact {
 /// Device image preparation and execution phase times, in host wall nanoseconds.
 ///
 /// Copied from the package phase receipt. These phases describe preparation as well as execution,
-/// not GPU-only time; `emission_ns` and `ptx_compile_ns` are image-build detail, not extra totals.
+/// not GPU-only time. Package analysis and MIR lowering are separate source-preparation windows.
+/// `emission_ns` and `ptx_compile_ns` are image-build detail, not extra totals.
+/// `metal_pipeline_compile_ns` is the `DeviceSession::compile` window nested in `module_compile_ns`;
+/// it is a backend attribution, not another interval to sum.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ColdStartMetadata {
-    /// Wall nanoseconds spent constructing the device image.
+    /// Wall nanoseconds spent in package semantic analysis.
+    #[serde(default)]
+    pub(crate) package_analysis_ns: u64,
+    /// Wall nanoseconds in qualification, linking, MIR lowering, and MIR validation.
+    #[serde(default)]
+    pub(crate) mir_lowering_ns: u64,
+    /// Wall nanoseconds spent constructing the complete device image.
     pub(crate) image_build_ns: u64,
+    /// Emitted kernel-unit count over which image construction is amortized.
+    #[serde(default)]
+    pub(crate) image_kernel_count: u64,
+    /// `image_build_ns / image_kernel_count`, or zero when no kernels were emitted.
+    #[serde(default)]
+    pub(crate) image_build_ns_per_kernel: u64,
     /// Image-emission wall nanoseconds within image preparation.
     pub(crate) emission_ns: u64,
     /// PTX compilation wall nanoseconds reported during image preparation.
     pub(crate) ptx_compile_ns: u64,
+    /// Host wall time in Metal's `DeviceSession::compile` call, which includes module loading and
+    /// compute-pipeline creation; zero elsewhere. A sub-window of `module_compile_ns`.
+    #[serde(default)]
+    pub(crate) metal_pipeline_compile_ns: u64,
     /// Wall nanoseconds spent compiling image modules onto the session.
     pub(crate) module_compile_ns: u64,
     /// Wall nanoseconds in the host/device execution window, not GPU-only time.

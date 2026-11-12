@@ -80,6 +80,7 @@ fn reduction_phase_timings() {
                     rendering.clone(),
                     None,
                     specs,
+                    JitBuildPhases::default(),
                 );
             } else {
                 install_host_tensors(Vec::new(), input.clone(), rendering.clone());
