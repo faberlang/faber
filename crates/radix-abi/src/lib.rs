@@ -568,6 +568,12 @@ abi_string_family! {
         SYMBOL_ARRAY_LIFT_SCALAR = "__faber_rt_v1_array_lift_scalar",
         // `(ctx, array, op) -> ptr_result`: unary elementwise lift of a list.
         SYMBOL_ARRAY_LIFT_UNARY = "__faber_rt_v1_array_lift_unary",
+        // Scalar ASCII rendering of signed i64, returned as a NUL-terminated host-owned handle.
+        SYMBOL_ASCII_I64 = "__faber_rt_v1_ascii_i64",
+        // Fixed four-i64 template formatter, values in template argument order.
+        SYMBOL_FORMAT_I64_I64_I64_I64 = "__faber_rt_v1_format_i64_i64_i64_i64",
+        // Release host-owned resources associated with one opaque sermo stream handle.
+        SYMBOL_SERMO_RELEASE_STORAGE = "__faber_rt_v1_sermo_release_storage",
     }
 }
 

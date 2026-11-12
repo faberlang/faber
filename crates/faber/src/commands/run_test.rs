@@ -1537,8 +1537,12 @@ mod default_engine_fallback_tests {
         assert_eq!(refused.status.code(), Some(69), "{refused:?}");
         assert!(refused.stdout.is_empty(), "the program never ran");
         let stderr = String::from_utf8_lossy(&refused.stderr);
-        assert!(stderr.contains("ENGINE001"), "{stderr}");
-        assert!(stderr.contains("runtime call Sermo"), "{stderr}");
+        assert!(
+            stderr
+                .lines()
+                .any(|line| line.starts_with("error[ENGINE001:refused]")),
+            "{stderr}"
+        );
 
         let reason = HostFallback::JitDeclined("test decline detail".to_owned());
         let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason);

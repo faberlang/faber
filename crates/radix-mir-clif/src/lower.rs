@@ -71,8 +71,8 @@ mod wide;
 /// Shared conversion classification implemented in `lower/convert.rs`.
 pub(crate) use convert::{
     byte_element, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion, member_tests,
-    numeric_conversion, sequence_conversion, tensor_array_conversion, u64_to_trapping_int,
-    wrapping_u64_to_u64,
+    numeric_conversion, sequence_conversion, tensor_array_conversion,
+    tensor_representation_conversion, u64_to_trapping_int, wrapping_u64_to_u64,
 };
 /// Entry-surface selection implemented in `lower/jit.rs`.
 pub(crate) use jit::EntryMode;
@@ -262,7 +262,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::Applied(base, _) if matches!(resolve(table, *base), Type::Struct(_)) => {
             Ok(Rep::Record)
         }
-        Type::Map(key, value) => {
+        Type::Map(key, value) | Type::Ledger(key, value) => {
             rep_of(table, MirType::semantic(*key))?;
             rep_of(table, MirType::semantic(*value))?;
             Ok(Rep::Map)
@@ -295,6 +295,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::Vector(element, _)
         | Type::Array(element)
         | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. }
         | Type::Cursor(element)
         | Type::Queue(element) => {
             rep_of(table, MirType::semantic(*element))?;
@@ -322,6 +323,18 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         ) => Ok(Rep::Opt),
         Type::Primitive(Primitive::Instans) | Type::SizedInstans(_) => Ok(Rep::Ins),
         Type::Primitive(Primitive::Vacuum | Primitive::Numquam) => Ok(Rep::Unit),
+        Type::RangedInt { width, lo, hi, .. }
+            if width.integer_range().is_some()
+                && i64::try_from(*lo).is_ok()
+                && i64::try_from(*hi).is_ok()
+                && hi
+                    .checked_sub(*lo)
+                    .and_then(|span| span.checked_add(1))
+                    .and_then(|span| i64::try_from(span).ok())
+                    .is_some() =>
+        {
+            Ok(Rep::Int)
+        }
         Type::SizedNumeric(Primitive::Numerus, width) => match width {
             NumericWidth::I8
             | NumericWidth::I16
@@ -348,14 +361,15 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         // A scalar tensor is a bridge registry handle; the element selects the storage
         // kind both the creation call and the bridge agree on (BF16 stays boxed). A vector element whose lanes
         // are one dense scalar is also a bridge handle: the storage keeps boxed vectors, as
-        // the interpreter's construction does. Matrix, sparse and atomic device values have
-        // no bridge carrier and keep falling through.
+        // the interpreter's construction does. Sparse tensors use the same scalar-cell
+        // carrier as the runner; matrix and atomic values keep falling through.
         Type::Tensor(element, _)
             if tensor_kind_code(table, *element).is_some()
                 || dense_vector_lanes(table, *element).is_some() =>
         {
             Ok(Rep::Tensor)
         }
+        Type::Sparsa(element, _) if tensor_kind_code(table, *element).is_some() => Ok(Rep::Tensor),
         _ => Err(Decline::new("non-scalar value")),
     }
 }
@@ -682,6 +696,8 @@ struct FunctionLower<'f, 'a> {
     scratch_floor: u32,
     pointer_params: Vec<(Slot, Variable)>,
     wide_slots: handroll::FxHashSet<Slot>,
+    /// Slots whose exact arithmetic is observed only by a fixed-width wrapping store.
+    wrapping_temps: FxHashMap<MirTempId, NumericWidth>,
     /// Whether this function's `b64 ↦ u64` conversions keep an exact flow (see
     /// `wide::bit_pattern_flow`); false declines them.
     bit_pattern_ok: bool,
@@ -769,6 +785,15 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             ErrorChannel::Other
         }
     });
+    let wrapping_temps = radix_mir::wrapping_store_regions(function, state.input.types)
+        .into_iter()
+        .flat_map(|region| {
+            region
+                .temps
+                .into_iter()
+                .map(move |temp| (temp, region.width))
+        })
+        .collect();
     let mut context = state.module.make_context();
     context.func.signature = signature;
     let mut builder_context = FunctionBuilderContext::new();
@@ -797,6 +822,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             scratch_floor: 0,
             pointer_params: Vec::new(),
             wide_slots: handroll::FxHashSet::default(),
+            wrapping_temps,
             bit_pattern_ok: false,
             pattern_slots: handroll::FxHashSet::default(),
             pattern_params: handroll::FxHashSet::default(),
@@ -889,11 +915,15 @@ impl FunctionLower<'_, '_> {
     /// Record before fitting storage; copy vectors, unbox proven union reads.
     fn assign(&mut self, place: &MirPlace, value: &MirValue) -> Lowered<()> {
         let target_rep = rep_of(self.state.input.types, self.place_type(place)?)?;
+        let wrapping_reduction = match place.base {
+            MirPlaceBase::Temp(id) => self.wrapping_temps.get(&id).copied(),
+            MirPlaceBase::Local(_) => None,
+        };
         let (computed, rep) = match (&value.kind, target_rep) {
             (MirValueKind::Operand(MirOperand::Constant(constant)), Rep::Bits(width)) => {
                 (Some(self.bits_constant(constant)?), Rep::Bits(width))
             }
-            _ => self.value(value)?,
+            _ => self.value(value, wrapping_reduction)?,
         };
         self.values.insert(value.id, (computed, rep));
         if rep == Rep::Tensor
@@ -1011,19 +1041,34 @@ impl FunctionLower<'_, '_> {
                     self.construct_environment(destination, id, aggregate)
                 }
                 MirAggregateKind::Tensor => self.construct_empty_tensor(destination, aggregate),
-                MirAggregateKind::SparseTensor | MirAggregateKind::Matrix => {
-                    Err(Decline::new("aggregate construction"))
+                MirAggregateKind::SparseTensor => {
+                    self.construct_sparse_tensor(destination, aggregate)
                 }
+                MirAggregateKind::Matrix => Err(Decline::new("aggregate construction")),
             },
         }
     }
 
     /// Select computation and round typed floats; unit has no value, tensor extents decline.
-    fn value(&mut self, value: &MirValue) -> Lowered<(Option<Value>, Rep)> {
+    fn value(
+        &mut self,
+        value: &MirValue,
+        wrapping_reduction: Option<NumericWidth>,
+    ) -> Lowered<(Option<Value>, Rep)> {
         if let Some(reduction) = self.word_reduction(value.ty)
             && let Some((computed, rep)) = self.word_value(value, reduction)?
         {
             return Ok((Some(computed), rep));
+        }
+        // A full-width product can exceed signed i128 when both inputs are u64 patterns. Reduce
+        // only the temporaries proven by MIR to flow exclusively into a wrapping store; a plain
+        // observation must take the exact wide-multiply path and its range trap.
+        if wrapping_reduction == Some(NumericWidth::U64)
+            && let Some((computed, rep)) =
+                self.wrapping_store_word_value(value, Reduction::Pattern64)?
+        {
+            let exact_pattern = self.builder.ins().uextend(types::I128, computed);
+            return Ok((Some(exact_pattern), rep));
         }
         let (computed, rep) = match &value.kind {
             MirValueKind::Operand(operand) => self.operand(operand),
@@ -1052,22 +1097,8 @@ impl FunctionLower<'_, '_> {
             }
             MirValueKind::Binary { op, lhs, rhs } => {
                 let result = rep_of(self.state.input.types, value.ty)?;
-                // A product with a `wrapping<u64>` operand is the word's modular product even
-                // where range typing gave the expression a plain `u64` type: it must not trap
-                // before the wrapping store that reduces it.
-                if *op == MirBinOp::Mul
-                    && result == Rep::Int
-                    && [lhs, rhs]
-                        .into_iter()
-                        .find_map(|operand| self.operand_word_width(operand))
-                        == Some(NumericWidth::U64)
-                {
-                    let (a, _) = self.word_operand(lhs, true)?;
-                    let (b, _) = self.word_operand(rhs, true)?;
-                    let product = self.builder.ins().imul(a, b);
-                    let exact = self.builder.ins().uextend(types::I128, product);
-                    return Ok((Some(exact), Rep::Int));
-                }
+                // Store-rooted wrapping regions are handled above, where the destination's
+                // policy is known. A plain result with a wrapping operand must remain exact.
                 let cap = wide::cap_int(self.state.input.types, value.ty);
                 let narrow = result == Rep::Float && rounds_f32(self.state.input.types, value.ty);
                 let (computed, rep) = self.binary(*op, lhs, rhs, result, cap, narrow)?;

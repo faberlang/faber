@@ -1307,26 +1307,32 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         collection TensorMaterialize
     ),
-    intrinsic!(
-        Tensor,
-        "sectio",
-        2,
-        &[IntrinsicParamKind::NumerusIndex, IntrinsicParamKind::NumerusIndex],
-        SameAsReceiver,
-        collection TensorSlice
-    ),
-    intrinsic!(
-        Tensor,
-        "sectio",
-        3,
-        &[
-            IntrinsicParamKind::NumerusIndex,
-            IntrinsicParamKind::NumerusIndex,
-            IntrinsicParamKind::NumerusIndex,
-        ],
-        SameAsReceiver,
-        collection TensorSlice
-    ),
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(
+            Tensor,
+            "sectio",
+            2,
+            &[IntrinsicParamKind::NumerusIndex, IntrinsicParamKind::NumerusIndex],
+            SameAsReceiver,
+            collection TensorSlice
+        )
+    },
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(
+            Tensor,
+            "sectio",
+            3,
+            &[
+                IntrinsicParamKind::NumerusIndex,
+                IntrinsicParamKind::NumerusIndex,
+                IntrinsicParamKind::NumerusIndex,
+            ],
+            SameAsReceiver,
+            collection TensorSlice
+        )
+    },
     intrinsic!(
         Tensor,
         "expande",

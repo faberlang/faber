@@ -1201,10 +1201,11 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                 let f64 efy ← -rad * (al_z * cnx - al_x * cnz)
                 let f64 efz ← -rad * (al_x * cny - al_y * cnx)
                 let f64 euler ← h0 ≥ h_dry ✓ h0 ✗ 0.0
-                mut f64 hn ← a0 * base_h[[fr, fc]] + a1 * (h0 + dt * mass[[i, j]] / cell_area)
-                let f64 r_x ← rx[[i, j]] + euler * efx * cell_area
-                let f64 r_y ← ry[[i, j]] + euler * efy * cell_area
-                let f64 r_z ← rz[[i, j]] + euler * efz * cell_area
+                # Copy the selected donor's update, including its own RHS.
+                mut f64 hn ← a0 * base_h[[fr, fc]] + a1 * (h0 + dt * mass[[fr, fc]] / cell_area)
+                let f64 r_x ← rx[[fr, fc]] + euler * efx * cell_area
+                let f64 r_y ← ry[[fr, fc]] + euler * efy * cell_area
+                let f64 r_z ← rz[[fr, fc]] + euler * efz * cell_area
                 mut f64 qxn ← a0 * base_qx[[fr, fc]] + a1 * (cur_qx[[fr, fc]] + dt * r_x / cell_area)
                 mut f64 qyn ← a0 * base_qy[[fr, fc]] + a1 * (cur_qy[[fr, fc]] + dt * r_y / cell_area)
                 mut f64 qzn ← a0 * base_qz[[fr, fc]] + a1 * (cur_qz[[fr, fc]] + dt * r_z / cell_area)

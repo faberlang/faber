@@ -3613,7 +3613,7 @@ impl Parser {
     /// of the type grammar. Duplicate parameter names are not checked here.
     fn parse_clausura_param(&mut self) -> Result<ClausuraParam, ParseError> {
         let param_start = self.current_span();
-        let ty = self.parse_type()?;
+        let ty = self.parse_type_before_name()?;
         let name = if self.check(&TokenKind::Question) {
             let span = self.advance().span;
             Ident {

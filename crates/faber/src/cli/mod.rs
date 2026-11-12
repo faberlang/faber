@@ -469,6 +469,18 @@ pub enum DebugCommand {
     CliIr(InputArgs),
     /// Print the host ABI contract emitted by this Faber compiler
     Abi(AbiArgs),
+    /// Dump device KIR and target text, or diff legacy and KIR emission
+    DeviceKernels(DeviceKernelsArgs),
+}
+
+/// Device compiler inspection; never opens a runtime or executes user code.
+#[derive(clap::Args, Debug)]
+pub struct DeviceKernelsArgs {
+    /// Source file or package to inspect.
+    pub input: PathBuf,
+    /// Show a unified old-emitter versus KIR-printer diff for migration.
+    #[arg(long)]
+    pub diff: bool,
 }
 
 /// Parsed `debug abi` command payload.

@@ -9,10 +9,12 @@
 # (message + help each); en/la carry them, translated packs defer translation.
 # 2026-11-11: +2 each for PKG001.package_target_unsupported message/help;
 # en/la carry the issue row, translated packs budget the absent translation.
+# 2026-11-11: +14 each for seven additional SEM010 reduction issues that
+# have en/la rows but defer translation in the six translated packs.
 [budget]
-ar = 813
-hi = 866
-"th-TH" = 866
-vi = 735
-"zh-Hans" = 872
-"zh-Hant" = 874
+ar = 827
+hi = 880
+"th-TH" = 880
+vi = 749
+"zh-Hans" = 886
+"zh-Hant" = 888

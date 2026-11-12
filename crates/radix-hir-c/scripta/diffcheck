@@ -115,6 +115,21 @@ if ! "$cc" $cflags -I "$runtime" -o "$work/faber_test" "$runtime/tests/faber_tes
   exit 1
 fi
 echo "ok   runtime (faber.h, tests/faber_test.c)"
+for mode in --invalid-regex-find --invalid-regex-split; do
+  if "$work/faber_test" "$mode" >"$work/invalid_regex.out" 2>"$work/invalid_regex.err"; then
+    invalid_regex_rc=0
+  else
+    invalid_regex_rc=$?
+  fi
+  if [ "$invalid_regex_rc" -ne 70 ] \
+    || ! grep -qx 'error: regex syntax error' "$work/invalid_regex.err" \
+    || grep -qE 'runtime error:|ERROR: AddressSanitizer|AddressSanitizer:DEADLYSIGNAL' "$work/invalid_regex.err"; then
+    echo "FAIL runtime: $mode did not trap cleanly for rejected regex syntax"
+    head -n 12 "$work/invalid_regex.err"
+    exit 1
+  fi
+done
+echo "ok   runtime (invalid regex find and split trap by name)"
 # Exercise all legal sysexits values through the C runtime entry. The
 # fault-kind mapping itself is taken from the shared Rust contract by emission.
 for class in $(seq 64 77); do

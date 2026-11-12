@@ -53,7 +53,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::ffi::CStr;
 use std::ffi::c_char;
 use std::hash::{Hash, Hasher};
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::sync::Mutex;
 use std::sync::OnceLock;
 
@@ -468,6 +468,7 @@ const TAG_LIST: i32 = 8;
 const TAG_STRUCT: i32 = 9;
 const TAG_OPT: i32 = 10;
 const TAG_MAP: i32 = 11;
+const TAG_LEDGER: i32 = 21;
 const TAG_CHAR: i32 = 12;
 const TAG_MATCH: i32 = 13;
 const TAG_REGEX: i32 = 14;
@@ -560,7 +561,7 @@ fn element_text_in(tag: i32, bits: i64, dynamic: bool) -> String {
             Some(present) => element_text_in(present.tag, present.bits, dynamic),
             None => tokens().none.clone(),
         },
-        TAG_MAP => map_text_in(unsafe { &*(bits as *const Map) }, dynamic),
+        TAG_MAP | TAG_LEDGER => map_text_in(unsafe { &*(bits as *const Map) }, dynamic),
         tag if (TAG_BITS..TAG_BITS + 4).contains(&tag) => bits_text(bits, 8 << (tag - TAG_BITS)),
         _ => bits.to_string(),
     }
@@ -605,7 +606,7 @@ fn record_text(record: &Record) -> String {
 
 fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
     match tag {
-        TAG_MAP => {
+        TAG_MAP | TAG_LEDGER => {
             let source = unsafe { &*(bits as *const Map) };
             let entries: Vec<(i32, i64, i32, i64)> = source
                 .entries
@@ -815,6 +816,53 @@ fn map_find(map: &Map, tag: i32, bits: i64) -> Option<usize> {
     map.entries
         .iter()
         .position(|&(key_tag, key_bits, _, _)| key_tag == tag && element_equal(tag, key_bits, bits))
+}
+
+fn map_equal(left: &Map, right: &Map, ordered: bool) -> bool {
+    if left.set != right.set || left.entries.len() != right.entries.len() {
+        return false;
+    }
+    if ordered {
+        return left.entries.iter().zip(&right.entries).all(|(a, b)| {
+            a.0 == b.0 && element_equal(a.0, a.1, b.1) && a.2 == b.2 && element_equal(a.2, a.3, b.3)
+        });
+    }
+    left.entries
+        .iter()
+        .all(|&(key_tag, key, value_tag, value)| {
+            map_find(right, key_tag, key).is_some_and(|at| {
+                let entry = right.entries[at];
+                entry.2 == value_tag && element_equal(value_tag, entry.3, value)
+            })
+        })
+}
+
+/// Structural, order-insensitive equality of two maps or sets.
+///
+/// # Safety
+///
+/// Both handles are live runtime maps or sets.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_map_eq(
+    _arena: *const Arena,
+    left: *const Map,
+    right: *const Map,
+) -> i8 {
+    i8::from(map_equal(unsafe { &*left }, unsafe { &*right }, false))
+}
+
+/// Structural, insertion-order-sensitive equality of two ledgers.
+///
+/// # Safety
+///
+/// Both handles are live runtime ledgers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_ledger_eq(
+    _arena: *const Arena,
+    left: *const Map,
+    right: *const Map,
+) -> i8 {
+    i8::from(map_equal(unsafe { &*left }, unsafe { &*right }, true))
 }
 
 /// New empty map (flag 0) or set (flag 1).
@@ -1479,6 +1527,13 @@ fn element_equal(tag: i32, left: i64, right: i64) -> bool {
         TAG_INS => unsafe { ins::order(left as *const u8, right as *const u8) }.is_eq(),
         TAG_MATCH => regex_rt::match_element_equal(left, right),
         TAG_REGEX => regex_rt::regex_element_equal(left, right),
+        TAG_MAP | TAG_LEDGER => unsafe {
+            map_equal(
+                &*(left as *const Map),
+                &*(right as *const Map),
+                tag == TAG_LEDGER,
+            )
+        },
         TAG_STRUCT => unsafe {
             record_equal(&*(left as *const Record), &*(right as *const Record))
         },
@@ -1719,6 +1774,33 @@ pub extern "C" fn __faber_clif_v1_read_line(arena: *const Arena) -> *const Prese
         arena.put(Present {
             tag: TAG_TEXT,
             bits: text_new(arena, line.as_bytes()) as i64,
+        })
+    })
+}
+
+/// Read all remaining bytes, preserving every newline and distinguishing an empty EOF from data.
+fn read_all_from(reader: &mut impl Read) -> std::io::Result<Option<String>> {
+    let mut input = String::new();
+    if reader.read_to_string(&mut input)? == 0 {
+        Ok(None)
+    } else {
+        Ok(Some(input))
+    }
+}
+
+/// Read all remaining standard input as optional text; EOF before any bytes is none.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_read_all(arena: *const Arena) -> *const Present {
+    let input = read_all_from(&mut std::io::stdin().lock()).unwrap_or_else(|error| {
+        exit_trap(
+            &format!("stdin read failed: {error}"),
+            TrapKind::ProgramLogic,
+        )
+    });
+    input.map_or(std::ptr::null(), |input| {
+        arena.put(Present {
+            tag: TAG_TEXT,
+            bits: text_new(arena, input.as_bytes()) as i64,
         })
     })
 }

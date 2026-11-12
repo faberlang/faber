@@ -61,6 +61,8 @@ pub(crate) struct IntKind {
     low: i64,
     /// Inclusive upper bound, capped at `i64::MAX` for an unsigned 64-bit cell.
     high: i64,
+    /// Whether the interval is an explicit policy range rather than the width's full range.
+    ranged: bool,
 }
 
 /// Scalar conversion categories, distinct from their shared CLIF carrier types.
@@ -99,20 +101,45 @@ pub(crate) enum Num {
 ///
 /// Widths without an integer interval or with a lower bound outside `i64` are not represented.
 fn int_kind(table: &TypeTable, id: TypeId) -> Option<IntKind> {
-    let (policy, width) = match resolve(table, id) {
-        Type::Primitive(Primitive::Numerus) => (IntPolicy::Trap, NumericWidth::I64),
-        Type::SizedNumeric(Primitive::Numerus, width) => (IntPolicy::Trap, *width),
-        Type::ModularWord(width) => (IntPolicy::Wrap, *width),
-        Type::SaturatingWord(width) => (IntPolicy::Saturate, *width),
+    let (policy, width, range) = match resolve(table, id) {
+        Type::Primitive(Primitive::Numerus) => (IntPolicy::Trap, NumericWidth::I64, None),
+        Type::SizedNumeric(Primitive::Numerus, width) => (IntPolicy::Trap, *width, None),
+        Type::ModularWord(width) => (IntPolicy::Wrap, *width, None),
+        Type::SaturatingWord(width) => (IntPolicy::Saturate, *width, None),
+        Type::RangedInt {
+            policy,
+            width,
+            lo,
+            hi,
+        } => (
+            match policy {
+                radix_types::IntPolicy::Trapping => IntPolicy::Trap,
+                radix_types::IntPolicy::Wrapping => IntPolicy::Wrap,
+                radix_types::IntPolicy::Saturating => IntPolicy::Saturate,
+            },
+            *width,
+            Some((*lo, *hi)),
+        ),
         _ => return None,
     };
-    let (low, high) = width.integer_range()?;
+    let (low, high) = if let Some((low, high)) = range {
+        (i64::try_from(low).ok()?, i64::try_from(high).ok()?)
+    } else {
+        let (low, high) = width.integer_range()?;
+        (
+            i64::try_from(low).ok()?,
+            i64::try_from(high).unwrap_or(i64::MAX),
+        )
+    };
+    if range.is_some() && high.checked_sub(low)?.checked_add(1).is_none() {
+        return None;
+    }
     Some(IntKind {
         policy,
         width,
-        low: i64::try_from(low).ok()?,
-        // A u64 cell's upper bound is beyond the i64 carrier.
-        high: i64::try_from(high).unwrap_or(i64::MAX),
+        low,
+        high,
+        ranged: range.is_some(),
     })
 }
 
@@ -208,7 +235,7 @@ fn signed_width(width: NumericWidth) -> bool {
 /// Whether a kind is `wrapping<u64>`, the one word whose pattern the `i64` carrier holds as bits
 /// rather than as a value.
 fn pattern_word(kind: IntKind) -> bool {
-    kind.policy == IntPolicy::Wrap && kind.width == NumericWidth::U64
+    !kind.ranged && kind.policy == IntPolicy::Wrap && kind.width == NumericWidth::U64
 }
 
 /// Whether a fixed integer cell's declared interval fits the signed `i64` carrier.
@@ -216,7 +243,7 @@ fn pattern_word(kind: IntKind) -> bool {
 /// This range predicate is independent of policy; planning separately requires a trapping target
 /// for float/text inputs. A `u64` descriptor's capped upper bound is not its full declared range.
 fn carrier_exact(kind: IntKind) -> bool {
-    kind.width != NumericWidth::U64
+    kind.ranged || kind.width != NumericWidth::U64
 }
 
 /// Admit a scalar source/target pair supported by this backend's conversion emitter.
@@ -248,8 +275,8 @@ pub(crate) fn numeric_conversion(
         (Num::Int(_) | Num::Bool | Num::Float(_) | Num::Text | Num::Dec, Num::Float(_))
         | (Num::Text | Num::Float(_) | Num::Int(_), Num::Bool)
         | (Num::Text | Num::Int(_), Num::Char)
-        | (Num::Text, Num::Regex | Num::Inf)
-        | (Num::Float(_) | Num::Text | Num::Dec, Num::Dec)
+        | (Num::Text, Num::Regex)
+        | (Num::Text | Num::Float(_) | Num::Dec, Num::Inf | Num::Dec)
         | (
             Num::Float(_) | Num::Bool | Num::Text | Num::Char | Num::Nil | Num::Ins(_) | Num::Inf,
             Num::Dyn,
@@ -288,6 +315,12 @@ pub(crate) fn numeric_conversion(
         }
         _ => false,
     };
+    let supported = supported
+        && !matches!(
+            (source, target),
+            (Num::Int(from), Num::Int(to))
+                if from.width == NumericWidth::U64 && !from.ranged && to.ranged
+        );
     supported.then_some(Plan { source, target })
 }
 
@@ -328,6 +361,9 @@ pub(crate) enum Seq {
     /// A list copied into a list or a bounded list of the same element type;
     /// `capacity == Some(n)` makes a source longer than `n` elements fail; `None` is unbounded.
     Copy { capacity: Option<u64> },
+    /// A list copied into a length-ranged list of the same element type; both inclusive bounds
+    /// are checked against the copied source's live length.
+    RangedCopy { min: u64, max: Option<u64> },
     /// A list whose elements keep their bits and change element tag
     /// (for example, `list<b8>` and `list<u8>`). `tag` is the target ABI element tag;
     /// `capacity` has the same element-count meaning as for `Copy`.
@@ -380,7 +416,9 @@ pub(crate) enum Seq {
 /// `None` means this is not a list-like type or the table has no raw-byte type to reuse.
 fn list_element(table: &TypeTable, id: TypeId) -> Option<TypeId> {
     match resolve(table, id) {
-        Type::Array(element) | Type::BoundedArray { element, .. } => Some(*element),
+        Type::Array(element)
+        | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. } => Some(*element),
         Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => byte_element(table),
         _ => None,
     }
@@ -538,6 +576,22 @@ pub(crate) fn bytes_tensor_conversion(
         kind,
         wide: kind != abi::device::DENSE_KIND_U8,
     })
+}
+
+/// Dense/sparse representation changes share the runner's tensor cell, not a copy.
+/// Only matching element types and shapes are representation-only conversions.
+pub(crate) fn tensor_representation_conversion(
+    table: &TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> bool {
+    match (resolve(table, source), resolve(table, target)) {
+        (Type::Tensor(from, from_shape), Type::Sparsa(to, to_shape))
+        | (Type::Sparsa(from, from_shape), Type::Tensor(to, to_shape)) => {
+            table.equals(*from, *to) && table.index_equals(*from_shape, *to_shape)
+        }
+        _ => false,
+    }
 }
 
 /// The element of a tensor read as a list of the same element: `tensor<E, dims> ↦ list<E>`.
@@ -745,7 +799,23 @@ pub(crate) fn sequence_conversion(
             }
         }
         (
-            Type::Array(_) | Type::BoundedArray { .. } | Type::BoundedOcteti { .. },
+            Type::Array(from)
+            | Type::BoundedArray { element: from, .. }
+            | Type::RangedArray { element: from, .. },
+            Type::RangedArray {
+                element: to,
+                min,
+                max,
+            },
+        ) if same_type(table, *from, *to) && rep_ok(*to) => Some(Seq::RangedCopy {
+            min: *min,
+            max: *max,
+        }),
+        (
+            Type::Array(_)
+            | Type::BoundedArray { .. }
+            | Type::RangedArray { .. }
+            | Type::BoundedOcteti { .. },
             Type::Array(to),
         ) if rewidth(table, source, *to).is_some() => rewidth(table, source, *to),
         (
@@ -1090,6 +1160,15 @@ impl FunctionLower<'_, '_> {
                     .call_runtime(&abi::LIST_SLICE, &[value, start, end])?
                     .ok_or_else(|| Decline::new("copy result"))?;
                 let failed = self.over_capacity(value, capacity)?;
+                (copied, failed, Rep::List)
+            }
+            Seq::RangedCopy { min, max } => {
+                let start = self.builder.ins().iconst(types::I64, 0);
+                let end = self.builder.ins().iconst(types::I64, i64::MAX);
+                let copied = self
+                    .call_runtime(&abi::LIST_SLICE, &[value, start, end])?
+                    .ok_or_else(|| Decline::new("copy result"))?;
+                let failed = self.outside_ranged_length(value, min, max)?;
                 (copied, failed, Rep::List)
             }
         };
@@ -1993,9 +2072,12 @@ impl FunctionLower<'_, '_> {
                 let from_int = self.builder.ins().fcvt_from_sint(types::F64, int_bits);
                 let from_int = self.element_bits_unpinned(from_int, Rep::Float);
                 let bits = self.builder.ins().select(int_present, from_int, float_bits);
+                let float_value = self.element_value(bits, Rep::Float);
+                let float_value = self.round_float_cell(float_value, MirType::semantic(field_ty));
+                let bits = self.element_bits_unpinned(float_value, Rep::Float);
                 let any_present = self.builder.ins().bor(int_present, float_present);
                 let failure = scalar_failure(self, any_present);
-                Ok((bits, int_tag, failure))
+                Ok((bits, float_tag, failure))
             }
             Type::Primitive(Primitive::Bivalens) => {
                 let bool_tag = self.builder.ins().iconst(types::I32, abi::TAG_BOOL);
@@ -2322,6 +2404,50 @@ impl FunctionLower<'_, '_> {
         })
     }
 
+    /// Emit a list-length failure flag for an inclusive range; the upper bound may be absent.
+    fn outside_ranged_length(
+        &mut self,
+        list: Value,
+        min: u64,
+        max: Option<u64>,
+    ) -> Lowered<Option<(Value, Failure)>> {
+        let length = self
+            .call_runtime(&abi::LIST_LEN, &[list])?
+            .ok_or_else(|| Decline::new("length result"))?;
+        let below = if min > i64::MAX as u64 {
+            Some(self.builder.ins().iconst(types::I8, 1))
+        } else if min == 0 {
+            None
+        } else {
+            let bound = self
+                .builder
+                .ins()
+                .iconst(types::I64, i64::try_from(min).unwrap_or(i64::MAX));
+            Some(
+                self.builder
+                    .ins()
+                    .icmp(IntCC::SignedLessThan, length, bound),
+            )
+        };
+        let above = max
+            .and_then(|bound| i64::try_from(bound).ok())
+            .map(|bound| {
+                let bound = self.builder.ins().iconst(types::I64, bound);
+                self.builder
+                    .ins()
+                    .icmp(IntCC::SignedGreaterThan, length, bound)
+            });
+        let failed = match (below, above) {
+            (Some(below), Some(above)) => self.builder.ins().bor(below, above),
+            (Some(failed), None) | (None, Some(failed)) => failed,
+            (None, None) => return Ok(None),
+        };
+        Ok(Some((
+            failed,
+            Failure::Static("lista to ranged lista conversion failed"),
+        )))
+    }
+
     /// Emit a list-length failure flag for a literal bound; `None` means an unbounded target.
     ///
     /// Capacity counts elements and must fit `i64`. `Some` contains an `i8` failure flag and its
@@ -2368,8 +2494,10 @@ impl FunctionLower<'_, '_> {
         conversion: &MirConversion,
         value: Value,
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        if let (Num::Int(from), Num::Int(to)) = (plan.source, plan.target) {
+            return self.int_to_int(from, to, value);
+        }
         Ok(match (plan.source, plan.target) {
-            (Num::Int(from), Num::Int(to)) => self.int_to_int(from, to, value),
             (Num::Int(_), Num::Float(width)) => self.convert_int_float(value, width),
             (Num::Bool, Num::Float(_)) => {
                 let wide = self.builder.ins().uextend(types::I64, value);
@@ -2396,6 +2524,8 @@ impl FunctionLower<'_, '_> {
             (Num::Ins(_), Num::Ins(code)) => self.convert_ins_ins(value, code)?,
             (Num::Ins(_), Num::Dyn) => self.convert_ins_dyn(value)?,
             (Num::Dyn, Num::Ins(code)) => self.convert_dyn_ins(value, code)?,
+            (Num::Float(_), Num::Inf) => self.convert_float_inf(conversion, value)?,
+            (Num::Dec, Num::Inf) => self.convert_dec_inf(conversion, value)?,
             (Num::Int(_), Num::Inf) => self.convert_int_inf(value)?,
             (Num::Text, Num::Inf) => self.text_to_inf(conversion, value)?,
             (Num::Inf, Num::Int(to)) => self.convert_inf_int(value, to)?,
@@ -2612,6 +2742,59 @@ impl FunctionLower<'_, '_> {
                     Failure::Static("valor to instans conversion failed"),
                 )),
             )
+        })
+    }
+
+    /// Convert a rounded binary float to an unbounded integer using the runtime's exact bignum path.
+    fn convert_float_inf(
+        &mut self,
+        conversion: &MirConversion,
+        value: Value,
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        Ok({
+            let mode = match self.rounding_mode(&conversion.params) {
+                Rounding::Floor => 0,
+                Rounding::Ceil => 1,
+                Rounding::HalfEven => 2,
+                Rounding::Trunc => 3,
+            };
+            let mode = self.builder.ins().iconst(types::I32, mode);
+            let integer = self
+                .call_runtime(&abi::INF_FROM_FLOAT, &[value, mode])?
+                .ok_or_else(|| Decline::new("inf float result"))?;
+            let status = self.parse_status()?;
+            let zero = self.builder.ins().iconst(types::I32, 0);
+            let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+            (integer, Some((failed, Failure::Code(status))))
+        })
+    }
+
+    /// Round a scale-8 decimal into its exact `i64` carrier, then widen it to `inf`.
+    fn convert_dec_inf(
+        &mut self,
+        conversion: &MirConversion,
+        value: Value,
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        Ok({
+            let mode = match self.rounding_mode_or(&conversion.params, Rounding::HalfEven) {
+                Rounding::Floor => 0,
+                Rounding::Ceil => 1,
+                Rounding::HalfEven => 2,
+                Rounding::Trunc => 3,
+            };
+            let mode = self.builder.ins().iconst(types::I32, mode);
+            let low = self.builder.ins().iconst(types::I64, i64::MIN);
+            let high = self.builder.ins().iconst(types::I64, i64::MAX);
+            let rounded = self
+                .call_runtime(&abi::DEC_TO_INT, &[value, mode, low, high])?
+                .ok_or_else(|| Decline::new("decimal inf integer result"))?;
+            let status = self.parse_status()?;
+            let zero = self.builder.ins().iconst(types::I32, 0);
+            let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+            let integer = self
+                .call_runtime(&abi::INF_INT, &[rounded])?
+                .ok_or_else(|| Decline::new("inf result"))?;
+            (integer, Some((failed, Failure::Code(status))))
         })
     }
 
@@ -3008,6 +3191,34 @@ impl FunctionLower<'_, '_> {
         self.builder.ins().sshr_imm_u(raised, shift)
     }
 
+    /// Apply a ranged wrapping ring using exact division helpers, including values in `I128`.
+    ///
+    /// `span` is positive and representable: type admission refuses larger rings. The remainder
+    /// difference is bounded by `span`, and adding its normalized result to `low` lands inside the
+    /// admitted interval.
+    pub(super) fn wrap_ranged_int(&mut self, value: Value, low: i64, high: i64) -> Lowered<Value> {
+        let span = high
+            .checked_sub(low)
+            .and_then(|distance| distance.checked_add(1))
+            .expect("ranged integer span was admitted");
+        let value = self.widen(value);
+        let span = self.wide_const(i128::from(span));
+        let lower = self.wide_const(i128::from(low));
+        let value_mod = self.wide_arithmetic(radix_mir::MirBinOp::Mod, value, span)?;
+        let lower_mod = self.wide_arithmetic(radix_mir::MirBinOp::Mod, lower, span)?;
+        let difference = self.wide_arithmetic(radix_mir::MirBinOp::Sub, value_mod, lower_mod)?;
+        let remainder = self.wide_arithmetic(radix_mir::MirBinOp::Mod, difference, span)?;
+        let zero = self.wide_const(0);
+        let negative = self
+            .builder
+            .ins()
+            .icmp(IntCC::SignedLessThan, remainder, zero);
+        let adjusted = self.wide_arithmetic(radix_mir::MirBinOp::Add, remainder, span)?;
+        let remainder = self.builder.ins().select(negative, adjusted, remainder);
+        let result = self.wide_arithmetic(radix_mir::MirBinOp::Add, remainder, lower)?;
+        self.narrow(result)
+    }
+
     /// Apply an admitted integer target's range policy to a signed carrier value.
     ///
     /// A source interval contained by the target needs no check, clamp, or mask. Trapping policy
@@ -3018,11 +3229,11 @@ impl FunctionLower<'_, '_> {
         from: IntKind,
         to: IntKind,
         value: Value,
-    ) -> (Value, Option<(Value, Failure)>) {
-        match to.policy {
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        Ok(match to.policy {
             IntPolicy::Trap => {
                 if from.low >= to.low && from.high <= to.high {
-                    return (value, None);
+                    return Ok((value, None));
                 }
                 let below = if to.low == i64::MIN {
                     None
@@ -3043,7 +3254,7 @@ impl FunctionLower<'_, '_> {
                 let failed = match (below, above) {
                     (Some(below), Some(above)) => self.builder.ins().bor(below, above),
                     (Some(flag), None) | (None, Some(flag)) => flag,
-                    (None, None) => return (value, None),
+                    (None, None) => return Ok((value, None)),
                 };
                 (
                     value,
@@ -3055,7 +3266,7 @@ impl FunctionLower<'_, '_> {
             }
             IntPolicy::Saturate => {
                 if from.low >= to.low && from.high <= to.high {
-                    return (value, None);
+                    return Ok((value, None));
                 }
                 let low = self.builder.ins().iconst(types::I64, to.low);
                 let high = self.builder.ins().iconst(types::I64, to.high);
@@ -3064,11 +3275,14 @@ impl FunctionLower<'_, '_> {
             }
             IntPolicy::Wrap => {
                 if from.low >= to.low && from.high <= to.high {
-                    return (value, None);
+                    return Ok((value, None));
+                }
+                if to.ranged {
+                    return Ok((self.wrap_ranged_int(value, to.low, to.high)?, None));
                 }
                 let bits = int_bits(to.width);
                 if bits == 64 {
-                    return (value, None);
+                    return Ok((value, None));
                 }
                 if signed_width(to.width) {
                     let shift = i64::from(64 - bits);
@@ -3079,7 +3293,7 @@ impl FunctionLower<'_, '_> {
                     (self.builder.ins().band(value, mask), None)
                 }
             }
-        }
+        })
     }
 
     /// `x ↦ int via <rounding>`: round, then check the result against the

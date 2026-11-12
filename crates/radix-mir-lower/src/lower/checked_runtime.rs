@@ -266,11 +266,57 @@ impl FunctionBuilder<'_> {
         if !entry.failable {
             return false;
         }
+        if entry.mir_kind == radix_intrinsics::IntrinsicMirKind::Collection(MirCollectionOp::TensorSlice) {
+            return !self.literal_tensor_slice_in_static_bounds(payload_id, args);
+        }
         let proven_in_range = entry
             .range_checked_arg
             .and_then(|position| args.get(position))
             .is_some_and(|arg| self.literal_index_in_static_bounds(payload_id, &arg.expr));
         !proven_in_range
+    }
+
+    /// Whether literal slice bounds fit a literal axis-zero extent, matching the checker proof.
+    fn literal_tensor_slice_in_static_bounds(&self, payload: TypeId, args: &[HirCallArg]) -> bool {
+        let Type::Tensor(_, shape) = self.types.get(payload) else {
+            return false;
+        };
+        let axis = match self.types.get_index(*shape) {
+            IndexExpr::Literal(extent) => *extent,
+            IndexExpr::Tuple(axes) => {
+                let Some(first) = axes.first() else {
+                    return false;
+                };
+                let IndexExpr::Literal(extent) = self.types.get_index(*first) else {
+                    return false;
+                };
+                *extent
+            }
+            _ => return false,
+        };
+        let Some((start, end)) = args.first().zip(args.get(1)) else {
+            return false;
+        };
+        let literal = |expr: &HirExpression| -> Option<i128> {
+            match &expr.kind {
+                HirExpressionKind::Literal(radix_hir::HirLiteral::Int(value)) => Some(i128::from(*value)),
+                HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, inner) => match &inner.kind {
+                    HirExpressionKind::Literal(radix_hir::HirLiteral::Int(value)) => i128::from(*value).checked_neg(),
+                    _ => None,
+                },
+                _ => None,
+            }
+        };
+        if args
+            .get(2)
+            .is_some_and(|step| literal(&step.expr).is_none_or(|step| step <= 0))
+        {
+            return false;
+        }
+        let (Some(start), Some(end)) = (literal(&start.expr), literal(&end.expr)) else {
+            return false;
+        };
+        start >= 0 && start <= end && u128::try_from(end).is_ok_and(|end| end <= u128::from(axis))
     }
 
     /// Recognize literal coordinates inside direct literal tensor/matrix extents.
@@ -486,6 +532,126 @@ impl FunctionBuilder<'_> {
                 Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
             )
         })
+    }
+
+    /// Call a strict axis-zero slice helper through ordinary failable-call routing.
+    ///
+    /// `params` contains receiver, start, end, and optional step types. The helper
+    /// checks the complete half-open window against axis zero before reaching the
+    /// bare `TensorSlice` operation, and returns `slice_out_of_range start end len`.
+    pub(super) fn lower_checked_tensor_slice(
+        &mut self,
+        lowered_args: Vec<MirOperand>,
+        param_tys: &[MirType],
+        return_ty: MirType,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let textus = MirType::semantic(self.types.primitive(Primitive::Textus));
+        let helper = self.push_checked_tensor_slice_helper(param_tys, return_ty, textus, span)?;
+        Some(self.lower_failable_call(MirCallee::Function(helper), lowered_args, return_ty, textus, None, span))
+    }
+
+    /// Cache and build a failable tensor slice that checks `0 <= start <= end <= axis0`.
+    pub(super) fn push_checked_tensor_slice_helper(
+        &mut self,
+        param_tys: &[MirType],
+        return_ty: MirType,
+        error_ty: MirType,
+        span: Span,
+    ) -> Option<MirFunctionId> {
+        if !(param_tys.len() == 3 || param_tys.len() == 4) {
+            self.errors
+                .push(MirError::unsupported(span, "tensor slice helper arity"));
+            return None;
+        }
+        let key = SyntheticHelperKey::CheckedTensorSlice { params: param_tys.to_vec(), return_ty, error_ty };
+        if let Some(&id) = self.synthetic_helpers.get(&key) {
+            return Some(id);
+        }
+        let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "MirFunctionId is u32 by design; synthetic function count is bounded by u32::MAX"
+        )]
+        let id = MirFunctionId(self.parent_function_id.0 + 1 + self.synthetic_functions.len() as u32);
+        let mut nested = FunctionBuilder::for_function(
+            self.types,
+            Some(error_ty),
+            Self::clone_context(&self.context),
+            id,
+            self.device_role,
+            None,
+        );
+        let mut locals = Vec::with_capacity(param_tys.len());
+        for (position, ty) in param_tys.iter().copied().enumerate() {
+            let local = nested.next_local_id();
+            nested.params.push(MirParam {
+                local,
+                name: None,
+                ty,
+                mode: if position == 0 {
+                    MirParamMode::Ref
+                } else {
+                    MirParamMode::Owned
+                },
+                span,
+            });
+            nested
+                .locals
+                .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
+            locals.push(local);
+        }
+        let receiver = MirOperand::Place(MirPlace::local(locals[0]));
+        let start = MirOperand::Place(MirPlace::local(locals[1]));
+        let end = MirOperand::Place(MirPlace::local(locals[2]));
+        let mut operands = vec![receiver.clone(), start.clone(), end.clone()];
+        if let Some(step) = locals.get(3) {
+            operands.push(MirOperand::Place(MirPlace::local(*step)));
+        }
+        let entry = nested.fresh_block(span);
+        let ok = nested.fresh_block(span);
+        let fail = nested.fresh_block(span);
+        nested.switch_to(entry);
+        // Read one scalar carrier extent; do not allocate a shape list to check a window.
+        let axis = nested.assign_temp(MirValueKind::TensorExtent { tensor: receiver, axis: 0 }, numerus, span);
+        let zero = MirOperand::Constant(MirConstant::Int(0));
+        let nonnegative = nested.binary_temp(MirBinOp::GtEq, start.clone(), zero, bivalens, span);
+        let ordered = nested.binary_temp(MirBinOp::LtEq, start.clone(), end.clone(), bivalens, span);
+        let within_axis = nested.binary_temp(MirBinOp::LtEq, end.clone(), axis.clone(), bivalens, span);
+        let ordered_bounds = nested.binary_temp(MirBinOp::And, nonnegative, ordered, bivalens, span);
+        let valid = nested.binary_temp(MirBinOp::And, ordered_bounds, within_axis, bivalens, span);
+        nested.terminate_current(
+            MirTerminatorKind::Branch { condition: valid, then_block: ok, else_block: fail },
+            span,
+        );
+        nested.switch_to(ok);
+        let sliced = nested.runtime_call_value(
+            MirIntrinsic::Collection(MirCollectionOp::TensorSlice),
+            operands,
+            return_ty,
+            span,
+        );
+        nested.terminate_current(MirTerminatorKind::Return(Some(sliced)), span);
+        nested.switch_to(fail);
+        let payload = nested.runtime_call_value(
+            MirIntrinsic::FormatString { template: nested.context.diagnostic_slice_out_of_range },
+            vec![start, end, axis],
+            error_ty,
+            span,
+        );
+        nested.terminate_current(MirTerminatorKind::ReturnError(payload), span);
+        let id = Self::finish_synthetic_function(
+            &mut self.errors,
+            &mut self.synthetic_functions,
+            id,
+            nested,
+            return_ty,
+            error_ty,
+            span,
+        );
+        self.synthetic_helpers.insert(key, id);
+        Some(id)
     }
 
     /// Cache a strict slice/prefix helper while preserving the bare intrinsic's trimming behavior.
