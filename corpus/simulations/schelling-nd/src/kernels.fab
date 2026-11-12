@@ -43,9 +43,11 @@
 # symmetric, so "is lane cell y next to v?" is answered from the cells'
 # axis coordinates (six f32 tensors, unused axes zero; consts = {L, R,
 # mode}): wrapped per-axis delta, Chebyshev distance for Moore/square
-# (cheb <= R) or the exactly-one-axis test for von Neumann. All exact
-# small-integer f32 (< 2^24); no runtime division (refused in kernels),
-# no i32 subtraction (interval traps), no conversions in lanes.
+# (cheb <= R) or the exactly-one-axis test for von Neumann. Count updates
+# retain wrapped-offset multiplicity: they count signed per-axis offsets that
+# reach each endpoint, rather than collapsing a wrapped cell to one neighbour.
+# All exact small-integer f32 (< 2^24); wrapped offsets are reduced by guarded
+# integer loops, avoiding runtime division and conversions in lanes.
 # Per-visit probe, integer part (lane over the 3-slot scratch): mover
 # colour, from cell, agent index; colour 0 flags "no move this visit".
 @ public
@@ -273,10 +275,10 @@ kernel apply_board<size A, size C>(tensor<i32, [A]> visit, tensor<i32, [A]> pos,
     }
 }
 
-# Incremental counts around both endpoints (lane over cnt_a; each lane
-# scans its own neighbour row for the two endpoint cells).
+# Incremental counts around both endpoints (lane over cnt_a); each lane
+# counts how many signed axis offsets wrap to the origin and destination.
 @ public
-kernel update_counts<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tensor<i32, [C]> board, tensor<f32, [C]> c0, tensor<f32, [C]> c1, tensor<f32, [C]> c2, tensor<f32, [C]> c3, tensor<f32, [C]> c4, tensor<f32, [C]> c5, tensor<f32, [3]> consts, i32 D, mut tensor<f32, [C]> cnt_a, mut tensor<f32, [C]> cnt_b) → void {
+kernel update_counts<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tensor<i32, [C]> board, tensor<f32, [C]> c0, tensor<f32, [C]> c1, tensor<f32, [C]> c2, tensor<f32, [C]> c3, tensor<f32, [C]> c4, tensor<f32, [C]> c5, tensor<f32, [3]> consts, i32 D, i32 side, i32 radius, mut tensor<f32, [C]> cnt_a, mut tensor<f32, [C]> cnt_b) → void {
     let i32 one ← 1
     let f32 fone ← 1.0
     let i32 imax ← 2147483647
@@ -297,10 +299,14 @@ kernel update_counts<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tens
             mut f32 adjx ← fzero
             mut f32 adjt ← fzero
             {
-                mut f32 chebx ← 0.0
-                mut f32 onesx ← 0.0
-                mut f32 chebt ← 0.0
-                mut f32 onest ← 0.0
+                mut f32 chebx ← fzero
+                mut f32 onesx ← fzero
+                mut f32 chebt ← fzero
+                mut f32 onest ← fzero
+                mut f32 waysx ← fone
+                mut f32 wayst ← fone
+                mut f32 vnwaysx ← fzero
+                mut f32 vnwayst ← fzero
                 for range 0 ‥ 6 let a {
                     if a ≺ D {
                         mut f32 cy ← fzero
@@ -360,6 +366,10 @@ kernel update_counts<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tens
                         else {
                             ct ← c5[t]
                         }
+                        mut f32 wrapped_dx ← cy - cx
+                        if wrapped_dx ≺ fzero {
+                            wrapped_dx ← wrapped_dx + Lu
+                        }
                         mut f32 dx ← cy - cx
                         if dx ≺ fzero {
                             dx ← -dx
@@ -372,10 +382,14 @@ kernel update_counts<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tens
                             chebx ← dx
                         }
                         if dx ≡ fone {
-                            onesx ← onesx + 1.0
+                            onesx ← onesx + fone
+                        }
+                        mut f32 wrapped_dt ← cy - ct
+                        if wrapped_dt ≺ fzero {
+                            wrapped_dt ← wrapped_dt + Lu
                         }
                         mut f32 dt ← cy - ct
-                        if dt ≺ 0.0 {
+                        if dt ≺ fzero {
                             dt ← -dt
                         }
                         let f32 lwt ← Lu - dt
@@ -386,53 +400,78 @@ kernel update_counts<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tens
                             chebt ← dt
                         }
                         if dt ≡ fone {
-                            onest ← onest + 1.0
+                            onest ← onest + fone
+                        }
+                        mut f32 axisx ← fzero
+                        mut f32 axist ← fzero
+                        # Count signed offsets with this wrapped coordinate;
+                        # for von Neumann, the zero offset is excluded.
+                        for range -radius ‥ radius + 1 let off {
+                            if vn ≡ fzero or off ≢ 0 {
+                                mut i32 od ← off
+                                while od ≺ 0 {
+                                    od ← od + side
+                                }
+                                while od ≥ side {
+                                    od ← od - side
+                                }
+                                if od ≅ wrapped_dx {
+                                    axisx ← axisx + fone
+                                }
+                                if od ≅ wrapped_dt {
+                                    axist ← axist + fone
+                                }
+                            }
+                        }
+                        if vn ≡ fzero {
+                            waysx ← waysx * axisx
+                            wayst ← wayst * axist
+                        }
+                        elif dx ≡ fone {
+                            vnwaysx ← axisx
+                        }
+                        if vn ≢ fzero and dt ≡ fone {
+                            vnwayst ← axist
                         }
                     }
                 }
                 if vn ≡ fzero {
-                    if y ≢ x {
-                        if not (chebx ≻ Ru) {
-                            adjx ← fone
+                    if not (chebx ≻ Ru) {
+                        adjx ← waysx
+                        if y ≡ x {
+                            adjx ← adjx - fone
                         }
                     }
-                    if y ≢ t {
-                        if not (chebt ≻ Ru) {
-                            adjt ← fone
+                    if not (chebt ≻ Ru) {
+                        adjt ← wayst
+                        if y ≡ t {
+                            adjt ← adjt - fone
                         }
                     }
                 }
                 else {
-                    if y ≢ x {
-                        if chebx ≡ fone {
-                            if onesx ≡ fone {
-                                adjx ← fone
-                            }
-                        }
+                    if onesx ≡ fone {
+                        adjx ← vnwaysx
                     }
-                    if y ≢ t {
-                        if chebt ≡ fone {
-                            if onest ≡ fone {
-                                adjt ← fone
-                            }
-                        }
+                    if onest ≡ fone {
+                        adjt ← vnwayst
                     }
                 }
             }
-            if adjx ≡ fone {
+            if adjx ≻ fzero {
                 if col ≡ one {
-                    da ← da - fone
+                    da ← da - adjx
                 }
                 else {
-                    db ← db - fone
+                    db ← db - adjx
                 }
             }
-            if adjt ≡ fone {
+            if adjt ≻ fzero {
                 if col ≡ one {
-                    da ← da + fone
+                    da ← da + adjt
                 }
                 else {
-                    db ← db + fone
+                    db ← db + adjt
                 }
             }
         }
@@ -504,7 +543,7 @@ kernel transfer_cid<size C>(tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tenso
 # flips from satisfied to unsatisfied inherits the mover's cascade id.
 # Cascade inheritance and satisfaction recomputation (coordinate adjacency).
 @ public
-kernel flip_cid<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tensor<i32, [C]> who, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<f32, [A]> thr, tensor<f32, [C]> sat_c, tensor<f32, [C]> cid_prev, tensor<f32, [C]> c0, tensor<f32, [C]> c1, tensor<f32, [C]> c2, tensor<f32, [C]> c3, tensor<f32, [C]> c4, tensor<f32, [C]> c5, tensor<f32, [3]> consts, i32 D, mut tensor<f32, [C]> cid_c, mut tensor<f32, [C]> flip_mark, mut tensor<i32, [C]> flip_from) → void {
+kernel flip_cid<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> info_u, tensor<i32, [C]> who, tensor<i32, [C]> board, tensor<f32, [C]> cnt_a, tensor<f32, [C]> cnt_b, tensor<f32, [A]> thr, tensor<f32, [C]> sat_c, tensor<f32, [C]> cid_prev, tensor<f32, [C]> c0, tensor<f32, [C]> c1, tensor<f32, [C]> c2, tensor<f32, [C]> c3, tensor<f32, [C]> c4, tensor<f32, [C]> c5, tensor<f32, [3]> consts, i32 D, mut tensor<f32, [C]> cid_c, mut tensor<f32, [C]> flip_mark, mut tensor<f32, [C]> flip_dist_sum) → void {
     let f32 fzero ← 0.0
     let f32 fone ← 1.0
     let i32 imax ← 2147483647
@@ -518,13 +557,13 @@ kernel flip_cid<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> 
                 let i32 x ← info_u[1]
                 let f32 mcid ← cid_prev[x]
                 mut f32 touched ← fzero
+                mut f32 chebt ← fzero
                 if y ≡ t {
                     touched ← fone
                 }
                 {
                     mut f32 chebx ← fzero
                     mut f32 onesx ← fzero
-                    mut f32 chebt ← fzero
                     mut f32 onest ← fzero
                     for range 0 ‥ 6 let a {
                         if a ≺ D {
@@ -653,7 +692,7 @@ kernel flip_cid<size C, size A>(f32 den, tensor<i32, [1]> tgt, tensor<i32, [3]> 
                             if sat_c[y] ≡ fone {
                                 cid_c[y] ← mcid
                                 flip_mark[y] ← flip_mark[y] + fone
-                                flip_from[y] ← t
+                                flip_dist_sum[y] ← flip_dist_sum[y] + chebt
                             }
                         }
                     }

@@ -112,6 +112,10 @@ impl FunctionBuilder<'_> {
         }
         if op == Op::Sum
             && group.is_none()
+            && matches!(
+                self.normalized_type(self.types.peel_access_marker(source.ty?).1),
+                Type::Tensor(..)
+            )
             && (self.is_host_kernel_lowering() || self.is_device_lowering())
             && matches!(
                 self.normalized_type(expr.ty?),

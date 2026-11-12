@@ -175,6 +175,7 @@ summary. The two devices print identical lines.
 | `src/main.fab` | the corpus-size run |
 | `smoke/` | the suite case: the same run over the template base, stdout from the reference |
 | `probe/` | kernel probes: the kinematics clock dump (compared by `reference/kinematics_probe.py`) and the GAPS probes |
+| `dryprobe/` | direct `combine` regression: a dry ghost selects a wet donor whose updated depth and three momentum components must be used |
 | `fluxprobe/` | the well-balanced flux oracle (compared by `reference/flux_probe.py`) |
 | `restprobe/` | the lake-at-rest and mass-conservation oracle (1000 steps, both devices) |
 | `refcheck/` | the 20-step cell dump compared against the Python solver |

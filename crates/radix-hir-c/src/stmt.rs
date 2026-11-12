@@ -1955,7 +1955,7 @@ impl Emitter<'_> {
         }
         let mut operands = Vec::with_capacity(args.len());
         for arg in args {
-            operands.push(self.expr(arg)?);
+            operands.push(self.checked_expr(arg)?);
         }
         let prelude = self.sequence(&mut operands)?;
         let tokens = self.names.display_tokens();

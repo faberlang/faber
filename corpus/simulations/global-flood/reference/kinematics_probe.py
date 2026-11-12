@@ -9,7 +9,7 @@ a transcription of the Faber sources) and compares the probe output
 
     faber run corpus/simulations/global-flood/probe [--device cpu|reference]
 
-line by line: the profile slots and, at five times across the flip
+line by line: the profile slots and, at selected times in the 24-hour flip
 (steps 9, 27, 45, 63, 81 of the 60 s schedule; the first step consumes
 dt 0, so t = 480, 1560, 2640, 3720, 4800), theta, theta_rate and the
 CLK_OM_* / CLK_AL_* slots, each to 1e-12 relative.
@@ -27,8 +27,8 @@ DT_MAX = 60.0
 POLE_LAT = -13.5
 POLE_LON = 32.0
 FLIP_START = 0.0
-FLIP_DURATION = 1.5 * 3600.0
-FLIP_CORE = 0.5 * 3600.0
+FLIP_DURATION = 24.0 * 3600.0
+FLIP_CORE = FLIP_DURATION / 3.0
 
 
 def flip_profile():

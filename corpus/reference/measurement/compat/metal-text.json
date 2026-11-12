@@ -6,7 +6,7 @@
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
     "capable": 6,
-    "analyzable": 586
+    "analyzable": 592
   },
   "terms": [
     {
@@ -475,7 +475,7 @@
       "term": "itera",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 26
+      "analyzable": 27
     },
     {
       "term": "iuncta",
@@ -607,7 +607,7 @@
       "term": "numerus",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 10
+      "analyzable": 14
     },
     {
       "term": "numquam",
@@ -1099,7 +1099,7 @@
       "term": "↦",
       "rule": "operator-group",
       "capable": 0,
-      "analyzable": 45
+      "analyzable": 46
     },
     {
       "term": "⇇",

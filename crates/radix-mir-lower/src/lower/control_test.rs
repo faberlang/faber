@@ -1172,3 +1172,48 @@ fn range_increment_without_i64_edge_constants_walks_unguarded() {
     let walk = lower_range_walk(&types, 0, 4, None, HirRangeKind::Exclusive, None, false);
     assert_unguarded_walk(&walk);
 }
+
+/// Bodyless floating-point matrix reductions use the portable sequential fold:
+/// the `FilumReduce` runtime helper only accepts tensor sources.
+#[test]
+fn host_kernel_bodyless_matrix_sum_uses_sequential_fold() {
+    let mut types = TypeTable::new();
+    let fractus = types.primitive(Primitive::Fractus);
+    let rows = types.intern_index(IndexExpr::Literal(2));
+    let columns = types.intern_index(IndexExpr::Literal(3));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![rows, columns]));
+    let matrix = types.matrix_with_shape(fractus, shape);
+    let source_def = DefId(211);
+    let source = HirExpression {
+        id: HirId(212),
+        kind: HirExpressionKind::Path(source_def),
+        ty: Some(matrix),
+        span: Span::default(),
+    };
+    let result = HirExpression {
+        id: HirId(213),
+        kind: HirExpressionKind::Path(DefId(214)),
+        ty: Some(fractus),
+        span: Span::default(),
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    builder.context.kernel_lowering = KernelLowering::Host;
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    builder.add_test_binding(source_def, MirType::semantic(matrix), false);
+
+    let lowered = builder.lower_reduction_expr(
+        radix_hir::HirReductionOp::Sum,
+        &source,
+        &[],
+        None,
+        None,
+        None,
+        None,
+        None,
+        &result,
+    );
+
+    assert!(lowered.is_some(), "matrix sum should lower through the sequential fold");
+    assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
+}

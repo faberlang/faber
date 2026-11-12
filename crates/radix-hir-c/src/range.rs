@@ -180,6 +180,44 @@ impl Emitter<'_> {
         self.range_product(out, &[iter], &[binding], body, mutable)
     }
 
+    /// Emit one range loop with a backend-generated per-element value action instead of a
+    /// statement block. The reduction emitter uses this to evaluate its term with the range
+    /// binder installed, then update an expression-local accumulator. Shape checks, held bounds,
+    /// binder declarations, loop state and runtime support match `range_loop`.
+    ///
+    /// # Errors
+    /// Propagates invalid-range, bound, binder, and callback errors. As with other emitter paths,
+    /// a failed callback leaves partial output/state which the caller must discard.
+    pub(crate) fn range_loop_with_body(
+        &mut self,
+        out: &mut String,
+        binding: (DefId, Symbol),
+        iter: &HirExpression,
+        mutable: bool,
+        body: impl FnOnce(&mut Self, &mut String) -> Result<(), CodegenError>,
+    ) -> Result<(), CodegenError> {
+        self.support.need(Helper::Types);
+        self.support.need(Helper::Add);
+        self.support.need(Helper::Sub);
+        self.support.need_bool();
+        let base = self.depth;
+        self.line(out, "{");
+        self.depth = base + 1;
+        let axis = self.range_axis(out, iter)?;
+        self.line(out, &axis.head());
+        self.depth = base + 2;
+        let local = self.range_binder(out, &axis, binding.0, binding.1, mutable)?;
+        self.locals.insert(binding.0, local);
+        self.loops += 1;
+        body(self, out)?;
+        self.loops -= 1;
+        self.depth = base + 1;
+        self.line(out, "}");
+        self.depth = base;
+        self.line(out, "}");
+        Ok(())
+    }
+
     /// Emit a nonempty Cartesian product with one binder per range, first axis outermost.
     /// Requires equal nonzero slice lengths, `Intervallum` axes, integer bounds/strides, and
     /// catalogued binding IDs/symbols from this emitter's context. All axis setup precedes the

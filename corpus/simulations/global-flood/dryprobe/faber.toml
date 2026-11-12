@@ -1,0 +1,17 @@
+[package]
+name = "global-flood-dry-fallback-probe"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[paths.templates]
+gf = "../src"
+
+[locale]
+locale = "en"
+
+[device]
+device = "cpu"

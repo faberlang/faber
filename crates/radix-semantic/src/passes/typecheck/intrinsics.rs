@@ -829,27 +829,14 @@ fn check_registered_intrinsic(
     ) {
         let value_ty = check_tensor_method_args(checker, entry, &params, args, ret, span);
         if entry.failable {
-            // A statically in-range access needs no error sink; an out-of-range
-            // access is a compile-time error. Only an unknown range requires the
-            // normal handler/default/enclosing alternate-exit contract.
-            let range = entry
-                .range_checked_arg
-                .and_then(|position| args.get(position))
-                .map(|arg| {
-                    let index = arg.expr.clone();
-                    let range = super::tensor_index::classify_static_index_range(
-                        checker,
-                        receiver_ty,
-                        &index,
-                    );
-                    (index, range)
-                });
-            match range {
-                Some((_, super::tensor_index::StaticIndexRange::InRange)) => {}
-                Some((index, range @ super::tensor_index::StaticIndexRange::OutOfRange { .. })) => {
-                    super::tensor_index::report_static_index_oob(checker, &index, &range);
-                }
-                _ => {
+            if entry.faber_name == "sectio" {
+                // Proven windows need no sink. Even literal invalid windows must
+                // reach an active handler rather than become a static index error.
+                if !matches!(
+                    super::tensor_index::classify_static_tensor_slice(checker, receiver_ty, args),
+                    super::tensor_index::StaticIndexRange::InRange
+                ) || checker.has_local_error_sink()
+                {
                     let err = checker.text_type();
                     let sig = FuncSig {
                         type_params: Vec::new(),
@@ -860,6 +847,43 @@ fn check_registered_intrinsic(
                         is_generator: false,
                     };
                     checker.reject_failable_call(&sig, span);
+                }
+            } else {
+                // A statically in-range access needs no error sink; an out-of-range
+                // access is a compile-time error. Only an unknown range requires the
+                // normal handler/default/enclosing alternate-exit contract.
+                let range = entry
+                    .range_checked_arg
+                    .and_then(|position| args.get(position))
+                    .map(|arg| {
+                        let index = arg.expr.clone();
+                        let range = super::tensor_index::classify_static_index_range(
+                            checker,
+                            receiver_ty,
+                            &index,
+                        );
+                        (index, range)
+                    });
+                match range {
+                    Some((_, super::tensor_index::StaticIndexRange::InRange)) => {}
+                    Some((
+                        index,
+                        range @ super::tensor_index::StaticIndexRange::OutOfRange { .. },
+                    )) => {
+                        super::tensor_index::report_static_index_oob(checker, &index, &range);
+                    }
+                    _ => {
+                        let err = checker.text_type();
+                        let sig = FuncSig {
+                            type_params: Vec::new(),
+                            params: Vec::new(),
+                            ret: value_ty,
+                            err: Some(err),
+                            is_async: false,
+                            is_generator: false,
+                        };
+                        checker.reject_failable_call(&sig, span);
+                    }
                 }
             }
         }

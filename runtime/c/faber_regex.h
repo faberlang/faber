@@ -248,9 +248,8 @@ typedef struct faber_regex_alt_frame {
     size_t seen_count;
 } faber_regex_alt_frame;
 
-/* Return a mandatory, plain ASCII first byte for the deliberately narrow
-   subset where POSIX longest matching and ordered alternatives agree. Unknown
-   prefixes are refused rather than guessed. */
+/* Return a mandatory, plain ASCII first byte only when the branch prefix is
+   simple enough to prove POSIX and ordered alternatives agree. */
 static inline bool faber_regex_alt_first(const char *pattern, size_t start, size_t end,
                                          bool verbose, unsigned char *first) {
     size_t atom = start, after_atom;
@@ -325,16 +324,11 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
     char *out = faber_alloc(arena, capacity);
     unsigned *flag_stack = faber_alloc(
         arena, faber_collection_size_mul(stack_count, sizeof *flag_stack));
-    faber_regex_alt_frame *alt_stack = faber_alloc(
-        arena, faber_collection_size_mul(stack_count, sizeof *alt_stack));
-    unsigned char *alt_seen = faber_alloc(arena, stack_count);
-    size_t alt_used = 0;
     unsigned bits = 0;
     bool in_class = false, first_class = false, verbose, dotall;
     bool repeatable = false, repeated = false, lazy_repeat = false;
     out[0] = '\0';
     *error = NULL;
-    alt_stack[0] = (faber_regex_alt_frame){0, 0, 0};
     for (i = 0; i < flag_length; ++i) {
         unsigned flag;
         switch (flags[i]) {
@@ -424,7 +418,6 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
         if (c == '(') {
             if (i + 1 < n && pattern[i + 1] == '?') {
                 if (i + 2 < n && pattern[i + 2] == ':') {
-                    alt_stack[depth + 1] = (faber_regex_alt_frame){i + 3, alt_used, 0};
                     flag_stack[depth++] = bits;
                     repeatable = false;
                     repeated = false;
@@ -460,7 +453,6 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
                         *error = "syntax: unclosed named group";
                         return NULL;
                     }
-                    alt_stack[depth + 1] = (faber_regex_alt_frame){j + 1, alt_used, 0};
                     flag_stack[depth++] = bits;
                     repeatable = false;
                     repeated = false;
@@ -497,7 +489,6 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
                             *error = "syntax: unclosed named group";
                             return NULL;
                         }
-                        alt_stack[depth + 1] = (faber_regex_alt_frame){j + 1, alt_used, 0};
                         flag_stack[depth++] = bits;
                         repeatable = false;
                         repeated = false;
@@ -564,7 +555,6 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
                     }
                     /* Scoped flags lower to an ordinary group and restore the
                        prior options when that group's closing parenthesis arrives. */
-                    alt_stack[depth + 1] = (faber_regex_alt_frame){j + 1, alt_used, 0};
                     flag_stack[depth++] = bits;
                     bits = local;
                     repeatable = false;
@@ -575,7 +565,6 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
                     continue;
                 }
             }
-            alt_stack[depth + 1] = (faber_regex_alt_frame){i + 1, alt_used, 0};
             flag_stack[depth++] = bits;
             repeatable = false;
             repeated = false;
@@ -585,23 +574,6 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
             continue;
         }
         if (c == '|') {
-            faber_regex_alt_frame *frame = &alt_stack[depth];
-            unsigned char first;
-            size_t index;
-            if ((bits & (FABER_REGEX_CASE_INSENSITIVE | FABER_REGEX_VERBOSE)) != 0 ||
-                !faber_regex_alt_first(pattern, frame->branch_start, i, false, &first)) {
-                *error = "leftmost_first: ambiguous ordered alternatives are not supported by POSIX matching";
-                return NULL;
-            }
-            for (index = 0; index < frame->seen_count; ++index) {
-                if (alt_seen[frame->seen_start + index] == first) {
-                    *error = "leftmost_first: ambiguous ordered alternatives are not supported by POSIX matching";
-                    return NULL;
-                }
-            }
-            alt_seen[alt_used++] = first;
-            ++frame->seen_count;
-            frame->branch_start = i + 1;
             if (!faber_regex_append_byte(out, capacity, &used, c)) goto too_long;
             repeatable = false;
             repeated = false;
@@ -611,11 +583,6 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
         }
         if (c == ')') {
             if (depth == 0) { *error = "unopened group"; return NULL; }
-            if (!faber_regex_alt_finish(pattern, i, &alt_stack[depth], alt_seen)) {
-                *error = "leftmost_first: ambiguous ordered alternatives are not supported by POSIX matching";
-                return NULL;
-            }
-            alt_used = alt_stack[depth].seen_start;
             bits = flag_stack[--depth];
             if (!faber_regex_append_byte(out, capacity, &used, ')')) goto too_long;
             repeatable = true;
@@ -682,10 +649,6 @@ static inline const char *faber_regex_scan(faber_arena *arena, const char *patte
     }
     if (in_class) { *error = "unclosed character class"; return NULL; }
     if (depth != 0) { *error = "unclosed group"; return NULL; }
-    if (!faber_regex_alt_finish(pattern, n, &alt_stack[0], alt_seen)) {
-        *error = "leftmost_first: ambiguous ordered alternatives are not supported by POSIX matching";
-        return NULL;
-    }
     *options = bits;
     return out;
 too_long:
@@ -973,6 +936,319 @@ static inline regex_t faber_regex_compile(const faber_regex *value) {
     return compiled;
 }
 
+typedef struct faber_regex_variants {
+    char **items;
+    size_t count;
+    size_t capacity;
+} faber_regex_variants;
+
+/* POSIX finds can be used directly when source order cannot change the
+   selected alternative or a lazy quantifier changes the preferred length. */
+static inline bool faber_regex_needs_ordered(const char *pattern, unsigned options) {
+    size_t length = strlen(pattern), depth = 0, used = 0, index;
+    faber_regex_alt_frame *frames = malloc(
+        faber_collection_size_mul(length + 1, sizeof *frames));
+    unsigned char *seen = malloc(length + 1);
+    bool in_class = false, first_class = false;
+    bool ordered = false;
+    if (frames == NULL || seen == NULL) {
+        free(frames); free(seen);
+        faber_trap("regex matcher allocation failed");
+    }
+    frames[0] = (faber_regex_alt_frame){0, 0, 0};
+    for (index = 0; index < length; ++index) {
+        unsigned char c = (unsigned char)pattern[index];
+        if (c == '\\') { if (index + 1 < length) ++index; continue; }
+        if ((c == '*' || c == '+' || c == '?' || c == '}') &&
+            index + 1 < length && pattern[index + 1] == '?') {
+            ordered = true;
+            break;
+        }
+        if (in_class) {
+            if (c == ']' && !first_class) in_class = false;
+            first_class = false;
+            continue;
+        }
+        if (c == '[') { in_class = true; first_class = true; continue; }
+        if (c == '(') {
+            frames[depth + 1] = (faber_regex_alt_frame){index + 1, used, 0};
+            ++depth;
+            continue;
+        }
+        if (c == '|') {
+            unsigned char first;
+            faber_regex_alt_frame *frame = &frames[depth];
+            if ((options & (FABER_REGEX_CASE_INSENSITIVE | FABER_REGEX_VERBOSE)) != 0 ||
+                !faber_regex_alt_first(pattern, frame->branch_start, index, false, &first)) {
+                ordered = true;
+                break;
+            }
+            for (size_t seen_index = 0; seen_index < frame->seen_count; ++seen_index) {
+                if (seen[frame->seen_start + seen_index] == first) {
+                    ordered = true;
+                    break;
+                }
+            }
+            if (ordered) break;
+            seen[used++] = first;
+            ++frame->seen_count;
+            frame->branch_start = index + 1;
+            continue;
+        }
+        if (c == ')') {
+            if (depth == 0) continue;
+            if (!faber_regex_alt_finish(pattern, index, &frames[depth], seen)) {
+                ordered = true;
+                break;
+            }
+            used = frames[depth].seen_start;
+            --depth;
+        }
+    }
+    if (!ordered && !faber_regex_alt_finish(pattern, length, &frames[0], seen)) {
+        ordered = true;
+    }
+    free(frames); free(seen);
+    return ordered;
+}
+
+static inline void faber_regex_variants_push(faber_regex_variants *variants, char *item) {
+    char **grown;
+    size_t capacity;
+    if (variants->count >= 256) {
+        free(item);
+        faber_trap("ordered regex has too many alternative branches");
+    }
+    if (variants->count == variants->capacity) {
+        capacity = variants->capacity == 0 ? 8 : variants->capacity * 2;
+        grown = realloc(variants->items, faber_collection_size_mul(capacity, sizeof *grown));
+        if (grown == NULL) {
+            free(item);
+            faber_trap("regex matcher allocation failed");
+        }
+        variants->items = grown;
+        variants->capacity = capacity;
+    }
+    variants->items[variants->count++] = item;
+}
+
+static inline char *faber_regex_copy_heap(const char *text, size_t length) {
+    char *copy = malloc(faber_collection_size_add(length, 1));
+    if (copy == NULL) faber_trap("regex matcher allocation failed");
+    if (length != 0) memcpy(copy, text, length);
+    copy[length] = '\0';
+    return copy;
+}
+
+static inline size_t faber_regex_capture_count(const char *pattern) {
+    size_t count = 0;
+    bool in_class = false, first_class = false;
+    for (size_t index = 0; pattern[index] != '\0'; ++index) {
+        unsigned char c = (unsigned char)pattern[index];
+        if (c == '\\') { if (pattern[index + 1] != '\0') ++index; continue; }
+        if (in_class) {
+            if (c == ']' && !first_class) in_class = false;
+            first_class = false;
+            continue;
+        }
+        if (c == '[') { in_class = true; first_class = true; continue; }
+        if (c == '(') ++count;
+    }
+    return count;
+}
+
+/* Recursively expand ordered alternatives and lazy repetitions. This keeps
+   every group wrapper in place so capture numbering survives. Unsupported
+   repeated alternations and very long lazy searches are refused explicitly. */
+static inline bool faber_regex_expand_variants(const char *pattern, size_t recursion,
+                                                size_t max_repeat,
+                                                faber_regex_variants *variants) {
+    size_t length = strlen(pattern), depth = 0, index, first_bar = SIZE_MAX;
+    size_t first_lazy = SIZE_MAX;
+    size_t *opens = malloc(faber_collection_size_mul(length + 1, sizeof *opens));
+    size_t scope_start, scope_end, scope_open = SIZE_MAX, branch_start;
+    size_t nested = 0;
+    bool in_class = false, first_class = false;
+    if (recursion > length + 1) { free(opens); return false; }
+    if (opens == NULL) faber_trap("regex matcher allocation failed");
+    for (index = 0; index < length; ++index) {
+        unsigned char c = (unsigned char)pattern[index];
+        if (c == '\\') { if (index + 1 < length) ++index; continue; }
+        if (in_class) {
+            if (c == ']' && !first_class) in_class = false;
+            first_class = false;
+            continue;
+        }
+        if (c == '[') { in_class = true; first_class = true; continue; }
+        if ((c == '*' || c == '+' || c == '?' || c == '}') &&
+            index + 1 < length && pattern[index + 1] == '?') {
+            first_lazy = index;
+            break;
+        }
+        if (c == '(') { opens[depth++] = index; continue; }
+        if (c == ')' && depth != 0) { --depth; continue; }
+        if (c == '|') {
+            first_bar = index;
+            if (depth != 0) scope_open = opens[depth - 1];
+            break;
+        }
+    }
+    if (first_lazy != SIZE_MAX) {
+        size_t quant_start = first_lazy, quant_end = first_lazy + 2;
+        size_t minimum = 0, maximum = max_repeat;
+        if (pattern[first_lazy] == '+') minimum = 1;
+        else if (pattern[first_lazy] == '?') maximum = maximum == 0 ? 0 : 1;
+        else if (pattern[first_lazy] == '}') {
+            size_t cursor;
+            size_t upper = 0;
+            bool has_upper = false;
+            quant_start = first_lazy;
+            while (quant_start != 0 && pattern[quant_start] != '{') --quant_start;
+            if (pattern[quant_start] != '{') { free(opens); return false; }
+            cursor = quant_start + 1;
+            while (cursor < first_lazy && pattern[cursor] >= '0' && pattern[cursor] <= '9') {
+                minimum = minimum * 10 + (size_t)(pattern[cursor] - '0');
+                ++cursor;
+            }
+            if (cursor < first_lazy && pattern[cursor] == ',') {
+                ++cursor;
+                while (cursor < first_lazy && pattern[cursor] >= '0' && pattern[cursor] <= '9') {
+                    upper = upper * 10 + (size_t)(pattern[cursor] - '0');
+                    has_upper = true;
+                    ++cursor;
+                }
+                if (has_upper && upper < maximum) maximum = upper;
+            } else {
+                maximum = minimum;
+            }
+        }
+        if (maximum > max_repeat) maximum = max_repeat;
+        if (maximum > 255) { free(opens); return false; }
+        free(opens);
+        for (size_t count = minimum; count <= maximum; ++count) {
+            char repetition[16];
+            int written = snprintf(repetition, sizeof repetition, "{%zu}", count);
+            size_t replacement_length;
+            size_t candidate_length;
+            char *candidate;
+            faber_regex_variants branches = {0};
+            if (written < 0 || (size_t)written >= sizeof repetition) {
+                faber_trap("regex matcher allocation failed");
+            }
+            replacement_length = (size_t)written;
+            candidate_length = quant_start + replacement_length + length - quant_end;
+            candidate = malloc(faber_collection_size_add(candidate_length, 1));
+            if (candidate == NULL) faber_trap("regex matcher allocation failed");
+            memcpy(candidate, pattern, quant_start);
+            memcpy(candidate + quant_start, repetition, replacement_length);
+            memcpy(candidate + quant_start + replacement_length, pattern + quant_end,
+                   length - quant_end);
+            candidate[candidate_length] = '\0';
+            if (!faber_regex_expand_variants(candidate, recursion + 1, max_repeat, &branches)) {
+                free(candidate);
+                for (size_t branch = 0; branch < branches.count; ++branch) free(branches.items[branch]);
+                free(branches.items);
+                return false;
+            }
+            free(candidate);
+            for (size_t branch = 0; branch < branches.count; ++branch) {
+                faber_regex_variants_push(variants, branches.items[branch]);
+            }
+            free(branches.items);
+            if (count == SIZE_MAX) break;
+        }
+        return true;
+    }
+    if (first_bar == SIZE_MAX) {
+        free(opens);
+        faber_regex_variants_push(variants, faber_regex_copy_heap(pattern, length));
+        return true;
+    }
+    if (scope_open == SIZE_MAX) {
+        scope_start = 0;
+        scope_end = length;
+    } else {
+        size_t level = 1;
+        scope_start = scope_open + 1;
+        for (index = scope_open + 1; index < length; ++index) {
+            unsigned char c = (unsigned char)pattern[index];
+            if (c == '\\') { if (index + 1 < length) ++index; continue; }
+            if (in_class) {
+                if (c == ']' && !first_class) in_class = false;
+                first_class = false;
+                continue;
+            }
+            if (c == '[') { in_class = true; first_class = true; continue; }
+            if (c == '(') ++level;
+            else if (c == ')' && --level == 0) break;
+        }
+        if (index == length) { free(opens); return false; }
+        scope_end = index;
+        if (scope_end + 1 < length &&
+            (pattern[scope_end + 1] == '*' || pattern[scope_end + 1] == '+' ||
+             pattern[scope_end + 1] == '?' || pattern[scope_end + 1] == '{')) {
+            free(opens);
+            return false;
+        }
+    }
+    free(opens);
+
+    branch_start = scope_start;
+    nested = 0;
+    in_class = false;
+    first_class = false;
+    for (index = scope_start; index <= scope_end; ++index) {
+        unsigned char c = index == scope_end ? '\0' : (unsigned char)pattern[index];
+        if (index < scope_end && c == '\\') { if (index + 1 < scope_end) ++index; continue; }
+        if (index < scope_end && in_class) {
+            if (c == ']' && !first_class) in_class = false;
+            first_class = false;
+            continue;
+        }
+        if (index < scope_end && c == '[') { in_class = true; first_class = true; continue; }
+        if (index < scope_end && c == '(') { ++nested; continue; }
+        if (index < scope_end && c == ')') { if (nested != 0) --nested; continue; }
+        if (index == scope_end || (c == '|' && nested == 0)) {
+            size_t branch_length = index - branch_start;
+            size_t prefix_length = scope_start;
+            size_t suffix_length = length - scope_end;
+            size_t candidate_length = prefix_length + branch_length + suffix_length;
+            char *candidate = malloc(faber_collection_size_add(candidate_length, 1));
+            if (candidate == NULL) faber_trap("regex matcher allocation failed");
+            memcpy(candidate, pattern, prefix_length);
+            memcpy(candidate + prefix_length, pattern + branch_start, branch_length);
+            memcpy(candidate + prefix_length + branch_length, pattern + scope_end, suffix_length);
+            candidate[candidate_length] = '\0';
+            faber_regex_variants branches = {0};
+            if (!faber_regex_expand_variants(candidate, recursion + 1, max_repeat, &branches)) {
+                free(candidate);
+                for (size_t branch = 0; branch < branches.count; ++branch) free(branches.items[branch]);
+                free(branches.items);
+                return false;
+            }
+            free(candidate);
+            for (size_t branch = 0; branch < branches.count; ++branch) {
+                faber_regex_variants_push(variants, branches.items[branch]);
+            }
+            free(branches.items);
+            branch_start = index + 1;
+        }
+    }
+    return true;
+}
+
+static inline void faber_regex_variants_free(faber_regex_variants *variants) {
+    for (size_t index = 0; index < variants->count; ++index) free(variants->items[index]);
+    free(variants->items);
+}
+
+static inline regex_t faber_regex_compile_posix(const faber_regex *value) {
+    if (faber_regex_needs_ordered(value->translated, value->options)) {
+        faber_trap("regex selection semantics are unsupported for this operation");
+    }
+    return faber_regex_compile(value);
+}
+
 static inline bool faber_regex_matches(const faber_regex *value, const char *text) {
     regex_t compiled = faber_regex_compile(value);
     int status = regexec(&compiled, text, 0, NULL, 0);
@@ -984,21 +1260,85 @@ static inline bool faber_regex_matches(const faber_regex *value, const char *tex
 
 static inline faber_match *faber_regex_find(faber_arena *arena, const faber_regex *value,
                                             faber_text text) {
-    regex_t compiled = faber_regex_compile(value);
-    size_t group_count = value->translated[0] == '\0' ? 1 : compiled.re_nsub + 1;
-    regmatch_t *groups = faber_alloc(arena, faber_collection_size_mul(group_count, sizeof *groups));
-    int status = regexec(&compiled, text, group_count, groups, 0);
-    regfree(&compiled);
-    if (status == REG_NOMATCH) return NULL;
-    if (status != 0 || groups[0].rm_so < 0 || groups[0].rm_eo < groups[0].rm_so) {
-        faber_trap("regex matcher failed");
+    regex_t compiled;
+    size_t group_count;
+    regmatch_t *groups;
+    if (!faber_regex_needs_ordered(value->translated, value->options)) {
+        compiled = faber_regex_compile(value);
+        group_count = value->translated[0] == '\0' ? 1 : compiled.re_nsub + 1;
+        groups = faber_alloc(arena, faber_collection_size_mul(group_count, sizeof *groups));
+        {
+            int status = regexec(&compiled, text, group_count, groups, 0);
+            regfree(&compiled);
+            if (status == REG_NOMATCH) return NULL;
+            if (status != 0 || groups[0].rm_so < 0 || groups[0].rm_eo < groups[0].rm_so) {
+                faber_trap("regex matcher failed");
+            }
+        }
+        {
+            faber_match *found = faber_alloc(arena, sizeof *found);
+            found->input = text;
+            found->regex = value;
+            found->groups = groups;
+            found->group_count = group_count;
+            return found;
+        }
     }
     {
-        faber_match *found = faber_alloc(arena, sizeof *found);
+        faber_regex_variants variants = {0};
+        size_t expected_groups = value->translated[0] == '\0'
+                                     ? 1
+                                     : faber_regex_capture_count(value->translated) + 1;
+        regmatch_t *trial;
+        regmatch_t *best;
+        size_t earliest = SIZE_MAX;
+        bool have_best = false;
+        faber_match *found;
+        if (!faber_regex_expand_variants(value->translated, 0, strlen(text), &variants)) {
+            faber_regex_variants_free(&variants);
+            faber_trap("ordered alternatives in this regex shape are unsupported");
+        }
+        trial = malloc(faber_collection_size_mul(expected_groups, sizeof *trial));
+        best = malloc(faber_collection_size_mul(expected_groups, sizeof *best));
+        if (trial == NULL || best == NULL) {
+            free(trial); free(best); faber_regex_variants_free(&variants);
+            faber_trap("regex matcher allocation failed");
+        }
+        for (size_t candidate = 0; candidate < variants.count; ++candidate) {
+            faber_regex branch = *value;
+            int status;
+            branch.translated = variants.items[candidate];
+            compiled = faber_regex_compile(&branch);
+            group_count = branch.translated[0] == '\0' ? 1 : compiled.re_nsub + 1;
+            if (group_count != expected_groups) {
+                regfree(&compiled);
+                free(trial); free(best); faber_regex_variants_free(&variants);
+                faber_trap("ordered alternatives change capture numbering in this regex");
+            }
+            status = regexec(&compiled, text, group_count, trial, 0);
+            regfree(&compiled);
+            if (status == REG_NOMATCH) continue;
+            if (status != 0 || trial[0].rm_so < 0 || trial[0].rm_eo < trial[0].rm_so) {
+                free(trial); free(best); faber_regex_variants_free(&variants);
+                faber_trap("regex matcher failed");
+            }
+            if (!have_best || (size_t)trial[0].rm_so < earliest) {
+                memcpy(best, trial, faber_collection_size_mul(group_count, sizeof *best));
+                earliest = (size_t)trial[0].rm_so;
+                have_best = true;
+            }
+        }
+        faber_regex_variants_free(&variants);
+        free(trial);
+        if (!have_best) { free(best); return NULL; }
+        groups = faber_alloc(arena, faber_collection_size_mul(expected_groups, sizeof *groups));
+        memcpy(groups, best, faber_collection_size_mul(expected_groups, sizeof *groups));
+        free(best);
+        found = faber_alloc(arena, sizeof *found);
         found->input = text;
         found->regex = value;
         found->groups = groups;
-        found->group_count = group_count;
+        found->group_count = expected_groups;
         return found;
     }
 }
@@ -1074,7 +1414,7 @@ static inline bool faber_regex_utf8_groups(const char *text, size_t length,
 static inline faber_list_match *faber_regex_find_all(faber_arena *arena,
                                                        const faber_regex *value,
                                                        faber_text text) {
-    regex_t compiled = faber_regex_compile(value);
+    regex_t compiled = faber_regex_compile_posix(value);
     size_t group_count = value->translated[0] == '\0' ? 1 : compiled.re_nsub + 1;
     size_t group_bytes = faber_collection_size_mul(group_count, sizeof(regmatch_t));
     regmatch_t *groups = malloc(group_bytes);
@@ -1138,7 +1478,7 @@ static inline faber_list_match *faber_regex_find_all(faber_arena *arena,
 static inline faber_list_text *faber_regex_split(faber_arena *arena,
                                                   const faber_regex *value,
                                                   faber_text text) {
-    regex_t compiled = faber_regex_compile(value);
+    regex_t compiled = faber_regex_compile_posix(value);
     faber_list_text *pieces = faber_list_text_new(arena, 0);
     size_t length = strlen(text), search = 0, last = 0;
     size_t previous_nonempty_end = SIZE_MAX;
@@ -1182,7 +1522,7 @@ static inline faber_list_text *faber_regex_split(faber_arena *arena,
 
 static inline faber_text faber_regex_replace(faber_arena *arena, const faber_regex *value,
                                               faber_text input, faber_text replacement) {
-    regex_t compiled = faber_regex_compile(value);
+    regex_t compiled = faber_regex_compile_posix(value);
     size_t group_count = value->translated[0] == '\0' ? 1 : compiled.re_nsub + 1;
     regmatch_t *groups = malloc(faber_collection_size_mul(group_count, sizeof *groups));
     size_t length = strlen(input), search = 0, last = 0;
@@ -1236,7 +1576,7 @@ static inline faber_text faber_regex_replace(faber_arena *arena, const faber_reg
 static inline faber_text faber_regex_replace_each(faber_arena *arena, const faber_regex *value,
                                                    faber_text input, faber_fn replacer) {
     typedef faber_text (*faber_replacer)(faber_arena *, void *, faber_match *);
-    regex_t compiled = faber_regex_compile(value);
+    regex_t compiled = faber_regex_compile_posix(value);
     size_t group_count = value->translated[0] == '\0' ? 1 : compiled.re_nsub + 1;
     regmatch_t *groups = malloc(faber_collection_size_mul(group_count, sizeof *groups));
     size_t length = strlen(input), search = 0, last = 0;

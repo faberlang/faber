@@ -186,6 +186,93 @@ fn names(object: &[u8], symbol: &str) -> bool {
 }
 
 #[test]
+fn plain_wrapping_u64_product_keeps_the_exact_wide_multiply_path() {
+    let mut types = TypeTable::new();
+    let word = MirType::semantic(types.intern(Type::ModularWord(NumericWidth::U64)));
+    let number = ty(&types, Primitive::Numerus);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let callee = single_function(FunctionShape {
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: word,
+            mode: MirParamMode::Owned,
+            span: sample_span(),
+        }],
+        locals: vec![local(0, word)],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: number,
+            span: sample_span(),
+        }],
+        statements: vec![MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::temp(MirTempId(0)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Binary {
+                        op: MirBinOp::Mul,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        rhs: MirOperand::Constant(MirConstant::Int(3)),
+                    },
+                    ty: number,
+                    span: sample_span(),
+                },
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+        return_ty: number,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut entry = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: number,
+            span: sample_span(),
+        }],
+        statements: vec![MirStatement {
+            kind: MirStatementKind::Call {
+                destination: Some(MirPlace::temp(MirTempId(0))),
+                callee: MirCallee::Function(MirFunctionId(1)),
+                args: vec![MirOperand::Constant(MirConstant::Int(i64::MAX))],
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut callee = callee
+        .functions
+        .into_iter()
+        .next()
+        .expect("callee function");
+    callee.id = MirFunctionId(1);
+    entry.functions.push(callee);
+    let interner = Interner::new();
+    let object = emit_program(
+        &entry,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("plain multiplication lowers");
+    assert!(
+        names(&object.bytes, crate::abi::WIDE_MUL.name),
+        "a plain result must use checked exact wide multiplication"
+    );
+}
+
+#[test]
 fn proven_flat_f64_list_accesses_use_typed_cells() {
     let mut types = TypeTable::new();
     let element = ty(&types, Primitive::Fractus);
@@ -276,6 +363,62 @@ fn other_list_accesses_keep_checked_get_and_set() {
         assert!(!names(&object, "__faber_clif_v1_list_bool_cell"));
         assert!(names(&object, "__faber_clif_v1_list_get"));
         assert!(names(&object, "__faber_clif_v1_list_set"));
+    }
+}
+
+#[test]
+fn vector_tensor_element_reads_decline_on_host() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Numerus);
+    let vector_width = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let vector_id = types.intern(Type::Vector(float, vector_width));
+    let vector = MirType::semantic(vector_id);
+    let tensor = MirType::semantic(types.intern(Type::Tensor(vector_id, extent)));
+    let index_list = MirType::semantic(types.array(integer));
+    let optional_vector = MirType::semantic(types.intern(Type::Option(vector_id)));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let route = crate::capability::DeviceRoute::default();
+    let interner = Interner::new();
+
+    for result_ty in [vector, optional_vector] {
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, tensor), local(1, index_list), local(2, result_ty)],
+            temps: Vec::new(),
+            statements: vec![runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                Some(MirPlace::local(MirLocalId(2))),
+                result_ty,
+            )],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let verdict = crate::capability::classify_with_types_and_device(&program, &types, &route);
+        assert!(
+            verdict.is_capable(),
+            "tensor and vector carriers are admitted: {verdict:?}"
+        );
+
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            device: Some(&route),
+        };
+        let error = lower_program(&input).expect_err("host vector-cell reads must decline");
+        assert_eq!(error.shape, "vector tensor element read");
     }
 }
 
@@ -1835,4 +1978,69 @@ fn applied_struct_field_uses_the_concrete_carrier() {
         &structs,
     )
     .expect("an applied field substitutes T before selecting its record-cell carrier");
+}
+
+#[test]
+fn nested_json_struct_decode_builds_a_safe_map_fallback() {
+    let mut types = TypeTable::new();
+    let json = ty(&types, Primitive::Json);
+    let number = ty(&types, Primitive::Numerus);
+    let inner_def = radix_hir::DefId(71);
+    let outer_def = radix_hir::DefId(72);
+    let inner = MirType::semantic(types.intern(Type::Struct(inner_def)));
+    let outer = MirType::semantic(types.intern(Type::Struct(outer_def)));
+    let mut interner = Interner::new();
+    let child = interner.intern("child");
+    let ratio = interner.intern("ratio");
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, json), local(1, outer)],
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty: json,
+                target_ty: outer,
+                params: Vec::new(),
+                recovery: None,
+                struct_defaults: Vec::new(),
+            }),
+            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+            Some(MirPlace::local(MirLocalId(1))),
+            outer,
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut structs = StructMeta::default();
+    structs.order.insert(outer_def, vec![child]);
+    structs
+        .fields
+        .insert(outer_def, [(child, inner)].into_iter().collect());
+    structs.order.insert(inner_def, vec![ratio]);
+    structs
+        .fields
+        .insert(inner_def, [(ratio, number)].into_iter().collect());
+
+    let object = emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &structs,
+    )
+    .expect("nested json struct conversion lowers");
+    let symbol = crate::abi::MAP_NEW.name;
+    assert!(
+        object
+            .bytes
+            .windows(symbol.len())
+            .any(|window| window == symbol.as_bytes()),
+        "nested decoding must establish a valid map for a missing or wrong-kind root"
+    );
 }
