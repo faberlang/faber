@@ -496,6 +496,8 @@ pub struct DeviceRunReceipt {
     /// Wall time preparing the analyzed, lowered, argument-bound package, in nanoseconds;
     /// includes binding and revalidation before device-image construction.
     pub prepare_ns: u64,
+    /// Host JIT compilation wall time before execution; zero on interpreted host routes.
+    pub host_compile_ns: u64,
     /// Time spent building the per-kernel device image, in nanoseconds.
     pub image_build_ns: u64,
     /// Wall time constructing the dispatcher and compiling its session modules, in nanoseconds;
@@ -521,6 +523,11 @@ pub struct DeviceRunReceipt {
     /// Host time spent encoding launches, in nanoseconds, excluding
     /// `host_blocked_ns`.
     pub host_encode_ns: u64,
+    /// Pure launch-entry selection and geometry/stage derivation; a subset of host encode time,
+    /// excluding buffer staging, session calls, execution and readback.
+    pub launch_plan_ns: u64,
+    /// Host time in session launch calls, excluding reported waits; a subset of host encode time.
+    pub launch_submit_ns: u64,
     /// Host time blocked in commit-and-wait calls inside the launch-encode
     /// window, in nanoseconds; GPU wait, not host work. A subset of
     /// `runtime.blocking_wait_ns`.
@@ -1063,6 +1070,7 @@ impl DeviceRunPhases {
         DeviceRunReceipt {
             admit_ns: self.admit_ns,
             prepare_ns: self.prepare_ns,
+            host_compile_ns: 0,
             image_build_ns: self.image_build_ns,
             module_compile_ns: self.module_compile_ns,
             execution_ns: self.execution_ns,
@@ -1073,6 +1081,8 @@ impl DeviceRunPhases {
             device_cleared_bytes: self.dispatcher.transfers.device_cleared_bytes,
             downloaded_bytes: self.dispatcher.transfers.downloaded_bytes,
             host_encode_ns: self.dispatcher.host_encode_ns,
+            launch_plan_ns: self.dispatcher.launch_plan_ns,
+            launch_submit_ns: self.dispatcher.launch_submit_ns,
             host_blocked_ns: self.dispatcher.host_blocked_ns,
             transfer_write_api_ns: self.dispatcher.transfer_timing.write_api_ns,
             transfer_read_api_ns: self.dispatcher.transfer_timing.read_api_ns,
@@ -1100,9 +1110,9 @@ impl DeviceRunPhases {
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
 pub(crate) struct SessionDispatcher {
     pub(crate) dispatcher: std::rc::Rc<std::cell::RefCell<super::device::SessionKernelDispatcher>>,
-    image_build_ns: u64,
+    pub(crate) image_build_ns: u64,
     image_timing: super::device::DeviceImageTiming,
-    module_compile_ns: u64,
+    pub(crate) module_compile_ns: u64,
 }
 
 /// Build/install an image and transfer the admitted session into its kernel dispatcher.

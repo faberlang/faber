@@ -36,6 +36,14 @@
 //! - `host_encode_ns`: launch-encode wall time with `host_blocked_ns` taken
 //!   out. This is the host's own encode cost and is disjoint from
 //!   `host_blocked_ns`.
+//! - `launch_plan_ns`: pure launch entry/geometry/stage selection from bound shapes, a
+//!   subset of `host_encode_ns`, disjoint from buffer staging and runtime launch calls.
+//! - `launch_submit_ns`: host time in session launch calls minus their reported waits, also
+//!   within `host_encode_ns`. CPU execution usually happens later, inside read/sync calls.
+//! - `transfer_write_api_ns` / `transfer_read_api_ns`: tensor session-call windows, not
+//!   complete staging phases. Read includes synchronization/execution; never add it to waits.
+//! - `prepare_ns`, `image_build_ns`, `module_compile_ns`, `host_compile_ns`: cold startup,
+//!   outside `execution_ns`; do not amortize these as though every launch repeats compilation.
 //! - `gpu_busy_ns`: the GPU's own clock over completed device work; CUDA sums
 //!   per-launch event durations and reports per-batch idle as `wall_ns - gpu_busy_ns`.
 //! - `runtime.cpu_partitions.work`: CPU-only observations. `queue_residence_ns` sums
@@ -160,6 +168,9 @@ pub(crate) struct DeviceMetadata {
     pub(crate) admit_ns: u64,
     /// Wall nanoseconds spent analyzing and lowering the package before device work.
     pub(crate) prepare_ns: u64,
+    /// Host JIT compilation before execution; absent in older artifacts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) host_compile_ns: Option<u64>,
     /// Wall nanoseconds spent constructing the per-kernel device image.
     pub(crate) image_build_ns: u64,
     /// Wall nanoseconds spent compiling image modules onto the session.
@@ -190,6 +201,13 @@ pub(crate) struct DeviceMetadata {
     /// and its `host_encode_ns` includes the blocked waits (GPU time counted
     /// a second time), so it is not a host cost.
     pub(crate) host_encode_ns: u64,
+    /// Pure launch-entry/geometry planning within host encode time. No session I/O or execution.
+    /// Absent in artifacts predating the split; absence is not a measured zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) launch_plan_ns: Option<u64>,
+    /// Session launch-call host time within host encode time, excluding reported blocking waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) launch_submit_ns: Option<u64>,
     /// Runtime-reported blocking-wait deltas inside launch-encode windows, in host nanoseconds,
     /// capped at each window's elapsed time. A subset of `runtime.blocking_wait_ns`, which also
     /// counts waits outside encoding; never add the two. Absent in artifacts written before the
@@ -1140,6 +1158,7 @@ impl DeviceMetadata {
         Self {
             admit_ns: receipt.admit_ns,
             prepare_ns: receipt.prepare_ns,
+            host_compile_ns: Some(receipt.host_compile_ns),
             image_build_ns: receipt.image_build_ns,
             module_compile_ns: receipt.module_compile_ns,
             execution_ns: receipt.execution_ns,
@@ -1150,6 +1169,8 @@ impl DeviceMetadata {
             gpu_timer_available: runtime.gpu_timer_available,
             gpu_sample_launch_capacity: runtime.gpu_sample_launch_capacity,
             host_encode_ns: receipt.host_encode_ns,
+            launch_plan_ns: Some(receipt.launch_plan_ns),
+            launch_submit_ns: Some(receipt.launch_submit_ns),
             host_blocked_ns: Some(receipt.host_blocked_ns),
             transfer_write_api_ns: receipt.transfer_write_api_ns,
             transfer_read_api_ns: receipt.transfer_read_api_ns,
