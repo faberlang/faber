@@ -55,11 +55,11 @@ use super::{
     MirTensorEdgePolicySelector, MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueKind,
     ModuleId, NominalImportContext, PackageMirLinks, Path, PathBuf, Primitive, Resolver,
     SourceRewrites, Symbol, Type, TypeId, TypeTable, build_nominal_remap, build_variant_remap,
-    exported_nominal_names, extend_unmapped_library_sources, import_semantic_type_with_nominal,
-    library_cached_analysis, library_cached_file_interface, lower_analyzed_unit, mir_diag,
-    mir_error_diag, mir_issue_diag, mir_lowering_diag, mir_validation_diag, push_type_rewrite,
-    record_shared_nominals, remap_function_text_symbols, remap_optional_symbol,
-    remap_program_text_symbols, rewrite_analysis_namespace_calls,
+    declared_nominal_defs, exported_nominal_names, extend_unmapped_library_sources,
+    import_semantic_type_with_nominal, library_cached_analysis, library_cached_file_interface,
+    lower_analyzed_unit, mir_diag, mir_error_diag, mir_issue_diag, mir_lowering_diag,
+    mir_validation_diag, push_type_rewrite, record_shared_nominals, remap_function_text_symbols,
+    remap_optional_symbol, remap_program_text_symbols, rewrite_analysis_namespace_calls,
     rewrite_closure_environment_sources, rewrite_generic_param_sources, rewrite_program_sources,
     rewrite_templates_sources, source_nominal_names, with_library_cached_analysis_mut,
 };
@@ -1062,6 +1062,7 @@ pub(super) fn lower_package_units<'a>(
             .cloned()
             .unwrap_or_else(|| std::sync::Arc::new(HashMap::new()));
         let source_exports = exported_nominal_names(&unit.file_interface);
+        let source_declared = declared_nominal_defs(&unit.analysis.hir);
         // Build the canonical nominal remap while the
         // source analysis is freely borrowable (lowering mutates it below).
         let nominal_map = match build_nominal_remap(
@@ -1070,6 +1071,7 @@ pub(super) fn lower_package_units<'a>(
             &unit.analysis.resolver,
             unit.file_interface.identity.as_ref(),
             &source_exports,
+            &source_declared,
             &entry.analysis,
             &shared_nominals,
         ) {
@@ -1104,6 +1106,8 @@ pub(super) fn lower_package_units<'a>(
             &unit.analysis.types,
             &unit.analysis.interner,
             &unit.analysis.resolver,
+            &source_declared,
+            &source_exports,
         );
         // Collect this sibling unit's own device facts before
         // lowering takes the mutable analysis borrow. Keys remap through the
@@ -1346,6 +1350,7 @@ pub(super) fn lower_package_units<'a>(
                     &analysis.resolver,
                     source_identity.as_ref(),
                     &source_exports,
+                    &declared_nominal_defs(&analysis.hir),
                     &entry.analysis,
                     &shared_nominals,
                 ) {
@@ -1378,8 +1383,13 @@ pub(super) fn lower_package_units<'a>(
                         return Ok(());
                     }
                 };
-                let source_names =
-                    source_nominal_names(&analysis.types, &analysis.interner, &analysis.resolver);
+                let source_names = source_nominal_names(
+                    &analysis.types,
+                    &analysis.interner,
+                    &analysis.resolver,
+                    &declared_nominal_defs(&analysis.hir),
+                    &source_exports,
+                );
                 let bundle = match super::air_backward::prepare(analysis) {
                     Ok(bundle) => bundle,
                     Err(message) => {
@@ -2103,6 +2113,7 @@ fn imported_function_params_for_caller<'a>(
             source_resolver,
             source_interface.identity.as_ref(),
             &source_exports,
+            &HashSet::new(),
             caller,
             &HashMap::new(),
         ) {
@@ -2210,6 +2221,7 @@ fn transplant_data_member(
         source_resolver,
         source_interface.identity.as_ref(),
         &source_exports,
+        &HashSet::new(),
         target,
         &HashMap::new(),
     )?;

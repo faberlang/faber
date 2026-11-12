@@ -39,6 +39,8 @@ use super::{
 };
 use radix_module::driver::AnalyzedModule;
 use radix_module::file_interface::{FileExportKind, FileInterface};
+use radix_module::hir::HirModule;
+use std::collections::HashSet;
 
 #[cfg(test)]
 #[path = "cli_plan_test.rs"]
@@ -1439,12 +1441,18 @@ pub(super) fn intern_record_field_symbols(
 /// Returns a message if all lookups fail for a nominal whose home identity the entry resolver
 /// knows. `lower` turns this into a `package_mir_nominal_identity_unknown` diagnostic. A successful
 /// map may be partial; it does not prove that every nominal resolved by a canonical key.
+///
+/// `source_declared` names the nominals the source module declares itself (see
+/// [`declared_nominal_defs`]). One of those that the module does not export is private to it: no
+/// other module can name it, so it never maps by name to a same-named nominal elsewhere and keeps
+/// its own identity. An empty set leaves every nominal eligible for the name fallbacks.
 pub(super) fn build_nominal_remap(
     source_types: &TypeTable,
     source_interner: &Interner,
     source_resolver: &Resolver,
     source_identity: Option<&InterfaceLibraryIdentity>,
     source_exports: &BTreeSet<String>,
+    source_declared: &HashSet<DefId>,
     entry: &AnalyzedModule,
     shared_nominals: &HashMap<(InterfaceNominalKind, String), TypeId>,
 ) -> Result<HashMap<DefId, TypeId>, String> {
@@ -1468,6 +1476,9 @@ pub(super) fn build_nominal_remap(
             continue;
         };
         let name_text = source_interner.resolve(symbol.name);
+        if source_declared.contains(&def_id) && !source_exports.contains(name_text) {
+            continue;
+        }
         let name = target_interner.intern(name_text);
         let home_identity = source_resolver.nominal_module_identity(def_id).or_else(|| {
             source_exports
@@ -1589,6 +1600,22 @@ pub(super) fn build_variant_remap(
     Ok(map)
 }
 
+/// The struct, enum and interface definitions a module declares itself, read from its HIR.
+///
+/// Imported nominals are absent: they have no item in the importing module's HIR.
+pub(super) fn declared_nominal_defs(hir: &HirModule) -> HashSet<DefId> {
+    hir.items
+        .iter()
+        .filter(|item| {
+            matches!(
+                item.kind,
+                HirItemKind::Struct(_) | HirItemKind::Enum(_) | HirItemKind::Interface(_)
+            )
+        })
+        .map(|item| item.def_id)
+        .collect()
+}
+
 /// Find a target nominal when nested field/error types lack a directly imported module identity.
 ///
 /// `name` is a lookup symbol from the entry interner or its extended lookup clone; `name_text` is
@@ -1671,10 +1698,16 @@ pub(super) fn record_shared_nominals(
 /// All three inputs must belong to one analysis. Only struct, enum, and interface rows participate;
 /// rows without resolver symbols are skipped. The first row for each definition wins, and an
 /// empty map means no named nominal rows were found. Neither arena is mutated.
+///
+/// A nominal the module declares (`source_declared`) and does not export (`source_exports`) is
+/// left out: it is private to the module, so it must never unify by name with a shared nominal
+/// from another module, nor be recorded as one.
 pub(super) fn source_nominal_names(
     source_types: &TypeTable,
     source_interner: &Interner,
     source_resolver: &Resolver,
+    source_declared: &HashSet<DefId>,
+    source_exports: &BTreeSet<String>,
 ) -> HashMap<DefId, (InterfaceNominalKind, String)> {
     let mut names = HashMap::new();
     for index in 0..source_types.type_count() {
@@ -1688,9 +1721,13 @@ pub(super) fn source_nominal_names(
         let Some(symbol) = source_resolver.get_symbol(def_id) else {
             continue;
         };
+        let name = source_interner.resolve(symbol.name);
+        if source_declared.contains(&def_id) && !source_exports.contains(name) {
+            continue;
+        }
         names
             .entry(def_id)
-            .or_insert_with(|| (kind, source_interner.resolve(symbol.name).to_owned()));
+            .or_insert_with(|| (kind, name.to_owned()));
     }
     names
 }
