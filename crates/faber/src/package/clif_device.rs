@@ -28,6 +28,7 @@ use std::cell::RefCell;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Instant;
 
 use faber_rt_clif::{Arena, List};
 use radix::module::Diagnostic;
@@ -329,6 +330,7 @@ fn run_clif_jit_on_device_with(
     emit: EmitHost,
 ) -> DeviceJitOutcome {
     let input_path = crate::package::absolutize_path(input);
+    let prepare_started = Instant::now();
     let mut host = radix_mir_runner::StdioHost::with_argumenta(program_args.to_vec());
     let args = program_args.to_vec();
     let outcome = radix::program::mir::with_interpreted_bound_package_mir(
@@ -337,6 +339,7 @@ fn run_clif_jit_on_device_with(
         &mut host,
         &crate::package::mir::faber_mir_seams(),
         |lowered, validated, exit_code, _host| {
+            let prepare_ns = wall_nanoseconds(prepare_started);
             if !crate::package::mir::lowered_declares_kernels(lowered) {
                 if matches!(
                     &route,
@@ -400,9 +403,12 @@ fn run_clif_jit_on_device_with(
                 &input_path,
                 admitted,
                 lowered,
-                validated,
-                exit_code,
-                &args,
+                PreparedJitHost {
+                    validated,
+                    exit_code,
+                    args: &args,
+                    prepare_ns,
+                },
                 shape,
                 &route,
                 emit,
@@ -496,19 +502,31 @@ fn open_selected_device_session(
     }
 }
 
+/// Bind the preparation clock to the exact validated host and argument vector it measured.
+struct PreparedJitHost<'a, 'mir> {
+    validated: &'a radix_mir::ValidatedMir<'mir>,
+    exit_code: Option<i32>,
+    args: &'a [String],
+    prepare_ns: u64,
+}
+
 /// The prepared half of [`run_clif_jit_on_device`]: build the dispatcher, emit
 /// the JIT image against the bridge, install the bridge, and hand over.
 fn run_bound_clif_jit_on_device(
     input: &Path,
     admitted: AdmittedDeviceSession,
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
-    validated: &radix_mir::ValidatedMir<'_>,
-    exit_code: Option<i32>,
-    args: &[String],
+    prepared: PreparedJitHost<'_, '_>,
     shape: CpuDeviceShape,
     route: &Route<'_>,
     emit: EmitHost,
 ) -> Result<Infallible, BoundFailure> {
+    let PreparedJitHost {
+        validated,
+        exit_code,
+        args,
+        prepare_ns,
+    } = prepared;
     let interner = validated
         .validation()
         .interner
@@ -531,6 +549,7 @@ fn run_bound_clif_jit_on_device(
         )]));
     }
     let receipt = admitted.receipt.clone();
+    let admit_ns = admitted.admit_ns;
     let kernel_engine = match admitted.backend {
         crate::package::device::DeviceImageBackend::Cpu => "cpu",
         crate::package::device::DeviceImageBackend::Metal
@@ -588,6 +607,7 @@ fn run_bound_clif_jit_on_device(
         dispatch_targets: targets.clone(),
         declined,
     };
+    let host_compile_started = Instant::now();
     let program = match emit(validated, interner, &symbols, &device_route) {
         Ok(program) => program,
         Err(error) => {
@@ -596,6 +616,7 @@ fn run_bound_clif_jit_on_device(
             )]));
         }
     };
+    let host_compile_ns = wall_nanoseconds(host_compile_started);
     let image = radix::module::ClifJitOutput { program };
     if let Route::Default { debug_note, .. } = &route {
         eprintln!("engine: clif-jit");
@@ -631,6 +652,18 @@ fn run_bound_clif_jit_on_device(
         stats_reporter,
         specs,
     );
+    BRIDGE.with(|bridge| {
+        if let Some(state) = bridge.borrow_mut().as_mut() {
+            state.timing = Some(JitRunTiming {
+                admit_ns,
+                prepare_ns,
+                image_build_ns: dispatcher.image_build_ns,
+                module_compile_ns: dispatcher.module_compile_ns,
+                host_compile_ns,
+                execution_started: Instant::now(),
+            });
+        }
+    });
     // `run_image` never returns; `Ok` gives the closure its `Infallible` shape.
     #[allow(unreachable_code)]
     Ok(run_image(&image, args))
@@ -973,6 +1006,22 @@ fn clif_refusal_diagnostic(input: &Path, error: &radix_mir_clif::ClifError) -> D
         .with_file(input.display().to_string())
 }
 
+/// Monotonic wall nanoseconds, saturating after the clock's representable duration.
+fn wall_nanoseconds(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// Startup windows are measured before entry execution; the execution clock starts only once
+/// the compiled host image and dispatcher are installed. Retained on device failure as well.
+struct JitRunTiming {
+    admit_ns: u64,
+    prepare_ns: u64,
+    image_build_ns: u64,
+    module_compile_ns: u64,
+    host_compile_ns: u64,
+    execution_started: Instant,
+}
+
 /// Bridge state for one JIT run: the session dispatcher and the tensor registry.
 struct BridgeState {
     /// The dispatcher the interpreted device route would drive, absent for host-only tensors.
@@ -997,6 +1046,8 @@ struct BridgeState {
     value_specs: DispatchValueSpecs,
     /// Optional receipt reporter for the completed JIT-host device session.
     stats_reporter: Option<JitStatsReporter>,
+    /// Startup and execution clocks, absent for host-only tensor bridges.
+    timing: Option<JitRunTiming>,
 }
 
 /// One dispatch target's by-value struct parameter: its definition and declaration-ordered
@@ -1205,6 +1256,7 @@ fn install_bridge(
             flat_failure: None,
             value_specs: specs,
             stats_reporter,
+            timing: None,
         });
     });
 }
@@ -1308,7 +1360,12 @@ fn fail_run(arena: &Arena, state: &BridgeState, error: &radix_mir_runner::Runner
         && let Ok(dispatcher) = dispatcher.try_borrow()
     {
         let receipt = dispatcher.receipt();
-        emit_jit_device_stats(reporter, &receipt, error.exit_status());
+        emit_jit_device_stats(
+            reporter,
+            &receipt,
+            state.timing.as_ref(),
+            error.exit_status(),
+        );
     }
     let diagnostic = radix::program::mir::mir_diag(&state.input, error.message.clone())
         .with_arg("issue", error.issue.clone())
@@ -3566,7 +3623,7 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
                 .map(|dispatcher| dispatcher.receipt())
                 .unwrap_or_else(|_| trap(arena, "kernel dispatcher is busy"));
             let exit = if leftover.is_some() { 70 } else { 0 };
-            emit_jit_device_stats(&reporter, &receipt, exit);
+            emit_jit_device_stats(&reporter, &receipt, state.timing.as_ref(), exit);
         }
         if let Some(fault) = leftover {
             trap(arena, &format!("unhandled kernel fault: {}", fault.text));
@@ -3575,10 +3632,11 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
 }
 
 /// Build the JIT-host device artifact from the completed dispatcher snapshot. This reads only
-/// host-side counters after the final flush; no per-launch GPU timing is enabled or sampled.
+/// host-side counters after the final flush; it performs no additional device I/O or timing probes.
 fn emit_jit_device_stats(
     reporter: &JitStatsReporter,
     receipt: &super::device::DispatcherReceipt,
+    timing: Option<&JitRunTiming>,
     exit: i32,
 ) {
     let runtime = receipt.runtime.clone();
@@ -3590,12 +3648,12 @@ fn emit_jit_device_stats(
         DeviceGpuTiming::Partial
     };
     let device_receipt = DeviceRunReceipt {
-        admit_ns: 0,
-        prepare_ns: 0,
-        image_build_ns: 0,
-        module_compile_ns: 0,
-        // The bridge does not split compilation, image construction, and execution wall clocks.
-        execution_ns: 0,
+        admit_ns: timing.map_or(0, |timing| timing.admit_ns),
+        prepare_ns: timing.map_or(0, |timing| timing.prepare_ns),
+        host_compile_ns: timing.map_or(0, |timing| timing.host_compile_ns),
+        image_build_ns: timing.map_or(0, |timing| timing.image_build_ns),
+        module_compile_ns: timing.map_or(0, |timing| timing.module_compile_ns),
+        execution_ns: timing.map_or(0, |timing| wall_nanoseconds(timing.execution_started)),
         runtime,
         uploads: receipt.transfers.uploads,
         downloads: receipt.transfers.downloads,
@@ -3603,7 +3661,11 @@ fn emit_jit_device_stats(
         device_cleared_bytes: receipt.transfers.device_cleared_bytes,
         downloaded_bytes: receipt.transfers.downloaded_bytes,
         host_encode_ns: receipt.host_encode_ns,
+        launch_plan_ns: receipt.launch_plan_ns,
+        launch_submit_ns: receipt.launch_submit_ns,
         host_blocked_ns: receipt.host_blocked_ns,
+        transfer_write_api_ns: receipt.transfer_timing.write_api_ns,
+        transfer_read_api_ns: receipt.transfer_timing.read_api_ns,
         host_fresh_output_bytes: receipt.host_fresh_output_bytes,
         gpu_timing,
         span_avoidable: Vec::new(),
