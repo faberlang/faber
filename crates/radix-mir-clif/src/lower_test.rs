@@ -2981,3 +2981,99 @@ fn tensor_extremum_reductions_lower_through_the_optional_result_bridge() {
             .any(|window| window == symbol.as_bytes())
     );
 }
+
+#[test]
+fn mixed_decimal_float_comparisons_lower_in_both_operand_orders() {
+    let mut types = TypeTable::new();
+    let decimal = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::D64));
+    let float = ty(&types, Primitive::Fractus);
+    let boolean = ty(&types, Primitive::Bivalens);
+    for op in [
+        MirBinOp::Eq,
+        MirBinOp::NotEq,
+        MirBinOp::Lt,
+        MirBinOp::Gt,
+        MirBinOp::LtEq,
+        MirBinOp::GtEq,
+    ] {
+        for flipped in [false, true] {
+            let left = MirOperand::Place(MirPlace::local(MirLocalId(u32::from(flipped))));
+            let right = MirOperand::Place(MirPlace::local(MirLocalId(u32::from(!flipped))));
+            let program = single_function(FunctionShape {
+                params: Vec::new(),
+                locals: vec![local(0, decimal), local(1, float)],
+                temps: vec![MirTemp {
+                    id: MirTempId(0),
+                    ty: boolean,
+                    span: sample_span(),
+                }],
+                statements: vec![
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(0)),
+                            value: MirValue {
+                                id: MirValueId(0),
+                                kind: MirValueKind::Operand(MirOperand::Constant(
+                                    MirConstant::Int(10_000_000),
+                                )),
+                                ty: decimal,
+                                span: sample_span(),
+                            },
+                        },
+                        span: sample_span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::local(MirLocalId(1)),
+                            value: MirValue {
+                                id: MirValueId(1),
+                                kind: MirValueKind::Operand(MirOperand::Constant(
+                                    MirConstant::Float(0.1),
+                                )),
+                                ty: float,
+                                span: sample_span(),
+                            },
+                        },
+                        span: sample_span(),
+                    },
+                    MirStatement {
+                        kind: MirStatementKind::Assign {
+                            place: MirPlace::temp(MirTempId(0)),
+                            value: MirValue {
+                                id: MirValueId(2),
+                                kind: MirValueKind::Binary {
+                                    op,
+                                    lhs: left,
+                                    rhs: right,
+                                },
+                                ty: boolean,
+                                span: sample_span(),
+                            },
+                        },
+                        span: sample_span(),
+                    },
+                ],
+                terminator: MirTerminatorKind::Return(None),
+                return_ty: ty(&types, Primitive::Vacuum),
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+            });
+            let object = emit_program(
+                &program,
+                &types,
+                &Interner::new(),
+                Some(MirFunctionId(0)),
+                ["true", "false", "none", "tuple"].map(str::to_owned),
+                &StructMeta::default(),
+            )
+            .expect("mixed decimal comparisons lower");
+            assert!(
+                object
+                    .bytes
+                    .windows(crate::abi::DEC_FLOAT_COMPARE.name.len())
+                    .any(|bytes| bytes == crate::abi::DEC_FLOAT_COMPARE.name.as_bytes())
+            );
+        }
+    }
+}

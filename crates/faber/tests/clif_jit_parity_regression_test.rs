@@ -529,3 +529,16 @@ fn projected_decimals_compare_with_floats_without_rounding_them_to_d64() {
     );
     assert_eq!(jit.stdout, runner.stdout);
 }
+
+#[test]
+fn exact_decimal_float_order_matches_the_behavior_oracle() {
+    let source =
+        root().join("corpus/behavior/exact-integer/decimal-float-comparison-is-exact/main.fab");
+    let runner = run(&source, "runner");
+    let jit = run(&source, "clif-jit");
+    assert_eq!(runner.status.code(), Some(0), "{runner:?}");
+    assert_eq!(jit.status.code(), Some(0), "{jit:?}");
+    assert_eq!(jit.stdout, runner.stdout);
+    assert_eq!(jit.stdout, b"verum\nfalsum\nfalsum\nverum\n");
+
+}

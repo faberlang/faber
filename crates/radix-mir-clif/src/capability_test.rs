@@ -1968,3 +1968,52 @@ fn ledger_types_share_map_capabilities_in_parameters_and_nested_values() {
     let verdict = classify_with_types(&program, &types);
     assert!(verdict.is_capable(), "{verdict:?}");
 }
+
+#[test]
+fn only_unique_synchronous_acyclic_literal_yields_can_be_materialized_eagerly() {
+    use crate::capability::finite_pure_generator_source;
+    let types = TypeTable::new();
+    let source = radix_hir::DefId(90_005);
+    let number = ty(&types, Primitive::Numerus);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let mut program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: vec![MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: None,
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Cede,
+                    args: vec![MirOperand::Constant(MirConstant::Int(7))],
+                    return_ty: vacuum,
+                },
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: number,
+        error_ty: None,
+        is_async: false,
+        is_generator: true,
+    });
+    program.functions[0].source = Some(source);
+    assert!(finite_pure_generator_source(&program, source));
+    let mut other = program.functions[0].clone();
+    other.id = MirFunctionId(1);
+    program.functions.push(other);
+    assert!(!finite_pure_generator_source(&program, source));
+    program.functions.pop();
+    program.functions[0].is_async = true;
+    assert!(!finite_pure_generator_source(&program, source));
+    program.functions[0].is_async = false;
+    program.functions[0].blocks[0].terminator.kind = MirTerminatorKind::Goto(MirBlockId(0));
+    assert!(!finite_pure_generator_source(&program, source));
+    program.functions[0].blocks[0].terminator.kind = MirTerminatorKind::Return(None);
+    if let MirStatementKind::RuntimeCall { call, .. } =
+        &mut program.functions[0].blocks[0].statements[0].kind
+    {
+        call.intrinsic = MirIntrinsic::Panic;
+    }
+    assert!(!finite_pure_generator_source(&program, source));
+}
