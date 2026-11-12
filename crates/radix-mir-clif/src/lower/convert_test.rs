@@ -379,7 +379,12 @@ fn open_data_and_unbounded_integers_convert_by_tag_and_range() {
     let value = f.primitive(Primitive::Valor);
     let text = f.primitive(Primitive::Textus);
     let float = f.primitive(Primitive::Fractus);
+    let decimal = f.sized(Primitive::Numerus, NumericWidth::D64);
+    let regex = f.primitive(Primitive::Regex);
     assert!(f.supported(int, inf));
+    assert!(f.supported(float, inf));
+    assert!(f.supported(decimal, inf));
+    assert!(f.supported(text, regex));
     assert!(f.supported(inf, u8_));
     assert!(f.supported(inf, value));
     assert!(f.supported(value, inf));
