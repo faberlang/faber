@@ -1510,6 +1510,11 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorMath(_)
                         | MirCollectionOp::TensorRelu
                         | MirCollectionOp::TensorGelu
+                        | MirCollectionOp::TensorSoftmax
+                        | MirCollectionOp::TensorCausalMaskedSoftmax
+                        | MirCollectionOp::TensorRmsNorm
+                        | MirCollectionOp::TensorLayerNorm
+                        | MirCollectionOp::TensorCruxEntropia
                         | MirCollectionOp::TensorRank
                         | MirCollectionOp::SparseGet
                         | MirCollectionOp::SparseSet
@@ -1573,6 +1578,11 @@ impl MirVisitor for ClifCapability<'_> {
                         conversion.target_ty.semantic_id(),
                     )
                     .is_some())
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                    if conversion.store.is_none() && conversion.params.is_empty()
+                        && crate::lower::tensor_float_conversion(
+                            self.types, conversion.source_ty.semantic_id(),
+                            conversion.target_ty.semantic_id()).is_some())
                 || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                     if crate::lower::tensor_integer_store(self.types, conversion).is_some())
                 || matches!(&call.intrinsic, MirIntrinsic::TensorShapeCheck(check)

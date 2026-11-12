@@ -2933,6 +2933,62 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, Some(handle), Rep::Tensor)
     }
 
+    /// Carry row operations to the tensor bridge without splitting or interpreting a kernel.
+    pub(super) fn tensor_rows(
+        &mut self,
+        destination: Option<&MirPlace>,
+        op: MirCollectionOp,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let Some(receiver) = args.first() else {
+            return Err(Decline::new("tensor row receiver"));
+        };
+        let (handle, rep) = self.scalar(receiver)?;
+        if rep != Rep::Tensor {
+            return Err(Decline::new("tensor row receiver"));
+        }
+        let code = match op {
+            MirCollectionOp::TensorSoftmax if args.len() == 1 => 0,
+            MirCollectionOp::TensorCausalMaskedSoftmax if args.len() == 1 => 1,
+            MirCollectionOp::TensorRmsNorm if args.len() == 4 => 2,
+            MirCollectionOp::TensorLayerNorm if (3..=5).contains(&args.len()) => 3,
+            MirCollectionOp::TensorCruxEntropia if args.len() == 2 => 4,
+            _ => return Err(Decline::new("tensor row operation arity")),
+        };
+        let mut axis = self.builder.ins().iconst(types::I64, -1);
+        let mut epsilon = self.builder.ins().f64const(0.0);
+        let mut gamma = self.builder.ins().iconst(types::I64, 0);
+        let mut beta = gamma;
+        if matches!(code, 2 | 3) {
+            (axis, _) = self.scalar(&args[1])?;
+            (epsilon, _) = self.scalar(&args[2])?;
+            if let Some(argument) = args.get(3) {
+                (gamma, _) = self.scalar(argument)?;
+            }
+            if let Some(argument) = args.get(4) {
+                (beta, _) = self.scalar(argument)?;
+            }
+        } else if code == 4 {
+            (gamma, _) = self.scalar(&args[1])?;
+        }
+        let operation = self.builder.ins().iconst(types::I64, code);
+        let result = self
+            .call_runtime(
+                &abi::device::TENSOR_ROWS,
+                &[handle, operation, axis, epsilon, gamma, beta],
+            )?
+            .ok_or_else(|| Decline::new("tensor row result"))?;
+        if code == 4 {
+            let result = self
+                .builder
+                .ins()
+                .bitcast(types::F64, MemFlagsData::new(), result);
+            self.finish_collection(destination, (Some(result), Rep::Float))
+        } else {
+            self.finish_collection(destination, (Some(result), Rep::Tensor))
+        }
+    }
+
     /// Lower unary tensor math/activation calls through the host tensor bridge.
     pub(super) fn tensor_map(
         &mut self,
@@ -3018,7 +3074,9 @@ impl FunctionLower<'_, '_> {
             MirLiftOp::Min => 8,
             _ => return Err(Decline::new("tensor lift operator")),
         };
-        let symbol = if op <= 2 {
+        let symbol = if matches!(call.intrinsic, radix_mir::MirIntrinsic::Collection(_)) {
+            &abi::device::TENSOR_METHOD
+        } else if op <= 2 {
             &abi::device::TENSOR_LIFT
         } else {
             &abi::device::TENSOR_ARITHMETIC

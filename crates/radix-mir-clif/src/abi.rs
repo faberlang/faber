@@ -1793,10 +1793,28 @@ pub mod device {
     };
     /// Apply a unary tensor operation with an explicit output backing kind:
     /// (handle, operation code, dense kind) -> handle. Codes 0..18 are the
-    /// catalogued tensor math functions; 100..101 are relu and gelu.
+    /// catalogued tensor math functions (0..=17); 100..101 are relu and gelu,
+    /// 102 converts numeric cells to the requested floating kind, and 103 is the
+    /// checked tensor Exp MIR unary operation (unrounded, unlike TensorMath(Exp)).
     pub const TENSOR_MAP: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_map",
         params: &[I64, I64, I64],
+        ret: Some(I64),
+    };
+    /// Legacy tensor arithmetic methods, whose floating cells retain f64 intermediates:
+    /// (operation, left tag/bits, right tag/bits, element kind) -> tensor handle.
+    /// Unlike `TensorLift`, these methods apply element policies without float-width rounding.
+    pub const TENSOR_METHOD: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_method",
+        params: &[I64, I32, I64, I32, I64, I64],
+        ret: Some(I64),
+    };
+    /// Row operations: (handle, op, axis, epsilon, gamma/target handle, beta handle)
+    /// -> tensor handle, or binary64 bits for cross entropy. Ops: 0 softmax, 1 causal
+    /// softmax, 2 RMS normalization, 3 layer normalization, 4 cross entropy.
+    pub const TENSOR_ROWS: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_rows",
+        params: &[I64, I64, I64, F64, I64, I64],
         ret: Some(I64),
     };
     /// Runtime rank (number of axes), without materializing a shape list: (handle) -> rank.
@@ -2056,6 +2074,8 @@ pub mod device {
             TENSOR_ARITHMETIC.name,
             TENSOR_MATMUL.name,
             TENSOR_MAP.name,
+            TENSOR_METHOD.name,
+            TENSOR_ROWS.name,
             TENSOR_STORE.name,
             TENSOR_DUPLICATE.name,
             TENSOR_RESHAPE.name,

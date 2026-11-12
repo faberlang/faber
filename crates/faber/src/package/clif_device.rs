@@ -56,6 +56,9 @@ use super::clif_registry::{RootStack, Tensor, TensorRegistry};
 use super::device::SessionKernelDispatcher;
 use super::mir::{AdmittedDeviceSession, CpuDeviceShape, DeviceGpuTiming, DeviceRunReceipt};
 
+#[path = "clif_tensor_rows.rs"]
+mod tensor_rows;
+
 const CLIF_JIT_REFERENCE_KERNEL_DEVICE_UNAVAILABLE: &str =
     "clif_jit_reference_kernel_device_unavailable";
 
@@ -1324,6 +1327,11 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_MATMUL.name, tensor_matmul as *const u8),
         (device::TENSOR_MEAN.name, tensor_mean as *const u8),
         (device::TENSOR_MAP.name, tensor_map as *const u8),
+        (device::TENSOR_METHOD.name, tensor_method as *const u8),
+        (
+            device::TENSOR_ROWS.name,
+            tensor_rows::tensor_rows as *const u8,
+        ),
         (device::TENSOR_STORE.name, tensor_store as *const u8),
         (device::TENSOR_DUPLICATE.name, tensor_duplicate as *const u8),
         (device::TENSOR_PIN.name, tensor_pin as *const u8),
@@ -2511,23 +2519,35 @@ unsafe extern "C" fn tensor_map(arena: *const Arena, handle: i64, op: i64, kind:
             .map(|value| {
                 let result = match (op, value) {
                     (0, Value::Float(value)) => Value::Float(value.abs()),
+                    (0, Value::Int(value)) if output_kind == Some(DenseKind::U64) => {
+                        Value::UInt(value.unsigned_abs())
+                    }
                     (0, Value::Int(value)) => Value::Int(
                         value
                             .checked_abs()
                             .unwrap_or_else(|| trap(arena, "numerus overflow")),
                     ),
                     (0, Value::UInt(value)) => Value::UInt(value),
-                    (100, Value::Float(value)) => {
-                        Value::Float(if value < 0.0 { 0.0 } else { value })
-                    }
+                    (100, Value::Float(value)) => Value::Float(value.max(0.0)),
                     (100, Value::Int(value)) => Value::Int(value.max(0)),
                     (101, Value::Float(value)) => {
                         let alpha = (2.0 / std::f64::consts::PI).sqrt();
                         let beta = 0.044_715;
                         Value::Float(
-                            0.5 * value * (1.0 + (alpha * (value + beta * value.powi(3))).tanh()),
+                            0.5 * value
+                                * (1.0 + (alpha * (value + beta * (value * value * value))).tanh()),
                         )
                     }
+                    (103, Value::Float(value)) => {
+                        let result = value.exp();
+                        if !result.is_finite() {
+                            trap(arena, "tensor exp overflow");
+                        }
+                        Value::Float(result)
+                    }
+                    (102, Value::Float(value)) => Value::Float(value),
+                    (102, Value::Int(value)) => Value::Float(value as f64),
+                    (102, Value::UInt(value)) => Value::Float(value as f64),
                     (op @ 1..=17, Value::Float(value)) => {
                         let result = match op {
                             1 => value.sqrt(),
@@ -2553,7 +2573,7 @@ unsafe extern "C" fn tensor_map(arena: *const Arena, handle: i64, op: i64, kind:
                     _ => trap(arena, "tensor unary element type mismatch"),
                 };
                 match (output_kind, result) {
-                    (Some(DenseKind::F32), Value::Float(value)) => {
+                    (Some(DenseKind::F32), Value::Float(value)) if !matches!(op, 101 | 103) => {
                         Value::Float(f64::from(value as f32))
                     }
                     (Some(DenseKind::U32), Value::Int(value)) if value >= 0 => {
@@ -2674,6 +2694,83 @@ unsafe extern "C" fn tensor_store(
         match tensor_value_kind(data, Some(kind), shape, Span::default()) {
             Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
             Ok(_) => trap(arena, "integer tensor store result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
+/// Tensor methods retain floating intermediates; explicit lifted operators round them.
+/// Keep this separate from the existing lift paths so their packing and hot loops are unchanged.
+///
+/// # Safety
+/// `arena` is live and tensor-tagged operands are registered bridge handles.
+unsafe extern "C" fn tensor_method(
+    arena: *const Arena,
+    op: i64,
+    left_tag: i32,
+    left_bits: i64,
+    right_tag: i32,
+    right_bits: i64,
+    kind: i64,
+) -> i64 {
+    if !matches!(kind, device::DENSE_KIND_F32 | device::DENSE_KIND_F64) {
+        // SAFETY: the method's operands obey the identical lift ABI.
+        return unsafe {
+            if op <= 2 {
+                tensor_lift(arena, op, left_tag, left_bits, right_tag, right_bits, kind)
+            } else {
+                tensor_arithmetic(arena, op, left_tag, left_bits, right_tag, right_bits, kind)
+            }
+        };
+    }
+    // SAFETY: the generated caller owns the live arena.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        collect_if_due(arena, state, &[left_bits, right_bits]);
+        let left = lift_operand(arena, state, left_tag, left_bits);
+        let right = if op == 5 {
+            LiftOperand::Scalar(Value::Float(0.0))
+        } else {
+            lift_operand(arena, state, right_tag, right_bits)
+        };
+        let shape = match (&left, &right) {
+            (LiftOperand::Tensor { shape: left, .. }, LiftOperand::Tensor { shape: right, .. }) => {
+                if left != right {
+                    trap(arena, "tensor method shape mismatch");
+                }
+                left.clone()
+            }
+            (LiftOperand::Tensor { shape, .. }, _) | (_, LiftOperand::Tensor { shape, .. }) => {
+                shape.clone()
+            }
+            _ => trap(arena, "tensor method has no tensor operand"),
+        };
+        let count = tensor_shape_element_count(&shape)
+            .unwrap_or_else(|| trap(arena, "tensor method shape is invalid"));
+        let left = lift_floats(arena, &left, count);
+        let right = lift_floats(arena, &right, count);
+        let data = left
+            .into_iter()
+            .zip(right)
+            .map(|(left, right)| {
+                Value::Float(match op {
+                    0 => left + right,
+                    1 => left - right,
+                    2 => left * right,
+                    3 => left / right,
+                    5 => -left,
+                    _ => trap(arena, "tensor method operator"),
+                })
+            })
+            .collect();
+        match tensor_value_kind(
+            data,
+            Some(kind_from_code(arena, kind)),
+            shape,
+            Span::default(),
+        ) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor method result carrier"),
             Err(error) => trap(arena, &error.message),
         }
     })

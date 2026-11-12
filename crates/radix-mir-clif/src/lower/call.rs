@@ -1119,6 +1119,13 @@ impl FunctionLower<'_, '_> {
                 self.tensor_matmul(destination, call, &call.args)
             }
             MirIntrinsic::Collection(
+                op @ (MirCollectionOp::TensorSoftmax
+                | MirCollectionOp::TensorCausalMaskedSoftmax
+                | MirCollectionOp::TensorRmsNorm
+                | MirCollectionOp::TensorLayerNorm
+                | MirCollectionOp::TensorCruxEntropia),
+            ) => self.tensor_rows(destination, *op, &call.args),
+            MirIntrinsic::Collection(
                 op @ (MirCollectionOp::TensorMath(_)
                 | MirCollectionOp::TensorRelu
                 | MirCollectionOp::TensorGelu),
