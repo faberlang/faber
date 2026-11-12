@@ -67,6 +67,75 @@ fn local(id: u32, ty: MirType) -> MirLocal {
     }
 }
 
+fn mutable_u64_parameter_program(types: &mut TypeTable) -> MirProgram {
+    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U64));
+    let vacuum = ty(types, Primitive::Vacuum);
+    let callee = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: u64_ty,
+            mode: MirParamMode::MutRef,
+            span: sample_span(),
+        }],
+        locals: vec![local(0, u64_ty)],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(
+                            u64::MAX,
+                        ))),
+                        ty: u64_ty,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: sample_span(),
+            },
+            span: sample_span(),
+        }],
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: sample_span(),
+    };
+    let mut caller_local = local(0, u64_ty);
+    caller_local.mutable = true;
+    let mut program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![caller_local],
+        temps: Vec::new(),
+        statements: vec![MirStatement {
+            kind: MirStatementKind::Call {
+                destination: None,
+                callee: MirCallee::Function(MirFunctionId(1)),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    program.functions.push(callee);
+    program
+}
+
 /// `sermo` is a builtin frame struct: one builtin struct identity stands in
 /// for the conversation handle.
 fn conversation_handle(types: &mut TypeTable) -> MirType {
@@ -186,6 +255,111 @@ fn names(object: &[u8], symbol: &str) -> bool {
 }
 
 #[test]
+fn mutable_u64_parameter_with_large_unsigned_assignment_declines_cleanly() {
+    let mut types = TypeTable::new();
+    let program = mutable_u64_parameter_program(&mut types);
+    let error = emit_program(
+        &program,
+        &types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect_err("a mutable u64 parameter cannot hold the wide local carrier");
+
+    assert_eq!(error.shape, "integer constant beyond i64");
+    assert_eq!(error.category, "clif-subset");
+}
+
+#[test]
+fn plain_wrapping_u64_product_keeps_the_exact_wide_multiply_path() {
+    let mut types = TypeTable::new();
+    let word = MirType::semantic(types.intern(Type::ModularWord(NumericWidth::U64)));
+    let number = ty(&types, Primitive::Numerus);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let callee = single_function(FunctionShape {
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: word,
+            mode: MirParamMode::Owned,
+            span: sample_span(),
+        }],
+        locals: vec![local(0, word)],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: number,
+            span: sample_span(),
+        }],
+        statements: vec![MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::temp(MirTempId(0)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Binary {
+                        op: MirBinOp::Mul,
+                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        rhs: MirOperand::Constant(MirConstant::Int(3)),
+                    },
+                    ty: number,
+                    span: sample_span(),
+                },
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(Some(MirOperand::Temp(MirTempId(0)))),
+        return_ty: number,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut entry = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: number,
+            span: sample_span(),
+        }],
+        statements: vec![MirStatement {
+            kind: MirStatementKind::Call {
+                destination: Some(MirPlace::temp(MirTempId(0))),
+                callee: MirCallee::Function(MirFunctionId(1)),
+                args: vec![MirOperand::Constant(MirConstant::Int(i64::MAX))],
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut callee = callee
+        .functions
+        .into_iter()
+        .next()
+        .expect("callee function");
+    callee.id = MirFunctionId(1);
+    entry.functions.push(callee);
+    let interner = Interner::new();
+    let object = emit_program(
+        &entry,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("plain multiplication lowers");
+    assert!(
+        names(&object.bytes, crate::abi::WIDE_MUL.name),
+        "a plain result must use checked exact wide multiplication"
+    );
+}
+
+#[test]
 fn proven_flat_f64_list_accesses_use_typed_cells() {
     let mut types = TypeTable::new();
     let element = ty(&types, Primitive::Fractus);
@@ -276,6 +450,62 @@ fn other_list_accesses_keep_checked_get_and_set() {
         assert!(!names(&object, "__faber_clif_v1_list_bool_cell"));
         assert!(names(&object, "__faber_clif_v1_list_get"));
         assert!(names(&object, "__faber_clif_v1_list_set"));
+    }
+}
+
+#[test]
+fn vector_tensor_element_reads_decline_on_host() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Numerus);
+    let vector_width = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let vector_id = types.intern(Type::Vector(float, vector_width));
+    let vector = MirType::semantic(vector_id);
+    let tensor = MirType::semantic(types.intern(Type::Tensor(vector_id, extent)));
+    let index_list = MirType::semantic(types.array(integer));
+    let optional_vector = MirType::semantic(types.intern(Type::Option(vector_id)));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let route = crate::capability::DeviceRoute::default();
+    let interner = Interner::new();
+
+    for result_ty in [vector, optional_vector] {
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, tensor), local(1, index_list), local(2, result_ty)],
+            temps: Vec::new(),
+            statements: vec![runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorGet),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                Some(MirPlace::local(MirLocalId(2))),
+                result_ty,
+            )],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let verdict = crate::capability::classify_with_types_and_device(&program, &types, &route);
+        assert!(
+            verdict.is_capable(),
+            "tensor and vector carriers are admitted: {verdict:?}"
+        );
+
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            device: Some(&route),
+        };
+        let error = lower_program(&input).expect_err("host vector-cell reads must decline");
+        assert_eq!(error.shape, "vector tensor element read");
     }
 }
 

@@ -422,17 +422,17 @@ impl<'a> ClifCapability<'a> {
             #[allow(clippy::match_same_arms)]
             Type::Array(element)
             | Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. }
             | Type::Cursor(element)
             | Type::Queue(element) => self.type_gap(MirType::semantic(*element)),
-            Type::Map(key, value) => self.map_type_gap(*key, *value),
+            Type::Map(key, value) | Type::Ledger(key, value) => self.map_type_gap(*key, *value),
             Type::Set(element) => self.type_gap(MirType::semantic(*element)).or_else(|| {
                 self.is_letter(*element)
                     .then(|| Gap::Subset("character in a set".to_owned()))
             }),
-            Type::BoundedQueue { .. }
-            | Type::Stack(_)
-            | Type::BoundedStack { .. }
-            | Type::Ledger(_, _) => Some(Gap::Subset("collection value".to_owned())),
+            Type::BoundedQueue { .. } | Type::Stack(_) | Type::BoundedStack { .. } => {
+                Some(Gap::Subset("collection value".to_owned()))
+            }
             Type::Record(fields) => fields
                 .values()
                 .find_map(|field| self.type_gap(MirType::semantic(*field))),
@@ -456,6 +456,18 @@ impl<'a> ClifCapability<'a> {
             }
             Type::ModularWord(width) | Type::SaturatingWord(width)
                 if width.integer_range().is_some() =>
+            {
+                None
+            }
+            Type::RangedInt { width, lo, hi, .. }
+                if width.integer_range().is_some()
+                    && i64::try_from(*lo).is_ok()
+                    && i64::try_from(*hi).is_ok()
+                    && hi
+                        .checked_sub(*lo)
+                        .and_then(|span| span.checked_add(1))
+                        .and_then(|span| i64::try_from(span).ok())
+                        .is_some() =>
             {
                 None
             }
@@ -484,6 +496,11 @@ impl<'a> ClifCapability<'a> {
             )),
             Type::Matrix(..) | Type::Atomic(_) | Type::TensorEdgePolicy(_) => {
                 Some(Gap::Policy("device value".to_owned()))
+            }
+            Type::Sparsa(element, _) if self.device.is_some() => {
+                crate::lower::tensor_kind_code(self.types, *element)
+                    .is_none()
+                    .then(|| Gap::Policy("sparse tensor element".to_owned()))
             }
             Type::Sparsa(..) => Some(Gap::Policy("sparse tensor".to_owned())),
             Type::Param(_) | Type::Infer(_) | Type::InferUnion(_) | Type::Error => {
@@ -562,6 +579,7 @@ impl<'a> ClifCapability<'a> {
                 | Type::Struct(_)
                 | Type::Record(_)
                 | Type::Map(..)
+                | Type::Ledger(..)
                 | Type::Set(_)
         ) {
             self.type_gap(MirType::semantic(inner))
@@ -729,13 +747,10 @@ impl<'a> ClifCapability<'a> {
             | MirAggregateKind::Interval { .. }
             | MirAggregateKind::Vector => None,
             // A dense tensor construct carries no elements (the interpreter admits
-            // only the empty form); the bridge serves it. Sparse and matrix
-            // construction have no bridge carrier.
-            MirAggregateKind::Tensor => {
+            // only the empty form); the bridge serves it. Sparse empties use
+            // the same carrier, filled with zero at their declared shape.
+            MirAggregateKind::Tensor | MirAggregateKind::SparseTensor => {
                 (self.device.is_none()).then(|| Gap::Policy("device construction".to_owned()))
-            }
-            MirAggregateKind::SparseTensor => {
-                Some(Gap::Policy("sparse tensor construction".to_owned()))
             }
             MirAggregateKind::Matrix => Some(Gap::Policy("device construction".to_owned())),
         }
@@ -844,6 +859,32 @@ impl<'a> ClifCapability<'a> {
                         Type::Primitive(Primitive::Json | Primitive::Valor)
                     )
         );
+        let struct_to_valor = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types.get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Struct(_)
+                    )
+                    && matches!(
+                        self.types.get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Primitive(Primitive::Valor)
+                    )
+        );
+        let tensor_to_valor = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types.get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Tensor(..)
+                    )
+                    && matches!(
+                        self.types.get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Primitive(Primitive::Valor)
+                    )
+        );
         // The same box unboxed as a map: the payload tag decides at run time
         // (`value.get`'s narrowing, the `processus:lege` carrier read).
         let open_map = matches!(
@@ -929,7 +970,16 @@ impl<'a> ClifCapability<'a> {
                         Type::Array(element)
                             if matches!(
                                 self.types.get(self.resolve_alias(*element)),
-                                Type::Primitive(Primitive::Valor)
+                                Type::Primitive(
+                                    Primitive::Valor
+                                        | Primitive::Numerus
+                                        | Primitive::Fractus
+                                        | Primitive::Bivalens
+                                        | Primitive::Textus
+                                        | Primitive::Ascii
+                                ) | Type::Bits(BitsWidth::B8)
+                                    | Type::Struct(_)
+                                    | Type::Array(_)
                             )
                     )
         );
@@ -988,6 +1038,8 @@ impl<'a> ClifCapability<'a> {
                     )
         );
         open_data
+            || struct_to_valor
+            || tensor_to_valor
             || open_identity
             || json_as_value
             || value_as_json
@@ -1382,6 +1434,11 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorFill
                         | MirCollectionOp::TensorCopyInto
                         | MirCollectionOp::TensorShape
+                        | MirCollectionOp::TensorRank
+                        | MirCollectionOp::SparseGet
+                        | MirCollectionOp::SparseSet
+                        | MirCollectionOp::SparseDensify
+                        | MirCollectionOp::SparseNonzeroCount
                         | MirCollectionOp::TensorAdd
                         | MirCollectionOp::TensorSub
                         | MirCollectionOp::TensorMul
@@ -1391,6 +1448,13 @@ impl MirVisitor for ClifCapability<'_> {
                 &call.intrinsic,
                 MirIntrinsic::TensorLift(MirLiftOp::Add | MirLiftOp::Sub | MirLiftOp::Mul)
             ) || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+            if conversion.store.is_none()
+                && crate::lower::tensor_representation_conversion(
+                    self.types,
+                    conversion.source_ty.semantic_id(),
+                    conversion.target_ty.semantic_id(),
+                ))
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
                     && crate::lower::flat_tensor_conversion(
                         self.types,
@@ -1453,6 +1517,7 @@ impl MirVisitor for ClifCapability<'_> {
                     | MirIntrinsic::Cede
                     | MirIntrinsic::Duplicate
                     | MirIntrinsic::ReadLine
+                    | MirIntrinsic::ReadAll
                     | MirIntrinsic::SermoOpen
                     | MirIntrinsic::SermoSetOpener
                     | MirIntrinsic::Sermo(MirSermoOp::DrainCursor | MirSermoOp::ReleaseStorage,)

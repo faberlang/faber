@@ -176,6 +176,15 @@ pub(super) enum SyntheticHelperKey {
         /// Count-mismatch payload type.
         error_ty: MirType,
     },
+    /// Tensor axis-zero window checked before the bare view operation.
+    CheckedTensorSlice {
+        /// Receiver, start, end, and optional positive step in method-call ABI order.
+        params: Vec<MirType>,
+        /// Tensor view returned on success.
+        return_ty: MirType,
+        /// Formatted requested-bounds/axis-length payload.
+        error_ty: MirType,
+    },
     /// Slice/prefix whose bounds are checked before a trimming runtime op.
     CheckedTrim {
         /// `Slice` or `Take`.
@@ -642,6 +651,13 @@ impl FunctionBuilder<'_> {
                 .unwrap_or(expr_ty),
             _ => expr_ty,
         };
+        if op == MirCollectionOp::TensorSlice && self.is_checked_tensor_method(receiver, &method_name, args) {
+            let mut param_tys = vec![self.checked_tensor_receiver_ty(receiver)?];
+            for arg in args {
+                param_tys.push(self.expr_ty(&arg.expr)?);
+            }
+            return self.lower_checked_tensor_slice(lowered_args, &param_tys, call_ty, expr.span);
+        }
         if op == MirCollectionOp::TensorSet && self.is_checked_tensor_method(receiver, &method_name, args) {
             let (Some(index_ty), Some(value_ty), Some(receiver_ty)) = (
                 self.expr_ty(&args[0].expr),

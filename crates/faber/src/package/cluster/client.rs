@@ -751,5 +751,5 @@ impl WorkerClient {
 }
 
 #[cfg(test)]
-#[path = "client_test.rs"]
+#[path = "client_transfer_test.rs"]
 mod transfer_pool_tests;

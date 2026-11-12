@@ -1,0 +1,29 @@
++++ toml
+term = "name-hole"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "iace_stmt", "binding_decl", "sit_decl", "name_slot", "type_annotation", "owned_type", "base_type", "incipit_stmt", "expression", "assignment", "primary", "call_expr", "call_suffix", "argument_list", "argument", "literal"]
+category = "error"
+canonical = false
+summary = "A failable call in a name-hole initializer still requires a handler."
+syntax = "let int ? ← may_fail() — rejected without a handler"
+related = ["let", "functio", "iace"]
+locale = "en"
+diagnostics = ["SEM011:failable_call_requires_handler"]
+
+[case.expect]
+check_only = true
+
++++ faber
+# A name hole does not suppress the alternate-exit requirement of its initializer.
+
+fn may_fail() → int ⇥ string {
+    throw "failed"
+}
+
+fn discard() → void {
+    let int ? ← may_fail()
+}
+
+main {
+    discard()
+}

@@ -58,6 +58,50 @@ fn outcome(command: &mut Command) -> Outcome {
     }
 }
 
+const METAL_DEVICE_RECEIPT_PREFIX: &str = "device: selected backend `metal` on ";
+
+fn metal_device_available() -> bool {
+    #[cfg(all(target_os = "macos", feature = "device-runtime"))]
+    {
+        radix_device_metal::system_devices()
+            .into_iter()
+            .any(|info| radix_device_metal::SystemMetalDriver::open(info.registry_id).is_ok())
+    }
+    #[cfg(not(all(target_os = "macos", feature = "device-runtime")))]
+    {
+        false
+    }
+}
+
+fn metal_route_observed(run: &Outcome, device_available: bool) -> Result<bool, &'static str> {
+    if !device_available {
+        return Ok(false);
+    }
+    if run
+        .stderr
+        .lines()
+        .any(|line| line.starts_with(METAL_DEVICE_RECEIPT_PREFIX))
+    {
+        Ok(true)
+    } else {
+        Err("Metal is available, but the run emitted no Metal backend receipt")
+    }
+}
+
+#[test]
+fn a_missing_metal_receipt_is_not_evidence_that_the_device_is_unavailable() {
+    let host_refusal = Outcome {
+        stdout: Vec::new(),
+        stderr: "error[ENGINE001]: clif-jit host lowering refused the program".to_owned(),
+        status: Some(69),
+    };
+    assert_eq!(
+        metal_route_observed(&host_refusal, true),
+        Err("Metal is available, but the run emitted no Metal backend receipt")
+    );
+    assert_eq!(metal_route_observed(&host_refusal, false), Ok(false));
+}
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -181,6 +225,88 @@ fn vector_parameter_acceptance_cases_execute_on_the_jit_and_cpu() {
         assert_eq!(work["native_evaluations"], launches);
         assert_eq!(work["evaluator_invocations"], launches);
     }
+}
+
+/// Scalar aliases are transparent to the shared record layout and the host JIT. The bridge
+/// must prepare the same field tags or an admitted call traps while decoding its record cell.
+/// Source normalization may erase these aliases before metadata collection; the alias-preserving
+/// MIR test in `clif_device_test` is the red/green regression witness for that boundary.
+#[cfg(all(feature = "device-runtime", target_os = "macos"))]
+const ALIASED_GENUS_PROGRAM: &str = r#"type Scale = f32
+type Gain = Scale
+type Bias = i32
+type Count = u32
+
+class Params {
+    let Gain scale
+    let Bias bias
+    let Count small
+}
+
+@ public
+kernel affine(tensor<f32, [4]> input, Params p, mut tensor<f32, [4]> output) → void {
+    for from input at [i] thread lane let value {
+        output[[i]] ← value * p.scale + (p.bias ↦ f32) + (p.small ↦ f32)
+    }
+}
+
+main {
+    let list<f32, size 4> values ← [1.0, 2.0, 4.0, 8.0]
+    let tensor<f32, [4]> input ← values ↦ tensor<f32, [4]>
+    let Params p ← Params { small = 250, bias = -7, scale = -1.5 }
+    mut tensor<f32, [4]> output ← empty
+    affine(input, p, mut output)
+    print output[[0]]
+    print output[[1]]
+    print output[[2]]
+    print output[[3]]
+}
+"#;
+
+#[cfg(all(feature = "device-runtime", target_os = "macos"))]
+fn alias_genus_package(directory: &Path) -> PathBuf {
+    fs::create_dir(directory.join("src")).expect("alias package sources");
+    fs::write(
+        directory.join("faber.toml"),
+        "[package]\nname = \"alias-bridge\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .expect("alias package manifest");
+    fs::write(directory.join("src/main.fab"), ALIASED_GENUS_PROGRAM)
+        .expect("write alias bridge program");
+    directory.to_path_buf()
+}
+
+#[cfg(all(feature = "device-runtime", target_os = "macos"))]
+#[test]
+fn scalar_alias_genus_fields_cross_the_jit_device_bridge() {
+    let temporary = tempfile::tempdir().expect("alias bridge directory");
+    let entry = alias_genus_package(temporary.path());
+    let reference = outcome(faber().args(["run", "--device", "reference"]).arg(&entry));
+    assert_eq!(reference.status, Some(0), "{reference:?}");
+    assert_eq!(reference.stdout, b"241.5\n240.0\n237.0\n231.0\n");
+
+    let result = outcome(faber().args(["run", "--device", "metal"]).arg(&entry));
+    assert_eq!(result.status, Some(0), "{result:?}");
+    assert_eq!(result.stdout, reference.stdout, "{result:?}");
+    assert!(
+        result.stderr.starts_with("engine: clif-jit\n"),
+        "{result:?}"
+    );
+    assert!(host_notes(&result.stderr).is_empty(), "{result:?}");
+    assert!(lane_notes(&result.stderr).is_empty(), "{result:?}");
+    let stats_path = temporary.path().join("stats.json");
+    let measured = outcome(
+        faber()
+            .args(["run", "--device", "metal", "--stats-file"])
+            .arg(&stats_path)
+            .arg(&entry),
+    );
+    assert_eq!(measured.status, Some(0), "{measured:?}");
+    let stats: serde_json::Value =
+        serde_json::from_slice(&fs::read(stats_path).expect("Metal session stats"))
+            .expect("stats JSON");
+    assert_eq!(stats["device"]["runtime"]["gpu_launch_count"], 1);
+    assert_eq!(stats["device"]["runtime"]["cpu_launch_count"], 0);
 }
 
 #[test]
@@ -429,10 +555,10 @@ fn the_engine_note_lives_behind_debug_on_stderr() {
             refusal.stdout.is_empty(),
             "the program never ran: {refusal:?}"
         );
-        assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
-        assert!(refusal.stderr.contains("clif-jit declined"), "{refusal:?}");
-        assert!(refusal.stderr.contains("runtime call Sermo"), "{refusal:?}");
-        assert!(refusal.stderr.contains("--device reference"), "{refusal:?}");
+        assert!(has_diagnostic_identity(
+            &refusal.stderr,
+            "error[ENGINE001:refused]"
+        ));
         assert!(
             host_notes(&refusal.stderr).is_empty(),
             "an error, not a note"
@@ -1853,14 +1979,15 @@ fn a_declined_kernel_is_named_in_the_strict_refusal() {
     );
     assert_eq!(first_error_code(&refusal.stderr), Some("ENGINE001"));
     assert!(
-        refusal
-            .stderr
-            .contains("shader function `bad` was not admitted to the device"),
+        has_diagnostic_identity(&refusal.stderr, "error[ENGINE001:refused]"),
         "{refusal:?}"
     );
     assert!(
-        refusal.stderr.contains("more than one output parameter"),
-        "{refusal:?}"
+        refusal.stderr.contains("kernel `bad` has no device kernel")
+            && refusal
+                .stderr
+                .contains("stores to more than one output parameter"),
+        "the actual refusal must name the declined kernel and preserve its multi-output reason: {refusal:?}"
     );
 }
 
@@ -1898,11 +2025,9 @@ fn an_imported_generic_glyph_kernel_runs_on_metal() {
     );
 
     let metal = outcome(faber().args(["run", "--device", "metal"]).arg(package));
-    if !metal
-        .stderr
-        .lines()
-        .any(|line| line.starts_with("device: selected backend `metal` on "))
-    {
+    let route_observed = metal_route_observed(&metal, metal_device_available())
+        .unwrap_or_else(|reason| panic!("{reason}: {metal:?}"));
+    if !route_observed {
         eprintln!("SKIP: no Metal device ({})", metal.stderr.trim());
         return;
     }

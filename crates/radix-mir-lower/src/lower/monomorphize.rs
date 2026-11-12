@@ -740,6 +740,40 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         )
     }
 
+    /// Recognize a generic size call whose argument is a closure capture that carries a
+    /// runtime scalar extent. Such a call must remain generic so its own formal carrier, rather
+    /// than a caller-local runtime binding, names the extent inside the callee body.
+    fn is_closure_capture_size_call(&self, caller: MirFunctionId, source: DefId, args: &[MirOperand]) -> bool {
+        if !self.generic_param_order.get(&source).is_some_and(|params| {
+            params
+                .iter()
+                .any(|param| param.kind == ParamKind::Magnitudo)
+        }) {
+            return false;
+        }
+        self.lowerer
+            .closure_environments
+            .iter()
+            .find(|environment| environment.function == caller)
+            .is_some_and(|environment| {
+                environment.captures.iter().any(|capture| {
+                    args.iter().any(|argument| {
+                        let MirOperand::Place(place) = argument else {
+                            return false;
+                        };
+                        place.projections.iter().any(|projection| {
+                            matches!(projection, MirProjection::ClosureCapture { environment: id, source: found }
+                                if *id == environment.id && *found == capture.source)
+                        })
+                    }) && !super::callable::runtime_scalar_bindings_in_type(
+                        self.lowerer.types,
+                        capture.ty.semantic_id(),
+                    )
+                    .is_empty()
+                })
+            })
+    }
+
     /// Recognize a generic generator named inside a cursor-stream intrinsic;
     /// this route has no `MirCallee` field for the seed predicate to inspect.
     fn is_generic_cursor_stream(&self, intrinsic: &MirIntrinsic) -> bool {
@@ -770,6 +804,15 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             return None;
         };
         if !self.generic_param_order.contains_key(source) {
+            return None;
+        }
+        // A runtime-sized value read from a closure environment carries its concrete scalar
+        // binding in the capture type. Generic size instances use the callee's formal carrier as
+        // their stable key, which is not the same type-level origin as that captured binding. Keep
+        // this call against the generic template: its parameter's runtime field carrier supplies
+        // the size inside the function, while ordinary generic-call validation binds the actual
+        // captured extent at this call site.
+        if self.is_closure_capture_size_call(function, *source, &args) {
             return None;
         }
 
@@ -2036,13 +2079,25 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 ));
                 None
             }
-            MirProjection::ClosureCapture { .. } => {
-                self.lowerer.errors.push(MirError::validation(
-                    span,
-                    "generic monomorphization through closure-capture projections is unsupported",
-                ));
-                None
-            }
+            MirProjection::ClosureCapture { environment, source } => self
+                .lowerer
+                .closure_environments
+                .iter()
+                .find(|descriptor| descriptor.id == *environment)
+                .and_then(|descriptor| {
+                    descriptor
+                        .captures
+                        .iter()
+                        .find(|capture| capture.source == *source)
+                })
+                .map(|capture| capture.ty)
+                .or_else(|| {
+                    self.lowerer.errors.push(MirError::validation(
+                        span,
+                        "generic monomorphization closure capture is missing its environment type",
+                    ));
+                    None
+                }),
             MirProjection::SharedCell => Some(base_ty),
             MirProjection::VectorLane(_) => {
                 self.lowerer.errors.push(MirError::validation(

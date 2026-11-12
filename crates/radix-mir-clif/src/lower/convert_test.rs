@@ -379,7 +379,12 @@ fn open_data_and_unbounded_integers_convert_by_tag_and_range() {
     let value = f.primitive(Primitive::Valor);
     let text = f.primitive(Primitive::Textus);
     let float = f.primitive(Primitive::Fractus);
+    let decimal = f.sized(Primitive::Numerus, NumericWidth::D64);
+    let regex = f.primitive(Primitive::Regex);
     assert!(f.supported(int, inf));
+    assert!(f.supported(float, inf));
+    assert!(f.supported(decimal, inf));
+    assert!(f.supported(text, regex));
     assert!(f.supported(inf, u8_));
     assert!(f.supported(inf, value));
     assert!(f.supported(value, inf));
@@ -479,5 +484,41 @@ fn text_bivalens_lowers_to_the_word_parse_row() {
     assert!(
         !names("__faber_clif_v1_text_len"),
         "the object does not test the text length"
+    );
+}
+
+#[test]
+fn tensor_representation_changes_require_matching_elements_and_shapes() {
+    use super::tensor_representation_conversion;
+    use radix_types::IndexExpr;
+
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Numerus);
+    let two = types.intern_index(IndexExpr::Literal(2));
+    let three = types.intern_index(IndexExpr::Literal(3));
+    let dense = types.intern(Type::Tensor(float, two));
+    // Index expressions are structural identities, not interned IDs.
+    let other_two = types.intern_index(IndexExpr::Literal(2));
+    assert_ne!(two, other_two);
+    let sparse = types.sparsa_with_shape(float, other_two);
+    let wrong_element = types.sparsa_with_shape(integer, two);
+    let wrong_shape = types.sparsa_with_shape(float, three);
+    assert!(tensor_representation_conversion(&types, dense, sparse));
+    assert!(tensor_representation_conversion(&types, sparse, dense));
+    assert!(!tensor_representation_conversion(
+        &types,
+        dense,
+        wrong_element
+    ));
+    assert!(!tensor_representation_conversion(
+        &types,
+        dense,
+        wrong_shape
+    ));
+    assert!(!tensor_representation_conversion(&types, dense, dense));
+    assert_eq!(
+        rep_of(&types, MirType::semantic(sparse)).expect("sparse carrier"),
+        super::Rep::Tensor
     );
 }

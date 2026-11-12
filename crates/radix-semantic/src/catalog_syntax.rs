@@ -1156,6 +1156,9 @@ fn invalid_type_message(args: &[DiagnosticArg]) -> Option<String> {
             Some(format!("`{form}` is a retired numeric type spelling"))
         }
         "range_bound_required" => Some("a range needs both ends".to_owned()),
+        "nullable_type_suffix_retired" => {
+            Some("postfix `?` is not a nullable type form".to_owned())
+        }
         _ => None,
     }
 }
@@ -1211,6 +1214,10 @@ fn invalid_type_help(args: &[DiagnosticArg]) -> Option<String> {
             "write both ends, such as 0 ‥ 8 or 0 … 7, with ∞ or -∞ for no bound on a side"
                 .to_owned(),
         ),
+        "nullable_type_suffix_retired" => {
+            let replacement = arg_value(args, "replacement")?;
+            Some(format!("write `{replacement}` for a nullable type"))
+        }
         _ => None,
     }
 }

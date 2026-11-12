@@ -366,6 +366,10 @@ help = "วางคอมเมนต์หลังคำสั่งที่
 message = "ไม่สามารถสร้างซอร์สซ้ำได้"
 help = "แก้ปัญหาการสร้างซอร์สซ้ำก่อนจัดรูปแบบหรือแปลง"
 
+[diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
+message = "เกิดวงจรในการเริ่มต้นค่า constant ของ C: {cycle}"
+help = "แก้วงจรเพื่อให้เริ่มต้นค่า constant แต่ละตัวหลัง constant ที่มันอ่าน"
+
 [diagnostics.PARSE000]
 message = "เกิดข้อผิดพลาดของ lexer ระหว่างการแยกวิเคราะห์"
 help = "แก้ข้อผิดพลาดของ lexer ก่อน การแยกวิเคราะห์จะดำเนินต่อจากโทเค็นที่สะอาด"
@@ -949,6 +953,10 @@ help = "เขียน `{bare}` แทน `{form}`; ตัวระบุคว
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "ช่วงต้องมีปลายทั้งสองด้าน"
 help = "เขียนปลายทั้งสอง เช่น 0 ‥ 8 หรือ 0 … 7 และใช้ ∞ หรือ -∞ เมื่อด้านหนึ่งไม่มีขอบเขต"
+
+[diagnostics.PARSE040.issues.nullable_type_suffix_retired]
+message = "`?` ไม่ใช่ส่วนต่อท้ายชนิด nullable; ให้เขียน `{replacement}`"
+help = "ชนิด nullable ใช้รูปแบบยูเนียน `{replacement}`"
 
 [diagnostics.PARSE040.issues.wrong_locale_type]
 message = "ชนิด '{type}' ไม่ได้ประกาศบนพื้นผิวผู้อ่านนี้"
@@ -4798,3 +4806,11 @@ help = "ตรวจสอบว่าทรัพยากรพร้อมใ
 [diagnostics.ERR015]
 message = "ยกเลิกการดำเนินการแล้ว"
 help = "ลองใหม่เมื่อทำซ้ำได้อย่างปลอดภัย"
+
+[diagnostics.SEM010.issues.reducta_identity_not_applicable]
+message = 'การลดค่านี้มีค่าเอกลักษณ์ จึงไม่รับค่า `{vel}`'
+help = 'นำค่า `{vel}` ออก เพราะใช้ได้เฉพาะการลดค่า `{maxima}`, `{minima}`, `{argmaxima}` และ `{argminima}`'
+
+[diagnostics.SEM010.issues.reducta_identity_type_mismatch]
+message = 'ค่า `{vel}` ไม่ตรงกับชนิดผลลัพธ์ของการลดค่า'
+help = 'ใช้ค่า `{vel}` ที่มีชนิดตรงกับผลลัพธ์ของการลดค่า'

@@ -38,6 +38,10 @@ impl FunctionLower<'_, '_> {
         let bit_plan = bit_plan.unwrap_or_default();
         self.pattern_slots.clone_from(&bit_plan);
         let mut unsigned_literal_slots = FxHashSet::default();
+        // Parameter bindings keep their ABI carrier; mutable parameters also copy that carrier
+        // back through the saved address. A wide local declaration would mismatch both paths.
+        let parameter_locals: FxHashSet<_> =
+            function.params.iter().map(|param| param.local).collect();
         for block in &function.blocks {
             for statement in &block.statements {
                 let MirStatementKind::Assign { place, value } = &statement.kind else {
@@ -45,6 +49,7 @@ impl FunctionLower<'_, '_> {
                 };
                 if place.projections.is_empty()
                     && Self::is_u64_slot(table, function, Self::base_slot(place))
+                    && !matches!(&place.base, MirPlaceBase::Local(id) if parameter_locals.contains(id))
                     && matches!(
                         &value.kind,
                         MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(value)))

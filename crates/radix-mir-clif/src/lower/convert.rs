@@ -61,6 +61,8 @@ pub(crate) struct IntKind {
     low: i64,
     /// Inclusive upper bound, capped at `i64::MAX` for an unsigned 64-bit cell.
     high: i64,
+    /// Whether the interval is an explicit policy range rather than the width's full range.
+    ranged: bool,
 }
 
 /// Scalar conversion categories, distinct from their shared CLIF carrier types.
@@ -99,20 +101,45 @@ pub(crate) enum Num {
 ///
 /// Widths without an integer interval or with a lower bound outside `i64` are not represented.
 fn int_kind(table: &TypeTable, id: TypeId) -> Option<IntKind> {
-    let (policy, width) = match resolve(table, id) {
-        Type::Primitive(Primitive::Numerus) => (IntPolicy::Trap, NumericWidth::I64),
-        Type::SizedNumeric(Primitive::Numerus, width) => (IntPolicy::Trap, *width),
-        Type::ModularWord(width) => (IntPolicy::Wrap, *width),
-        Type::SaturatingWord(width) => (IntPolicy::Saturate, *width),
+    let (policy, width, range) = match resolve(table, id) {
+        Type::Primitive(Primitive::Numerus) => (IntPolicy::Trap, NumericWidth::I64, None),
+        Type::SizedNumeric(Primitive::Numerus, width) => (IntPolicy::Trap, *width, None),
+        Type::ModularWord(width) => (IntPolicy::Wrap, *width, None),
+        Type::SaturatingWord(width) => (IntPolicy::Saturate, *width, None),
+        Type::RangedInt {
+            policy,
+            width,
+            lo,
+            hi,
+        } => (
+            match policy {
+                radix_types::IntPolicy::Trapping => IntPolicy::Trap,
+                radix_types::IntPolicy::Wrapping => IntPolicy::Wrap,
+                radix_types::IntPolicy::Saturating => IntPolicy::Saturate,
+            },
+            *width,
+            Some((*lo, *hi)),
+        ),
         _ => return None,
     };
-    let (low, high) = width.integer_range()?;
+    let (low, high) = if let Some((low, high)) = range {
+        (i64::try_from(low).ok()?, i64::try_from(high).ok()?)
+    } else {
+        let (low, high) = width.integer_range()?;
+        (
+            i64::try_from(low).ok()?,
+            i64::try_from(high).unwrap_or(i64::MAX),
+        )
+    };
+    if range.is_some() && high.checked_sub(low)?.checked_add(1).is_none() {
+        return None;
+    }
     Some(IntKind {
         policy,
         width,
-        low: i64::try_from(low).ok()?,
-        // A u64 cell's upper bound is beyond the i64 carrier.
-        high: i64::try_from(high).unwrap_or(i64::MAX),
+        low,
+        high,
+        ranged: range.is_some(),
     })
 }
 
@@ -208,7 +235,7 @@ fn signed_width(width: NumericWidth) -> bool {
 /// Whether a kind is `wrapping<u64>`, the one word whose pattern the `i64` carrier holds as bits
 /// rather than as a value.
 fn pattern_word(kind: IntKind) -> bool {
-    kind.policy == IntPolicy::Wrap && kind.width == NumericWidth::U64
+    !kind.ranged && kind.policy == IntPolicy::Wrap && kind.width == NumericWidth::U64
 }
 
 /// Whether a fixed integer cell's declared interval fits the signed `i64` carrier.
@@ -216,7 +243,7 @@ fn pattern_word(kind: IntKind) -> bool {
 /// This range predicate is independent of policy; planning separately requires a trapping target
 /// for float/text inputs. A `u64` descriptor's capped upper bound is not its full declared range.
 fn carrier_exact(kind: IntKind) -> bool {
-    kind.width != NumericWidth::U64
+    kind.ranged || kind.width != NumericWidth::U64
 }
 
 /// Admit a scalar source/target pair supported by this backend's conversion emitter.
@@ -248,8 +275,8 @@ pub(crate) fn numeric_conversion(
         (Num::Int(_) | Num::Bool | Num::Float(_) | Num::Text | Num::Dec, Num::Float(_))
         | (Num::Text | Num::Float(_) | Num::Int(_), Num::Bool)
         | (Num::Text | Num::Int(_), Num::Char)
-        | (Num::Text, Num::Regex | Num::Inf)
-        | (Num::Float(_) | Num::Text | Num::Dec, Num::Dec)
+        | (Num::Text, Num::Regex)
+        | (Num::Text | Num::Float(_) | Num::Dec, Num::Inf | Num::Dec)
         | (
             Num::Float(_) | Num::Bool | Num::Text | Num::Char | Num::Nil | Num::Ins(_) | Num::Inf,
             Num::Dyn,
@@ -266,7 +293,7 @@ pub(crate) fn numeric_conversion(
             from.policy == IntPolicy::Trap && carrier_exact(from)
         }
         // Open data boxes a scalar and unboxes by its tag; a mismatch fails.
-        (Num::Dyn, Num::Int(to)) => to.policy == IntPolicy::Trap && to.width == NumericWidth::I64,
+        (Num::Dyn, Num::Int(to)) => to.policy == IntPolicy::Trap && carrier_exact(to),
         (Num::Dyn, Num::Float(width)) => width == NumericWidth::F64,
         // A trapping integer can expose a same-width pattern; a u64 source keeps its exact
         // carrier until the low bits are extracted by conversion_source_int.
@@ -288,6 +315,12 @@ pub(crate) fn numeric_conversion(
         }
         _ => false,
     };
+    let supported = supported
+        && !matches!(
+            (source, target),
+            (Num::Int(from), Num::Int(to))
+                if from.width == NumericWidth::U64 && !from.ranged && to.ranged
+        );
     supported.then_some(Plan { source, target })
 }
 
@@ -328,6 +361,9 @@ pub(crate) enum Seq {
     /// A list copied into a list or a bounded list of the same element type;
     /// `capacity == Some(n)` makes a source longer than `n` elements fail; `None` is unbounded.
     Copy { capacity: Option<u64> },
+    /// A list copied into a length-ranged list of the same element type; both inclusive bounds
+    /// are checked against the copied source's live length.
+    RangedCopy { min: u64, max: Option<u64> },
     /// A list whose elements keep their bits and change element tag
     /// (for example, `list<b8>` and `list<u8>`). `tag` is the target ABI element tag;
     /// `capacity` has the same element-count meaning as for `Copy`.
@@ -380,7 +416,9 @@ pub(crate) enum Seq {
 /// `None` means this is not a list-like type or the table has no raw-byte type to reuse.
 fn list_element(table: &TypeTable, id: TypeId) -> Option<TypeId> {
     match resolve(table, id) {
-        Type::Array(element) | Type::BoundedArray { element, .. } => Some(*element),
+        Type::Array(element)
+        | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. } => Some(*element),
         Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => byte_element(table),
         _ => None,
     }
@@ -538,6 +576,22 @@ pub(crate) fn bytes_tensor_conversion(
         kind,
         wide: kind != abi::device::DENSE_KIND_U8,
     })
+}
+
+/// Dense/sparse representation changes share the runner's tensor cell, not a copy.
+/// Only matching element types and shapes are representation-only conversions.
+pub(crate) fn tensor_representation_conversion(
+    table: &TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> bool {
+    match (resolve(table, source), resolve(table, target)) {
+        (Type::Tensor(from, from_shape), Type::Sparsa(to, to_shape))
+        | (Type::Sparsa(from, from_shape), Type::Tensor(to, to_shape)) => {
+            table.equals(*from, *to) && table.index_equals(*from_shape, *to_shape)
+        }
+        _ => false,
+    }
 }
 
 /// The element of a tensor read as a list of the same element: `tensor<E, dims> ↦ list<E>`.
@@ -745,7 +799,23 @@ pub(crate) fn sequence_conversion(
             }
         }
         (
-            Type::Array(_) | Type::BoundedArray { .. } | Type::BoundedOcteti { .. },
+            Type::Array(from)
+            | Type::BoundedArray { element: from, .. }
+            | Type::RangedArray { element: from, .. },
+            Type::RangedArray {
+                element: to,
+                min,
+                max,
+            },
+        ) if same_type(table, *from, *to) && rep_ok(*to) => Some(Seq::RangedCopy {
+            min: *min,
+            max: *max,
+        }),
+        (
+            Type::Array(_)
+            | Type::BoundedArray { .. }
+            | Type::RangedArray { .. }
+            | Type::BoundedOcteti { .. },
             Type::Array(to),
         ) if rewidth(table, source, *to).is_some() => rewidth(table, source, *to),
         (
@@ -1092,6 +1162,15 @@ impl FunctionLower<'_, '_> {
                 let failed = self.over_capacity(value, capacity)?;
                 (copied, failed, Rep::List)
             }
+            Seq::RangedCopy { min, max } => {
+                let start = self.builder.ins().iconst(types::I64, 0);
+                let end = self.builder.ins().iconst(types::I64, i64::MAX);
+                let copied = self
+                    .call_runtime(&abi::LIST_SLICE, &[value, start, end])?
+                    .ok_or_else(|| Decline::new("copy result"))?;
+                let failed = self.outside_ranged_length(value, min, max)?;
+                (copied, failed, Rep::List)
+            }
         };
         let converted = self.finish_conversion(converted, failed, recovery, want, region)?;
         self.builder.def_var(variable, converted);
@@ -1359,14 +1438,17 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::UNION_HAS_TAG, &[value, tag])?
             .ok_or_else(|| Decline::new("map tag result"))?;
         let zero = self.builder.ins().iconst(types::I8, 0);
-        let failed = self.builder.ins().icmp(IntCC::Equal, is_map, zero);
-        // The tag test owns failure routing. A null source still needs defined candidate bits
-        // before a CLIF select or recovery branch, so extracting it must not unwrap and trap.
-        let none = self.builder.ins().iconst(types::I64, 0);
+        let not_map = self.builder.ins().icmp(IntCC::Equal, is_map, zero);
+        let no_payload = self.builder.ins().iconst(types::I64, 0);
         let bits = self
-            .call_runtime(&abi::OPT_BITS_OR, &[value, none])?
+            .call_runtime(&abi::OPT_BITS_OR, &[value, no_payload])?
             .ok_or_else(|| Decline::new("map payload result"))?;
-        let map = self.element_value(bits, Rep::Map);
+        let map = self
+            .call_runtime(&abi::DYN_MAP, &[bits])?
+            .ok_or_else(|| Decline::new("map payload conversion result"))?;
+        let zero_map = self.builder.ins().iconst(types::I64, 0);
+        let null_map = self.builder.ins().icmp(IntCC::Equal, map, zero_map);
+        let failed = self.builder.ins().bor(not_map, null_map);
         let converted = self.finish_conversion(
             map,
             Some((failed, Failure::Static("valor to map conversion failed"))),
@@ -1544,17 +1626,13 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Copy the list an open-data box holds into a list variable, routing any other payload (or an
-    /// absent box) as a conversion failure.
-    ///
-    /// The caller establishes a `value` source and a `list<value>` destination: the document's
-    /// elements are already open-data boxes, so none is converted. The runtime returns a fresh list
-    /// sharing those element cells, or null for a mismatch, which follows the conversion's
+    /// Extract an open-data list into a typed list, using the target element carrier to select the
+    /// element conversion. A mismatch produces a null candidate and follows the conversion's
     /// recovery or error route.
     ///
     /// # Errors
     ///
-    /// Import/result and unsupported error-channel failures return `Decline` during emission.
+    /// Import/result and unsupported element kinds decline emission.
     pub(super) fn open_list_convert(
         &mut self,
         conversion: &MirConversion,
@@ -1566,9 +1644,48 @@ impl FunctionLower<'_, '_> {
             (Some(operand), None) => Some(self.scalar(operand)?),
             _ => None,
         };
-        let list = self
-            .call_runtime(&abi::DYN_LIST, &[value])?
-            .ok_or_else(|| Decline::new("open list result"))?;
+        let Type::Array(element) =
+            resolve(self.state.input.types, conversion.target_ty.semantic_id())
+        else {
+            return Err(Decline::new("open list target"));
+        };
+        let list = match resolve(self.state.input.types, *element) {
+            Type::Primitive(Primitive::Valor) => self
+                .call_runtime(&abi::DYN_LIST, &[value])?
+                .ok_or_else(|| Decline::new("open list result"))?,
+            Type::Bits(BitsWidth::B8) => self
+                .call_runtime(&abi::DYN_BYTES, &[value])?
+                .ok_or_else(|| Decline::new("open bytes result"))?,
+            Type::Struct(def) => {
+                let name = self
+                    .state
+                    .input
+                    .structs
+                    .names
+                    .get(def)
+                    .cloned()
+                    .ok_or_else(|| Decline::new("open list record name"))?;
+                let name = self.text_literal(name.as_bytes())?;
+                self.call_runtime(&abi::DYN_RECORD_LIST, &[value, name])?
+                    .ok_or_else(|| Decline::new("open record list result"))?
+            }
+            Type::Array(inner) => {
+                let kind = self
+                    .scalar_element_kind(*inner)
+                    .ok_or_else(|| Decline::new("nested open list element kind"))?;
+                let kind = self.builder.ins().iconst(types::I32, kind);
+                self.call_runtime(&abi::DYN_NESTED_SCALAR_LIST, &[value, kind])?
+                    .ok_or_else(|| Decline::new("nested open list result"))?
+            }
+            _ => {
+                let kind = self
+                    .scalar_element_kind(*element)
+                    .ok_or_else(|| Decline::new("open list element kind"))?;
+                let kind = self.builder.ins().iconst(types::I32, kind);
+                self.call_runtime(&abi::DYN_SCALAR_LIST, &[value, kind])?
+                    .ok_or_else(|| Decline::new("open scalar list result"))?
+            }
+        };
         let zero = self.builder.ins().iconst(types::I64, 0);
         let failed = self.builder.ins().icmp(IntCC::Equal, list, zero);
         let converted = self.finish_conversion(
@@ -1582,40 +1699,26 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Copy the byte list an open-data box holds into a `b8` list variable, routing any other
-    /// payload, an absent box, or an element outside `0..=255` as a conversion failure.
-    ///
-    /// The caller establishes a `value` source and a `list<b8>` destination. The runtime returns
-    /// a fresh list of byte patterns, or null for a mismatch, which follows the conversion's
-    /// recovery or error route with the interpreter's wording.
-    ///
-    /// # Errors
-    ///
-    /// Import/result and unsupported error-channel failures return `Decline` during emission.
-    pub(super) fn open_bytes_convert(
+    /// Box a tensor as the open-data tensor carrier. Its display payload is a flat list, while its
+    /// distinct tag keeps dynamic list type tests false.
+    pub(super) fn tensor_valor_convert(
         &mut self,
         conversion: &MirConversion,
-        value: Value,
+        tensor: Value,
         variable: Variable,
     ) -> Lowered<()> {
-        let region = self.recovery_region(conversion);
-        let recovery = match (&conversion.recovery, region) {
-            (Some(operand), None) => Some(self.scalar(operand)?),
-            _ => None,
+        let Type::Tensor(element, _) =
+            resolve(self.state.input.types, conversion.source_ty.semantic_id())
+        else {
+            return Err(Decline::new("valor tensor source"));
         };
-        let list = self
-            .call_runtime(&abi::DYN_BYTES, &[value])?
-            .ok_or_else(|| Decline::new("open bytes result"))?;
-        let zero = self.builder.ins().iconst(types::I64, 0);
-        let failed = self.builder.ins().icmp(IntCC::Equal, list, zero);
-        let converted = self.finish_conversion(
-            list,
-            Some((failed, Failure::Static("valor to lista conversion failed"))),
-            recovery,
-            Rep::List,
-            region,
-        )?;
-        self.builder.def_var(variable, converted);
+        let list = self.dense_tensor_list(tensor, *element)?;
+        let tag = self.builder.ins().iconst(types::I32, abi::TAG_TENSOR);
+        let bits = self.element_bits(list, Rep::List);
+        let boxed = self
+            .call_runtime(&abi::OPT_SOME, &[tag, bits])?
+            .ok_or_else(|| Decline::new("valor tensor box result"))?;
+        self.builder.def_var(variable, boxed);
         Ok(())
     }
 
@@ -1744,14 +1847,13 @@ impl FunctionLower<'_, '_> {
     /// Decode an open-data document into a struct value, field by field, with the interpreter's
     /// missing-field policy.
     ///
-    /// The caller establishes a `json`/`value` box source and a struct destination. The walk
-    /// reads one boxed entry per field under its json key and converts the box's payload to the
-    /// field's carrier; only integer, float, boolean, text and character fields and nested
-    /// structs convert here, so a field of any other kind declines by name. A `json` origin
-    /// fails on a missing required field; a `valor` origin substitutes the scalar zero/empty
-    /// defaults, as the interpreter's valor policy does. Optional fields and site-declared
-    /// field defaults decline by name (the interpreter covers them). Field failures route
-    /// through the conversion's recovery or error channel with the interpreter's wording.
+    /// The caller establishes a `json`/`value` box and a struct destination. The field walk handles
+    /// scalar cells, optionals, instants, nested structs, and the supported scalar/record list
+    /// shapes; conversion-site defaults are applied on absent fields. A `json` origin fails a
+    /// missing required scalar, while a `valor` origin uses its zero/empty defaults. Optional
+    /// fields may be absent under either policy; nested structs, characters, and instants have no
+    /// natural missing value. Collection-only records use `valor_struct_convert` for map/set
+    /// fields. Field failures follow the conversion's recovery or error channel.
     ///
     /// # Errors
     ///
@@ -1772,12 +1874,26 @@ impl FunctionLower<'_, '_> {
             resolve(self.state.input.types, conversion.source_ty.semantic_id()),
             Type::Primitive(Primitive::Json),
         );
-        if !conversion.struct_defaults.is_empty() {
-            return Err(Decline::new("struct decode with declared field defaults"));
-        }
         let def = self.struct_def(conversion.target_ty)?;
-        // The document is a box: a convertible payload is an object (map), extracted here once;
-        // any other payload kind is the whole conversion's failure.
+        let source_is_valor = matches!(
+            resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+            Type::Primitive(Primitive::Valor)
+        );
+        let root_name = self
+            .state
+            .input
+            .structs
+            .names
+            .get(&def)
+            .cloned()
+            .unwrap_or_else(|| format!("def{}", def.0));
+        let root_name = self.text_literal(root_name.as_bytes())?;
+        let record_match = if source_is_valor {
+            self.call_runtime(&abi::UNION_IS_STRUCT, &[document, root_name])?
+                .ok_or_else(|| Decline::new("valor record tag result"))?
+        } else {
+            self.builder.ins().iconst(types::I8, 0)
+        };
         let map_tag = self.builder.ins().iconst(types::I32, abi::TAG_MAP);
         let is_map = self
             .call_runtime(&abi::UNION_HAS_TAG, &[document, map_tag])?
@@ -1790,15 +1906,26 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::OPT_BITS_OR, &[document, none_bits])?
             .ok_or_else(|| Decline::new("struct json map payload result"))?;
         let map = self.element_value(map_bits, Rep::Map);
-        // Keep the field walk's map handle valid even when the root document is not an object;
-        // `not_map` below still routes that input through conversion failure.
+        // Keep the field walk's map handle valid for a boxed record or wrong source tag; the
+        // record-match/map flags decide whether that candidate may be selected.
         let empty_flag = self.builder.ins().iconst(types::I32, 0);
         let empty_map = self
             .call_runtime(&abi::MAP_NEW, &[empty_flag])?
             .ok_or_else(|| Decline::new("struct json empty map result"))?;
         let map = self.builder.ins().select(has_map, map, empty_map);
-        let (record, failed) = self.struct_decode_fields(def, map, json_origin, 0)?;
-        let failed = self.builder.ins().bor(not_map, failed);
+        let (decoded, field_failed) =
+            self.struct_decode_fields(def, map, json_origin, 0, &conversion.struct_defaults)?;
+        let record_bits = self
+            .call_runtime(&abi::OPT_BITS_OR, &[document, none_bits])?
+            .ok_or_else(|| Decline::new("valor record payload result"))?;
+        let source_record = self.element_value(record_bits, Rep::Record);
+        let record = self
+            .builder
+            .ins()
+            .select(record_match, source_record, decoded);
+        let invalid_root = self.builder.ins().bor(not_map, field_failed);
+        let not_record = self.builder.ins().icmp(IntCC::Equal, record_match, zero8);
+        let failed = self.builder.ins().band(invalid_root, not_record);
         let converted = self.finish_conversion(
             record,
             Some((failed, Failure::Static("valor to genus conversion failed"))),
@@ -1819,6 +1946,7 @@ impl FunctionLower<'_, '_> {
         document: Value,
         json_origin: bool,
         depth: usize,
+        defaults: &[radix_mir::MirStructFieldDefaults],
     ) -> Lowered<(Value, Value)> {
         // A struct cannot contain itself by value, but a deep chain is not worth unrolling.
         if depth > 8 {
@@ -1841,6 +1969,7 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::RECORD_NEW, &[name, variant_flag])?
             .ok_or_else(|| Decline::new("record new result"))?;
         let no_failure = self.builder.ins().iconst(types::I8, 0);
+        let zero8 = no_failure;
         let mut failed = no_failure;
         let zero_bits = self.builder.ins().iconst(types::I64, 0);
         for (position, field) in order.iter().enumerate() {
@@ -1869,11 +1998,34 @@ impl FunctionLower<'_, '_> {
             let (bits, tag, field_failed) = self.struct_decode_field(
                 entry,
                 absent,
-                document,
                 field_ty.semantic_id(),
                 json_origin,
                 depth,
+                defaults,
             )?;
+            let field_default = defaults
+                .iter()
+                .find(|row| row.def_id == def)
+                .and_then(|row| row.fields.iter().find(|item| item.name == *field));
+            let (bits, tag, field_failed) = if let Some(default) = field_default {
+                let absent_default = self.builder.ins().icmp(IntCC::NotEqual, absent, zero8);
+                let (default_value, default_rep) = self.scalar(&default.value)?;
+                let target_rep = rep_of(self.state.input.types, field_ty)?;
+                let default_value = self.coerce(default_value, default_rep, target_rep)?;
+                let default_bits = self.element_bits(default_value, target_rep);
+                let default_tag = self.cell_tag_value(target_rep, field_ty)?;
+                let bits = self
+                    .builder
+                    .ins()
+                    .select(absent_default, default_bits, bits);
+                let field_failed = self
+                    .builder
+                    .ins()
+                    .select(absent_default, zero8, field_failed);
+                (bits, default_tag, field_failed)
+            } else {
+                (bits, tag, field_failed)
+            };
             failed = self.builder.ins().bor(failed, field_failed);
             let position = self.builder.ins().iconst(
                 types::I64,
@@ -1887,28 +2039,26 @@ impl FunctionLower<'_, '_> {
 
     /// One field's `(cell bits, cell tag, failure flag)` decoded from its boxed map entry.
     ///
-    /// `absent` is the entry's null test. Integer fields accept the `int` carrier (with a range
-    /// check for narrow widths; `u32`/`u64` cells cannot ride the signed carrier and decline by
-    /// name), float fields accept an integer or float payload, and text, boolean and nested
-    /// struct fields take their own payload kind. A missing field fails under the `json` policy
-    /// and takes the valor zero/empty default otherwise, except a missing nested struct or
-    /// character, which fails under both policies as the interpreter's policy does.
+    /// `absent` is the entry's null test. Integer fields accept integer payloads (with range
+    /// checks for narrow widths), float fields accept integer or float payloads, and text,
+    /// boolean, optional, instant, nested-record and supported list fields use their matching
+    /// open-data carriers. Missing scalar fields use the origin's default policy; missing nested
+    /// records, characters, and instants fail because they have no natural default.
     fn struct_decode_field(
         &mut self,
         entry: Value,
         absent: Value,
-        document: Value,
         field_ty: TypeId,
         json_origin: bool,
         depth: usize,
+        defaults: &[radix_mir::MirStructFieldDefaults],
     ) -> Lowered<(Value, Value, Value)> {
         let zero_bits = self.builder.ins().iconst(types::I64, 0);
         let int_tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
         let zero8 = self.builder.ins().iconst(types::I8, 0);
         // Boolean flags here are icmp results (0/1 i8); `bnot` would flip all eight bits, so
         // negation is an explicit compare.
-        let not_absent = self.builder.ins().icmp(IntCC::NotEqual, absent, zero8);
-        // Present-tag test and payload bits for one tag constant.
+        let not_absent = self.builder.ins().icmp(IntCC::Equal, absent, zero8);
         let payload = |this: &mut Self, tag: Value| -> Lowered<(Value, Value)> {
             let has = this
                 .call_runtime(&abi::UNION_HAS_TAG, &[entry, tag])?
@@ -1918,14 +2068,10 @@ impl FunctionLower<'_, '_> {
             let bits = bits.ok_or_else(|| Decline::new("struct json payload result"))?;
             Ok((present, bits))
         };
-        // A wrong-kind failure only fires for an entry that is present: the tag test failing
-        // on a non-null box is the failure, so the flag is "not absent and not present".
         let wrong_kind = |this: &mut Self, present: Value| -> Value {
             let not_present = this.builder.ins().icmp(IntCC::Equal, present, zero8);
             this.builder.ins().band(not_absent, not_present)
         };
-        // A scalar field's failure: absent fails under the json policy, and a present entry of
-        // another kind fails under both.
         let scalar_failure = |this: &mut Self, present: Value| -> Value {
             let wrong = wrong_kind(this, present);
             if json_origin {
@@ -1934,6 +2080,49 @@ impl FunctionLower<'_, '_> {
                 wrong
             }
         };
+        if let Some(inner) = self.state.input.types.nullable_inner(field_ty) {
+            let inner_rep = rep_of(self.state.input.types, MirType::semantic(inner))?;
+            let inner_tag = self.builder.ins().iconst(
+                types::I32,
+                Self::cell_tag(self.state.input.types, inner_rep, MirType::semantic(inner))?,
+            );
+            let present = self
+                .call_runtime(&abi::UNION_HAS_TAG, &[entry, inner_tag])?
+                .ok_or_else(|| Decline::new("optional field tag result"))?;
+            let present = self.builder.ins().icmp(IntCC::NotEqual, present, zero8);
+            let wrong = wrong_kind(self, present);
+            let tag = self.builder.ins().iconst(types::I32, abi::TAG_OPT);
+            return Ok((entry, tag, wrong));
+        }
+        // Instant fields use the same RFC3339 wire as scalar `valor ↦ instans`; a missing value
+        // has no natural default, and malformed or non-text payloads fail the containing record.
+        if matches!(
+            resolve(self.state.input.types, field_ty),
+            Type::Primitive(Primitive::Instans) | Type::SizedInstans(_)
+        ) {
+            let text_tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
+            let (present, bits) = payload(self, text_tag)?;
+            let empty = self.text_literal(b"")?;
+            let empty_bits = self.element_bits_unpinned(empty, Rep::Text);
+            let text = self.builder.ins().select(present, bits, empty_bits);
+            let precision = match resolve(self.state.input.types, field_ty) {
+                Type::SizedInstans(radix_types::InstansPrecision::Millis) => 1,
+                Type::SizedInstans(radix_types::InstansPrecision::Micros) => 2,
+                Type::SizedInstans(radix_types::InstansPrecision::Nanos) => 3,
+                _ => 0,
+            };
+            let precision = self.builder.ins().iconst(types::I32, precision);
+            let instant = self
+                .call_runtime(&abi::INS_PARSE, &[text, precision])?
+                .ok_or_else(|| Decline::new("struct instant parse result"))?;
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let parse_failed = self.builder.ins().icmp(IntCC::Equal, instant, zero);
+            let wrong = wrong_kind(self, present);
+            let failed = self.builder.ins().bor(absent, wrong);
+            let failed = self.builder.ins().bor(failed, parse_failed);
+            let tag = self.builder.ins().iconst(types::I32, abi::TAG_INS);
+            return Ok((instant, tag, failed));
+        }
         match resolve(self.state.input.types, field_ty) {
             Type::Primitive(Primitive::Numerus)
             | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => {
@@ -1993,9 +2182,12 @@ impl FunctionLower<'_, '_> {
                 let from_int = self.builder.ins().fcvt_from_sint(types::F64, int_bits);
                 let from_int = self.element_bits_unpinned(from_int, Rep::Float);
                 let bits = self.builder.ins().select(int_present, from_int, float_bits);
+                let float_value = self.element_value(bits, Rep::Float);
+                let float_value = self.round_float_cell(float_value, MirType::semantic(field_ty));
+                let bits = self.element_bits_unpinned(float_value, Rep::Float);
                 let any_present = self.builder.ins().bor(int_present, float_present);
                 let failure = scalar_failure(self, any_present);
-                Ok((bits, int_tag, failure))
+                Ok((bits, float_tag, failure))
             }
             Type::Primitive(Primitive::Bivalens) => {
                 let bool_tag = self.builder.ins().iconst(types::I32, abi::TAG_BOOL);
@@ -2031,12 +2223,13 @@ impl FunctionLower<'_, '_> {
                 let map_tag = self.builder.ins().iconst(types::I32, abi::TAG_MAP);
                 let (map_present, map_bits) = payload(self, map_tag)?;
                 let map = self.element_value(map_bits, Rep::Map);
-                // An absent or wrong-kind nested field has no map payload. The current document
-                // is already a valid map, and this field's failure flag below ensures the
-                // placeholder recursion cannot turn that invalid input into a successful decode.
-                let map = self.builder.ins().select(map_present, map, document);
+                let empty_flag = self.builder.ins().iconst(types::I32, 0);
+                let empty_map = self
+                    .call_runtime(&abi::MAP_NEW, &[empty_flag])?
+                    .ok_or_else(|| Decline::new("struct json nested empty map result"))?;
+                let map = self.builder.ins().select(map_present, map, empty_map);
                 let (record, inner_failed) =
-                    self.struct_decode_fields(inner, map, json_origin, depth + 1)?;
+                    self.struct_decode_fields(inner, map, json_origin, depth + 1, defaults)?;
                 let record_bits = self.element_bits_unpinned(record, Rep::Record);
                 // A missing nested struct fails under both policies, as the interpreter's
                 // missing-field default has no struct row.
@@ -2046,17 +2239,39 @@ impl FunctionLower<'_, '_> {
                 let tag = self.builder.ins().iconst(types::I32, abi::TAG_STRUCT);
                 Ok((record_bits, tag, failure))
             }
-            Type::Array(_) if self.scalar_list_kind(field_ty).is_some() => {
-                let kind = self
-                    .scalar_list_kind(field_ty)
-                    .ok_or_else(|| Decline::new("struct json list kind"))?;
-                let kind = self.builder.ins().iconst(types::I32, kind);
-                let list = self
-                    .call_runtime(&abi::DYN_SCALAR_LIST, &[entry, kind])?
-                    .ok_or_else(|| Decline::new("struct json list result"))?;
-                // A null list is an absent entry, another payload or a bad element. Absent takes
-                // the empty list under the valor policy; everything else fails, and the field
-                // still holds a valid empty list on the failing path.
+            Type::Array(element) => {
+                let list = match resolve(self.state.input.types, *element) {
+                    Type::Bits(BitsWidth::B8) => self.call_runtime(&abi::DYN_BYTES, &[entry])?,
+                    Type::Struct(def) => {
+                        let name = self
+                            .state
+                            .input
+                            .structs
+                            .names
+                            .get(def)
+                            .cloned()
+                            .ok_or_else(|| Decline::new("struct json list record name"))?;
+                        let name = self.text_literal(name.as_bytes())?;
+                        self.call_runtime(&abi::DYN_RECORD_LIST, &[entry, name])?
+                    }
+                    Type::Array(inner) => {
+                        let kind = self
+                            .scalar_element_kind(*inner)
+                            .ok_or_else(|| Decline::new("struct json nested list kind"))?;
+                        let kind = self.builder.ins().iconst(types::I32, kind);
+                        self.call_runtime(&abi::DYN_NESTED_SCALAR_LIST, &[entry, kind])?
+                    }
+                    _ => {
+                        let kind = self
+                            .scalar_element_kind(*element)
+                            .ok_or_else(|| Decline::new("struct json list kind"))?;
+                        let kind = self.builder.ins().iconst(types::I32, kind);
+                        self.call_runtime(&abi::DYN_SCALAR_LIST, &[entry, kind])?
+                    }
+                }
+                .ok_or_else(|| Decline::new("struct json list result"))?;
+                // A null list is a missing entry or a wrong payload/element. Valor supplies the
+                // empty collection default for absence; json requires every declared field.
                 let null = self.builder.ins().icmp(IntCC::Equal, list, zero_bits);
                 let empty = self
                     .call_runtime(&abi::LIST_NEW, &[])?
@@ -2080,7 +2295,12 @@ impl FunctionLower<'_, '_> {
         let Type::Array(element) = resolve(self.state.input.types, field_ty) else {
             return None;
         };
-        match resolve(self.state.input.types, *element) {
+        self.scalar_element_kind(*element)
+    }
+
+    /// The element kind for the scalar families supported by dynamic-list materialization.
+    fn scalar_element_kind(&self, element: TypeId) -> Option<i64> {
+        match resolve(self.state.input.types, element) {
             Type::Primitive(Primitive::Numerus)
             | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => Some(0),
             Type::Primitive(Primitive::Fractus)
@@ -2322,6 +2542,50 @@ impl FunctionLower<'_, '_> {
         })
     }
 
+    /// Emit a list-length failure flag for an inclusive range; the upper bound may be absent.
+    fn outside_ranged_length(
+        &mut self,
+        list: Value,
+        min: u64,
+        max: Option<u64>,
+    ) -> Lowered<Option<(Value, Failure)>> {
+        let length = self
+            .call_runtime(&abi::LIST_LEN, &[list])?
+            .ok_or_else(|| Decline::new("length result"))?;
+        let below = if min > i64::MAX as u64 {
+            Some(self.builder.ins().iconst(types::I8, 1))
+        } else if min == 0 {
+            None
+        } else {
+            let bound = self
+                .builder
+                .ins()
+                .iconst(types::I64, i64::try_from(min).unwrap_or(i64::MAX));
+            Some(
+                self.builder
+                    .ins()
+                    .icmp(IntCC::SignedLessThan, length, bound),
+            )
+        };
+        let above = max
+            .and_then(|bound| i64::try_from(bound).ok())
+            .map(|bound| {
+                let bound = self.builder.ins().iconst(types::I64, bound);
+                self.builder
+                    .ins()
+                    .icmp(IntCC::SignedGreaterThan, length, bound)
+            });
+        let failed = match (below, above) {
+            (Some(below), Some(above)) => self.builder.ins().bor(below, above),
+            (Some(failed), None) | (None, Some(failed)) => failed,
+            (None, None) => return Ok(None),
+        };
+        Ok(Some((
+            failed,
+            Failure::Static("lista to ranged lista conversion failed"),
+        )))
+    }
+
     /// Emit a list-length failure flag for a literal bound; `None` means an unbounded target.
     ///
     /// Capacity counts elements and must fit `i64`. `Some` contains an `i8` failure flag and its
@@ -2368,8 +2632,10 @@ impl FunctionLower<'_, '_> {
         conversion: &MirConversion,
         value: Value,
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        if let (Num::Int(from), Num::Int(to)) = (plan.source, plan.target) {
+            return self.int_to_int(from, to, value);
+        }
         Ok(match (plan.source, plan.target) {
-            (Num::Int(from), Num::Int(to)) => self.int_to_int(from, to, value),
             (Num::Int(_), Num::Float(width)) => self.convert_int_float(value, width),
             (Num::Bool, Num::Float(_)) => {
                 let wide = self.builder.ins().uextend(types::I64, value);
@@ -2396,6 +2662,8 @@ impl FunctionLower<'_, '_> {
             (Num::Ins(_), Num::Ins(code)) => self.convert_ins_ins(value, code)?,
             (Num::Ins(_), Num::Dyn) => self.convert_ins_dyn(value)?,
             (Num::Dyn, Num::Ins(code)) => self.convert_dyn_ins(value, code)?,
+            (Num::Float(_), Num::Inf) => self.convert_float_inf(conversion, value)?,
+            (Num::Dec, Num::Inf) => self.convert_dec_inf(conversion, value)?,
             (Num::Int(_), Num::Inf) => self.convert_int_inf(value)?,
             (Num::Text, Num::Inf) => self.text_to_inf(conversion, value)?,
             (Num::Inf, Num::Int(to)) => self.convert_inf_int(value, to)?,
@@ -2524,7 +2792,32 @@ impl FunctionLower<'_, '_> {
                 has = self.builder.ins().bor(has, is_int);
             }
             let one = self.builder.ins().iconst(types::I8, 1);
-            let failed = self.builder.ins().bxor(has, one);
+            let mut failed = self.builder.ins().bxor(has, one);
+            if let Num::Int(kind) = target {
+                let below = if kind.low == i64::MIN {
+                    None
+                } else {
+                    let low = self.builder.ins().iconst(types::I64, kind.low);
+                    Some(self.builder.ins().icmp(IntCC::SignedLessThan, bits, low))
+                };
+                let above = if kind.high == i64::MAX {
+                    None
+                } else {
+                    let high = self.builder.ins().iconst(types::I64, kind.high);
+                    Some(
+                        self.builder
+                            .ins()
+                            .icmp(IntCC::SignedGreaterThan, bits, high),
+                    )
+                };
+                let outside = match (below, above) {
+                    (Some(below), Some(above)) => self.builder.ins().bor(below, above),
+                    (Some(flag), None) | (None, Some(flag)) => flag,
+                    (None, None) => self.builder.ins().iconst(types::I8, 0),
+                };
+                let range_failure = self.builder.ins().band(has, outside);
+                failed = self.builder.ins().bor(failed, range_failure);
+            }
             (extracted, Some((failed, Failure::Static(message))))
         })
     }
@@ -2612,6 +2905,59 @@ impl FunctionLower<'_, '_> {
                     Failure::Static("valor to instans conversion failed"),
                 )),
             )
+        })
+    }
+
+    /// Convert a rounded binary float to an unbounded integer using the runtime's exact bignum path.
+    fn convert_float_inf(
+        &mut self,
+        conversion: &MirConversion,
+        value: Value,
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        Ok({
+            let mode = match self.rounding_mode(&conversion.params) {
+                Rounding::Floor => 0,
+                Rounding::Ceil => 1,
+                Rounding::HalfEven => 2,
+                Rounding::Trunc => 3,
+            };
+            let mode = self.builder.ins().iconst(types::I32, mode);
+            let integer = self
+                .call_runtime(&abi::INF_FROM_FLOAT, &[value, mode])?
+                .ok_or_else(|| Decline::new("inf float result"))?;
+            let status = self.parse_status()?;
+            let zero = self.builder.ins().iconst(types::I32, 0);
+            let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+            (integer, Some((failed, Failure::Code(status))))
+        })
+    }
+
+    /// Round a scale-8 decimal into its exact `i64` carrier, then widen it to `inf`.
+    fn convert_dec_inf(
+        &mut self,
+        conversion: &MirConversion,
+        value: Value,
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        Ok({
+            let mode = match self.rounding_mode_or(&conversion.params, Rounding::HalfEven) {
+                Rounding::Floor => 0,
+                Rounding::Ceil => 1,
+                Rounding::HalfEven => 2,
+                Rounding::Trunc => 3,
+            };
+            let mode = self.builder.ins().iconst(types::I32, mode);
+            let low = self.builder.ins().iconst(types::I64, i64::MIN);
+            let high = self.builder.ins().iconst(types::I64, i64::MAX);
+            let rounded = self
+                .call_runtime(&abi::DEC_TO_INT, &[value, mode, low, high])?
+                .ok_or_else(|| Decline::new("decimal inf integer result"))?;
+            let status = self.parse_status()?;
+            let zero = self.builder.ins().iconst(types::I32, 0);
+            let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+            let integer = self
+                .call_runtime(&abi::INF_INT, &[rounded])?
+                .ok_or_else(|| Decline::new("inf result"))?;
+            (integer, Some((failed, Failure::Code(status))))
         })
     }
 
@@ -3008,6 +3354,34 @@ impl FunctionLower<'_, '_> {
         self.builder.ins().sshr_imm_u(raised, shift)
     }
 
+    /// Apply a ranged wrapping ring using exact division helpers, including values in `I128`.
+    ///
+    /// `span` is positive and representable: type admission refuses larger rings. The remainder
+    /// difference is bounded by `span`, and adding its normalized result to `low` lands inside the
+    /// admitted interval.
+    pub(super) fn wrap_ranged_int(&mut self, value: Value, low: i64, high: i64) -> Lowered<Value> {
+        let span = high
+            .checked_sub(low)
+            .and_then(|distance| distance.checked_add(1))
+            .expect("ranged integer span was admitted");
+        let value = self.widen(value);
+        let span = self.wide_const(i128::from(span));
+        let lower = self.wide_const(i128::from(low));
+        let value_mod = self.wide_arithmetic(radix_mir::MirBinOp::Mod, value, span)?;
+        let lower_mod = self.wide_arithmetic(radix_mir::MirBinOp::Mod, lower, span)?;
+        let difference = self.wide_arithmetic(radix_mir::MirBinOp::Sub, value_mod, lower_mod)?;
+        let remainder = self.wide_arithmetic(radix_mir::MirBinOp::Mod, difference, span)?;
+        let zero = self.wide_const(0);
+        let negative = self
+            .builder
+            .ins()
+            .icmp(IntCC::SignedLessThan, remainder, zero);
+        let adjusted = self.wide_arithmetic(radix_mir::MirBinOp::Add, remainder, span)?;
+        let remainder = self.builder.ins().select(negative, adjusted, remainder);
+        let result = self.wide_arithmetic(radix_mir::MirBinOp::Add, remainder, lower)?;
+        self.narrow(result)
+    }
+
     /// Apply an admitted integer target's range policy to a signed carrier value.
     ///
     /// A source interval contained by the target needs no check, clamp, or mask. Trapping policy
@@ -3018,11 +3392,11 @@ impl FunctionLower<'_, '_> {
         from: IntKind,
         to: IntKind,
         value: Value,
-    ) -> (Value, Option<(Value, Failure)>) {
-        match to.policy {
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        Ok(match to.policy {
             IntPolicy::Trap => {
                 if from.low >= to.low && from.high <= to.high {
-                    return (value, None);
+                    return Ok((value, None));
                 }
                 let below = if to.low == i64::MIN {
                     None
@@ -3043,7 +3417,7 @@ impl FunctionLower<'_, '_> {
                 let failed = match (below, above) {
                     (Some(below), Some(above)) => self.builder.ins().bor(below, above),
                     (Some(flag), None) | (None, Some(flag)) => flag,
-                    (None, None) => return (value, None),
+                    (None, None) => return Ok((value, None)),
                 };
                 (
                     value,
@@ -3055,7 +3429,7 @@ impl FunctionLower<'_, '_> {
             }
             IntPolicy::Saturate => {
                 if from.low >= to.low && from.high <= to.high {
-                    return (value, None);
+                    return Ok((value, None));
                 }
                 let low = self.builder.ins().iconst(types::I64, to.low);
                 let high = self.builder.ins().iconst(types::I64, to.high);
@@ -3064,11 +3438,14 @@ impl FunctionLower<'_, '_> {
             }
             IntPolicy::Wrap => {
                 if from.low >= to.low && from.high <= to.high {
-                    return (value, None);
+                    return Ok((value, None));
+                }
+                if to.ranged {
+                    return Ok((self.wrap_ranged_int(value, to.low, to.high)?, None));
                 }
                 let bits = int_bits(to.width);
                 if bits == 64 {
-                    return (value, None);
+                    return Ok((value, None));
                 }
                 if signed_width(to.width) {
                     let shift = i64::from(64 - bits);
@@ -3079,7 +3456,7 @@ impl FunctionLower<'_, '_> {
                     (self.builder.ins().band(value, mask), None)
                 }
             }
-        }
+        })
     }
 
     /// `x ↦ int via <rounding>`: round, then check the result against the
@@ -3318,6 +3695,8 @@ pub(crate) enum MemberTest {
     /// A record definition from the matching program metadata, tested using its display name.
     /// Direct record tests also distinguish variant records; boxed tests use `UNION_IS_STRUCT`.
     Struct(radix_hir::DefId),
+    /// The test is defined but always false for a target with no open-data representation.
+    Never,
     /// The absence of a value, represented by a null optional/open-data handle, not a payload tag.
     Nil,
 }
@@ -3363,6 +3742,7 @@ pub(crate) fn member_tests(table: &TypeTable, target: TypeId) -> Option<Vec<Memb
         Type::Array(_) | Type::BoundedArray { .. } => MemberTest::Tag(abi::TAG_LIST),
         Type::Map(..) => MemberTest::Tag(abi::TAG_MAP),
         Type::Struct(def) => MemberTest::Struct(*def),
+        Type::Tensor(..) => MemberTest::Never,
         Type::Primitive(Primitive::Nihil) => MemberTest::Nil,
         _ => return None,
     }])
@@ -3442,6 +3822,7 @@ impl FunctionLower<'_, '_> {
         let mut found: Option<Value> = None;
         for test in tests {
             let hit = match test {
+                MemberTest::Never => Some(self.builder.ins().iconst(types::I8, 0)),
                 // A genus or interface value is never none and has no tag.
                 MemberTest::Nil | MemberTest::Tag(_) if rep == Rep::Record => {
                     Some(self.builder.ins().iconst(types::I8, 0))
