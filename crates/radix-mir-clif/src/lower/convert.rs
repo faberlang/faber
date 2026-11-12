@@ -902,9 +902,9 @@ pub(crate) fn sequence_conversion(
             _,
             Type::Array(_)
             | Type::BoundedArray { .. }
+            | Type::Cursor(_)
             | Type::BoundedOcteti { .. }
-            | Type::Primitive(Primitive::Octeti)
-            | Type::Cursor(_),
+            | Type::Primitive(Primitive::Octeti),
         ) => sequence_copy(table, source, target_type),
         _ => None,
     }
