@@ -291,7 +291,9 @@ pub(crate) fn numeric_conversion(
         {
             true
         }
-        (Num::Text | Num::Inf, Num::Int(to)) => to.policy == IntPolicy::Trap && carrier_exact(to),
+        (Num::Text | Num::Inf | Num::Dyn, Num::Int(to)) => {
+            to.policy == IntPolicy::Trap && carrier_exact(to)
+        }
         (Num::Float(_), Num::Int(to)) => carrier_exact(to),
         (Num::Dec, Num::Int(to)) => match to.policy {
             IntPolicy::Trap => carrier_exact(to),
@@ -304,8 +306,6 @@ pub(crate) fn numeric_conversion(
             from.policy == IntPolicy::Trap && carrier_exact(from)
         }
         (Num::Int(from), Num::Inf) => from.policy == IntPolicy::Trap,
-        // Open data boxes a scalar and unboxes by its tag; a mismatch fails.
-        (Num::Dyn, Num::Int(to)) => to.policy == IntPolicy::Trap && carrier_exact(to),
         (Num::Dyn, Num::Float(width)) => width == NumericWidth::F64,
         // A trapping integer can expose a same-width pattern; a u64 source keeps its exact
         // carrier until the low bits are extracted by conversion_source_int.
