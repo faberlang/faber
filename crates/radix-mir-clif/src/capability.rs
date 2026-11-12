@@ -156,8 +156,9 @@ pub struct ClifCapability<'a> {
     bit_pattern_ok: bool,
     /// Which functions pass an exact `u64` across a call as its pattern (see `PatternFacts`).
     patterns: crate::lower::PatternFacts,
-    /// Storage types for checking direct matrix projections in the current function.
-    place_types: Vec<(radix_mir::MirPlaceBase, MirType)>,
+    /// Direct register-matrix slots in the current function. Keep scalar/tensor slots out
+    /// of this index so unrelated runtime calls never scan the function's entire slot table.
+    matrix_places: Vec<radix_mir::MirPlaceBase>,
 }
 
 /// The semantic types conversations are opened as, across the whole program.
@@ -324,7 +325,7 @@ impl<'a> ClifCapability<'a> {
             gaps: Vec::new(),
             bit_pattern_ok: true,
             patterns: crate::lower::PatternFacts::default(),
-            place_types: Vec::new(),
+            matrix_places: Vec::new(),
         }
     }
 
@@ -1145,7 +1146,7 @@ impl MirVisitor for ClifCapability<'_> {
     /// Source signature metadata supplies optionality erased from the parameter's plain type;
     /// missing source/signature entries skip that check rather than proving non-optionality.
     fn visit_function(&mut self, function: &MirFunction) {
-        self.place_types = function
+        self.matrix_places = function
             .params
             .iter()
             .map(|p| (radix_mir::MirPlaceBase::Local(p.local), p.ty))
@@ -1161,6 +1162,13 @@ impl MirVisitor for ClifCapability<'_> {
                     .iter()
                     .map(|p| (radix_mir::MirPlaceBase::Temp(p.id), p.ty)),
             )
+            .filter_map(|(base, ty)| {
+                matches!(
+                    self.types.get(self.resolve_alias(ty.semantic_id())),
+                    Type::Matrix(..)
+                )
+                .then_some(base)
+            })
             .collect();
         self.bit_pattern_ok =
             crate::lower::bit_pattern_admitted(self.types, function, &self.patterns);
@@ -1298,13 +1306,7 @@ impl MirVisitor for ClifCapability<'_> {
         let invalid_matrix = matches!(
             place.projections.first(),
             Some(MirProjection::MatrixCell { .. })
-        ) && !self.place_types.iter().any(|(base, ty)| {
-            *base == place.base
-                && matches!(
-                    self.types.get(self.resolve_alias(ty.semantic_id())),
-                    Type::Matrix(..)
-                )
-        });
+        ) && !self.matrix_places.contains(&place.base);
         if invalid_matrix
             || place.projections.iter().any(|projection| {
                 !matches!(
@@ -1404,31 +1406,23 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
-        let matrix_receiver = call.args.first().is_some_and(|operand| {
-            let base = match operand {
-                MirOperand::Temp(id) => radix_mir::MirPlaceBase::Temp(*id),
-                MirOperand::Place(place) if place.projections.is_empty() => place.base.clone(),
-                _ => return false,
-            };
-            self.place_types.iter().any(|(place, ty)| {
-                *place == base
-                    && matches!(
-                        self.types.get(self.resolve_alias(ty.semantic_id())),
-                        Type::Matrix(..)
-                    )
-            })
-        });
-        if matrix_receiver
-            && matches!(
-                call.intrinsic,
-                MirIntrinsic::Collection(
-                    MirCollectionOp::TensorGet
-                        | MirCollectionOp::TensorSet
-                        | MirCollectionOp::TensorShape
-                        | MirCollectionOp::TensorFlatten
-                )
+        if matches!(
+            call.intrinsic,
+            MirIntrinsic::Collection(
+                MirCollectionOp::TensorGet
+                    | MirCollectionOp::TensorSet
+                    | MirCollectionOp::TensorShape
+                    | MirCollectionOp::TensorFlatten
             )
-        {
+        ) && call.args.first().is_some_and(|operand| match operand {
+            MirOperand::Temp(id) => self
+                .matrix_places
+                .contains(&radix_mir::MirPlaceBase::Temp(*id)),
+            MirOperand::Place(place) if place.projections.is_empty() => {
+                self.matrix_places.contains(&place.base)
+            }
+            _ => false,
+        }) {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
@@ -1482,6 +1476,8 @@ impl MirVisitor for ClifCapability<'_> {
                         conversion.target_ty.semantic_id(),
                     )
                     .is_some())
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                    if crate::lower::tensor_integer_store(self.types, conversion).is_some())
                 || matches!(&call.intrinsic, MirIntrinsic::TensorShapeCheck(check)
                 if crate::abi::encode_shape_check(check).is_some())
                 || matches!(&call.intrinsic, MirIntrinsic::TensorShapeSize(expression)

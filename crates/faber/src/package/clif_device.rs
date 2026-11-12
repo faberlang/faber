@@ -1204,6 +1204,7 @@ fn install_bridge(
 pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
     vec![
         (device::TENSOR_CREATE.name, tensor_create as *const u8),
+        (device::TENSOR_STORE.name, tensor_store as *const u8),
         (
             device::TENSOR_CREATE_LANES.name,
             tensor_create_lanes as *const u8,
@@ -1323,6 +1324,9 @@ fn kind_from_code(arena: &Arena, code: i64) -> DenseKind {
         x if x == device::DENSE_KIND_F64 => DenseKind::F64,
         x if x == device::DENSE_KIND_I32 => DenseKind::I32,
         x if x == device::DENSE_KIND_I64 => DenseKind::I64,
+        device::TENSOR_KIND_I8 | device::TENSOR_KIND_I16 | device::TENSOR_KIND_U16 => {
+            DenseKind::I64
+        }
         x if x == device::DENSE_KIND_U8 => DenseKind::U8,
         x if x == device::DENSE_KIND_U32 => DenseKind::U32,
         x if x == device::DENSE_KIND_U64 => DenseKind::U64,
@@ -1331,10 +1335,10 @@ fn kind_from_code(arena: &Arena, code: i64) -> DenseKind {
     }
 }
 
-/// BF16 uses the runner's boxed float carrier, not a fictitious two-byte dense kind.
-/// Its packed device bytes are encoded by the existing element transport at binding time.
+/// BF16 and text use the runner's boxed carrier, not a fictitious dense kind.
+/// BF16's packed device bytes are encoded by the existing element transport at binding time.
 fn tensor_kind_from_code(arena: &Arena, code: i64) -> Option<DenseKind> {
-    if code == device::TENSOR_KIND_BF16 {
+    if matches!(code, device::TENSOR_KIND_BF16 | device::TENSOR_KIND_TEXT) {
         None
     } else {
         Some(kind_from_code(arena, code))
@@ -1417,6 +1421,9 @@ fn cell_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64) -> Value 
             Value::Float(f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())))
         }
         t if t == abi::TAG_BOOL as i32 => Value::Bool(bits != 0),
+        t if t == abi::TAG_TEXT as i32 => {
+            Value::Str(radix_mir_runner::value::Text::new(read_text_cell(bits)))
+        }
         t if t == abi::TAG_TENSOR as i32 => Value::Tensor(lookup_tensor(arena, state, bits)),
         t if t == abi::TAG_UNIT as i32 => Value::Unit,
         _ => trap(arena, "device bridge cell tag"),
@@ -1535,6 +1542,10 @@ fn value_cell(arena: &Arena, state: &mut BridgeState, value: &Value) -> (i32, i6
             i64::from_ne_bytes(bits.to_bits().to_ne_bytes()),
         ),
         Value::Bool(set) => (abi::TAG_BOOL as i32, i64::from(*set)),
+        Value::Str(text) => (
+            abi::TAG_TEXT as i32,
+            faber_rt_clif::text_from_utf8(arena, text.as_str().as_bytes()) as i64,
+        ),
         Value::Tensor(tensor) => {
             let handle = tensor_handle(state, tensor);
             (abi::TAG_TENSOR as i32, handle)
@@ -2265,42 +2276,127 @@ fn value_as_int(arena: &Arena, value: &Value) -> i128 {
 
 /// Build one result cell value under the result kind, applying the store width.
 #[allow(clippy::cast_precision_loss)]
-fn lift_result_value(
-    arena: &Arena,
-    kind: DenseKind,
-    float: Option<f64>,
-    int: Option<i128>,
-) -> Value {
+fn lift_result_value(arena: &Arena, kind: i64, float: Option<f64>, int: Option<i128>) -> Value {
     let overflow =
         move || -> ! { trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW) };
     let exact = || int.unwrap_or_else(|| overflow());
     match kind {
-        DenseKind::F32 | DenseKind::F64 => {
+        device::DENSE_KIND_F32 | device::DENSE_KIND_F64 => {
             let value = float.or_else(|| int.map(|wide| wide as f64));
             Value::Float(value.unwrap_or_else(|| trap(arena, "tensor lift element type mismatch")))
         }
-        DenseKind::I32 => match i32::try_from(exact()) {
+        device::TENSOR_KIND_I8 | device::TENSOR_KIND_I16 | device::TENSOR_KIND_U16 => {
+            let (low, high, name) = match kind {
+                device::TENSOR_KIND_I8 => (i128::from(i8::MIN), i128::from(i8::MAX), "i8"),
+                device::TENSOR_KIND_I16 => (i128::from(i16::MIN), i128::from(i16::MAX), "i16"),
+                _ => (0, i128::from(u16::MAX), "u16"),
+            };
+            let value = exact();
+            if !(low..=high).contains(&value) {
+                trap(
+                    arena,
+                    &format!("{value} does not fit in `{name}` (tensor element)"),
+                );
+            }
+            Value::Int(i64::try_from(value).unwrap_or_else(|_| overflow()))
+        }
+        device::DENSE_KIND_I32 => match i32::try_from(exact()) {
             Ok(narrow) => Value::Int(i64::from(narrow)),
             Err(_) => overflow(),
         },
-        DenseKind::I64 => match i64::try_from(exact()) {
+        device::DENSE_KIND_I64 => match i64::try_from(exact()) {
             Ok(narrow) => Value::Int(narrow),
             Err(_) => overflow(),
         },
-        DenseKind::U8 => match u8::try_from(exact()) {
+        device::DENSE_KIND_U8 => match u8::try_from(exact()) {
             Ok(narrow) => Value::Int(i64::from(narrow)),
             Err(_) => overflow(),
         },
-        DenseKind::U32 => match u32::try_from(exact()) {
+        device::DENSE_KIND_U32 => match u32::try_from(exact()) {
             Ok(narrow) => Value::Int(i64::from(narrow)),
             Err(_) => overflow(),
         },
-        DenseKind::U64 => match u64::try_from(exact()) {
+        device::DENSE_KIND_U64 => match u64::try_from(exact()) {
             Ok(narrow) => Value::UInt(narrow),
             Err(_) => overflow(),
         },
-        DenseKind::Bool => trap(arena, "tensor lift element type mismatch"),
+        _ => trap(arena, "tensor lift element type mismatch"),
     }
+}
+
+/// Store an integer tensor under a declared element policy. The source remains unchanged;
+/// every finished cell is checked before fresh backing is published to generated code.
+///
+/// # Safety
+///
+/// `arena` is live; `suffix` points to `length` bytes in the generated image.
+unsafe extern "C" fn tensor_store(
+    arena: *const Arena,
+    handle: i64,
+    code: i64,
+    suffix: *const u8,
+    length: i64,
+) -> i64 {
+    // SAFETY: the generated caller owns the arena and the static suffix bytes for this call.
+    let arena = unsafe { &*arena };
+    // SAFETY: the emitter supplies the exact length of its static suffix data.
+    let suffix = unsafe { std::slice::from_raw_parts(suffix, length as usize) };
+    let suffix = String::from_utf8_lossy(suffix);
+    use radix_types::NumericWidth;
+    let width = match code {
+        device::TENSOR_KIND_I8 => NumericWidth::I8,
+        device::TENSOR_KIND_I16 => NumericWidth::I16,
+        device::TENSOR_KIND_U16 => NumericWidth::U16,
+        device::DENSE_KIND_I32 => NumericWidth::I32,
+        device::DENSE_KIND_I64 => NumericWidth::I64,
+        device::DENSE_KIND_U8 => NumericWidth::U8,
+        device::DENSE_KIND_U32 => NumericWidth::U32,
+        device::DENSE_KIND_U64 => NumericWidth::U64,
+        _ => trap(arena, "integer tensor store kind"),
+    };
+    let (low, high) = width
+        .integer_range()
+        .unwrap_or_else(|| trap(arena, "integer tensor store kind"));
+    let kind = kind_from_code(arena, code);
+    with_bridge(arena, |state| {
+        let source = lookup_tensor(arena, state, handle);
+        let source = source.borrow();
+        let Some(values) = source.logical_values() else {
+            match source.take_residency_error() {
+                Some(error) => fail_run(arena, state, &error),
+                None => trap(arena, "tensor logical layout is invalid"),
+            }
+        };
+        let shape = source.shape.clone();
+        drop(source);
+        let data = values
+            .into_iter()
+            .map(|value| {
+                let exact = value_as_int(arena, &value);
+                if !(low..=high).contains(&exact) {
+                    trap(arena, &format!("{exact}{suffix}"));
+                }
+                if width == NumericWidth::U64 {
+                    Value::UInt(
+                        u64::try_from(exact).unwrap_or_else(|_| {
+                            trap(arena, "integer tensor store unsigned carrier")
+                        }),
+                    )
+                } else {
+                    Value::Int(
+                        i64::try_from(exact)
+                            .unwrap_or_else(|_| trap(arena, "integer tensor store signed carrier")),
+                    )
+                }
+            })
+            .collect();
+        collect_if_due(arena, state, &[handle]);
+        match tensor_value_kind(data, Some(kind), shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "integer tensor store result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
 }
 
 /// Apply one elementwise operator over a tensor and a tensor or broadcast scalar:
@@ -2321,7 +2417,8 @@ unsafe extern "C" fn tensor_lift(
 ) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
-    let kind = kind_from_code(arena, kind);
+    let kind_code = kind;
+    let kind = kind_from_code(arena, kind_code);
     if !matches!(op, 0..=2) {
         trap(arena, "device bridge tensor lift operator");
     }
@@ -2370,7 +2467,7 @@ unsafe extern "C" fn tensor_lift(
                         1 => a - b,
                         _ => a * b,
                     };
-                    lift_result_value(arena, kind, Some(value), None)
+                    lift_result_value(arena, kind_code, Some(value), None)
                 })
                 .collect()
         } else {
@@ -2386,7 +2483,7 @@ unsafe extern "C" fn tensor_lift(
                         _ => a.checked_mul(b),
                     }
                     .unwrap_or_else(|| overflow());
-                    lift_result_value(arena, kind, None, Some(exact))
+                    lift_result_value(arena, kind_code, None, Some(exact))
                 })
                 .collect()
         };
@@ -2420,7 +2517,8 @@ fn float_lifted(operand: &LiftOperand) -> bool {
 unsafe extern "C" fn tensor_matmul(arena: *const Arena, left: i64, right: i64, kind: i64) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
-    let kind = kind_from_code(arena, kind);
+    let kind_code = kind;
+    let kind = kind_from_code(arena, kind_code);
     with_bridge(arena, move |state| {
         let overflow =
             move || -> ! { trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW) };
@@ -2535,7 +2633,7 @@ unsafe extern "C" fn tensor_matmul(arena: *const Arena, left: i64, right: i64, k
                 out.extend(
                     cells
                         .into_iter()
-                        .map(|value| lift_result_value(arena, kind, Some(value), None)),
+                        .map(|value| lift_result_value(arena, kind_code, Some(value), None)),
                 );
             }
             out
@@ -2634,7 +2732,7 @@ unsafe extern "C" fn tensor_matmul(arena: *const Arena, left: i64, right: i64, k
                 out.extend(
                     cells
                         .into_iter()
-                        .map(|exact| lift_result_value(arena, kind, None, Some(exact))),
+                        .map(|exact| lift_result_value(arena, kind_code, None, Some(exact))),
                 );
             }
             out

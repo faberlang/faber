@@ -1636,6 +1636,14 @@ pub mod device {
 
     /// Boxed, already-rounded BF16 float cells; not a typed dense backing or byte decoder kind.
     pub const TENSOR_KIND_BF16: i64 = 8;
+    /// Boxed owned text cells; never a numeric backing or byte decoder kind.
+    pub const TENSOR_KIND_TEXT: i64 = 9;
+    /// Signed byte element with widened i64 host backing and checked final cell stores.
+    pub const TENSOR_KIND_I8: i64 = 10;
+    /// Signed 16-bit element with widened i64 host backing and checked final cell stores.
+    pub const TENSOR_KIND_I16: i64 = 11;
+    /// Unsigned 16-bit element with widened i64 host backing and checked final cell stores.
+    pub const TENSOR_KIND_U16: i64 = 12;
 
     /// Create one tensor of the given element kind, filled from one tagged cell:
     /// (fill tag, fill bits, shape list handle of `TAG_INT` cells, element kind) -> handle.
@@ -1915,6 +1923,16 @@ pub mod device {
         ret: Some(I64),
     };
 
+    /// Store an integer tensor under a new declared element width, checking every final cell:
+    /// (source handle, target element kind, contextual trap suffix pointer, suffix length).
+    /// The result owns fresh row-major backing. Embedder-only: the object runtime does not
+    /// admit tensor values and need not export this JIT bridge operation.
+    pub const TENSOR_STORE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_store",
+        params: &[I64, I64, Ptr, I64],
+        ret: Some(I64),
+    };
+
     /// Whether a call to `symbol` can free tensors, so lowering publishes its roots first.
     pub(crate) fn collects_tensors(symbol: &RuntimeSymbol) -> bool {
         [
@@ -1926,6 +1944,7 @@ pub mod device {
             TENSOR_FROM_FLAT_LANES.name,
             TENSOR_LIFT.name,
             TENSOR_MATMUL.name,
+            TENSOR_STORE.name,
             TENSOR_DUPLICATE.name,
             DEVICE_CALL.name,
             DEVICE_TRY_CALL.name,

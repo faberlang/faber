@@ -558,10 +558,10 @@ pub(crate) fn tensor_array_conversion(
     (resolve(table, *from) == resolve(table, *to)).then_some(*to)
 }
 
-/// The element of a flat list read as a tensor of the same element with literal extents:
-/// `list<E> ↦ tensor<E, [d0, d1, …]>`.
+/// The element of a flat list or row-major register matrix read as a tensor of the same
+/// element with literal extents: `list<E> | matrix<E, shape> ↦ tensor<E, dims>`.
 ///
-/// The list must fill the shape exactly; a count mismatch is the conversion's recoverable
+/// The carrier must fill the shape exactly; a count mismatch is the conversion's recoverable
 /// failure. A tensor of another element would convert each cell, and one without literal extents
 /// infers its shape from the list, so neither takes this route.
 pub(crate) fn flat_tensor_conversion(
@@ -569,7 +569,8 @@ pub(crate) fn flat_tensor_conversion(
     source: TypeId,
     target: TypeId,
 ) -> Option<TypeId> {
-    let (Type::Array(from) | Type::BoundedArray { element: from, .. }) = resolve(table, source)
+    let (Type::Array(from) | Type::BoundedArray { element: from, .. } | Type::Matrix(from, _)) =
+        resolve(table, source)
     else {
         return None;
     };
@@ -579,6 +580,32 @@ pub(crate) fn flat_tensor_conversion(
     (resolve(table, *from) == resolve(table, *to)
         && radix_mir::list_tensor_conversion::literal_tensor_dims(target, table).is_some())
     .then_some(*to)
+}
+
+/// Classify an integer tensor's implicit element store, not an explicit numeric conversion.
+/// An implicit store retains the source shape (the target may be an unshaped element-policy
+/// template). Float rounding, decimal policies, and wrapping/saturating destinations must not
+/// silently take this trapping path.
+pub(crate) fn tensor_integer_store(
+    table: &TypeTable,
+    conversion: &MirConversion,
+) -> Option<NumericWidth> {
+    conversion.store.as_ref()?;
+    let (Type::Tensor(from, _), Type::Tensor(to, _)) = (
+        resolve(table, conversion.source_ty.semantic_id()),
+        resolve(table, conversion.target_ty.semantic_id()),
+    ) else {
+        return None;
+    };
+    let width = |element| match resolve(table, element) {
+        Type::Primitive(Primitive::Numerus) => Some(NumericWidth::I64),
+        Type::SizedNumeric(Primitive::Numerus, width) if width.integer_range().is_some() => {
+            Some(*width)
+        }
+        _ => None,
+    };
+    width(*from)?;
+    width(*to)
 }
 
 /// Whether `source ↦ u64` reads a byte list as one 64-bit unsigned integer: the exact value spans

@@ -72,8 +72,8 @@ mod wide;
 /// Shared conversion classification implemented in `lower/convert.rs`.
 pub(crate) use convert::{
     byte_element, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion, member_tests,
-    numeric_conversion, sequence_conversion, tensor_array_conversion, u64_to_trapping_int,
-    wrapping_u64_to_u64,
+    numeric_conversion, sequence_conversion, tensor_array_conversion, tensor_integer_store,
+    u64_to_trapping_int, wrapping_u64_to_u64,
 };
 /// Entry-surface selection implemented in `lower/jit.rs`.
 pub(crate) use jit::EntryMode;
@@ -386,10 +386,21 @@ pub(crate) fn dense_vector_lanes(table: &TypeTable, element: TypeId) -> Option<(
 
 /// Bridge storage code for a scalar tensor element. BF16 has no typed dense backing:
 /// its already-rounded float cells stay boxed and the device codec supplies two-byte cells.
+/// Text cells also stay boxed, preserving their owned strings across the bridge.
 /// Keep this separate from `dense_kind_code`, particularly for byte decoding, where pretending
 /// BF16 is F32 or F64 would silently consume the wrong number of bytes.
 pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     match resolve(table, element) {
+        Type::Primitive(Primitive::Textus) => Some(abi::device::TENSOR_KIND_TEXT),
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8) => {
+            Some(abi::device::TENSOR_KIND_I8)
+        }
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I16) => {
+            Some(abi::device::TENSOR_KIND_I16)
+        }
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16) => {
+            Some(abi::device::TENSOR_KIND_U16)
+        }
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::BF16) => {
             Some(abi::device::TENSOR_KIND_BF16)
         }

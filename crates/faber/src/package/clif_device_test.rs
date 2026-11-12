@@ -203,3 +203,121 @@ fn a_host_declined_kernel_package_is_prepared_exactly_once() {
         "the package is prepared once before refusal, not prepared again by an interpreter retry"
     );
 }
+
+#[test]
+fn boxed_text_tensor_cells_roundtrip_through_get_set_and_flatten() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("text-tensor-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let flat = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let index = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: fresh arena-owned lists; text_from_utf8 returns live ABI text handles.
+        unsafe {
+            for text in ["alpha", "βeta", ""] {
+                let bits = faber_rt_clif::text_from_utf8(arena, text.as_bytes()) as i64;
+                push_cell(arena, flat, abi::TAG_TEXT as i32, bits);
+            }
+            push_cell(arena, shape, abi::TAG_INT as i32, 3);
+            push_cell(arena, index, abi::TAG_INT as i32, 1);
+            let tensor = tensor_from_flat(arena, flat, shape, device::TENSOR_KIND_TEXT, 0, 0, 0);
+            assert_eq!(read_text_cell(tensor_get(arena, tensor, index)), "βeta");
+            let replacement = faber_rt_clif::text_from_utf8(arena, "γamma".as_bytes()) as i64;
+            tensor_set(arena, tensor, index, abi::TAG_TEXT as i32, replacement);
+            assert_eq!(read_text_cell(tensor_get(arena, tensor, index)), "γamma");
+            assert_ne!(tensor_get_opt(arena, tensor, index), 0);
+            let flattened = tensor_flatten(arena, tensor, abi::TAG_TEXT as i32);
+            let cells = list_cells(arena, flattened);
+            let actual: Vec<_> = cells
+                .iter()
+                .map(|&(tag, bits)| {
+                    assert_eq!(tag, abi::TAG_TEXT as i32);
+                    read_text_cell(bits)
+                })
+                .collect();
+            assert_eq!(actual, ["alpha", "γamma", ""]);
+            assert_eq!(tensor_kind_from_code(arena, device::TENSOR_KIND_TEXT), None);
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime's C ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn narrow_tensor_results_check_finished_cells_under_their_declared_width() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        for (kind, values) in [
+            (device::TENSOR_KIND_I8, [-128, 0, 127]),
+            (device::TENSOR_KIND_I16, [-32768, 300, 32767]),
+            (device::TENSOR_KIND_U16, [0, 300, 65535]),
+        ] {
+            assert_eq!(kind_from_code(arena, kind), DenseKind::I64);
+            for value in values {
+                assert_eq!(
+                    lift_result_value(arena, kind, None, Some(value)),
+                    Value::Int(value as i64)
+                );
+            }
+        }
+        0
+    }
+    // SAFETY: entry obeys the runtime's C ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+fn integer_tensor_store_copies_checked_cells_without_aliasing_the_source() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-store-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let flat = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let index = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: every list is arena-owned and the suffix byte slice lives through the call.
+        unsafe {
+            for value in [80, 2] {
+                push_cell(arena, flat, abi::TAG_INT as i32, value);
+            }
+            push_cell(arena, shape, abi::TAG_INT as i32, 2);
+            push_cell(arena, index, abi::TAG_INT as i32, 0);
+            let source = tensor_from_flat(arena, flat, shape, device::TENSOR_KIND_I16, 0, 0, 0);
+            let suffix = b" does not fit in `i8` (declaration)";
+            let stored = tensor_store(
+                arena,
+                source,
+                device::TENSOR_KIND_I8,
+                suffix.as_ptr(),
+                suffix.len() as i64,
+            );
+            assert_ne!(source, stored);
+            assert_eq!(tensor_get(arena, stored, index), 80);
+            tensor_set(arena, source, index, abi::TAG_INT as i32, 300);
+            assert_eq!(tensor_get(arena, source, index), 300);
+            assert_eq!(tensor_get(arena, stored, index), 80);
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime's C ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
