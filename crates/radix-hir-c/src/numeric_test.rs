@@ -1,6 +1,6 @@
 //! Pinned-output tests for the integer methods and the bitwise operators.
 
-use crate::test_support::{emitted, rejected_construct};
+use crate::test_support::{emitted, rejected_construct, run_c};
 
 #[test]
 fn bitwise_operators_use_the_exact_helpers() {
@@ -175,6 +175,16 @@ fn division_checks_a_wide_wrapping_sum_before_using_it() {
     );
     assert!(code.contains("faber_add("), "{code}");
     assert!(!code.contains("faber_add_wide("), "{code}");
+}
+
+#[test]
+fn nested_wrapping_stores_leave_checked_consumers_in_wide_mode() {
+    assert_eq!(
+        run_c(
+            "fn identity(wrapping<u64> value) → wrapping<u64> { return value }\nmain {\n    let wrapping<u64> full ← 18446744073709551615\n    print 0 + ((full * full + 7) ↦ wrapping<u64>)\n    print identity(full * full + 7) ≡ 8\n}",
+        ),
+        "8\ntrue\n"
+    );
 }
 
 #[test]
