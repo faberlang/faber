@@ -100,7 +100,7 @@ Tool failure statuses are 64 bad arguments, 65 source errors, 66 missing input, 
 
 `fmir-bin` is not a build target. `fmir` and `fmir-text` are image outputs, not inputs to `faber run`; run the source package. Release binaries include the LLVM host runtime, so the LLVM route needs LLVM tools but not Cargo. A relative `--library-home` resolves against the working directory.
 
-`faber format --width N` opts into wrapping at legal token boundaries (indentation counts; `[format] width = N` is the package default and the flag wins; unwrapped otherwise; an unbreakable string, comment or protected span may exceed the width). Formatting keeps authored range spellings. Formatting keeps the blank lines you wrote between statements (at any block depth) and between top-level items, and a run of several becomes one; it writes none right after an opening `{`, directly before a closing `}`, or at the start of the program. Blank lines before a comment are kept as written.
+`faber format --width N` opts into wrapping at legal token boundaries (indentation counts; `[format] width = N` is the package default and the flag wins; unwrapped otherwise; an unbreakable string, comment or protected span may exceed the width). Formatting keeps authored range spellings. Block statements and nested function declarations get exactly one empty line before and after, except at a block edge; continuations (`else`/`elif`, `catch`, and do-while `while`) stay attached. A leading comment belongs to its statement, so the separator before a block or declaration goes above the comment. Other statements retain their spacing while runs of empty lines collapse to one. The retracted `finally` form is not parsed.
 
 ## Package Style
 
@@ -116,7 +116,7 @@ Do not invent package manifest keys. Read a working package first, for example `
 
 Collection primitives (en `string`, `int`, `float`, `list<T>`, `map<K,V>`, `set<T>`; la `textus`, `numerus`, `fractus`, `lista<T>`, `tabula<K,V>`, `copia<T>`) are compiler-owned.
 
-User-facing `norma:*` modules live in `lib/norma/src/` (flat, English-spelled module names: `norma:fs`, `norma:text`, `norma:json`, `norma:console`, `norma:time`; `lib/norma/src/*.fab` is the module list). `norma:console` also exports a callable, failable `print(string)` (`import from "norma:console" const print`), distinct from the `print` statement; `print(...)` with no function in scope is `SEM001 scribe_callee`. Optional libraries live in their own repos and are not universal stdlib. Generated-code runtime types live under `runtime/`.
+User-facing `norma:*` modules live in `lib/norma/src/` (flat, English-spelled module names: `norma:fs`, `norma:text`, `norma:json`, `norma:console`, `norma:time`; `lib/norma/src/*.fab` is the module list). `norma:console` also exports a callable, failable `print(string)` (`import from "norma:console" let { print }`), distinct from the `print` statement; `print(...)` with no function in scope is `SEM001 scribe_callee`. Optional libraries live in their own repos and are not universal stdlib. Generated-code runtime types live under `runtime/`.
 
 `norma:db` exposes SQLite `Connection`, `Transaction` and `PreparedWrite` resources
 on the runner and generated Rust. Retained aliases share one native lease; `copy`

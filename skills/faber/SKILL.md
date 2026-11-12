@@ -78,7 +78,7 @@ product default); `la` spellings differ (`print` is `nota`, `fn` is `functio`).
 | `x = 5`, `x += 1`, `x++` | the only runtime store is `←` (`x ← x + 1`); postfix `x ↑` / `x ↓` are statements. `=` exists only for compile-time-known values: field defaults, `type` aliases, enum members, annotation metadata, module constants. A bare `x = 6` statement reports only `PARSE030 expected_expression` |
 | `out[:] = x`, `memcpy`, `out ← x` into a `mut` tensor param | `←` only rebinds a name; writing into existing tensor storage is the copy-into statement `out ⇇ x` (rules in `references/grammar.md`, Copy-Into; inside a kernel, a whole-tensor `←` into a `mut` tensor param is `SEM057 mut_tensor_param_rebind` (a kernel param is a device buffer; write it with `⇇`); on the host a whole-param `←` is an ordinary rebind). `sink ⇇ "text"` (the old callable sink) is `SEM012 transfer_sink_retired`: output is `print x` |
 | `bytes`, `byte` (la `octeti`, `octetus`) | not Faber types, just unknown names: write `list<b8>` (short form `lb8`) for a byte string (la `lista<b8>` or `lb8`), `b8` for a raw byte, `u8` for a numeric byte |
-| `print(x)` / `println(x)` | the builtin is the line-level statement `print x` (en) / `nota x` (la). `print(x)` is legal only when a function named `print` is in scope, such as `import from "norma:console" const print` (a failable `print(string)`, distinct from the statement); with none it is `SEM001 scribe_callee`. `println` does not exist |
+| `print(x)` / `println(x)` | the builtin is the line-level statement `print x` (en) / `nota x` (la). `print(x)` is legal only when a function named `print` is in scope, such as `import from "norma:console" let { print }` (a failable `print(string)`, distinct from the statement); with none it is `SEM001 scribe_callee`. `println` does not exist |
 | `==`, `!=`, `!x`, `&&`, `\|\|`, `->`, `<-` | the glyph and word forms: equality is `≡` (negation `≢`), logic is `and` / `or` / `not` (la `et` / `aut` / `non`), a return type follows `→`, a store is `←`. `==` inside an `if` condition ends the condition and reports `PARSE022`; elsewhere `==`, `!=`, `!x` and `<-` report `PARSE030 expected_expression`; `&&` and `\|\|` report `LEX004 unexpected_character`; `fn f(int a) -> int { … }` leaves the function without a body (`PARSE012`) |
 | `x qua T`, `x innatum T`, `novum T { … }`, `x ⊕ 2`, `x ⊛ 3` | old cast, construction and operator spellings that no longer exist. The three words are ordinary identifiers now, so the error appears as unknown names (`SEM001`), not as a syntax error; `⊕` and `⊛` report `LEX004 unexpected_character`. Convert with `x ↦ T`, construct with `T { field = expr }` |
 | `name: T` declarations and params | type-first: `string name`, `fn greet(string name) → string` |
@@ -202,8 +202,12 @@ faber format <path> --width 100      # opt-in wrapping (`[format] width = N`); u
 formatted output differs. `--check` explicitly selects the same drift check;
 use `--write` to apply changes or `--stdout` to print the formatted output
 (for exactly one input file).
-Formatting keeps the blank lines you wrote between statements and items (a run
-becomes one) and drops any right after `{`, before `}`, or at the program start.
+Formatting adds exactly one empty line before and after block statements and nested
+function declarations, collapses runs of empty lines between other statements to one,
+and writes none right after `{` or directly before `}`. `else`/`elif`, `catch`, and
+the `while` of a do-while stay attached; when one has a leading comment, the separator
+sits above the comment. Other statements keep their authored spacing apart from collapsing
+runs. The retracted `finally` form is not accepted by the parser.
 
 Run routes beyond the runner (all take program arguments after `--`, and pass standard streams and the program's own exit status through):
 

@@ -38,6 +38,19 @@ fn anonymous_record_display_tracks_first_write_order() {
 }
 
 #[test]
+fn updating_integer_record_field_does_not_duplicate_display_order() {
+    let arena = crate::test_arena_ptr();
+    let empty_name = text_new(arena, b"");
+    let record = unsafe { __faber_clif_v1_record_new(arena, empty_name, 0) };
+    let count = text_new(arena, b"count");
+    unsafe {
+        __faber_clif_v1_record_set(arena, record, 0, count, TAG_INT, 1);
+        __faber_clif_v1_record_set(arena, record, 0, count, TAG_INT, 2);
+    }
+    assert_eq!(record_text(unsafe { &*record }), "{ count = 2 }");
+}
+
+#[test]
 fn list_encode_bytes_does_not_suppress_cast_lints() {
     let source = include_str!("lib.rs");
     let encoder_doc = source
@@ -302,12 +315,17 @@ fn read_line_preserves_blank_lines_and_distinguishes_eof() {
 }
 
 #[test]
-fn read_all_preserves_every_byte_and_returns_none_at_empty_eof() {
-    let mut input = std::io::Cursor::new(b"first\nsecond\n");
-    assert_eq!(
-        read_all_from(&mut input).unwrap().as_deref(),
-        Some("first\nsecond\n")
-    );
+fn read_all_preserves_every_byte_and_distinguishes_empty_input() {
+    for (bytes, expected) in [
+        (&b"one\ntwo\n"[..], "one\ntwo\n"),
+        (&b"first\nsecond\n"[..], "first\nsecond\n"),
+    ] {
+        let mut input = std::io::Cursor::new(bytes);
+        assert_eq!(
+            read_all_from(&mut input).unwrap().as_deref(),
+            Some(expected)
+        );
+    }
     let mut empty = std::io::Cursor::new(b"");
     assert_eq!(read_all_from(&mut empty).unwrap(), None);
 }
@@ -449,6 +467,142 @@ fn text_concat_and_integer_text_keep_exact_bytes() {
 }
 
 #[test]
+fn inf_shift_float_decimal_compare_and_radix_pack_match_exact_values() {
+    let arena = crate::test_arena_ptr();
+    let integer = |digits: &str| unsafe {
+        inf::__faber_clif_v1_inf_digits(arena, text_new(arena, digits.as_bytes()))
+    };
+    let one = integer("1");
+    let count = integer("64");
+    let shifted = unsafe { inf::__faber_clif_v1_inf_shift(arena, one, count, 0) };
+    assert_eq!(unsafe { inf::text(shifted) }, "18446744073709551616");
+    let packed = unsafe { inf::__faber_clif_v1_inf_pack(arena, shifted, 17, 16) };
+    assert_eq!(unsafe { text_str(text_bytes(packed)) }, "10000000000000000");
+
+    let decimal = unsafe { dec::__faber_clif_v1_dec_from_text(arena, text_new(arena, b"1.5")) };
+    assert_eq!(
+        unsafe { inf::__faber_clif_v1_inf_dec_compare(arena, integer("1"), decimal) },
+        -1
+    );
+    assert_eq!(
+        unsafe { inf::__faber_clif_v1_inf_dec_compare(arena, integer("2"), decimal) },
+        1
+    );
+    assert_eq!(
+        unsafe { inf::__faber_clif_v1_inf_float(arena, integer("7"), 0) },
+        7.0
+    );
+    assert_eq!(
+        unsafe { inf::__faber_clif_v1_inf_float_compare(arena, integer("1"), 1.5) },
+        -1
+    );
+    assert_eq!(
+        unsafe {
+            inf::__faber_clif_v1_inf_float_compare(
+                arena,
+                integer("9007199254740993"),
+                9_007_199_254_740_992.0,
+            )
+        },
+        1
+    );
+}
+
+#[test]
+fn inf_shifts_keep_sign_and_accept_huge_counts_without_materializing_them() {
+    let arena = crate::test_arena_ptr();
+    let integer = |digits: &str| unsafe {
+        inf::__faber_clif_v1_inf_digits(arena, text_new(arena, digits.as_bytes()))
+    };
+    let huge = integer("18446744073709551616");
+    for (value, count, direction, expected) in [
+        ("0", huge, 0, "0"),
+        ("5", huge, 1, "0"),
+        ("-5", huge, 1, "-1"),
+        ("-5", integer("1"), 1, "-3"),
+        ("-5", integer("0"), 0, "-5"),
+    ] {
+        let result =
+            unsafe { inf::__faber_clif_v1_inf_shift(arena, integer(value), count, direction) };
+        assert_eq!(unsafe { inf::text(result) }, expected);
+    }
+}
+
+#[test]
+fn inf_float_rounding_keeps_sticky_bits_and_overflow_boundaries() {
+    let arena = crate::test_arena_ptr();
+    let integer = |digits: &str| unsafe {
+        inf::__faber_clif_v1_inf_digits(arena, text_new(arena, digits.as_bytes()))
+    };
+    // 2^60 + 2^36 + 1 lies just above an f32 midpoint. Rounding first to
+    // nearest-even f64 would erase the final bit and incorrectly round down.
+    let above_tie = integer("1152921573326323713");
+    let below_negative_tie = integer("-1152921573326323713");
+    let rounded = f64::from(f32::from_bits(0x5d80_0001));
+    for width in [1, 3] {
+        assert_eq!(
+            unsafe { inf::__faber_clif_v1_inf_float(arena, above_tie, width) },
+            rounded
+        );
+        assert_eq!(
+            unsafe { inf::__faber_clif_v1_inf_float(arena, below_negative_tie, width) },
+            -rounded
+        );
+    }
+    for (digits, width, expected) in [
+        ("9007199254740993", 0, 9_007_199_254_740_992.0),
+        ("9007199254740995", 0, 9_007_199_254_740_996.0),
+        ("65519", 2, 65_519.0),
+        ("65520", 2, f64::INFINITY),
+        ("-65520", 2, f64::NEG_INFINITY),
+    ] {
+        assert_eq!(
+            unsafe { inf::__faber_clif_v1_inf_float(arena, integer(digits), width) },
+            expected
+        );
+    }
+}
+
+#[test]
+fn inf_mixed_comparisons_keep_fraction_sign_and_unordered_values() {
+    let arena = crate::test_arena_ptr();
+    let integer = |digits: &str| unsafe {
+        inf::__faber_clif_v1_inf_digits(arena, text_new(arena, digits.as_bytes()))
+    };
+    for (digits, fraction, expected) in [
+        ("-2", "-1.5", -1),
+        ("-1", "-1.5", 1),
+        ("0", "-0.5", 1),
+        ("0", "0.5", -1),
+        ("-1", "-1.0", 0),
+        ("18446744073709551616", "1.5", 1),
+        ("-18446744073709551616", "1.5", -1),
+    ] {
+        let decimal = unsafe {
+            dec::__faber_clif_v1_dec_from_text(arena, text_new(arena, fraction.as_bytes()))
+        };
+        assert_eq!(
+            unsafe { inf::__faber_clif_v1_inf_dec_compare(arena, integer(digits), decimal) },
+            expected
+        );
+    }
+    let zero = integer("0");
+    for (float, expected) in [
+        (f64::NAN, 2),
+        (f64::NEG_INFINITY, 1),
+        (f64::INFINITY, -1),
+        (-0.0, 0),
+        (-0.5, 1),
+        (0.5, -1),
+    ] {
+        assert_eq!(
+            unsafe { inf::__faber_clif_v1_inf_float_compare(arena, zero, float) },
+            expected
+        );
+    }
+}
+
+#[test]
 fn open_data_boxes_inf_with_canonical_integer_tags_and_exact_payloads() {
     let arena = crate::test_arena_ptr();
     for (digits, tag) in [
@@ -476,6 +630,47 @@ fn open_data_boxes_inf_with_canonical_integer_tags_and_exact_payloads() {
         let recovered = unsafe { inf::__faber_clif_v1_inf_unbox(arena, element) };
         assert!(!recovered.is_null());
         assert_eq!(unsafe { inf::text(recovered) }, digits);
+    }
+}
+
+#[test]
+fn anonymous_record_display_has_no_leading_name_separator() {
+    let arena = crate::test_arena_ptr();
+    let empty_name = text_new(arena, b"");
+    let field_name = text_new(arena, b"field");
+    let empty = Record {
+        name: empty_name,
+        variant: false,
+        fields: ArenaBuf::new(),
+        display_order: ArenaBuf::new(),
+    };
+    let fields = ArenaBuf::from_slice(arena, &[(field_name, TAG_INT, 9)]);
+    let one_field = Record {
+        name: empty_name,
+        variant: false,
+        fields,
+        display_order: ArenaBuf::from_slice(arena, &[0]),
+    };
+    assert_eq!(record_text(&empty), "{}");
+    assert_eq!(record_text(&one_field), "{ field = 9 }");
+}
+
+#[test]
+fn map_equality_distinguishes_ordered_ledgers_from_unordered_maps() {
+    let arena = crate::test_arena_ptr();
+    let left = __faber_clif_v1_map_new(arena, 0);
+    let right = __faber_clif_v1_map_new(arena, 0);
+    let b_left = text_new(arena, b"b");
+    let a_left = text_new(arena, b"a");
+    let b_right = text_new(arena, b"b");
+    let a_right = text_new(arena, b"a");
+    unsafe {
+        __faber_clif_v1_map_set(arena, left, TAG_TEXT, b_left as i64, TAG_INT, 2);
+        __faber_clif_v1_map_set(arena, left, TAG_TEXT, a_left as i64, TAG_INT, 1);
+        __faber_clif_v1_map_set(arena, right, TAG_TEXT, a_right as i64, TAG_INT, 1);
+        __faber_clif_v1_map_set(arena, right, TAG_TEXT, b_right as i64, TAG_INT, 2);
+        assert_eq!(__faber_clif_v1_map_eq(arena, left, right), 1);
+        assert_eq!(__faber_clif_v1_ledger_eq(arena, left, right), 0);
     }
 }
 

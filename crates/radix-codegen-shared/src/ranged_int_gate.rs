@@ -98,7 +98,7 @@ pub fn reject_ranged_list_type(types: &TypeTable, target: Target) -> Result<(), 
     Err(CodegenError {
         message: format!(
             "the list length range `list<T, size lo ‥ hi>` is not supported on the {target:?} target \
-             yet: only the Faber source emitter, the MIR runner and the Rust target accept it"
+             yet: only the Faber source emitter, the MIR runner, the Rust target and the Cranelift JIT accept it"
         ),
         args: vec![
             DiagnosticArg::new("issue", LIST_ISSUE),
@@ -107,6 +107,10 @@ pub fn reject_ranged_list_type(types: &TypeTable, target: Target) -> Result<(), 
         ],
     })
 }
+
+#[cfg(test)]
+#[path = "ranged_list_gate_test.rs"]
+mod tests;
 
 /// Run the shared bits, ledger, ranged integer and ranged list admission checks in that order.
 ///
