@@ -193,6 +193,8 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Mul => Some(2),
             MirBinOp::Div => Some(3),
             MirBinOp::Mod => Some(4),
+            MirBinOp::Shl => Some(5),
+            MirBinOp::Shr => Some(6),
             _ => None,
         };
         if let Some(code) = arithmetic {
@@ -209,7 +211,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Gt => IntCC::SignedGreaterThan,
             MirBinOp::LtEq => IntCC::SignedLessThanOrEqual,
             MirBinOp::GtEq => IntCC::SignedGreaterThanOrEqual,
-            _ => return Err(Decline::new("inf operation")),
+            _ => return Err(Decline::new(format!("inf operation {op:?}"))),
         };
         let order = self
             .call_runtime(&abi::INF_COMPARE, &[a, b])?

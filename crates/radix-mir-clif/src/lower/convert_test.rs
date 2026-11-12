@@ -101,8 +101,8 @@ fn integer_narrowing_widening_and_policy_words_lower() {
     assert!(f.supported(i8_, u8_));
     assert!(f.supported(int, wrapping_signed_byte));
     assert!(f.supported(int, saturating_u8));
-    // A wrapping u64 converts to floats using its unsigned carrier interpretation; other exact
-    // consumers retain their range or word policy.
+    // A wrapping u64 is the unsigned 64-bit pattern in the i64 carrier: it converts through
+    // unsigned float conversion as well as to exact integer forms; it must never sign-extend.
     let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
     let float = f.primitive(Primitive::Fractus);
     let wrapping_unsigned_byte = f.modular(NumericWidth::U8);
@@ -130,10 +130,12 @@ fn float_text_and_bool_pairs() {
     assert!(f.supported(text, boolean));
     assert!(f.supported(int, boolean));
     assert!(f.supported(boolean, float));
-    // The u64 range exceeds the signed carrier: declined, not approximated.
+    // The u64 range exceeds the signed carrier for float conversion, while text parsing uses
+    // a dedicated exact unsigned parser.
     assert!(!f.supported(float, u64_));
-    assert!(!f.supported(text, u64_));
-    // Floating-point values round first, then wrapping policy is applied to the integer result.
+    assert!(f.supported(text, u64_));
+    // Explicit float conversion to policy words is implemented by rounding the source before
+    // applying the target's wrap or clamp policy.
     assert!(f.supported(float, wrapping_unsigned_byte));
     assert!(!f.supported(int, text));
 }

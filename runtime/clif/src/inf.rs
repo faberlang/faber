@@ -6,7 +6,7 @@
 //! Arithmetic is exact: `/` and `%` are the floor quotient and remainder, and
 //! only a zero divisor fails.
 
-use super::magnus::{Magnus, Radix};
+use super::magnus::{Magnus, MagnusError, Radix};
 use super::{exact_trap, exit_trap, text_new};
 use crate::arena::ArenaPointer;
 use radix_runtime_contract::trap::TrapKind;
@@ -195,9 +195,17 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_binary(
         3 => a
             .div_floor(b)
             .unwrap_or_else(|_| exact_trap("numerus division failed")),
-        _ => a
+        4 => a
             .mod_floor(b)
             .unwrap_or_else(|_| exact_trap("numerus division failed")),
+        5 => a.shl_by(b).unwrap_or_else(|error| match error {
+            MagnusError::NegativeShift => exact_trap("negative shift count"),
+            _ => exact_trap("inf size exhausted in shift"),
+        }),
+        6 => a
+            .shr_by(b)
+            .unwrap_or_else(|_| exact_trap("negative shift count")),
+        _ => exact_trap("unsupported inf operation"),
     };
     make(arena, value)
 }
@@ -430,6 +438,67 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_neg(
 ) -> *const u8 {
     let value = unsafe { big(value) };
     make(arena, -value)
+}
+
+/// `inf` as minimal two's-complement byte list, using big-endian when `big_endian` is nonzero.
+///
+/// # Safety
+///
+/// `value` came from this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_inf_to_bytes(
+    arena: *const super::Arena,
+    value: *const u8,
+    big_endian: i32,
+) -> *mut super::List {
+    let bytes = if big_endian != 0 {
+        unsafe { big(value) }.to_bytes_be()
+    } else {
+        unsafe { big(value) }.to_bytes_le()
+    };
+    let cells = bytes
+        .into_iter()
+        .map(|byte| (super::TAG_BITS, i64::from(byte)))
+        .collect::<Vec<_>>();
+    super::list_new_from(arena, &cells)
+}
+
+/// Decode raw byte-cell payloads as a two's-complement `inf`.
+///
+/// # Safety
+///
+/// `list` is a live runtime list of byte cells.
+#[allow(clippy::cast_possible_truncation)] // byte-cell payloads are the raw low eight bits
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_inf_from_bytes(
+    arena: *const super::Arena,
+    list: *const super::List,
+    big_endian: i32,
+) -> *const u8 {
+    let bytes = unsafe { super::list_ref(list) }
+        .items
+        .iter()
+        .map(|&(_, bits)| bits.to_le_bytes()[0])
+        .collect::<Vec<_>>();
+    let value = if big_endian != 0 {
+        Magnus::from_bytes_be(&bytes)
+    } else {
+        Magnus::from_bytes_le(&bytes)
+    };
+    make(arena, value)
+}
+
+/// An `inf` as its nearest binary64 value.
+///
+/// # Safety
+///
+/// `value` came from this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_inf_to_float(
+    _arena: *const super::Arena,
+    value: *const u8,
+) -> f64 {
+    unsafe { big(value).to_f64() }
 }
 
 /// Three-way comparison: -1, 0 or 1.

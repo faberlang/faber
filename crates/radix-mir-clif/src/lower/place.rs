@@ -65,9 +65,7 @@ impl FunctionLower<'_, '_> {
                     return Err(Decline::new("index of a non-list"));
                 }
                 let (index, index_rep) = self.scalar(last_index)?;
-                if index_rep != Rep::Int {
-                    return Err(Decline::new("list index representation"));
-                }
+                let index = self.integer_index(index, index_rep)?;
                 if let Some(cell_abi) = self.direct_list_cell(last, handle_rep, container_ty) {
                     let cell = self
                         .call_runtime(cell_abi, &[handle, index])?
