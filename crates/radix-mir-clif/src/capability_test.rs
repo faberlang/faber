@@ -238,6 +238,32 @@ fn gaps_keep_storage_order() {
 }
 
 #[test]
+fn generic_enum_applications_are_record_values() {
+    let mut types = TypeTable::new();
+    let enum_def = radix_hir::DefId(91);
+    let enum_ty = types.intern(Type::Enum(enum_def));
+    let number = types.primitive(Primitive::Numerus);
+    let applied = types.intern(Type::Applied(
+        enum_ty,
+        vec![radix_types::AppliedArg::Type(number)],
+    ));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, MirType::semantic(applied))],
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    assert!(verdict.is_capable(), "generic enum value: {verdict:?}");
+}
+
+#[test]
 fn list_queue_and_stack_types_are_capable() {
     let mut types = TypeTable::new();
     let numerus_id = types.primitive(Primitive::Numerus);

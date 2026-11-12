@@ -134,6 +134,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(root, __faber_clif_v1_text_chars),
         sym!(root, __faber_clif_v1_text_cmp),
         sym!(root, __faber_clif_v1_text_concat),
+        sym!(root, __faber_clif_v1_text_debug),
         sym!(root, __faber_clif_v1_text_encode),
         sym!(root, __faber_clif_v1_text_eq),
         sym!(root, __faber_clif_v1_text_from_bits),

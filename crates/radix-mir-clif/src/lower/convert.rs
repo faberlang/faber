@@ -485,7 +485,9 @@ fn list_element(table: &TypeTable, id: TypeId) -> Option<TypeId> {
         | Type::BoundedArray { element, .. }
         | Type::RangedArray { element, .. }
         | Type::Cursor(element)
-        | Type::AsyncCursor(element, _) => Some(*element),
+        | Type::AsyncCursor(element, _)
+        | Type::Queue(element)
+        | Type::Stack(element) => Some(*element),
         Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => byte_element(table),
         _ => None,
     }
@@ -959,15 +961,21 @@ pub(crate) fn sequence_conversion(
             Type::Array(_)
             | Type::BoundedArray { .. }
             | Type::RangedArray { .. }
+            | Type::Queue(_)
+            | Type::Stack(_)
             | Type::BoundedOcteti { .. },
-            Type::Array(to),
-        ) if rewidth(table, source, *to).is_some() => rewidth(table, source, *to),
+            Type::Array(_) | Type::BoundedArray { .. } | Type::Queue(_) | Type::Stack(_),
+        ) if rewidth(table, source, list_element(table, target)?).is_some() => {
+            rewidth(table, source, list_element(table, target)?)
+        }
         (
             _,
             Type::Array(_)
             | Type::BoundedArray { .. }
             | Type::Cursor(_)
             | Type::AsyncCursor(_, _)
+            | Type::Queue(_)
+            | Type::Stack(_)
             | Type::BoundedOcteti { .. }
             | Type::Primitive(Primitive::Octeti),
         ) => sequence_copy(table, source, target_type),
@@ -985,7 +993,9 @@ fn sequence_copy(table: &TypeTable, source: TypeId, target_type: &Type) -> Optio
         Type::Array(to)
         | Type::BoundedArray { element: to, .. }
         | Type::Cursor(to)
-        | Type::AsyncCursor(to, _) => *to,
+        | Type::AsyncCursor(to, _)
+        | Type::Queue(to)
+        | Type::Stack(to) => *to,
         _ => byte_element(table)?,
     };
     let from = list_element(table, source)?;

@@ -116,6 +116,8 @@ pub struct StructMeta {
     pub fields: FxHashMap<radix_hir::DefId, FxHashMap<radix_lexer::Symbol, MirType>>,
     /// Declaration-ordered generic parameters for applied struct field substitution.
     pub type_params: FxHashMap<radix_hir::DefId, Vec<radix_lexer::Symbol>>,
+    /// Declaration-ordered generic parameters for applied enum variant field substitution.
+    pub enum_type_params: FxHashMap<radix_hir::DefId, Vec<radix_lexer::Symbol>>,
     /// Display names by definition ID; absent names use `def` plus the numeric ID.
     pub names: FxHashMap<radix_hir::DefId, String>,
     /// JSON field keys by definition ID, including name overrides; a struct with no entry (or a
@@ -261,7 +263,9 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         | Type::BoundedAscii { .. } => Ok(Rep::Text),
         Type::Bits(width) => Ok(Rep::Bits(*width)),
         Type::Struct(_) | Type::Enum(_) | Type::Interface(_) => Ok(Rep::Record),
-        Type::Applied(base, _) if matches!(resolve(table, *base), Type::Struct(_)) => {
+        Type::Applied(base, _)
+            if matches!(resolve(table, *base), Type::Struct(_) | Type::Enum(_)) =>
+        {
             Ok(Rep::Record)
         }
         Type::Map(key, value) | Type::Ledger(key, value) => {
@@ -1323,91 +1327,69 @@ impl FunctionLower<'_, '_> {
         cases: &[MirSwitchCase],
         default: MirBlockId,
     ) -> Lowered<()> {
-        let (value, rep) = self.scalar(value)?;
+        let (value, rep) = self.scalar_wide(value)?;
         for case in cases {
-            let hit = match (&case.value, rep) {
-                (MirConstant::Int(literal), Rep::Int) => {
-                    let literal = self.builder.ins().iconst(types::I64, *literal);
+            let (literal, literal_rep) = self.constant(&case.value)?;
+            let literal = literal.ok_or_else(|| Decline::new("unit switch case"))?;
+            let hit = match (rep, literal_rep) {
+                (Rep::Int, Rep::Int) => {
+                    let (value, literal) = self.wide_integer_pair(value, literal);
                     self.builder.ins().icmp(IntCC::Equal, value, literal)
                 }
-                (MirConstant::UInt(literal), Rep::Int) => {
-                    let literal = i64::try_from(*literal)
-                        .map_err(|_| Decline::new("switch case constant"))?;
-                    let literal = self.builder.ins().iconst(types::I64, literal);
-                    self.builder.ins().icmp(IntCC::Equal, value, literal)
-                }
-                (MirConstant::Int(literal), Rep::Inf) => {
-                    let literal = self.builder.ins().iconst(types::I64, *literal);
-                    let case = self
-                        .call_runtime(&abi::INF_INT, &[literal])?
-                        .ok_or_else(|| Decline::new("switch inf case"))?;
-                    self.inf_switch_equal(value, case)?
-                }
-                (MirConstant::UInt(literal), Rep::Inf) => {
-                    let exact = self.wide_const(i128::from(*literal));
-                    let (low, high) = self.split_wide(exact);
-                    let case = self
-                        .call_runtime(&abi::INF_WIDE, &[low, high])?
-                        .ok_or_else(|| Decline::new("switch inf case"))?;
-                    self.inf_switch_equal(value, case)?
-                }
-                (MirConstant::Magnus(digits), Rep::Inf) => {
-                    let text = self.text_literal(digits.as_bytes())?;
-                    let case = self
-                        .call_runtime(&abi::INF_DIGITS, &[text])?
-                        .ok_or_else(|| Decline::new("switch inf case"))?;
-                    self.inf_switch_equal(value, case)?
-                }
-                (MirConstant::Bool(literal), Rep::Bool) => {
-                    let literal = self.builder.ins().iconst(types::I8, i64::from(*literal));
-                    self.builder.ins().icmp(IntCC::Equal, value, literal)
-                }
-                (MirConstant::Int(literal), Rep::Dec) => {
-                    // MIR stores d64 pattern literals in their exact scale-8 carrier.
-                    let literal = self.builder.ins().iconst(types::I64, *literal);
-                    let literal = self
-                        .call_runtime(&abi::DEC_STORED, &[literal])?
-                        .ok_or_else(|| Decline::new("decimal switch literal"))?;
+                (Rep::Float, Rep::Float) => self.builder.ins().fcmp(FloatCC::Equal, value, literal),
+                (Rep::Bool, Rep::Bool) => self.builder.ins().icmp(IntCC::Equal, value, literal),
+                (Rep::Text | Rep::Char, Rep::Text | Rep::Char) => self
+                    .call_runtime(&abi::TEXT_EQ, &[value, literal])?
+                    .ok_or_else(|| Decline::new("text equality result"))?,
+                (Rep::Inf, Rep::Inf | Rep::Int) => {
+                    let literal = self.inf_operand(literal, literal_rep)?;
                     let order = self
-                        .call_runtime(&abi::DEC_COMPARE, &[value, literal])?
-                        .ok_or_else(|| Decline::new("decimal switch comparison"))?;
+                        .call_runtime(&abi::INF_COMPARE, &[value, literal])?
+                        .ok_or_else(|| Decline::new("inf comparison result"))?;
                     let zero = self.builder.ins().iconst(types::I32, 0);
                     self.builder.ins().icmp(IntCC::Equal, order, zero)
                 }
-                (MirConstant::Float(literal), Rep::Float) => {
-                    let literal = self.builder.ins().f64const(*literal);
-                    self.builder.ins().fcmp(FloatCC::Equal, value, literal)
+                (Rep::Dec, Rep::Dec) => {
+                    let order = self
+                        .call_runtime(&abi::DEC_COMPARE, &[value, literal])?
+                        .ok_or_else(|| Decline::new("decimal comparison result"))?;
+                    let zero = self.builder.ins().iconst(types::I32, 0);
+                    self.builder.ins().icmp(IntCC::Equal, order, zero)
                 }
-                (MirConstant::String(symbol), Rep::Text) => {
-                    let text = radix_lexer::textus_literal::decode_textus_literal(
-                        self.state.input.interner.resolve(*symbol),
-                    );
-                    let literal = self.text_literal(text.as_bytes())?;
-                    self.call_runtime(&abi::TEXT_EQ, &[value, literal])?
-                        .ok_or_else(|| Decline::new("text equality result"))?
+                (Rep::Dec, Rep::Int) => {
+                    let decimal = self
+                        .call_runtime(&abi::DEC_STORED, &[literal])?
+                        .ok_or_else(|| Decline::new("decimal carrier result"))?;
+                    let order = self
+                        .call_runtime(&abi::DEC_COMPARE, &[value, decimal])?
+                        .ok_or_else(|| Decline::new("decimal comparison result"))?;
+                    let zero = self.builder.ins().iconst(types::I32, 0);
+                    self.builder.ins().icmp(IntCC::Equal, order, zero)
                 }
-                (MirConstant::Int(literal), Rep::Opt) => {
-                    let tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
-                    let bits = self.builder.ins().iconst(types::I64, *literal);
-                    let boxed = self
-                        .call_runtime(&abi::OPT_SOME, &[tag, bits])?
-                        .ok_or_else(|| Decline::new("union integer case"))?;
-                    self.call_runtime(&abi::OPT_EQ, &[value, boxed])?
-                        .ok_or_else(|| Decline::new("union integer equality"))?
+                (Rep::Dec, Rep::Float) => {
+                    let decimal = self
+                        .call_runtime(&abi::DEC_FROM_FLOAT, &[literal])?
+                        .ok_or_else(|| Decline::new("decimal literal result"))?;
+                    let order = self
+                        .call_runtime(&abi::DEC_COMPARE, &[value, decimal])?
+                        .ok_or_else(|| Decline::new("decimal comparison result"))?;
+                    let zero = self.builder.ins().iconst(types::I32, 0);
+                    self.builder.ins().icmp(IntCC::Equal, order, zero)
                 }
-                (MirConstant::String(symbol), Rep::Opt) => {
-                    let text = radix_lexer::textus_literal::decode_textus_literal(
-                        self.state.input.interner.resolve(*symbol),
-                    );
-                    let literal = self.text_literal(text.as_bytes())?;
-                    let tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
-                    let bits = self.element_bits(literal, Rep::Text);
-                    let boxed = self
-                        .call_runtime(&abi::OPT_SOME, &[tag, bits])?
-                        .ok_or_else(|| Decline::new("union text case"))?;
-                    self.call_runtime(&abi::OPT_EQ, &[value, boxed])?
-                        .ok_or_else(|| Decline::new("union text equality"))?
+                (Rep::Opt, Rep::Opt) => self
+                    .call_runtime(&abi::OPT_EQ, &[value, literal])?
+                    .ok_or_else(|| Decline::new("optional equality result"))?,
+                (Rep::Opt, case_rep) if case_rep != Rep::Unit => {
+                    let literal = self.wrap_some(literal, case_rep)?;
+                    self.call_runtime(&abi::OPT_EQ, &[value, literal])?
+                        .ok_or_else(|| Decline::new("optional equality result"))?
                 }
+                (Rep::Tuple | Rep::List, Rep::Tuple | Rep::List) => self
+                    .call_runtime(&abi::LIST_EQ, &[value, literal])?
+                    .ok_or_else(|| Decline::new("list equality result"))?,
+                (Rep::Record, Rep::Record) => self
+                    .call_runtime(&abi::RECORD_EQ, &[value, literal])?
+                    .ok_or_else(|| Decline::new("record equality result"))?,
                 _ => return Err(Decline::new("switch case constant")),
             };
             let target = self.block(case.target)?;
@@ -1420,13 +1402,15 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Compare a switch's inf subject with a materialized inf constant.
-    fn inf_switch_equal(&mut self, value: Value, case: Value) -> Lowered<Value> {
-        let order = self
-            .call_runtime(&abi::INF_COMPARE, &[value, case])?
-            .ok_or_else(|| Decline::new("switch inf comparison"))?;
-        let zero = self.builder.ins().iconst(types::I32, 0);
-        Ok(self.builder.ins().icmp(IntCC::Equal, order, zero))
+    /// Promote an integer pair to the wide carrier if either is already wide.
+    fn wide_integer_pair(&mut self, left: Value, right: Value) -> (Value, Value) {
+        let left_wide = self.is_wide(left);
+        let right_wide = self.is_wide(right);
+        match (left_wide, right_wide) {
+            (true, true) | (false, false) => (left, right),
+            (true, false) => (left, self.builder.ins().sextend(types::I128, right)),
+            (false, true) => (self.builder.ins().sextend(types::I128, left), right),
+        }
     }
 
     /// Require a mapped function-local block ID.

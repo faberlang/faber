@@ -1,8 +1,8 @@
 //! Text rendering and output: value display, format strings, and print.
 
 use super::{
-    Decline, FunctionLower, InstBuilder, Lowered, MirDiagnosticKind, MirOperand, MirPlace,
-    NumericWidth, Primitive, Rep, Type, TypeId, TypeTable, Value, abi, resolve, types,
+    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirDiagnosticKind, MirOperand, MirPlace,
+    MirType, NumericWidth, Primitive, Rep, Type, TypeId, TypeTable, Value, abi, resolve, types,
 };
 
 /// Whether `ty` holds `value`/`json` data through lists, maps or options; such a value shows in
@@ -30,34 +30,36 @@ impl FunctionLower<'_, '_> {
         self.render_text_at(value, rep, 0)
     }
 
-    /// Check up to 32 array/set/map/optional types for nested tuples, whose display lacks tuple
-    /// heads. Unknown operand types bypass checking.
+    /// Refuse tuples nested in collections; direct tuple elements retain their own static shape.
     pub(super) fn refuse_nested_tuple_display(&self, operand: &MirOperand) -> Lowered<()> {
         let Ok(ty) = self.operand_type(operand) else {
             return Ok(());
         };
         let table = self.state.input.types;
-        let mut pending = vec![ty.semantic_id()];
+        let mut pending = vec![(ty.semantic_id(), false)];
         let mut depth = 0;
-        while let Some(id) = pending.pop() {
+        while let Some((id, inside_collection)) = pending.pop() {
             depth += 1;
             if depth > 32 {
                 break;
             }
             match resolve(table, id) {
-                Type::Tuple(_) if id != ty.semantic_id() => {
+                Type::Tuple(_) if inside_collection => {
                     return Err(Decline::new("display of a nested tuple"));
+                }
+                Type::Tuple(elements) => {
+                    pending.extend(elements.iter().map(|element| (*element, false)));
                 }
                 Type::Array(element)
                 | Type::BoundedArray { element, .. }
                 | Type::RangedArray { element, .. }
-                | Type::Set(element) => {
-                    pending.push(*element);
-                }
-                Type::Option(inner) => pending.push(*inner),
+                | Type::Queue(element)
+                | Type::Stack(element)
+                | Type::Set(element)
+                | Type::Option(element) => pending.push((*element, true)),
                 Type::Map(key, value) | Type::Ledger(key, value) => {
-                    pending.push(*key);
-                    pending.push(*value);
+                    pending.push((*key, true));
+                    pending.push((*value, true));
                 }
                 _ => {}
             }
@@ -174,7 +176,121 @@ impl FunctionLower<'_, '_> {
                 .text_from_wide(exact)?
                 .ok_or_else(|| Decline::new("wide text result"));
         }
+        if rep == Rep::Tuple
+            && let Ok(ty) = self.operand_type(operand)
+        {
+            return self.tuple_or_interval_text(value, ty.semantic_id());
+        }
         self.render_text_in(value, rep, narrow, dynamic)
+    }
+
+    /// Render a semantic tuple or integer interval carried by the same runtime list handle.
+    fn tuple_or_interval_text(&mut self, value: Value, ty: TypeId) -> Lowered<Value> {
+        match resolve(self.state.input.types, ty) {
+            Type::Tuple(_) => self.tuple_text(value, ty),
+            Type::Intervallum(_, step) => self.interval_text(value, *step),
+            _ => Err(Decline::new("tuple display type")),
+        }
+    }
+
+    /// Render an integer interval's bounds, inclusion glyph, and optional compile-time step.
+    fn interval_text(&mut self, value: Value, step: radix_types::IndexId) -> Lowered<Value> {
+        let lower_index = self.builder.ins().iconst(types::I64, 0);
+        let upper_index = self.builder.ins().iconst(types::I64, 1);
+        let inclusive_index = self.builder.ins().iconst(types::I64, 2);
+        let lower = self
+            .call_runtime(&abi::LIST_GET, &[value, lower_index])?
+            .ok_or_else(|| Decline::new("interval lower bound"))?;
+        let upper = self
+            .call_runtime(&abi::LIST_GET, &[value, upper_index])?
+            .ok_or_else(|| Decline::new("interval upper bound"))?;
+        let inclusive = self
+            .call_runtime(&abi::LIST_GET, &[value, inclusive_index])?
+            .ok_or_else(|| Decline::new("interval inclusion flag"))?;
+        let lower = self
+            .call_runtime(&abi::TEXT_FROM_I64, &[lower])?
+            .ok_or_else(|| Decline::new("interval lower text"))?;
+        let upper = self
+            .call_runtime(&abi::TEXT_FROM_I64, &[upper])?
+            .ok_or_else(|| Decline::new("interval upper text"))?;
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let inclusive_zero = self.builder.ins().icmp(IntCC::Equal, inclusive, zero);
+        let exclusive_glyph = self.text_literal("‥".as_bytes())?;
+        let inclusive_glyph = self.text_literal("…".as_bytes())?;
+        let glyph = self
+            .builder
+            .ins()
+            .select(inclusive_zero, exclusive_glyph, inclusive_glyph);
+        let mut text = self
+            .call_runtime(&abi::TEXT_CONCAT, &[lower, glyph])?
+            .ok_or_else(|| Decline::new("interval range text"))?;
+        text = self
+            .call_runtime(&abi::TEXT_CONCAT, &[text, upper])?
+            .ok_or_else(|| Decline::new("interval bound text"))?;
+        if let radix_types::IndexExpr::Literal(step) = self.state.input.types.get_index(step)
+            && *step != 1
+        {
+            let suffix = self.text_literal(format!(" per {step}").as_bytes())?;
+            text = self
+                .call_runtime(&abi::TEXT_CONCAT, &[text, suffix])?
+                .ok_or_else(|| Decline::new("interval step text"))?;
+        }
+        Ok(text)
+    }
+
+    /// Render a typed tuple by applying each element's own display representation.
+    fn tuple_text(&mut self, value: Value, ty: TypeId) -> Lowered<Value> {
+        let Type::Tuple(elements) = resolve(self.state.input.types, ty) else {
+            return Err(Decline::new("tuple display type"));
+        };
+        let elements = elements.clone();
+        let prefix = format!("{} [", self.state.input.tokens[3]);
+        let mut text = self.text_literal(prefix.as_bytes())?;
+        for (index, element) in elements.into_iter().enumerate() {
+            if index != 0 {
+                let separator = self.text_literal(b", ")?;
+                text = self
+                    .call_runtime(&abi::TEXT_CONCAT, &[text, separator])?
+                    .ok_or_else(|| Decline::new("tuple display separator"))?;
+            }
+            let index = i64::try_from(index).map_err(|_| Decline::new("tuple index"))?;
+            let index_value = self.builder.ins().iconst(types::I64, index);
+            let bits = self
+                .call_runtime(&abi::LIST_GET, &[value, index_value])?
+                .ok_or_else(|| Decline::new("tuple element"))?;
+            let element_ty = MirType::semantic(element);
+            let rep = super::rep_of(self.state.input.types, element_ty)?;
+            let value = self.element_value(bits, rep);
+            let rendered = if matches!(rep, Rep::Text | Rep::Char) {
+                self.call_runtime(&abi::TEXT_DEBUG, &[value])?
+                    .ok_or_else(|| Decline::new("tuple text element"))?
+            } else if rep == Rep::Tuple
+                && matches!(resolve(self.state.input.types, element), Type::Tuple(_))
+            {
+                self.tuple_text(value, element)?
+            } else {
+                let narrow = match resolve(self.state.input.types, element) {
+                    Type::SizedNumeric(Primitive::Fractus, width)
+                        if width.is_float() && *width != NumericWidth::F64 =>
+                    {
+                        1
+                    }
+                    _ => 0,
+                };
+                self.render_text_in(
+                    value,
+                    rep,
+                    narrow,
+                    holds_dynamic_data(self.state.input.types, element, 0),
+                )?
+            };
+            text = self
+                .call_runtime(&abi::TEXT_CONCAT, &[text, rendered])?
+                .ok_or_else(|| Decline::new("tuple display element"))?;
+        }
+        let suffix = self.text_literal(b"]")?;
+        self.call_runtime(&abi::TEXT_CONCAT, &[text, suffix])?
+            .ok_or_else(|| Decline::new("tuple display result"))
     }
 
     /// Zero-extend a narrow cell when its declared type is unsigned `u64`.
@@ -345,16 +461,13 @@ impl FunctionLower<'_, '_> {
                 );
             }
             Rep::Tuple => {
-                if !self.operand_type(argument).is_ok_and(|ty| {
-                    matches!(
-                        resolve(self.state.input.types, ty.semantic_id()),
-                        Type::Tuple(_)
-                    )
-                }) {
-                    return Err(Decline::new("tuple print"));
-                }
-                let dynamic = self.builder.ins().iconst(types::I32, i64::from(dynamic));
-                self.call_runtime(&abi::PRINT_TUPLE, &[stream, value, dynamic])?;
+                let ty = self.operand_type(argument)?;
+                let text = self.tuple_or_interval_text(value, ty.semantic_id())?;
+                let reference = self.runtime_ref(&abi::PRINT_TEXT)?;
+                self.builder.ins().call(
+                    reference,
+                    &[self.arena.expect("arena entry parameter"), stream, text],
+                );
             }
             Rep::List | Rep::Tensor => {
                 // Tensor output has the same flat row-major display as a list. The barrier

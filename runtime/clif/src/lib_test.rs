@@ -1573,6 +1573,14 @@ fn maps_compare_without_order_but_ledgers_keep_insertion_order() {
 }
 
 #[test]
+fn text_debug_uses_quoted_collection_display() {
+    let arena = crate::test_arena_ptr();
+    let text = text_new(arena, b"a \"b\"");
+    let rendered = unsafe { __faber_clif_v1_text_debug(arena, text) };
+    assert_eq!(text_str(unsafe { text_bytes(rendered) }), "\"a \\\"b\\\"\"");
+}
+
+#[test]
 fn native_frame_depth_is_arena_local_and_balanced() {
     let arena = Arena::new();
     let independent = Arena::new();

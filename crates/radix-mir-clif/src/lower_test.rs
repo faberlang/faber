@@ -2101,6 +2101,259 @@ fn tuple_roots_update_on_assignment_not_collecting_calls() {
 }
 
 #[test]
+fn decimal_switch_promotes_exact_literals_to_the_decimal_carrier() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let decimal = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::D64));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let blocks = vec![
+        MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        ty: decimal,
+                        kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(123))),
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Switch {
+                    value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    cases: vec![
+                        MirSwitchCase {
+                            value: MirConstant::Int(123),
+                            target: MirBlockId(1),
+                        },
+                        MirSwitchCase {
+                            value: MirConstant::Float(1.23),
+                            target: MirBlockId(2),
+                        },
+                    ],
+                    default: MirBlockId(3),
+                },
+                span: sample_span(),
+            },
+            span: sample_span(),
+        },
+        MirBlock {
+            id: MirBlockId(1),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: sample_span(),
+            },
+            span: sample_span(),
+        },
+        MirBlock {
+            id: MirBlockId(2),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: sample_span(),
+            },
+            span: sample_span(),
+        },
+        MirBlock {
+            id: MirBlockId(3),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: sample_span(),
+            },
+            span: sample_span(),
+        },
+    ];
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![local(0, decimal)],
+            temps: Vec::new(),
+            blocks,
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: sample_span(),
+        }],
+    };
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: None,
+    };
+
+    let bytes = lower_program(&input).expect("decimal literal switch lowers");
+    for symbol in [
+        crate::abi::DEC_COMPARE.name,
+        crate::abi::DEC_STORED.name,
+        crate::abi::DEC_FROM_FLOAT.name,
+    ] {
+        assert!(
+            bytes
+                .windows(symbol.len())
+                .any(|window| window == symbol.as_bytes()),
+            "decimal switch should import {symbol}"
+        );
+    }
+}
+
+#[test]
+fn tuple_print_uses_element_typed_rendering() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let number = ty(&types, Primitive::Numerus);
+    let text = ty(&types, Primitive::Textus);
+    let tuple = MirType::semantic(
+        types.intern(Type::Tuple(vec![number.semantic_id(), text.semantic_id()])),
+    );
+    let text_literal = interner.intern("hello");
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, tuple)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Tuple,
+                        ty: tuple,
+                        fields: MirAggregateFields::Ordered(vec![
+                            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(7))),
+                            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::String(
+                                text_literal,
+                            ))),
+                        ]),
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Diagnostic(MirDiagnosticKind::Nota),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                None,
+                vacuum,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: None,
+    };
+
+    let bytes = lower_program(&input).expect("typed tuple display lowers");
+    for symbol in [crate::abi::TEXT_DEBUG.name, crate::abi::TEXT_CONCAT.name] {
+        assert!(
+            bytes
+                .windows(symbol.len())
+                .any(|window| window == symbol.as_bytes()),
+            "tuple display should import {symbol}"
+        );
+    }
+}
+
+#[test]
+fn applied_enum_variant_field_uses_the_concrete_carrier() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let parameter = interner.intern("T");
+    let field = interner.intern("value");
+    let enum_def = radix_hir::DefId(13);
+    let variant = radix_hir::DefId(14);
+    let raw = MirType::semantic(types.intern(Type::Param(parameter)));
+    let number = ty(&types, Primitive::Numerus);
+    let enum_base = types.intern(Type::Enum(enum_def));
+    let applied = MirType::semantic(types.intern(Type::Applied(
+        enum_base,
+        vec![radix_types::AppliedArg::Type(number.semantic_id())],
+    )));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, applied), local(1, number)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::EnumVariant(variant),
+                        ty: applied,
+                        fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                            name: field,
+                            value: MirOperand::Constant(MirConstant::Int(7)),
+                        }]),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        ty: number,
+                        kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: MirPlaceBase::Local(MirLocalId(0)),
+                            projections: vec![MirProjection::VariantField { variant, field }],
+                        })),
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut structs = StructMeta::default();
+    structs.order.insert(variant, vec![field]);
+    structs
+        .fields
+        .insert(variant, [(field, raw)].into_iter().collect());
+    structs.enum_variants.insert(enum_def, vec![variant]);
+    structs.enum_type_params.insert(enum_def, vec![parameter]);
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: None,
+    };
+
+    lower_program(&input).expect("applied enum field substitutes T before selecting its carrier");
+}
+
+#[test]
 fn applied_struct_field_uses_the_concrete_carrier() {
     let mut types = TypeTable::new();
     let mut interner = Interner::new();

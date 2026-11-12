@@ -1789,6 +1789,22 @@ pub unsafe extern "C" fn __faber_clif_v1_text_from_list(
     )
 }
 
+/// Render a text element with the quoted/escaped form used in typed collection displays.
+///
+/// # Safety
+///
+/// `text` is a live runtime text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_text_debug(
+    arena: *const Arena,
+    text: *const u8,
+) -> *const u8 {
+    text_new(
+        arena,
+        format!("{:?}", text_str(unsafe { text_bytes(text) })).as_bytes(),
+    )
+}
+
 /// Print one text line (stream 0 stdout, 1 stderr).
 ///
 /// # Safety

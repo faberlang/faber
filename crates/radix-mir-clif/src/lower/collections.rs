@@ -338,7 +338,7 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("record new result"))?;
         for (position, field) in order.iter().enumerate() {
             let field_ty = if variant {
-                self.variant_slot(def, *field)?.1
+                self.variant_slot_for_type(aggregate.ty, def, *field)?.1
             } else {
                 self.field_slot(aggregate.ty, *field)?.1
             };
@@ -2486,7 +2486,7 @@ impl FunctionLower<'_, '_> {
                 if current_rep != Rep::Record {
                     return Err(Decline::new("variant field of a non-enum"));
                 }
-                let (position, _) = self.variant_slot(*variant, *field)?;
+                let (position, _) = self.variant_slot_for_type(ty, *variant, *field)?;
                 let position = self.builder.ins().iconst(
                     types::I64,
                     i64::try_from(position).map_err(|_| Decline::new("field index"))?,

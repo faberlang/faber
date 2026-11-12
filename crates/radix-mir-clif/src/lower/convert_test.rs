@@ -935,3 +935,28 @@ fn array_cursor_conversions_reuse_the_list_carrier() {
     assert_eq!(sequence_conversion(&f.types, async_cursor, array), expected);
     assert!(rep_of(&f.types, MirType::semantic(async_cursor)).is_ok());
 }
+
+#[test]
+fn queue_and_stack_conversions_reuse_the_list_carrier() {
+    let mut f = Fixture::new();
+    let integer = f.primitive(Primitive::Numerus);
+    let array = f.types.array(integer);
+    let queue = f.types.intern(Type::Queue(integer));
+    let stack = f.types.intern(Type::Stack(integer));
+    let expected = Some(Seq::Copy { capacity: None });
+
+    for (source, target) in [
+        (array, queue),
+        (array, stack),
+        (queue, array),
+        (stack, array),
+        (queue, stack),
+        (stack, queue),
+    ] {
+        assert_eq!(
+            sequence_conversion(&f.types, source, target),
+            expected,
+            "sequence conversion from {source:?} to {target:?}"
+        );
+    }
+}

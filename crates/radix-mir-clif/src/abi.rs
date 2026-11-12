@@ -636,6 +636,12 @@ pub const TEXT_FROM_BOOL: RuntimeSymbol = RuntimeSymbol {
     params: &[I8],
     ret: Some(Ptr),
 };
+/// Render one text value as the quoted/escaped form used for typed collection elements.
+pub const TEXT_DEBUG: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_text_debug",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
 /// Text equality: (left, right) -> 0/1.
 pub const TEXT_EQ: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_eq",
@@ -2446,6 +2452,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     TEXT_FROM_I64,
     TEXT_FROM_F64,
     TEXT_FROM_BOOL,
+    TEXT_DEBUG,
     TEXT_EQ,
     TEXT_CMP,
     TEXT_LEN,

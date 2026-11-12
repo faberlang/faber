@@ -176,6 +176,7 @@ fn prepare(
             .map(|(def, name)| (*def, name.clone()))
             .collect(),
         type_params: validation.struct_type_params.clone(),
+        enum_type_params: validation.enum_type_params.clone(),
         json_keys: validation.json_struct_field_keys.clone(),
         enum_variants: validation
             .enum_variants
