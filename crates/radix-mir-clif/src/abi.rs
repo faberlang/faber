@@ -300,6 +300,12 @@ pub const LIST_SUM_I64: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(I64),
 };
+/// Checked sum of unsigned 64-bit payloads, returned in the exact `u64` bit pattern.
+pub const LIST_SUM_U64: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_sum_u64",
+    params: &[Ptr],
+    ret: Some(I64),
+};
 /// Left-to-right sum of a list of binary64 payload bits; empty returns `0.0`.
 /// Element tags are not checked and do not select a different accumulator precision.
 pub const LIST_SUM_F64: RuntimeSymbol = RuntimeSymbol {
@@ -1163,6 +1169,12 @@ pub const LIST_SUM_DEC: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(Ptr),
 };
+/// Exact unbounded-integer sum of a list of inf handles; empty input yields inf zero.
+pub const LIST_SUM_INF: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_sum_inf",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
 /// `-value` over a decimal.
 pub const DEC_NEG: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dec_neg",
@@ -1344,7 +1356,8 @@ pub const INF_DIGITS: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(Ptr),
 };
-/// `left op right` over infs, op 0 `+`, 1 `-`, 2 `*`, 3 `/` (floor), 4 `%` (floor).
+/// `left op right` over infs, op 0 `+`, 1 `-`, 2 `*`, 3 `/` (floor), 4 `%` (floor),
+/// or 5 `<<` (exact unbounded left shift).
 /// Allocates an exact unbounded result; a zero divisor traps.
 pub const INF_BINARY: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_inf_binary",
@@ -2199,6 +2212,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     MAP_GET_OPEN,
     LIST_GET_OPT,
     LIST_SUM_I64,
+    LIST_SUM_U64,
     LIST_SUM_F64,
     LIST_EXTREMUM,
     TEXT_MAP,
@@ -2289,6 +2303,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     DEC_INT,
     DEC_BINARY,
     LIST_SUM_DEC,
+    LIST_SUM_INF,
     DEC_NEG,
     DEC_COMPARE,
     DEC_STORE,

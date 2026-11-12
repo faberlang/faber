@@ -387,6 +387,17 @@ impl FunctionLower<'_, '_> {
         rep: Rep,
     ) -> Lowered<()> {
         match (op, rep) {
+            (MirCollectionOp::TensorReshape, Rep::Tensor) => {
+                let [_, shape] = args else {
+                    return Err(Decline::new("tensor reshape arity"));
+                };
+                let (shape, shape_rep) = self.scalar(shape)?;
+                if shape_rep != Rep::List {
+                    return Err(Decline::new("tensor reshape shape"));
+                }
+                let reshaped = self.call_runtime(&abi::device::TENSOR_RESHAPE, &[handle, shape])?;
+                self.finish_collection(destination, (reshaped, Rep::Tensor))
+            }
             (MirCollectionOp::Length, Rep::Tensor) => {
                 let count = self.call_runtime(&abi::device::TENSOR_LENGTH, &[handle])?;
                 self.finish_collection(destination, (count, Rep::Int))
@@ -1648,12 +1659,34 @@ impl FunctionLower<'_, '_> {
         let result = {
             let element = self.element_type(self.operand_type(receiver)?)?;
             match rep_of(self.state.input.types, element)? {
-                Rep::Int => (self.call_runtime(&abi::LIST_SUM_I64, &[handle])?, Rep::Int),
+                Rep::Int => {
+                    let is_u64 = matches!(
+                        resolve(self.state.input.types, element.semantic_id()),
+                        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                    );
+                    if is_u64 {
+                        let total = self.call_runtime(&abi::LIST_SUM_U64, &[handle])?;
+                        let wide = destination.is_some_and(|destination| {
+                            self.wide_slots.contains(&Self::base_slot(destination))
+                        });
+                        let total = total.map(|bits| {
+                            if wide {
+                                self.builder.ins().uextend(types::I128, bits)
+                            } else {
+                                bits
+                            }
+                        });
+                        (total, Rep::Int)
+                    } else {
+                        (self.call_runtime(&abi::LIST_SUM_I64, &[handle])?, Rep::Int)
+                    }
+                }
                 Rep::Float => (
                     self.call_runtime(&abi::LIST_SUM_F64, &[handle])?,
                     Rep::Float,
                 ),
                 Rep::Dec => (self.call_runtime(&abi::LIST_SUM_DEC, &[handle])?, Rep::Dec),
+                Rep::Inf => (self.call_runtime(&abi::LIST_SUM_INF, &[handle])?, Rep::Inf),
                 _ => return Err(Decline::new("sum of a non-number list")),
             }
         };

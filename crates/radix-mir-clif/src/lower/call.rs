@@ -1082,6 +1082,7 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorSet
                 | MirCollectionOp::TensorFill
                 | MirCollectionOp::TensorCopyInto
+                | MirCollectionOp::TensorReshape
                 | MirCollectionOp::TensorMaterialize
                 | MirCollectionOp::TensorShape
                 | MirCollectionOp::TensorRank
@@ -1115,12 +1116,17 @@ impl FunctionLower<'_, '_> {
             MirIntrinsic::Collection(
                 op @ (MirCollectionOp::TensorAdd
                 | MirCollectionOp::TensorSub
-                | MirCollectionOp::TensorMul),
+                | MirCollectionOp::TensorMul
+                | MirCollectionOp::TensorDiv
+                | MirCollectionOp::TensorNeg),
             ) => {
                 let lift = match op {
                     MirCollectionOp::TensorAdd => MirLiftOp::Add,
                     MirCollectionOp::TensorSub => MirLiftOp::Sub,
-                    _ => MirLiftOp::Mul,
+                    MirCollectionOp::TensorMul => MirLiftOp::Mul,
+                    MirCollectionOp::TensorDiv => MirLiftOp::Div,
+                    MirCollectionOp::TensorNeg => MirLiftOp::Neg,
+                    _ => unreachable!(),
                 };
                 self.tensor_lift(destination, lift, call, &call.args)
             }

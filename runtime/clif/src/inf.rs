@@ -6,7 +6,7 @@
 //! Arithmetic is exact: `/` and `%` are the floor quotient and remainder, and
 //! only a zero divisor fails.
 
-use super::magnus::{Magnus, Radix};
+use super::magnus::{Magnus, MagnusError, Radix};
 use super::{exact_trap, text_new};
 use crate::arena::ArenaPointer;
 use std::cmp::Ordering;
@@ -221,11 +221,36 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_binary(
         3 => a
             .div_floor(b)
             .unwrap_or_else(|_| exact_trap("numerus division failed")),
-        _ => a
+        4 => a
             .mod_floor(b)
             .unwrap_or_else(|_| exact_trap("numerus division failed")),
+        5 => a.shl_by(b).unwrap_or_else(|error| match error {
+            MagnusError::NegativeShift => exact_trap("negative shift count"),
+            _ => exact_trap("inf shift is too large"),
+        }),
+        _ => exact_trap("invalid inf binary operation"),
     };
     make(arena, value)
+}
+
+/// Exact sum of a list of inf handles; an empty list returns inf zero.
+///
+/// # Safety
+///
+/// `list` is a live runtime list whose elements carry `TAG_INF` handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_sum_inf(
+    arena: *const super::Arena,
+    list: *const super::List,
+) -> *const u8 {
+    let mut total = Magnus::zero();
+    for &(tag, bits) in &unsafe { super::list_ref(list) }.items {
+        if tag != super::TAG_INF {
+            exact_trap("inf sum element type mismatch");
+        }
+        total = &total + unsafe { big(bits as *const u8) };
+    }
+    make(arena, total)
 }
 
 /// `-value`.

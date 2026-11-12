@@ -2516,6 +2516,27 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sum_i64(
     total
 }
 
+/// Checked sum of an unsigned 64-bit integer list; an overflow ends the run.
+///
+/// # Safety
+///
+/// `list` is a live runtime list of unsigned integers represented by their exact `u64` bits.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_sum_u64(
+    arena: *const Arena,
+    list: *const List,
+) -> i64 {
+    let mut total = 0_u64;
+    for &(_, bits) in &unsafe { list_ref(list) }.items {
+        total = total
+            .checked_add(u64::from_ne_bytes(bits.to_ne_bytes()))
+            .unwrap_or_else(|| unsafe {
+                __faber_clif_v1_trap(arena, c"numerus overflow".as_ptr().cast(), 16)
+            });
+    }
+    i64::from_ne_bytes(total.to_ne_bytes())
+}
+
 /// Sum of a float list.
 ///
 /// # Safety

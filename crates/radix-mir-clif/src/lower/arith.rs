@@ -178,6 +178,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Mul => Some(2),
             MirBinOp::Div => Some(3),
             MirBinOp::Mod => Some(4),
+            MirBinOp::Shl => Some(5),
             _ => None,
         };
         if let Some(code) = arithmetic {

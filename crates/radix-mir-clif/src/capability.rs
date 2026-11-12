@@ -1511,6 +1511,8 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorAdd
                         | MirCollectionOp::TensorSub
                         | MirCollectionOp::TensorMul
+                        | MirCollectionOp::TensorDiv
+                        | MirCollectionOp::TensorNeg
                         | MirCollectionOp::TensorMatMul
                 )
             ) || (matches!(

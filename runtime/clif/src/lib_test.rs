@@ -14,6 +14,47 @@ fn inf_pack_formats_full_radix_payloads_and_rejects_negative_values() {
 }
 
 #[test]
+fn inf_left_shift_accepts_unbounded_shift_counts() {
+    let arena = crate::test_arena_ptr();
+    let base = unsafe { inf::__faber_clif_v1_inf_digits(arena, text_new(arena, b"2")) };
+    let shift = unsafe { inf::__faber_clif_v1_inf_digits(arena, text_new(arena, b"100")) };
+    let shifted = unsafe { inf::__faber_clif_v1_inf_binary(arena, base, shift, 5) };
+    assert_eq!(
+        unsafe { inf::text(shifted) },
+        "2535301200456458802993406410752"
+    );
+}
+
+#[test]
+fn inf_list_sum_is_exact_and_handles_empty_input() {
+    let arena = crate::test_arena_ptr();
+    let one = unsafe { inf::__faber_clif_v1_inf_digits(arena, text_new(arena, b"1")) };
+    let large = unsafe {
+        inf::__faber_clif_v1_inf_digits(arena, text_new(arena, b"1267650600228229401496703205376"))
+    };
+    let items = [(TAG_INF, one as i64), (TAG_INF, large as i64)];
+    let list = list_new_from(arena, &items);
+    let total = unsafe { inf::__faber_clif_v1_list_sum_inf(arena, list) };
+    assert_eq!(
+        unsafe { inf::text(total) },
+        "1267650600228229401496703205377"
+    );
+
+    let empty = list_new_from(arena, &[]);
+    let total = unsafe { inf::__faber_clif_v1_list_sum_inf(arena, empty) };
+    assert_eq!(unsafe { inf::text(total) }, "0");
+}
+
+#[test]
+fn list_sum_u64_preserves_values_beyond_signed_i64() {
+    let arena = crate::test_arena_ptr();
+    let items = [(TAG_INT, i64::MAX), (TAG_INT, i64::MAX)];
+    let list = list_new_from(arena, &items);
+    let total = unsafe { __faber_clif_v1_list_sum_u64(arena, list) };
+    assert_eq!(u64::from_ne_bytes(total.to_ne_bytes()), u64::MAX - 1);
+}
+
+#[test]
 fn anonymous_record_display_tracks_first_write_order() {
     let arena = crate::test_arena_ptr();
     let empty_name = text_new(arena, b"");
