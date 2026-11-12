@@ -579,6 +579,15 @@ abi_string_family! {
         // `void(u64 first, u64 end, ptr typed_arguments, ptr result)`; it must
         // keep reads on launch snapshots and writes disjoint between chunks.
         SYMBOL_NATIVE_LANES = "__faber_rt_v1_native_lanes",
+        // `(ctx, bindings: ptr, count: u64) -> ptr_result`: validate dense numeric
+        // tensor bindings, retain launch-start reads, and stage private outputs.
+        SYMBOL_NATIVE_TENSORS_PREPARE = "__faber_rt_v1_native_tensors_prepare",
+        // `(invocation, ordinal: u64, read_out: ptr, write_out: ptr) -> status`.
+        // Resolve typed data pointers once per chunk, never per element.
+        SYMBOL_NATIVE_TENSORS_DATA = "__faber_rt_v1_native_tensors_data",
+        // `(ctx, invocation, status: i32) -> status`: consume a joined launch;
+        // publish all staged outputs only on success, otherwise discard them.
+        SYMBOL_NATIVE_TENSORS_FINISH = "__faber_rt_v1_native_tensors_finish",
     }
 }
 
