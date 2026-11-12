@@ -81,3 +81,32 @@ pub(super) unsafe extern "C" fn product(
         }
     }
 }
+
+/// Mixed BF16 weights / f32 activations. Widen each weight exactly once before
+/// handing the complete product to the same SIMD/parallel BLAS implementation;
+/// there is no scalar dot-product fallback or extra kernel launch.
+///
+/// # Safety
+/// The product contract applies, except `left` exposes rows*inner BF16 cells.
+#[cfg(target_os = "macos")]
+pub(super) unsafe extern "C" fn product_bf16(
+    left: *const u16,
+    right: *const f32,
+    out: *mut f32,
+    rows: i32,
+    inner: i32,
+    cols: i32,
+) {
+    if rows == 0 || cols == 0 {
+        return;
+    }
+    let count = rows.cast_unsigned() as usize * inner.cast_unsigned() as usize;
+    // SAFETY: checked shape and byte length cover this whole BF16 snapshot.
+    let weights = unsafe { std::slice::from_raw_parts(left, count) };
+    let widened: Vec<f32> = weights
+        .iter()
+        .map(|cell| f32::from_bits(u32::from(*cell) << 16))
+        .collect();
+    // SAFETY: widening preserves shape; the other buffers obey the product contract.
+    unsafe { product(widened.as_ptr(), right, out, rows, inner, cols) };
+}

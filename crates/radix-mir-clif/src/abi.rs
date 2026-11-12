@@ -1739,6 +1739,18 @@ pub mod device {
         params: &[I64],
         ret: Some(I64),
     };
+    /// Embedder-only layout-preserving reshape: (handle, integer shape list) -> handle.
+    pub const TENSOR_RESHAPE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_reshape",
+        params: &[I64, Ptr],
+        ret: Some(I64),
+    };
+    /// Embedder-only logical materialization into fresh storage: (handle) -> handle.
+    pub const TENSOR_MATERIALIZE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_materialize",
+        params: &[I64],
+        ret: Some(I64),
+    };
     /// Copy one tensor into another's existing storage: (destination, source) -> void.
     /// The bridge snapshots source values before writing, preserves destination identity, and
     /// routes each write through tensor residency so a subsequent device call uploads them.
@@ -2012,6 +2024,8 @@ pub mod device {
             TENSOR_MATMUL.name,
             TENSOR_STORE.name,
             TENSOR_DUPLICATE.name,
+            TENSOR_RESHAPE.name,
+            TENSOR_MATERIALIZE.name,
             DEVICE_CALL.name,
             DEVICE_TRY_CALL.name,
         ]

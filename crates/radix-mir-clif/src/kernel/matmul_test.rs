@@ -19,19 +19,30 @@ fn product_kernel_with_uses(
     forwards: usize,
     reads_output: bool,
 ) -> Result<super::LaneKernelJit, String> {
+    product_kernel_with_codec(vector, returned, forwards, reads_output, false)
+}
+
+fn product_kernel_with_codec(
+    vector: bool,
+    returned: bool,
+    forwards: usize,
+    reads_output: bool,
+    bf16: bool,
+) -> Result<super::LaneKernelJit, String> {
     let mut types = TypeTable::new();
+    let bf16_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::BF16);
     let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
-    let mut tensor = |dims: &[u64]| {
+    let mut tensor = |dims: &[u64], element| {
         let axes = dims
             .iter()
             .map(|n| types.intern_index(IndexExpr::Literal(*n)))
             .collect();
         let shape = types.intern_index(IndexExpr::Tuple(axes));
-        MirType::semantic(types.tensor_with_shape(f32_ty, shape))
+        MirType::semantic(types.tensor_with_shape(element, shape))
     };
-    let a = tensor(&[2, 3]);
-    let b = tensor(if vector { &[3] } else { &[3, 2] });
-    let out = tensor(if vector { &[2] } else { &[2, 2] });
+    let a = tensor(&[2, 3], if bf16 { bf16_ty } else { f32_ty });
+    let b = tensor(if vector { &[3] } else { &[3, 2] }, f32_ty);
+    let out = tensor(if vector { &[2] } else { &[2, 2] }, f32_ty);
     let void = MirType::semantic(types.primitive(Primitive::Vacuum));
     let span = Span::default();
     let temp = MirPlace {
@@ -156,7 +167,11 @@ fn product_kernel_with_uses(
     .expect("product MIR");
     let mut bindings = vec![
         BindingFact::Tensor {
-            codec: CellCodec::F32,
+            codec: if bf16 {
+                CellCodec::Bf16
+            } else {
+                CellCodec::F32
+            },
             extent_args: vec![3, 4],
         },
         BindingFact::Tensor {
@@ -223,7 +238,15 @@ enum BadInput {
 }
 
 fn run(vector: bool, returned: bool, bad: BadInput) -> ([u32; 3], Vec<f32>) {
-    let kernel = product_kernel(vector, returned);
+    run_with_codec(vector, returned, bad, false)
+}
+
+fn run_with_codec(vector: bool, returned: bool, bad: BadInput, bf16: bool) -> ([u32; 3], Vec<f32>) {
+    let kernel = if bf16 {
+        product_kernel_with_codec(vector, returned, 1, false, true).expect("mixed product compiles")
+    } else {
+        product_kernel(vector, returned)
+    };
     let a = [1.0_f32, -2.0, 3.0, 4.0, 5.0, -6.0];
     let b = [2.0_f32, 3.0, 4.0, 5.0, 6.0, 7.0];
     let mut output = vec![99.0_f32; if vector { 2 } else { 4 }];
@@ -263,7 +286,12 @@ fn run(vector: bool, returned: bool, bad: BadInput) -> ([u32; 3], Vec<f32>) {
         }
         _ => {}
     }
-    let mut args = vec![read(&a), read(b), read(&output)];
+    let packed = a.map(|v| u16::try_from(v.to_bits() >> 16).expect("BF16 cell"));
+    let mut args = vec![
+        if bf16 { read(&packed) } else { read(&a) },
+        read(b),
+        read(&output),
+    ];
     if matches!(bad, BadInput::ZeroInner) {
         args[0].len = 0;
         args[1].len = 0;
@@ -271,7 +299,7 @@ fn run(vector: bool, returned: bool, bad: BadInput) -> ([u32; 3], Vec<f32>) {
     args[2].scratch = output.as_mut_ptr().cast();
     args[2].element = 4;
     if matches!(bad, BadInput::Truncated) {
-        args[0].len -= 4;
+        args[0].len -= if bf16 { 2 } else { 4 };
     }
     let extent_count = extents.len()
         - if returned {
@@ -352,4 +380,28 @@ fn a_product_tail_reading_written_output_declines_instead_of_reading_stale_snaps
         .err()
         .expect("scratch reads need a proof");
     assert!(error.contains("requires a bare product body"));
+}
+
+#[test]
+fn mixed_bf16_products_use_two_byte_weights_and_checked_shapes() {
+    for vector in [false, true] {
+        for returned in [false, true] {
+            let (status, output) = run_with_codec(vector, returned, BadInput::None, true);
+            assert_eq!(status[0], abi::STATUS_OK);
+            assert_eq!(
+                output,
+                if vector {
+                    vec![8.0, -1.0]
+                } else {
+                    vec![12.0, 14.0, -8.0, -5.0]
+                }
+            );
+            let (status, output) = run_with_codec(vector, returned, BadInput::Truncated, true);
+            assert_eq!(status[0], abi::STATUS_FATAL);
+            assert!(output.iter().all(|value| *value == 99.0));
+            let (status, output) = run_with_codec(vector, returned, BadInput::ZeroInner, true);
+            assert_eq!(status[0], abi::STATUS_OK);
+            assert!(output.iter().all(|value| *value == 0.0));
+        }
+    }
 }

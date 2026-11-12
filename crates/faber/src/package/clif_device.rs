@@ -1240,6 +1240,11 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_SET.name, tensor_set as *const u8),
         (device::TENSOR_FILL.name, tensor_fill as *const u8),
         (device::TENSOR_COPY_INTO.name, tensor_copy_into as *const u8),
+        (device::TENSOR_RESHAPE.name, tensor_reshape as *const u8),
+        (
+            device::TENSOR_MATERIALIZE.name,
+            tensor_materialize as *const u8,
+        ),
         (device::TENSOR_SUM.name, tensor_sum as *const u8),
         (
             device::SPARSE_NONZERO_COUNT.name,
@@ -2989,6 +2994,55 @@ unsafe extern "C" fn tensor_duplicate(arena: *const Arena, handle: i64) -> i64 {
         collect_if_due(arena, state, &[handle]);
         tensor_handle(state, &tensor)
     })
+}
+
+/// Share storage without forcing a device-resident tensor back to the host.
+///
+/// # Safety
+/// The arena, tensor handle, and integer shape list are live for the call.
+unsafe extern "C" fn tensor_reshape(arena: *const Arena, handle: i64, shape: *mut List) -> i64 {
+    // SAFETY: generated code passes its live root arena.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        use radix_runtime_contract::tensor::{ERR_FORMA_ELEMENT_COUNT, ERR_FORMA_RESHAPE_COUNT};
+        collect_if_due(arena, state, &[handle]);
+        let shape = shape_from_list(arena, shape, ERR_FORMA_RESHAPE_COUNT);
+        let source = lookup_tensor(arena, state, handle);
+        let source = source.borrow();
+        let count = source
+            .logical_len()
+            .unwrap_or_else(|| trap(arena, "tensor reshape input layout is invalid"));
+        match tensor_shape_element_count(&shape) {
+            Some(expected) if expected == count => {}
+            Some(_) => trap(arena, ERR_FORMA_ELEMENT_COUNT),
+            None => trap(arena, ERR_ELEMENT_COUNT_OVERFLOW),
+        }
+        let view = source
+            .reshaped_view(shape)
+            .unwrap_or_else(|| trap(arena, "tensor reshape requires a layout-preserving view"));
+        tensor_handle(state, &Rc::new(RefCell::new(view)))
+    })
+}
+
+/// Materialize a view using the shared typed deep-copy path, not a boxed cell walk.
+///
+/// # Safety
+/// The arena and tensor handle are live for the call.
+unsafe extern "C" fn tensor_materialize(arena: *const Arena, handle: i64) -> i64 {
+    // SAFETY: generated code passes its live root arena.
+    let arena_ref = unsafe { &*arena };
+    with_bridge(arena_ref, |state| {
+        let source = lookup_tensor(arena_ref, state, handle);
+        let source = source.borrow();
+        if source.has_unresolved_edge_shift() {
+            trap(
+                arena_ref,
+                "tensor materialize cannot escape unresolved shifted edges",
+            );
+        }
+    });
+    // SAFETY: the same live arena and registered tensor handle.
+    unsafe { tensor_duplicate(arena, handle) }
 }
 
 /// Read a tensor's extents as a fresh list of integer cells, one per axis in axis order.
