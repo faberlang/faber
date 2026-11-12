@@ -73,7 +73,7 @@ mod wide;
 pub(crate) use convert::{
     byte_element, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion, member_tests,
     numeric_conversion, sequence_conversion, tensor_array_conversion, tensor_integer_store,
-    u64_to_trapping_int, wrapping_u64_to_u64,
+    tensor_representation_conversion, u64_to_trapping_int, wrapping_u64_to_u64,
 };
 /// Entry-surface selection implemented in `lower/jit.rs`.
 pub(crate) use jit::EntryMode;
@@ -263,7 +263,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::Applied(base, _) if matches!(resolve(table, *base), Type::Struct(_)) => {
             Ok(Rep::Record)
         }
-        Type::Map(key, value) => {
+        Type::Map(key, value) | Type::Ledger(key, value) => {
             rep_of(table, MirType::semantic(*key))?;
             rep_of(table, MirType::semantic(*value))?;
             Ok(Rep::Map)
@@ -297,6 +297,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         | Type::Vector(element, _)
         | Type::Array(element)
         | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. }
         | Type::Cursor(element)
         | Type::Queue(element) => {
             rep_of(table, MirType::semantic(*element))?;
@@ -324,6 +325,18 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         ) => Ok(Rep::Opt),
         Type::Primitive(Primitive::Instans) | Type::SizedInstans(_) => Ok(Rep::Ins),
         Type::Primitive(Primitive::Vacuum | Primitive::Numquam) => Ok(Rep::Unit),
+        Type::RangedInt { width, lo, hi, .. }
+            if width.integer_range().is_some()
+                && i64::try_from(*lo).is_ok()
+                && i64::try_from(*hi).is_ok()
+                && hi
+                    .checked_sub(*lo)
+                    .and_then(|span| span.checked_add(1))
+                    .and_then(|span| i64::try_from(span).ok())
+                    .is_some() =>
+        {
+            Ok(Rep::Int)
+        }
         Type::SizedNumeric(Primitive::Numerus, width) => match width {
             NumericWidth::I8
             | NumericWidth::I16
@@ -350,14 +363,15 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         // A scalar tensor is a bridge registry handle; the element selects the storage
         // kind both the creation call and the bridge agree on (BF16 stays boxed). A vector element whose lanes
         // are one dense scalar is also a bridge handle: the storage keeps boxed vectors, as
-        // the interpreter's construction does. Sparse and atomic device values have
-        // no bridge carrier and keep falling through.
+        // the interpreter's construction does. Sparse tensors use the same scalar-cell
+        // carrier as the runner; atomic values keep falling through.
         Type::Tensor(element, _)
             if tensor_kind_code(table, *element).is_some()
                 || dense_vector_lanes(table, *element).is_some() =>
         {
             Ok(Rep::Tensor)
         }
+        Type::Sparsa(element, _) if tensor_kind_code(table, *element).is_some() => Ok(Rep::Tensor),
         _ => Err(Decline::new("non-scalar value")),
     }
 }
@@ -1071,7 +1085,9 @@ impl FunctionLower<'_, '_> {
                     self.construct_environment(destination, id, aggregate)
                 }
                 MirAggregateKind::Tensor => self.construct_empty_tensor(destination, aggregate),
-                MirAggregateKind::SparseTensor => Err(Decline::new("aggregate construction")),
+                MirAggregateKind::SparseTensor => {
+                    self.construct_sparse_tensor(destination, aggregate)
+                }
             },
         }
     }

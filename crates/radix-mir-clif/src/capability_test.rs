@@ -306,6 +306,13 @@ fn sparse_tensor_type_names_its_clif_policy_refusal() {
     assert_eq!(verdict.gaps().len(), 1);
     assert_eq!(verdict.gaps()[0].shape(), "sparse tensor");
     assert_eq!(verdict.gaps()[0].slug(), SLUG_CLIF_POLICY);
+
+    let route = crate::capability::DeviceRoute::default();
+    let verdict = crate::capability::classify_with_types_and_device(&program, &types, &route);
+    assert!(
+        verdict.is_capable(),
+        "sparse values use the host tensor bridge: {verdict:?}"
+    );
 }
 
 #[test]
@@ -1685,6 +1692,31 @@ fn host_decimal_tensor_route_admits_element_access() {
     assert!(
         verdict.is_capable(),
         "decimal tensor bridge shapes: {verdict:?}"
+    );
+}
+
+#[test]
+fn clif_admits_a_ledger_of_supported_key_and_value_types() {
+    let mut types = TypeTable::new();
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let ledger = MirType::semantic(types.ledger(text, number));
+    let program = single_function(FunctionShape {
+        params: vec![param(0, ledger)],
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    assert!(
+        verdict.is_capable(),
+        "supported ledger should lower: {verdict:?}"
     );
 }
 

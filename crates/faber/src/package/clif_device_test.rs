@@ -14,6 +14,155 @@ use super::*;
 use crate::package::LIBRARY_CACHE_BUILDS;
 use crate::package::mir::run_package_on_cpu_device_session;
 
+#[test]
+fn genus_field_tags_resolve_scalar_alias_chains() {
+    use radix_types::{DefId, NumericWidth, Primitive, Type, TypeTable};
+
+    let mut types = TypeTable::new();
+    let mut carriers = vec![
+        (
+            types.sized_numeric(Primitive::Fractus, NumericWidth::F32),
+            abi::TAG_FLOAT32,
+        ),
+        (
+            types.sized_numeric(Primitive::Fractus, NumericWidth::F64),
+            abi::TAG_FLOAT,
+        ),
+        (types.primitive(Primitive::Fractus), abi::TAG_FLOAT),
+        (types.primitive(Primitive::Numerus), abi::TAG_INT),
+        (types.primitive(Primitive::Bivalens), abi::TAG_BOOL),
+        (types.primitive(Primitive::Textus), abi::TAG_TEXT),
+    ];
+    for width in [
+        NumericWidth::I8,
+        NumericWidth::I16,
+        NumericWidth::I32,
+        NumericWidth::I64,
+        NumericWidth::U8,
+        NumericWidth::U16,
+        NumericWidth::U32,
+        NumericWidth::U64,
+    ] {
+        carriers.push((types.sized_numeric(Primitive::Numerus, width), abi::TAG_INT));
+    }
+    for (carrier, tag) in carriers {
+        let alias = types.intern(Type::Alias(DefId(90_001), carrier));
+        let alias_chain = types.intern(Type::Alias(DefId(90_002), alias));
+        for ty in [carrier, alias, alias_chain] {
+            assert_eq!(
+                genus_field_tag(MirType::semantic(ty), &types),
+                i32::try_from(tag).ok(),
+                "aliased scalar {ty:?} must keep its carrier's cell tag"
+            );
+        }
+    }
+}
+
+#[test]
+fn genus_field_tags_do_not_admit_aliased_unsupported_carriers() {
+    use radix_types::{DefId, NumericWidth, Primitive, Type, TypeTable};
+
+    let mut types = TypeTable::new();
+    let scalar = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let list = types.intern(Type::Array(scalar));
+    let optional = types.intern(Type::Option(scalar));
+    let narrow = types.sized_numeric(Primitive::Fractus, NumericWidth::F16);
+    let record = types.intern(Type::Struct(DefId(90_003)));
+    for carrier in [list, optional, narrow, record] {
+        let alias = types.intern(Type::Alias(DefId(90_004), carrier));
+        let chain = types.intern(Type::Alias(DefId(90_005), alias));
+        for ty in [carrier, alias, chain] {
+            assert_eq!(genus_field_tag(MirType::semantic(ty), &types), None);
+        }
+    }
+}
+
+/// Preserve aliases explicitly in valid MIR: source/package normalization can erase them,
+/// which would let a source-only test miss the metadata collector's carrier mismatch.
+#[test]
+fn genus_metadata_covers_alias_fields_accepted_by_shared_layout() {
+    use radix::module::lexer::{Interner, Span};
+    use radix_mir::{
+        MirBlock, MirBlockId, MirFunction, MirFunctionId, MirLocalId, MirParam, MirParamMode,
+        MirProgram, MirTerminator, MirTerminatorKind, MirValidationContext, ValidatedMir,
+        resolve_struct_layout,
+    };
+    use radix_types::{DefId, NumericWidth, Primitive, Type, TypeTable};
+
+    let mut types = TypeTable::new();
+    let f32_type = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let i32_type = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let alias = types.intern(Type::Alias(DefId(90_001), f32_type));
+    let chain = types.intern(Type::Alias(DefId(90_002), alias));
+    let integer_alias = types.intern(Type::Alias(DefId(90_003), i32_type));
+    let def = DefId(90_004);
+    let record = MirType::semantic(types.intern(Type::Struct(def)));
+    let void = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let mut interner = Interner::new();
+    // Intern in reverse declaration order to make accidental symbol sorting observable.
+    let bias = interner.intern("bias");
+    let scale = interner.intern("scale");
+    let mut context = MirValidationContext::new(&types);
+    context.struct_fields.insert(
+        def,
+        handroll::FxHashMap::from_iter([
+            (scale, MirType::semantic(chain)),
+            (bias, MirType::semantic(integer_alias)),
+        ]),
+    );
+    context.struct_field_order.insert(def, vec![scale, bias]);
+    let layout = resolve_struct_layout(record, &context).expect("alias fields have a layout");
+    assert_eq!((layout.size, layout.align), (8, 4));
+
+    let function = MirFunctionId(7);
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: function,
+            source: None,
+            name: None,
+            params: vec![MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: record,
+                mode: MirParamMode::Owned,
+                span: Span::default(),
+            }],
+            locals: vec![],
+            temps: vec![],
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: void,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    let validated = ValidatedMir::new(program, context).expect("aliased-field MIR validates");
+    let targets = handroll::FxHashSet::from_iter([function]);
+    let specs = genus_cell_specs(&validated, &targets);
+    let spec = specs
+        .get(&function.0)
+        .and_then(|row| row[0].as_ref())
+        .expect("an admitted record's aliased fields need bridge metadata");
+    assert_eq!(spec.def, def);
+    assert_eq!(
+        spec.fields,
+        vec![
+            (scale, i32::try_from(abi::TAG_FLOAT32).expect("tag fits")),
+            (bias, i32::try_from(abi::TAG_INT).expect("tag fits")),
+        ]
+    );
+}
+
 /// A kernel program that checks its own result: it completes only if the kernel ran and the host
 /// half read its output, and it aborts on a wrong value, so no output needs capturing.
 /// The kernel is a lane kernel the native CPU lane compiler accepts, so the device session opens.

@@ -1082,7 +1082,12 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorSet
                 | MirCollectionOp::TensorFill
                 | MirCollectionOp::TensorCopyInto
-                | MirCollectionOp::TensorShape),
+                | MirCollectionOp::TensorShape
+                | MirCollectionOp::TensorRank
+                | MirCollectionOp::SparseGet
+                | MirCollectionOp::SparseSet
+                | MirCollectionOp::SparseDensify
+                | MirCollectionOp::SparseNonzeroCount),
             ) => self.tensor_collection(destination, *op, call, &call.args),
             MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) => {
                 self.tensor_matmul(destination, call, &call.args)
