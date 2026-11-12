@@ -84,6 +84,16 @@ int main(int argc, char **argv) {
         (void)faber_char_text(&arena, 0);
         return 0;
     }
+    if (argc == 2 && strcmp(argv[1], "--invalid-regex-find") == 0) {
+        faber_regex *invalid = faber_regex_literal(&arena, "(", "");
+        (void)faber_regex_find(&arena, invalid, "a");
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--invalid-regex-split") == 0) {
+        faber_regex *invalid = faber_regex_literal(&arena, "(", "");
+        (void)faber_regex_split(&arena, invalid, "a");
+        return 0;
+    }
     if (argc == 2 && strcmp(argv[1], "--overflow-capacity") == 0) {
         (void)faber_list_i64_new(&arena, INT64_C(2305843009213693952));
         return 0;
@@ -98,7 +108,7 @@ int main(int argc, char **argv) {
         faber_trap_class("runtime class test", (int)exit_class);
     }
     if (argc != 1) {
-        fprintf(stderr, "usage: faber_test [--nul-char-text | --overflow-capacity | --trap-class N]\n");
+        fprintf(stderr, "usage: faber_test [--nul-char-text | --invalid-regex-find | --invalid-regex-split | --overflow-capacity | --trap-class N]\n");
         return 2;
     }
 
