@@ -248,8 +248,8 @@ pub(crate) fn numeric_conversion(
         (Num::Int(_) | Num::Bool | Num::Float(_) | Num::Text | Num::Dec, Num::Float(_))
         | (Num::Text | Num::Float(_) | Num::Int(_), Num::Bool)
         | (Num::Text | Num::Int(_), Num::Char)
-        | (Num::Text, Num::Regex | Num::Inf)
-        | (Num::Float(_) | Num::Text | Num::Dec, Num::Dec)
+        | (Num::Text, Num::Regex)
+        | (Num::Text | Num::Float(_) | Num::Dec, Num::Inf | Num::Dec)
         | (
             Num::Float(_) | Num::Bool | Num::Text | Num::Char | Num::Nil | Num::Ins(_) | Num::Inf,
             Num::Dyn,
@@ -1993,9 +1993,12 @@ impl FunctionLower<'_, '_> {
                 let from_int = self.builder.ins().fcvt_from_sint(types::F64, int_bits);
                 let from_int = self.element_bits_unpinned(from_int, Rep::Float);
                 let bits = self.builder.ins().select(int_present, from_int, float_bits);
+                let float_value = self.element_value(bits, Rep::Float);
+                let float_value = self.round_float_cell(float_value, MirType::semantic(field_ty));
+                let bits = self.element_bits_unpinned(float_value, Rep::Float);
                 let any_present = self.builder.ins().bor(int_present, float_present);
                 let failure = scalar_failure(self, any_present);
-                Ok((bits, int_tag, failure))
+                Ok((bits, float_tag, failure))
             }
             Type::Primitive(Primitive::Bivalens) => {
                 let bool_tag = self.builder.ins().iconst(types::I32, abi::TAG_BOOL);
@@ -2396,6 +2399,8 @@ impl FunctionLower<'_, '_> {
             (Num::Ins(_), Num::Ins(code)) => self.convert_ins_ins(value, code)?,
             (Num::Ins(_), Num::Dyn) => self.convert_ins_dyn(value)?,
             (Num::Dyn, Num::Ins(code)) => self.convert_dyn_ins(value, code)?,
+            (Num::Float(_), Num::Inf) => self.convert_float_inf(conversion, value)?,
+            (Num::Dec, Num::Inf) => self.convert_dec_inf(conversion, value)?,
             (Num::Int(_), Num::Inf) => self.convert_int_inf(value)?,
             (Num::Text, Num::Inf) => self.text_to_inf(conversion, value)?,
             (Num::Inf, Num::Int(to)) => self.convert_inf_int(value, to)?,
@@ -2612,6 +2617,59 @@ impl FunctionLower<'_, '_> {
                     Failure::Static("valor to instans conversion failed"),
                 )),
             )
+        })
+    }
+
+    /// Convert a rounded binary float to an unbounded integer using the runtime's exact bignum path.
+    fn convert_float_inf(
+        &mut self,
+        conversion: &MirConversion,
+        value: Value,
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        Ok({
+            let mode = match self.rounding_mode(&conversion.params) {
+                Rounding::Floor => 0,
+                Rounding::Ceil => 1,
+                Rounding::HalfEven => 2,
+                Rounding::Trunc => 3,
+            };
+            let mode = self.builder.ins().iconst(types::I32, mode);
+            let integer = self
+                .call_runtime(&abi::INF_FROM_FLOAT, &[value, mode])?
+                .ok_or_else(|| Decline::new("inf float result"))?;
+            let status = self.parse_status()?;
+            let zero = self.builder.ins().iconst(types::I32, 0);
+            let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+            (integer, Some((failed, Failure::Code(status))))
+        })
+    }
+
+    /// Round a scale-8 decimal into its exact `i64` carrier, then widen it to `inf`.
+    fn convert_dec_inf(
+        &mut self,
+        conversion: &MirConversion,
+        value: Value,
+    ) -> Lowered<(Value, Option<(Value, Failure)>)> {
+        Ok({
+            let mode = match self.rounding_mode_or(&conversion.params, Rounding::HalfEven) {
+                Rounding::Floor => 0,
+                Rounding::Ceil => 1,
+                Rounding::HalfEven => 2,
+                Rounding::Trunc => 3,
+            };
+            let mode = self.builder.ins().iconst(types::I32, mode);
+            let low = self.builder.ins().iconst(types::I64, i64::MIN);
+            let high = self.builder.ins().iconst(types::I64, i64::MAX);
+            let rounded = self
+                .call_runtime(&abi::DEC_TO_INT, &[value, mode, low, high])?
+                .ok_or_else(|| Decline::new("decimal inf integer result"))?;
+            let status = self.parse_status()?;
+            let zero = self.builder.ins().iconst(types::I32, 0);
+            let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+            let integer = self
+                .call_runtime(&abi::INF_INT, &[rounded])?
+                .ok_or_else(|| Decline::new("inf result"))?;
+            (integer, Some((failed, Failure::Code(status))))
         })
     }
 

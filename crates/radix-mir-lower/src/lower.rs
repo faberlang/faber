@@ -64,7 +64,7 @@ use radix_semantic::{
     ConversionPair, IndexExpr, IndexId, NumericWidth, Primitive, RuntimeExtentId, RuntimeSizeBinding, ShapeRelation,
     ShapeRelationBoundary, Type, TypeId, TypeTable,
 };
-use radix_types::{MirCollectionOp, MirKernelBuiltin, SemanticMutability};
+use radix_types::{AppliedArg, MirCollectionOp, MirKernelBuiltin, SemanticMutability};
 use register_lift::LaneSource;
 use std::sync::{Arc, Mutex};
 

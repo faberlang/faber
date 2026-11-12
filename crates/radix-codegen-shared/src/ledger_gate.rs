@@ -2,8 +2,9 @@
 //!
 //! Before source emission, scan every interned type for `Type::Ledger`, including
 //! unused types. A ledger carrier must preserve insertion order, so ordinary map
-//! support is not sufficient. The Faber and interpreter target identities bypass
-//! this check; availability and actual lowering are checked elsewhere.
+//! support is not sufficient. The Faber source emitter, MIR interpreter, and
+//! Cranelift native route bypass this source-emitter gate; each route's
+//! availability and operation support are checked elsewhere.
 //!
 //! The only output is success or a structured `CodegenError` naming the type and
 //! target. No HIR traversal, diagnostic emission, file access, or execution occurs.
@@ -18,10 +19,14 @@ const ISSUE: &str = "ledger_type_unsupported_on_target";
 
 /// Target identities exempt from the ledger type scan.
 ///
-/// The Faber path preserves source form; the interpreter uses another route.
-/// This list is not a feature-availability or operation-coverage check.
+/// The Faber path preserves source form; the interpreter and Cranelift routes
+/// use separate execution paths. This is not a feature-availability or
+/// operation-coverage check.
 fn target_admits_ledger(target: Target) -> bool {
-    matches!(target, Target::HirFaber | Target::MirStepper)
+    matches!(
+        target,
+        Target::HirFaber | Target::MirStepper | Target::MirClif
+    )
 }
 
 /// Whether the type table names a ledger anywhere.

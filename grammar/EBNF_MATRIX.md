@@ -33,23 +33,23 @@ pages of the documentation site.
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| rust | 582 | 582 | 100% |
-| go | 522 | 582 | 90% |
-| ts | 582 | 582 | 100% |
-| faber | 582 | 582 | 100% |
+| rust | 588 | 588 | 100% |
+| go | 524 | 588 | 89% |
+| ts | 588 | 588 | 100% |
+| faber | 588 | 588 | 100% |
 
 **Systems lane (MIR → device/IR artifacts)**
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| llvm-text | 543 | 586 | 93% |
-| wasm-text | 458 | 586 | 78% |
-| wasm | 456 | 586 | 78% |
-| metal-text | 6 | 586 | 1% |
-| wgsl-text | 5 | 586 | 1% |
-| sexp-struct | 537 | 586 | 92% |
-| sexp | 533 | 586 | 91% |
-| runner | 512 | 586 | 87% |
+| llvm-text | 548 | 592 | 93% |
+| wasm-text | 464 | 592 | 78% |
+| wasm | 461 | 592 | 78% |
+| metal-text | 6 | 592 | 1% |
+| wgsl-text | 5 | 592 | 1% |
+| sexp-struct | 543 | 592 | 92% |
+| sexp | 539 | 592 | 91% |
+| runner | 514 | 592 | 87% |
 
 ## Keywords — application lane
 

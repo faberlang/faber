@@ -383,36 +383,38 @@ fn error_typed_function_is_capable() {
 }
 
 #[test]
-fn runtime_read_line_is_supported() {
+fn runtime_stdin_reads_are_supported() {
     let types = TypeTable::new();
     let number = ty(&types, Primitive::Numerus);
-    let (program, types) = minimal(FunctionShape {
-        params: Vec::new(),
-        locals: vec![local(0, number)],
-        temps: Vec::new(),
-        statements: vec![MirStatement {
-            kind: MirStatementKind::RuntimeCall {
-                destination: None,
-                call: MirRuntimeCall {
-                    intrinsic: MirIntrinsic::ReadLine,
-                    args: Vec::new(),
-                    return_ty: ty(&types, Primitive::Vacuum),
+    for intrinsic in [MirIntrinsic::ReadLine, MirIntrinsic::ReadAll] {
+        let (program, types) = minimal(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, number)],
+            temps: Vec::new(),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall {
+                        intrinsic: intrinsic.clone(),
+                        args: Vec::new(),
+                        return_ty: ty(&types, Primitive::Vacuum),
+                    },
                 },
-            },
-            span: sample_span(),
-        }],
-        terminator: MirTerminatorKind::Return(None),
-        return_ty: ty(&types, Primitive::Vacuum),
-        error_ty: None,
-        is_async: false,
-        is_generator: false,
-    });
+                span: sample_span(),
+            }],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: ty(&types, Primitive::Vacuum),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
 
-    let verdict = classify_with_types(&program, &types);
-    assert!(
-        verdict.is_capable(),
-        "stdin line reads are supported: {verdict:?}"
-    );
+        let verdict = classify_with_types(&program, &types);
+        assert!(
+            verdict.is_capable(),
+            "stdin read {intrinsic:?} is supported: {verdict:?}"
+        );
+    }
 }
 
 #[test]
@@ -1683,6 +1685,31 @@ fn host_decimal_tensor_route_admits_element_access() {
     assert!(
         verdict.is_capable(),
         "decimal tensor bridge shapes: {verdict:?}"
+    );
+}
+
+#[test]
+fn clif_admits_a_ledger_of_supported_key_and_value_types() {
+    let mut types = TypeTable::new();
+    let text = types.primitive(Primitive::Textus);
+    let number = types.primitive(Primitive::Numerus);
+    let ledger = MirType::semantic(types.ledger(text, number));
+    let program = single_function(FunctionShape {
+        params: vec![param(0, ledger)],
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    assert!(
+        verdict.is_capable(),
+        "supported ledger should lower: {verdict:?}"
     );
 }
 

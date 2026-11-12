@@ -1435,7 +1435,9 @@ impl FunctionLower<'_, '_> {
                 self.state.input.types,
                 self.operand_type(receiver)?.semantic_id(),
             ) {
-                Type::Map(key, _) | Type::Set(key) => MirType::semantic(*key),
+                Type::Map(key, _) | Type::Ledger(key, _) | Type::Set(key) => {
+                    MirType::semantic(*key)
+                }
                 _ => return Err(Decline::new("key access of a non-map")),
             };
             let (key, key_rep) = self.element_operand(key, key_ty)?;
@@ -2437,13 +2439,18 @@ impl FunctionLower<'_, '_> {
                 if index_rep != Rep::List {
                     return Err(Decline::new("tensor get index operand"));
                 }
+                let element = self.tensor_element_type(receiver)?;
+                if matches!(resolve(self.state.input.types, element), Type::Vector(..)) {
+                    // The bridge returns scalar/tagged carriers, while its vector cells remain
+                    // boxed Value::Vector instances that value_cell cannot transport.
+                    return Err(Decline::new("vector tensor element read"));
+                }
                 if optional {
                     let value = self
                         .call_runtime(&abi::device::TENSOR_GET_OPT, &[handle, index])?
                         .ok_or_else(|| Decline::new("optional tensor get result"))?;
                     return self.define_result(destination, Some(value), Rep::Opt);
                 }
-                let element = self.tensor_element_type(receiver)?;
                 let rep = rep_of(self.state.input.types, MirType::semantic(element))?;
                 let bits = self
                     .call_runtime(&abi::device::TENSOR_GET, &[handle, index])?

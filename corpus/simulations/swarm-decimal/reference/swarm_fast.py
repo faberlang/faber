@@ -339,9 +339,10 @@ def aim(dx, dy, dz, speed):
     d3 = smul64(dz, dz)
     n, h, l = s128_add(d1[0], d1[1], d1[2], d2[0], d2[1], d2[2])
     n, h, l = s128_add(n, h, l, d3[0], d3[1], d3[2])
-    if h == U64(0) and l == U64(0):
+    d2 = st128(n, h, l, 16)
+    if d2 == 0:
         return 0, 0, 0
-    rx = rsqrt(st128(n, h, l, 16))
+    rx = rsqrt(d2)
     s = st128(*smul64(speed, rx), 16)
     return (st128(*smul64(dx, s), 16), st128(*smul64(dy, s), 16), st128(*smul64(dz, s), 16))
 

@@ -116,6 +116,58 @@ fn policy_word_arguments_apply_their_store_at_call_sites() {
 }
 
 #[test]
+fn a_plain_wrapping_u64_sum_is_checked_when_printed_or_compared() {
+    let code = emitted(
+        "fn compare_sum(wrapping<u64> a, wrapping<u64> b) {\n    print a + b ≡ 16\n}\nfn print_sum(wrapping<u64> a, wrapping<u64> b) {\n    print a + b\n}\nmain {\n    compare_sum(18446744073709551600, 32)\n    print_sum(18446744073709551600, 32)\n}",
+    );
+    assert_eq!(code.matches("faber_add(").count(), 2, "{code}");
+    assert!(!code.contains("faber_add_wide("), "{code}");
+}
+
+#[test]
+fn modular_zero_divisors_keep_their_failure_in_printed_and_compared_expressions() {
+    let code = emitted(
+        "fn print_div(wrapping<u8> n, wrapping<u8> d) {\n    print n / d\n}\nfn print_rem(wrapping<u8> n, wrapping<u8> d) {\n    print n % d\n}\nfn compare_div(wrapping<u8> n, wrapping<u8> d) {\n    print n / d ≡ 1\n}\nmain {\n    print_div(7, 0)\n    print_rem(7, 0)\n    compare_div(7, 0)\n}",
+    );
+    assert_eq!(
+        code.matches("faber_div_wide(((int64_t)p_n), ((int64_t)p_d))")
+            .count(),
+        2,
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_rem_wide(((int64_t)p_n), ((int64_t)p_d))"),
+        "{code}"
+    );
+    assert!(
+        !code.contains("faber_div(((int64_t)p_n), ((int64_t)p_d))"),
+        "{code}"
+    );
+    assert!(
+        !code.contains("faber_rem(((int64_t)p_n), ((int64_t)p_d))"),
+        "{code}"
+    );
+}
+
+#[test]
+fn division_checks_a_wide_wrapping_sum_before_using_it() {
+    let code = emitted(
+        "fn divide_sum(wrapping<u64> a, wrapping<u64> b) {\n    let _ quotient ← (a + b) / 2\n    print quotient\n}\nmain {\n    divide_sum(18446744073709551600, 32)\n}",
+    );
+    assert!(code.contains("faber_add("), "{code}");
+    assert!(!code.contains("faber_add_wide("), "{code}");
+}
+
+#[test]
+fn wrapping_store_keeps_the_wide_intermediate_path() {
+    let code = emitted(
+        "main {\n    let wrapping<u64> full ← 18446744073709551615\n    let wrapping<u64> reduced ← full * full + 7\n    print reduced\n}",
+    );
+    assert!(code.contains("faber_mul_wide("), "{code}");
+    assert!(code.contains("faber_add_wide("), "{code}");
+}
+
+#[test]
 fn a_u64_constant_that_fits_i64_reads_exact() {
     let code = emitted("main {\n    let u64 b ← 9007199254740992\n    print b\n}");
     assert!(code.contains("((faber_i128)"), "{code}");

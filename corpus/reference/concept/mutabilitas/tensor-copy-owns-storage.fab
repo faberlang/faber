@@ -1,0 +1,33 @@
++++ toml
+term = "mutabilitas"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "sit_decl", "value_marker", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "cast_expr", "conversio_expr", "assignment", "place", "call_expr", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "binding"
+canonical = false
+summary = "A copy of a tensor owns separate storage, so writing through it leaves the original unchanged."
+syntax = "let tf32[1] a ← copy x"
+related = ["tensor", "copy", "bracket-access"]
+locale = "en"
+
++++ faber
+# A tensor copy owns its storage: stores leave the source unchanged at either rank.
+main {
+    let tf32[1] x ← [0.0] ↦ tensor<f32, [1]>
+    let tf32[1] a ← copy x
+    a[[0]] ← 1.0
+    print x[[0]]
+    print a[[0]]
+
+    let list<f32> values ← [2.0, 3.0, 4.0, 5.0]
+    let tf32[2, 2] grid ← values ↦ tensor<f32, [2, 2]>
+    let tf32[2, 2] b ← copy grid
+    b[[1, 0]] ← 9.0
+    print grid[[1, 0]]
+    print b[[1, 0]]
+}
+
++++ text stdout
+0.0
+1.0
+4.0
+9.0
