@@ -363,6 +363,12 @@ pub const READ_LINE: RuntimeSymbol = RuntimeSymbol {
     params: &[],
     ret: Some(Ptr),
 };
+/// Read all stdin through EOF, returning none only when the stream has no bytes.
+pub const READ_ALL: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_read_all",
+    params: &[],
+    ret: Some(Ptr),
+};
 /// Allocate a present optional payload: (tag, bits) -> non-null optional handle.
 /// Absence is represented separately by a null handle, not by any particular payload bits.
 pub const OPT_SOME: RuntimeSymbol = RuntimeSymbol {
@@ -2109,6 +2115,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     TEXT_FROM_RECORD,
     PRINT_TEXT,
     READ_LINE,
+    READ_ALL,
     PRINT_BITS,
     TEXT_FROM_BITS,
     TEXT_CONCAT,

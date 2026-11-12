@@ -416,6 +416,38 @@ fn runtime_read_line_is_supported() {
 }
 
 #[test]
+fn runtime_read_all_is_supported() {
+    let types = TypeTable::new();
+    let (program, types) = minimal(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: vec![MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: None,
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::ReadAll,
+                    args: Vec::new(),
+                    return_ty: ty(&types, Primitive::Vacuum),
+                },
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    assert!(
+        verdict.is_capable(),
+        "stdin whole-stream reads are supported: {verdict:?}"
+    );
+}
+
+#[test]
 fn provider_call_decline_names_the_package_route() {
     let mut interner = Interner::new();
     let module = interner.intern("norma:text");

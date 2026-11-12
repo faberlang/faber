@@ -53,7 +53,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::ffi::CStr;
 use std::ffi::c_char;
 use std::hash::{Hash, Hasher};
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::sync::Mutex;
 use std::sync::OnceLock;
 
@@ -1719,6 +1719,30 @@ pub extern "C" fn __faber_clif_v1_read_line(arena: *const Arena) -> *const Prese
         arena.put(Present {
             tag: TAG_TEXT,
             bits: text_new(arena, line.as_bytes()) as i64,
+        })
+    })
+}
+
+/// Read all stdin, returning none only when EOF precedes any bytes.
+fn read_all_from(reader: &mut impl Read) -> std::io::Result<Option<String>> {
+    let mut text = String::new();
+    reader.read_to_string(&mut text)?;
+    Ok((!text.is_empty()).then_some(text))
+}
+
+/// Read all standard input through EOF as an optional text value; empty input is none.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_read_all(arena: *const Arena) -> *const Present {
+    let text = read_all_from(&mut std::io::stdin().lock()).unwrap_or_else(|error| {
+        exit_trap(
+            &format!("stdin read failed: {error}"),
+            TrapKind::ProgramLogic,
+        )
+    });
+    text.map_or(std::ptr::null(), |text| {
+        arena.put(Present {
+            tag: TAG_TEXT,
+            bits: text_new(arena, text.as_bytes()) as i64,
         })
     })
 }

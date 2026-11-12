@@ -166,6 +166,17 @@ fn read_line_preserves_blank_lines_and_distinguishes_eof() {
 }
 
 #[test]
+fn read_all_preserves_bytes_and_distinguishes_empty_input() {
+    let mut input = std::io::Cursor::new(b"one\ntwo\n");
+    assert_eq!(
+        read_all_from(&mut input).unwrap().as_deref(),
+        Some("one\ntwo\n")
+    );
+    let mut empty = std::io::Cursor::new(b"");
+    assert_eq!(read_all_from(&mut empty).unwrap(), None);
+}
+
+#[test]
 fn dynamic_nested_map_values_keep_raw_tags_for_projection() {
     let arena = crate::test_arena_ptr();
     let outer = __faber_clif_v1_map_new(arena, 0);
