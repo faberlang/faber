@@ -38,6 +38,19 @@ fn anonymous_record_display_tracks_first_write_order() {
 }
 
 #[test]
+fn updating_integer_record_field_does_not_duplicate_display_order() {
+    let arena = crate::test_arena_ptr();
+    let empty_name = text_new(arena, b"");
+    let record = unsafe { __faber_clif_v1_record_new(arena, empty_name, 0) };
+    let count = text_new(arena, b"count");
+    unsafe {
+        __faber_clif_v1_record_set(arena, record, 0, count, TAG_INT, 1);
+        __faber_clif_v1_record_set(arena, record, 0, count, TAG_INT, 2);
+    }
+    assert_eq!(record_text(unsafe { &*record }), "{ count = 2 }");
+}
+
+#[test]
 fn list_encode_bytes_does_not_suppress_cast_lints() {
     let source = include_str!("lib.rs");
     let encoder_doc = source
@@ -302,12 +315,17 @@ fn read_line_preserves_blank_lines_and_distinguishes_eof() {
 }
 
 #[test]
-fn read_all_preserves_every_byte_and_returns_none_at_empty_eof() {
-    let mut input = std::io::Cursor::new(b"first\nsecond\n");
-    assert_eq!(
-        read_all_from(&mut input).unwrap().as_deref(),
-        Some("first\nsecond\n")
-    );
+fn read_all_preserves_every_byte_and_distinguishes_empty_input() {
+    for (bytes, expected) in [
+        (&b"one\ntwo\n"[..], "one\ntwo\n"),
+        (&b"first\nsecond\n"[..], "first\nsecond\n"),
+    ] {
+        let mut input = std::io::Cursor::new(bytes);
+        assert_eq!(
+            read_all_from(&mut input).unwrap().as_deref(),
+            Some(expected)
+        );
+    }
     let mut empty = std::io::Cursor::new(b"");
     assert_eq!(read_all_from(&mut empty).unwrap(), None);
 }
@@ -476,6 +494,47 @@ fn open_data_boxes_inf_with_canonical_integer_tags_and_exact_payloads() {
         let recovered = unsafe { inf::__faber_clif_v1_inf_unbox(arena, element) };
         assert!(!recovered.is_null());
         assert_eq!(unsafe { inf::text(recovered) }, digits);
+    }
+}
+
+#[test]
+fn anonymous_record_display_has_no_leading_name_separator() {
+    let arena = crate::test_arena_ptr();
+    let empty_name = text_new(arena, b"");
+    let field_name = text_new(arena, b"field");
+    let empty = Record {
+        name: empty_name,
+        variant: false,
+        fields: ArenaBuf::new(),
+        display_order: ArenaBuf::new(),
+    };
+    let fields = ArenaBuf::from_slice(arena, &[(field_name, TAG_INT, 9)]);
+    let one_field = Record {
+        name: empty_name,
+        variant: false,
+        fields,
+        display_order: ArenaBuf::from_slice(arena, &[0]),
+    };
+    assert_eq!(record_text(&empty), "{}");
+    assert_eq!(record_text(&one_field), "{ field = 9 }");
+}
+
+#[test]
+fn map_equality_distinguishes_ordered_ledgers_from_unordered_maps() {
+    let arena = crate::test_arena_ptr();
+    let left = __faber_clif_v1_map_new(arena, 0);
+    let right = __faber_clif_v1_map_new(arena, 0);
+    let b_left = text_new(arena, b"b");
+    let a_left = text_new(arena, b"a");
+    let b_right = text_new(arena, b"b");
+    let a_right = text_new(arena, b"a");
+    unsafe {
+        __faber_clif_v1_map_set(arena, left, TAG_TEXT, b_left as i64, TAG_INT, 2);
+        __faber_clif_v1_map_set(arena, left, TAG_TEXT, a_left as i64, TAG_INT, 1);
+        __faber_clif_v1_map_set(arena, right, TAG_TEXT, a_right as i64, TAG_INT, 1);
+        __faber_clif_v1_map_set(arena, right, TAG_TEXT, b_right as i64, TAG_INT, 2);
+        assert_eq!(__faber_clif_v1_map_eq(arena, left, right), 1);
+        assert_eq!(__faber_clif_v1_ledger_eq(arena, left, right), 0);
     }
 }
 

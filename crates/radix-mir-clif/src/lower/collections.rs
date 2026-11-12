@@ -1,10 +1,10 @@
 use super::{
-    Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirAggregate,
-    MirAggregateFields, MirAggregateItem, MirAggregateKind, MirCollectionOp, MirLiftOp,
-    MirMathFunction, MirNamedOperand, MirOperand, MirPlace, MirProjection, MirRuntimeCall,
-    MirShapeCheck, MirType, Module, NumericWidth, Primitive, Rep, RuntimeSymbol, Type, TypeId,
-    TypeTable, Value, abi, convert, dense_vector_lanes, lift, rep_of, resolve, tensor_kind_code,
-    trap_text, types,
+    BlockArg, Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData,
+    MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirCollectionOp,
+    MirLiftOp, MirMathFunction, MirNamedOperand, MirOperand, MirPlace, MirProjection,
+    MirRuntimeCall, MirShapeCheck, MirType, Module, NumericWidth, Primitive, Rep, RuntimeSymbol,
+    Type, TypeId, TypeTable, Value, abi, convert, dense_vector_lanes, lift, rep_of, resolve,
+    tensor_kind_code, trap_text, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -1636,7 +1636,18 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<()> {
         let result = {
             let element = self.element_type(self.operand_type(receiver)?)?;
+            let unsigned = matches!(
+                resolve(self.state.input.types, element.semantic_id()),
+                Type::ModularWord(NumericWidth::U64)
+            );
             match rep_of(self.state.input.types, element)? {
+                Rep::Int
+                    if destination
+                        .is_some_and(|place| self.wide_slots.contains(&Self::base_slot(place))) =>
+                {
+                    let destination = destination.expect("checked sum destination");
+                    return self.collection_sum_list_wide(destination, handle, unsigned);
+                }
                 Rep::Int => (self.call_runtime(&abi::LIST_SUM_I64, &[handle])?, Rep::Int),
                 Rep::Float => (
                     self.call_runtime(&abi::LIST_SUM_F64, &[handle])?,
@@ -1648,6 +1659,61 @@ impl FunctionLower<'_, '_> {
         };
 
         self.finish_collection(destination, result)
+    }
+
+    /// Sum integer cells into an exact wide intermediate for a checked destination store.
+    fn collection_sum_list_wide(
+        &mut self,
+        destination: &MirPlace,
+        handle: Value,
+        unsigned: bool,
+    ) -> Lowered<()> {
+        let length = self
+            .call_runtime(&abi::LIST_LEN, &[handle])?
+            .ok_or_else(|| Decline::new("length result"))?;
+        let header = self.builder.create_block();
+        self.builder.append_block_param(header, types::I64);
+        self.builder.append_block_param(header, types::I128);
+        let body = self.builder.create_block();
+        let exit = self.builder.create_block();
+        self.builder.append_block_param(exit, types::I128);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let wide_zero = self.wide_const(0);
+        self.builder
+            .ins()
+            .jump(header, &[BlockArg::Value(zero), BlockArg::Value(wide_zero)]);
+        self.builder.switch_to_block(header);
+        let params = self.builder.block_params(header);
+        let index = params[0];
+        let total = params[1];
+        let more = self
+            .builder
+            .ins()
+            .icmp(IntCC::SignedLessThan, index, length);
+        self.builder
+            .ins()
+            .brif(more, body, &[], exit, &[BlockArg::Value(total)]);
+        self.builder.switch_to_block(body);
+        let bits = self
+            .call_runtime(&abi::LIST_GET, &[handle, index])?
+            .ok_or_else(|| Decline::new("list get result"))?;
+        let element = if unsigned {
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let outside = self.builder.ins().icmp(IntCC::SignedLessThan, bits, zero);
+            self.trap_if(outside, trap_text::NUMERUS_OVERFLOW)?;
+            self.builder.ins().sextend(types::I128, bits)
+        } else {
+            self.builder.ins().sextend(types::I128, bits)
+        };
+        let next_total = self.builder.ins().iadd(total, element);
+        let next_index = self.builder.ins().iadd_imm_s(index, 1);
+        self.builder.ins().jump(
+            header,
+            &[BlockArg::Value(next_index), BlockArg::Value(next_total)],
+        );
+        self.builder.switch_to_block(exit);
+        let total = self.builder.block_params(exit)[0];
+        self.define_result(destination, Some(total), Rep::Int)
     }
 
     /// Same-carrier -1/0/1 ordering; unordered floats give zero.

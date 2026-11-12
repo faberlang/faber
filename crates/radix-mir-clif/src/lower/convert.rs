@@ -334,6 +334,25 @@ pub(crate) fn numeric_conversion(
     supported.then_some(Plan { source, target })
 }
 
+/// A conversion from an optional scalar whose present payload has an ordinary numeric carrier.
+/// Open-data optionals keep their dynamic boxing semantics and are handled by `numeric_conversion`.
+pub(crate) fn optional_numeric_conversion(
+    table: &TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> Option<(TypeId, Plan)> {
+    let Type::Option(inner) = resolve(table, source) else {
+        return None;
+    };
+    if matches!(
+        resolve(table, *inner),
+        Type::Option(_) | Type::Primitive(Primitive::Json | Primitive::Valor)
+    ) {
+        return None;
+    }
+    numeric_conversion(table, *inner, target).map(|plan| (*inner, plan))
+}
+
 /// Whether an explicit conversion moves a modular `u64` pattern into an exact unsigned `u64`.
 /// This is identity on the unsigned value, but its destination must use the tracked wide carrier
 /// so subsequent arithmetic does not reinterpret the pattern as signed.
@@ -3708,6 +3727,17 @@ impl FunctionLower<'_, '_> {
             Rounding::HalfEven => self.builder.ins().nearest(value),
             Rounding::Trunc => self.builder.ins().trunc(value),
         };
+        if to.policy != IntPolicy::Trap {
+            let integer = self.builder.ins().fcvt_to_sint_sat(types::I64, rounded);
+            let carrier = IntKind {
+                policy: IntPolicy::Trap,
+                width: NumericWidth::I64,
+                low: i64::MIN,
+                high: i64::MAX,
+                ranged: false,
+            };
+            return self.int_to_int(carrier, to, integer);
+        }
         // The bounds are exact in f64: powers of two and small integers.
         #[allow(clippy::cast_precision_loss)]
         let low = self.builder.ins().f64const(to.low as f64);
@@ -3724,16 +3754,7 @@ impl FunctionLower<'_, '_> {
         // The failure flag owns range/NaN handling. A saturating instruction keeps even rejected
         // payloads defined, so recovery can select a default without a hardware conversion trap.
         let converted = self.builder.ins().fcvt_to_sint_sat(types::I64, rounded);
-        if to.policy != IntPolicy::Trap {
-            let from = IntKind {
-                policy: IntPolicy::Trap,
-                width: NumericWidth::I64,
-                low: i64::MIN,
-                high: i64::MAX,
-                ranged: false,
-            };
-            return self.int_to_int(from, to, converted);
-        }
+
         Ok((
             converted,
             Some((

@@ -4,9 +4,9 @@
 
 use super::{
     Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirCaptureMode,
-    MirOperand, MirPlace, MirPlaceBase, MirProjection, MirType, MirValue, MirValueKind,
-    NumericWidth, Primitive, Rep, Slot, Type, Value, abi, rep_of, resolve, rounds_f32, trap_text,
-    types,
+    MirConstant, MirOperand, MirPlace, MirPlaceBase, MirProjection, MirType, MirValue,
+    MirValueKind, NumericWidth, Primitive, Rep, Slot, Type, Value, abi, rep_of, resolve,
+    rounds_f32, trap_text, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -39,6 +39,19 @@ impl FunctionLower<'_, '_> {
         element: MirType,
     ) -> Lowered<(Value, Rep)> {
         let rep = rep_of(self.state.input.types, element)?;
+        if matches!(
+            resolve(self.state.input.types, element.semantic_id()),
+            Type::ModularWord(NumericWidth::U64)
+        ) && matches!(operand, MirOperand::Constant(MirConstant::UInt(_)))
+        {
+            return Ok((
+                self.bits_constant(match operand {
+                    MirOperand::Constant(constant) => constant,
+                    _ => unreachable!("matched constant above"),
+                })?,
+                rep,
+            ));
+        }
         if let (Rep::Bits(_), MirOperand::Constant(constant)) = (rep, operand) {
             return Ok((self.bits_constant(constant)?, rep));
         }
