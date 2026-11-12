@@ -419,6 +419,24 @@ fn build_and_run_emitter(
     interner: &mut Interner,
     host_tensors: bool,
 ) -> Output {
+    build_and_run_with_structs(
+        name,
+        program,
+        types,
+        interner,
+        host_tensors,
+        &radix_mir_clif::StructMeta::default(),
+    )
+}
+
+fn build_and_run_with_structs(
+    name: &str,
+    program: &MirProgram,
+    types: &TypeTable,
+    interner: &mut Interner,
+    host_tensors: bool,
+    structs: &radix_mir_clif::StructMeta,
+) -> Output {
     let route = radix_mir_clif::capability::DeviceRoute::default();
     let object = if host_tensors {
         radix_mir_clif::emit_program_with_device(
@@ -427,7 +445,7 @@ fn build_and_run_emitter(
             interner,
             Some(MirFunctionId(1)),
             ["true", "false", "none", "tuple"].map(str::to_owned),
-            &radix_mir_clif::StructMeta::default(),
+            structs,
             Some(&route),
         )
         .expect("object emission succeeds")
@@ -438,7 +456,7 @@ fn build_and_run_emitter(
             interner,
             Some(MirFunctionId(1)),
             ["true", "false", "none", "tuple"].map(str::to_owned),
-            &radix_mir_clif::StructMeta::default(),
+            structs,
         )
         .expect("object emission succeeds")
     };
@@ -486,6 +504,113 @@ fn build_and_run_emitter(
     Command::new(&executable)
         .output()
         .expect("run linked program")
+}
+
+/// Decoding an integer-valued JSON field into an f32 struct slot must apply the
+/// destination's binary32 rounding before the record is observed through a projection.
+#[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
+fn json_integer_payload_rounds_to_f32_struct_field() {
+    let (mut program, mut types) = fixture(vec![], vec![]);
+    let json = MirType::semantic(types.primitive(Primitive::Json));
+    let f32_ty =
+        MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let record_def = DefId(42);
+    let record = MirType::semantic(types.intern(Type::Struct(record_def)));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let mut interner = Interner::new();
+    let field = interner.intern("measurement");
+    let key = interner.intern("measurement");
+
+    let mut structs = radix_mir_clif::StructMeta::default();
+    structs.order.insert(record_def, vec![field]);
+    structs
+        .fields
+        .insert(record_def, [(field, f32_ty)].into_iter().collect());
+    structs.names.insert(record_def, "Measurement".to_owned());
+
+    let entry = &mut program.functions[1];
+    entry.temps.push(temp(1, boolean));
+    entry.locals = vec![
+        MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: json,
+            mutable: false,
+            span: span(),
+        },
+        MirLocal {
+            id: MirLocalId(1),
+            name: None,
+            ty: record,
+            mutable: false,
+            span: span(),
+        },
+    ];
+    let mut projected_field = MirPlace::local(MirLocalId(1));
+    projected_field
+        .projections
+        .push(MirProjection::Field(field));
+    entry.blocks[0].statements.extend([
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::local(MirLocalId(0)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Map,
+                ty: json,
+                fields: MirAggregateFields::Keyed(vec![MirKeyValueOperand {
+                    key: MirOperand::Constant(MirConstant::String(key)),
+                    value: MirOperand::Constant(MirConstant::Int(16_777_217)),
+                }]),
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(1))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: json,
+                    target_ty: record,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                return_ty: record,
+            },
+        }),
+        assign(
+            MirPlace::temp(MirTempId(1)),
+            20,
+            boolean,
+            binary(
+                MirBinOp::Eq,
+                MirOperand::Place(projected_field),
+                MirOperand::Constant(MirConstant::Float(16_777_217.0)),
+            ),
+        ),
+        nota(MirOperand::Temp(MirTempId(1)), vacuum),
+    ]);
+
+    let run = build_and_run_with_structs(
+        "json-f32-struct-field",
+        &program,
+        &types,
+        &mut interner,
+        false,
+        &structs,
+    );
+    assert!(
+        run.status.success(),
+        "exit {:?}: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\nfalse\n"
+    );
 }
 
 #[test]
@@ -863,6 +988,130 @@ fn nested_dynamic_map_projects_after_recovery_capable_unboxing() {
         String::from_utf8_lossy(&run.stdout),
         "3628800\n1.5\ntrue\n1\n",
         "nested map projection must read the raw nested map after valor unboxing"
+    );
+}
+
+#[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
+fn boxed_collection_record_round_trips_as_the_same_record() {
+    let (mut program, mut types) = fixture(vec![], vec![]);
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let list = MirType::semantic(types.array(number.semantic_id()));
+    let value = MirType::semantic(types.primitive(Primitive::Valor));
+    let definition = DefId(91);
+    let record = MirType::semantic(types.intern(Type::Struct(definition)));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let mut interner = Interner::new();
+    let field = interner.intern("samples");
+
+    let entry = &mut program.functions[1];
+    entry.locals = [list, record, value, record]
+        .into_iter()
+        .enumerate()
+        .map(|(id, ty)| MirLocal {
+            id: MirLocalId(u32::try_from(id).expect("four local ids fit")),
+            name: None,
+            ty,
+            mutable: false,
+            span: span(),
+        })
+        .collect();
+    entry.temps.push(temp(1, number));
+    let mut decoded_samples = MirPlace::local(MirLocalId(3));
+    decoded_samples
+        .projections
+        .push(MirProjection::Field(field));
+    entry.blocks[0].statements.extend([
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::local(MirLocalId(0)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Array,
+                ty: list,
+                fields: MirAggregateFields::Ordered(vec![
+                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(4))),
+                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(9))),
+                ]),
+            },
+        }),
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::local(MirLocalId(1)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Struct(definition),
+                ty: record,
+                fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                    name: field,
+                    value: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                }]),
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(2))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: record,
+                    target_ty: value,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                return_ty: value,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(3))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: value,
+                    target_ty: record,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(2)))],
+                return_ty: record,
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::temp(MirTempId(1))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
+                args: vec![MirOperand::Place(decoded_samples)],
+                return_ty: number,
+            },
+        }),
+        nota(MirOperand::Temp(MirTempId(1)), vacuum),
+    ]);
+
+    let mut structs = radix_mir_clif::StructMeta::default();
+    structs.order.insert(definition, vec![field]);
+    structs
+        .fields
+        .insert(definition, [(field, list)].into_iter().collect());
+    structs.names.insert(definition, "Samples".to_owned());
+
+    let run = build_and_run_with_structs(
+        "boxed-collection-record-round-trip",
+        &program,
+        &types,
+        &mut interner,
+        false,
+        &structs,
+    );
+    assert!(
+        run.status.success(),
+        "exit {:?}: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\n2\n",
+        "unboxing the same nominal record must preserve its collection field"
     );
 }
 

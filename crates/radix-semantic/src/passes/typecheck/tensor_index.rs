@@ -287,16 +287,12 @@ pub(super) fn apply_tensor_intrinsic_shape_constraints(
     }
 }
 
-/// Constrain axis-zero `sectio(start, end[, step])` when rank is available and
-/// endpoints/step are unsigned integer literals. Missing step means one.
-/// Non-literal endpoints, reversed bounds, zero step, or unknown rank leave the
-/// result unconstrained; equal endpoints produce a zero-length first axis. This
-/// computes a length, not a proof that the window lies inside the receiver.
+/// Constrain axis-zero `sectio(start, end[, step])`, preserving the receiver rank.
 ///
-/// # Panics
-///
-/// Panics if a tensor receiver reaches argument indexing with fewer than two arguments.
-/// The shape-rule dispatcher enforces that minimum before calling this helper.
+/// Literal nonnegative ordered endpoints and a positive literal/default step
+/// determine the first extent. Otherwise that extent is witnessed by the result
+/// carrier itself, including invalid windows whose success path is unreachable.
+/// This records shape, not a bounds proof; the checked call owns the error exit.
 fn constrain_sectio_result_shape(
     checker: &mut TypeChecker<'_>,
     receiver_ty: TypeId,
@@ -307,24 +303,38 @@ fn constrain_sectio_result_shape(
     let Some(input_shape) = tensor_shape_id(checker, receiver_ty) else {
         return;
     };
-    let (Some(start), Some(end)) = (
-        static_number_literal(&args[0].expr),
-        static_number_literal(&args[1].expr),
-    ) else {
+    let bounds = args.first().zip(args.get(1)).and_then(|(start, end)| {
+        static_number_literal(&start.expr).zip(static_number_literal(&end.expr))
+    });
+    let step = args
+        .get(2)
+        .map_or(Some(1), |step| static_number_literal(&step.expr));
+    if let (Some((start, end)), Some(step)) = (bounds, step)
+        && let Some(output) = sectio_axis0_shape(checker, input_shape, start, end, step)
+    {
+        checker.constrain_index_equal(result_shape, output, span);
+        return;
+    }
+    let Some(call) = checker.current_shape_call else {
         return;
     };
-    let step = match args.get(2) {
-        Some(step) => {
-            let Some(step) = static_number_literal(&step.expr) else {
-                return;
-            };
-            step
-        }
-        None => 1,
+    let resolved = checker.resolve_index(input_shape);
+    let mut dims = match checker.types.get_index(resolved).clone() {
+        IndexExpr::Tuple(dims) if !dims.is_empty() => dims,
+        IndexExpr::Literal(_)
+        | IndexExpr::Runtime(_)
+        | IndexExpr::Affine { .. }
+        | IndexExpr::Divide { .. } => vec![resolved],
+        _ => return,
     };
-    if let Some(output) = sectio_axis0_shape(checker, input_shape, start, end, step) {
-        checker.constrain_index_equal(result_shape, output, span);
-    }
+    dims[0] = checker
+        .types
+        .intern_index(IndexExpr::Runtime(RuntimeExtentId::ExpressionAxis {
+            expression: call.0,
+            axis: 0,
+        }));
+    let output = checker.types.intern_index(IndexExpr::Tuple(dims));
+    checker.constrain_index_equal(result_shape, output, span);
 }
 
 /// Resolve and strictly unify two indices in the checker's inference state.
@@ -900,6 +910,50 @@ pub(super) enum StaticIndexRange {
         /// Zero-based receiver axis; the generic coordinate scan reports the first failure.
         axis: usize,
     },
+}
+
+/// Classify a tensor axis-zero slice against a literal receiver extent.
+///
+/// A proof requires literal start/end bounds, a known axis-zero extent, and (when
+/// supplied) a positive literal step. Unknown evidence retains the ordinary
+/// failable-call requirement; contradicted windows also retain that requirement
+/// so a handler can receive the requested bounds instead of a static rejection.
+pub(super) fn classify_static_tensor_slice(
+    checker: &mut TypeChecker<'_>,
+    receiver_ty: TypeId,
+    args: &[radix_hir::HirCallArg],
+) -> StaticIndexRange {
+    let resolved = checker.resolve_inferred_type(receiver_ty);
+    let (_, payload) = checker.types.peel_access_marker(resolved);
+    let Type::Tensor(_, shape) = checker.types.get(payload).clone() else {
+        return StaticIndexRange::Unknown;
+    };
+    let Some(bound) = static_tensor_bounds(checker, shape).first().copied() else {
+        return StaticIndexRange::Unknown;
+    };
+    let (Some(start_arg), Some(end_arg)) = (args.first(), args.get(1)) else {
+        return StaticIndexRange::Unknown;
+    };
+    if args
+        .get(2)
+        .is_some_and(|arg| static_signed_number_literal(&arg.expr).is_none_or(|step| step <= 0))
+    {
+        return StaticIndexRange::Unknown;
+    }
+    let (Some(start), Some(end)) = (
+        static_signed_number_literal(&start_arg.expr),
+        static_signed_number_literal(&end_arg.expr),
+    ) else {
+        return StaticIndexRange::Unknown;
+    };
+    if start < 0 || start > end || u128::try_from(end).map_or(true, |end| end > u128::from(bound)) {
+        return StaticIndexRange::OutOfRange {
+            indices: vec![start, end],
+            bound,
+            axis: 0,
+        };
+    }
+    StaticIndexRange::InRange
 }
 
 /// Classify constant coordinates against literal bounded-container or tensor extents.

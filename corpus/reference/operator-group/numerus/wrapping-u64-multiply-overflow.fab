@@ -1,0 +1,24 @@
++++ toml
+term = "wrapping<u64> multiplication"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "return_clause", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "width_type_sugar", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "redde_stmt", "nota_stmt"]
+category = "arithmetic"
+summary = "A wrapping<u64> operand does not wrap a plain-typed product: its exact product traps past u64, while a wrapping destination reduces it."
+syntax = "value * 3"
+related = ["wrapping<u64>", "numerus-overflow", "numerus"]
+locale = "en"
+no_expected = "traps-by-design"
+
+[case.expect]
+exit = 70
+stderr_contains = "numerus overflow"
+
++++ faber
+fn triple(wrapping<u64> value) → int {
+    return value * 3
+}
+
+main {
+    let wrapping<u64> factor ← 9223372036854775807
+    print triple(factor)
+}

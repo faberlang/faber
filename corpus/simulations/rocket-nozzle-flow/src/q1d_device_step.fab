@@ -964,6 +964,9 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                 q1d_time.reduce_maximum(radius_partials, mut maximum_radius)
                 q1d_time.make_dt(maximum_radius, options.cfl, mut dt_lane)
                 mut f32 active_dt ← dt_lane[[0]]
+                mut bool event_clipped ← false
+                mut f64 clipped_event_time ← 0.0
+                mut f32 clipped_event_dt ← 0.0
                 if not finite_positive_f32(active_dt) {
                     batch_issue ← "q1d_device_step.invalid_cfl_timestep"
                     failed ← true
@@ -980,7 +983,10 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                     }
                     else {
                         if remaining ≤ (active_dt ↦ f64) {
-                            active_dt ← clip_remaining_f32(remaining)
+                            event_clipped ← true
+                            clipped_event_time ← next_event_time
+                            clipped_event_dt ← clip_remaining_f32(remaining)
+                            active_dt ← clipped_event_dt
                         }
                         if not finite_positive_f32(active_dt) {
                             batch_issue ← "q1d_device_step.clipped_timestep_not_positive"
@@ -1087,7 +1093,13 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                                             }
                                             elif decision.action ≡ "accept" {
                                                 let f64 next_time ← time + (decision.dt ↦ f64)
-                                                if not finite_f64(next_time) or next_time ≤ time {
+                                                # The clipped f32 step may undershoot the f64 event by one ulp.
+                                                # Snap only when this candidate was accepted without a retry.
+                                                mut f64 accepted_time ← next_time
+                                                if event_clipped and decision.dt ≡ clipped_event_dt {
+                                                    accepted_time ← clipped_event_time
+                                                }
+                                                if not finite_f64(accepted_time) or accepted_time ≤ time {
                                                     batch_issue ← "q1d_device_step.accepted_dt_did_not_advance_clock"
                                                     failed ← true
                                                     failure_termination ← "invalid_timestep"
@@ -1111,7 +1123,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                                                     }
                                                     accepted_steps ← accepted_steps + 1
                                                     segment_steps ← segment_steps + 1
-                                                    time ← next_time
+                                                    time ← accepted_time
                                                     current_spatial_ready ← false
                                                     accepted ← true
                                                 }

@@ -102,19 +102,34 @@ runtime=$radix/runtime/c
 # program includes it), and its own checks pass under the sanitizers.
 printf '#include "faber.h"\n' >"$work/header.c"
 # shellcheck disable=SC2086 # cflags is a word list on purpose
-if ! "$cc" $cflags -I "$runtime" -fsyntax-only "$work/header.c" >"$work/header.out" 2>&1; then
+if ! "$cc" $cflags -pthread -I "$runtime" -fsyntax-only "$work/header.c" >"$work/header.out" 2>&1; then
   echo "FAIL runtime: faber.h does not compile on its own"
   head -n 8 "$work/header.out"
   exit 1
 fi
 # shellcheck disable=SC2086
-if ! "$cc" $cflags -I "$runtime" -o "$work/faber_test" "$runtime/tests/faber_test.c" -lm >"$work/faber_test.out" 2>&1 \
+if ! "$cc" $cflags -pthread -I "$runtime" -o "$work/faber_test" "$runtime/tests/faber_test.c" -lm >"$work/faber_test.out" 2>&1 \
   || ! "$work/faber_test" >>"$work/faber_test.out" 2>&1; then
   echo "FAIL runtime: runtime/c/tests/faber_test.c"
   head -n 12 "$work/faber_test.out"
   exit 1
 fi
 echo "ok   runtime (faber.h, tests/faber_test.c)"
+for mode in --invalid-regex-find --invalid-regex-split; do
+  if "$work/faber_test" "$mode" >"$work/invalid_regex.out" 2>"$work/invalid_regex.err"; then
+    invalid_regex_rc=0
+  else
+    invalid_regex_rc=$?
+  fi
+  if [ "$invalid_regex_rc" -ne 70 ] \
+    || ! grep -qx 'error: regex syntax error' "$work/invalid_regex.err" \
+    || grep -qE 'runtime error:|ERROR: AddressSanitizer|AddressSanitizer:DEADLYSIGNAL' "$work/invalid_regex.err"; then
+    echo "FAIL runtime: $mode did not trap cleanly for rejected regex syntax"
+    head -n 12 "$work/invalid_regex.err"
+    exit 1
+  fi
+done
+echo "ok   runtime (invalid regex find and split trap by name)"
 # Exercise all legal sysexits values through the C runtime entry. The
 # fault-kind mapping itself is taken from the shared Rust contract by emission.
 for class in $(seq 64 77); do
@@ -176,7 +191,7 @@ for fab in "${fixtures[@]}"; do
     continue
   fi
   # shellcheck disable=SC2086 # cflags is a word list on purpose
-  if ! "$cc" $cflags -I "$runtime" -o "$work/$name" "$src" -lm >"$work/$name.cc.out" 2>&1; then
+  if ! "$cc" $cflags -pthread -I "$runtime" -o "$work/$name" "$src" -lm >"$work/$name.cc.out" 2>&1; then
     echo "FAIL $name: the C compiler rejected the program"
     head -n 8 "$work/$name.cc.out"
     fail=$((fail + 1))
@@ -242,7 +257,7 @@ if [ "$check_traps" -eq 1 ]; then
       continue
     fi
     # shellcheck disable=SC2086
-    if ! "$cc" $cflags -I "$runtime" -o "$work/$name" "$work/$name.c" -lm >"$work/$name.cc.out" 2>&1; then
+    if ! "$cc" $cflags -pthread -I "$runtime" -o "$work/$name" "$work/$name.c" -lm >"$work/$name.cc.out" 2>&1; then
       echo "FAIL $name: the C compiler rejected the program"
       head -n 8 "$work/$name.cc.out"
       fail=$((fail + 1))

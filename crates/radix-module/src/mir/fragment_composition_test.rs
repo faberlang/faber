@@ -2,7 +2,8 @@
 
 use super::{
     ExpansionBudget, FragmentCompositionError, ISSUE_CYCLE, ISSUE_EXPANSION, compose_with_metadata,
-    reject_surviving_fragment_calls_with_metadata, surviving_fragment_calls_with_metadata, with_budget_override,
+    compose_with_metadata_and_types, reject_surviving_fragment_calls_with_metadata,
+    surviving_fragment_calls_with_metadata, with_budget_override,
 };
 use crate::driver::{self, AnalyzeRequest, Config, Session};
 use crate::hir::DefId;
@@ -1426,6 +1427,107 @@ fn mut_output_composition_reaches_caller_place() {
     assert!(
         body_write_at < writeback_at,
         "callee body write must precede the caller-place writeback: {composed:#?}"
+    );
+}
+
+#[test]
+fn readonly_argument_keeps_its_value_when_another_mutref_aliases_the_same_local() {
+    let mut types = TypeTable::new();
+    let ty = f32_ty(&mut types);
+    let helper = function(
+        1,
+        FRAGMENT,
+        vec![param(0, ty), MirParam { mode: MirParamMode::MutRef, ..param(1, ty) }],
+        ty,
+        vec![
+            MirLocal { id: MirLocalId(0), name: None, ty, mutable: false, span: DEF_SPAN() },
+            MirLocal { id: MirLocalId(1), name: None, ty, mutable: true, span: DEF_SPAN() },
+        ],
+        vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Constant(crate::mir::MirConstant::Float(9.0))),
+                        ty,
+                        span: DEF_SPAN(),
+                    },
+                },
+                span: DEF_SPAN(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(0))))),
+                span: DEF_SPAN(),
+            },
+            span: DEF_SPAN(),
+        }],
+        None,
+    );
+    let entry = function(
+        0,
+        ENTRY,
+        vec![param(0, ty)],
+        ty,
+        vec![MirLocal { id: MirLocalId(1), name: None, ty, mutable: false, span: test_span() }],
+        vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![call_stmt(
+                Some(MirPlace::local(MirLocalId(1))),
+                MirFunctionId(1),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                ],
+            )],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(MirLocalId(1))))),
+                span: test_span(),
+            },
+            span: test_span(),
+        }],
+        Some(MirKernelShaderStage::Compute),
+    );
+    let mut functions = vec![entry, helper];
+    assert!(
+        compose_with_metadata_and_types(
+            &mut functions,
+            &[],
+            &roles(),
+            &MirDeviceFunctionMetadataMap::default(),
+            ExpansionBudget::DOCUMENTED_DEFAULTS,
+            None,
+            &launch_entries(),
+            &types,
+        )
+        .is_empty(),
+        "aliased mutable argument composition must succeed"
+    );
+
+    let composed = &functions[0];
+    let returned_source = composed.blocks.iter().find_map(|block| {
+        block.statements.iter().find_map(|statement| {
+            let MirStatementKind::Assign { place, value } = &statement.kind else {
+                return None;
+            };
+            if *place != MirPlace::local(MirLocalId(1)) {
+                return None;
+            }
+            match &value.kind {
+                MirValueKind::Operand(MirOperand::Place(source)) => Some(source.base.clone()),
+                _ => None,
+            }
+        })
+    });
+    assert!(
+        matches!(
+            returned_source,
+            Some(crate::mir::MirPlaceBase::Local(source))
+                if source != MirLocalId(0)
+                    && composed.locals.iter().any(|local| local.id == source)
+        ),
+        "the return must read a fresh pre-mutation snapshot, not the local written through the MutRef: {composed:#?}"
     );
 }
 
