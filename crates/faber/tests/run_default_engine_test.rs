@@ -227,6 +227,88 @@ fn vector_parameter_acceptance_cases_execute_on_the_jit_and_cpu() {
     }
 }
 
+/// Scalar aliases are transparent to the shared record layout and the host JIT. The bridge
+/// must prepare the same field tags or an admitted call traps while decoding its record cell.
+/// Source normalization may erase these aliases before metadata collection; the alias-preserving
+/// MIR test in `clif_device_test` is the red/green regression witness for that boundary.
+#[cfg(all(feature = "device-runtime", target_os = "macos"))]
+const ALIASED_GENUS_PROGRAM: &str = r#"type Scale = f32
+type Gain = Scale
+type Bias = i32
+type Count = u32
+
+class Params {
+    let Gain scale
+    let Bias bias
+    let Count small
+}
+
+@ public
+kernel affine(tensor<f32, [4]> input, Params p, mut tensor<f32, [4]> output) → void {
+    for from input at [i] thread lane let value {
+        output[[i]] ← value * p.scale + (p.bias ↦ f32) + (p.small ↦ f32)
+    }
+}
+
+main {
+    let list<f32, size 4> values ← [1.0, 2.0, 4.0, 8.0]
+    let tensor<f32, [4]> input ← values ↦ tensor<f32, [4]>
+    let Params p ← Params { small = 250, bias = -7, scale = -1.5 }
+    mut tensor<f32, [4]> output ← empty
+    affine(input, p, mut output)
+    print output[[0]]
+    print output[[1]]
+    print output[[2]]
+    print output[[3]]
+}
+"#;
+
+#[cfg(all(feature = "device-runtime", target_os = "macos"))]
+fn alias_genus_package(directory: &Path) -> PathBuf {
+    fs::create_dir(directory.join("src")).expect("alias package sources");
+    fs::write(
+        directory.join("faber.toml"),
+        "[package]\nname = \"alias-bridge\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .expect("alias package manifest");
+    fs::write(directory.join("src/main.fab"), ALIASED_GENUS_PROGRAM)
+        .expect("write alias bridge program");
+    directory.to_path_buf()
+}
+
+#[cfg(all(feature = "device-runtime", target_os = "macos"))]
+#[test]
+fn scalar_alias_genus_fields_cross_the_jit_device_bridge() {
+    let temporary = tempfile::tempdir().expect("alias bridge directory");
+    let entry = alias_genus_package(temporary.path());
+    let reference = outcome(faber().args(["run", "--device", "reference"]).arg(&entry));
+    assert_eq!(reference.status, Some(0), "{reference:?}");
+    assert_eq!(reference.stdout, b"241.5\n240.0\n237.0\n231.0\n");
+
+    let result = outcome(faber().args(["run", "--device", "metal"]).arg(&entry));
+    assert_eq!(result.status, Some(0), "{result:?}");
+    assert_eq!(result.stdout, reference.stdout, "{result:?}");
+    assert!(
+        result.stderr.starts_with("engine: clif-jit\n"),
+        "{result:?}"
+    );
+    assert!(host_notes(&result.stderr).is_empty(), "{result:?}");
+    assert!(lane_notes(&result.stderr).is_empty(), "{result:?}");
+    let stats_path = temporary.path().join("stats.json");
+    let measured = outcome(
+        faber()
+            .args(["run", "--device", "metal", "--stats-file"])
+            .arg(&stats_path)
+            .arg(&entry),
+    );
+    assert_eq!(measured.status, Some(0), "{measured:?}");
+    let stats: serde_json::Value =
+        serde_json::from_slice(&fs::read(stats_path).expect("Metal session stats"))
+            .expect("stats JSON");
+    assert_eq!(stats["device"]["runtime"]["gpu_launch_count"], 1);
+    assert_eq!(stats["device"]["runtime"]["cpu_launch_count"], 0);
+}
+
 #[test]
 fn plain_run_of_an_accepted_program_uses_clif_jit() {
     let source = air_exemplar();

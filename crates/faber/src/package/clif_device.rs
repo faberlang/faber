@@ -1027,9 +1027,15 @@ struct DispatchValueSpecs {
 
 /// The ABI cell tag a struct field's carrier uses, mirroring the generator's `cell_tag`:
 /// narrow floats carry the width-preserving tag, every scalar integer width the widened int tag.
+/// Peel aliases during metadata preparation, as the shared struct-layout resolver does; a
+/// valid aliased field must not leave an admitted record call without bridge metadata.
 fn genus_field_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
     use radix_types::{NumericWidth, Primitive, Type};
-    let tag = match table.get(ty.semantic_id()) {
+    let mut ty = ty.semantic_id();
+    while let Type::Alias(_, inner) = table.get(ty) {
+        ty = *inner;
+    }
+    let tag = match table.get(ty) {
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => abi::TAG_FLOAT32,
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64)
         | Type::Primitive(Primitive::Fractus) => abi::TAG_FLOAT,
