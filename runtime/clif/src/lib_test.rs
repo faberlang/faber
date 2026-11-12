@@ -38,6 +38,19 @@ fn anonymous_record_display_tracks_first_write_order() {
 }
 
 #[test]
+fn updating_integer_record_field_does_not_duplicate_display_order() {
+    let arena = crate::test_arena_ptr();
+    let empty_name = text_new(arena, b"");
+    let record = unsafe { __faber_clif_v1_record_new(arena, empty_name, 0) };
+    let count = text_new(arena, b"count");
+    unsafe {
+        __faber_clif_v1_record_set(arena, record, 0, count, TAG_INT, 1);
+        __faber_clif_v1_record_set(arena, record, 0, count, TAG_INT, 2);
+    }
+    assert_eq!(record_text(unsafe { &*record }), "{ count = 2 }");
+}
+
+#[test]
 fn list_encode_bytes_does_not_suppress_cast_lints() {
     let source = include_str!("lib.rs");
     let encoder_doc = source
