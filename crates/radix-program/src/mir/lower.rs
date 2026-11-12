@@ -3742,6 +3742,33 @@ pub(super) fn rewrite_statement_type_id(
                     // A source-local id can name a different carrier after linking.
                     rewrite_type_id(&mut check.ty, rewrites);
                 }
+                MirIntrinsic::FilumReduce(reduction) => {
+                    // A reduction declares its term, grouped result element and
+                    // key types beside the call, and carries its term body inline.
+                    // A kernel in an imported module that kept source-local ids
+                    // here failed validation after the merge ("filum group key
+                    // helper result is not integer": the id named an entry struct).
+                    rewrite_type_id(&mut reduction.term_ty, rewrites);
+                    for statement in &mut reduction.term_body {
+                        rewrite_statement_type_id(statement, rewrites);
+                    }
+                    if let Some(group) = &mut reduction.group {
+                        rewrite_type_id(&mut group.result_element_ty, rewrites);
+                        for key in &mut group.keys {
+                            rewrite_type_id(&mut key.key_ty, rewrites);
+                        }
+                    }
+                }
+                MirIntrinsic::Scan(scan) => {
+                    // The same declared types on a scan.
+                    rewrite_type_id(&mut scan.term_ty, rewrites);
+                    rewrite_type_id(&mut scan.result_element_ty, rewrites);
+                    if let Some(group) = &mut scan.group {
+                        for axis in &mut group.axes {
+                            rewrite_type_id(&mut axis.key_ty, rewrites);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
