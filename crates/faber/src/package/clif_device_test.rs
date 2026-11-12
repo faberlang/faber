@@ -472,6 +472,58 @@ fn integer_tensor_store_copies_checked_cells_without_aliasing_the_source() {
 }
 
 #[test]
+fn extended_tensor_arithmetic_rounds_f32_results_before_tensor_storage() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-f32-arithmetic-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let flat = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: all cells and tensors belong to this run's arena and registry.
+        let status = unsafe {
+            for value in [1.0_f64, 3.0] {
+                push_cell(
+                    arena,
+                    flat,
+                    abi::TAG_FLOAT as i32,
+                    i64::from_ne_bytes(value.to_bits().to_ne_bytes()),
+                );
+            }
+            push_cell(arena, shape, abi::TAG_INT as i32, 2);
+            let source = tensor_from_flat(arena, flat, shape, device::DENSE_KIND_F32, 0, 0, 0);
+            let result = tensor_arithmetic(
+                arena,
+                3,
+                abi::TAG_TENSOR as i32,
+                source,
+                abi::TAG_FLOAT as i32,
+                i64::from_ne_bytes(3.0_f64.to_bits().to_ne_bytes()),
+                device::DENSE_KIND_F32,
+            );
+            let actual = tensor_flatten(arena, result, abi::TAG_FLOAT as i32);
+            let cells = list_cells(arena, actual);
+            let values: Vec<f64> = cells
+                .into_iter()
+                .map(|(_, bits)| f64::from_bits(bits as u64))
+                .collect();
+            let expected = [f64::from(1.0_f32 / 3.0), 1.0];
+            i32::from(values != expected)
+        };
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        status
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
 fn extended_tensor_arithmetic_keeps_floor_signs_broadcasts_and_exact_extrema() {
     unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
         // SAFETY: run_program supplies its live arena to this entry.

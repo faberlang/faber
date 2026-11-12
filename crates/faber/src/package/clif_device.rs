@@ -2341,7 +2341,7 @@ fn value_as_int(arena: &Arena, value: &Value) -> i128 {
 }
 
 /// Build one result cell value under the result kind, applying the store width.
-#[allow(clippy::cast_precision_loss)]
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
 fn lift_result_value(arena: &Arena, kind: i64, float: Option<f64>, int: Option<i128>) -> Value {
     let overflow =
         move || -> ! { trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW) };
@@ -2349,7 +2349,13 @@ fn lift_result_value(arena: &Arena, kind: i64, float: Option<f64>, int: Option<i
     match kind {
         device::DENSE_KIND_F32 | device::DENSE_KIND_F64 => {
             let value = float.or_else(|| int.map(|wide| wide as f64));
-            Value::Float(value.unwrap_or_else(|| trap(arena, "tensor lift element type mismatch")))
+            let value = value.unwrap_or_else(|| trap(arena, "tensor lift element type mismatch"));
+            let value = if kind == device::DENSE_KIND_F32 {
+                f64::from(value as f32)
+            } else {
+                value
+            };
+            Value::Float(value)
         }
         device::TENSOR_KIND_I8 | device::TENSOR_KIND_I16 | device::TENSOR_KIND_U16 => {
             let (low, high, name) = match kind {
