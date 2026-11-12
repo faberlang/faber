@@ -54,6 +54,7 @@ impl KeywordSurface for TestSurface {
             TokenKind::Magnitudo => "magnitudo",
             TokenKind::Own => "own",
             TokenKind::Sparge => "sparge",
+            TokenKind::Sit => "sit",
             TokenKind::Ut => "ut",
             _ => "kw",
         }
@@ -708,7 +709,7 @@ fn declaration_and_annotation_lists_emit_between_only() {
                 alias: Some(interner.intern("second")),
             },
         ],
-        selective: false,
+        selective: true,
         target: None,
     };
     let hir = radix_hir::HirModule {
@@ -768,10 +769,9 @@ fn declaration_and_annotation_lists_emit_between_only() {
         ),
         "declaration-block fields or variant separators drifted:\n{output}"
     );
-    // Canonical imports flatten the parser's braced form into whitespace-
-    // separated bindings.  This is a verified note for CS-1 row 10: there is
-    // no item-list comma slot in the source form emitted by this backend.
-    assert!(output.contains("importa ex \"pkg\" one two ut second"));
+    // Canonical selective imports use the same comma-separated object-pattern
+    // shape as ordinary binding destructuring.
+    assert!(output.contains("importa ex \"pkg\" sit { one, two ut second }"));
     assert_no_trailing_separator(&output);
 }
 

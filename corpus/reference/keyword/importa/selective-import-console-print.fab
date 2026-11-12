@@ -1,12 +1,12 @@
 +++ toml
 term = "importa"
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "selective_import", "import_value_binding", "incipit_stmt", "fixum_decl", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "selective_import", "object_pattern", "pattern_property", "import_value_binding", "incipit_stmt", "fixum_decl", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
 category = "package"
 canonical = false
 summary = "Importing norma:console's print gives a callable print(string): print(\"§\"(x)) formats in the caller's file and writes one line."
-syntax = "import from \"norma:console\" const print"
-related = ["importa", "fixum", "nota"]
+syntax = "import from \"norma:console\" let { print }"
+related = ["importa", "sit", "nota"]
 locale = "en"
 
 +++ faber
@@ -31,7 +31,7 @@ locale = "en"
 # See also: importa, nota
 # =============================================================================
 
-import from "norma:console" const print
+import from "norma:console" let { print }
 
 main {
     print("hello")
