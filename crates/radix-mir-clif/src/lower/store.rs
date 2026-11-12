@@ -4,9 +4,9 @@
 use super::{
     BitsWidth, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirConversion, MirOperand,
     MirPlace, MirType, NumericWidth, Primitive, Reduction, Rep, StorePolicy, TrapCode, Type, Value,
-    abi, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion, numeric_conversion,
-    rep_of, resolve, sequence_conversion, tensor_array_conversion, tensor_integer_store, types,
-    u64_to_trapping_int, wrapping_u64_to_u64,
+    Variable, abi, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion,
+    numeric_conversion, rep_of, resolve, sequence_conversion, tensor_array_conversion,
+    tensor_integer_store, types, u64_to_trapping_int, wrapping_u64_to_u64,
 };
 
 impl FunctionLower<'_, '_> {
@@ -466,6 +466,14 @@ impl FunctionLower<'_, '_> {
         }
         let (value, rep) = self.scalar_wide(argument)?;
         let (variable, slot_rep) = self.place_slot(destination)?;
+        if rep == Rep::Inf && slot_rep == Rep::Int {
+            return self.inf_int_store(site, conversion.target_ty, value, variable);
+        }
+        if rep == Rep::Int && slot_rep == Rep::Inf {
+            let big = self.inf_operand(value, rep)?;
+            self.builder.def_var(variable, big);
+            return Ok(());
+        }
         let wide_slot = self.wide_slots.contains(&Self::base_slot(destination));
         let (value, rep) = if rep == Rep::Int && slot_rep == Rep::Dec {
             (self.decimal_operand(value, rep, true)?, Rep::Dec)
@@ -501,6 +509,89 @@ impl FunctionLower<'_, '_> {
             stored
         };
         self.define_slot(variable, stored);
+        Ok(())
+    }
+
+    /// Narrow an inf into a trapping integer slot, retaining the exact store identity on failure.
+    fn inf_int_store(
+        &mut self,
+        site: &radix_hir::HirStoreSite,
+        target: MirType,
+        value: Value,
+        variable: Variable,
+    ) -> Lowered<()> {
+        let width = match resolve(self.state.input.types, target.semantic_id()) {
+            Type::Primitive(Primitive::Numerus) => NumericWidth::I64,
+            Type::SizedNumeric(Primitive::Numerus, width) => *width,
+            _ => return Err(Decline::new("inf store into a non-trapping integer slot")),
+        };
+        let Some((low, high)) = width.integer_range() else {
+            return Err(Decline::new("inf store into an unbounded integer slot"));
+        };
+        let low = i64::try_from(low).map_err(|_| Decline::new("inf store range"))?;
+        let high = i64::try_from(high).map_err(|_| Decline::new("inf store range"))?;
+        let low = self.builder.ins().iconst(types::I64, low);
+        let high = self.builder.ins().iconst(types::I64, high);
+        let converted = self
+            .call_runtime(&abi::INF_TO_INT, &[value, low, high])?
+            .ok_or_else(|| Decline::new("inf integer store result"))?;
+        let status = self.parse_status()?;
+        let zero = self.builder.ins().iconst(types::I32, 0);
+        let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
+        self.trap_inf_store_if(failed, value, site, width)?;
+        self.builder.def_var(variable, converted);
+        Ok(())
+    }
+
+    /// Emit the contextual failure edge for an inf-to-bounded-integer implicit store.
+    fn trap_inf_store_if(
+        &mut self,
+        flag: Value,
+        value: Value,
+        site: &radix_hir::HirStoreSite,
+        width: NumericWidth,
+    ) -> Lowered<()> {
+        let slot = site
+            .slot
+            .map(|slot| self.state.input.interner.resolve(slot).to_owned());
+        let suffix = radix_mir::store_trap::store_trap_suffix(
+            site,
+            slot.as_deref(),
+            width.rust_type(),
+            false,
+        );
+        let data = self.state.string_data(suffix.as_bytes())?;
+        let global = self
+            .state
+            .module
+            .declare_data_in_func(data, self.builder.func);
+        let pointer = self.builder.ins().symbol_value(self.state.pointer, global);
+        let length = self
+            .builder
+            .ins()
+            .iconst(types::I64, i64::try_from(suffix.len()).unwrap_or(0));
+        let unsigned = self
+            .builder
+            .ins()
+            .iconst(types::I8, i64::from(width.is_unsigned_int()));
+        let trap = self.builder.create_block();
+        self.builder.set_cold_block(trap);
+        let next = self.builder.create_block();
+        self.builder.ins().brif(flag, trap, &[], next, &[]);
+        self.builder.switch_to_block(trap);
+        let reference = self.runtime_ref(&abi::TRAP_STORE_INF)?;
+        self.builder.ins().call(
+            reference,
+            &[
+                self.arena.expect("arena entry parameter"),
+                value,
+                pointer,
+                length,
+                unsigned,
+            ],
+        );
+        self.builder.ins().trap(TrapCode::unwrap_user(1));
+        self.builder.switch_to_block(next);
         Ok(())
     }
 

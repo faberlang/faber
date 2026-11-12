@@ -38,6 +38,10 @@ pub struct TriviaIndex {
     blank_before: FxHashSet<HirSourceAnchorId>,
     /// Semantic `HirId` (including lifted expression owners) to owning anchor.
     by_hir: FxHashMap<HirId, HirSourceAnchorId>,
+    /// Continuation comments keyed by the branch expression or first body node.
+    continuations: FxHashMap<HirId, Vec<HirTrivia>>,
+    /// Catch-link comments keyed by the catch binding definition.
+    continuation_defs: FxHashMap<DefId, Vec<HirTrivia>>,
     /// Semantic `DefId` (genus/implendum member) → owning anchor.
     by_def: FxHashMap<DefId, HirSourceAnchorId>,
     /// `(union DefId, shared-field ordinal)` → owning anchor.
@@ -55,6 +59,8 @@ impl Default for TriviaIndex {
             attachments: FxHashMap::default(),
             blank_before: FxHashSet::default(),
             by_hir: FxHashMap::default(),
+            continuations: FxHashMap::default(),
+            continuation_defs: FxHashMap::default(),
             by_def: FxHashMap::default(),
             by_union_shared_field: FxHashMap::default(),
             entry_start_anchor: None,
@@ -91,7 +97,23 @@ impl TriviaIndex {
         let mut by_hir = FxHashMap::default();
         let mut by_def = FxHashMap::default();
         let mut by_union_shared_field = FxHashMap::default();
+        let mut continuations = FxHashMap::default();
+        let mut continuation_defs = FxHashMap::default();
         for owner in &presentation.owners {
+            if owner.kind == radix_hir::HirTriviaOwnerKind::Continuation {
+                if let Some(trivia) = attachments.get(&owner.id) {
+                    match &owner.semantic {
+                        Some(HirOwnerRef::Hir(id)) => {
+                            continuations.insert(*id, trivia.clone());
+                        }
+                        Some(HirOwnerRef::Def(def_id)) => {
+                            continuation_defs.insert(*def_id, trivia.clone());
+                        }
+                        None => {}
+                    }
+                }
+                continue;
+            }
             match &owner.kind {
                 radix_hir::HirTriviaOwnerKind::UnionSharedField { ordinal } => {
                     if let Some(HirOwnerRef::Def(def_id)) = &owner.semantic {
@@ -113,6 +135,8 @@ impl TriviaIndex {
             attachments,
             blank_before,
             by_hir,
+            continuations,
+            continuation_defs,
             by_def,
             by_union_shared_field,
             entry_start_anchor: presentation.entry_start_anchor.clone(),
@@ -137,6 +161,21 @@ impl TriviaIndex {
         self.by_hir
             .get(&id)
             .and_then(|anchor| self.for_anchor(anchor))
+    }
+
+    /// Borrow comments attached to a conditional branch or do-while continuation.
+    ///
+    /// The HIR identity is a nested branch expression, its first rendered body node, or the
+    /// post-test condition. These comments are emitted before the continuation keyword.
+    #[must_use]
+    pub fn for_continuation(&self, id: HirId) -> Option<&[HirTrivia]> {
+        self.continuations.get(&id).map(Vec::as_slice)
+    }
+
+    /// Borrow comments attached to a catch continuation, keyed by its binding definition.
+    #[must_use]
+    pub fn for_continuation_def(&self, def_id: DefId) -> Option<&[HirTrivia]> {
+        self.continuation_defs.get(&def_id).map(Vec::as_slice)
     }
 
     /// Whether the author left a blank line before this statement or item, with no comment

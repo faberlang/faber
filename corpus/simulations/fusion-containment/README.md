@@ -66,12 +66,32 @@ compiled-to-Rust target does run: `faber build --target rust` emits a
 cargo project whose release build executes the same workload natively,
 single-threaded — 0.29 s at 4,096 particles (summary identical to the
 device routes) and 74.4 s at 1,048,576 (wall-class counts and energy max
-identical to Metal; total steps diverge 0.105% on the Rust codegen's
-float-rounding path). That is ~7× slower than serial Numba (188 ns vs
-26 ns per particle-step; the generated code carries per-access guards)
-but ~17× faster than the interpreted CPU device projected to the same
-workload — a native CPU fallback between the two, not a Numba competitor
+identical to Metal; total steps diverge 0.105%). The numerical mismatch is
+in the Rust route's `f32` square-root lowering, not an inherent route
+characteristic; see the diagnosis below. That is ~7× slower than serial Numba
+(188 ns vs 26 ns per particle-step; the generated code carries per-access
+guards) but ~17× faster than the interpreted CPU device projected to the
+same workload — a native CPU fallback between the two, not a Numba competitor
 on this kernel-shaped loop.
+
+**Rust-route precision diagnosis (identified defect; not fixed in this unit).**
+Rebuilding the package with `target/debug/faber build --target rust
+corpus/simulations/fusion-containment` emits the Boris loop in
+`target/faber/src/main.rs`. In that output, the `f32` radius and
+field-magnitude calculations contain `((... as f64).sqrt() as f32)` (for
+example, `l_r` and `l_bmag` in the orbit loop). The source's `.radix()` calls
+use the Rust emitter's `generate_scalar_math` `f32` arm, which explicitly
+widens the input to `f64`, calls `sqrt`, then narrows to `f32`
+(`crates/radix-hir-rust/src/expr/call/intrinsics.rs`). By contrast, the
+reference's Numba Boris kernel applies `np.sqrt` to `float32` values and keeps
+the result binary32. The ordinary Boris component updates in emitted Rust are
+`f32` expressions in source order (for example,
+`let l_nx: f32 = l_vx + (l_ay * l_tz - l_az * l_ty) * l_s;`); they do not show
+widened intermediates or reordered operands. This identifies the binary64
+square-root intermediate as the Rust/kernel precision mismatch, rather than a
+missing f32 rounding store in the Boris updates or operand reordering. The
+handoff's 0.105% total-step gap is therefore a codegen defect, not a route
+characteristic; changing that lowering belongs to a later unit.
 
 **Where the 7× goes, and the ceiling for proof-driven emission**
 (receipt `receipts/perf-2026-11-04/rust-route-decomposition/`). The

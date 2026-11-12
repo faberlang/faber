@@ -1012,3 +1012,132 @@ fn tensor_row_bridge_preserves_batches_and_unrounded_normalization_cells() {
     // SAFETY: entry obeys the C ABI and does not retain its arena.
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
 }
+
+#[test]
+fn host_tensor_views_share_storage_and_integer_mean_uses_binary64() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live root arena.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("host-view-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let source = tensor_value_kind(
+            vec![Value::Int(1), Value::Int(3), Value::Int(5)],
+            Some(DenseKind::I64),
+            vec![1, 3],
+            Span::default(),
+        )
+        .expect("source tensor");
+        let empty = tensor_value_kind(Vec::new(), Some(DenseKind::I64), vec![0], Span::default())
+            .expect("empty tensor");
+        let (source, empty) = with_bridge(arena, |state| {
+            let Value::Tensor(source) = source else {
+                panic!("tensor")
+            };
+            let Value::Tensor(empty) = empty else {
+                panic!("tensor")
+            };
+            (tensor_handle(state, &source), tensor_handle(state, &empty))
+        });
+        let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+        // SAFETY: the lists and tensor handles are live in this run.
+        unsafe {
+            assert_eq!(tensor_mean(arena, source).to_bits(), 3.0_f64.to_bits());
+            assert!(tensor_mean(arena, empty).is_nan());
+            for extent in [2, 4, 3] {
+                push_cell(arena, shape, abi::TAG_INT as i32, extent);
+            }
+            let expanded = tensor_expand(arena, source, shape);
+            let transposed = tensor_transpose(arena, expanded);
+            with_bridge(arena, |state| {
+                let source = lookup_tensor(arena, state, source);
+                let expanded = lookup_tensor(arena, state, expanded);
+                let transposed = lookup_tensor(arena, state, transposed);
+                assert!(std::sync::Arc::ptr_eq(
+                    &source.borrow().data,
+                    &expanded.borrow().data
+                ));
+                assert!(std::sync::Arc::ptr_eq(
+                    &source.borrow().data,
+                    &transposed.borrow().data
+                ));
+                assert_eq!(transposed.borrow().shape, [2, 3, 4]);
+                source
+                    .borrow()
+                    .set_value_at(0, Value::Int(99))
+                    .expect("alias write");
+                assert_eq!(transposed.borrow().value_at(0), Some(Value::Int(99)));
+            });
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
+#[ignore = "focused timing receipt; run explicitly with --nocapture"]
+fn rank_one_projection_avoids_coordinate_allocation_timings() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live root arena.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("rank-one-projection-timing"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let source = tensor_value_kind(
+            vec![Value::Int(7)],
+            Some(DenseKind::I64),
+            vec![1],
+            Span::default(),
+        )
+        .expect("source tensor");
+        let source = with_bridge(arena, |state| {
+            let Value::Tensor(source) = source else {
+                panic!("tensor")
+            };
+            tensor_handle(state, &source)
+        });
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        for repeat in 0..8 {
+            for direct in [repeat % 2 == 0, repeat % 2 != 0] {
+                let start = std::time::Instant::now();
+                for _ in 0..100_000 {
+                    // SAFETY: every list and tensor handle is live in this run.
+                    let value = unsafe {
+                        if direct {
+                            tensor_get_rank1(arena, source, std::hint::black_box(0))
+                        } else {
+                            let coordinate = faber_rt_clif::__faber_clif_v1_list_new(arena);
+                            push_cell(arena, coordinate, abi::TAG_INT as i32, 0);
+                            tensor_get(arena, source, coordinate)
+                        }
+                    };
+                    assert_eq!(std::hint::black_box(value), 7);
+                }
+                let ns = start.elapsed().as_nanos() / 100_000;
+                if direct {
+                    after.push(ns);
+                } else {
+                    before.push(ns);
+                }
+            }
+        }
+        eprintln!("rank-one projection ns/read before={before:?} after={after:?}");
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}

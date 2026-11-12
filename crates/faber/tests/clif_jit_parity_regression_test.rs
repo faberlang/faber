@@ -447,3 +447,85 @@ fn small_unwrap_and_open_integer_programs_preserve_output_and_abort() {
         }
     }
 }
+
+#[test]
+fn cursor_conversation_shape_and_numeric_corpus_rows_execute_natively() {
+    let pins: serde_json::Value = serde_json::from_slice(
+        &fs::read(root().join("corpus/known-results.json")).expect("known results"),
+    )
+    .expect("valid known results");
+    for case in [
+        "corpus/behavior/route-serve/digestio-is-gone-with-the-only-kernel/main.fab",
+        "corpus/behavior/route-serve/unknown-route-stays-unrouted/main.fab",
+        "corpus/behavior/runtime-extent-itera/rank1-loops-run-with-and-without-a-coordinate/main.fab",
+        "corpus/behavior/runtime-extent-itera/zero-runtime-extent-runs-zero-iterations/main.fab",
+        "corpus/behavior/sermo-materialize/sermo-materialize-to-lista-typechecks/main.fab",
+        "corpus/behavior/sermo-materialize/sermo-materialize-to-octeti-typechecks/main.fab",
+        "corpus/behavior/slot-lift/a-negative-runtime-size-lift-is-a-named-run-time-error/main.fab",
+        "corpus/behavior/slot-lift/a-runtime-size-lift-binds-its-value/main.fab",
+        "corpus/behavior/textus-cursor/quoted-textus-cursor-collects-to-lista-littera/main.fab",
+        "corpus/behavior/textus-cursor/textus-cursor-collects-to-lista-littera/main.fab",
+        "corpus/behavior/true-division/a-literal-beside-a-word-operand-divides-from-the-constant-type/main.fab",
+        "corpus/behavior/true-division/word-division-by-zero-fails/main.fab",
+        "corpus/reference/existing-home/iuncta/tuple-record-sized-literal.fab",
+        "corpus/reference/feature/name-hole/name-hole.fab",
+        "corpus/reference/operator/transfer/transfer.fab",
+        "corpus/reference/smoke/sparsa/sparsa-codegen-smoke.fab",
+        "corpus/behavior/ascii-cursor/ascii-cursor-collects-to-lista-littera/main.fab",
+        "corpus/behavior/bounded-textus/store-over-the-bound-traps-with-the-carrier-text/main.fab",
+        "corpus/behavior/call-depth/recursion-past-the-depth-limit-is-a-named-run-time-error/main.fab",
+        "corpus/behavior/clamp/infix-clamp-runs-on-scalar-list-and-tensor/main.fab",
+        "corpus/behavior/decimal-conversio/d64-arrows-round-half-even-at-the-boundaries/main.fab",
+        "corpus/behavior/decimal-projection-compare/projected-decimal-above-the-operand-is-false/main.fab",
+        "corpus/behavior/decimal-taxonomy/tensor-media-over-integer-numerus-still-returns-f64/main.fab",
+        "corpus/behavior/duplicability/own-of-sermo-stays-legal/main.fab",
+        "corpus/behavior/element-relaxation/tensor-textus-construction-and-accipe-typecheck/main.fab",
+        "corpus/behavior/expanded-axis/bare-expande-without-axis-stays-the-ordinary-intrinsic/main.fab",
+    ] {
+        let key = case.strip_prefix("corpus/").expect("corpus path");
+        assert!(
+            pins[key]["targets"].get("clif-jit").is_none(),
+            "{case}: no failure pin"
+        );
+        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+            .args(["corpus", case, "--target", "clif-jit"])
+            .current_dir(root())
+            .stdin(Stdio::null())
+            .output()
+            .expect("run a focused corpus row");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "{case}: {stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let summary = stdout
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("corpus JSON row"))
+            .find(|row| row["type"] == "summary")
+            .expect("corpus summary row");
+        assert_eq!(summary["passed"], 1, "{case}: {stdout}");
+        assert_eq!(summary["expected_failures"], 0, "{case}: {stdout}");
+        assert_eq!(summary["status"], "pass", "{case}: {stdout}");
+    }
+}
+
+#[test]
+fn projected_decimals_compare_with_floats_without_rounding_them_to_d64() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let path = dir.path().join("decimal-order.fab");
+    fs::write(
+        &path,
+        "main {\n    let list<d64> xs ← [0.1, -0.1, 0.0]\n    let f64 positive ← 0.1\n    let f64 negative ← -0.1\n    let f64 tiny ← 0.000000000001\n    let f64 huge ← 1e100\n    print xs[0] ≺ positive\n    print positive ≻ xs[0]\n    print xs[0] ≅ positive\n    print positive ≅ xs[0]\n    print xs[1] ≻ negative\n    print negative ≺ xs[1]\n    print xs[2] ≺ tiny\n    print tiny ≻ xs[2]\n    print xs[0] ≺ huge\n    print huge ≻ xs[0]\n    print xs[0] ≤ positive\n    print positive ≥ xs[0]\n    print xs[0] ≥ positive\n    print positive ≤ xs[0]\n}\n",
+    )
+    .expect("fixture");
+    let runner = run(&path, "runner");
+    let jit = run(&path, "clif-jit");
+    assert_eq!(runner.status.code(), Some(0), "{runner:?}");
+    assert_eq!(jit.status.code(), Some(0), "{jit:?}");
+    assert_eq!(
+        runner.stdout,
+        b"true\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\nfalse\n"
+    );
+    assert_eq!(jit.stdout, runner.stdout);
+}

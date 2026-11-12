@@ -1154,3 +1154,32 @@ fn the_exit_route_opens_and_fails_closed_on_a_non_numerus_opener() {
         LeafErrorKind::InvalidArgument.variant_name().as_bytes()
     );
 }
+
+#[test]
+fn echo_text_materializes_as_one_text_frame_or_utf8_bytes() {
+    let mut conversation =
+        Conversation::open("runtime:echo").with_opener(&[Opener::Str("salve β".to_owned())]);
+    assert_eq!(conversation.strs(), Ok(vec!["salve β".to_owned()]));
+    assert_eq!(conversation.bytes(), Ok("salve β".as_bytes().to_vec()));
+    let mut conversation = Conversation::open("runtime:echo")
+        .with_opener(&[Opener::Strs(vec!["a".to_owned(), "β".to_owned()])]);
+    assert_eq!(conversation.bytes(), Ok("aβ".as_bytes().to_vec()));
+}
+
+#[test]
+fn conversation_display_does_not_serve_the_route() {
+    let handle = open("runtime:echo");
+    let text = super::__faber_clif_v1_sermo_text(crate::test_arena_ptr(), handle);
+    // SAFETY: the describe export returns a live text in the test arena.
+    assert_eq!(unsafe { crate::text_bytes(text) }, b"sermo(runtime:echo)");
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(
+        slot(&mut table, handle)
+            .expect("live conversation")
+            .conversation
+            .served
+            .is_none()
+    );
+}
