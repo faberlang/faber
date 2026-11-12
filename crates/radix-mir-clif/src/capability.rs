@@ -422,6 +422,7 @@ impl<'a> ClifCapability<'a> {
             #[allow(clippy::match_same_arms)]
             Type::Array(element)
             | Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. }
             | Type::Cursor(element)
             | Type::Queue(element) => self.type_gap(MirType::semantic(*element)),
             Type::Map(key, value) => self.map_type_gap(*key, *value),
@@ -456,6 +457,18 @@ impl<'a> ClifCapability<'a> {
             }
             Type::ModularWord(width) | Type::SaturatingWord(width)
                 if width.integer_range().is_some() =>
+            {
+                None
+            }
+            Type::RangedInt { width, lo, hi, .. }
+                if width.integer_range().is_some()
+                    && i64::try_from(*lo).is_ok()
+                    && i64::try_from(*hi).is_ok()
+                    && hi
+                        .checked_sub(*lo)
+                        .and_then(|span| span.checked_add(1))
+                        .and_then(|span| i64::try_from(span).ok())
+                        .is_some() =>
             {
                 None
             }

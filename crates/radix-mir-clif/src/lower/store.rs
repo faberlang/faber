@@ -488,23 +488,56 @@ impl FunctionLower<'_, '_> {
         value: Value,
     ) -> Lowered<Value> {
         let table = self.state.input.types;
-        let (policy, width) = match resolve(table, target.semantic_id()) {
-            Type::Primitive(Primitive::Numerus) => (StorePolicy::Trapping, NumericWidth::I64),
-            Type::SizedNumeric(Primitive::Numerus, width) => (StorePolicy::Trapping, *width),
-            Type::ModularWord(width) => (StorePolicy::Wrapping, *width),
-            Type::SaturatingWord(width) => (StorePolicy::Saturating, *width),
+        let (policy, width, ranged_bounds, ranged_type) = match resolve(table, target.semantic_id())
+        {
+            Type::Primitive(Primitive::Numerus) => {
+                (StorePolicy::Trapping, NumericWidth::I64, None, None)
+            }
+            Type::SizedNumeric(Primitive::Numerus, width) => {
+                (StorePolicy::Trapping, *width, None, None)
+            }
+            Type::ModularWord(width) => (StorePolicy::Wrapping, *width, None, None),
+            Type::SaturatingWord(width) => (StorePolicy::Saturating, *width, None, None),
+            Type::RangedInt {
+                policy,
+                width,
+                lo,
+                hi,
+            } => {
+                let name = format!(
+                    "{}<{}, {lo}‥{}>",
+                    policy.word(),
+                    width.rust_type(),
+                    hi.checked_add(1)
+                        .ok_or_else(|| Decline::new("ranged integer bound"))?
+                );
+                let policy = match policy {
+                    radix_types::IntPolicy::Trapping => StorePolicy::Trapping,
+                    radix_types::IntPolicy::Wrapping => StorePolicy::Wrapping,
+                    radix_types::IntPolicy::Saturating => StorePolicy::Saturating,
+                };
+                (policy, *width, Some((*lo, *hi)), Some(name))
+            }
             _ => return Err(Decline::new("store into a non-integer slot")),
         };
-        let Some((low, high)) = width.integer_range() else {
-            return Err(Decline::new("store into an unbounded integer slot"));
+        let (low, high) = if let Some((low, high)) = ranged_bounds {
+            (
+                i64::try_from(low).map_err(|_| Decline::new("ranged integer lower bound"))?,
+                i64::try_from(high).map_err(|_| Decline::new("ranged integer upper bound"))?,
+            )
+        } else {
+            let Some((low, high)) = width.integer_range() else {
+                return Err(Decline::new("store into an unbounded integer slot"));
+            };
+            (
+                i64::try_from(low).map_err(|_| Decline::new("store range"))?,
+                i64::try_from(high).unwrap_or(i64::MAX),
+            )
         };
-        let low = i64::try_from(low).map_err(|_| Decline::new("store range"))?;
-        // The i64 carrier cannot represent the full u64 upper range.
-        let high = i64::try_from(high).unwrap_or(i64::MAX);
         let wide = self.is_wide(value);
         match policy {
             StorePolicy::Trapping => {
-                if width == NumericWidth::I64 && !wide {
+                if ranged_bounds.is_none() && width == NumericWidth::I64 && !wide {
                     return Ok(value);
                 }
                 let below = {
@@ -517,7 +550,7 @@ impl FunctionLower<'_, '_> {
                         .ins()
                         .icmp(IntCC::SignedGreaterThan, value, bound)
                 };
-                let outside = if wide && width == NumericWidth::U64 {
+                let outside = if wide && width == NumericWidth::U64 && ranged_bounds.is_none() {
                     self.trap_if(
                         above,
                         "u64 value beyond 2^63 is not carried by the clif target",
@@ -526,7 +559,7 @@ impl FunctionLower<'_, '_> {
                 } else {
                     self.builder.ins().bor(below, above)
                 };
-                self.trap_store_if(outside, value, site, width)?;
+                self.trap_store_if(outside, value, site, width, ranged_type.as_deref())?;
                 self.narrow(value)
             }
             StorePolicy::Saturating => {
@@ -537,6 +570,9 @@ impl FunctionLower<'_, '_> {
                 self.narrow(clamped)
             }
             StorePolicy::Wrapping => {
+                if ranged_bounds.is_some() {
+                    return self.wrap_ranged_int(value, low, high);
+                }
                 let value = if wide {
                     self.builder.ins().ireduce(types::I64, value)
                 } else {
@@ -575,6 +611,7 @@ impl FunctionLower<'_, '_> {
         value: Value,
         site: &radix_hir::HirStoreSite,
         width: NumericWidth,
+        ranged_type: Option<&str>,
     ) -> Lowered<()> {
         let slot = site
             .slot
@@ -582,7 +619,7 @@ impl FunctionLower<'_, '_> {
         let suffix = radix_mir::store_trap::store_trap_suffix(
             site,
             slot.as_deref(),
-            width.rust_type(),
+            ranged_type.unwrap_or_else(|| width.rust_type()),
             false,
         );
         let trap = self.builder.create_block();

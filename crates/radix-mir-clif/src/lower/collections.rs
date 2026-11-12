@@ -556,10 +556,10 @@ impl FunctionLower<'_, '_> {
                 Rep::List,
             ) => self.collection_take_list(destination, op, args, handle),
             (MirCollectionOp::First | MirCollectionOp::Last, Rep::List) => {
-                self.collection_first_list(destination, op, handle)
+                self.collection_first_list(destination, op, receiver, handle)
             }
             (MirCollectionOp::RemoveFirst | MirCollectionOp::RemoveLast, Rep::List) => {
-                self.collection_remove_list_end(destination, op, handle)
+                self.collection_remove_list_end(destination, op, receiver, handle)
             }
             (MirCollectionOp::ReverseInPlace, Rep::List) => {
                 self.collection_reverse_list_in_place(handle)
@@ -1811,8 +1811,16 @@ impl FunctionLower<'_, '_> {
         &mut self,
         destination: Option<&MirPlace>,
         op: MirCollectionOp,
+        receiver: &MirOperand,
         handle: Value,
     ) -> Lowered<()> {
+        let nonempty = matches!(
+            resolve(
+                self.state.input.types,
+                self.operand_type(receiver)?.semantic_id(),
+            ),
+            Type::RangedArray { min, .. } if *min > 0
+        );
         let result = {
             let index = if op == MirCollectionOp::First {
                 self.builder.ins().iconst(types::I64, 0)
@@ -1823,23 +1831,63 @@ impl FunctionLower<'_, '_> {
                 let one = self.builder.ins().iconst(types::I64, 1);
                 self.builder.ins().isub(length, one)
             };
-            (
-                self.call_runtime(&abi::LIST_GET_OPT, &[handle, index])?,
-                Rep::Opt,
-            )
+            if nonempty {
+                let element = self.element_type(self.operand_type(receiver)?)?;
+                let rep = rep_of(self.state.input.types, element)?;
+                let bits = self
+                    .call_runtime(&abi::LIST_GET, &[handle, index])?
+                    .ok_or_else(|| Decline::new("list get result"))?;
+                (Some(self.element_value(bits, rep)), rep)
+            } else {
+                (
+                    self.call_runtime(&abi::LIST_GET_OPT, &[handle, index])?,
+                    Rep::Opt,
+                )
+            }
         };
 
         self.finish_collection(destination, result)
     }
 
-    /// Return the optional removed endpoint.
+    /// A ranged minimum above zero makes each successful endpoint removal nonempty; the helper
+    /// that calls this intrinsic has already rejected a removal at the minimum.
     pub(super) fn collection_remove_list_end(
         &mut self,
         destination: Option<&MirPlace>,
         op: MirCollectionOp,
+        receiver: &MirOperand,
         handle: Value,
     ) -> Lowered<()> {
-        let result = {
+        let nonempty_after = matches!(
+            resolve(
+                self.state.input.types,
+                self.operand_type(receiver)?.semantic_id(),
+            ),
+            Type::RangedArray { min, .. } if *min > 0
+        );
+        let result = if nonempty_after {
+            let element = self.element_type(self.operand_type(receiver)?)?;
+            let rep = rep_of(self.state.input.types, element)?;
+            let index = if op == MirCollectionOp::RemoveFirst {
+                self.builder.ins().iconst(types::I64, 0)
+            } else {
+                let length = self
+                    .call_runtime(&abi::LIST_LEN, &[handle])?
+                    .ok_or_else(|| Decline::new("length result"))?;
+                let one = self.builder.ins().iconst(types::I64, 1);
+                self.builder.ins().isub(length, one)
+            };
+            let bits = self
+                .call_runtime(&abi::LIST_GET, &[handle, index])?
+                .ok_or_else(|| Decline::new("list get result"))?;
+            let symbol = if op == MirCollectionOp::RemoveFirst {
+                &abi::LIST_REMOVE_FIRST
+            } else {
+                &abi::LIST_REMOVE_LAST
+            };
+            self.call_runtime(symbol, &[handle])?;
+            (Some(self.element_value(bits, rep)), rep)
+        } else {
             let symbol = if op == MirCollectionOp::RemoveFirst {
                 &abi::LIST_REMOVE_FIRST
             } else {
