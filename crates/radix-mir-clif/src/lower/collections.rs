@@ -3101,7 +3101,18 @@ impl FunctionLower<'_, '_> {
             MirLiftOp::Min => 8,
             _ => return Err(Decline::new("tensor lift operator")),
         };
-        let symbol = if matches!(call.intrinsic, radix_mir::MirIntrinsic::Collection(_)) {
+        // Only legacy arithmetic methods preserve unrounded intermediates.
+        // Other collection operations (including clamp) retain the lifted width policy.
+        let symbol = if matches!(
+            call.intrinsic,
+            radix_mir::MirIntrinsic::Collection(
+                MirCollectionOp::TensorAdd
+                    | MirCollectionOp::TensorSub
+                    | MirCollectionOp::TensorMul
+                    | MirCollectionOp::TensorDiv
+                    | MirCollectionOp::TensorNeg
+            )
+        ) {
             &abi::device::TENSOR_METHOD
         } else if op <= 2 {
             &abi::device::TENSOR_LIFT

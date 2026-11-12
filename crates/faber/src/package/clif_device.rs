@@ -3383,21 +3383,20 @@ unsafe extern "C" fn tensor_mean(arena: *const Arena, handle: i64) -> f64 {
     with_bridge(arena, |state| {
         let source = lookup_tensor(arena, state, handle);
         let source = source.borrow();
-        let length = source
-            .logical_len()
-            .unwrap_or_else(|| trap(arena, "tensor logical layout is invalid"));
+        // Bulk logical reads synchronize once and avoid revalidating the layout per cell.
+        // Noncontiguous views still follow their logical order, not backing order.
+        let values =
+            source
+                .logical_values()
+                .unwrap_or_else(|| match source.take_residency_error() {
+                    Some(error) => fail_run(arena, state, &error),
+                    None => trap(arena, "tensor logical layout is invalid"),
+                });
         let mut sum = 0.0;
-        for index in 0..length {
-            let value =
-                source
-                    .value_at(index)
-                    .unwrap_or_else(|| match source.take_residency_error() {
-                        Some(error) => fail_run(arena, state, &error),
-                        None => trap(arena, "tensor logical layout is invalid"),
-                    });
-            sum += value_as_float(arena, &value);
+        for value in &values {
+            sum += value_as_float(arena, value);
         }
-        sum / length as f64
+        sum / values.len() as f64
     })
 }
 

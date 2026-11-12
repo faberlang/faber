@@ -17,21 +17,21 @@ fn number(arena: &Arena, value: &Value) -> f64 {
 }
 
 /// Stable softmax, preserving the runner's f64 accumulation order and IEEE behavior.
-fn softmax(arena: &Arena, row: &[Value]) -> Vec<f64> {
+fn softmax(arena: &Arena, row: &mut [Value]) {
     let maximum = row.iter().fold(f64::NEG_INFINITY, |maximum, value| {
         maximum.max(number(arena, value))
     });
     let mut sum = 0.0;
-    let mut output = Vec::with_capacity(row.len());
-    for value in row {
+    for value in row.iter_mut() {
         let exp = (number(arena, value) - maximum).exp();
         sum += exp;
-        output.push(exp);
+        *value = Value::Float(exp);
     }
-    for value in &mut output {
-        *value /= sum;
+    for value in row {
+        if let Value::Float(probability) = value {
+            *probability /= sum;
+        }
     }
-    output
 }
 
 /// # Safety
@@ -54,7 +54,7 @@ pub(super) unsafe extern "C" fn tensor_rows(
         let source = source.borrow();
         let shape = source.shape.clone();
         let kind: Option<DenseKind> = source.data.kind();
-        let values = source
+        let mut values = source
             .logical_values()
             .unwrap_or_else(|| trap(arena, "tensor row layout is invalid"));
         drop(source);
@@ -72,7 +72,8 @@ pub(super) unsafe extern "C" fn tensor_rows(
                 .unwrap_or_else(|| trap(arena, "tensor row peer layout is invalid"));
             (tensor.shape.clone(), values)
         };
-        let mut output = Vec::with_capacity(values.len());
+        // The logical read already owns an independent buffer. Reuse it for results,
+        // leaving the source and its aliases untouched and avoiding a second full buffer.
         match operation {
             0 | 1 => {
                 if operation == 1 && !(2..=4).contains(&shape.len()) {
@@ -87,18 +88,14 @@ pub(super) unsafe extern "C" fn tensor_rows(
                 } else {
                     rows
                 };
-                for (index, row) in values.chunks_exact(columns).enumerate() {
+                for (index, row) in values.chunks_exact_mut(columns).enumerate() {
                     let visible = if operation == 1 {
                         (index % matrix_rows + 1).min(columns)
                     } else {
                         columns
                     };
-                    output.extend(
-                        softmax(arena, &row[..visible])
-                            .into_iter()
-                            .map(Value::Float),
-                    );
-                    output.extend((visible..columns).map(|_| Value::Float(0.0)));
+                    softmax(arena, &mut row[..visible]);
+                    row[visible..].fill(Value::Float(0.0));
                 }
             }
             2 | 3 => {
@@ -123,14 +120,14 @@ pub(super) unsafe extern "C" fn tensor_rows(
                 if operation == 2 && gamma.is_none() {
                     trap(arena, "tensor rms_norm requires gamma");
                 }
-                for row in values.chunks_exact(columns) {
+                for row in values.chunks_exact_mut(columns) {
                     let mean = if operation == 3 {
                         row.iter().map(|value| number(arena, value)).sum::<f64>() / columns as f64
                     } else {
                         0.0
                     };
                     let mut squares = 0.0;
-                    for value in row {
+                    for value in row.iter() {
                         let centered = number(arena, value) - mean;
                         squares += centered * centered;
                     }
@@ -142,7 +139,7 @@ pub(super) unsafe extern "C" fn tensor_rows(
                     } else {
                         1.0 / (squares / columns as f64 + epsilon).sqrt()
                     };
-                    for (column, value) in row.iter().enumerate() {
+                    for (column, value) in row.iter_mut().enumerate() {
                         let mut normalized = (number(arena, value) - mean) * scale;
                         if let Some(gamma) = &gamma {
                             normalized *= number(arena, &gamma[column]);
@@ -150,7 +147,7 @@ pub(super) unsafe extern "C" fn tensor_rows(
                         if let Some(beta) = &beta {
                             normalized += number(arena, &beta[column]);
                         }
-                        output.push(Value::Float(normalized));
+                        *value = Value::Float(normalized);
                     }
                 }
             }
@@ -167,13 +164,14 @@ pub(super) unsafe extern "C" fn tensor_rows(
                 }
                 let mut loss = 0.0;
                 for (row, targets) in values
-                    .chunks_exact(columns)
+                    .chunks_exact_mut(columns)
                     .zip(targets.chunks_exact(columns))
                 {
-                    let probabilities = softmax(arena, row);
+                    softmax(arena, row);
                     let mut row_loss = 0.0;
-                    for (probability, target) in probabilities.into_iter().zip(targets) {
-                        row_loss -= number(arena, target) * (probability + 1e-7).ln();
+                    for (probability, target) in row.iter().zip(targets) {
+                        row_loss -=
+                            number(arena, target) * (number(arena, probability) + 1e-7).ln();
                     }
                     loss += row_loss;
                 }
@@ -181,7 +179,7 @@ pub(super) unsafe extern "C" fn tensor_rows(
             }
             _ => trap(arena, "tensor row operation code"),
         }
-        match tensor_value_kind(output, kind, shape, Span::default()) {
+        match tensor_value_kind(values, kind, shape, Span::default()) {
             Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
             Ok(_) => trap(arena, "tensor row result carrier"),
             Err(error) => trap(arena, &error.message),

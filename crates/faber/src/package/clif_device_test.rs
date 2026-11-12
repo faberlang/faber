@@ -980,6 +980,7 @@ fn tensor_row_bridge_preserves_batches_and_unrounded_normalization_cells() {
             cells(causal),
             [1.0, 0.0, 0.5, 0.5, 1.0, 0.0, 0.5, 0.5].map(Value::Float)
         );
+        assert_eq!(cells(input), vec![Value::Float(0.0); 8]);
         let input = register(vec![1.0, 2.0], vec![1, 2]);
         let gamma = register(vec![1.0, 2.0], vec![2]);
         let beta = register(vec![0.25, -0.25], vec![2]);
@@ -1054,6 +1055,8 @@ fn host_tensor_views_share_storage_and_integer_mean_uses_binary64() {
             }
             let expanded = tensor_expand(arena, source, shape);
             let transposed = tensor_transpose(arena, expanded);
+            assert_eq!(tensor_mean(arena, expanded), 3.0);
+            assert_eq!(tensor_mean(arena, transposed), 3.0);
             with_bridge(arena, |state| {
                 let source = lookup_tensor(arena, state, source);
                 let expanded = lookup_tensor(arena, state, expanded);

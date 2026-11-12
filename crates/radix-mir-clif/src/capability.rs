@@ -1508,6 +1508,7 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorTranspose
                         | MirCollectionOp::TensorMaterialize
                         | MirCollectionOp::TensorShape
+                        | MirCollectionOp::TensorMean
                         | MirCollectionOp::TensorMath(_)
                         | MirCollectionOp::TensorRelu
                         | MirCollectionOp::TensorGelu
@@ -1529,14 +1530,6 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorMatMul
                 )
             ) || (matches!(
-                call.intrinsic,
-                MirIntrinsic::Collection(MirCollectionOp::TensorMean)
-            ) && matches!(
-                self.types
-                    .get(self.resolve_alias(call.return_ty.semantic_id())),
-                Type::Primitive(Primitive::Fractus)
-                    | Type::SizedNumeric(Primitive::Fractus, radix_types::NumericWidth::F64)
-            )) || (matches!(
                 self.types
                     .get(self.resolve_alias(call.return_ty.semantic_id())),
                 Type::Tensor(..)
