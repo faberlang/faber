@@ -500,6 +500,8 @@ pub struct Record {
     name: *const u8,
     variant: bool,
     fields: ArenaBuf<(*const u8, i32, i64)>,
+    /// Optional written-field order for structural anonymous-record literals.
+    display_order: Option<ArenaBuf<usize>>,
 }
 
 /// # Safety
@@ -585,14 +587,26 @@ fn record_text(record: &Record) -> String {
     if record.fields.is_empty() {
         return if record.variant {
             name
+        } else if name.is_empty() {
+            "{}".to_owned()
         } else {
             format!("{name} {{}}")
         };
     }
     let parts: Vec<String> = record
-        .fields
-        .iter()
-        .map(|&(field, tag, bits)| {
+        .display_order
+        .as_ref()
+        .map_or_else(
+            || record.fields.iter().copied().collect::<Vec<_>>(),
+            |order| {
+                order
+                    .iter()
+                    .filter_map(|&index| record.fields.get(index))
+                    .collect::<Vec<_>>()
+            },
+        )
+        .into_iter()
+        .map(|(field, tag, bits)| {
             format!(
                 "{} = {}",
                 text_str(unsafe { text_bytes(field) }),
@@ -600,7 +614,11 @@ fn record_text(record: &Record) -> String {
             )
         })
         .collect();
-    format!("{name} {{ {} }}", parts.join(", "))
+    if name.is_empty() {
+        format!("{{ {} }}", parts.join(", "))
+    } else {
+        format!("{name} {{ {} }}", parts.join(", "))
+    }
 }
 
 fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
@@ -652,6 +670,10 @@ fn duplicate(arena: *const Arena, tag: i32, bits: i64) -> i64 {
                 name: source.name,
                 variant: source.variant,
                 fields: ArenaBuf::from_slice(arena, &fields),
+                display_order: source
+                    .display_order
+                    .as_ref()
+                    .map(|order| ArenaBuf::from_slice(arena, order.as_slice())),
             }) as i64
         }
         _ => bits,
@@ -815,6 +837,53 @@ fn map_find(map: &Map, tag: i32, bits: i64) -> Option<usize> {
     map.entries
         .iter()
         .position(|&(key_tag, key_bits, _, _)| key_tag == tag && element_equal(tag, key_bits, bits))
+}
+
+fn map_equal(left: &Map, right: &Map, ordered: bool) -> bool {
+    if left.set != right.set || left.entries.len() != right.entries.len() {
+        return false;
+    }
+    if ordered {
+        left.entries.iter().zip(&right.entries).all(
+            |(
+                &(left_key_tag, left_key, left_value_tag, left_value),
+                &(right_key_tag, right_key, right_value_tag, right_value),
+            )| {
+                left_key_tag == right_key_tag
+                    && element_equal(left_key_tag, left_key, right_key)
+                    && left_value_tag == right_value_tag
+                    && element_equal(left_value_tag, left_value, right_value)
+            },
+        )
+    } else {
+        left.entries
+            .iter()
+            .all(|&(key_tag, key, value_tag, value)| {
+                map_find(right, key_tag, key).is_some_and(|position| {
+                    let (_, _, other_tag, other_value) = right.entries[position];
+                    value_tag == other_tag && element_equal(value_tag, value, other_value)
+                })
+            })
+    }
+}
+
+/// Structural map equality. Ordered mode is used by `ledger`, whose insertion sequence is value.
+///
+/// # Safety
+///
+/// Both pointers are live map handles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_map_eq(
+    _arena: *const Arena,
+    left: *const Map,
+    right: *const Map,
+    ordered: i32,
+) -> i8 {
+    i8::from(map_equal(
+        unsafe { &*left },
+        unsafe { &*right },
+        ordered != 0,
+    ))
 }
 
 /// New empty map (flag 0) or set (flag 1).
@@ -1156,6 +1225,7 @@ pub unsafe extern "C" fn __faber_clif_v1_record_new(
         name,
         variant: variant != 0,
         fields: ArenaBuf::new(),
+        display_order: None,
     })
 }
 
@@ -1203,6 +1273,31 @@ pub unsafe extern "C" fn __faber_clif_v1_record_set(
         record.fields.resize(arena, index + 1, (field, 0, 0));
     }
     record.fields.set(index, (field, tag, bits));
+}
+
+/// Set the order in which an anonymous record displays its fields.
+///
+/// # Safety
+///
+/// `record` and `order` are live runtime record and list handles.
+///
+/// # Panics
+///
+/// Panics if the order list contains a position outside the record's field array.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_record_display_order(
+    arena: *const Arena,
+    record: *mut Record,
+    order: *const List,
+) {
+    let order = unsafe { list_ref(order) }
+        .items
+        .iter()
+        .map(|&(_, index)| usize::try_from(index).unwrap_or(usize::MAX))
+        .collect::<Vec<_>>();
+    let record = unsafe { &mut *record };
+    assert!(order.iter().all(|&index| index < record.fields.len()));
+    record.display_order = Some(ArenaBuf::from_slice(arena, &order));
 }
 
 /// Field bits at `index`.
@@ -1494,16 +1589,7 @@ fn element_equal(tag: i32, left: i64, right: i64) -> bool {
                     .zip(&right.items)
                     .all(|(a, b)| a.0 == b.0 && element_equal(a.0, a.1, b.1))
         },
-        TAG_OPT => unsafe {
-            match (
-                (left as *const Present).as_ref(),
-                (right as *const Present).as_ref(),
-            ) {
-                (None, None) => true,
-                (Some(a), Some(b)) => a.tag == b.tag && element_equal(a.tag, a.bits, b.bits),
-                _ => false,
-            }
-        },
+        TAG_MAP => unsafe { map_equal(&*(left as *const Map), &*(right as *const Map), false) },
         _ => left == right,
     }
 }
@@ -1658,6 +1744,28 @@ pub unsafe extern "C" fn __faber_clif_v1_print_list(
     emit(
         stream,
         &list_text_in(unsafe { list_ref(list) }, dynamic != 0),
+    );
+}
+
+/// Print one tuple line with the program's localized tuple word.
+///
+/// # Safety
+///
+/// `tuple` is a live runtime list used as a tuple carrier.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_print_tuple(
+    _arena: *const Arena,
+    stream: i32,
+    tuple: *const List,
+    dynamic: i32,
+) {
+    emit(
+        stream,
+        &format!(
+            "{} {}",
+            tokens().tuple,
+            list_text_in(unsafe { list_ref(tuple) }, dynamic != 0)
+        ),
     );
 }
 

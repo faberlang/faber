@@ -48,11 +48,14 @@ impl FunctionLower<'_, '_> {
                 Type::Tuple(_) if id != ty.semantic_id() => {
                     return Err(Decline::new("display of a nested tuple"));
                 }
-                Type::Array(element) | Type::BoundedArray { element, .. } | Type::Set(element) => {
+                Type::Array(element)
+                | Type::BoundedArray { element, .. }
+                | Type::RangedArray { element, .. }
+                | Type::Set(element) => {
                     pending.push(*element);
                 }
                 Type::Option(inner) => pending.push(*inner),
-                Type::Map(key, value) => {
+                Type::Map(key, value) | Type::Ledger(key, value) => {
                     pending.push(*key);
                     pending.push(*value);
                 }
@@ -384,7 +387,18 @@ impl FunctionLower<'_, '_> {
                 );
             }
             Rep::Func => return Err(Decline::new("function value print")),
-            Rep::Tuple => return Err(Decline::new("tuple print")),
+            Rep::Tuple => {
+                if !self.operand_type(argument).is_ok_and(|ty| {
+                    matches!(
+                        resolve(self.state.input.types, ty.semantic_id()),
+                        Type::Tuple(_)
+                    )
+                }) {
+                    return Err(Decline::new("tuple print"));
+                }
+                let dynamic = self.builder.ins().iconst(types::I32, i64::from(dynamic));
+                self.call_runtime(&abi::PRINT_TUPLE, &[stream, value, dynamic])?;
+            }
             Rep::Unit => return Err(Decline::new("unit print")),
         }
         Ok(())

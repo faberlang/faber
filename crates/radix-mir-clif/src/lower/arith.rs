@@ -642,6 +642,25 @@ impl FunctionLower<'_, '_> {
             let one = self.builder.ins().iconst(types::I8, 1);
             return Ok((self.builder.ins().bxor(same, one), Rep::Bool));
         }
+        if a_rep == Rep::Map && b_rep == Rep::Map && matches!(op, MirBinOp::Eq | MirBinOp::NotEq) {
+            let ordered = [lhs, rhs].into_iter().any(|operand| {
+                self.operand_type(operand).is_ok_and(|ty| {
+                    matches!(
+                        resolve(self.state.input.types, ty.semantic_id()),
+                        Type::Ledger(..)
+                    )
+                })
+            });
+            let ordered = self.builder.ins().iconst(types::I32, i64::from(ordered));
+            let same = self
+                .call_runtime(&abi::MAP_EQ, &[a, b, ordered])?
+                .ok_or_else(|| Decline::new("map equality result"))?;
+            if op == MirBinOp::Eq {
+                return Ok((same, Rep::Bool));
+            }
+            let one = self.builder.ins().iconst(types::I8, 1);
+            return Ok((self.builder.ins().bxor(same, one), Rep::Bool));
+        }
         if matches!(
             (a_rep, b_rep),
             (Rep::Record, Rep::Record) | (Rep::List, Rep::List) | (Rep::Tuple, Rep::Tuple)

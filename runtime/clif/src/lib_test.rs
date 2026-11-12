@@ -333,6 +333,47 @@ fn open_data_boxes_inf_with_canonical_integer_tags_and_exact_payloads() {
 }
 
 #[test]
+fn anonymous_record_display_has_no_leading_name_separator() {
+    let arena = crate::test_arena_ptr();
+    let empty_name = text_new(arena, b"");
+    let field_name = text_new(arena, b"field");
+    let empty = Record {
+        name: empty_name,
+        variant: false,
+        fields: ArenaBuf::new(),
+        display_order: None,
+    };
+    let fields = ArenaBuf::from_slice(arena, &[(field_name, TAG_INT, 9)]);
+    let one_field = Record {
+        name: empty_name,
+        variant: false,
+        fields,
+        display_order: None,
+    };
+    assert_eq!(record_text(&empty), "{}");
+    assert_eq!(record_text(&one_field), "{ field = 9 }");
+}
+
+#[test]
+fn map_equality_distinguishes_ordered_ledgers_from_unordered_maps() {
+    let arena = crate::test_arena_ptr();
+    let left = __faber_clif_v1_map_new(arena, 0);
+    let right = __faber_clif_v1_map_new(arena, 0);
+    let b_left = text_new(arena, b"b");
+    let a_left = text_new(arena, b"a");
+    let b_right = text_new(arena, b"b");
+    let a_right = text_new(arena, b"a");
+    unsafe {
+        __faber_clif_v1_map_set(arena, left, TAG_TEXT, b_left as i64, TAG_INT, 2);
+        __faber_clif_v1_map_set(arena, left, TAG_TEXT, a_left as i64, TAG_INT, 1);
+        __faber_clif_v1_map_set(arena, right, TAG_TEXT, a_right as i64, TAG_INT, 1);
+        __faber_clif_v1_map_set(arena, right, TAG_TEXT, b_right as i64, TAG_INT, 2);
+        assert_eq!(__faber_clif_v1_map_eq(arena, left, right, 0), 1);
+        assert_eq!(__faber_clif_v1_map_eq(arena, left, right, 1), 0);
+    }
+}
+
+#[test]
 #[ignore = "timing oracle: run with --release -- --ignored --nocapture"]
 fn indexed_map_insert_scaling_probe() {
     use std::time::Instant;

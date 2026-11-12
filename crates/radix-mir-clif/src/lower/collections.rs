@@ -284,6 +284,23 @@ impl FunctionLower<'_, '_> {
             let bits = self.element_bits(value, rep);
             self.call_runtime(&abi::RECORD_SET, &[record, position, text, tag, bits])?;
         }
+        let order = self
+            .call_runtime(&abi::LIST_NEW, &[])?
+            .ok_or_else(|| Decline::new("record display order"))?;
+        for item in supplied {
+            let field = self.state.input.interner.resolve(item.name);
+            let position = fields
+                .iter()
+                .position(|(name, _)| name == field)
+                .ok_or_else(|| Decline::new("record display field"))?;
+            let position = self.builder.ins().iconst(
+                types::I64,
+                i64::try_from(position).map_err(|_| Decline::new("field index"))?,
+            );
+            let tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
+            self.call_runtime(&abi::LIST_PUSH, &[order, tag, position])?;
+        }
+        self.call_runtime(&abi::RECORD_DISPLAY_ORDER, &[record, order])?;
         let (variable, slot_rep) = self.place_slot(destination)?;
         if slot_rep != Rep::Record {
             return Err(Decline::new("record destination representation"));
@@ -1435,7 +1452,9 @@ impl FunctionLower<'_, '_> {
                 self.state.input.types,
                 self.operand_type(receiver)?.semantic_id(),
             ) {
-                Type::Map(key, _) | Type::Set(key) => MirType::semantic(*key),
+                Type::Map(key, _) | Type::Ledger(key, _) | Type::Set(key) => {
+                    MirType::semantic(*key)
+                }
                 _ => return Err(Decline::new("key access of a non-map")),
             };
             let (key, key_rep) = self.element_operand(key, key_ty)?;

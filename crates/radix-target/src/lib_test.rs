@@ -313,6 +313,12 @@ fn resource_identity_is_supported_only_on_owned_resource_execution_paths() {
 }
 
 #[test]
+fn clif_admits_ranged_list_carriers_without_admitting_ranged_integer_stores() {
+    assert!(Target::MirClif.lowers_ranged_list());
+    assert!(!Target::MirClif.lowers_ranged_int());
+}
+
+#[test]
 fn import_words_name_source_languages_only() {
     assert_eq!(Target::from_import_word("python"), Some(Target::HirPython));
     assert_eq!(Target::from_import_word("ts"), Some(Target::HirTypeScript));

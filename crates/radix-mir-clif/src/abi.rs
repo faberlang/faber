@@ -414,6 +414,12 @@ pub const RECORD_EQ: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, Ptr],
     ret: Some(I8),
 };
+/// Structural map equality. `ordered` makes insertion order part of equality for ledgers.
+pub const MAP_EQ: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_map_eq",
+    params: &[Ptr, Ptr, I32],
+    ret: Some(I8),
+};
 /// Structural equality of two lists or tuples.
 pub const LIST_EQ: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_eq",
@@ -426,6 +432,12 @@ pub const LIST_EQ: RuntimeSymbol = RuntimeSymbol {
 pub const RECORD_SET: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_record_set",
     params: &[Ptr, I64, Ptr, I32, I64],
+    ret: None,
+};
+/// Assign the authored field order used for displaying an anonymous record.
+pub const RECORD_DISPLAY_ORDER: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_record_display_order",
+    params: &[Ptr, Ptr],
     ret: None,
 };
 /// Field bits at (record, zero-based index); a negative or missing index returns zero.
@@ -557,6 +569,12 @@ pub const LIST_SORTED_BY_KEYS: RuntimeSymbol = RuntimeSymbol {
 /// Print a list line; the last argument selects the dynamic (`value`/`json`) display.
 pub const PRINT_LIST: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_print_list",
+    params: &[I32, Ptr, I32],
+    ret: None,
+};
+/// Print a tuple line using the active locale's tuple word.
+pub const PRINT_TUPLE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_print_tuple",
     params: &[I32, Ptr, I32],
     ret: None,
 };
@@ -2017,6 +2035,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     MAIN,
     ENTRY_ARGS,
     PRINT_I64,
+    PRINT_TUPLE,
     PRINT_WIDE,
     REGEX_COMPILE,
     REGEX_ERROR,
@@ -2067,6 +2086,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     TEXT_FROM_LIST,
     MAP_NEW,
     MAP_SET,
+    MAP_EQ,
     MAP_GET,
     MAP_GET_OPT,
     MAP_GET_OPEN,
@@ -2104,6 +2124,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     RECORD_EQ,
     LIST_EQ,
     RECORD_SET,
+    RECORD_DISPLAY_ORDER,
     RECORD_GET,
     PRINT_RECORD,
     TEXT_FROM_RECORD,

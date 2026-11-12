@@ -302,6 +302,7 @@ impl FunctionLower<'_, '_> {
         match resolve(self.state.input.types, list.semantic_id()) {
             Type::Array(element)
             | Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. }
             | Type::Queue(element)
             | Type::Vector(element, _) => Ok(MirType::semantic(*element)),
             Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
@@ -316,7 +317,9 @@ impl FunctionLower<'_, '_> {
     /// Require a map and recover semantic key/value types.
     pub(super) fn map_types(&self, ty: MirType) -> Lowered<(MirType, MirType)> {
         match resolve(self.state.input.types, ty.semantic_id()) {
-            Type::Map(key, value) => Ok((MirType::semantic(*key), MirType::semantic(*value))),
+            Type::Map(key, value) | Type::Ledger(key, value) => {
+                Ok((MirType::semantic(*key), MirType::semantic(*value)))
+            }
             _ => Err(Decline::new("key access of a non-map")),
         }
     }
@@ -467,7 +470,7 @@ impl FunctionLower<'_, '_> {
         match projection {
             MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
                 match resolve(self.state.input.types, ty.semantic_id()) {
-                    Type::Map(_, value) => Ok(MirType::semantic(*value)),
+                    Type::Map(_, value) | Type::Ledger(_, value) => Ok(MirType::semantic(*value)),
                     Type::Tuple(_) => match radix_mir::ty::tuple_index_projection(
                         index,
                         ty,

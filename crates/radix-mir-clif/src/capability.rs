@@ -422,17 +422,17 @@ impl<'a> ClifCapability<'a> {
             #[allow(clippy::match_same_arms)]
             Type::Array(element)
             | Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. }
             | Type::Cursor(element)
             | Type::Queue(element) => self.type_gap(MirType::semantic(*element)),
-            Type::Map(key, value) => self.map_type_gap(*key, *value),
+            Type::Map(key, value) | Type::Ledger(key, value) => self.map_type_gap(*key, *value),
             Type::Set(element) => self.type_gap(MirType::semantic(*element)).or_else(|| {
                 self.is_letter(*element)
                     .then(|| Gap::Subset("character in a set".to_owned()))
             }),
-            Type::BoundedQueue { .. }
-            | Type::Stack(_)
-            | Type::BoundedStack { .. }
-            | Type::Ledger(_, _) => Some(Gap::Subset("collection value".to_owned())),
+            Type::BoundedQueue { .. } | Type::Stack(_) | Type::BoundedStack { .. } => {
+                Some(Gap::Subset("collection value".to_owned()))
+            }
             Type::Record(fields) => fields
                 .values()
                 .find_map(|field| self.type_gap(MirType::semantic(*field))),
@@ -559,9 +559,11 @@ impl<'a> ClifCapability<'a> {
             self.types.get(inner),
             Type::Array(_)
                 | Type::BoundedArray { .. }
+                | Type::RangedArray { .. }
                 | Type::Struct(_)
                 | Type::Record(_)
                 | Type::Map(..)
+                | Type::Ledger(..)
                 | Type::Set(_)
         ) {
             self.type_gap(MirType::semantic(inner))
@@ -1455,7 +1457,11 @@ impl MirVisitor for ClifCapability<'_> {
                     | MirIntrinsic::ReadLine
                     | MirIntrinsic::SermoOpen
                     | MirIntrinsic::SermoSetOpener
-                    | MirIntrinsic::Sermo(MirSermoOp::DrainCursor | MirSermoOp::ReleaseStorage,)
+                    | MirIntrinsic::Sermo(
+                        MirSermoOp::ViewMeus
+                            | MirSermoOp::DrainCursor
+                            | MirSermoOp::ReleaseStorage,
+                    )
             )
             || matches!(&call.intrinsic, MirIntrinsic::Collection(op) if Self::supported_collection(*op))
         {
