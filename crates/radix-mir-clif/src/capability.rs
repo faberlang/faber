@@ -582,6 +582,7 @@ impl<'a> ClifCapability<'a> {
             self.types.get(inner),
             Type::Array(_)
                 | Type::BoundedArray { .. }
+                | Type::RangedArray { .. }
                 | Type::Struct(_)
                 | Type::Record(_)
                 | Type::Map(..)
@@ -1604,7 +1605,12 @@ impl MirVisitor for ClifCapability<'_> {
                     | MirIntrinsic::ReadAll
                     | MirIntrinsic::SermoOpen
                     | MirIntrinsic::SermoSetOpener
-                    | MirIntrinsic::Sermo(MirSermoOp::DrainCursor | MirSermoOp::ReleaseStorage,)
+                    | MirIntrinsic::Sermo(
+                        MirSermoOp::ViewMeus
+                            | MirSermoOp::ViewTuus
+                            | MirSermoOp::DrainCursor
+                            | MirSermoOp::ReleaseStorage,
+                    )
             )
             || matches!(&call.intrinsic, MirIntrinsic::Collection(op) if Self::supported_collection(*op))
         {

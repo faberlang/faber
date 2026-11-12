@@ -580,6 +580,12 @@ pub const PRINT_LIST: RuntimeSymbol = RuntimeSymbol {
     params: &[I32, Ptr, I32],
     ret: None,
 };
+/// Print a tuple line using the active locale's tuple word.
+pub const PRINT_TUPLE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_print_tuple",
+    params: &[I32, Ptr, I32],
+    ret: None,
+};
 /// Render a list as text; the last argument selects the dynamic (`value`/`json`) display.
 pub const TEXT_FROM_LIST: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_from_list",
@@ -2129,6 +2135,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     MAIN,
     ENTRY_ARGS,
     PRINT_I64,
+    PRINT_TUPLE,
     PRINT_WIDE,
     REGEX_COMPILE,
     REGEX_ERROR,
@@ -2179,6 +2186,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     TEXT_FROM_LIST,
     MAP_NEW,
     MAP_SET,
+    MAP_EQ,
     MAP_GET,
     MAP_GET_OPT,
     MAP_GET_OPEN,
