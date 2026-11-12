@@ -1,6 +1,7 @@
 +++ toml
 term = "clausura"
 kind = "keyword"
+grammar = ["fab_file", "program", "statement", "genus_decl", "genus_field_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_head", "expression", "assignment", "additive_expr", "call_expr", "primary", "block_stmt", "varia_decl", "functio_decl", "parameter", "name_slot", "return_clause", "member_suffix", "literal", "type_arguments", "call_suffix", "argument", "incipit_stmt", "typed_constructor", "field_init", "field_key", "array_literal", "sit_decl", "function_type", "compact_clausura_expr", "clausura_signature", "clausura_joint", "fac_block", "call_marker", "redde_stmt", "nota_stmt"]
 category = "function"
 canonical = false
 summary = "A closure may pass a captured binding to a mut parameter; the callee's update is written back into the capture."

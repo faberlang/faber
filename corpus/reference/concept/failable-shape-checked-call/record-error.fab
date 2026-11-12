@@ -2,6 +2,7 @@
 locale = "en"
 term = "failable-shape-checked-call"
 kind = "concept"
+grammar = ["fab_file", "program", "statement", "genus_decl", "genus_field_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_head", "expression", "assignment", "equality", "additive_expr", "call_expr", "primary", "block_stmt", "sit_decl", "name_slot", "functio_decl", "generic_params", "size_param", "param_list", "parameter", "type_arguments", "type_argument", "width_type_sugar", "figura_primary", "return_clause", "alternate_exit_clause", "si_stmt", "si_tail", "member_suffix", "call_suffix", "argument_list", "equality_tail", "literal", "iace_expr", "typed_constructor", "field_init", "field_key", "redde_stmt", "array_literal", "shape_suffix", "json_literal", "incipit_stmt", "fac_stmt", "nota_stmt", "cape_clause"]
 category = "function"
 canonical = false
 summary = "A failable call whose size parameter is bound by several tensor arguments checks their shapes first; it runs even when the error type is a genus."
