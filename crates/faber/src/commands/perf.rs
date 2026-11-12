@@ -14,9 +14,10 @@
 //! as `{size}` and is split on whitespace into Faber executable arguments. `[check]` requires a
 //! command that compares `{output}` with `{reference}` for `{input}`; `{size}` is also available.
 //! `{size_name}`, `{scratch}`, and `{root}` are also available to shell commands for selecting
-//! scenario-specific helpers and temporary files. Temporary build copies retain only the entry's
-//! first Faber code section, so accompanying test and golden-output sections do not create duplicate
-//! package sections in the benchmark executable. `[timing]` requires nonnegative `warmups` and positive `repetitions`; `--reps` overrides the
+//! scenario-specific helpers and temporary files. Shell commands also receive the path to the
+//! running Faber executable in `FABER_BIN`, so baseline setup can build a baseline package.
+//! Temporary build copies retain only the entry's first Faber code section, so accompanying test
+//! and golden-output sections do not create duplicate package sections in the benchmark executable. `[timing]` requires nonnegative `warmups` and positive `repetitions`; `--reps` overrides the
 //! latter. All commands run from the scenario directory through `/bin/sh`; paths substituted into
 //! command strings are shell-quoted. Build scratch and generated package copies live under TMPDIR.
 //!
@@ -751,6 +752,8 @@ fn execute_shell_raw(
         .arg(&command)
         .current_dir(cwd)
         .env("CARGO_TARGET_DIR", scratch.join("cargo-target"));
+    let faber = std::env::current_exe().map_err(|error| error.to_string())?;
+    process.env("FABER_BIN", faber);
     let result = run_bounded(&mut process, Stdio::null(), Duration::from_secs(120))
         .map_err(|error| describe_child(&error, &format!("command {command_text:?}")))?;
     Ok(result)

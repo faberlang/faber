@@ -141,6 +141,25 @@ fn percentile_and_table_report_ratio_and_check_verdict() {
 }
 
 #[test]
+fn shell_commands_receive_current_faber_executable_path() {
+    let scratch = tempfile::tempdir().expect("scratch directory");
+    let path = scratch.path();
+    let output = super::execute_shell_raw(
+        "test -x \"$FABER_BIN\"",
+        path,
+        path,
+        &path.join("input"),
+        &path.join("output"),
+        &path.join("reference"),
+        "smoke",
+        "1",
+        path,
+    )
+    .expect("shell command");
+    assert!(output.status.success());
+}
+
+#[test]
 fn jsonl_rows_retain_host_load_and_all_measurements() {
     let row = ScenarioResult {
         name: "sample".to_owned(),
