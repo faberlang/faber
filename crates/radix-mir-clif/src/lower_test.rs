@@ -67,6 +67,75 @@ fn local(id: u32, ty: MirType) -> MirLocal {
     }
 }
 
+fn mutable_u64_parameter_program(types: &mut TypeTable) -> MirProgram {
+    let u64_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U64));
+    let vacuum = ty(types, Primitive::Vacuum);
+    let callee = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: u64_ty,
+            mode: MirParamMode::MutRef,
+            span: sample_span(),
+        }],
+        locals: vec![local(0, u64_ty)],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(
+                            u64::MAX,
+                        ))),
+                        ty: u64_ty,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: sample_span(),
+            },
+            span: sample_span(),
+        }],
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: sample_span(),
+    };
+    let mut caller_local = local(0, u64_ty);
+    caller_local.mutable = true;
+    let mut program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![caller_local],
+        temps: Vec::new(),
+        statements: vec![MirStatement {
+            kind: MirStatementKind::Call {
+                destination: None,
+                callee: MirCallee::Function(MirFunctionId(1)),
+                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    program.functions.push(callee);
+    program
+}
+
 /// `sermo` is a builtin frame struct: one builtin struct identity stands in
 /// for the conversation handle.
 fn conversation_handle(types: &mut TypeTable) -> MirType {
@@ -183,6 +252,24 @@ fn names(object: &[u8], symbol: &str) -> bool {
     object
         .windows(symbol.len())
         .any(|window| window == symbol.as_bytes())
+}
+
+#[test]
+fn mutable_u64_parameter_with_large_unsigned_assignment_declines_cleanly() {
+    let mut types = TypeTable::new();
+    let program = mutable_u64_parameter_program(&mut types);
+    let error = emit_program(
+        &program,
+        &types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect_err("a mutable u64 parameter cannot hold the wide local carrier");
+
+    assert_eq!(error.shape, "integer constant beyond i64");
+    assert_eq!(error.category, "clif-subset");
 }
 
 #[test]
