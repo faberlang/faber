@@ -544,6 +544,7 @@ impl CCodegen<'_> {
             mutable_defs: FxHashSet::default(),
             text_literals: Vec::new(),
             text_literal_index: FxHashMap::default(),
+            modular_mode: crate::expr::ModularMode::PreserveWide,
             closure_seq: 0,
             channels: Vec::new(),
             channel_types: FxHashMap::default(),
@@ -668,6 +669,7 @@ pub(crate) struct Emitter<'a> {
     /// First index of each distinct literal source in `text_literals`, so a
     /// repeated literal reuses one static instead of adding another.
     text_literal_index: FxHashMap<String, usize>,
+    modular_mode: crate::expr::ModularMode,
     /// How many synthesized closure names have been claimed.
     closure_seq: u32,
     /// Error channels active in `do`/`catch` bodies and caught conditional arms.

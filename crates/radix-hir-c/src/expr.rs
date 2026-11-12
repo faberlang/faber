@@ -57,6 +57,15 @@ const CAP_MAX: i128 = (1_i128 << 64) - 1;
 /// The caller separately enforces the narrower representation cap on a successful fold.
 type Fold = fn(i128, i128) -> Option<i128>;
 
+/// Whether a wrapping expression may carry a wider intermediate toward its store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModularMode {
+    /// A later wrapping store may reduce the exact wide result.
+    PreserveWide,
+    /// An unstored value must obey the bounded exact-integer carrier.
+    CheckBounds,
+}
+
 /// Runtime representation of an emitted value, distinct from its destination cell type.
 ///
 /// Several semantic integer types share a carrier; `From<Ty>` maps storage classes to
@@ -278,6 +287,18 @@ pub(crate) const AT_OUT_OF_RANGE: &str = "at: index out of range or key missing"
 impl Emitter<'_> {
     /// Emit one expression using this emitter's analyzed IDs, types, and binding tables.
     ///
+    /// Emit a child expression under the ordinary exact-integer bounds. Wrapping stores
+    /// deliberately leave their source in modular-wide mode, but a comparison or display
+    /// consumes an un-stored value and must preserve the runtime's carrier-overflow traps.
+    /// Restore the enclosing mode even if recursive emission rejects the expression.
+    pub(crate) fn checked_expr(&mut self, expr: &HirExpression) -> Result<Operand, CodegenError> {
+        let previous = self.modular_mode;
+        self.modular_mode = ModularMode::CheckBounds;
+        let result = self.expr(expr);
+        self.modular_mode = previous;
+        result
+    }
+
     /// Returns source and metadata for the enclosing consumer, not a C statement or
     /// translation unit. Store nodes include their own narrowing in that source; ordinary
     /// arithmetic can still yield an exact intermediate needing a store or fit check.
@@ -2273,9 +2294,10 @@ impl Emitter<'_> {
         // Negation remains refused: raw bits have no arithmetic, and the
         // existing construct name is retained for every unsupported unary op.
         crate::ty::refuse_bits_operand(self.types, operand.ty, "bitwise operator on raw bits")?;
-        let wide = operand
-            .ty
-            .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Modular(_))));
+        let wide = operand.ty.is_some_and(|ty| {
+            self.modular_mode == ModularMode::PreserveWide
+                && matches!(classify(self.types, ty), Ok(Ty::Modular(_)))
+        });
         let inner = self.expr(operand)?;
         if matches!(inner.value, Value::Vector(..)) {
             return Err(unsupported("vector lane lift outside the C carrier subset"));
@@ -2397,8 +2419,31 @@ impl Emitter<'_> {
         if left_bits.is_some() || right_bits.is_some() {
             return self.bits_binary(op, left, right, left_bits, right_bits);
         }
-        let l = self.expr(left)?;
-        let r = self.expr(right)?;
+        let checked_operands = matches!(
+            op,
+            HirBinOp::Div
+                | HirBinOp::Mod
+                | HirBinOp::ApproxEq
+                | HirBinOp::ApproxNotEq
+                | HirBinOp::Lt
+                | HirBinOp::Gt
+                | HirBinOp::LtEq
+                | HirBinOp::GtEq
+                | HirBinOp::Eq
+                | HirBinOp::NotEq
+                | HirBinOp::StrictEq
+                | HirBinOp::StrictNotEq
+        );
+        let l = if checked_operands {
+            self.checked_expr(left)?
+        } else {
+            self.expr(left)?
+        };
+        let r = if checked_operands {
+            self.checked_expr(right)?
+        } else {
+            self.expr(right)?
+        };
         if matches!(l.value, Value::Tensor(_)) || matches!(r.value, Value::Tensor(_)) {
             return self.tensor_binary(op, left, right, l, r);
         }
@@ -2459,7 +2504,8 @@ impl Emitter<'_> {
         let modular = |t: Option<radix_types::TypeId>| {
             t.is_some_and(|t| matches!(classify(self.types, t), Ok(Ty::Modular(_))))
         };
-        let wide = modular(ty) || modular(left.ty) || modular(right.ty);
+        let wide = self.modular_mode == ModularMode::PreserveWide
+            && (modular(ty) || modular(left.ty) || modular(right.ty));
         match op {
             HirBinOp::Add if l.value == Value::Text && r.value == Value::Text => self.concat(l, r),
             HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div | HirBinOp::Mod => {
