@@ -6,7 +6,7 @@
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
     "capable": 6,
-    "analyzable": 592
+    "analyzable": 598
   },
   "terms": [
     {
@@ -157,7 +157,7 @@
       "term": "clausura",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 8
+      "analyzable": 9
     },
     {
       "term": "cli",
@@ -439,7 +439,7 @@
       "term": "importa",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 15
+      "analyzable": 16
     },
     {
       "term": "in",
@@ -475,7 +475,7 @@
       "term": "itera",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 27
+      "analyzable": 28
     },
     {
       "term": "iuncta",
@@ -883,7 +883,7 @@
       "term": "tabula",
       "rule": "keyword",
       "capable": 0,
-      "analyzable": 7
+      "analyzable": 8
     },
     {
       "term": "tacebit",
@@ -919,7 +919,7 @@
       "term": "tensor",
       "rule": "type",
       "capable": 0,
-      "analyzable": 31
+      "analyzable": 33
     },
     {
       "term": "textus",

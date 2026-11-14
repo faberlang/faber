@@ -33,23 +33,23 @@ pages of the documentation site.
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| rust | 588 | 588 | 100% |
-| go | 524 | 588 | 89% |
-| ts | 588 | 588 | 100% |
-| faber | 588 | 588 | 100% |
+| rust | 593 | 593 | 100% |
+| go | 529 | 593 | 89% |
+| ts | 593 | 593 | 100% |
+| faber | 593 | 593 | 100% |
 
 **Systems lane (MIR → device/IR artifacts)**
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| llvm-text | 548 | 592 | 93% |
-| wasm-text | 464 | 592 | 78% |
-| wasm | 461 | 592 | 78% |
-| metal-text | 6 | 592 | 1% |
-| wgsl-text | 5 | 592 | 1% |
-| sexp-struct | 543 | 592 | 92% |
-| sexp | 539 | 592 | 91% |
-| runner | 514 | 592 | 87% |
+| llvm-text | 553 | 598 | 92% |
+| wasm-text | 477 | 598 | 80% |
+| wasm | 474 | 598 | 79% |
+| metal-text | 6 | 598 | 1% |
+| wgsl-text | 5 | 598 | 1% |
+| sexp-struct | 557 | 598 | 93% |
+| sexp | 553 | 598 | 92% |
+| runner | 520 | 598 | 87% |
 
 ## Keywords — application lane
 
@@ -241,7 +241,7 @@ pages of the documentation site.
 | term | llvm-text | wasm-text | wasm | metal-text | wgsl-text | sexp-struct | sexp | runner |
 |---|---|---|---|---|---|---|---|---|
 | <a id="ab"></a>`ab` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="ad"></a>`ad` | ◐ | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✓ |
+| <a id="ad"></a>`ad` | ◐ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="adfirma"></a>`adfirma` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="ante"></a>`ante` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="argumenta"></a>`argumenta` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
@@ -269,7 +269,7 @@ pages of the documentation site.
 | <a id="exitus"></a>`exitus` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fac"></a>`fac` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="falsum"></a>`falsum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="fient"></a>`fient` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="fient"></a>`fient` | ✕ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fiet"></a>`fiet` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="figendum"></a>`figendum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="finge"></a>`finge` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
@@ -294,7 +294,7 @@ pages of the documentation site.
 | <a id="instans"></a>`instans` | ✓ | ✕ | ✕ | ✕ | ✕ | ◐ | ◐ | ◐ |
 | <a id="itera"></a>`itera` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="iuncta"></a>`iuncta` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="lege"></a>`lege` | ✓ | ✕ | ✕ | ✕ | ✕ | ◐ | ◐ | ✓ |
+| <a id="lege"></a>`lege` | ✓ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="lineam"></a>`lineam` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="list-b8"></a>`list<b8>` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="lista"></a>`lista` | ◐ | ◐ | ◐ | ✕ | ✕ | ◐ | ◐ | ◐ |
