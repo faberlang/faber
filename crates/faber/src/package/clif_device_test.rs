@@ -618,6 +618,7 @@ fn extended_tensor_arithmetic_keeps_floor_signs_broadcasts_and_exact_extrema() {
                 (5, 0, vec![7, -7, -i64::MAX]),
                 (7, i64::MAX - 1, vec![i64::MAX - 1, i64::MAX - 1, i64::MAX]),
                 (8, -8, vec![-8, -8, -8]),
+                (9, 0, vec![7, 7, i64::MAX]),
             ] {
                 let result = tensor_arithmetic(
                     arena,

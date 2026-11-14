@@ -587,5 +587,4 @@ fn exact_decimal_float_order_matches_the_behavior_oracle() {
     assert_eq!(jit.status.code(), Some(0), "{jit:?}");
     assert_eq!(jit.stdout, runner.stdout);
     assert_eq!(jit.stdout, b"verum\nfalsum\nfalsum\nverum\n");
-
 }

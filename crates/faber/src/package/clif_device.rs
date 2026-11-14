@@ -3153,6 +3153,7 @@ unsafe extern "C" fn tensor_arithmetic(
                         }
                         5 => a.checked_neg().unwrap_or_else(&overflow),
                         7 => a.max(b),
+                        9 => a.checked_abs().unwrap_or_else(&overflow),
                         _ => a.min(b),
                     };
                     lift_result_value(arena, kind_code, None, Some(exact))

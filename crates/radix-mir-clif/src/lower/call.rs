@@ -1202,6 +1202,9 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorLayerNorm
                 | MirCollectionOp::TensorCruxEntropia),
             ) => self.tensor_rows(destination, *op, &call.args),
+            MirIntrinsic::Collection(MirCollectionOp::TensorMath(
+                radix_types::vocabulary::MirMathFunction::Abs,
+            )) => self.tensor_absolute(destination, call, &call.args),
             MirIntrinsic::Collection(
                 op @ (MirCollectionOp::TensorMath(_)
                 | MirCollectionOp::TensorRelu
