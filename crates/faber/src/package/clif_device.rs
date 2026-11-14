@@ -3983,6 +3983,8 @@ fn emit_jit_device_stats(
         host_fresh_output_bytes: receipt.host_fresh_output_bytes,
         gpu_timing,
         span_avoidable: Vec::new(),
+        kir_launches: crate::package::mir::kir_launches(&receipt),
+        kir_not_yet: crate::package::mir::kir_not_yet(&receipt),
     };
     reporter(device_receipt, None, exit);
 }

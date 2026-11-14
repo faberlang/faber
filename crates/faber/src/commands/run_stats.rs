@@ -251,6 +251,71 @@ pub(crate) struct DeviceMetadata {
     /// an older artifact omitted them. Presence alone does not certify every configured worker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) cluster: Option<DeviceClusterMetadata>,
+    /// The kernels KIR launched and the row kernels it does not lower yet;
+    /// absent when the run had neither and in artifacts from before the block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) kir: Option<DeviceKirMetadata>,
+}
+
+/// Which kernels ran from KIR programs (`device.kir`): the evidence a check
+/// needs that a call launched its KIR class program and not an older body.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeviceKirMetadata {
+    /// Calls KIR launched, by entry and class program.
+    pub(crate) launches: Vec<DeviceKirLaunchMetadata>,
+    /// Row kernels in a form KIR does not lower yet; they ran their existing
+    /// body.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) not_yet: Vec<DeviceKirNotYetMetadata>,
+}
+
+/// Calls of one kernel that KIR launched through one class program.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeviceKirLaunchMetadata {
+    pub(crate) entry: String,
+    pub(crate) class: String,
+    pub(crate) target: String,
+    pub(crate) calls: u64,
+}
+
+/// A row kernel KIR does not lower yet, with the form by name.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeviceKirNotYetMetadata {
+    pub(crate) entry: String,
+    pub(crate) form: String,
+}
+
+impl DeviceKirMetadata {
+    /// The block of a receipt, or `None` when it had no KIR launch and no
+    /// not-yet-lowered row kernel.
+    fn from_receipt(receipt: &faber_cli::package::mir::DeviceRunReceipt) -> Option<Self> {
+        if receipt.kir_launches.is_empty() && receipt.kir_not_yet.is_empty() {
+            return None;
+        }
+        Some(Self {
+            launches: receipt
+                .kir_launches
+                .iter()
+                .map(|launch| DeviceKirLaunchMetadata {
+                    entry: launch.entry.clone(),
+                    class: launch.class.clone(),
+                    target: launch.target.clone(),
+                    calls: launch.calls,
+                })
+                .collect(),
+            not_yet: receipt
+                .kir_not_yet
+                .iter()
+                .map(|row| DeviceKirNotYetMetadata {
+                    entry: row.entry.clone(),
+                    form: row.form.clone(),
+                })
+                .collect(),
+        })
+    }
 }
 
 /// Cluster topology and worker observations copied from one runtime snapshot.
@@ -1184,6 +1249,7 @@ impl DeviceMetadata {
                 .cluster
                 .as_ref()
                 .map(DeviceClusterMetadata::from_stats),
+            kir: DeviceKirMetadata::from_receipt(receipt),
             runtime: DeviceRuntimeMetadata {
                 cpu_launch_count: runtime.cpu_launch_count,
                 gpu_launch_count: runtime.gpu_launch_count,

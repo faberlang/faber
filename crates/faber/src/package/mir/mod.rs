@@ -548,6 +548,33 @@ pub struct DeviceRunReceipt {
     /// Empty means no audit rows were recorded, including unspanned runs; counters live in
     /// `runtime.span`.
     pub span_avoidable: Vec<SpanAvoidable>,
+    /// The calls KIR launched, by entry and class program: the evidence a
+    /// kernel ran from its KIR program, not an older body.
+    pub kir_launches: Vec<KirLaunch>,
+    /// The row kernels KIR does not lower yet, which ran their existing body.
+    pub kir_not_yet: Vec<KirNotYet>,
+}
+
+/// Calls of one kernel that KIR launched through one class program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KirLaunch {
+    /// The kernel's entry.
+    pub entry: String,
+    /// The class program the calls selected.
+    pub class: String,
+    /// The KIR target the program was printed for.
+    pub target: String,
+    /// How many calls launched it.
+    pub calls: u64,
+}
+
+/// A row kernel in a form KIR does not lower yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KirNotYet {
+    /// The kernel's entry.
+    pub entry: String,
+    /// The form, by name.
+    pub form: String,
 }
 
 /// One audit explanation of avoidable synchronization for an emitted kernel entry.
@@ -1116,8 +1143,38 @@ impl DeviceRunPhases {
                     detail: Some(class.detail()),
                 })
                 .collect(),
+            kir_launches: kir_launches(&self.dispatcher),
+            kir_not_yet: kir_not_yet(&self.dispatcher),
         }
     }
+}
+
+/// The KIR launch rows of a dispatcher receipt.
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+pub(crate) fn kir_launches(receipt: &super::device::DispatcherReceipt) -> Vec<KirLaunch> {
+    receipt
+        .kir_launches
+        .iter()
+        .map(|(entry, class, target, calls)| KirLaunch {
+            entry: entry.clone(),
+            class: class.clone(),
+            target: target.clone(),
+            calls: *calls,
+        })
+        .collect()
+}
+
+/// The not-yet-lowered row kernels of a dispatcher receipt.
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+pub(crate) fn kir_not_yet(receipt: &super::device::DispatcherReceipt) -> Vec<KirNotYet> {
+    receipt
+        .kir_not_yet
+        .iter()
+        .map(|(entry, form)| KirNotYet {
+            entry: entry.clone(),
+            form: form.clone(),
+        })
+        .collect()
 }
 
 /// Shared live dispatcher plus setup clocks for exactly one coherent lowered unit.
