@@ -932,8 +932,8 @@ fn resident_transposed_view_rides_its_product_as_one_subchain() {
             plain.subchains.as_slice(),
             [first, second]
                 if matches!(first.plan, CollectionKernelPlan::Transpose(_))
-                    && matches!(&second.plan, CollectionKernelPlan::TiledMatMul(plan)
-                        if !plan.right_transposed)
+                    && matches!(&second.plan, CollectionKernelPlan::TiledMatMul(matmul_plan)
+                        if !matmul_plan.right_transposed)
         ),
         "{:?}",
         plain.subchains
@@ -953,14 +953,14 @@ fn resident_transposed_view_rides_its_product_as_one_subchain() {
     );
     let subchain = &decomposition.subchains[0];
     assert_eq!(subchain.statements, vec![0, 1, 2]);
-    let CollectionKernelPlan::TiledMatMul(plan) = &subchain.plan else {
+    let CollectionKernelPlan::TiledMatMul(matmul_plan) = &subchain.plan else {
         panic!("the product carries the recipe, got {:?}", subchain.plan);
     };
     assert!(
-        plan.right_transposed,
+        matmul_plan.right_transposed,
         "the product reads its right operand out-major"
     );
-    assert_eq!((plan.m, plan.k, plan.n), (8, 16, 4));
+    assert_eq!((matmul_plan.m, matmul_plan.k, matmul_plan.n), (8, 16, 4));
 }
 
 #[test]
@@ -968,7 +968,10 @@ fn transposed_view_read_twice_keeps_its_own_transpose_recipe() {
     let mut types = TypeTable::new();
     let function = resident_transpose_function(&mut types, true);
     let validation = MirValidationContext::new(&types);
-    assert!(crate::resident_transpose::resident_transposes(&function, &validation).is_empty());
+    assert_eq!(
+        crate::resident_transpose::resident_transposes(&function, &validation),
+        Vec::new()
+    );
     let decomposition = decompose_kernel_function_with_options(
         &function,
         &validation,

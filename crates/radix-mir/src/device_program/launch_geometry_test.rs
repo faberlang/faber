@@ -294,10 +294,10 @@ fn rowop_runtime_geometry() {
     rms_unit.launch.workgroup = row_workgroup;
 
     // A single run-time plan handles different row counts and widths on successive calls.
-    for (rows, width) in [(3, 960), (5, 2560)] {
+    for (rows, width) in [(3_u64, 960_u64), (5, 2560)] {
         // Layer normalization takes the widened generic block.
         let layer_expected = Ok(CallGeometry {
-            grid: [(rows * width as u64).div_ceil(128) as u32, 1, 1],
+            grid: [(rows * width).div_ceil(128) as u32, 1, 1],
             block: [128, 1, 1],
         });
         let row_expected = Ok(CallGeometry {

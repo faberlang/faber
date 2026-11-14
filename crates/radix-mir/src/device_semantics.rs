@@ -1250,6 +1250,11 @@ impl DeviceSemantics {
     /// Unlike context-free connectivity checks, this verifies every retained precedence belonging
     /// to `caller`. A flat union of different callers' schedules may be cyclic; validate each
     /// caller's schedule independently rather than weakening or dropping any caller's facts.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same region-membership, connectivity, observation-boundary, precedence, and
+    /// value-order errors as [`Self::validate_regions`], evaluated for this caller's schedule.
     pub fn validate_regions_for_caller(
         &self,
         caller: MirFunctionId,
