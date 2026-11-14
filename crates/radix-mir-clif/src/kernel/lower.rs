@@ -3922,8 +3922,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             .bitcast(types::I32, MemFlagsData::new(), narrow);
         let high = self.builder.ins().ushr_imm_u(bits, 16);
         let odd = self.builder.ins().band_imm_u(high, 1);
-        let bias = self.builder.ins().iadd_imm_u(odd, 0x7fff);
-        let rounded = self.builder.ins().iadd(bits, bias);
+        let round_bias = self.builder.ins().iadd_imm_u(odd, 0x7fff);
+        let rounded = self.builder.ins().iadd(bits, round_bias);
         let rounded = self.builder.ins().ushr_imm_u(rounded, 16);
         let nan = self.builder.ins().fcmp(FloatCC::Unordered, value, value);
         let quiet = self.builder.ins().bor_imm_u(high, 0x40);

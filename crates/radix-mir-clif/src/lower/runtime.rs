@@ -30,10 +30,10 @@ impl FunctionLower<'_, '_> {
             .builder
             .ins()
             .load(types::I64, MemFlagsData::new(), error, 0);
-        let bytes = self
-            .builder
-            .ins()
-            .iadd_imm_s(error, abi::TEXT_HEADER as i64);
+        let bytes = self.builder.ins().iadd_imm_s(
+            error,
+            i64::try_from(abi::TEXT_HEADER).expect("text header fits an immediate"),
+        );
         self.call_runtime(&abi::TRAP, &[bytes, length])?;
         self.builder.ins().trap(TrapCode::unwrap_user(1));
         Ok(())

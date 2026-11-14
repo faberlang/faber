@@ -883,9 +883,14 @@ fn array_cursor_conversions_reuse_the_list_carrier() {
         capacity,
     });
     let cursor = f.types.intern(Type::Cursor(integer));
+    let vacuum = f.primitive(Primitive::Vacuum);
+    let async_cursor = f.types.async_cursor(integer, vacuum);
     let expected = Some(Seq::Copy { capacity: None });
 
     assert_eq!(sequence_conversion(&f.types, array, cursor), expected);
     assert_eq!(sequence_conversion(&f.types, bounded, cursor), expected);
     assert_eq!(sequence_conversion(&f.types, cursor, array), expected);
+    assert_eq!(sequence_conversion(&f.types, array, async_cursor), expected);
+    assert_eq!(sequence_conversion(&f.types, async_cursor, array), expected);
+    assert!(rep_of(&f.types, MirType::semantic(async_cursor)).is_ok());
 }

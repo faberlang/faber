@@ -1031,6 +1031,16 @@ fn unstepped_cursor_stream_is_capable() {
     assert_eq!(cursor_stream_gaps(false), [] as [String; 0]);
 }
 
+#[test]
+fn async_cursor_type_reuses_the_list_carrier() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Numerus);
+    let alternate = types.primitive(Primitive::Vacuum);
+    let cursor = MirType::semantic(types.async_cursor(element, alternate));
+    let verdict = local_verdict(&types, cursor);
+    assert!(verdict.is_capable(), "an async cursor carrier: {verdict:?}");
+}
+
 fn local_verdict(types: &TypeTable, local_ty: MirType) -> radix_types::vocabulary::Lowerability {
     let program = single_function(FunctionShape {
         params: Vec::new(),

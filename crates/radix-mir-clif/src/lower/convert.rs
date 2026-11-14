@@ -484,7 +484,8 @@ fn list_element(table: &TypeTable, id: TypeId) -> Option<TypeId> {
         Type::Array(element)
         | Type::BoundedArray { element, .. }
         | Type::RangedArray { element, .. }
-        | Type::Cursor(element) => Some(*element),
+        | Type::Cursor(element)
+        | Type::AsyncCursor(element, _) => Some(*element),
         Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => byte_element(table),
         _ => None,
     }
@@ -923,6 +924,15 @@ pub(crate) fn sequence_conversion(
             Type::Bits(BitsWidth::B8) => Some(Seq::Decode(1)),
             _ => None,
         },
+        (
+            Type::Array(from)
+            | Type::BoundedArray { element: from, .. }
+            | Type::Cursor(from)
+            | Type::AsyncCursor(from, _),
+            Type::Array(to) | Type::Cursor(to) | Type::AsyncCursor(to, _),
+        ) if same_type(table, *from, *to) && rep_ok(*to) => {
+            sequence_copy(table, source, target_type)
+        }
         (Type::Map(key, value), Type::Array(to)) => {
             if same_type(table, *key, *to) && rep_ok(*to) {
                 Some(Seq::MapProject { values: false })
@@ -957,6 +967,7 @@ pub(crate) fn sequence_conversion(
             Type::Array(_)
             | Type::BoundedArray { .. }
             | Type::Cursor(_)
+            | Type::AsyncCursor(_, _)
             | Type::BoundedOcteti { .. }
             | Type::Primitive(Primitive::Octeti),
         ) => sequence_copy(table, source, target_type),
@@ -971,7 +982,10 @@ pub(crate) fn sequence_conversion(
 fn sequence_copy(table: &TypeTable, source: TypeId, target_type: &Type) -> Option<Seq> {
     let rep_ok = |id: TypeId| rep_of(table, MirType::semantic(id)).is_ok();
     let to = &match target_type {
-        Type::Array(to) | Type::BoundedArray { element: to, .. } | Type::Cursor(to) => *to,
+        Type::Array(to)
+        | Type::BoundedArray { element: to, .. }
+        | Type::Cursor(to)
+        | Type::AsyncCursor(to, _) => *to,
         _ => byte_element(table)?,
     };
     let from = list_element(table, source)?;

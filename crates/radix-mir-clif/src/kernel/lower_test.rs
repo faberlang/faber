@@ -1147,7 +1147,7 @@ fn bf16_lane_stores_round_ties_even_and_keep_nan() {
         Some(MirBinOp::Mul),
         Some(MirConstant::Float(1.0)),
     );
-    let input = [1.00390625_f64, 1.01171875, f64::NAN, -0.0];
+    let input = [1.003_906_25_f64, 1.011_718_75, f64::NAN, -0.0];
     let mut output = [0xdead_u16; 4];
     let status = invoke_probe(
         &jit,

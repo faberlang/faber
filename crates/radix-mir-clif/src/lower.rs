@@ -300,6 +300,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         | Type::BoundedArray { element, .. }
         | Type::RangedArray { element, .. }
         | Type::Cursor(element)
+        | Type::AsyncCursor(element, _)
         | Type::Queue(element)
         | Type::Stack(element)
         | Type::BoundedQueue { element, .. }

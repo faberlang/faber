@@ -149,6 +149,8 @@ pub struct ClifCapability<'a> {
     /// reads it back from the same program-wide table (a handle passed to a
     /// helper keeps that type).
     sermo_handles: FxHashSet<TypeId>,
+    /// Cursor producers whose current body is effect-free and eligible for eager materialization.
+    eager_generators: FxHashSet<DefId>,
     /// Collected gap occurrences in visitor order; empty means no known refusal was found.
     gaps: Vec<CapabilityGap>,
     /// Whether the function being visited keeps every `b64 ↦ u64` conversion in an exact flow
@@ -180,6 +182,47 @@ fn sermo_handle_types(program: &MirProgram) -> FxHashSet<TypeId> {
         }
     }
     handles
+}
+
+/// Eager collection is safe for a non-failing producer with no host effects, nested cursor pulls,
+/// or unconditional loop. Such streams can use the collector ABI; general cursor iteration must
+/// retain producer/consumer suspension.
+fn generator_can_be_materialized(function: &MirFunction) -> bool {
+    if !function.is_generator || function.error_ty.is_some() {
+        return false;
+    }
+    for block in &function.blocks {
+        for statement in &block.statements {
+            match &statement.kind {
+                MirStatementKind::Call { .. } => return false,
+                MirStatementKind::RuntimeCall { destination, call }
+                    if !matches!(call.intrinsic, MirIntrinsic::Cede)
+                        || destination
+                            .as_ref()
+                            .is_some_and(|place| !place.projections.is_empty()) =>
+                {
+                    return false;
+                }
+                MirStatementKind::Assign { place, .. }
+                | MirStatementKind::Construct {
+                    destination: place, ..
+                } if !place.projections.is_empty() => return false,
+                _ => {}
+            }
+        }
+        if matches!(
+            &block.terminator.kind,
+            MirTerminatorKind::Branch {
+                condition: MirOperand::Constant(MirConstant::Bool(true)),
+                ..
+            } | MirTerminatorKind::TryCall { .. }
+                | MirTerminatorKind::ReturnError(_)
+                | MirTerminatorKind::Unreachable
+        ) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Collect static reachability edges: direct calls, function constants and cursor producers.
@@ -322,6 +365,7 @@ impl<'a> ClifCapability<'a> {
             device,
             interner,
             sermo_handles: FxHashSet::default(),
+            eager_generators: FxHashSet::default(),
             gaps: Vec::new(),
             bit_pattern_ok: true,
             patterns: crate::lower::PatternFacts::default(),
@@ -360,6 +404,12 @@ impl<'a> ClifCapability<'a> {
             })
             .map(|function| function.id)
             .collect();
+        self.eager_generators = program
+            .functions
+            .iter()
+            .filter(|function| generator_can_be_materialized(function))
+            .filter_map(|function| function.source)
+            .collect();
         self.sermo_handles = sermo_handle_types(program);
         self.patterns = crate::lower::PatternFacts::of_program(self.types, program);
         self.visit_program(program);
@@ -381,8 +431,9 @@ impl<'a> ClifCapability<'a> {
     /// structs/enums are accepted without expanding their fields here; lowering reads that
     /// metadata separately. This check does not require or validate the `MirType` layout ID.
     /// Recursion follows container members and aliases without a visited set. `Promissum`
-    /// is checked as its payload, whereas async cursors and failable promises are refused;
-    /// that distinction is a carrier decision, not evidence that asynchronous execution works.
+    /// is checked as its payload, async cursors reuse the list carrier, and failable promises
+    /// are refused; that distinction is a carrier decision, not evidence that async execution
+    /// works.
     fn type_gap(&self, ty: MirType) -> Option<Gap> {
         match self.types.get(ty.semantic_id()) {
             Type::Primitive(
@@ -429,6 +480,7 @@ impl<'a> ClifCapability<'a> {
             | Type::BoundedArray { element, .. }
             | Type::RangedArray { element, .. }
             | Type::Cursor(element)
+            | Type::AsyncCursor(element, _)
             | Type::Queue(element)
             | Type::Stack(element)
             | Type::BoundedQueue { element, .. }
@@ -478,9 +530,7 @@ impl<'a> ClifCapability<'a> {
             }
             Type::ModularWord(_) => Some(Gap::Subset("wrapping value".to_owned())),
             Type::SaturatingWord(_) => Some(Gap::Subset("saturating value".to_owned())),
-            Type::AsyncCursor(_, _) | Type::PromissumFailable(_, _) => {
-                Some(Gap::Subset("async value".to_owned()))
-            }
+            Type::PromissumFailable(_, _) => Some(Gap::Subset("async value".to_owned())),
             Type::Intervallum(element, _) => (!matches!(
                 self.types.get(*element),
                 Type::Primitive(Primitive::Numerus)
@@ -1481,7 +1531,10 @@ impl MirVisitor for ClifCapability<'_> {
         // what the program prints, so it declines by name.
         if let MirIntrinsic::CursorStream(stream) = &call.intrinsic
             && stream.stepped
+            && !self.eager_generators.contains(&stream.callee)
         {
+            // A cursor that may be infinite or has producer effects must resume one yield at a
+            // time so early termination and producer/consumer ordering remain observable.
             self.record(Gap::Subset("stepped cursor stream".to_owned()));
             radix_mir::visit::walk_runtime_call(self, call);
             return;
@@ -1901,4 +1954,88 @@ pub fn classify_with_interner(
 ) -> Lowerability {
     ClifCapability::new(types, &FxHashMap::default(), Some(interner), None)
         .classify_program(program)
+}
+
+#[cfg(test)]
+mod generator_materialization_tests {
+    use super::*;
+    use radix_lexer::Span;
+
+    fn generator(
+        return_ty: MirType,
+        terminator: MirTerminatorKind,
+        statements: Vec<radix_mir::MirStatement>,
+        error_ty: Option<MirType>,
+    ) -> MirFunction {
+        MirFunction {
+            id: MirFunctionId(0),
+            source: Some(DefId(0)),
+            name: None,
+            params: Vec::new(),
+            locals: Vec::new(),
+            temps: Vec::new(),
+            blocks: vec![radix_mir::MirBlock {
+                id: radix_mir::MirBlockId(0),
+                statements,
+                terminator: radix_mir::MirTerminator {
+                    kind: terminator,
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty,
+            error_ty,
+            is_async: false,
+            is_generator: true,
+            shader_stage: None,
+            span: Span::default(),
+        }
+    }
+
+    #[test]
+    fn materialization_rejects_unconditional_loops_failable_and_effectful_generators() {
+        let types = TypeTable::new();
+        let number = MirType::semantic(types.primitive(Primitive::Numerus));
+        let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+        let finite = generator(number, MirTerminatorKind::Return(None), Vec::new(), None);
+        assert!(generator_can_be_materialized(&finite));
+
+        let infinite = generator(
+            number,
+            MirTerminatorKind::Branch {
+                condition: MirOperand::Constant(MirConstant::Bool(true)),
+                then_block: radix_mir::MirBlockId(0),
+                else_block: radix_mir::MirBlockId(0),
+            },
+            Vec::new(),
+            None,
+        );
+        assert!(!generator_can_be_materialized(&infinite));
+
+        let failable = generator(
+            number,
+            MirTerminatorKind::Return(None),
+            Vec::new(),
+            Some(number),
+        );
+        assert!(!generator_can_be_materialized(&failable));
+
+        let effectful = generator(
+            number,
+            MirTerminatorKind::Return(None),
+            vec![radix_mir::MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Diagnostic(radix_mir::MirDiagnosticKind::Nota),
+                        args: Vec::new(),
+                        return_ty: vacuum,
+                    },
+                },
+                span: Span::default(),
+            }],
+            None,
+        );
+        assert!(!generator_can_be_materialized(&effectful));
+    }
 }

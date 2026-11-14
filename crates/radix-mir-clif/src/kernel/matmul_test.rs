@@ -22,6 +22,7 @@ fn product_kernel_with_uses(
     product_kernel_with_codec(vector, returned, forwards, reads_output, false)
 }
 
+#[allow(clippy::fn_params_excessive_bools)]
 fn product_kernel_with_codec(
     vector: bool,
     returned: bool,
