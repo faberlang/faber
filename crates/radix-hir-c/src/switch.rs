@@ -124,6 +124,9 @@ impl Emitter<'_> {
                 Value::Vector(_, _) => {
                     return Err(unsupported("switch over a vector value"));
                 }
+                Value::Matrix(_, _, _) => {
+                    return Err(unsupported("switch over a matrix value"));
+                }
                 Value::Exact | Value::Void | Value::None => {
                     return Err(unsupported("switch over a value with no class"));
                 }

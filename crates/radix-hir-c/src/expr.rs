@@ -99,6 +99,8 @@ pub(crate) enum Value {
     Tensor(TensorElem),
     /// An inline, lane-count-specific vector value copied by C struct assignment.
     Vector(TensorElem, u8),
+    /// A fixed-shape matrix pointer; matrix values use immutable-by-convention storage.
+    Matrix(TensorElem, u8, u8),
     /// A pointer to an arena-allocated set (the same list storage).
     Set(Elem),
     /// A pointer to an arena-allocated map (`faber_map_<k>_<v>`).
@@ -151,6 +153,7 @@ impl From<Ty> for Value {
             Ty::List(elem) => Value::List(elem),
             Ty::Tensor(elem) => Value::Tensor(elem),
             Ty::Vector(elem, width) => Value::Vector(elem, width),
+            Ty::Matrix(elem, rows, columns) => Value::Matrix(elem, rows, columns),
             Ty::Set(elem) => Value::Set(elem),
             Ty::Map(k, v) => Value::Map(k, v),
             Ty::Genus(def_id) => Value::Genus(def_id),
@@ -582,6 +585,9 @@ impl Emitter<'_> {
                     Some(Ty::Vector(element, width)) => {
                         self.vector_literal(elements, element, width)
                     }
+                    Some(Ty::Matrix(element, rows, columns)) => {
+                        self.matrix_literal(elements, element, rows, columns)
+                    }
                     Some(Ty::Valor) => self.valor_array_literal(elements),
                     _ => self.list_literal(expr, elements),
                 }
@@ -728,6 +734,11 @@ impl Emitter<'_> {
         target: radix_types::TypeId,
     ) -> Result<Operand, CodegenError> {
         let class = classify(self.types, target)?;
+        if let Ty::Matrix(element, rows, columns) = class
+            && let HirExpressionKind::Array(elements) = &source.kind
+        {
+            return self.matrix_literal(elements, element, rows, columns);
+        }
         if let HirExpressionKind::Array(elements) = &source.kind {
             if let Ty::Vector(element, width) = class {
                 return self.vector_literal(elements, element, width);
@@ -808,6 +819,9 @@ impl Emitter<'_> {
         if let (Some(Ty::Text), Some(receiver_ty)) = (class, receiver.ty) {
             let receiver = self.expr(receiver)?;
             return self.text_method(receiver, receiver_ty, method, args);
+        }
+        if matches!(class, Some(Ty::Matrix(..))) {
+            return self.matrix_method(expr, receiver, method, args);
         }
         if let Some(Ty::Tensor(elem)) = class {
             return self.tensor_method(receiver, method, args, elem);
@@ -1799,6 +1813,10 @@ impl Emitter<'_> {
                 self.need_class(Ty::Vector(elem, width));
                 format!("{} ", self.c_type(Ty::Vector(elem, width))?)
             }
+            Value::Matrix(elem, rows, columns) => {
+                self.need_class(Ty::Matrix(elem, rows, columns));
+                self.c_type(Ty::Matrix(elem, rows, columns))?
+            }
             Value::Map(k, v) => self.map_c_type(k, v)?,
             Value::Float => "double ".to_owned(),
             Value::Float32 => "float ".to_owned(),
@@ -2485,6 +2503,14 @@ impl Emitter<'_> {
         } else {
             self.expr(right)?
         };
+        if matches!(l.value, Value::Matrix(..))
+            || matches!(r.value, Value::Matrix(..))
+            || (op == HirBinOp::TensorProduct
+                && matches!(l.value, Value::Vector(..))
+                && matches!(r.value, Value::Vector(..)))
+        {
+            return self.matrix_binary(op, ty, l, r);
+        }
         if matches!(l.value, Value::Tensor(_)) || matches!(r.value, Value::Tensor(_)) {
             return self.tensor_binary(op, left, right, l, r);
         }
@@ -3309,6 +3335,11 @@ impl Emitter<'_> {
             {
                 Ok(value)
             }
+            (Ty::Matrix(slot, rows, columns), Value::Matrix(elem, source_rows, source_columns))
+                if slot == elem && rows == source_rows && columns == source_columns =>
+            {
+                Ok(value)
+            }
             (Ty::List(slot), Value::List(elem)) if slot == elem => Ok(value),
             (Ty::Genus(slot), Value::Genus(genus)) if slot == genus => Ok(value),
             (Ty::Int, Value::Exact) => {
@@ -3706,6 +3737,11 @@ impl Emitter<'_> {
                 .with_effect(value.effect)),
                 _ => Ok(value),
             },
+            Ty::Matrix(element, rows, columns)
+                if value.value == Value::Matrix(element, rows, columns) =>
+            {
+                Ok(value)
+            }
             Ty::Vector(element, width) if value.value == Value::Vector(element, width) => Ok(value),
             _ => Ok(value),
         }

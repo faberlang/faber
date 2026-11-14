@@ -124,6 +124,8 @@ pub(crate) enum Inner {
     Bits(BitsWidth),
     /// Nullable list pointer with the same element family as a present list.
     List(Elem),
+    /// Nullable fixed-shape matrix pointer; null represents absence.
+    Matrix(TensorElem, u8, u8),
     /// Nullable genus/enum pointer identified in the current module's `DefId` space.
     Genus(DefId),
     /// A map (`tabula`) behind a pointer, so `NULL` is none.
@@ -147,6 +149,7 @@ impl Inner {
             Inner::Modular(width) => Ty::Modular(width),
             Inner::Bits(width) => Ty::Bits(width),
             Inner::List(elem) => Ty::List(elem),
+            Inner::Matrix(elem, rows, columns) => Ty::Matrix(elem, rows, columns),
             Inner::Genus(def_id) => Ty::Genus(def_id),
             Inner::Map(k, v) => Ty::Map(k, v),
         }
@@ -169,6 +172,7 @@ impl Inner {
             Ty::Modular(width) => Some(Inner::Modular(width)),
             Ty::Bits(width) => Some(Inner::Bits(width)),
             Ty::List(elem) => Some(Inner::List(elem)),
+            Ty::Matrix(elem, rows, columns) => Some(Inner::Matrix(elem, rows, columns)),
             Ty::Genus(def_id) => Some(Inner::Genus(def_id)),
             Ty::Map(k, v) => Some(Inner::Map(k, v)),
             Ty::Sized(_)
@@ -197,6 +201,7 @@ impl Inner {
                 | Inner::Regex
                 | Inner::Match
                 | Inner::List(_)
+                | Inner::Matrix(..)
                 | Inner::Genus(_)
                 | Inner::Map(..)
         )
@@ -216,6 +221,7 @@ impl Inner {
             | Inner::Regex
             | Inner::Match
             | Inner::List(_)
+            | Inner::Matrix(..)
             | Inner::Genus(_)
             | Inner::Map(..) => None,
         }
@@ -278,6 +284,8 @@ pub(crate) enum Ty {
     Tensor(TensorElem),
     /// A by-value fixed-lane vector struct; the width is part of its C carrier.
     Vector(TensorElem, u8),
+    /// A pointer to a fixed-shape matrix carrier.
+    Matrix(TensorElem, u8, u8),
     /// Set semantics over list-family storage (`add` unique, `delete` by value).
     /// Only the element classes accepted by the `Type::Set` classification apply.
     Set(Elem),
@@ -563,6 +571,7 @@ impl Ty {
             Ty::Bits(width) => Some(int_width_of_bits(width).c_type()),
             Ty::Tensor(_)
             | Ty::Vector(..)
+            | Ty::Matrix(..)
             | Ty::Opt(Inner::Genus(_))
             | Ty::Genus(_)
             | Ty::Record(_)
@@ -795,6 +804,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 Ty::Map(..) => Err(unsupported("list of maps")),
                 Ty::Tensor(_) => Err(unsupported("list of tensors")),
                 Ty::Vector(..) => Err(unsupported("list of vectors")),
+                Ty::Matrix(..) => Err(unsupported("list of matrices")),
                 Ty::Func(_) => Err(unsupported("list of function values")),
             }
         }
@@ -823,6 +833,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             Ty::Map(..) => Err(unsupported("set of maps")),
             Ty::Tensor(_) => Err(unsupported("set of tensors")),
             Ty::Vector(..) => Err(unsupported("set of vectors")),
+            Ty::Matrix(..) => Err(unsupported("set of matrices")),
             Ty::Func(_) => Err(unsupported("set of function values")),
             Ty::Valor => Err(unsupported("set of valor values")),
         },
@@ -858,7 +869,16 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 .ok_or_else(|| unsupported("vector width outside the fixed C carrier family"))?;
             Ok(Ty::Vector(element, width))
         }
-        Type::Matrix(..) => Err(unsupported("matrix type")),
+        Type::Matrix(element, shape) => {
+            let element = classify(types, *element)
+                .ok()
+                .and_then(tensor_elem)
+                .filter(|elem| matches!(elem, TensorElem::Float | TensorElem::Float32))
+                .ok_or_else(|| unsupported("matrix element type outside the C carrier family"))?;
+            let (rows, columns) = matrix_shape(types, *shape)
+                .ok_or_else(|| unsupported("matrix shape outside the fixed C carrier family"))?;
+            Ok(Ty::Matrix(element, rows, columns))
+        }
         Type::Sparsa(..) => Err(unsupported("sparsa type")),
         Type::TensorEdgePolicy(_) => Err(unsupported("tensor edge policy type")),
         // An enumeration is a genus-shaped value: a tagged pointer.
@@ -943,6 +963,7 @@ pub(crate) fn classify_ref(types: &TypeTable, ty: TypeId) -> Result<Option<Ty>, 
         Type::Ref(_, inner) => match classify(types, *inner)? {
             Ty::List(_)
             | Ty::Tensor(_)
+            | Ty::Matrix(..)
             | Ty::Genus(_)
             | Ty::Opt(Inner::Genus(_))
             | Ty::Text
@@ -1017,6 +1038,7 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
         | Ty::Float32
         | Ty::Tensor(_)
         | Ty::Vector(..)
+        | Ty::Matrix(..)
         | Ty::Record(_)
         | Ty::None
         | Ty::Func(_) => false,
@@ -1042,6 +1064,21 @@ fn vector_width(types: &TypeTable, index: radix_types::IndexId) -> Option<u8> {
     };
     let width = radix_types::evaluate_index_dimension(index, types).ok()??;
     u8::try_from(width).ok()
+}
+
+fn matrix_shape(types: &TypeTable, shape: radix_types::IndexId) -> Option<(u8, u8)> {
+    let IndexExpr::Tuple(axes) = types.get_index(shape) else {
+        return None;
+    };
+    let [rows, columns] = axes.as_slice() else {
+        return None;
+    };
+    let rows = radix_types::evaluate_index_dimension(*rows, types).ok()??;
+    let columns = radix_types::evaluate_index_dimension(*columns, types).ok()??;
+    let rows = u8::try_from(rows).ok()?;
+    let columns = u8::try_from(columns).ok()?;
+    let cells = usize::from(rows).checked_mul(usize::from(columns))?;
+    (rows > 0 && columns > 0 && cells <= 256).then_some((rows, columns))
 }
 
 fn tensor_elem(class: Ty) -> Option<TensorElem> {

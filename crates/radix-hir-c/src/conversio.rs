@@ -284,6 +284,9 @@ impl Emitter<'_> {
         if let Some(precision) = target_precision {
             return self.instans_conversion(source, precision, source_precision, recovery);
         }
+        if let Ty::Matrix(element, rows, columns) = classify(self.types, target)? {
+            return self.matrix_conversion(source, element, rows, columns);
+        }
         let source_is_tensor = source
             .ty
             .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Tensor(_))));

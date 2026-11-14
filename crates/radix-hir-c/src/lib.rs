@@ -44,6 +44,7 @@ mod items;
 mod leaf_routes;
 mod list;
 mod map;
+mod matrix;
 mod names;
 mod numeric;
 mod option;
@@ -109,6 +110,8 @@ mod leaf_routes_test;
 mod list_test;
 #[cfg(test)]
 mod map_test;
+#[cfg(test)]
+mod matrix_test;
 #[cfg(test)]
 mod name_hole_test;
 #[cfg(test)]
@@ -531,6 +534,8 @@ impl CCodegen<'_> {
             genus_list_elements: FxHashSet::default(),
             vectors: std::collections::BTreeSet::new(),
             vector_shows: std::collections::BTreeSet::new(),
+            matrices: std::collections::BTreeSet::new(),
+            matrix_shows: std::collections::BTreeSet::new(),
             shows: Vec::new(),
             copies: Vec::new(),
             generics: FxHashSet::default(),
@@ -638,6 +643,10 @@ pub(crate) struct Emitter<'a> {
     pub(crate) vectors: std::collections::BTreeSet<(crate::ty::TensorElem, u8)>,
     /// Vector carrier families whose runner-style display helpers are needed.
     pub(crate) vector_shows: std::collections::BTreeSet<(crate::ty::TensorElem, u8)>,
+    /// Fixed-shape floating matrix carrier families used by signatures and expressions.
+    pub(crate) matrices: std::collections::BTreeSet<(crate::ty::TensorElem, u8, u8)>,
+    /// Matrix carrier families whose runner-style display helpers are needed.
+    pub(crate) matrix_shows: std::collections::BTreeSet<(crate::ty::TensorElem, u8, u8)>,
     /// Genera whose show function the program asked for, in request order.
     shows: Vec<DefId>,
     /// Genera whose copy function was requested; nested fields can append duplicate requests.
@@ -916,6 +925,7 @@ impl Emitter<'_> {
         // collected after the bodies too.
         let nested_list_families = self.nested_list_family_declarations();
         let vector_declarations = self.vector_declarations();
+        let matrix_declarations = self.matrix_declarations();
         let record_declarations = self.record_declarations()?;
         // A structural record's by-value body needs its list field family first.
         // Without structural records, retain the families beside genus declarations.
@@ -926,6 +936,7 @@ impl Emitter<'_> {
                 with_host_worker_count(out, radix_codegen_shared::HostWorkerCount::RuntimeDefault);
         }
         out.push_str(&vector_declarations);
+        out.push_str(&matrix_declarations);
         out.push_str(&nested_list_families);
         out.push_str(&record_declarations);
         out.push_str(&cli_structs);
@@ -1075,6 +1086,10 @@ impl Emitter<'_> {
                     }
                     _ => self.support.need_ints(),
                 }
+            }
+            Ty::Matrix(elem, rows, columns) => {
+                self.matrices.insert((elem, rows, columns));
+                self.support.need(crate::helpers::Helper::Float);
             }
             Ty::Tensor(elem) => {
                 self.support

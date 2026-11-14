@@ -99,16 +99,11 @@ fn tensor_methods_outside_the_carrier_subset_remain_named_refusals() {
 
 #[test]
 fn matrix_and_sparse_families_keep_their_own_rejection_names() {
-    for (type_name, expected) in [
-        ("matrix<f32, [1, 1]>", "matrix type"),
-        ("sparsa<f32, [1, 1]>", "sparsa type"),
-    ] {
-        let source = format!(
-            "+++ toml\nlocale = \"la\"\n+++ faber\nfunctio f({type_name} value) → numerus {{ redde 0 }}\nincipit {{}}\n"
-        );
-        let issue = rejected_construct("tensor_family.corpus.fab", &source);
-        assert!(issue.contains(expected), "expected {expected}, got {issue}");
-    }
+    let issue = rejected_construct(
+        "tensor_family.corpus.fab",
+        "+++ toml\nlocale = \"la\"\n+++ faber\nfunctio f(sparsa<f32, [1, 1]> value) → numerus { redde 0 }\nincipit {}\n",
+    );
+    assert!(issue.contains("sparsa type"), "{issue}");
 }
 
 #[test]

@@ -252,6 +252,9 @@ impl Emitter<'_> {
             Value::Map(..) => Err(unsupported("showing a map")),
             Value::Tensor(_) => Err(unsupported("showing a tensor")),
             Value::Vector(element, width) => self.vector_show(operand, element, width),
+            Value::Matrix(element, rows, columns) => {
+                Ok(self.matrix_show(operand, element, rows, columns))
+            }
             Value::Genus(def_id) => self.show_genus(&operand.text, def_id),
             Value::Record(_) => Err(unsupported("showing a structural record as text")),
             Value::Float => {

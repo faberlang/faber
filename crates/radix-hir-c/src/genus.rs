@@ -448,6 +448,12 @@ impl Emitter<'_> {
         if let Ty::Vector(elem, width) = ty {
             return Ok(crate::vector::carrier_name(elem.family(), width));
         }
+        if let Ty::Matrix(elem, rows, columns) = ty {
+            return Ok(format!(
+                "{} *",
+                crate::matrix::carrier_name(elem, rows, columns)
+            ));
+        }
         if let Ty::List(elem) | Ty::Set(elem) = ty {
             return self.elem_list_c_pointer(elem);
         }
@@ -1320,6 +1326,7 @@ impl Emitter<'_> {
                 | Inner::Bool
                 | Inner::Float
                 | Inner::Float32
+                | Inner::Matrix(..)
                 | Inner::Modular(_)
                 | Inner::Bits(_) => read.to_owned(),
                 Inner::List(elem) => {
