@@ -253,7 +253,7 @@ type_head ::= IDENTIFIER | 'môđun'
 # [121] type_arguments
 type_arguments ::= '<' type_argument (',' type_argument)* '>'
 # [122] type_argument
-type_argument ::= labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | '[' figura_list? ']'
+type_argument ::= labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
 # [123] labeled_type_argument
 labeled_type_argument ::= IDENTIFIER ':' type_annotation
 # [124] range_argument
@@ -279,7 +279,7 @@ figura_product ::= figura_primary ('/' NATURAL)*
 # [134] figura_primary
 figura_primary ::= '_' | NATURAL | IDENTIFIER | '[' figura_list? ']' | '(' figura ')'
 # [135] figura_list
-figura_list ::= figura (',' figura)*
+figura_list ::= figura (',' (figura | range_argument))*
 # [136] function_type
 function_type ::= '(' type_list? ')' '→' type_annotation alternate_exit_clause?
 # [137] type_list

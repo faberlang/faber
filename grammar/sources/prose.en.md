@@ -957,12 +957,6 @@ errors, and only when a non-finite value is stored or converted into it.
 `modulus<F>` (en `wrapping<F>`) is still rejected: a modular word takes an
 integer width. The trapping float cell is not available on device targets.
 
-Tensor shape tuples also admit a bare length range in a slot, such as
-`tensor<f32, [R, 1 … ∞]>` or `tensor<f32, [_, 1 … ∞]>`. These ranges are
-valid only in tensor shape tuples; they are rejected in vector, matrix, size-call,
-lift, and arithmetic positions. The lower end is inclusive, `‥` excludes the upper
-end, `…` includes it, and `∞` is admitted only as an unbounded high end.
-
 **Ranged store policies.** A store policy takes a range as a
 second argument after the width: `saturatus<u32, 0 ‥ 8>` (en
 `saturating<u32, 0 ‥ 8>`) stores into `u32` and clamps into `[0, 8)`;

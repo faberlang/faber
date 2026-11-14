@@ -1382,7 +1382,7 @@ type_head       := IDENTIFIER | 'modulus'
 # is its own type (`width_type_sugar`); only the policy words `modulus`,
 # `saturatus` and `exactus` wrap a marker (`modulus<u32>`).
 type_arguments  := '<' type_argument (',' type_argument)* '>'
-type_argument   := labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | '[' tensor_figura_list? ']'
+type_argument   := labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
 # A lone spelled lift is a size argument: `list<int, size 3>`, `ascii<size 8>`,
 # `queue<T, size n>`, `tensor<f32, size 4>`; the `size` marker is mandatory for a
 # capacity or count (`capacity_needs_size`, `list_count_needs_size`).
@@ -1409,8 +1409,7 @@ range_bound     := '-'? NATURAL | '-'? '∞' | 'magnitudo'? IDENTIFIER (('+' | '
 width_type_sugar := WIDTH_MARKER | LISTA_WIDTH_SUGAR
                 | (TENSOR_WIDTH_SUGAR | SPARSA_WIDTH_SUGAR | VECTOR_WIDTH_SUGAR) shape_suffix?
                 | MATRIX_WIDTH_SUGAR shape_suffix
-shape_suffix    := '[' tensor_figura_list? ']'
-tensor_figura_list := figura (',' (figura | range_argument))*
+shape_suffix    := '[' figura_list? ']'
 # A spelled lift marks a run-time extent: `magnitudo` (en `size`) then a name,
 # a natural, or a parenthesized figura term (`size (n - 1)`). The value is
 # checked at the store that observes it. In a call's type-argument list the
@@ -1420,7 +1419,7 @@ spelled_lift    := 'magnitudo' lift_extent
 lift_extent     := NATURAL | '-' NATURAL | '(' figura ')' | IDENTIFIER | '[' figura_list? ']'
 figura_product  := figura_primary ('/' NATURAL)*
 figura_primary  := '_' | NATURAL | IDENTIFIER | '[' figura_list? ']' | '(' figura ')'
-figura_list     := figura (',' figura)*
+figura_list     := figura (',' (figura | range_argument))*
 function_type   := '(' type_list? ')' '→' type_annotation alternate_exit_clause?
 type_list       := type_annotation (',' type_annotation)*
 

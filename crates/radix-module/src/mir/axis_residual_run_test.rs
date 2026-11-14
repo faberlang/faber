@@ -167,16 +167,22 @@ fn runtime_shaped_sum_uses_each_callers_extents() {
 fn print_row_means(tensor<f32, [_, _]> values) → void {
     print values.mean(axis 1)
 }
+fn print_integer_row_means(tensor<i32, [_, _]> values) → void {
+    print values.mean(axis 1)
+}
 "#,
             "    let list<f32> values ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]\n\
     let tensor<f32, [2, 3]> first ← values ↦ tensor<f32, [2, 3]>\n\
     print_row_sums(first)\n\
     print_row_means(first)\n\
+    let list<i32> integer_values ← [1, 2, 3, 4, 5, 6]\n\
+    let tensor<i32, [2, 3]> integer_grid ← integer_values ↦ tensor<i32, [2, 3]>\n\
+    print_integer_row_means(integer_grid)\n\
     let list<f32> none ← []\n\
     let tensor<f32, [0, 5]> empty ← none ↦ tensor<f32, [0, 5]>\n\
     print_row_sums(empty)\n\
     print_row_means(empty)",
         ),
-        ["[6.0, 15.0]", "[2.0, 5.0]", "[]", "[]"]
+        ["[6.0, 15.0]", "[2.0, 5.0]", "[2.0, 5.0]", "[]", "[]"]
     );
 }
