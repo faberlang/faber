@@ -221,6 +221,92 @@ fn bytes_list_element(types: &radix_types::TypeTable, mut ty: TypeId) -> Option<
     }
 }
 
+/// Whether a type is the dedicated bounded byte-list shape, following aliases and access markers.
+fn is_bounded_byte_list_type(types: &radix_types::TypeTable, mut ty: TypeId) -> bool {
+    loop {
+        ty = types.peel_access_marker(ty).1;
+        match types.get(ty) {
+            Type::Alias(_, inner) => ty = *inner,
+            Type::BoundedOcteti { .. } => return true,
+            _ => return false,
+        }
+    }
+}
+
+/// Whether a type is an unbounded `list<b8>` target, following aliases and access markers.
+fn is_unbounded_byte_list_type(types: &radix_types::TypeTable, mut ty: TypeId) -> bool {
+    loop {
+        ty = types.peel_access_marker(ty).1;
+        match types.get(ty) {
+            Type::Alias(_, inner) => ty = *inner,
+            Type::Array(element) => return is_b8_type(types, *element),
+            _ => return false,
+        }
+    }
+}
+
+/// Whether a type is a byte-list source: `list<b8>` or `list<b8, size N>`.
+fn is_byte_list_type(types: &radix_types::TypeTable, ty: TypeId) -> bool {
+    is_bounded_byte_list_type(types, ty) || is_unbounded_byte_list_type(types, ty)
+}
+
+fn is_b8_type(types: &radix_types::TypeTable, mut ty: TypeId) -> bool {
+    loop {
+        ty = types.peel_access_marker(ty).1;
+        match types.get(ty) {
+            Type::Alias(_, inner) => ty = *inner,
+            Type::Bits(BitsWidth::B8) => return true,
+            _ => return false,
+        }
+    }
+}
+
+/// C scalar storage type and byte width accepted by scalar-to-bounded-octeti conversion.
+fn byte_scalar_representation(class: Ty) -> Option<(&'static str, usize)> {
+    match class {
+        Ty::Int => Some(("int64_t", 8)),
+        Ty::Sized(IntWidth::I16) => Some(("int16_t", 2)),
+        Ty::Sized(IntWidth::I32) => Some(("int32_t", 4)),
+        Ty::Sized(IntWidth::U16) => Some(("uint16_t", 2)),
+        Ty::Sized(IntWidth::U32) => Some(("uint32_t", 4)),
+        Ty::Sized(IntWidth::U64) => Some(("uint64_t", 8)),
+        Ty::Float32 => Some(("float", 4)),
+        Ty::Float => Some(("double", 8)),
+        _ => None,
+    }
+}
+
+/// Decode one supported scalar from an endian-ordered byte list, using `bits` as its u64 pattern.
+fn byte_scalar_decode(class: Ty, bits: &str) -> Option<(usize, String)> {
+    let (width, decoded) = match class {
+        Ty::Int => (8, format!("faber_bits_read_i64((uint64_t){bits})")),
+        Ty::Sized(IntWidth::I16) => (
+            2,
+            format!("((int64_t)faber_bits_read_i16((uint16_t){bits}))"),
+        ),
+        Ty::Sized(IntWidth::I32) => (
+            4,
+            format!("((int64_t)faber_bits_read_i32((uint32_t){bits}))"),
+        ),
+        Ty::Sized(IntWidth::U16) => (
+            2,
+            format!("((int64_t)faber_bits_read_u16((uint16_t){bits}))"),
+        ),
+        Ty::Sized(IntWidth::U32) => (
+            4,
+            format!("((int64_t)faber_bits_read_u32((uint32_t){bits}))"),
+        ),
+        Ty::Sized(IntWidth::U64) => (
+            8,
+            format!("((faber_i128)faber_bits_read_u64((uint64_t){bits}))"),
+        ),
+        Ty::Float32 => (4, format!("faber_f32_of_bits((uint32_t){bits})")),
+        Ty::Float => (8, format!("faber_f64_of_bits((uint64_t){bits})")),
+        _ => return None,
+    };
+    Some((width, decoded))
+}
+
 /// Recognize an unbounded byte-list/ASCII conversion, following aliases and access markers.
 ///
 /// ASCII and text share a C carrier, but narrowing arbitrary text bytes to ASCII must validate
@@ -306,6 +392,27 @@ impl Emitter<'_> {
         if let Ok(Ty::Vector(element, width)) = classify(self.types, target) {
             return self.vector_conversion(source, (element, width), params, recovery);
         }
+        if let Some(capacity) = self.bounded_byte_capacity(target)? {
+            let value = self.expr(source)?;
+            if value.value == Value::List(Elem::Bits(BitsWidth::B8)) {
+                return self.bounded_bytes_copy(&value, capacity, recovery);
+            }
+            let Some(source_ty) = source.ty else {
+                return Err(unsupported(
+                    "bounded octeti conversion without a source type",
+                ));
+            };
+            let source_class = classify(self.types, source_ty)?;
+            return self.scalar_to_bounded_bytes(&value, source_class, capacity, params);
+        }
+        if source
+            .ty
+            .is_some_and(|ty| is_bounded_byte_list_type(self.types, ty))
+            && is_unbounded_byte_list_type(self.types, target)
+        {
+            let value = self.expr(source)?;
+            return Ok(self.bounded_bytes_to_unbounded(&value));
+        }
         if let Some((element, capacity)) = self.bounded_list_target(target) {
             let value = self.expr(source)?;
             let Value::List(elem) = value.value else {
@@ -390,6 +497,12 @@ impl Emitter<'_> {
                     recovery.is_some(),
                 );
             }
+        }
+        if let Some(source_ty) = source.ty
+            && is_byte_list_type(self.types, source_ty)
+            && byte_scalar_decode(classify(self.types, target)?, "faber_bytes_bits").is_some()
+        {
+            return self.bytes_to_scalar(source, target, params, recovery);
         }
         let class = classify(self.types, target)?;
         if let (Some(source_ty), Ty::List(target_elem)) = (source.ty, class)
@@ -1454,6 +1567,181 @@ impl Emitter<'_> {
             format!("(__extension__ ({{ {c_type} {v} = NULL; bool {s} = {call}; {tail} }}))");
         let mut operand = Operand::new(text, Value::List(elem)).with_effect(effect);
         operand.stored = Some(Ty::List(elem));
+        Ok(operand)
+    }
+
+    /// Copy bytes into the ordinary growable carrier after checking an octeti bound.
+    ///
+    /// `BoundedOcteti` is a type-level size contract, not a fixed-storage list: its C carrier stays
+    /// `faber_list_b8` with ordinary growable storage. A successful conversion makes a fresh copy;
+    /// later append emission reads the receiver's semantic capacity and checks it before pushing.
+    /// Recovery is lazy and must itself carry the byte-list class.
+    fn bounded_bytes_copy(
+        &mut self,
+        value: &Operand,
+        capacity: i64,
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        let elem = Elem::Bits(BitsWidth::B8);
+        self.support.need(Helper::List(elem, ListOp::Of));
+        let mut source = Operand::new(value.text.clone(), value.value).with_effect(value.effect);
+        let prelude = self.bind(&mut source)?;
+        let n = self.temps;
+        self.temps += 1;
+        let (copy, ok) = (format!("faber_v{n}"), format!("faber_s{n}"));
+        let c_type = self.elem_list_c_pointer(elem)?;
+        let mut effect = value.effect;
+        let tail = match recovery {
+            Some(recovery) => {
+                let fallback = self.expr(recovery)?;
+                if fallback.value != Value::List(elem) {
+                    return Err(unsupported("recovery value of a different class"));
+                }
+                effect |= fallback.effect;
+                format!("{ok} ? {copy} : {};", fallback.text)
+            }
+            None => format!(
+                "if (!{ok}) {{ {}; }} {copy};",
+                crate::trap::c_trap_lit(
+                    radix_runtime_contract::trap::text::BYTES_TO_BOUNDED_FAILED,
+                    radix_runtime_contract::trap::TrapKind::Conversion,
+                )
+            ),
+        };
+        let text = format!(
+            "(__extension__ ({{ {prelude} {c_type} {copy} = NULL; \
+             bool {ok} = ({source})->len <= {capacity}; \
+             if ({ok}) {{ {copy} = faber_list_b8_copy(faber_a, {source}); }} {tail} }}))",
+            source = source.text,
+        );
+        let mut operand = Operand::new(text, Value::List(elem)).with_effect(effect);
+        operand.stored = Some(Ty::List(elem));
+        Ok(operand)
+    }
+
+    /// Widen bounded octeti to an unbounded byte list by copying into growable storage.
+    fn bounded_bytes_to_unbounded(&mut self, value: &Operand) -> Operand {
+        let elem = Elem::Bits(BitsWidth::B8);
+        self.support.need(Helper::List(elem, ListOp::Of));
+        Operand::new(
+            format!("faber_list_b8_copy(faber_a, {})", value.text),
+            Value::List(elem),
+        )
+        .with_effect(true)
+    }
+
+    /// Encode a scalar into the byte list carrier in the required endian order.
+    ///
+    /// The semantic checker establishes the supported scalar-width/capacity pair. The emitter
+    /// repeats the literal capacity equality at this boundary so a mismatched target cannot
+    /// silently produce a byte list with a different encoded length.
+    fn scalar_to_bounded_bytes(
+        &mut self,
+        value: &Operand,
+        source_class: Ty,
+        capacity: i64,
+        params: &[Symbol],
+    ) -> Result<Operand, CodegenError> {
+        let Some((c_type, width)) = byte_scalar_representation(source_class) else {
+            return Err(unsupported(
+                "scalar to bounded octeti conversion from this type",
+            ));
+        };
+        if i64::try_from(width) != Ok(capacity) {
+            return Err(unsupported("scalar to bounded octeti capacity mismatch"));
+        }
+        let Some(be) = self.endian_hint(params) else {
+            return Err(unsupported("scalar to bounded octeti without endian hint"));
+        };
+        let endian = if be { "true" } else { "false" };
+        let elem = Elem::Bits(BitsWidth::B8);
+        self.support.need(Helper::List(elem, ListOp::New));
+        let n = self.temps;
+        self.temps += 1;
+        let text = format!(
+            "(__extension__ ({{ {c_type} faber_scalar_bytes{n} = ({c_type})({}); \
+             faber_bits_from_bytes(faber_a, &faber_scalar_bytes{n}, 1, \
+             sizeof faber_scalar_bytes{n}, {endian}); }}))",
+            value.text,
+        );
+        Ok(Operand::new(text, Value::List(elem)).with_effect(true))
+    }
+
+    /// Decode a byte-list value into one supported endian-ordered scalar.
+    ///
+    /// The source is bound once because it is read for both length and byte values. Length
+    /// mismatch uses the shared runner text and can select a lazy, class-matched recovery.
+    fn bytes_to_scalar(
+        &mut self,
+        source: &HirExpression,
+        target: TypeId,
+        params: &[Symbol],
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        let class = classify(self.types, target)?;
+        let Some((width, _)) = byte_scalar_decode(class, "faber_bytes_bits") else {
+            return Err(unsupported(
+                "byte list to scalar conversion outside endian widths",
+            ));
+        };
+        let Some(be) = self.endian_hint(params) else {
+            return Err(unsupported(
+                "byte list to scalar conversion without endian hint",
+            ));
+        };
+        let endian = if be { "true" } else { "false" };
+        let mut value = self.expr(source)?;
+        if value.value != Value::List(Elem::Bits(BitsWidth::B8)) {
+            return Err(unsupported("endian scalar conversion from a non-byte list"));
+        }
+        let prelude = self.bind(&mut value)?;
+        self.support.need(Helper::Trap);
+        let n = self.temps;
+        self.temps += 1;
+        let (bits, index, shift) = (
+            format!("faber_bytes_bits{n}"),
+            format!("faber_bytes_index{n}"),
+            format!("faber_bytes_shift{n}"),
+        );
+        let Some((_, decoded)) = byte_scalar_decode(class, &bits) else {
+            return Err(unsupported(
+                "byte list to scalar conversion outside endian widths",
+            ));
+        };
+        let decode = format!(
+            "(__extension__ ({{ uint64_t {bits} = 0; \
+             for (int64_t {index} = 0; {index} < {width}; ++{index}) {{ \
+             size_t {shift} = {endian} ? (size_t)({width} - 1 - {index}) : (size_t){index}; \
+             {bits} |= (uint64_t)({source})->items[{index}] << ({shift} * 8); }} \
+             {decoded}; }}))",
+            source = value.text,
+        );
+        let mut effect = value.effect;
+        let text = match recovery {
+            Some(recovery) => {
+                let fallback = self.expr(recovery)?;
+                if fallback.value != Value::from(class) {
+                    return Err(unsupported("recovery value of a different class"));
+                }
+                effect |= fallback.effect;
+                format!(
+                    "(__extension__ ({{ {prelude} ({source})->len == {width} ? {decode} : {}; }}))",
+                    fallback.text,
+                    source = value.text,
+                )
+            }
+            None => format!(
+                "(__extension__ ({{ {prelude} if (({source})->len != {width}) {{ {}; }} \
+                 {decode}; }}))",
+                crate::trap::c_trap_lit(
+                    radix_runtime_contract::trap::text::BYTES_ENDIAN_WIDTH_MISMATCH,
+                    radix_runtime_contract::trap::TrapKind::Conversion,
+                ),
+                source = value.text,
+            ),
+        };
+        let mut operand = Operand::new(text, Value::from(class)).with_effect(effect);
+        operand.stored = Some(class);
         Ok(operand)
     }
 

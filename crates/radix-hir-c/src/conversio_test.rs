@@ -12,6 +12,88 @@ fn ascii_byte_conversion_distinguishes_ascii_from_valid_utf8() {
 }
 
 #[test]
+fn bounded_bytes_scalar_encoding_and_decoding_keep_the_endian_hint() {
+    let source = "main {\n    let u16 number ← 258\n    let list<b8, size 2> encoded ← number ↦ list<b8, size 2> via Be\n    let list<b8> raw ← encoded ↦ list<b8>\n    print encoded ↦ u16 via Be\n    print raw ↦ u16 via Be\n}";
+    let code = emitted(source);
+    assert!(
+        code.contains("faber_bits_from_bytes(faber_a, &faber_scalar_bytes"),
+        "{code}"
+    );
+    assert!(code.contains("faber_bytes_bits"), "{code}");
+    assert_eq!(run_c(source), "258\n258\n");
+}
+
+#[test]
+fn widening_bounded_bytes_copies_back_to_growable_storage() {
+    let source = "main {\n    let u16 number ← 258\n    let list<b8, size 2> bounded ← number ↦ list<b8, size 2> via Be\n    mut list<b8> raw ← bounded ↦ list<b8>\n    raw.append(3)\n    print raw.length()\n}";
+    let code = emitted(source);
+    assert!(code.contains("faber_list_b8_copy(faber_a"), "{code}");
+    assert_eq!(run_c(source), "3\n");
+}
+
+#[test]
+fn bounded_byte_conversion_keeps_the_unbounded_source_growable() {
+    let source = "main {\n    mut list<b8> raw ← |61 62|\n    let list<b8, size 8> bounded ← raw ↦ list<b8, size 8>\n    raw.append(99)\n    mut list<b8> widened ← bounded ↦ list<b8>\n    widened.append(100)\n    print raw.length()\n    print bounded.length()\n    print widened.length()\n}";
+    assert_eq!(run_c(source), "3\n2\n3\n");
+}
+
+#[test]
+fn bounded_bytes_all_scalar_widths_round_trip_in_both_orders() {
+    let source = "main {\n    let i16 signed16 ← -2\n    let list<b8, size 2> s16_le ← signed16 ↦ list<b8, size 2> via Le\n    let list<b8, size 2> s16_be ← signed16 ↦ list<b8, size 2> via Be\n    print s16_le ↦ i16 via Le\n    print s16_be ↦ i16 via Be\n    let u16 unsigned16 ← 65535\n    let list<b8, size 2> u16_le ← unsigned16 ↦ list<b8, size 2> via Le\n    let list<b8, size 2> u16_be ← unsigned16 ↦ list<b8, size 2> via Be\n    print u16_le ↦ u16 via Le\n    print u16_be ↦ u16 via Be\n    let i32 signed32 ← -123456\n    let list<b8, size 4> s32_le ← signed32 ↦ list<b8, size 4> via Le\n    let list<b8, size 4> s32_be ← signed32 ↦ list<b8, size 4> via Be\n    print s32_le ↦ i32 via Le\n    print s32_be ↦ i32 via Be\n    let u32 unsigned32 ← 4000000000\n    let list<b8, size 4> u32_le ← unsigned32 ↦ list<b8, size 4> via Le\n    let list<b8, size 4> u32_be ← unsigned32 ↦ list<b8, size 4> via Be\n    print u32_le ↦ u32 via Le\n    print u32_be ↦ u32 via Be\n    let i64 signed64 ← -9000000000000000000\n    let list<b8, size 8> s64_le ← signed64 ↦ list<b8, size 8> via Le\n    let list<b8, size 8> s64_be ← signed64 ↦ list<b8, size 8> via Be\n    print s64_le ↦ i64 via Le\n    print s64_be ↦ i64 via Be\n    let u64 unsigned64 ← 18000000000000000000\n    let list<b8, size 8> u64_le ← unsigned64 ↦ list<b8, size 8> via Le\n    let list<b8, size 8> u64_be ← unsigned64 ↦ list<b8, size 8> via Be\n    print u64_le ↦ u64 via Le\n    print u64_be ↦ u64 via Be\n    let f32 single ← 1.5\n    let list<b8, size 4> f32_le ← single ↦ list<b8, size 4> via Le\n    let list<b8, size 4> f32_be ← single ↦ list<b8, size 4> via Be\n    print f32_le ↦ f32 via Le\n    print f32_be ↦ f32 via Be\n    let f64 double ← -0.25\n    let list<b8, size 8> f64_le ← double ↦ list<b8, size 8> via Le\n    let list<b8, size 8> f64_be ← double ↦ list<b8, size 8> via Be\n    print f64_le ↦ f64 via Le\n    print f64_be ↦ f64 via Be\n}";
+    assert_eq!(
+        run_c(source),
+        "-2\n-2\n65535\n65535\n-123456\n-123456\n4000000000\n4000000000\n-9000000000000000000\n-9000000000000000000\n18000000000000000000\n18000000000000000000\n1.5\n1.5\n-0.25\n-0.25\n"
+    );
+}
+
+#[test]
+fn bounded_bytes_append_checks_its_type_capacity() {
+    let code = emitted(
+        "main {\n    let list<b8> raw ← ||\n    mut list<b8, size 2> bytes ← raw ↦ list<b8, size 2>\n    bytes.append(1)\n    bytes.append(2)\n    print bytes.length()\n}",
+    );
+    assert!(code.contains("->len >= 2"), "{code}");
+    assert!(
+        code.contains("bounded collection push at capacity"),
+        "{code}"
+    );
+    assert_eq!(
+        run_c(
+            "main {\n    let list<b8> raw ← ||\n    mut list<b8, size 2> bytes ← raw ↦ list<b8, size 2>\n    bytes.append(1)\n    bytes.append(2)\n    print bytes.length()\n}",
+        ),
+        "2\n"
+    );
+}
+
+#[test]
+fn bounded_byte_conversion_assignment_checks_before_storing() {
+    let source = "main {\n    mut list<b8, size 2> bounded ← |78| ↦ list<b8, size 2>\n    let list<b8> raw ← |61 62 63|\n    bounded ↤ raw ⊥ (|7a| ↦ list<b8, size 2>)\n    print bounded.length()\n}";
+    let code = emitted(source);
+    assert!(code.contains("->len <= 2"), "{code}");
+    assert!(
+        code.contains("list<b8> to bounded list<b8> conversion failed"),
+        "{code}"
+    );
+    assert_eq!(run_c(source), "1\n");
+}
+
+#[test]
+fn bounded_bytes_overflow_conversion_uses_the_carrier_failure_text() {
+    let code = emitted(
+        "main {\n    let list<b8> raw ← |61 62 63|\n    let list<b8, size 2> bounded ← raw ↦ list<b8, size 2>\n    print bounded.length()\n}",
+    );
+    assert!(
+        code.contains("list<b8> to bounded list<b8> conversion failed"),
+        "{code}"
+    );
+}
+
+#[test]
+fn bounded_bytes_overflow_recovery_returns_the_fallback_bytes() {
+    let source = "main {\n    let list<b8> raw ← |61 62 63|\n    let list<b8, size 2> bounded ← raw ↦ list<b8, size 2> ⊥ (|7a| ↦ list<b8, size 2>)\n    print bounded.length()\n}";
+    assert_eq!(run_c(source), "1\n");
+}
+
+#[test]
 fn an_infallible_conversion_is_one_expression() {
     let code = emitted(
         "main {\n    let int n ← 7\n    print n ↦ float\n    print n ↦ string\n    print n ↦ bool\n}",

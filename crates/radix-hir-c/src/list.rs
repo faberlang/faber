@@ -9,11 +9,12 @@
 //!
 //! A list operand is an arena-object pointer: ordinary binding aliases it. Empty lists still have
 //! an object, even when their item buffer is null; a null list pointer denotes optional absence,
-//! not an empty list. Non-spread bounded literals carry the runtime `fixed` flag unless an
-//! unbounded ascription is active; spread construction always uses growable storage. Element stores
-//! must preserve their class's checked or modular conversion rule; the element carrier alone does
-//! not encode that rule. A fresh copy is shallow for pointer elements unless a separate copy path
-//! explicitly provides deeper semantics.
+//! not an empty list. Non-spread bounded-array literals carry the runtime `fixed` flag unless an
+//! unbounded ascription is active; bounded byte lists use the same growable carrier as `list<b8>`
+//! and keep capacity as a type-level fact. Spread construction always uses growable storage.
+//! Element stores must preserve their class's checked or modular conversion rule; the element
+//! carrier alone does not encode that rule. A fresh copy is shallow for pointer elements unless a
+//! separate copy path explicitly provides deeper semantics.
 //!
 //! Unsupported types, argument forms, or operations return `CodegenError`; malformed byte-buffer
 //! payloads have a separate validation error. Emission only constructs text and emitter state, with
@@ -111,21 +112,46 @@ impl Emitter<'_> {
         }
     }
 
-    /// Test for a bounded-list type after peeling aliases, without requiring a known capacity.
-    /// The ID must belong to `self.types`; reference wrappers are not peeled here.
-    pub(crate) fn is_bounded_type(&self, ty: radix_types::TypeId) -> bool {
+    /// Return the semantic capacity of a bounded byte list, or `None` for another type.
+    /// Byte lists use the ordinary growable `list<b8>` carrier: callers enforce this
+    /// type-level fact at conversion and append sites. A bounded byte-list capacity must be
+    /// a literal that fits the C list length carrier; unresolved or oversized bounds decline.
+    pub(crate) fn bounded_byte_capacity(&self, ty: TypeId) -> Result<Option<i64>, CodegenError> {
+        let (_, ty) = self.types.peel_access_marker(ty);
         match self.types.get(ty) {
-            radix_types::Type::Alias(_, inner) => self.is_bounded_type(*inner),
+            Type::Alias(_, inner) => self.bounded_byte_capacity(*inner),
+            Type::BoundedOcteti { capacity } => {
+                let radix_types::IndexExpr::Literal(capacity) = self.types.get_index(*capacity)
+                else {
+                    return Err(unsupported(
+                        "bounded byte list with a capacity not known here",
+                    ));
+                };
+                let capacity = i64::try_from(*capacity).map_err(|_| {
+                    unsupported("bounded byte list capacity outside the C list range")
+                })?;
+                Ok(Some(capacity))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Test for a bounded array type after peeling aliases, without requiring a known capacity.
+    /// These array values use fixed runtime storage; bounded byte list uses the ordinary growable
+    /// byte-list carrier and is deliberately not classified as fixed here.
+    pub(crate) fn is_fixed_list_type(&self, ty: radix_types::TypeId) -> bool {
+        match self.types.get(ty) {
+            radix_types::Type::Alias(_, inner) => self.is_fixed_list_type(*inner),
             radix_types::Type::BoundedArray { .. } => true,
             _ => false,
         }
     }
 
-    /// Decide whether literal construction must preserve bounded storage.
-    /// An active unbounded ascription overrides the expression's bounded type. A missing
+    /// Decide whether literal construction must preserve fixed bounded-array storage.
+    /// An active unbounded ascription overrides the expression's bounded-array type. A missing
     /// expression type yields false here; construction separately requires a resolved list type.
     fn is_fixed(&self, expr: &HirExpression) -> bool {
-        !self.unbounded_literals && expr.ty.is_some_and(|ty| self.is_bounded_type(ty))
+        !self.unbounded_literals && expr.ty.is_some_and(|ty| self.is_fixed_list_type(ty))
     }
 
     /// Attach the list class to generated text and register its storage declarations.
@@ -136,8 +162,9 @@ impl Emitter<'_> {
     }
 
     /// Emit a fresh empty list object of the expression's resolved list type.
-    /// Growable lists start without an item buffer; bounded lists reserve their literal capacity
-    /// and are fixed. Records allocation support; generated allocation failures trap at runtime.
+    /// Growable lists start without an item buffer; fixed bounded arrays reserve and zero their
+    /// literal capacity. Bounded octeti remains a growable byte-list carrier with a type-level
+    /// append check. Allocation failures trap at runtime.
     ///
     /// # Errors
     /// Rejects missing/non-list or unsupported types, unavailable element spellings, and bounded
@@ -197,10 +224,11 @@ impl Emitter<'_> {
     /// Emit a list literal, settling each element to the resolved list element class.
     /// Non-spread elements are sequenced before a single runtime copy when their effects require
     /// it. Empty literals use `empty_list`; any spread selects growable push-based construction.
-    /// Otherwise a bounded type selects fixed storage, using its literal capacity when known
-    /// and the element count when not. Analysis must ensure the live element count does not exceed
-    /// a known capacity: the runtime's fixed-capacity constructor copies without checking that
-    /// relation. Allocation alone does not set the returned operand's effect flag.
+    /// Otherwise a bounded array selects fixed storage, using its literal capacity when known
+    /// and the element count when not. Bounded octeti keeps the ordinary growable byte-list
+    /// carrier; the semantic checker validates literal lengths and append checks use its type.
+    /// Analysis must ensure fixed-capacity literals do not exceed their declared size: the runtime
+    /// constructor copies without checking that relation. Allocation alone does not set effects.
     ///
     /// # Errors
     /// Rejects missing/unsupported list types, inferred elements, incompatible element or spread
@@ -942,8 +970,8 @@ impl Emitter<'_> {
                 let item = self.element(&arg.expr, elem)?;
                 let effect = list.effect || item.effect;
                 let mut operands = [list, item];
-                let prelude = self.sequence(&mut operands)?;
-                let [list, item] = operands;
+                let mut prelude = self.sequence(&mut operands)?;
+                let [mut list, item] = operands;
                 self.support.need(Helper::List(elem, ListOp::Push));
                 let call = format!(
                     "faber_list_{}_push(faber_a, {}, {})",
@@ -951,6 +979,22 @@ impl Emitter<'_> {
                     list.text,
                     item.text
                 );
+                let call = if let Some(capacity) = self.bounded_byte_capacity(receiver_ty)? {
+                    prelude.push_str(&self.bind(&mut list)?);
+                    let call = format!(
+                        "faber_list_{}_push(faber_a, {}, {})",
+                        self.elem_suffix(elem)?,
+                        list.text,
+                        item.text
+                    );
+                    format!(
+                        "(__extension__ ({{ if (({})->len >= {capacity}) \
+                         faber_trap(\"bounded collection push at capacity\"); {call}; }}))",
+                        list.text
+                    )
+                } else {
+                    call
+                };
                 Ok(Operand::new(wrap(&prelude, &call), Value::Void).with_effect(effect))
             }
             IntrinsicMirKind::Collection(op) => self.list_query(list, elem, op, entry, args),

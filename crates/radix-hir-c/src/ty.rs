@@ -759,16 +759,19 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         // Keeping binary32 distinct lets arithmetic and display choose the
         // declared width rather than silently using the binary64 helpers.
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Ok(Ty::Float32),
+        // `list<b8, size N>` is the bounded byte buffer, with the same C
+        // carrier as `list<b8>`. Its bound is retained by the semantic type
+        // for conversions and append checks, not by a distinct list family.
+        Type::BoundedOcteti { .. } => Ok(Ty::List(Elem::Bits(BitsWidth::B8))),
         Type::Array(inner) | Type::Queue(inner) | Type::BoundedArray { element: inner, .. }
             if radix_types::effective_instans_precision(types, *inner).is_some() =>
         {
             Err(unsupported("list of instants"))
         }
-        // A bounded list is a list whose value carries its capacity at run
-        // time (`fixed`), so it is the same class. A list with dynamic-value elements
-        // uses the tagged-tree carrier rather than a typed list family. An unbounded
-        // queue shares the list carrier: it is appended at the back and drained
-        // from the front, the same two operations a list already has.
+        // A bounded array list uses the same class as an unbounded list, with
+        // fixed storage carried by its runtime `fixed` flag. A list with dynamic-value elements
+        // uses the tagged-tree carrier rather than a typed list family. An unbounded queue shares
+        // the list carrier: it is appended at the back and drained from the front.
         Type::Array(inner) | Type::Queue(inner) | Type::BoundedArray { element: inner, .. } => {
             match classify(types, *inner)? {
                 Ty::Int => Ok(Ty::List(Elem::Int)),
@@ -1219,9 +1222,8 @@ fn describe(ty: &Type) -> &'static str {
         Type::Matrix(..) => "matrix type",
         Type::Sparsa(..) => "sparsa type",
         Type::TensorEdgePolicy(_) => "tensor edge policy type",
-        Type::BoundedTextus { .. } | Type::BoundedAscii { .. } | Type::BoundedOcteti { .. } => {
-            "bounded text or byte type"
-        }
+        Type::BoundedTextus { .. } | Type::BoundedAscii { .. } => "bounded text type",
+        Type::BoundedOcteti { .. } => "bounded byte buffer type",
         Type::Record(_) => "record type",
         Type::Promissum(_)
         | Type::PromissumFailable(..)

@@ -749,7 +749,7 @@ impl Emitter<'_> {
                     source,
                     elements,
                     elem,
-                    !self.is_bounded_type(target),
+                    !self.is_fixed_list_type(target),
                 );
                 return value;
             }
@@ -763,7 +763,7 @@ impl Emitter<'_> {
             source.kind,
             HirExpressionKind::Array(_) | HirExpressionKind::Vacua
         );
-        let widen = literal && matches!(class, Ty::List(_)) && !self.is_bounded_type(target);
+        let widen = literal && matches!(class, Ty::List(_)) && !self.is_fixed_list_type(target);
         let before = self.unbounded_literals;
         self.unbounded_literals = before || widen;
         let value = self.expr(source);

@@ -287,7 +287,7 @@ impl Emitter<'_> {
         };
         let value =
             if let (Ty::List(elem), HirExpressionKind::Array(elements)) = (class, &init.kind) {
-                self.list_literal_with_elem(init, elements, elem, !self.is_bounded_type(ty))?
+                self.list_literal_with_elem(init, elements, elem, !self.is_fixed_list_type(ty))?
             } else if local.is_await {
                 let previous =
                     std::mem::replace(&mut self.awaiting_async_function, awaited_async_function);
