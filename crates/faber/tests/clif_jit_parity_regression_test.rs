@@ -304,11 +304,24 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
             .join("reference")
             .join(format!("{case}.fab"));
         let jit = run(&source, "clif-jit");
-        assert_eq!(jit.status.code(), Some(0), "{case}: {jit:?}");
+        let is_declaration_only_air = case == "annotation/cape/receptio-air";
+        assert_eq!(
+            jit.status.code(),
+            Some(if is_declaration_only_air { 70 } else { 0 }),
+            "{case}: {jit:?}"
+        );
         if golden_section(case).is_some() {
             assert_eq!(jit.stdout, golden(case), "{case}: display rule");
         } else {
             assert!(jit.stdout.is_empty(), "{case}: declaration-only");
+        }
+        if is_declaration_only_air {
+            let stderr = String::from_utf8_lossy(&jit.stderr);
+            assert!(stderr.contains("no entry function"), "{case}: {stderr}");
+            assert!(
+                !stderr.contains("ENGINE002:refused") && !stderr.contains("clif target declines"),
+                "the AIR declarations reached the no-entry check instead of a JIT capability refusal: {stderr}"
+            );
         }
         let runner = run(&source, "runner");
         if matches!(case, "annotation/cape/receptio-air") {
