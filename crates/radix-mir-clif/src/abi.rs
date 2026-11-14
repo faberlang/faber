@@ -2655,6 +2655,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_SET,
     device::TENSOR_COPY_INTO,
     device::TENSOR_SUM,
+    device::TENSOR_MEAN,
     device::TENSOR_EXTREMUM,
     device::TENSOR_EMPTY,
     device::TENSOR_EXTENT,
