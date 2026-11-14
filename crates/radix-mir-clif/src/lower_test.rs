@@ -721,6 +721,72 @@ fn tensor_index_projection_uses_the_device_bridge_without_coordinate_lists() {
 }
 
 #[test]
+fn stepped_list_window_lowers_through_checked_list_range() {
+    let mut types = TypeTable::new();
+    let number = ty(&types, Primitive::Numerus);
+    let list = MirType::semantic(types.array(number.semantic_id()));
+    let interval = MirType::semantic(types.intervallum(number.semantic_id()));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, list), local(1, list)],
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: interval,
+            span: sample_span(),
+        }],
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::temp(MirTempId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Interval { inclusive: false },
+                        ty: interval,
+                        fields: MirAggregateFields::Ordered(vec![
+                            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(6))),
+                            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(2))),
+                        ]),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Index),
+                        args: vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            MirOperand::Temp(MirTempId(0)),
+                        ],
+                        return_ty: list,
+                    },
+                },
+                span: sample_span(),
+            },
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: None,
+    };
+    let object = lower_program(&input).expect("stepped list window lowers");
+    assert!(names(&object, crate::abi::LIST_RANGE.name));
+}
+
+#[test]
 fn vector_tensor_index_projection_declines_before_using_a_scalar_carrier() {
     let mut types = TypeTable::new();
     let lane = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));

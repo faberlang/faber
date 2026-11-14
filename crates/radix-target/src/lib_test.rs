@@ -284,6 +284,8 @@ fn list_window_support_matches_the_declared_target_routes() {
             Target::HirC,
             Target::HirFaber,
             Target::MirWasm,
+            Target::MirLlvm,
+            Target::MirLlvmHost,
             Target::MirClif,
             Target::MirSexp,
         ]

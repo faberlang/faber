@@ -25,14 +25,6 @@ fn issues(target: Target) -> Vec<String> {
         .collect()
 }
 
-fn assert_rejected(target: Target) {
-    assert_eq!(
-        issues(target),
-        vec!["list_window_unsupported_on_target".to_owned()],
-        "{target:?} did not reject the list window by name"
-    );
-}
-
 /// The Rust emitter copies the window of any list, so the gate admits it.
 #[cfg(feature = "hir-rust")]
 #[test]
@@ -72,8 +64,8 @@ fn sexp_admits_the_list_window() {
 
 #[cfg(feature = "mir-wasm")]
 #[test]
-fn wasm_rejects_the_list_window_before_emission() {
-    assert_rejected(Target::MirWasm);
+fn wasm_admits_the_list_window_before_emission() {
+    assert!(issues(Target::MirWasm).is_empty());
 }
 
 #[cfg(feature = "mir-llvm")]
