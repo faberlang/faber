@@ -566,6 +566,17 @@ impl FunctionLower<'_, '_> {
             self.builder.def_var(variable, converted);
             return Ok(());
         }
+        if rep == Rep::Tensor
+            && slot_rep == Rep::Tensor
+            && super::tensor_identity_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            self.builder.def_var(variable, value);
+            return Ok(());
+        }
         if let Some(plan) = sequence_conversion(
             self.state.input.types,
             conversion.source_ty.semantic_id(),

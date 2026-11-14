@@ -3080,3 +3080,199 @@ fn mixed_decimal_float_comparisons_lower_in_both_operand_orders() {
         }
     }
 }
+
+/// The oracle preserves the tensor cell even across declared element types. A handle move
+/// must not introduce a flatten/rebuild, allocation, or conversion loop.
+#[test]
+fn tensor_conversion_preserves_the_handle_without_runtime_work() {
+    let mut types = TypeTable::new();
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(Vec::new()));
+    let integer = types.primitive(Primitive::Numerus);
+    let float = types.primitive(Primitive::Fractus);
+    let tensors = [integer, float]
+        .map(|element| MirType::semantic(types.intern(Type::Tensor(element, shape))));
+    let route = crate::capability::DeviceRoute::default();
+    let interner = Interner::new();
+    for (source, target) in [(tensors[0], tensors[1]), (tensors[1], tensors[0])] {
+        let mut program = single_function(FunctionShape {
+            params: vec![MirParam {
+                local: MirLocalId(0),
+                name: None,
+                ty: source,
+                mode: MirParamMode::Owned,
+                span: sample_span(),
+            }],
+            locals: vec![local(0, source), local(1, target)],
+            temps: Vec::new(),
+            statements: vec![runtime_call(
+                MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: source,
+                    target_ty: target,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(1))),
+                target,
+            )],
+            terminator: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                MirLocalId(1),
+            )))),
+            return_ty: target,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let mut entry = program.functions[0].clone();
+        entry.id = MirFunctionId(1);
+        entry.params.clear();
+        entry.return_ty = ty(&types, Primitive::Vacuum);
+        entry.blocks[0].terminator.kind = MirTerminatorKind::Return(None);
+        entry.blocks[0].statements = vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Tensor,
+                        ty: source,
+                        fields: MirAggregateFields::Ordered(Vec::new()),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: Some(MirPlace::local(MirLocalId(1))),
+                    callee: MirCallee::Function(MirFunctionId(0)),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                },
+                span: sample_span(),
+            },
+        ];
+        program.functions.push(entry);
+        let verdict = crate::capability::classify_with_types_and_device(&program, &types, &route);
+        assert!(verdict.is_capable(), "{verdict:?}");
+        assert!(!crate::capability::classify_with_types(&program, &types).is_capable());
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(1)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            device: Some(&route),
+        };
+        CAPTURED_IR.with_borrow_mut(|captured| *captured = Some(Vec::new()));
+        let object = lower_program(&input).expect("tensor handle conversion lowers");
+        assert!(!names(&object, crate::abi::device::TENSOR_FROM_FLAT.name));
+        assert!(!names(&object, crate::abi::device::TENSOR_FLATTEN.name));
+        let functions = CAPTURED_IR.with_borrow_mut(|captured| captured.take().unwrap());
+        let body = &functions[1];
+        // Only root-frame bookkeeping and the return pin are needed, not tensor data access.
+        let return_line = body
+            .lines()
+            .find(|line| line.trim_start().starts_with("return "))
+            .expect("the function returns its tensor handle");
+        let returned = return_line.trim().strip_prefix("return ").unwrap();
+        assert!(
+            returned == "v1" || body.contains(&format!("{returned} -> v1")),
+            "{body}"
+        );
+    }
+}
+
+/// Vectors use the list carrier already: construction and conversion must not add a lane loop,
+/// another list, or extra bridge calls compared with the existing flat-list route.
+#[test]
+fn vector_tensor_conversion_emits_the_existing_flat_list_path() {
+    let mut bodies = Vec::new();
+    for vector in [false, true] {
+        let mut types = TypeTable::new();
+        let element = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+        let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+        let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+        let source = if vector {
+            types.intern(Type::Vector(element, extent))
+        } else {
+            types.array(element)
+        };
+        let source = MirType::semantic(source);
+        let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+        let construct = |id, kind, ty, fields| MirStatement {
+            kind: MirStatementKind::Construct {
+                destination: MirPlace::local(MirLocalId(id)),
+                aggregate: MirAggregate {
+                    kind,
+                    ty,
+                    fields: MirAggregateFields::Ordered(fields),
+                },
+            },
+            span: sample_span(),
+        };
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, source), local(1, tensor), local(2, tensor)],
+            temps: Vec::new(),
+            statements: vec![
+                construct(
+                    0,
+                    if vector {
+                        MirAggregateKind::Vector
+                    } else {
+                        MirAggregateKind::Array
+                    },
+                    source,
+                    [7, 42]
+                        .map(|value| {
+                            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(value)))
+                        })
+                        .to_vec(),
+                ),
+                construct(2, MirAggregateKind::Tensor, tensor, Vec::new()),
+                runtime_call(
+                    MirIntrinsic::Convert(MirConversion {
+                        store: None,
+                        flavor: MirConversionFlavor::Runtime,
+                        source_ty: source,
+                        target_ty: tensor,
+                        params: Vec::new(),
+                        // Recovery keeps the source-specific diagnostic bytes out of the
+                        // comparison while retaining the count-check branch itself.
+                        recovery: Some(MirOperand::Place(MirPlace::local(MirLocalId(2)))),
+                        struct_defaults: Vec::new(),
+                    }),
+                    vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    Some(MirPlace::local(MirLocalId(1))),
+                    tensor,
+                ),
+            ],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: ty(&types, Primitive::Vacuum),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let interner = Interner::new();
+        let route = crate::capability::DeviceRoute::default();
+        let input = ProgramInput {
+            structs: &StructMeta::default(),
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            device: Some(&route),
+        };
+        CAPTURED_IR.with_borrow_mut(|captured| *captured = Some(Vec::new()));
+        let object = lower_program(&input).expect("flat tensor conversion lowers");
+        assert!(names(&object, crate::abi::device::TENSOR_FROM_FLAT.name));
+        bodies.push(CAPTURED_IR.with_borrow_mut(|captured| captured.take().unwrap()));
+    }
+    assert_eq!(
+        bodies[0], bodies[1],
+        "vectors must reuse the list's bulk path"
+    );
+}

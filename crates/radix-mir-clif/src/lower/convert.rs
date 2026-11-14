@@ -1740,10 +1740,12 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Build a tensor from a flat list with literal extents, failing as `list ↦ tensor` does.
+    /// Build a tensor from a flat list or register vector with literal extents.
     ///
-    /// The bridge returns a zero handle when the list does not fill the shape, which follows the
-    /// conversion's recovery or error route with the interpreter's own wording.
+    /// PERF: vectors already use the flat-list carrier, so the existing bulk construction ABI
+    /// copies their lanes directly without an intermediate list or per-lane runtime calls.
+    /// The bridge returns a zero handle when the source does not fill the shape, which follows
+    /// the conversion's recovery or error route with the interpreter's source-specific wording.
     ///
     /// # Errors
     ///
@@ -1779,9 +1781,17 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("tensor from flat result"))?;
         let zero = self.builder.ins().iconst(types::I64, 0);
         let failed = self.builder.ins().icmp(IntCC::Equal, handle, zero);
+        let message = if matches!(
+            resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+            Type::Vector(..)
+        ) {
+            "vector to tensor conversion failed"
+        } else {
+            "lista to tensor conversion failed"
+        };
         let converted = self.finish_conversion(
             handle,
-            Some((failed, Failure::Static("lista to tensor conversion failed"))),
+            Some((failed, Failure::Static(message))),
             recovery,
             Rep::Tensor,
             region,

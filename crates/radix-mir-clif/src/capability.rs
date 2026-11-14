@@ -1846,6 +1846,13 @@ impl MirVisitor for ClifCapability<'_> {
                     .is_some())
                 || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
+                    && crate::lower::tensor_identity_conversion(
+                        self.types,
+                        conversion.source_ty.semantic_id(),
+                        conversion.target_ty.semantic_id(),
+                    ))
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
                     && crate::lower::tensor_array_conversion(
                         self.types,
                         conversion.source_ty.semantic_id(),

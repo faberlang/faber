@@ -1243,3 +1243,48 @@ fn numeric_dense_tensor_retags_match_the_shared_cell_runner_contract() {
         ));
     }
 }
+
+#[test]
+fn register_to_tensor_planning_requires_matching_elements_and_literal_extents() {
+    use radix_types::IndexExpr;
+
+    let mut types = TypeTable::new();
+    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let three = types.intern_index(IndexExpr::Literal(3));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![three]));
+    let unknown = types.intern_index(IndexExpr::Unspecified);
+    let vector = types.intern(Type::Vector(f32, three));
+    let alias = types.intern(Type::Alias(radix_hir::DefId(91), vector));
+    let tensor = types.intern(Type::Tensor(f32, shape));
+    let other_element = types.intern(Type::Tensor(i32, shape));
+    let inferred_shape = types.intern(Type::Tensor(f32, unknown));
+
+    assert_eq!(
+        super::flat_tensor_conversion(&types, vector, tensor),
+        Some(f32)
+    );
+    assert_eq!(
+        super::flat_tensor_conversion(&types, alias, tensor),
+        Some(f32)
+    );
+    assert_eq!(
+        super::flat_tensor_conversion(&types, vector, other_element),
+        None
+    );
+    assert_eq!(
+        super::flat_tensor_conversion(&types, vector, inferred_shape),
+        None
+    );
+    assert!(!super::tensor_identity_conversion(&types, vector, tensor));
+    assert!(super::tensor_identity_conversion(
+        &types,
+        tensor,
+        other_element
+    ));
+    assert!(super::tensor_identity_conversion(
+        &types,
+        other_element,
+        tensor
+    ));
+}

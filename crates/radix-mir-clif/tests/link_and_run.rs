@@ -2471,3 +2471,159 @@ fn json_struct_decode_validates_ascii_and_character_fields() {
         "3628800\n1.5\ntrue\nPlain\né\nfallback\n!\nfallback\n!\nfallback\n!\n",
     );
 }
+
+/// Register lanes already have the list ABI carrier; exercise their bulk conversion with
+/// the archive's tensor implementation as well as the corpus's in-process device bridge.
+fn vector_to_tensor_program(
+    types: &mut TypeTable,
+    element: radix_types::TypeId,
+    values: Vec<MirConstant>,
+    dims: &[u64],
+    recover: bool,
+) -> MirProgram {
+    let width = types.intern_index(radix_types::IndexExpr::Literal(values.len() as u64));
+    let axes = dims
+        .iter()
+        .map(|&dim| types.intern_index(radix_types::IndexExpr::Literal(dim)))
+        .collect();
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(axes));
+    let vector = MirType::semantic(types.intern(Type::Vector(element, width)));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let place = |id| MirPlace::local(MirLocalId(id));
+    let statements = vec![
+        statement(MirStatementKind::Construct {
+            destination: place(0),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Vector,
+                ty: vector,
+                fields: MirAggregateFields::Ordered(
+                    values
+                        .into_iter()
+                        .map(|value| MirAggregateItem::Operand(MirOperand::Constant(value)))
+                        .collect(),
+                ),
+            },
+        }),
+        statement(MirStatementKind::Construct {
+            destination: place(2),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Tensor,
+                ty: tensor,
+                fields: MirAggregateFields::Ordered(Vec::new()),
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(place(1)),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: vector,
+                    target_ty: tensor,
+                    params: Vec::new(),
+                    recovery: recover.then(|| MirOperand::Place(place(2))),
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Place(place(0))],
+                return_ty: tensor,
+            },
+        }),
+        nota(MirOperand::Place(place(1)), unit),
+    ];
+    let locals = [vector, tensor, tensor]
+        .into_iter()
+        .zip(0..)
+        .map(|(ty, id)| MirLocal {
+            id: MirLocalId(id),
+            name: None,
+            ty,
+            mutable: false,
+            span: span(),
+        })
+        .collect();
+    MirProgram {
+        functions: vec![function(
+            1,
+            vec![],
+            locals,
+            vec![],
+            vec![block(0, statements, MirTerminatorKind::Return(None))],
+            unit,
+        )],
+    }
+}
+
+#[test]
+fn vector_to_tensor_copies_lanes_in_order_and_preserves_scalar_kinds() {
+    for (element, values, expected) in [
+        (
+            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32),
+            vec![MirConstant::Float(1.25), MirConstant::Float(-2.5)],
+            "[1.25, -2.5]\n",
+        ),
+        (
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32),
+            vec![MirConstant::Int(-7), MirConstant::Int(42)],
+            "[-7, 42]\n",
+        ),
+        (
+            Type::Primitive(Primitive::Bivalens),
+            vec![MirConstant::Bool(true), MirConstant::Bool(false)],
+            "[true, false]\n",
+        ),
+    ] {
+        let mut types = TypeTable::new();
+        let element = types.intern(element);
+        let program = vector_to_tensor_program(&mut types, element, values, &[1, 2], false);
+        let route = radix_mir_clif::capability::DeviceRoute::default();
+        let verdict =
+            radix_mir_clif::capability::classify_with_types_and_device(&program, &types, &route);
+        assert!(verdict.is_capable(), "{verdict:?}");
+        assert!(!radix_mir_clif::capability::classify_with_types(&program, &types).is_capable());
+        let output = build_and_run_emitter(
+            "vector-to-tensor",
+            &program,
+            &types,
+            &mut Interner::new(),
+            true,
+        );
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+    }
+}
+
+#[test]
+fn vector_to_tensor_count_mismatch_recovers_or_reports_the_vector_failure() {
+    for recover in [true, false] {
+        let mut types = TypeTable::new();
+        let element = types.primitive(Primitive::Numerus);
+        let program = vector_to_tensor_program(
+            &mut types,
+            element,
+            vec![MirConstant::Int(7)],
+            &[2],
+            recover,
+        );
+        let output = build_and_run_emitter(
+            "vector-tensor-mismatch",
+            &program,
+            &types,
+            &mut Interner::new(),
+            true,
+        );
+        if recover {
+            assert!(output.status.success(), "{output:?}");
+            // An empty tensor construction is the runtime's rank-zero zero cell, not a
+            // zero-length axis. Seeing it proves the failed construction selected recovery.
+            assert_eq!(String::from_utf8_lossy(&output.stdout), "[0]\n");
+        } else {
+            assert!(!output.status.success(), "{output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("vector to tensor conversion failed"),
+                "{output:?}"
+            );
+        }
+    }
+}
