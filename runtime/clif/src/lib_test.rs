@@ -6,8 +6,9 @@ fn inf_runtime_does_not_allow_possible_truncation() {
 }
 
 #[test]
-fn unsigned_integer_tag_does_not_alias_flat_tensor_tag() {
+fn unsigned_integer_tag_is_distinct_from_collection_tags() {
     assert_ne!(TAG_U64, TAG_TENSOR_VALUE);
+    assert_ne!(TAG_U64, TAG_TUPLE);
     assert_eq!(
         element_text(TAG_U64, u64::MAX.cast_signed()),
         u64::MAX.to_string()

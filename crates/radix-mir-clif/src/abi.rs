@@ -122,7 +122,7 @@ pub const TEXT_FROM_BITS: RuntimeSymbol = RuntimeSymbol {
 /// Tagged-cell discriminator for a signed integer payload carried directly in 64 bits.
 pub const TAG_INT: i64 = 0;
 /// Tagged-cell discriminator for an unsigned 64-bit integer payload carried as its raw pattern.
-pub const TAG_U64: i64 = 23;
+pub const TAG_U64: i64 = 24;
 /// Tagged-cell discriminator for IEEE binary64 payload bits, not a numeric integer cast.
 pub const TAG_FLOAT: i64 = 1;
 /// A float cell of declared `f32` width: the payload is still the `f64`

@@ -452,7 +452,7 @@ pub struct List {
 }
 
 const TAG_INT: i32 = 0;
-const TAG_U64: i32 = 23;
+const TAG_U64: i32 = 24;
 const TAG_FLOAT: i32 = 1;
 /// A float cell of declared `f32` width: same payload law as [`TAG_FLOAT`],
 /// rendered at single precision.
