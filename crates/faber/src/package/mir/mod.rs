@@ -1391,13 +1391,18 @@ on the CPU device",
     #[cfg(all(feature = "device", feature = "mir-metal"))]
     if matches!(
         backend,
-        super::device::DeviceImageBackend::Metal | super::device::DeviceImageBackend::MetalSpanned
+        super::device::DeviceImageBackend::Metal
+            | super::device::DeviceImageBackend::MetalSpanned
+            | super::device::DeviceImageBackend::Cuda
+            | super::device::DeviceImageBackend::CudaSpanned
+            | super::device::DeviceImageBackend::Amd
     ) {
         let kir_units = super::device::kir_row_units(
             &units_for_kir,
             &emissions,
             &lowered.device_function_metadata,
             device,
+            gpu_library.as_deref(),
         )
         .map_err(|message| vec![mir_diag(input, message)])?;
         dispatcher
@@ -1406,7 +1411,7 @@ on the CPU device",
             .map_err(|message| vec![mir_diag(input, message)])?;
     }
     #[cfg(not(all(feature = "device", feature = "mir-metal")))]
-    drop((device, emissions, units_for_kir));
+    drop((device, emissions, units_for_kir, gpu_library));
     if matches!(
         backend,
         super::device::DeviceImageBackend::MetalSpanned
