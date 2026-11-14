@@ -27,7 +27,7 @@ The following measurements were made on macOS 27.0.1, Apple M5 Max, with branch-
 | Pair and engine | Input/work | Form A: 3 runs; median | Form B: 3 runs; median |
 |---|---|---|---|
 | Computed index vs direct binder — Rust release executable | 200,000 nodes × 3 components (600,000 list elements), 50 sum sweeps (30,000,000 element visits), checksum `8999985000000` | `values[3 * node + component]`: 0.024665 s, 0.024695 s, 0.024424 s; **median 0.024665 s** | `for from values let value`: 0.025701 s, 0.025668 s, 0.025036 s; **median 0.025668 s** |
-| Dynamic append vs sized-list append — Rust release executable | 200,000 integers (`0‥199999`) appended and summed 50 times, checksum `999995000000` | unbounded `list<int>`: 0.022833 s, 0.023296 s, 0.023249 s; **median 0.023249 s** | `list<int, size 200000>`: 0.015161 s, 0.014722 s, 0.014899 s; **median 0.014899 s** |
+| Dynamic append vs sized-list append — Rust release executable | 200,000 integers (`0 ‥ 199999`) appended and summed 50 times, checksum `999995000000` | unbounded `list<int>`: 0.022833 s, 0.023296 s, 0.023249 s; **median 0.023249 s** | `list<int, size 200000>`: 0.015161 s, 0.014722 s, 0.014899 s; **median 0.014899 s** |
 
 These results are specific to this workload and machine. The direct binder avoids the host element-index check, but its median was about 4% slower in this Rust-release run, so the source fact is not a universal speed guarantee. The sized-list variant was about 36% faster here; its bounded representation reserves storage, and a different element type or runtime may have a different setup cost. Measure rather than assuming a broad speedup.
 

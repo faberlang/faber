@@ -897,7 +897,7 @@ REGEX_BODY ::=
 @status capture-pending
 NEWLINE ::=
 
-# parser type-position identifier i8/i16/i32/i64/u8/u16/u32/u64 and decimal d64 (numerus and exactus), f16/bf16/f32/f64 (fractus only); every integer width i8…u64 (modulus; no d64, no float); every integer width i8…u64 and float width f16…f64 (saturatus; no d64); integer widths, d64 and float widths (exactus; a float cell traps only when a non-finite value is stored or converted into it); the unbounded integer marker `inf` (numerus, exactus, modulus and saturatus all name the same type; locale-invariant, not a keyword; never prefixed sugar; not a float width; not a tensor, sparsa, vector or matrix element; host-only, so no kernel or AIR-lane position takes it); not a lexer token
+# parser type-position identifier i8/i16/i32/i64/u8/u16/u32/u64 and decimal d64 (numerus and exactus), f16/bf16/f32/f64 (fractus only); every integer width i8 … u64 (modulus; no d64, no float); every integer width i8 … u64 and float width f16 … f64 (saturatus; no d64); integer widths, d64 and float widths (exactus; a float cell traps only when a non-finite value is stored or converted into it); the unbounded integer marker `inf` (numerus, exactus, modulus and saturatus all name the same type; locale-invariant, not a keyword; never prefixed sugar; not a float width; not a tensor, sparsa, vector or matrix element; host-only, so no kernel or AIR-lane position takes it); not a lexer token
 @status capture-pending
 WIDTH_MARKER ::=
 
@@ -1615,7 +1615,7 @@ cast_expr       := gradient_expr ('∷' type_annotation | conversio_expr)* inlin
 conversio_expr        := '↦' (type_annotation | interval_target) via_clause? inline_default?
 # `interval_target` is the interval clamp: `15 ↦ 0 ‥ 10` clamps the value into the
 # half-open range (9), `15 ↦ 0 … 10` into the closed one (10), and `x ↦ fines`
-# clamps into a stored `intervallum` value; a range-typed source clamps into the
+# clamps into a stored `range` value; a range-typed source clamps into the
 # target range (`wide ↦ 10 … 50`). The parser reads the target as an interval
 # operand — instead of a type — when it opens with a number literal or a
 # non-type identifier (a capitalized name, a known type word or a qualified
