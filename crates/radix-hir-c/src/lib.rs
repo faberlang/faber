@@ -1081,6 +1081,7 @@ impl Emitter<'_> {
             Ty::Vector(elem, width) => {
                 self.vectors.insert((elem.family(), width));
                 match elem {
+                    crate::ty::TensorElem::Bool => self.support.need_bool(),
                     crate::ty::TensorElem::Float | crate::ty::TensorElem::Float32 => {
                         self.support.need(crate::helpers::Helper::Float);
                     }

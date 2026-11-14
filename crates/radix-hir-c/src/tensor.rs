@@ -635,6 +635,7 @@ impl Emitter<'_> {
         let value = self.expr(value)?;
         let class = elem.ty();
         let value = match elem {
+            TensorElem::Bool => return Err(unsupported("boolean tensor element")),
             TensorElem::Int => self.fit(value)?,
             TensorElem::Sized(width) => self.settle(value, Ty::Sized(width))?,
             TensorElem::Modular(width) => self.settle(value, Ty::Modular(width))?,

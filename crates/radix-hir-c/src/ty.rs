@@ -862,7 +862,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         Type::Vector(element, width) => {
             let element = classify(types, *element)
                 .ok()
-                .and_then(tensor_elem)
+                .and_then(vector_elem)
                 .ok_or_else(|| unsupported("vector element type outside the C carrier family"))?;
             let width = vector_width(types, *width)
                 .filter(|width| *width > 0)
@@ -1093,12 +1093,22 @@ fn tensor_elem(class: Ty) -> Option<TensorElem> {
     }
 }
 
+fn vector_elem(class: Ty) -> Option<TensorElem> {
+    match class {
+        Ty::Bool => Some(TensorElem::Bool),
+        other => tensor_elem(other),
+    }
+}
+
 /// Element classes that have a concrete C tensor carrier family.
 ///
 /// This is deliberately narrower than `Elem`: tensors do not inherit text, bool, or genus
-/// collection storage merely because those types have list families.
+/// collection storage merely because those types have list families. Boolean lanes are admitted
+/// only by the separate register-vector classifier below.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum TensorElem {
+    /// Boolean vector lane, stored as C `bool` (vectors only).
+    Bool,
     /// Signed 64-bit integer cell.
     Int,
     /// Binary64 float cell.
@@ -1126,6 +1136,7 @@ impl TensorElem {
     /// The semantic element class stored by this tensor carrier family.
     pub(crate) fn ty(self) -> Ty {
         match self {
+            Self::Bool => Ty::Bool,
             Self::Int => Ty::Int,
             Self::Float => Ty::Float,
             Self::Float32 => Ty::Float32,
@@ -1138,6 +1149,7 @@ impl TensorElem {
     /// C family suffix matching the runtime's `FABER_TENSOR(NAME, ELEM)` invocation.
     pub(crate) fn marker(self) -> &'static str {
         match self {
+            Self::Bool => "bool",
             Self::Int => "i64",
             Self::Float => "f64",
             Self::Float32 => "f32",
@@ -1149,6 +1161,7 @@ impl TensorElem {
     /// Element C cell spelling used by the family macro.
     pub(crate) fn c_type(self) -> &'static str {
         match self {
+            Self::Bool => "bool",
             Self::Int => "int64_t",
             Self::Float => "double",
             Self::Float32 => "float",

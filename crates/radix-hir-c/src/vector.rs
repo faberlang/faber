@@ -21,6 +21,7 @@ pub(crate) fn carrier_name(element: TensorElem, width: u8) -> String {
 
 pub(crate) fn list_element(element: TensorElem) -> Elem {
     match element {
+        TensorElem::Bool => Elem::Bool,
         TensorElem::Int => Elem::Int,
         TensorElem::Float => Elem::Float,
         TensorElem::Float32 => Elem::Float32,
@@ -53,9 +54,31 @@ impl Emitter<'_> {
             )
             .ok();
         }
+        if self
+            .vector_shows
+            .iter()
+            .any(|(element, _)| *element == TensorElem::Bool)
+        {
+            out.push_str(
+                "static inline __attribute__((unused)) const char *faber_vector_bool_show(\n\
+                 const bool *lanes, size_t width, char *buffer, const char *yes, const char *no) {\n\
+                 size_t at = 0;\n\
+                 size_t lane;\n\
+                 buffer[at++] = '[';\n\
+                 for (lane = 0; lane < width; lane++) {\n\
+                 const char *text = lanes[lane] ? yes : no;\n\
+                 size_t length = strlen(text);\n\
+                 if (lane > 0) { buffer[at++] = ','; buffer[at++] = ' '; }\n\
+                 memcpy(buffer + at, text, length); at += length;\n\
+                 }\n\
+                 buffer[at++] = ']'; buffer[at] = '\\0'; return buffer;\n\
+                 }\n\n",
+            );
+        }
         for &(element, width) in &self.vector_shows {
             let name = carrier_name(element, width);
             let (formatter, buffer_size) = match element {
+                TensorElem::Bool => continue,
                 TensorElem::Float => ("faber_f64_text", "FABER_F64_TEXT"),
                 TensorElem::Float32 => ("faber_f32_text", "FABER_F32_TEXT"),
                 _ => ("faber_i128_text", "41"),
@@ -141,6 +164,7 @@ impl Emitter<'_> {
         let [vector, _position] = operands;
         let text = format!("({}).lanes[{lane}]", vector.text);
         let value = match element {
+            TensorElem::Bool | TensorElem::Float | TensorElem::Float32 => text.clone(),
             TensorElem::Sized(crate::ty::IntWidth::U64)
             | TensorElem::Modular(crate::ty::IntWidth::U64)
             | TensorElem::Bits(radix_types::BitsWidth::B64) => {
@@ -150,8 +174,6 @@ impl Emitter<'_> {
             | TensorElem::Sized(_)
             | TensorElem::Modular(_)
             | TensorElem::Bits(_) => format!("((int64_t){text})"),
-            TensorElem::Float => text.clone(),
-            TensorElem::Float32 => text.clone(),
         };
         Ok(Operand::new(wrap(&prelude, &value), Value::from(element.ty())).with_effect(effect))
     }
@@ -383,6 +405,17 @@ impl Emitter<'_> {
         width: u8,
     ) -> Result<String, CodegenError> {
         self.vector_shows.insert((element.family(), width));
+        if element == TensorElem::Bool {
+            let tokens = self.names.display_tokens();
+            let yes = self.text_literal(&tokens.true_)?;
+            let no = self.text_literal(&tokens.false_)?;
+            let lane_text = tokens.true_.len().max(tokens.false_.len());
+            let capacity = (lane_text + 2) * usize::from(width) + 3;
+            return Ok(format!(
+                "faber_vector_bool_show(({}).lanes, {width}, (char[{capacity}]){{0}}, {yes}, {no})",
+                value.text
+            ));
+        }
         let lane_buffer = match element {
             TensorElem::Float => 400usize,
             TensorElem::Float32 => 64,
