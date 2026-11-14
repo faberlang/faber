@@ -1,6 +1,8 @@
+use std::fmt::Write as _;
+
 use handroll::Magnus;
 
-fn emit(op: &str, a: &Magnus, b: &Magnus, cap: u64, expected: String) {
+fn emit(op: &str, a: &Magnus, b: &Magnus, cap: u64, expected: &str) {
     println!("{op}|{a}|{b}|{cap}|{expected}");
 }
 
@@ -14,16 +16,19 @@ fn main() {
         "18446744073709551616".into(),
         "-18446744073709551616".into(),
     ];
-    let mut seed = 0x6a09e667f3bcc909u64;
+    let mut seed = 0x6a09_e667_f3bc_c909_u64;
     for limbs in 1..=12 {
         for _ in 0..8 {
             let mut hex = String::new();
             for _ in 0..limbs {
-                seed = seed.wrapping_add(0x9e3779b97f4a7c15);
+                seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
                 let mut z = seed;
-                z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-                z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
-                hex.push_str(&format!("{:08x}", z as u32));
+                z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                if let Err(error) = write!(hex, "{:08x}", z & u64::from(u32::MAX)) {
+                    eprintln!("failed to write generated hexadecimal: {error}");
+                    std::process::exit(2);
+                }
             }
             let n = match Magnus::parse_radix(&hex, handroll::Radix::Hex) {
                 Ok(value) => value,
@@ -56,17 +61,17 @@ fn main() {
                 std::cmp::Ordering::Equal => 0,
                 std::cmp::Ordering::Greater => 1,
             };
-            emit("cmp", a, b, 0, ordering.to_string());
-            emit("add", a, b, 0, (a.clone() + b.clone()).to_string());
-            emit("sub", a, b, 0, (a.clone() - b.clone()).to_string());
-            emit("mul", a, b, 0, (a.clone() * b.clone()).to_string());
+            emit("cmp", a, b, 0, &ordering.to_string());
+            emit("add", a, b, 0, &(a.clone() + b.clone()).to_string());
+            emit("sub", a, b, 0, &(a.clone() - b.clone()).to_string());
+            emit("mul", a, b, 0, &(a.clone() * b.clone()).to_string());
             let product = a.clone() * b.clone();
             let bits = product.bit_len();
             for cap in [bits.saturating_sub(1), bits, bits.saturating_add(1)] {
                 let expected = a
                     .mul_within(b, cap)
                     .map_or_else(|e| format!("ERR:{e:?}"), |x| x.to_string());
-                emit("mulwithin", a, b, cap, expected);
+                emit("mulwithin", a, b, cap, &expected);
             }
         }
     }
