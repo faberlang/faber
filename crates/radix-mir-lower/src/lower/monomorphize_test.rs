@@ -1,4 +1,75 @@
-use super::float_shape_extent;
+use super::*;
+
+#[test]
+fn runtime_shape_conflicts_reach_tensors_inside_lists() {
+    let mut types = TypeTable::new();
+    let parameter = Symbol(10);
+    let size_parameter = types.intern_index(IndexExpr::Param(parameter));
+    let first_origin = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(20))));
+    let second_origin = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(21))));
+    let four = types.intern_index(IndexExpr::Literal(4));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![size_parameter, four]));
+    let first_shape = types.intern_index(IndexExpr::Tuple(vec![first_origin, four]));
+    let scalar = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let expected_tensor = types.tensor_with_shape(scalar, shape);
+    let actual_tensor = types.tensor_with_shape(scalar, first_shape);
+    let expected = types.array(expected_tensor);
+    let actual = types.array(actual_tensor);
+    let mut bindings = MirShapeBindings::default();
+    bindings.insert(parameter, second_origin);
+    let mut conflicts = Vec::new();
+
+    collect_runtime_shape_conflicts(&types, expected, actual, &bindings, &mut conflicts);
+
+    assert_eq!(conflicts, [RuntimeShapeConflict { parameter, axis: 0, applied_size: false }]);
+}
+
+#[test]
+fn runtime_shape_conflicts_include_applied_class_sizes() {
+    let mut types = TypeTable::new();
+    let parameter = Symbol(11);
+    let size_parameter = types.intern_index(IndexExpr::Param(parameter));
+    let first_origin = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(22))));
+    let second_origin = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(23))));
+    let structure = types.intern(Type::Struct(DefId(24)));
+    let expected = types.intern(Type::Applied(structure, vec![radix_types::AppliedArg::Size(size_parameter)]));
+    let actual = types.intern(Type::Applied(structure, vec![radix_types::AppliedArg::Size(first_origin)]));
+    let mut bindings = MirShapeBindings::default();
+    bindings.insert(parameter, second_origin);
+    let mut conflicts = Vec::new();
+
+    collect_runtime_shape_conflicts(&types, expected, actual, &bindings, &mut conflicts);
+
+    assert_eq!(conflicts, [RuntimeShapeConflict { parameter, axis: 0, applied_size: true }]);
+}
+
+#[test]
+fn runtime_shape_check_can_authorize_a_class_field_witness() {
+    let mut types = TypeTable::new();
+    let parameter = Symbol(12);
+    let field = Symbol(13);
+    let witness = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterFieldAxis {
+        parameter: 0,
+        fields: vec![field],
+        axis: 1,
+    }));
+    let first = MirShapeExpr::TensorFieldAxis { argument: 0, fields: vec![field], axis: 1 };
+    let current = MirShapeExpr::TensorFieldAxis { argument: 1, fields: vec![field], axis: 1 };
+    let check = MirShapeCheck {
+        relations: vec![MirShapeRelation { left: first.clone(), right: current }],
+        size_bindings: vec![MirShapeBinding { parameter: 0, witness: first }],
+    };
+    let params = [OrderedParam { name: parameter, kind: ParamKind::Magnitudo, runtime_witness: Some(witness) }];
+    let conflicts = [RuntimeShapeConflict { parameter, axis: 0, applied_size: true }];
+
+    assert!(shape_check_authorizes_runtime_conflicts(
+        &types,
+        Some(&check),
+        &params,
+        &conflicts,
+        1
+    ));
+}
 
 #[test]
 fn float_shape_extent_checks_exact_u64_range() {

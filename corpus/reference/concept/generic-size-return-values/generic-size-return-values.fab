@@ -1,0 +1,42 @@
++++
+term = "generic size return values"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "genus_field_decl", "generic_params", "type_param_list", "generic_param", "size_param_list", "size_param", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "binding_decl", "varia_decl", "sit_decl", "typed_constructor", "field_list", "field_init", "field_key", "itera_stmt", "itera_clause", "itera_binding", "assignment", "place", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "primary", "nota_stmt"]
+category = "generic"
+canonical = false
+summary = "A size-generic function can return both a list of tensors and a class that carries the same runtime size."
+related = ["generic", "size", "list", "class"]
+locale = "en"
+
++++ faber
+class Session<size C> {
+    mut list<tensor<f32, [C, 4]>> ka
+    mut tensor<f32, [2, C]> sc
+    mut int length
+}
+
+fn caches<size C>(tensor<f32, [2, C]> sc) → list<tensor<f32, [C, 4]>> {
+    mut list<tensor<f32, [C, 4]>> ka ← empty
+    for range 0 ‥ 3 let l {
+        let tensor<f32, [C, 4]> k ← tf32[C, 4] {}
+        ka.append(k)
+    }
+    return ka
+}
+
+fn open_session<size C>(tensor<f32, [2, C]> sc) → Session<size C> {
+    mut list<tensor<f32, [C, 4]>> ka ← caches(sc)
+    return Session<size C> { ka = ka, sc = sc, length = 0 }
+}
+
+main {
+    let size C ← 16
+    let tensor<f32, [2, C]> sc ← tf32[2, C] {}
+    let Session<size C> session ← open_session(sc)
+    print session.ka.length()
+    print session.length
+}
+
++++ text stdout
+3
+0

@@ -169,33 +169,42 @@ fn shape_check_before_call(
     Some(check.clone())
 }
 
-/// Append repeated tensor size parameters bound to unequal runtime origins.
-/// Peel references/aliases and compare matching tensor shapes; this deliberately
-/// does not classify arbitrary type mismatches as shape conflicts. The recorded
-/// axis is in the current argument and will need call-boundary equality evidence.
+/// A repeated runtime size witness that may be retried when a call-boundary
+/// shape check proves the two origins equal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RuntimeShapeConflict {
+    parameter: Symbol,
+    axis: u32,
+    /// The size occurs as a generic argument on an applied nominal value rather
+    /// than as an axis of the tensor directly passed to the call.
+    applied_size: bool,
+}
+
+/// Collect repeated generic size parameters whose runtime origins differ.
+/// Traverses list elements and applied nominal arguments as well as tensors;
+/// unrelated type mismatches remain the ordinary witness check's concern.
 fn collect_runtime_shape_conflicts(
     types: &TypeTable,
     expected: TypeId,
     actual: TypeId,
     bindings: &MirShapeBindings,
-    conflicts: &mut Vec<(Symbol, u32)>,
+    conflicts: &mut Vec<RuntimeShapeConflict>,
 ) {
-    // Access posture and aliases do not change the tensor axes being compared.
     fn payload(types: &TypeTable, mut ty: TypeId) -> TypeId {
         while let Type::Ref(_, inner) | Type::Alias(_, inner) = types.get(ty) {
             ty = *inner;
         }
         ty
     }
-    // Only a repeated formal parameter can be retried with a different origin;
-    // literal mismatches and mismatched tuple ranks remain ordinary failures.
-    fn visit(
+
+    fn visit_index(
         types: &TypeTable,
         expected: IndexId,
         actual: IndexId,
         axis: usize,
+        applied_size: bool,
         bindings: &MirShapeBindings,
-        conflicts: &mut Vec<(Symbol, u32)>,
+        conflicts: &mut Vec<RuntimeShapeConflict>,
     ) -> bool {
         match (types.get_index(expected), types.get_index(actual)) {
             (IndexExpr::Param(parameter), _) => {
@@ -207,12 +216,12 @@ fn collect_runtime_shape_conflicts(
                     let Ok(axis) = u32::try_from(axis) else {
                         return false;
                     };
-                    conflicts.push((*parameter, axis));
+                    conflicts.push(RuntimeShapeConflict { parameter: *parameter, axis, applied_size });
                 }
             }
             (IndexExpr::Tuple(expected), IndexExpr::Tuple(actual)) if expected.len() == actual.len() => {
                 for (axis, (expected, actual)) in expected.iter().zip(actual).enumerate() {
-                    if !visit(types, *expected, *actual, axis, bindings, conflicts) {
+                    if !visit_index(types, *expected, *actual, axis, applied_size, bindings, conflicts) {
                         return false;
                     }
                 }
@@ -221,12 +230,45 @@ fn collect_runtime_shape_conflicts(
         }
         true
     }
-    let (Type::Tensor(_, expected), Type::Tensor(_, actual)) =
-        (types.get(payload(types, expected)), types.get(payload(types, actual)))
-    else {
-        return;
-    };
-    if !visit(types, *expected, *actual, 0, bindings, conflicts) {
+
+    fn visit_type(
+        types: &TypeTable,
+        expected: TypeId,
+        actual: TypeId,
+        bindings: &MirShapeBindings,
+        conflicts: &mut Vec<RuntimeShapeConflict>,
+    ) -> bool {
+        let (expected, actual) = (payload(types, expected), payload(types, actual));
+        match (types.get(expected), types.get(actual)) {
+            (Type::Tensor(_, expected_shape), Type::Tensor(_, actual_shape)) => {
+                visit_index(types, *expected_shape, *actual_shape, 0, false, bindings, conflicts)
+            }
+            (Type::Array(expected), Type::Array(actual)) => visit_type(types, *expected, *actual, bindings, conflicts),
+            (Type::Applied(expected_base, expected_args), Type::Applied(actual_base, actual_args))
+                if types.equals(*expected_base, *actual_base) && expected_args.len() == actual_args.len() =>
+            {
+                expected_args
+                    .iter()
+                    .zip(actual_args)
+                    .all(|(expected, actual)| match (expected, actual) {
+                        (radix_types::AppliedArg::Type(expected), radix_types::AppliedArg::Type(actual)) => {
+                            visit_type(types, *expected, *actual, bindings, conflicts)
+                        }
+                        (radix_types::AppliedArg::Size(expected), radix_types::AppliedArg::Size(actual)) => {
+                            visit_index(types, *expected, *actual, 0, true, bindings, conflicts)
+                        }
+                        _ => true,
+                    })
+            }
+            (Type::Tuple(expected), Type::Tuple(actual)) if expected.len() == actual.len() => expected
+                .iter()
+                .zip(actual)
+                .all(|(expected, actual)| visit_type(types, *expected, *actual, bindings, conflicts)),
+            _ => true,
+        }
+    }
+
+    if !visit_type(types, expected, actual, bindings, conflicts) {
         // An unrepresentable axis cannot authorize a shape-check retry.
         conflicts.clear();
     }
@@ -245,29 +287,40 @@ fn formal_runtime_witness(types: &TypeTable, witness: IndexId) -> bool {
     )
 }
 
+/// Convert a formal size witness to the shape expression used at a call boundary.
+fn formal_shape_expr(types: &TypeTable, witness: IndexId) -> Option<MirShapeExpr> {
+    match types.get_index(witness) {
+        IndexExpr::Runtime(
+            RuntimeExtentId::FunctionParameterAxis { parameter, axis }
+            | RuntimeExtentId::FunctionParameterElementAxis { parameter, axis },
+        ) => Some(MirShapeExpr::TensorAxis { argument: *parameter, axis: *axis }),
+        IndexExpr::Runtime(RuntimeExtentId::FunctionParameterFieldAxis { parameter, fields, axis }) => {
+            Some(MirShapeExpr::TensorFieldAxis { argument: *parameter, fields: fields.clone(), axis: *axis })
+        }
+        _ => None,
+    }
+}
+
 /// Require the preceding check to prove every conflicting runtime axis equal
-/// to the size parameter's formal carrier. An absent check or empty conflict
-/// list is not evidence. Size-binding ordinals use the full generic parameter
-/// list, whereas tensor-axis ordinals address call arguments.
-///
-/// Although formal-witness classification includes field axes, the equality
-/// proof here currently accepts only direct `FunctionParameterAxis` witnesses.
+/// to the size parameter's formal carrier. Field-backed class axes use the
+/// same field path on the current argument; ordinary tensor axes use the
+/// conflicting axis recorded during the structural walk.
 fn shape_check_authorizes_runtime_conflicts(
     types: &TypeTable,
     check: Option<&MirShapeCheck>,
     params: &[OrderedParam],
-    conflicts: &[(Symbol, u32)],
+    conflicts: &[RuntimeShapeConflict],
     current_argument: u32,
 ) -> bool {
     let Some(check) = check else {
         return false;
     };
     !conflicts.is_empty()
-        && conflicts.iter().all(|(symbol, current_axis)| {
+        && conflicts.iter().all(|conflict| {
             let Some((ordinal, param)) = params
                 .iter()
                 .enumerate()
-                .find(|(_, param)| param.name == *symbol && param.kind == ParamKind::Magnitudo)
+                .find(|(_, param)| param.name == conflict.parameter && param.kind == ParamKind::Magnitudo)
             else {
                 return false;
             };
@@ -287,16 +340,27 @@ fn shape_check_authorizes_runtime_conflicts(
             else {
                 return false;
             };
-            let IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis { parameter, axis }) =
-                types.get_index(witness)
-            else {
+            let Some(first) = formal_shape_expr(types, witness) else {
                 return false;
             };
-            let first = MirShapeExpr::TensorAxis { argument: *parameter, axis: *axis };
             if !check.proves_equal(&binding.witness, &first) {
                 return false;
             }
-            let current = MirShapeExpr::TensorAxis { argument: current_argument, axis: *current_axis };
+            let current = if conflict.applied_size {
+                match &first {
+                    MirShapeExpr::TensorFieldAxis { fields, axis, .. } => MirShapeExpr::TensorFieldAxis {
+                        argument: current_argument,
+                        fields: fields.clone(),
+                        axis: *axis,
+                    },
+                    MirShapeExpr::TensorAxis { axis, .. } => {
+                        MirShapeExpr::TensorAxis { argument: current_argument, axis: *axis }
+                    }
+                    _ => return false,
+                }
+            } else {
+                MirShapeExpr::TensorAxis { argument: current_argument, axis: conflict.axis }
+            };
             check.proves_equal(&first, &current)
         })
 }
@@ -925,7 +989,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 // origins, then preserve the first origin as the key witness.
                 let conflicting_params = conflicts
                     .iter()
-                    .map(|(parameter, _)| *parameter)
+                    .map(|conflict| conflict.parameter)
                     .collect::<FxHashSet<_>>();
                 let mut retry_bindings = bindings.clone();
                 let mut retry_shapes = shape_bindings.clone();
@@ -1042,8 +1106,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             );
             let mut retry_bindings = bindings.clone();
             let mut retry_shapes = shape_bindings.clone();
-            for (parameter, _) in &conflicts {
-                retry_shapes.remove(parameter);
+            for conflict in &conflicts {
+                retry_shapes.remove(&conflict.parameter);
             }
             if conflicts.is_empty()
                 || !bind_generic_type_witness_with_shapes(

@@ -1,0 +1,40 @@
++++
+term = "generic size class argument"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "genus_decl", "genus_member", "genus_field_decl", "generic_params", "type_param_list", "generic_param", "size_param_list", "size_param", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "binding_decl", "varia_decl", "sit_decl", "typed_constructor", "field_list", "field_init", "field_key", "assignment", "place", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "primary", "nota_stmt", "itera_stmt", "itera_clause", "itera_binding"]
+category = "generic"
+canonical = false
+summary = "A size-generic class can be passed to a function that uses the same runtime size parameter."
+related = ["generic", "size", "list", "class"]
+locale = "en"
+
++++ faber
+class Session<size C> {
+    mut list<tensor<f32, [C, 4]>> ka
+    mut tensor<f32, [2, C]> sc
+    mut int length
+}
+
+fn feed<size C>(mut Session<size C> s, int n) → int {
+    s.length ← s.length + n
+    return s.length
+}
+
+fn run(int capacity) → void {
+    let size C ← capacity
+    let tensor<f32, [2, C]> sc ← tf32[2, C] {}
+    mut list<tensor<f32, [C, 4]>> ka ← empty
+    for range 0 ‥ 3 let l {
+        let tensor<f32, [C, 4]> k ← tf32[C, 4] {}
+        ka.append(k)
+    }
+    mut Session<size C> s ← Session<size C> { ka = ka, sc = sc, length = 0 }
+    print feed(mut s, 5)
+}
+
+main {
+    run(16)
+}
+
++++ text stdout
+5
