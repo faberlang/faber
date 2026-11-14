@@ -209,6 +209,14 @@ pub struct Config {
     /// variable sets it.
     pub deny_kernel_tiers: bool,
 
+    /// The kernel determinism switch (`faber run --deterministic`,
+    /// `deterministic = true` under `[device]` in `faber.toml`): every
+    /// kernel promises bit-reproducible results on one target, with no
+    /// floating-point contraction and its defined reduction order. Off, a
+    /// kernel is checked within the tolerance bound instead. No environment
+    /// variable sets it.
+    pub deterministic_kernels: bool,
+
     /// Explicit kernel-head normalization for the Faber re-emit: every
     /// function carrying the kernel marker re-emits the keyword declaration
     /// head (`kernel name(..) [mode] ..`) rather than preserving the authored declaration head.
@@ -278,6 +286,7 @@ impl Default for Config {
             complexity_budget: None,
             kernel_complexity_budget: None,
             deny_kernel_tiers: false,
+            deterministic_kernels: false,
             normalize_kernel_heads: false,
             keep_authored_constants: false,
             preserve_imported_param_access_markers: true,
@@ -433,6 +442,13 @@ impl Config {
     #[must_use]
     pub fn with_safe_kernels(mut self) -> Self {
         self.deny_kernel_tiers = true;
+        self
+    }
+
+    /// Make every kernel deterministic (the `--deterministic` switch).
+    #[must_use]
+    pub fn with_deterministic_kernels(mut self) -> Self {
+        self.deterministic_kernels = true;
         self
     }
 

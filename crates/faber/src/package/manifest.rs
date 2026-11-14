@@ -247,6 +247,12 @@ pub struct ManifestDevice {
     /// This stores policy only: analysis applies the tier restriction.
     #[serde(default)]
     pub safe: bool,
+
+    /// Request deterministic kernels: bit-reproducible on one target, with no
+    /// floating-point contraction. Defaults to `false`; the effective value is
+    /// `ORed` with the command's `--deterministic` flag.
+    #[serde(default)]
+    pub deterministic: bool,
 }
 
 /// Optional recipe for copying precompiled shader artifacts into a browser product.
@@ -731,6 +737,19 @@ pub fn resolve_safe_kernels(cli_safe: bool, input_path: &Path) -> bool {
             .ok()
             .flatten()
             .is_some_and(|(manifest, _)| manifest.device.safe)
+}
+
+/// Whether kernels are deterministic for the package that owns `input_path`:
+/// the `--deterministic` flag, or `[device] deterministic = true` in its
+/// `faber.toml`. As [`resolve_safe_kernels`], a true flag short-circuits and
+/// a manifest failure counts as false.
+#[must_use]
+pub fn resolve_deterministic_kernels(cli_deterministic: bool, input_path: &Path) -> bool {
+    cli_deterministic
+        || input_manifest(input_path)
+            .ok()
+            .flatten()
+            .is_some_and(|(manifest, _)| manifest.device.deterministic)
 }
 
 /// Resolve the explicit CUDA libdevice path for the package that owns

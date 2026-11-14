@@ -206,7 +206,7 @@ pub use manifest::{
     DeviceChoice, FaberManifest, ManifestProduct, ManifestProductEmit, ManifestProductKind,
     ManifestProductShaders, manifest_declared_build_target, manifest_declares_library,
     manifest_package_build_target as manifest_build_target_for_input, read_manifest,
-    resolve_format_width, resolve_safe_kernels,
+    resolve_deterministic_kernels, resolve_format_width, resolve_safe_kernels,
 };
 #[cfg(feature = "runner")]
 /// Runner device/provider configuration resolution owned by `manifest`.

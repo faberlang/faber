@@ -719,6 +719,7 @@ pub(crate) fn run_package_on_opened_cluster<H: radix_mir_runner::Host + ?Sized>(
         admit_ns,
         trace_kernels: false,
         device,
+        deterministic_kernels: false,
     };
     run_package_with_admitted_session(config, input, admitted, host, collect_stats)
 }
@@ -731,10 +732,11 @@ pub(crate) fn run_package_on_opened_cluster<H: radix_mir_runner::Host + ?Sized>(
 fn run_package_with_admitted_session<H: radix_mir_runner::Host + ?Sized>(
     config: &Config,
     input: &Path,
-    admitted: AdmittedDeviceSession,
+    mut admitted: AdmittedDeviceSession,
     host: &mut H,
     collect_stats: bool,
 ) -> Result<DeviceSessionRun, DeviceSessionFailure> {
+    admitted.deterministic_kernels = config.deterministic_kernels;
     let receipt = admitted.receipt.clone();
     // WHY: taken here, before the preparation call, so the closure can read
     // the analysis/lowering time before any device work starts.
@@ -942,6 +944,10 @@ pub(crate) struct AdmittedDeviceSession {
         radix_device_core::backend::DeviceClass,
         radix_device_core::discovery::DeviceCapabilities,
     ),
+    /// Whether the program's kernels are deterministic (`--deterministic`
+    /// or `[device] deterministic = true`): bit-reproducible on this target.
+    /// Off, they are checked within the tolerance bound.
+    pub(crate) deterministic_kernels: bool,
 }
 
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
@@ -1028,6 +1034,7 @@ pub(crate) fn open_device_session(
         admit_ns,
         trace_kernels: false,
         device,
+        deterministic_kernels: false,
     })
 }
 
@@ -1177,6 +1184,7 @@ pub(crate) fn session_dispatcher(
         session,
         backend,
         device,
+        deterministic_kernels,
         ..
     } = admitted;
     let image_start = Instant::now();
@@ -1347,7 +1355,13 @@ on the CPU device",
             super::device::kir_row_units(
                 &units,
                 &emissions,
+                validated.validation().types.as_table(),
                 &lowered.device_function_metadata,
+                if deterministic_kernels {
+                    radix_kir::Determinism::Deterministic
+                } else {
+                    radix_kir::Determinism::Bounded
+                },
                 device,
                 gpu_library.as_deref(),
             )
@@ -1357,7 +1371,7 @@ on the CPU device",
         None
     };
     #[cfg(not(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm"))))]
-    drop((device, emissions, gpu_library));
+    drop((device, emissions, gpu_library, deterministic_kernels));
     let dispatcher_start = Instant::now();
     let fused_entries = fusions
         .iter()

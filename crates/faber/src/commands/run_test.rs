@@ -47,6 +47,7 @@ fn run_args(path: PathBuf, device: Option<DeviceChoice>) -> RunArgs {
         threads: None,
         partitions: None,
         safe: false,
+        deterministic: false,
         stats: false,
         stats_file: None,
         shuffle_seed: None,
@@ -994,7 +995,10 @@ fn the_safe_flag_lowers_kernels_to_the_default_tier() {
         None,
         None,
         radix::module::driver::DeviceMode::Explicit,
-        false,
+        KernelSwitches {
+            safe: false,
+            deterministic: false,
+        },
     )
     .expect("config")
     .0;
@@ -1004,7 +1008,10 @@ fn the_safe_flag_lowers_kernels_to_the_default_tier() {
         None,
         None,
         radix::module::driver::DeviceMode::Explicit,
-        true,
+        KernelSwitches {
+            safe: true,
+            deterministic: false,
+        },
     )
     .expect("config")
     .0;
@@ -1019,7 +1026,10 @@ fn the_manifest_device_safe_key_lowers_kernels_to_the_default_tier() {
         None,
         None,
         radix::module::driver::DeviceMode::Explicit,
-        false,
+        KernelSwitches {
+            safe: false,
+            deterministic: false,
+        },
     )
     .expect("config")
     .0;
@@ -1031,7 +1041,10 @@ fn the_manifest_device_safe_key_lowers_kernels_to_the_default_tier() {
         None,
         None,
         radix::module::driver::DeviceMode::Explicit,
-        false,
+        KernelSwitches {
+            safe: false,
+            deterministic: false,
+        },
     )
     .expect("config")
     .0;
@@ -1047,11 +1060,38 @@ fn the_safe_flag_can_only_lower_a_tier_never_raise_one() {
         None,
         None,
         radix::module::driver::DeviceMode::Explicit,
-        true,
+        KernelSwitches {
+            safe: true,
+            deterministic: false,
+        },
     )
     .expect("config")
     .0;
     assert!(config.deny_kernel_tiers);
+}
+
+#[test]
+fn the_deterministic_flag_and_manifest_key_make_kernels_deterministic() {
+    let off = safe_package("deterministic-off", "");
+    let switches = |deterministic| KernelSwitches {
+        safe: false,
+        deterministic,
+    };
+    let config = |dir: &std::path::Path, deterministic| {
+        script_package_config(
+            dir,
+            None,
+            None,
+            radix::module::driver::DeviceMode::Explicit,
+            switches(deterministic),
+        )
+        .expect("config")
+        .0
+    };
+    assert!(!config(&off, false).deterministic_kernels);
+    assert!(config(&off, true).deterministic_kernels);
+    let on = safe_package("deterministic-manifest", "[device]\ndeterministic = true\n");
+    assert!(config(&on, false).deterministic_kernels);
 }
 
 // ── run dispatch: the package-MIR runner with a selection ────────────────
@@ -1093,7 +1133,10 @@ fn run_single_file_under(
         None,
         None,
         radix::module::driver::DeviceMode::Explicit,
-        false,
+        KernelSwitches {
+            safe: false,
+            deterministic: false,
+        },
     )
     .expect("single-file config")
     .0;
@@ -1469,9 +1512,18 @@ fn device_mode_source_run_config_retains_selected_policy() {
             radix::module::driver::DeviceMode::Explicit,
             radix::module::driver::DeviceMode::Eligible,
         ] {
-            let config = script_package_config(input, None, None, mode, false)
-                .expect("source config")
-                .0;
+            let config = script_package_config(
+                input,
+                None,
+                None,
+                mode,
+                KernelSwitches {
+                    safe: false,
+                    deterministic: false,
+                },
+            )
+            .expect("source config")
+            .0;
             assert_eq!(config.device_mode, mode);
         }
     }

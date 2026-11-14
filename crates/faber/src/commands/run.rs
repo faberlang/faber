@@ -338,7 +338,10 @@ pub(super) fn cmd_run(args: &RunArgs) {
         args.locale.as_deref(),
         args.diagnostics_locale.as_deref(),
         args.device_mode.to_compiler(),
-        args.safe,
+        KernelSwitches {
+            safe: args.safe,
+            deterministic: args.deterministic,
+        },
         selection,
         cpu_device_shape(&args, workers),
         args.stats,
@@ -401,7 +404,10 @@ fn default_engine_route(
             args.locale.as_deref(),
             args.diagnostics_locale.as_deref(),
             args.device_mode.to_compiler(),
-            args.safe,
+            KernelSwitches {
+                safe: args.safe,
+                deterministic: args.deterministic,
+            },
         ) else {
             return None;
         };
@@ -600,7 +606,7 @@ fn interpret_path(
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
     device_mode: radix::module::driver::DeviceMode,
-    safe: bool,
+    switches: KernelSwitches,
     selection: DeviceSelection,
     cpu: package::mir::CpuDeviceShape,
     stats: bool,
@@ -627,7 +633,7 @@ fn interpret_path(
             locale,
             diagnostics_locale,
             device_mode,
-            safe,
+            switches,
         ) {
             Ok(config) => config,
             Err(diagnostic) => {
@@ -753,7 +759,7 @@ fn interpret_path(
 
     if is_package_interpret_input_with_locale(path, locale) {
         let (config, diagnostics_locale_pack) =
-            match runner_package_config(path, locale, diagnostics_locale, device_mode, safe) {
+            match runner_package_config(path, locale, diagnostics_locale, device_mode, switches) {
                 Ok(config) => config,
                 Err(diagnostic) => {
                     eprint_run_diagnostics(
@@ -874,7 +880,7 @@ fn interpret_path(
     super::refuse_test_only_source(&path.display().to_string(), &source);
 
     let (config, diagnostics_locale_pack) =
-        match runner_package_config(path, locale, diagnostics_locale, device_mode, safe) {
+        match runner_package_config(path, locale, diagnostics_locale, device_mode, switches) {
             Ok(config) => config,
             Err(diagnostic) => {
                 eprint_run_diagnostics(
@@ -1001,7 +1007,7 @@ fn script_package_config(
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
     device_mode: radix::module::driver::DeviceMode,
-    safe: bool,
+    switches: KernelSwitches,
 ) -> Result<
     (
         radix::module::driver::Config,
@@ -1011,12 +1017,7 @@ fn script_package_config(
 > {
     analysis_config(input, locale, diagnostics_locale, device_mode).map(
         |(config, diagnostics_locale_pack)| {
-            let config = config.with_dev_locale_root();
-            let config = if package::resolve_safe_kernels(safe, input) {
-                config.with_safe_kernels()
-            } else {
-                config
-            };
+            let config = switches.apply(config.with_dev_locale_root(), input);
             (config, diagnostics_locale_pack)
         },
     )
@@ -1091,7 +1092,7 @@ fn runner_package_config(
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
     device_mode: radix::module::driver::DeviceMode,
-    safe: bool,
+    switches: KernelSwitches,
 ) -> Result<
     (
         radix::module::driver::Config,
@@ -1101,15 +1102,38 @@ fn runner_package_config(
 > {
     runner_analysis_config(input, locale, diagnostics_locale, device_mode).map(
         |(config, diagnostics_locale_pack)| {
-            let config = config.with_dev_locale_root();
-            let config = if package::resolve_safe_kernels(safe, input) {
-                config.with_safe_kernels()
-            } else {
-                config
-            };
+            let config = switches.apply(config.with_dev_locale_root(), input);
             (config, diagnostics_locale_pack)
         },
     )
+}
+
+/// The kernel switches of `faber run`: `--safe` and `--deterministic`, each
+/// also set by its `[device]` key in the package's `faber.toml`.
+#[derive(Debug, Clone, Copy)]
+struct KernelSwitches {
+    safe: bool,
+    deterministic: bool,
+}
+
+impl KernelSwitches {
+    /// `config` with each switch the flag or the manifest turns on.
+    fn apply(
+        self,
+        config: radix::module::driver::Config,
+        input: &Path,
+    ) -> radix::module::driver::Config {
+        let config = if package::resolve_safe_kernels(self.safe, input) {
+            config.with_safe_kernels()
+        } else {
+            config
+        };
+        if package::resolve_deterministic_kernels(self.deterministic, input) {
+            config.with_deterministic_kernels()
+        } else {
+            config
+        }
+    }
 }
 
 /// Probe the entry for an `@ cli` root using the script runner's declaration predicate.
