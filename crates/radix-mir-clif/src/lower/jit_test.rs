@@ -345,3 +345,60 @@ fn round_trip_values(values: &[i64], position_independent: bool) {
         "position_independent={position_independent}"
     );
 }
+
+#[derive(Default)]
+struct EmptyEntryProbe {
+    tokens_installed: bool,
+}
+
+unsafe extern "C" fn probe_tokens(
+    arena: *mut EmptyEntryProbe,
+    _true_bytes: *const u8,
+    _true_len: i64,
+    _false_bytes: *const u8,
+    _false_len: i64,
+    _none_bytes: *const u8,
+    _none_len: i64,
+    _tuple_bytes: *const u8,
+    _tuple_len: i64,
+) {
+    // SAFETY: the test supplies its live, exclusively borrowed probe as the hidden arena.
+    unsafe { (*arena).tokens_installed = true };
+}
+
+#[test]
+fn entryless_jit_image_marks_its_non_executable_shim() {
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let program = MirProgram {
+        functions: Vec::new(),
+    };
+    let structs = crate::StructMeta::default();
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: None,
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: None,
+    };
+    let symbols = [(
+        crate::abi::SET_DISPLAY_TOKENS.name,
+        probe_tokens as *const u8,
+    )];
+    let jit = lower_program_jit(&input, &symbols).expect("entryless image emits");
+    assert!(!jit.has_entry());
+    let mut probe = EmptyEntryProbe::default();
+    // SAFETY: the supplied token callback uses the hidden arena only as this live probe; the JIT
+    // remains alive and no MIR body can access an actual runtime arena.
+    assert_eq!(unsafe { (jit.incipit())((&raw mut probe).cast()) }, 0);
+    assert!(probe.tokens_installed);
+
+    let object = lower_program(&input).expect("entryless process object still emits");
+    assert!(
+        !object
+            .windows(crate::abi::TRAP.name.len())
+            .any(|bytes| bytes == crate::abi::TRAP.name.as_bytes())
+    );
+}

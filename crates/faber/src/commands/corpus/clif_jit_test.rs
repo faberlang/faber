@@ -204,6 +204,9 @@ fn fake_faber(dir: &Path, behavior: &str) -> PathBuf {
             "#!/bin/sh\nif [ \"$3\" = reference ]; then echo hello; exit 0; fi\necho 'compilation failed' >&2\nexit 65\n"
         }
         "run" => "#!/bin/sh\necho hello\nexit 0\n",
+        "entryless" => {
+            "#!/bin/sh\ncase \"$1\" in\n  run) echo 'error: no entry function in MIR program' >&2; exit 70 ;;\n  check) exit 0 ;;\n  *) exit 64 ;;\nesac\n"
+        }
         // Write fixed bytes to the last program argument: the resolved file-oracle path.
         "write" => "#!/bin/sh\nfor last; do :; done\nprintf 'sliced' > \"$last\"\nexit 0\n",
         other => panic!("unknown behavior {other}"),
@@ -255,6 +258,20 @@ fn a_refused_running_case_fails_never_passes() {
     let reason = row["reason"].as_str().expect("reason");
     assert!(reason.contains("clif-jit refuses the program"), "{reason}");
     assert_eq!(row["exit"], 65);
+}
+
+#[cfg(unix)]
+#[test]
+fn check_only_entryless_case_uses_the_lowering_standard() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let faber = fake_faber(dir.path(), "entryless");
+    let mut case = running_case(dir.path());
+    case.expect.as_mut().expect("expectation").check_only = true;
+    let row = run_case(&case, &faber);
+    assert_eq!(row["status"], "pass");
+    assert_eq!(row["phase"], "lower");
+    assert_eq!(row["lower_exit"], 0);
+    assert_eq!(row["exit"], 70);
 }
 
 #[cfg(unix)]

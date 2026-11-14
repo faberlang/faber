@@ -51,7 +51,7 @@ use radix_runtime_contract::tensor::{
     tensor_flat_offset, tensor_shape_element_count,
 };
 
-use super::clif_jit::{FailureRendering, run_image};
+use super::clif_jit::{FailureRendering, run_device_image};
 use super::clif_registry::{RootStack, Tensor, TensorRegistry};
 use super::device::SessionKernelDispatcher;
 use super::mir::{AdmittedDeviceSession, CpuDeviceShape, DeviceGpuTiming, DeviceRunReceipt};
@@ -669,7 +669,7 @@ fn run_bound_clif_jit_on_device(
     });
     // `run_image` never returns; `Ok` gives the closure its `Infallible` shape.
     #[allow(unreachable_code)]
-    Ok(run_image(&image, args))
+    Ok(run_device_image(&image, args))
 }
 
 fn clif_jit_refusal_diagnostics(
@@ -945,7 +945,7 @@ fn run_bound_host_tensors(
         input.to_path_buf(),
         route.rendering().clone(),
     );
-    run_image(&radix::module::ClifJitOutput { program }, args)
+    run_device_image(&radix::module::ClifJitOutput { program }, args)
 }
 
 /// The host-only half of a kernel-free program that needs package preparation, JIT-compiled over
@@ -998,7 +998,7 @@ fn run_bound_cli_host(
         eprintln!("debug: engine: clif-jit (default)");
     }
     // `run_image` never returns, so no `Ran` outcome is ever built.
-    run_image(&image, args)
+    run_device_image(&image, args)
 }
 
 /// Render one Cranelift emission refusal with the driver's codegen envelope.

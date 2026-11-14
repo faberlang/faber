@@ -480,6 +480,27 @@ fn try_kernel_route(
 /// flushing; this function then exits explicitly. Runtime traps and uncaught
 /// failures can exit before that return. No Rust panic is required for either path.
 pub(super) fn run_image(image: &radix::module::ClifJitOutput, program_args: &[String]) -> ! {
+    run_image_with_entry_policy(image, program_args, true)
+}
+
+/// Hand a device-route image to the runtime; explicit device programs may intentionally be
+/// library-shaped (for example, a kernel declaration with no host `incipit`). Default-device
+/// callers perform their own runner-compatible entry check before this handoff.
+pub(super) fn run_device_image(image: &radix::module::ClifJitOutput, program_args: &[String]) -> ! {
+    run_image_with_entry_policy(image, program_args, false)
+}
+
+fn run_image_with_entry_policy(
+    image: &radix::module::ClifJitOutput,
+    program_args: &[String],
+    require_entry: bool,
+) -> ! {
+    // MIR's runner refuses a library-shaped unit before invoking the always-present host shim;
+    // that shim alone would otherwise return zero and incorrectly make an entry-less program pass.
+    if require_entry && !image.program.has_entry() {
+        eprintln!("error: {}", radix_mir::names::NO_ENTRY_FUNCTION);
+        std::process::exit(crate::exit_status::SOFTWARE);
+    }
     // SAFETY: `incipit` is this program's own `faber_clif_incipit`, a
     // C-ABI `(arena pointer) -> i32` function. `run_program` supplies a live
     // root arena and initializes process-wide runtime state. The borrowed image

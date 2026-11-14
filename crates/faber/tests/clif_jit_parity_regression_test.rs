@@ -293,10 +293,66 @@ fn corpus_unwrap_and_inf_boxing_match_the_runner() {
 }
 
 #[test]
+fn modular_division_traps_match_the_runner_diagnostic() {
+    for case in [
+        "mir-modular-word-runner-rejects-division-by-zero",
+        "mir-modular-word-runner-rejects-remainder-by-zero",
+    ] {
+        let source = root()
+            .join("corpus/behavior/modular-word")
+            .join(case)
+            .join("main.fab");
+        let runner = run(&source, "runner");
+        let jit = run(&source, "clif-jit");
+        assert_eq!(runner.status.code(), Some(70), "{case}: {runner:?}");
+        assert_eq!(jit.status.code(), runner.status.code(), "{case}: {jit:?}");
+        assert_eq!(jit.stdout, runner.stdout, "{case}: stdout");
+        assert_eq!(
+            failure_line(&jit),
+            failure_line(&runner),
+            "{case}: clif-jit diagnostic"
+        );
+        assert_eq!(
+            failure_line(&jit).as_deref(),
+            Some("error: modulus division failed"),
+            "{case}: modular wording"
+        );
+    }
+}
+
+#[test]
+fn entryless_programs_are_rejected_like_the_runner() {
+    for source in [
+        root().join("corpus/behavior/omitte/runner-rejects-omitte-without-incipit/main.fab"),
+        root().join("corpus/reference/annotation/cape/receptio-air.fab"),
+    ] {
+        let runner = run(&source, "runner");
+        let jit = run(&source, "clif-jit");
+        assert_eq!(runner.status.code(), Some(70), "{source:?}: {runner:?}");
+        assert_eq!(
+            jit.status.code(),
+            runner.status.code(),
+            "{source:?}: {jit:?}"
+        );
+        assert!(runner.stdout.is_empty(), "{source:?}: runner output");
+        assert_eq!(jit.stdout, runner.stdout, "{source:?}: stdout");
+        assert_eq!(
+            failure_line(&jit),
+            failure_line(&runner),
+            "{source:?}: clif-jit diagnostic"
+        );
+        assert_eq!(
+            failure_line(&jit).as_deref(),
+            Some("error: no entry function in MIR program"),
+            "{source:?}: missing-entry wording"
+        );
+    }
+}
+
+#[test]
 fn jit_specific_pins_preserve_correct_display_and_air_support() {
     for case in [
         "operator-group/conversion/conversio-lista-to-octeti",
-        "annotation/cape/receptio-air",
         "annotation/air-struct-literal/air-struct-literal",
     ] {
         let source = root()
@@ -311,17 +367,7 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
             assert!(jit.stdout.is_empty(), "{case}: declaration-only");
         }
         let runner = run(&source, "runner");
-        if matches!(case, "annotation/cape/receptio-air") {
-            assert_eq!(
-                runner.status.code(),
-                Some(70),
-                "{case}: declaration-only runner result"
-            );
-            assert!(
-                String::from_utf8_lossy(&runner.stderr).contains("no entry function"),
-                "{case}: AIR program should lower before the runner reports no entry"
-            );
-        } else if case == "operator-group/conversion/conversio-lista-to-octeti" {
+        if case == "operator-group/conversion/conversio-lista-to-octeti" {
             assert_eq!(runner.status.code(), Some(0));
             assert_eq!(
                 runner.stdout, jit.stdout,
