@@ -8,6 +8,9 @@
 
 #include <locale.h>
 
+FABER_TENSOR(f32, float)
+FABER_TENSOR_ARITH(f32, float)
+
 /* Backed literals: text values fed into helpers that read the header. */
 FABER_TEXT_LITERAL(faber_LTA, "a", 1, 1);
 FABER_TEXT_LITERAL(faber_LBC, "bc", 2, 2);
@@ -110,6 +113,26 @@ int main(int argc, char **argv) {
     if (argc != 1) {
         fprintf(stderr, "usage: faber_test [--nul-char-text | --invalid-regex-find | --invalid-regex-split | --overflow-capacity | --trap-class N]\n");
         return 2;
+    }
+
+    {
+        int64_t left_shape[2] = {1, 3};
+        int64_t right_shape[2] = {3, 1};
+        const float left_values[3] = {16777216.0f, 1.0f, -16777216.0f};
+        const float right_values[3] = {1.0f, 1.0f, 1.0f};
+        faber_tensor_f32 left = faber_tensor_f32_from(3, left_values, 2, left_shape);
+        faber_tensor_f32 right = faber_tensor_f32_from(3, right_values, 2, right_shape);
+        faber_tensor_f32 product = faber_tensor_f32_matmul(left, right, 0);
+
+        if (product.storage->data[0] != 1.0f) {
+            fprintf(stderr,
+                    "FAIL f32 matmul rounds after the complete dot product: got %.9g, want 1.0\n",
+                    (double)product.storage->data[0]);
+            failures++;
+        }
+        faber_tensor_f32_release(&product);
+        faber_tensor_f32_release(&left);
+        faber_tensor_f32_release(&right);
     }
 
     (void)faber_alloc(&arena, 1);
