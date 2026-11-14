@@ -179,6 +179,9 @@ mod tensor_edge_policy_generic;
 #[cfg(test)]
 #[path = "text_get_test.rs"]
 mod text_get_test;
+#[cfg(test)]
+#[path = "word_route_test.rs"]
+mod word_route_test;
 
 /// Raw-bit literal, operator, and conversion rules, distinct from numeric arithmetic.
 mod bits;
