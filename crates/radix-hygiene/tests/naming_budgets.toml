@@ -2,6 +2,8 @@ mixed_pair_identifiers = 213
 # The export omits private backend and generator trees, so these identifiers are
 # intentionally absent there while the private-workspace ceiling remains intact.
 mixed_pair_identifiers_public_floor = 110
-rowless_latin_identifiers = 323
+# The LLVM runtime carries the byte-identical Magnus twin, including its pre-existing `signum`
+# declaration; that adds one rowless-Latin identifier to the repository-wide Rust scan.
+rowless_latin_identifiers = 324
 rowless_latin_identifiers_public_floor = 218
 en_message_strings = 143

@@ -290,6 +290,30 @@ abi_string_family! {
         SYMBOL_SCALAR_MATH_ATANH = "__faber_rt_v1_scalar_math_atanh",
         SYMBOL_SCALAR_ATAN2 = "__faber_rt_v1_scalar_atan2",
         SYMBOL_ASCII_TRUTHY = "__faber_rt_v1_ascii_truthy",
+        // Opaque `inf` handles own unbounded Magnus values. Arithmetic rows never narrow to an
+        // LLVM scalar; operation errors return a non-OK status for the caller to trap or recover.
+        // `(ctx, value: i64) -> ptr_result`; `value` is widened exactly.
+        SYMBOL_INF_INT = "__faber_rt_v1_inf_int",
+        // `(ctx, low: i64, high: i64) -> ptr_result`; the words form a two's-complement i128.
+        SYMBOL_INF_WIDE = "__faber_rt_v1_inf_wide",
+        // `(ctx, text: slice, radix: i32) -> ptr_result`; radix is 2, 8, 10 or 16.
+        SYMBOL_INF_PARSE = "__faber_rt_v1_inf_parse",
+        // `(ctx, value: f64, rounding: u32) -> ptr_result`; non-finite input is invalid.
+        SYMBOL_INF_FROM_FLOAT = "__faber_rt_v1_inf_from_float",
+        // `(ctx, lhs: ptr, rhs: ptr, op: u32) -> ptr_result`; codes are INF_BINARY_*.
+        SYMBOL_INF_BINARY = "__faber_rt_v1_inf_binary",
+        // `(ctx, value: ptr, count: ptr, direction: u32) -> ptr_result`; codes are INF_SHIFT_*.
+        SYMBOL_INF_SHIFT = "__faber_rt_v1_inf_shift",
+        // `(ctx, value: ptr) -> ptr_result`.
+        SYMBOL_INF_NEG = "__faber_rt_v1_inf_neg",
+        // `(ctx, lhs: ptr, rhs: ptr, out: ptr<i32>) -> status`; output is -1, 0 or 1.
+        SYMBOL_INF_COMPARE = "__faber_rt_v1_inf_compare",
+        // `(ctx, value: ptr) -> ptr_result` containing the decimal text handle.
+        SYMBOL_INF_TEXT = "__faber_rt_v1_inf_text",
+        // `(ctx, value: ptr, out: ptr<f64>) -> status`.
+        SYMBOL_INF_TO_FLOAT = "__faber_rt_v1_inf_to_float",
+        // `(ctx, value: ptr, float: f64, out: ptr<i32>) -> status`; 2 is unordered (NaN).
+        SYMBOL_INF_FLOAT_COMPARE = "__faber_rt_v1_inf_float_compare",
         // Filesystem effects belong to the host. Returned text, line arrays, and byte sequences are
         // different carriers even when their source is the same file.
         SYMBOL_SOLUM_READ_TEXT = "__faber_rt_v1_solum_read_text",
@@ -606,6 +630,45 @@ abi_enum_family! {
         GENUS_FIELD_POLICY_MANDATORY = 0,
         // Keep the seeded output when the key is absent; do not mask a conversion failure.
         GENUS_FIELD_POLICY_DEFAULTABLE = 1,
+    }
+}
+
+abi_enum_family! {
+    INF_BINARY_OP_ROWS: type FaberRtInfBinaryOpV1 = u32 {
+        // Exact signed arbitrary-precision addition.
+        INF_BINARY_ADD = 0,
+        // Exact signed arbitrary-precision subtraction.
+        INF_BINARY_SUB = 1,
+        // Exact signed arbitrary-precision multiplication.
+        INF_BINARY_MUL = 2,
+        // Floor division; a zero divisor is an operation failure.
+        INF_BINARY_DIV = 3,
+        // Floor remainder (the divisor's sign); a zero divisor is an operation failure.
+        INF_BINARY_MOD = 4,
+    }
+}
+
+// Rounding codes for SYMBOL_INF_FROM_FLOAT.
+abi_enum_family! {
+    INF_FLOAT_ROUNDING_ROWS: type FaberRtInfFloatRoundingV1 = u32 {
+        // Round toward negative infinity.
+        INF_FLOAT_ROUND_FLOOR = 0,
+        // Round toward positive infinity.
+        INF_FLOAT_ROUND_CEIL = 1,
+        // Round to nearest integer, ties to even.
+        INF_FLOAT_ROUND_HALF_EVEN = 2,
+        // Round toward zero.
+        INF_FLOAT_ROUND_TRUNC = 3,
+    }
+}
+
+// Direction codes for SYMBOL_INF_SHIFT.
+abi_enum_family! {
+    INF_SHIFT_DIRECTION_ROWS: type FaberRtInfShiftDirectionV1 = u32 {
+        // Arithmetic shift left, with exact Magnus result semantics.
+        INF_SHIFT_LEFT = 0,
+        // Arithmetic shift right, rounding negative values toward negative infinity.
+        INF_SHIFT_RIGHT = 1,
     }
 }
 
