@@ -590,6 +590,7 @@ pub fn lower_analyzed_unit(
         take_out_of_range: interner.intern("take_out_of_range § §"),
         ranged_push_past_maximum: interner.intern("list length range: push past the maximum"),
         ranged_remove_below_minimum: interner.intern("list length range: removal below the minimum"),
+        bounded_push_past_capacity: interner.intern("bounded collection push at capacity"),
     };
     let kernel_lowering = options.kernel_lowering;
     let infer_kernel_helpers = options.infer_kernel_helpers;
@@ -1509,6 +1510,8 @@ struct DiagnosticSymbols {
     ranged_push_past_maximum: Symbol,
     /// A removal below the minimum of a list length range.
     ranged_remove_below_minimum: Symbol,
+    /// A push at the fixed capacity of a bounded collection.
+    bounded_push_past_capacity: Symbol,
 }
 
 /// Whole-module coordinator; owns emitted functions/errors while borrowing lowering-owned arenas.
@@ -2566,6 +2569,7 @@ pub struct FunctionBuilderContext<'a> {
     diagnostic_take_out_of_range: Symbol,
     diagnostic_ranged_push_past_maximum: Symbol,
     diagnostic_ranged_remove_below_minimum: Symbol,
+    diagnostic_bounded_push_past_capacity: Symbol,
     /// A `⇥` kernel exists in the unit: handled blocks emit the device fault-delivery markers.
     fault_delivery: bool,
     function_errors: Arc<FxHashMap<DefId, MirType>>,
@@ -2684,6 +2688,7 @@ impl<'a> FunctionBuilderContext<'a> {
             diagnostic_take_out_of_range: Symbol(0),
             diagnostic_ranged_push_past_maximum: Symbol(0),
             diagnostic_ranged_remove_below_minimum: Symbol(0),
+            diagnostic_bounded_push_past_capacity: Symbol(0),
             fault_delivery: false,
             function_errors: Arc::new(FxHashMap::default()),
             function_async: Arc::new(FxHashMap::default()),
