@@ -131,6 +131,12 @@ fn cases() -> Vec<(&'static str, String, &'static str)> {
             "error: 300 does not fit in `u8` (declaration of `y`)",
         ),
         (
+            "bounded_list_capacity",
+            "main {\n    let list<int> raw ← [1, 2, 3]\n    let list<int, size 2> short ← raw ↦ list<int, size 2>\n    print short\n}\n"
+                .to_owned(),
+            "error: lista to bounded lista conversion failed",
+        ),
+        (
             "list_window_past_end",
             list("print xs[0‥n]"),
             "error: list range 0‥9 outside 0‥3",
@@ -487,6 +493,20 @@ fn the_runner_and_clif_print_the_same_trap_text_and_exit_with_the_same_status() 
                 "../../corpus/behavior/slot-lift/a-negative-runtime-size-lift-is-a-named-run-time-error/main.fab",
             ),
             "error: tensor shape scalar is negative",
+        ),
+        (
+            "bounded_byte_conversion",
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+                "../../corpus/behavior/bounded-octeti/store-over-the-bound-traps-with-the-carrier-text/main.fab",
+            ),
+            "error: list<b8> to bounded list<b8> conversion failed",
+        ),
+        (
+            "bounded_text_conversion",
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+                "../../corpus/behavior/bounded-textus/store-over-the-bound-traps-with-the-carrier-text/main.fab",
+            ),
+            "error: textus to bounded textus conversion failed",
         ),
     ]);
 
