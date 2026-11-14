@@ -5,7 +5,7 @@ use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source};
 use crate::hir::visit::{HirVisitor, walk_expr};
 use crate::hir::{DefId, HirExpression, HirExpressionKind, HirId, HirItemKind};
-use crate::mir::dump_analyzed_unit;
+use crate::mir::{BufferHost, dump_analyzed_unit, run_source};
 use crate::semantic::{IndexExpr, RuntimeExtentId};
 
 const SOURCE: &str = r#"+++
@@ -158,6 +158,10 @@ main {
     let unit = analyze_source(&session(), "explicit_runtime_conversion.fab", source, AnalyzeRequest::default())
         .expect("explicit runtime size arguments are valid");
     dump_analyzed_unit(unit.application_view()).expect("conversion shape carriers lower and validate");
+    let mut host = BufferHost::default();
+    run_source(&session(), "explicit_runtime_conversion.fab", source, &mut host)
+        .expect("the size-generic conversion runs on the reference interpreter");
+    assert_eq!(host.stdout_lines, ["6.0"]);
 }
 
 #[test]
@@ -223,6 +227,10 @@ main {
     )
     .expect("runtime-size generic class source is valid");
     dump_analyzed_unit(unit.application_view()).expect("generic class result shape carriers lower and validate");
+    let mut host = BufferHost::default();
+    run_source(&session(), "explicit_runtime_class_shape.fab", source, &mut host)
+        .expect("the generic class return runs on the reference interpreter");
+    assert_eq!(host.stdout_lines, ["2"]);
 }
 
 #[test]
