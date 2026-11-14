@@ -4183,10 +4183,10 @@ incipit {
     assert_eq!(shape_args.len(), 3);
     validate_program(lowered.validated.program(), lowered.validated.validation())
         .expect("explicit NATURAL size-arg monomorphization validates");
-    drop(lowered);
+    let types = lowered.validated.validation().types.as_table();
     for shape in shape_args {
         assert!(
-            matches!(unit.types.get_index(shape), IndexExpr::Literal(_)),
+            matches!(types.get_index(shape), IndexExpr::Literal(_)),
             "explicit NATURAL size arg must bind a literal shape, got {shape:?}"
         );
     }

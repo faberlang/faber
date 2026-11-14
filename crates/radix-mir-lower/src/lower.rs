@@ -96,6 +96,7 @@ pub mod place;
 mod register_lift;
 /// Runtime intrinsic, provider, and synthetic-helper construction.
 pub mod runtime;
+mod runtime_size_carrier;
 mod scan;
 mod scan_device;
 mod stmt;
@@ -128,6 +129,7 @@ pub use package_instantiate::{
     instantiate_merged_generic_calls_with_tensor_edge_policy,
 };
 use runtime::SyntheticHelperKey;
+use runtime_size_carrier::ensure_runtime_scalar_parameter_indices;
 /// Portable tensor-policy carriers defined in `tensor_edge`, re-exported for package linking.
 // Keep these public paths stable; sibling modules also use the private converter imports below.
 pub use tensor_edge::{
@@ -562,6 +564,7 @@ pub fn lower_analyzed_unit(
     ensure_intervallum_iteration_array_types(unit.hir, &mut types);
     ensure_tensor_bracket_index_array_types(unit.hir, &mut types);
     ensure_runtime_extent_shape_array_type(&mut types);
+    ensure_runtime_scalar_parameter_indices(unit.hir, &mut types);
     ensure_applied_genus_self_types(unit.hir, &mut types);
     ensure_discerne_variant_member_types(unit.hir, &mut types);
     if options.kernel_lowering == KernelLowering::Device {
@@ -2011,6 +2014,15 @@ impl<'a> MirLowerer<'a> {
             CallableLoweringTarget::Function(function) => {
                 for param in &function.params {
                     builder.add_param(param.def_id, param.name, param.ty, param.mode, param.span);
+                }
+                if !function.is_kernel && !function.nucleum_fragment {
+                    builder.add_missing_size_carrier_params(
+                        &function.type_params,
+                        function
+                            .body
+                            .as_ref()
+                            .map_or(Span::default(), |body| body.span),
+                    );
                 }
                 if let Some(body) = function.body.as_ref() {
                     let errors_before = builder.errors.len();

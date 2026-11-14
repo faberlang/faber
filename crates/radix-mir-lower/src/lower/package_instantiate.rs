@@ -40,9 +40,9 @@ use radix_mir::generic::{
 };
 use radix_mir::{
     MirBuiltinEdgePolicy, MirCallee, MirEdgePolicy, MirExternalFunctionIdentity, MirFunction, MirFunctionId,
-    MirFunctionIndex, MirGenericBindings, MirIntrinsic, MirMonomorphization, MirMonomorphizationKey, MirOperand,
-    MirPlace, MirPlaceBase, MirProgram, MirProjection, MirStatementKind, MirTerminatorKind, MirType,
-    type_contains_param,
+    MirFunctionIndex, MirGenericBindings, MirIntrinsic, MirLocal, MirMonomorphization, MirMonomorphizationKey,
+    MirOperand, MirParam, MirPlace, MirPlaceBase, MirProgram, MirProjection, MirStatementKind, MirTerminatorKind,
+    MirType, type_contains_param,
 };
 use radix_semantic::file_interface::{
     FileExportKind, FileInterface, InterfaceDeviceContract, InterfaceDeviceRole, InterfaceDeviceVisibility,
@@ -719,6 +719,8 @@ struct PendingCall {
     args: Vec<MirOperand>,
     span: Span,
     scope: FunctionTypeScope,
+    caller_params: Vec<MirParam>,
+    caller_locals: Vec<MirLocal>,
 }
 
 /// Size-witness lookup result separates success from ownership of a failure diagnostic.
@@ -878,8 +880,8 @@ impl PackageInstantiate<'_> {
                 self.collect_calls(&function)
             };
             for call in calls {
-                if let Some(target) = self.instantiate_call(&call) {
-                    self.apply_rewrite(program, &function_index, &call, target);
+                if let Some((target, carriers)) = self.instantiate_call(&call) {
+                    self.apply_rewrite(program, &function_index, &call, target, carriers);
                     if self.created.iter().any(|function| function.id == target) {
                         worklist.push(target);
                     }
@@ -914,6 +916,8 @@ impl PackageInstantiate<'_> {
                         args: args.clone(),
                         span: statement.span,
                         scope: scope.clone(),
+                        caller_params: function.params.clone(),
+                        caller_locals: function.locals.clone(),
                     });
                 }
             }
@@ -937,6 +941,8 @@ impl PackageInstantiate<'_> {
                     args: args.clone(),
                     span: block.terminator.span,
                     scope: scope.clone(),
+                    caller_params: function.params.clone(),
+                    caller_locals: function.locals.clone(),
                 });
             }
         }
@@ -946,7 +952,7 @@ impl PackageInstantiate<'_> {
     /// Combine explicit arguments, concrete return/argument witnesses, and an error-place witness.
     /// Still-generic actual types cannot improve the binding and are ignored. `None` prevents the
     /// rewrite; it can mean missing declaration metadata, a diagnostic, or tensor-policy deferral.
-    fn instantiate_call(&mut self, call: &PendingCall) -> Option<MirFunctionId> {
+    fn instantiate_call(&mut self, call: &PendingCall) -> Option<(MirFunctionId, Vec<MirOperand>)> {
         let template = self.templates.get(&call.source)?.clone();
         let params = self.generic_params.get(&call.source)?.clone();
         let parent_shapes = self.instance_shape_bindings(call.function);
@@ -958,6 +964,8 @@ impl PackageInstantiate<'_> {
             &mut type_bindings,
             &mut shape_bindings,
             &parent_shapes,
+            &call.caller_params,
+            &call.caller_locals,
             call.span,
         ) {
             return None;
@@ -1031,7 +1039,9 @@ impl PackageInstantiate<'_> {
         }
         let key =
             self.key_from_bindings(call.source, &params, &type_bindings, &shape_bindings, &parent_shapes, call.span)?;
-        self.ensure_instance(&template, &key, &type_bindings, call.span)
+        let carriers = self.explicit_shape_carrier_operands(call, &params, &template)?;
+        let target = self.ensure_instance(&template, &key, &type_bindings, call.span)?;
+        Some((target, carriers))
     }
 
     /// Partition explicit arguments by the size marker, preserving order within each parameter
@@ -1045,6 +1055,8 @@ impl PackageInstantiate<'_> {
         type_bindings: &mut MirGenericBindings,
         shape_bindings: &mut MirShapeBindings,
         parent_shapes: &MirShapeBindings,
+        caller_params: &[MirParam],
+        caller_locals: &[MirLocal],
         span: Span,
     ) -> bool {
         if explicit.is_empty() {
@@ -1071,7 +1083,14 @@ impl PackageInstantiate<'_> {
                 return false;
             }
             for (param, concrete) in shape_params.iter().zip(size_args.iter().copied()) {
-                let index = match self.explicit_shape_witness(concrete, parent_shapes, span) {
+                let index = match self.explicit_shape_witness(
+                    concrete,
+                    parent_shapes,
+                    param,
+                    caller_params,
+                    caller_locals,
+                    span,
+                ) {
                     ExplicitShapeWitness::Found(index) => index,
                     ExplicitShapeWitness::MissingReported => return false,
                     ExplicitShapeWitness::MissingUnreported => {
@@ -1128,6 +1147,9 @@ impl PackageInstantiate<'_> {
         &mut self,
         concrete: MirType,
         parent_shapes: &MirShapeBindings,
+        param: &MirGenericParam,
+        caller_params: &[MirParam],
+        caller_locals: &[MirLocal],
         span: Span,
     ) -> ExplicitShapeWitness {
         let unresolved = |this: &mut Self| {
@@ -1155,19 +1177,98 @@ impl PackageInstantiate<'_> {
             }
             radix_types::ExplicitSize::Name(name) => name.to_owned(),
         };
-        if let Some(index) = self
-            .interner
-            .lookup(&name)
-            .and_then(|sym| parent_shapes.get(&sym).copied())
-        {
-            ExplicitShapeWitness::Found(index)
-        } else {
-            self.errors.push(MirError::validation(
-                span,
-                "generic call type argument does not match parameter kind",
-            ));
-            ExplicitShapeWitness::MissingReported
+        if let Some(symbol) = self.interner.lookup(&name) {
+            if let Some(index) = parent_shapes.get(&symbol).copied() {
+                return ExplicitShapeWitness::Found(index);
+            }
+            let caller_has_value = caller_params
+                .iter()
+                .any(|candidate| candidate.name == Some(symbol))
+                || caller_locals
+                    .iter()
+                    .any(|candidate| candidate.name == Some(symbol));
+            if caller_has_value && let Some(witness) = param.runtime_witness {
+                return ExplicitShapeWitness::Found(witness);
+            }
         }
+        self.errors.push(MirError::validation(
+            span,
+            if param.runtime_witness.is_none() {
+                "runtime generic shape has no stable formal carrier witness"
+            } else {
+                "generic call type argument does not match parameter kind"
+            },
+        ));
+        ExplicitShapeWitness::MissingReported
+    }
+
+    /// Resolve the explicit runtime values for hidden scalar shape formals. These operands are
+    /// appended only for synthetic carriers; authored scalar parameters already travel in the
+    /// source-level argument list and tensor-axis witnesses need no extra operand.
+    fn explicit_shape_carrier_operands(
+        &mut self,
+        call: &PendingCall,
+        params: &[MirGenericParam],
+        template: &MirFunction,
+    ) -> Option<Vec<MirOperand>> {
+        let size_args = call
+            .type_args
+            .iter()
+            .copied()
+            .filter(|argument| self.explicit_arg_is_size(*argument))
+            .collect::<Vec<_>>();
+        if size_args.is_empty() {
+            return Some(Vec::new());
+        }
+        let shape_params = params
+            .iter()
+            .filter(|param| param.is_shape)
+            .collect::<Vec<_>>();
+        let mut carriers = Vec::new();
+        for (param, argument) in shape_params.into_iter().zip(size_args) {
+            let Some(witness) = param.runtime_witness else {
+                continue;
+            };
+            let IndexExpr::Runtime(RuntimeExtentId::ScalarParameter { parameter }) = self.types.get_index(witness)
+            else {
+                continue;
+            };
+            let position = usize::try_from(*parameter).ok()?;
+            let is_hidden_formal = template
+                .params
+                .get(position)
+                .is_some_and(|formal| formal.name == Some(param.name));
+            if !is_hidden_formal {
+                continue;
+            }
+            let carrier = match self.explicit_size_of(argument)? {
+                radix_types::ExplicitSize::Natural(value) => {
+                    MirOperand::Constant(radix_mir::MirConstant::Int(i64::try_from(value).ok()?))
+                }
+                radix_types::ExplicitSize::Shape(dimensions) if dimensions.len() == 1 => {
+                    MirOperand::Constant(radix_mir::MirConstant::Int(i64::try_from(dimensions[0]).ok()?))
+                }
+                radix_types::ExplicitSize::Name(name) => {
+                    let symbol = self.interner.lookup(name)?;
+                    let local = call
+                        .caller_params
+                        .iter()
+                        .find(|candidate| candidate.name == Some(symbol))
+                        .map(|candidate| candidate.local)
+                        .or_else(|| {
+                            call.caller_locals
+                                .iter()
+                                .find(|candidate| candidate.name == Some(symbol))
+                                .map(|candidate| candidate.id)
+                        })?;
+                    MirOperand::Place(MirPlace::local(local))
+                }
+                radix_types::ExplicitSize::Shape(_) => return None,
+            };
+            carriers.push((*parameter, carrier));
+        }
+        carriers.sort_by_key(|(parameter, _)| *parameter);
+        Some(carriers.into_iter().map(|(_, carrier)| carrier).collect())
     }
 
     /// Build an instance key from bindings in the merged type/index arena and interner.
@@ -1775,9 +1876,10 @@ impl PackageInstantiate<'_> {
         function_index: &MirFunctionIndex,
         call: &PendingCall,
         target: MirFunctionId,
+        carriers: Vec<MirOperand>,
     ) {
         if let Some(function) = program.indexed_function_mut(function_index, call.function) {
-            rewrite_call_callee(function, call, target);
+            rewrite_call_callee(function, call, target, carriers);
             return;
         }
         if let Some(function) = self
@@ -1785,7 +1887,7 @@ impl PackageInstantiate<'_> {
             .iter_mut()
             .find(|function| function.id == call.function)
         {
-            rewrite_call_callee(function, call, target);
+            rewrite_call_callee(function, call, target, carriers);
         }
     }
 
@@ -2067,20 +2169,27 @@ fn tensor_edge_provider_matches(
 /// Replace the callee at a saved vector position, preserving arguments, destinations, and CFG
 /// edges. Stale positions or mismatched statement/terminator kinds are silently ignored, so callers
 /// must keep body structure unchanged between collection and rewriting.
-fn rewrite_call_callee(function: &mut MirFunction, call: &PendingCall, target: MirFunctionId) {
+fn rewrite_call_callee(
+    function: &mut MirFunction,
+    call: &PendingCall,
+    target: MirFunctionId,
+    carriers: Vec<MirOperand>,
+) {
     let Some(block) = function.blocks.get_mut(call.block_index) else {
         return;
     };
     if let Some(statement_index) = call.statement_index {
         if let Some(statement) = block.statements.get_mut(statement_index)
-            && let MirStatementKind::Call { callee, .. } = &mut statement.kind
+            && let MirStatementKind::Call { callee, args, .. } = &mut statement.kind
         {
             *callee = MirCallee::Function(target);
+            args.extend(carriers);
         }
         return;
     }
-    if let MirTerminatorKind::TryCall { callee, .. } = &mut block.terminator.kind {
+    if let MirTerminatorKind::TryCall { callee, args, .. } = &mut block.terminator.kind {
         *callee = MirCallee::Function(target);
+        args.extend(carriers);
     }
 }
 
