@@ -10,9 +10,10 @@ use crate::lower::{ProgramInput, lower_program_jit};
 use crate::{StructMeta, abi, emit_program};
 use radix_lexer::{Interner, Span};
 use radix_mir::{
-    MirBlock, MirBlockId, MirConstant, MirConversion, MirConversionFlavor, MirFunction,
+    MirBinOp, MirBlock, MirBlockId, MirConstant, MirConversion, MirConversionFlavor, MirFunction,
     MirFunctionId, MirIntrinsic, MirLocal, MirLocalId, MirOperand, MirPlace, MirProgram,
-    MirRuntimeCall, MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType,
+    MirRuntimeCall, MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator,
+    MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind,
 };
 use radix_types::{BitsWidth, FloatPolicy, NumericWidth, Primitive, Type, TypeId, TypeTable};
 
@@ -185,6 +186,146 @@ fn policy_float_classification_preserves_conversion_policy() {
         Some(Num::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32))
     );
     assert!(numeric_conversion(&types, trapping, float).is_some());
+}
+
+#[test]
+fn saturating_policy_f16_arithmetic_rounds_before_its_store() {
+    let mut types = TypeTable::new();
+    let policy = MirType::semantic(types.intern(Type::PolicyFloat(
+        FloatPolicy::Saturating,
+        NumericWidth::F16,
+    )));
+    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: policy,
+                mutable: false,
+                span: Span::default(),
+            }],
+            temps: vec![MirTemp {
+                id: MirTempId(0),
+                ty: boolean,
+                span: Span::default(),
+            }],
+            blocks: vec![
+                MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![
+                        MirStatement {
+                            kind: MirStatementKind::Assign {
+                                place: MirPlace::local(MirLocalId(0)),
+                                value: MirValue {
+                                    id: MirValueId(0),
+                                    kind: MirValueKind::Binary {
+                                        op: MirBinOp::Add,
+                                        lhs: MirOperand::Constant(MirConstant::Float(2048.0)),
+                                        rhs: MirOperand::Constant(MirConstant::Float(1.0)),
+                                    },
+                                    ty: policy,
+                                    span: Span::default(),
+                                },
+                            },
+                            span: Span::default(),
+                        },
+                        MirStatement {
+                            kind: MirStatementKind::Assign {
+                                place: MirPlace::temp(MirTempId(0)),
+                                value: MirValue {
+                                    id: MirValueId(1),
+                                    kind: MirValueKind::Binary {
+                                        op: MirBinOp::Eq,
+                                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                        rhs: MirOperand::Constant(MirConstant::Float(2048.0)),
+                                    },
+                                    ty: boolean,
+                                    span: Span::default(),
+                                },
+                            },
+                            span: Span::default(),
+                        },
+                    ],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Branch {
+                            condition: MirOperand::Temp(MirTempId(0)),
+                            then_block: MirBlockId(1),
+                            else_block: MirBlockId(2),
+                        },
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                },
+                MirBlock {
+                    id: MirBlockId(1),
+                    statements: Vec::new(),
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Constant(
+                            MirConstant::Int(1),
+                        ))),
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                },
+                MirBlock {
+                    id: MirBlockId(2),
+                    statements: Vec::new(),
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Constant(
+                            MirConstant::Int(0),
+                        ))),
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                },
+            ],
+            return_ty: integer,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    let structs = StructMeta::default();
+    let interner = Interner::new();
+    let program_input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: None,
+    };
+    let runtime = [
+        (
+            abi::SET_DISPLAY_TOKENS.name,
+            (install_display_tokens as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::CALL_ENTER.name,
+            (call_boundary_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::CALL_LEAVE.name,
+            (call_boundary_stub as *const ()).cast::<u8>(),
+        ),
+        (abi::TRAP.name, (trap_stub as *const ()).cast::<u8>()),
+    ];
+    let jit = lower_program_jit(&program_input, &runtime).expect("the policy-float program lowers");
+    // SAFETY: This fixture does not access the arena; all imported runtime stubs ignore it.
+    let status = unsafe { (jit.incipit())(std::ptr::null()) };
+    assert_eq!(
+        status, 1,
+        "2048 + 1 must round to binary16 2048 before its store"
+    );
 }
 
 #[test]
