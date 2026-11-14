@@ -278,7 +278,7 @@ impl FunctionBuilder<'_> {
     ///
     /// Rejects spreads, non-array rows, mismatched counts, and dimensions above four; children are
     /// lowered in row-major source order and failures propagate as `None`.
-    pub(super) fn lower_matrix_from_nested_lista(
+    pub(in crate::lower) fn lower_matrix_from_nested_lista(
         &mut self,
         elements: &[HirArrayElement],
         rows: u8,

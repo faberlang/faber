@@ -3250,3 +3250,7 @@ fn scribe_kind_name(kind: HirScribeKind) -> &'static str {
         HirScribeKind::Scribe => "scribe before print/runtime intrinsic MIR lowering",
     }
 }
+
+#[cfg(test)]
+#[path = "lower/aggregate_test.rs"]
+mod aggregate_tests;

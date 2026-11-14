@@ -2676,3 +2676,51 @@ fn parameter_aliases_follow_single_assignment_copy_chains() {
     let cycle = aliases.resolve(local(6));
     assert!(cycle == local(6) || cycle == local(7), "cycle terminates");
 }
+
+#[test]
+fn constant_text_fault_sites_accept_ascii_without_runtime_text_storage() {
+    let mut types = TypeTable::new();
+    let float = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32));
+    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let ascii = MirType::semantic(types.primitive(Primitive::Ascii));
+    let message = Symbol(19);
+    for constant in [MirConstant::String(message), MirConstant::Ascii(message)] {
+        let mut function = scalar_kernel_function(float);
+        function.error_ty = Some(text);
+        function.blocks[0].terminator.kind =
+            MirTerminatorKind::ReturnError(MirOperand::Constant(constant.clone()));
+        let sites = throw_sites(&function, &types).expect("literal fault site");
+        assert_eq!(sites.len(), 1);
+        assert_eq!(sites[0].text, message);
+        assert_eq!(sites[0].slot, None);
+
+        function.temps.push(MirTemp {
+            id: MirTempId(0),
+            ty: ascii,
+            span: Span::default(),
+        });
+        let statement = MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::temp(MirTempId(0)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Operand(MirOperand::Constant(constant)),
+                    ty: ascii,
+                    span: Span::default(),
+                },
+            },
+            span: Span::default(),
+        };
+        function.blocks[0].statements.push(statement.clone());
+        function.blocks[0].terminator.kind =
+            MirTerminatorKind::ReturnError(MirOperand::Temp(MirTempId(0)));
+        let sites = throw_sites(&function, &types).expect("single-write fault site");
+        assert_eq!(sites[0].text, message);
+        assert_eq!(sites[0].slot, Some(crate::MirPlaceBase::Temp(MirTempId(0))));
+        function.blocks[0].statements.push(statement);
+        assert!(
+            throw_sites(&function, &types).is_none(),
+            "ambiguous writes are not a constant message"
+        );
+    }
+}

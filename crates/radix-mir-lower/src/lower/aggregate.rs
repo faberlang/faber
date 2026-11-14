@@ -427,6 +427,14 @@ impl FunctionBuilder<'_> {
         if let Some(def_id) = applied_struct {
             return self.lower_verte_struct(def_id, target, entries, expr);
         }
+        // Typed matrix zeros arrive as `verte` over nested rows, not a runtime conversion.
+        // Preserve the register aggregate here, as the explicit conversion path does.
+        if let Type::Matrix(_, shape) = self.normalized_type(target)
+            && let Some((rows, columns)) = radix_semantic::literal_matrix_shape(*shape, self.types)
+            && let HirExpressionKind::Array(elements) = &source.kind
+        {
+            return self.lower_matrix_from_nested_lista(elements, rows, columns, MirType::semantic(target), expr);
+        }
         match self.types.get(target) {
             Type::Struct(def_id) => {
                 let def_id = *def_id;

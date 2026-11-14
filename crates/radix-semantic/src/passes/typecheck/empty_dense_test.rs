@@ -117,3 +117,45 @@ fn inferred_constructor_typed_zero_refuses_what_empty_refuses() {
     );
     refuses_with("fn f<size N>() → vf32[N] {\n    return _ {}\n}\n", REFUSED);
 }
+
+#[test]
+fn synthesized_matrix_zero_cells_keep_the_declared_float_width() {
+    use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
+    use radix_hir::{HirExpression, HirExpressionKind, HirLiteral};
+    use radix_types::{NumericWidth, Primitive, Type, TypeTable};
+
+    struct Cells<'a> {
+        types: &'a TypeTable,
+        count: usize,
+    }
+    impl HirVisitor for Cells<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if matches!(expr.kind, HirExpressionKind::Literal(HirLiteral::Float(_))) {
+                assert!(matches!(
+                    self.types.get(expr.ty.expect("typed zero cell")),
+                    Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32)
+                ));
+                self.count += 1;
+            }
+            walk_expr(self, expr);
+        }
+    }
+    let corpus = include_str!(
+        "../../../../../corpus/behavior/empty-dense/empty-vector-and-matrix-run-as-their-typed-zeros/main.fab"
+    );
+    let source = corpus
+        .split("+++ faber\n")
+        .nth(1)
+        .expect("source section")
+        .split("\n+++ text")
+        .next()
+        .expect("source");
+    let result = check(source);
+    assert!(result.is_ok(), "{:?}", result.diagnostics);
+    let mut cells = Cells {
+        types: &result.types,
+        count: 0,
+    };
+    walk_program(&mut cells, result.hir.as_ref().expect("typed HIR"));
+    assert_eq!(cells.count, 16);
+}
