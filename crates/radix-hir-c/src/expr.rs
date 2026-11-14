@@ -299,6 +299,25 @@ impl Emitter<'_> {
         result
     }
 
+    /// Emit a store source in the arithmetic mode appropriate for its destination.
+    /// Wrapping destinations preserve modular-wide intermediates through the source and
+    /// reduce only when the caller emits the store. Other destinations inherit the current
+    /// mode. The enclosing mode is restored on both success and recursive failure.
+    pub(crate) fn store_source(
+        &mut self,
+        expr: &HirExpression,
+        destination: Ty,
+    ) -> Result<Operand, CodegenError> {
+        if !matches!(destination, Ty::Modular(_)) {
+            return self.expr(expr);
+        }
+        let previous = self.modular_mode;
+        self.modular_mode = ModularMode::PreserveWide;
+        let result = self.expr(expr);
+        self.modular_mode = previous;
+        result
+    }
+
     /// Returns source and metadata for the enclosing consumer, not a C statement or
     /// translation unit. Store nodes include their own narrowing in that source; ordinary
     /// arithmetic can still yield an exact intermediate needing a store or fit check.
@@ -1110,7 +1129,7 @@ impl Emitter<'_> {
                 }
                 _ => {}
             }
-            let mut operand = self.expr(&arg.expr)?;
+            let mut operand = self.store_source(&arg.expr, class)?;
             if arg.marker == Some(radix_hir::HirArgMarker::Copy) {
                 operand = self.copy_value(operand)?;
             }
@@ -1585,7 +1604,7 @@ impl Emitter<'_> {
             // at block scope — which lives for the whole block — is the
             // exact view.
             let class = param;
-            let value = self.expr(expr)?;
+            let value = self.store_source(expr, param)?;
             let operand = self.settle(value, class)?;
             if operand.value != Value::from(class) {
                 return Err(unsupported("value stored without a store check"));
@@ -1597,7 +1616,7 @@ impl Emitter<'_> {
             };
             return Ok(Operand::new(address, Value::Void));
         }
-        let mut operand = self.expr(expr)?;
+        let mut operand = self.store_source(expr, param)?;
         // Supported mutable aggregates must be duplicated before the callee can alias them.
         if marker == Some(radix_hir::HirArgMarker::Copy) {
             operand = self.copy_value(operand)?;
@@ -2522,7 +2541,11 @@ impl Emitter<'_> {
         let modular = |t: Option<radix_types::TypeId>| {
             t.is_some_and(|t| matches!(classify(self.types, t), Ok(Ty::Modular(_))))
         };
-        let modular_origin = modular(ty) || modular(left.ty) || modular(right.ty);
+        let modular_origin = modular(ty)
+            || modular(left.ty)
+            || modular(right.ty)
+            || self.has_modular_origin(left)
+            || self.has_modular_origin(right);
         let wide = self.modular_mode == ModularMode::PreserveWide && modular_origin;
         match op {
             HirBinOp::Add if l.value == Value::Text && r.value == Value::Text => self.concat(l, r),
@@ -2546,6 +2569,27 @@ impl Emitter<'_> {
             | HirBinOp::StrictNotEq => self.comparison(op, l, r),
             HirBinOp::And | HirBinOp::Or => Self::logical(op, &l, &r),
             other => Err(unsupported(binary_name(other))),
+        }
+    }
+
+    /// Whether an expression's arithmetic tree contains a modular-typed value.
+    /// An enclosing operator can have a widened ordinary type even though a nested
+    /// operand still originates from a wrapping word; stores must retain the wide path
+    /// through those parent operators as well. Calls, conversions, and unrelated compound
+    /// forms are boundaries unless their own result type is modular.
+    fn has_modular_origin(&self, expr: &HirExpression) -> bool {
+        if expr
+            .ty
+            .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Modular(_))))
+        {
+            return true;
+        }
+        match &expr.kind {
+            HirExpressionKind::Binary(_, left, right) => {
+                self.has_modular_origin(left) || self.has_modular_origin(right)
+            }
+            HirExpressionKind::Unary(_, operand) => self.has_modular_origin(operand),
+            _ => false,
         }
     }
 
@@ -3207,7 +3251,7 @@ impl Emitter<'_> {
         site: &HirStoreSite,
     ) -> Result<Operand, CodegenError> {
         let class = classify(self.types, slot)?;
-        let value = self.expr(source)?;
+        let value = self.store_source(source, class)?;
         self.store(value, class, site)
     }
 

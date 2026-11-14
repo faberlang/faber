@@ -168,6 +168,17 @@ fn wrapping_store_keeps_the_wide_intermediate_path() {
 }
 
 #[test]
+fn checked_consumers_preserve_wide_arithmetic_for_wrapping_stores() {
+    let code = emitted(
+        "fn echo(wrapping<u64> value) → wrapping<u64> { return value }\nmain {\n    let wrapping<u64> full ← 18446744073709551615\n    print 8 ≡ ((full * full + 7) ↦ wrapping<u64>)\n    print 8 ≡ echo(full * full + 7)\n}",
+    );
+    assert_eq!(code.matches("faber_mul_wide(").count(), 2, "{code}");
+    assert_eq!(code.matches("faber_add_wide(").count(), 2, "{code}");
+    assert!(!code.contains("faber_mul("), "{code}");
+    assert!(!code.contains("faber_add("), "{code}");
+}
+
+#[test]
 fn a_u64_constant_that_fits_i64_reads_exact() {
     let code = emitted("main {\n    let u64 b ← 9007199254740992\n    print b\n}");
     assert!(code.contains("((faber_i128)"), "{code}");

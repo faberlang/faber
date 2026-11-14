@@ -393,7 +393,7 @@ impl Emitter<'_> {
         if class == Ty::Regex {
             return self.regex_conversion(source, recovery);
         }
-        let value = self.expr(source)?;
+        let value = self.store_source(source, class)?;
         let source_class = source.ty.map(|ty| classify(self.types, ty)).transpose()?;
         if value.value == Value::Valor || class == Ty::Valor {
             return self.valor_conversion(value, source_class, class, recovery);
