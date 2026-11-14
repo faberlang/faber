@@ -1512,10 +1512,23 @@ fn read_text_cell(bits: i64) -> String {
     String::from_utf8_lossy(slice).into_owned()
 }
 
+/// Decode integer payloads without conflating unsigned patterns with signed integers.
+fn integer_cell_value(tag: i32, bits: i64) -> Option<Value> {
+    if i64::from(tag) == abi::TAG_INT {
+        Some(Value::Int(bits))
+    } else if i64::from(tag) == abi::TAG_U64 {
+        Some(Value::UInt(u64::from_ne_bytes(bits.to_ne_bytes())))
+    } else {
+        None
+    }
+}
+
 /// Decode one tagged cell into a runner value; a tensor cell needs the registry.
 fn cell_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64) -> Value {
+    if let Some(value) = integer_cell_value(tag, bits) {
+        return value;
+    }
     match tag {
-        t if t == abi::TAG_INT as i32 => Value::Int(bits),
         t if t == abi::TAG_FLOAT as i32 || t == abi::TAG_FLOAT32 as i32 => {
             Value::Float(f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())))
         }
@@ -1538,6 +1551,7 @@ fn cell_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64) -> Value 
 fn shape_argument_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64) -> Value {
     let readable = [
         abi::TAG_INT,
+        abi::TAG_U64,
         abi::TAG_FLOAT,
         abi::TAG_FLOAT32,
         abi::TAG_BOOL,

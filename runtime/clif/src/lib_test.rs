@@ -237,12 +237,17 @@ fn inf_list_sum_is_exact_and_handles_empty_input() {
     let large = unsafe {
         inf::__faber_clif_v1_inf_digits(arena, text_new(arena, b"1267650600228229401496703205376"))
     };
-    let items = [(TAG_INT, 2), (TAG_INF, one as i64), (TAG_INF, large as i64)];
+    let items = [
+        (TAG_INT, 2),
+        (TAG_U64, 3),
+        (TAG_INF, one as i64),
+        (TAG_INF, large as i64),
+    ];
     let list = list_new_from(arena, &items);
     let total = unsafe { inf::__faber_clif_v1_list_sum_inf(arena, list) };
     assert_eq!(
         unsafe { inf::text(total) },
-        "1267650600228229401496703205379"
+        "1267650600228229401496703205382"
     );
 
     let empty = list_new_from(arena, &[]);

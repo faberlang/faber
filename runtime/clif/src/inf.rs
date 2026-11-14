@@ -253,6 +253,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sum_inf(
     for &(tag, bits) in &unsafe { super::list_ref(list) }.items {
         let item = match tag {
             super::TAG_INT => Magnus::from_i64(bits),
+            super::TAG_U64 => Magnus::from_u64(u64::from_ne_bytes(bits.to_ne_bytes())),
             super::TAG_INF => unsafe { big(bits as *const u8) }.clone(),
             _ => exact_trap("inf sum element type mismatch"),
         };

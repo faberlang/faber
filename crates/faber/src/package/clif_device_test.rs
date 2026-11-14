@@ -20,6 +20,18 @@ fn clif_device_bridge_does_not_suppress_possible_truncation() {
 }
 
 #[test]
+fn integer_cell_tags_preserve_unsigned_u64_payloads() {
+    assert_eq!(
+        integer_cell_value(abi::TAG_INT as i32, -1),
+        Some(Value::Int(-1))
+    );
+    assert_eq!(
+        integer_cell_value(abi::TAG_U64 as i32, u64::MAX.cast_signed()),
+        Some(Value::UInt(u64::MAX))
+    );
+}
+
+#[test]
 fn genus_field_tags_resolve_scalar_alias_chains() {
     use radix_types::{DefId, NumericWidth, Primitive, Type, TypeTable};
 
