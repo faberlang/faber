@@ -51,6 +51,7 @@ or `rg` before relying on it.
 | MIR model and validation | `crates/radix-mir/src/` |
 | MIR runner (`faber run`) | `crates/radix-mir-runner/src/` |
 | FMIR / FHIR images | `crates/radix-mir-fmir/src/`, `crates/radix-hir-fhir/src/` |
+| HIR source naming and generated-code readability | `skills/faberlang/references/hir-source-naming.md`, then the owning `crates/radix-hir-*` emitter |
 | Faber source emitter | `crates/radix-hir-faber/src/`, entry `radix-module/src/driver/faber_format/compile.rs`; trivia: `trivia.rs` (`TriviaIndex`, comment runs plus the blank-line-before fact, written by `write_stmts`) |
 | C emitter | `crates/radix-hir-c/src/` |
 | Cranelift backend | `crates/radix-mir-clif/src/`, runtime `runtime/clif/src/` |
