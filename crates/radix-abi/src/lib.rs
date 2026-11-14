@@ -533,11 +533,6 @@ abi_string_family! {
         SYMBOL_MATCH_NAMED = "__faber_rt_v1_match_named",
         // Input reads return a host text carrier; `0` counts value arguments, not the context.
         SYMBOL_READ_LINE_0_TO_PTR = "__faber_rt_v1_read_line_0_to_ptr",
-        // Shared cursor-stream materialization. One fixed symbol; the callee-encoded
-        // `cursor_stream_{callee}` LLVM dialect is retired. The host runs the generator to
-        // completion and collects `cede` yields into a `lista<T>` (`eval_cursor_stream` is the
-        // reference semantics).
-        SYMBOL_CURSOR_STREAM = "__faber_rt_v1_cursor_stream",
         // Interval construction retains bound inclusivity and optional step information;
         // materialization explicitly chooses an array or tensor result carrier.
         SYMBOL_INTERVAL_NEW = "__faber_rt_v1_interval_new",

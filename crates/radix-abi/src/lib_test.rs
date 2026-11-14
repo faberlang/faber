@@ -84,6 +84,14 @@ fn inf_operation_codes_are_the_runtime_contract() {
 }
 
 #[test]
+fn cursor_stream_has_no_shared_symbol_row() {
+    assert!(
+        !all_rows().any(|(_, symbol)| symbol.starts_with("__faber_rt_v1_cursor_")),
+        "cursor-stream hosts are no longer part of the shared ABI symbol family"
+    );
+}
+
+#[test]
 fn symbol_names_and_values_are_unique() {
     let mut by_name: HashMap<&str, &str> = HashMap::new();
     let mut by_value: HashMap<&str, &str> = HashMap::new();
