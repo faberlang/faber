@@ -147,6 +147,18 @@ pub(crate) fn bits_conversion_width_mismatch(
     }
 }
 
+/// Whether this source originates in `valor`, which grants natural defaults while decoding a genus.
+fn valor_origin(types: &radix_types::TypeTable, mut ty: TypeId) -> bool {
+    loop {
+        ty = types.peel_access_marker(ty).1;
+        match types.get(ty) {
+            Type::Alias(_, inner) | Type::Option(inner) => ty = *inner,
+            Type::Primitive(Primitive::Valor) => return true,
+            _ => return false,
+        }
+    }
+}
+
 /// Inclusive bounds of a plain/sized integer target, plus whether its result needs `Value::Exact`.
 ///
 /// Only `u64` sets the final flag: its full range cannot use the signed `int64_t` operand carrier.
@@ -519,7 +531,16 @@ impl Emitter<'_> {
         let value = self.store_source(source, class)?;
         let source_class = source.ty.map(|ty| classify(self.types, ty)).transpose()?;
         if value.value == Value::Valor || class == Ty::Valor {
-            return self.valor_conversion(value, source_class, class, recovery);
+            let allow_missing_defaults = source
+                .ty
+                .is_some_and(|source_ty| valor_origin(self.types, source_ty));
+            return self.valor_conversion(
+                value,
+                source_class,
+                class,
+                recovery,
+                allow_missing_defaults,
+            );
         }
         if source_class == Some(Ty::Char) && matches!(class, Ty::Int | Ty::Sized(_)) {
             if params

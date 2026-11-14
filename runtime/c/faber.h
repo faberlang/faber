@@ -3676,6 +3676,36 @@ static inline void faber_valor_tabula_put(faber_valor *table, faber_text key,
     table->as.tabula.len++;
 }
 
+static inline const faber_valor *faber_valor_tabula_get(const faber_valor *table,
+                                                        const char *key) {
+    int64_t at;
+    if (table == NULL || table->tag != FABER_VALOR_TABULA || key == NULL) {
+        return NULL;
+    }
+    for (at = 0; at < table->as.tabula.len; ++at) {
+        if (strcmp(table->as.tabula.items[at].key, key) == 0) {
+            return table->as.tabula.items[at].value;
+        }
+    }
+    return NULL;
+}
+
+static inline bool faber_valor_textus_text(const faber_valor *value, faber_text *out) {
+    if (value == NULL || value->tag != FABER_VALOR_TEXTUS) {
+        return false;
+    }
+    *out = value->as.textus;
+    return true;
+}
+
+static inline bool faber_valor_bivalens_bool(const faber_valor *value, bool *out) {
+    if (value == NULL || value->tag != FABER_VALOR_BIVALENS) {
+        return false;
+    }
+    *out = value->as.bivalens;
+    return true;
+}
+
 static inline bool faber_valor_numerus_i64(const faber_valor *value, int64_t *out) {
     if (value == NULL || value->tag != FABER_VALOR_NUMERUS) {
         return false;
@@ -3685,11 +3715,18 @@ static inline bool faber_valor_numerus_i64(const faber_valor *value, int64_t *ou
 }
 
 static inline bool faber_valor_numerus_f64(const faber_valor *value, double *out) {
-    if (value == NULL || value->tag != FABER_VALOR_NUMERUS) {
+    if (value == NULL) {
         return false;
     }
-    *out = (double)value->as.numerus;
-    return true;
+    if (value->tag == FABER_VALOR_NUMERUS) {
+        *out = (double)value->as.numerus;
+        return true;
+    }
+    if (value->tag == FABER_VALOR_FRACTUS) {
+        *out = value->as.fractus;
+        return true;
+    }
+    return false;
 }
 
 /* Aggregate extraction validates the whole dynamic value before allocating its typed result.

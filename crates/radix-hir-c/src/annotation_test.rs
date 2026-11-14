@@ -1,6 +1,6 @@
-//! Visibility markers do not change C output; other annotation families stay refused.
+//! Visibility markers and JSON wire-key annotations are represented in C output; other annotation families stay refused.
 
-use crate::test_support::{inline, program, rejected_construct, run_c};
+use crate::test_support::{inline, program, run_c};
 use crate::{CCodegen, error::UNSUPPORTED_ISSUE};
 use radix_codegen_shared::Codegen;
 use radix_diagnostics::Span;
@@ -88,14 +88,12 @@ fn async_entries_run_their_body_to_completion() {
 }
 
 #[test]
-fn public_metadata_does_not_hide_meaningful_annotations() {
-    assert_eq!(
-        rejected_construct(
-            "json_annotation.fab",
-            include_str!("../tests/fixtures/reject/json_annotation.fab"),
-        ),
-        "annotation"
+fn json_genus_annotations_are_admitted_for_c_emission() {
+    let code = program(
+        "json_annotation.fab",
+        include_str!("../tests/fixtures/run/json_genus_annotation.fab"),
     );
+    assert!(code.contains("struct g_Payload"), "{code}");
 }
 
 #[test]
@@ -108,9 +106,14 @@ fn meaningful_and_unknown_annotations_keep_structured_refusals() {
             ("method", "method annotation"),
             ("entry", "entry annotation"),
         ] {
-            for family in ["json", "application_metadata"] {
-                assert_annotation_refusal(site, family, package, expected);
-            }
+            assert_annotation_refusal(site, "application_metadata", package, expected);
+        }
+        for (site, expected) in [
+            ("function", "annotation"),
+            ("method", "method annotation"),
+            ("entry", "entry annotation"),
+        ] {
+            assert_annotation_refusal(site, "json", package, expected);
         }
         // The entry guard is deliberately stricter, even for visibility metadata.
         for family in ["public", "publica"] {

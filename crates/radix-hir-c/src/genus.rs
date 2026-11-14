@@ -118,9 +118,32 @@ pub(crate) struct Field {
     /// Whether omission without a default yields none. This is distinct from an explicitly
     /// optional type: only the field's optional marker grants this omission behavior.
     pub(crate) sponte: bool,
+    /// JSON object key used when decoding dynamic values; defaults to the source field name.
+    pub(crate) json_key: String,
 }
 
 impl Emitter<'_> {
+    /// The first string value of a field's `@ json` annotation renames its input key.
+    /// All other annotations, including another family's `nomen`, leave the key unchanged.
+    fn json_wire_key(&self, annotations: &[radix_hir::HirAnnotation]) -> Option<String> {
+        let annotation = annotations
+            .iter()
+            .find(|annotation| self.names.resolve_symbol(annotation.family) == "json")?;
+        let first = annotation.fields.first()?;
+        match &first.value {
+            radix_hir::HirAnnotationValue::String(symbol) => {
+                Some(self.names.resolve_symbol(*symbol).to_owned())
+            }
+            radix_hir::HirAnnotationValue::Expr(expr) => match &expr.kind {
+                radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::String(symbol)) => {
+                    Some(self.names.resolve_symbol(*symbol).to_owned())
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Emit deterministic typedefs for structural records in the type arena.
     /// Record IDs are assigned after their child types, so ascending arena order emits nested
     /// by-value records before their parents. Genus-list families are declared between the genus
@@ -227,11 +250,12 @@ impl Emitter<'_> {
                 let name = self.names.resolve_symbol(*symbol).to_owned();
                 let c_name = scope.claim(&format!("f_{name}"));
                 Ok(Field {
-                    name,
+                    name: name.clone(),
                     c_name,
                     ty: classify(self.types, *ty)?,
                     default: None,
                     sponte: false,
+                    json_key: name,
                 })
             })
             .collect()
@@ -566,11 +590,10 @@ impl Emitter<'_> {
             if crate::ty::instans_precision(self.types, field.ty).is_some() {
                 return Err(unsupported("time instant type"));
             }
-            if field
-                .annotations
-                .iter()
-                .any(|a| !self.ignorable_annotation(a))
-            {
+            if field.annotations.iter().any(|a| {
+                !self.ignorable_annotation(a)
+                    && !matches!(self.names.resolve_symbol(a.family), "json" | "meta")
+            }) {
                 return Err(unsupported("field annotation"));
             }
             if field.is_static() {
@@ -611,12 +634,14 @@ impl Emitter<'_> {
             ) {
                 self.need_class(ty);
             }
+            let json_key = self.json_wire_key(&field.annotations);
             fields.push(Field {
                 c_name: members.claim(&format!("m_{field_name}")),
-                name: field_name,
+                name: field_name.clone(),
                 ty,
                 default: field.init.clone(),
                 sponte: field.sponte,
+                json_key: json_key.unwrap_or(field_name),
             });
         }
         let mut methods = Vec::with_capacity(genus.methods.len());

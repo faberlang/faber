@@ -420,6 +420,8 @@ pub(crate) fn file_scope_initializer(value: &Operand, expr: &HirExpression) -> b
 impl Emitter<'_> {
     fn item_annotation_is_ignorable(&self, item: &HirItem, annotation: &HirAnnotation) -> bool {
         self.ignorable_annotation(annotation)
+            || (matches!(&item.kind, HirItemKind::Struct(_))
+                && self.names.resolve_symbol(annotation.family) == "json")
             || matches!(
                 &item.kind,
                 HirItemKind::Function(function)
@@ -453,11 +455,10 @@ impl Emitter<'_> {
         for item in &hir.items {
             match &item.kind {
                 HirItemKind::Struct(genus) => {
-                    if let Some(annotation) = item
-                        .annotations
-                        .iter()
-                        .find(|a| !self.ignorable_annotation(a))
-                    {
+                    if let Some(annotation) = item.annotations.iter().find(|a| {
+                        !self.ignorable_annotation(a)
+                            && self.names.resolve_symbol(a.family) != "json"
+                    }) {
                         return Err(self.annotation_refusal(annotation));
                     }
                     self.collect_genus(item.def_id, genus)?;

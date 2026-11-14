@@ -79,10 +79,11 @@ impl Emitter<'_> {
                 let field_name = self.names.resolve_symbol(field.name).to_owned();
                 own.push(Field {
                     c_name: members.claim(&format!("m_{variant_name}_{field_name}")),
-                    name: field_name,
+                    name: field_name.clone(),
                     ty: classify(self.types, field.ty)?,
                     default: None,
                     sponte: false,
+                    json_key: field_name,
                 });
             }
             fields.extend(own.iter().cloned());
