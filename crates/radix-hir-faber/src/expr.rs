@@ -2420,14 +2420,30 @@ impl super::FaberCodegen<'_> {
     ) -> Option<(&'e HirExpression, radix_hir::HirAxisSugar)> {
         let sugar = self.axis_sugar.get(&expr.id)?.clone();
         let reduction = match sugar.method {
-            radix_hir::HirAxisMethod::Mean => {
-                let radix_hir::HirExpressionKind::Binary(radix_hir::HirBinOp::Div, numerator, _) =
-                    &expr.kind
-                else {
-                    return None;
-                };
-                strip_conversion_wrappers(numerator)
-            }
+            radix_hir::HirAxisMethod::Mean => match &expr.kind {
+                radix_hir::HirExpressionKind::Binary(
+                    radix_hir::HirBinOp::Div
+                    | radix_hir::HirBinOp::HadamardDiv
+                    | radix_hir::HirBinOp::TrueDiv,
+                    numerator,
+                    _,
+                ) => strip_conversion_wrappers(numerator),
+                radix_hir::HirExpressionKind::Block(block) => {
+                    let tail = block.expr.as_deref()?;
+                    let radix_hir::HirExpressionKind::Binary(
+                        radix_hir::HirBinOp::Div
+                        | radix_hir::HirBinOp::HadamardDiv
+                        | radix_hir::HirBinOp::TrueDiv,
+                        numerator,
+                        _,
+                    ) = &strip_conversion_wrappers(tail).kind
+                    else {
+                        return None;
+                    };
+                    strip_conversion_wrappers(numerator)
+                }
+                _ => return None,
+            },
             radix_hir::HirAxisMethod::Sum
             | radix_hir::HirAxisMethod::Max
             | radix_hir::HirAxisMethod::Min => expr,
@@ -2435,6 +2451,24 @@ impl super::FaberCodegen<'_> {
         let radix_hir::HirExpressionKind::Reduction { source, .. } = &reduction.kind else {
             return None;
         };
+        // A runtime mean binds an arbitrary receiver once so its sum and grouped
+        // count cannot repeat an effectful call. Inline that compiler-created
+        // local for presentation, restoring the authored `receiver.mean(axis n)`.
+        if let (
+            radix_hir::HirExpressionKind::Block(block),
+            radix_hir::HirExpressionKind::Path(def_id),
+        ) = (&expr.kind, &source.kind)
+            && let Some(radix_hir::HirStatement {
+                kind: radix_hir::HirStatementKind::Local(local),
+                ..
+            }) = block
+                .statements
+                .iter()
+                .find(|statement| matches!(&statement.kind, radix_hir::HirStatementKind::Local(local) if local.def_id == *def_id))
+            && let Some(receiver) = local.init.as_ref()
+        {
+            return Some((receiver, sugar));
+        }
         Some((source, sugar))
     }
 
@@ -2457,8 +2491,8 @@ impl super::FaberCodegen<'_> {
         let canonical = match sugar.method {
             radix_hir::HirAxisMethod::Sum => "summa",
             radix_hir::HirAxisMethod::Mean => "media",
-            radix_hir::HirAxisMethod::Max => "maximus",
-            radix_hir::HirAxisMethod::Min => "minimus",
+            radix_hir::HirAxisMethod::Max => "maxima",
+            radix_hir::HirAxisMethod::Min => "minima",
         };
         writer.write(
             &surface

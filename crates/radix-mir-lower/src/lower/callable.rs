@@ -933,6 +933,7 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
                 }
             }
             IndexExpr::Literal(_)
+            | IndexExpr::LengthRange { .. }
             | IndexExpr::Param(_)
             | IndexExpr::Runtime(_)
             | IndexExpr::Infer(_)

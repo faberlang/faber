@@ -547,8 +547,6 @@ const RATCHET: &[(&str, &str)] = &[];
 /// `filtrata` keep their unarmed-admission residual pinned here so the class
 /// cannot silently grow.
 const AIR_LANE_CLASSES: &[&str] = &[
-    "AIR.maxima",
-    "AIR.minima",
     // LSR-W0-SEMANTIC: identity-table twin rows with a List (host) registry
     // owner but no Tensor row and no AirTensorOp mapping — the device method
     // family adopts them mechanically in a later wave; kernel-lane calls

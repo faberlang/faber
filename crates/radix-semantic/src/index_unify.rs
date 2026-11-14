@@ -178,7 +178,7 @@ impl<'a> IndexUnifier<'a> {
             ) if actual_min >= expected_min
                 && match (actual_max, expected_max) {
                     (Some(actual), Some(expected)) => actual <= expected,
-                    (Some(_), None) | (None, None) => true,
+                    (Some(_) | None, None) => true,
                     (None, Some(_)) => false,
                 } =>
             {

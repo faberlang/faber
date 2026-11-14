@@ -166,9 +166,11 @@ impl TypeChecker<'_> {
                 pack.intrinsic_canonical(radix_intrinsics::IntrinsicReceiver::Tensor, &surface)
             })
             .map_or(surface, str::to_owned);
-        let mean = match canonical.as_str() {
-            "summa" => false,
-            "media" => true,
+        let (op, mean, axis_method) = match canonical.as_str() {
+            "summa" => (HirReductionOp::Sum, false, HirAxisMethod::Sum),
+            "media" => (HirReductionOp::Sum, true, HirAxisMethod::Mean),
+            "maxima" => (HirReductionOp::Max, false, HirAxisMethod::Max),
+            "minima" => (HirReductionOp::Min, false, HirAxisMethod::Min),
             _ => return AxisReduction::NotApplicable,
         };
         let Some(coordinate_names) = AXIS_REDUCTION_COORDINATES
@@ -281,6 +283,7 @@ impl TypeChecker<'_> {
             return AxisReduction::Refused;
         };
         let mut divisor = None;
+        let mut dynamic_mean = false;
         // An integer-element `mean` converts after the exact integer sum; a
         // float element keeps its own type.
         let mut mean_float_element = None;
@@ -295,9 +298,17 @@ impl TypeChecker<'_> {
                 );
                 return AxisReduction::Refused;
             }
-            let mut product: u64 = 1;
-            for &axis in &axes {
-                let IndexExpr::Literal(count) = self.types.get_index(dims[axis]) else {
+            if axes
+                .iter()
+                .all(|&axis| matches!(self.types.get_index(dims[axis]), IndexExpr::Literal(_)))
+            {
+                let product = axes.iter().try_fold(1_u64, |product, &axis| {
+                    let IndexExpr::Literal(count) = self.types.get_index(dims[axis]) else {
+                        return None;
+                    };
+                    product.checked_mul(*count)
+                });
+                let Some(product) = product else {
                     self.error_issue(
                         SemanticErrorKind::TypeMismatch,
                         ISSUE_AXIS_REDUCTION_EXTENT_UNKNOWN,
@@ -305,17 +316,13 @@ impl TypeChecker<'_> {
                     );
                     return AxisReduction::Refused;
                 };
-                let Some(next) = product.checked_mul(*count) else {
-                    self.error_issue(
-                        SemanticErrorKind::TypeMismatch,
-                        ISSUE_AXIS_REDUCTION_EXTENT_UNKNOWN,
-                        span,
-                    );
-                    return AxisReduction::Refused;
-                };
-                product = next;
+                divisor = Some(product);
+            } else {
+                // Runtime dimensions need not be materialized as scalar HIR values. A
+                // grouped count over the same coordinates supplies each bucket's exact
+                // element count, including when the receiver's shape comes from a caller.
+                dynamic_mean = true;
             }
-            divisor = Some(product);
         }
         let kept: Vec<usize> = (0..rank).filter(|index| !axes.contains(index)).collect();
         let result_shape = if let [only] = kept[..] {
@@ -330,29 +337,51 @@ impl TypeChecker<'_> {
             .map(|offset| DefId(self.next_synthetic_def + offset))
             .collect();
         self.next_synthetic_def += rank_u32;
-        let key_paths: Vec<HirExpression> = kept
-            .iter()
-            .map(|&index| self.synthesized(HirExpressionKind::Path(coordinate_ids[index]), span))
-            .collect();
-        let group = match <[HirExpression; 1]>::try_from(key_paths) {
-            Ok([only]) => only,
-            Err(key_paths) => self.synthesized(
-                HirExpressionKind::Array(
-                    key_paths
-                        .into_iter()
-                        .map(radix_hir::HirArrayElement::Expr)
-                        .collect(),
-                ),
-                span,
-            ),
-        };
+        let group = axis_group_expression(self, &kept, &coordinate_ids, span);
         let kind = std::mem::replace(&mut expr.kind, HirExpressionKind::Vacua);
         let HirExpressionKind::MethodCall(receiver, ..) = kind else {
             return AxisReduction::NotApplicable;
         };
+        let identity = match op {
+            HirReductionOp::Max | HirReductionOp::Min => {
+                let Some(identity) = axis_extremum_identity(self, element, op, span) else {
+                    self.error_issue(
+                        SemanticErrorKind::TypeMismatch,
+                        ISSUE_REDUCTA_TERM_TYPE_NON_SCALAR,
+                        span,
+                    );
+                    return AxisReduction::Refused;
+                };
+                Some(Box::new(identity))
+            }
+            _ => None,
+        };
+        let (reduction_source, count_source, source_local) = if dynamic_mean {
+            let local_id = DefId(self.next_synthetic_def);
+            self.next_synthetic_def += 1;
+            let main_source = self.synthesized(HirExpressionKind::Path(local_id), span);
+            let count_source = self.synthesized(HirExpressionKind::Path(local_id), span);
+            (
+                main_source,
+                Some(count_source),
+                Some(radix_hir::HirLocal {
+                    def_id: local_id,
+                    name: coordinate_names[0],
+                    ty: None,
+                    init: Some(*receiver),
+                    mutable: false,
+                    is_await: false,
+                    runtime_provided: false,
+                    await_store: None,
+                    size: radix_hir::HirLocalSize::None,
+                }),
+            )
+        } else {
+            (*receiver, None, None)
+        };
         let reduction = HirExpressionKind::Reduction {
-            op: HirReductionOp::Sum,
-            source: receiver,
+            op,
+            source: Box::new(reduction_source),
             coordinates: coordinate_ids
                 .iter()
                 .zip(&coordinate_names)
@@ -362,7 +391,7 @@ impl TypeChecker<'_> {
             filum: None,
             binding: None,
             body: None,
-            identity: None,
+            identity,
             mutable: false,
         };
         // Record the authored axis and method against the expanded node id
@@ -373,58 +402,279 @@ impl TypeChecker<'_> {
             self.axis_sugar.push(HirAxisSugar {
                 id: expr.id,
                 axis,
-                method: if mean {
-                    HirAxisMethod::Mean
-                } else {
-                    HirAxisMethod::Sum
-                },
+                method: axis_method,
             });
         }
-        expr.kind = match divisor {
-            None => {
-                self.axis_reduction_results.insert(expr.id, result);
-                self.axis_reduction_ranks.insert(expr.id, kept.len());
-                reduction
-            }
-            Some(count) => {
-                let sum = self.synthesized(reduction, span);
-                self.axis_reduction_results.insert(sum.id, result);
-                self.axis_reduction_ranks.insert(sum.id, kept.len());
-                // The summed integer tensor becomes `fractus` through the
-                // ordinary tensor element `↦` row (the same HIR a written
-                // `grid.sum(axis 1) ↦ tf64[2]` yields) before the division.
-                let numerator = match mean_float_element {
-                    None => sum,
-                    Some(float_element) => {
-                        let target = self.types.tensor_with_shape(float_element, result_shape);
-                        self.synthesized(
-                            HirExpressionKind::Conversio {
-                                source: Box::new(sum),
-                                target: radix_hir::HirConversioTarget::Type(target),
-                                params: Vec::new(),
-                                recovery: None,
-                                route: None,
-                                implicit: None,
-                            },
-                            span,
-                        )
-                    }
-                };
-                let count = self.synthesized(
-                    HirExpressionKind::Literal(radix_hir::HirLiteral::Float(
-                        radix_types::Magnus::from_u64(count).to_f64(),
-                    )),
+        expr.kind = if dynamic_mean {
+            let integer_mean = self.is_integer(element);
+            let division_element = if integer_mean {
+                self.types.primitive(Primitive::Fractus)
+            } else {
+                element
+            };
+            let mut sum_reduction = reduction;
+            if integer_mean {
+                let binding_id = DefId(self.next_synthetic_def);
+                self.next_synthetic_def += 1;
+                let value = self.synthesized(HirExpressionKind::Path(binding_id), span);
+                let converted = self.synthesized(
+                    HirExpressionKind::Conversio {
+                        source: Box::new(value),
+                        target: radix_hir::HirConversioTarget::Type(division_element),
+                        params: Vec::new(),
+                        recovery: None,
+                        route: None,
+                        implicit: None,
+                    },
                     span,
                 );
-                HirExpressionKind::Binary(
-                    radix_hir::HirBinOp::Div,
-                    Box::new(numerator),
-                    Box::new(count),
+                let body = radix_hir::HirBlock::simple(
+                    vec![radix_hir::HirStatement {
+                        id: self.fresh_hir_id(),
+                        kind: radix_hir::HirStatementKind::Redde(Some(converted)),
+                        span,
+                    }],
+                    None,
+                    span,
+                );
+                if let HirExpressionKind::Reduction {
+                    binding,
+                    body: term_body,
+                    ..
+                } = &mut sum_reduction
+                {
+                    *binding = Some((binding_id, coordinate_names[0]));
+                    *term_body = Some(body);
+                }
+            }
+            let sum = self.synthesized(sum_reduction, span);
+            self.axis_reduction_results.insert(sum.id, result);
+            self.axis_reduction_ranks.insert(sum.id, kept.len());
+            let numerator = sum;
+            // Sum one integer per source element in each grouped bucket rather than
+            // materializing an axis extent: this works for formal tensor parameters whose
+            // runtime dimensions have no scalar source-level binding.
+            let Some(count_source) = count_source else {
+                self.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    ISSUE_AXIS_REDUCTION_EXTENT_UNKNOWN,
+                    span,
+                );
+                return AxisReduction::Refused;
+            };
+            let count_group = axis_group_expression(self, &kept, &coordinate_ids, span);
+            let binding_id = DefId(self.next_synthetic_def);
+            self.next_synthetic_def += 1;
+            let one_literal = self.synthesized(
+                HirExpressionKind::Literal(radix_hir::HirLiteral::Float(1.0)),
+                span,
+            );
+            let one = if division_element == self.types.primitive(Primitive::Fractus) {
+                one_literal
+            } else {
+                self.synthesized(
+                    HirExpressionKind::Conversio {
+                        source: Box::new(one_literal),
+                        target: radix_hir::HirConversioTarget::Type(division_element),
+                        params: Vec::new(),
+                        recovery: None,
+                        route: None,
+                        implicit: None,
+                    },
+                    span,
                 )
+            };
+            let body = radix_hir::HirBlock::simple(
+                vec![radix_hir::HirStatement {
+                    id: self.fresh_hir_id(),
+                    kind: radix_hir::HirStatementKind::Redde(Some(one)),
+                    span,
+                }],
+                None,
+                span,
+            );
+            let count_reduction = self.synthesized(
+                HirExpressionKind::Reduction {
+                    op: HirReductionOp::Sum,
+                    source: Box::new(count_source),
+                    coordinates: coordinate_ids
+                        .iter()
+                        .zip(&coordinate_names)
+                        .map(|(id, name)| (*id, *name))
+                        .collect(),
+                    group: Some(Box::new(count_group)),
+                    filum: None,
+                    binding: Some((binding_id, coordinate_names[0])),
+                    body: Some(body),
+                    identity: None,
+                    mutable: false,
+                },
+                span,
+            );
+            let count_result = self.types.tensor_with_shape(division_element, result_shape);
+            self.axis_reduction_results
+                .insert(count_reduction.id, count_result);
+            self.axis_reduction_ranks
+                .insert(count_reduction.id, kept.len());
+            let quotient = self.synthesized(
+                HirExpressionKind::Binary(
+                    radix_hir::HirBinOp::HadamardDiv,
+                    Box::new(numerator),
+                    Box::new(count_reduction),
+                ),
+                span,
+            );
+            let Some(local) = source_local else {
+                self.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    ISSUE_AXIS_REDUCTION_EXTENT_UNKNOWN,
+                    span,
+                );
+                return AxisReduction::Refused;
+            };
+            let local_statement = radix_hir::HirStatement {
+                id: self.fresh_hir_id(),
+                kind: radix_hir::HirStatementKind::Local(local),
+                span,
+            };
+            if result_element == division_element {
+                HirExpressionKind::Block(radix_hir::HirBlock::simple(
+                    vec![local_statement],
+                    Some(Box::new(quotient)),
+                    span,
+                ))
+            } else {
+                let result_value = self.synthesized(
+                    HirExpressionKind::Conversio {
+                        source: Box::new(quotient),
+                        target: radix_hir::HirConversioTarget::Type(result),
+                        params: Vec::new(),
+                        recovery: None,
+                        route: None,
+                        implicit: None,
+                    },
+                    span,
+                );
+                HirExpressionKind::Block(radix_hir::HirBlock::simple(
+                    vec![local_statement],
+                    Some(Box::new(result_value)),
+                    span,
+                ))
+            }
+        } else {
+            match divisor {
+                None => {
+                    self.axis_reduction_results.insert(expr.id, result);
+                    self.axis_reduction_ranks.insert(expr.id, kept.len());
+                    reduction
+                }
+                Some(count) => {
+                    let sum = self.synthesized(reduction, span);
+                    self.axis_reduction_results.insert(sum.id, result);
+                    self.axis_reduction_ranks.insert(sum.id, kept.len());
+                    // The summed integer tensor becomes `fractus` through the
+                    // ordinary tensor element `↦` row before division.
+                    let numerator = match mean_float_element {
+                        None => sum,
+                        Some(float_element) => {
+                            let target = self.types.tensor_with_shape(float_element, result_shape);
+                            self.synthesized(
+                                HirExpressionKind::Conversio {
+                                    source: Box::new(sum),
+                                    target: radix_hir::HirConversioTarget::Type(target),
+                                    params: Vec::new(),
+                                    recovery: None,
+                                    route: None,
+                                    implicit: None,
+                                },
+                                span,
+                            )
+                        }
+                    };
+                    let count = self.synthesized(
+                        HirExpressionKind::Literal(radix_hir::HirLiteral::Float(
+                            radix_types::Magnus::from_u64(count).to_f64(),
+                        )),
+                        span,
+                    );
+                    HirExpressionKind::Binary(
+                        radix_hir::HirBinOp::Div,
+                        Box::new(numerator),
+                        Box::new(count),
+                    )
+                }
             }
         };
         AxisReduction::Expanded
     }
+}
+
+/// Build the grouped keys for a tensor axis reduction, with fresh expression identities.
+fn axis_group_expression(
+    checker: &mut TypeChecker<'_>,
+    kept: &[usize],
+    coordinate_ids: &[DefId],
+    span: Span,
+) -> HirExpression {
+    let key_paths: Vec<HirExpression> = kept
+        .iter()
+        .map(|&index| checker.synthesized(HirExpressionKind::Path(coordinate_ids[index]), span))
+        .collect();
+    match <[HirExpression; 1]>::try_from(key_paths) {
+        Ok([only]) => only,
+        Err(key_paths) => checker.synthesized(
+            HirExpressionKind::Array(
+                key_paths
+                    .into_iter()
+                    .map(radix_hir::HirArrayElement::Expr)
+                    .collect(),
+            ),
+            span,
+        ),
+    }
+}
+
+/// Seed a grouped tensor extremum with the neutral value for its element family.
+///
+/// Every bucket may be empty even when the source has a nonzero axis extent, so
+/// grouped max/min require a real identity rather than relying on the first value.
+fn axis_extremum_identity(
+    checker: &mut TypeChecker<'_>,
+    element: TypeId,
+    op: HirReductionOp,
+    span: Span,
+) -> Option<HirExpression> {
+    if checker.is_float(element) {
+        let value = if op == HirReductionOp::Max {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        };
+        return Some(checker.synthesized(
+            HirExpressionKind::Literal(radix_hir::HirLiteral::Float(value)),
+            span,
+        ));
+    }
+    let width = radix_types::numeric_width::numerus_integer_width(checker.types, element)?;
+    let (minimum, maximum) = width.integer_range()?;
+    let value = if op == HirReductionOp::Max {
+        minimum
+    } else {
+        maximum
+    };
+    let magnitude = u64::try_from(value.unsigned_abs()).ok()?;
+    let literal = checker.synthesized(
+        HirExpressionKind::Literal(radix_hir::HirLiteral::Int(magnitude)),
+        span,
+    );
+    Some(if value < 0 {
+        checker.synthesized(
+            HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, Box::new(literal)),
+            span,
+        )
+    } else {
+        literal
+    })
 }
 
 /// Dispatch outcome of probing a softmax call with one explicit axis argument.

@@ -4184,9 +4184,11 @@ fn type_lower_error_from_message(message: &str) -> TypeLowerError {
         crate::FIGURA_NOT_INDEX_PARAM_MSG => ISSUE_FIGURA_NOT_INDEX_PARAM,
         crate::FIGURA_TYPE_PARAM_IN_INDEX_MSG => ISSUE_FIGURA_TYPE_PARAM_IN_INDEX,
         crate::FIGURA_UNKNOWN_INDEX_MSG => ISSUE_FIGURA_UNKNOWN_INDEX,
-        "ranged_list_bound_not_constant" => "ranged_list_bound_not_constant",
-        "ranged_list_range_empty" => "ranged_list_range_empty",
-        "ranged_list_bound_negative" => "ranged_list_bound_negative",
+        WidthLowerIssue::RANGED_LIST_BOUND_NOT_CONSTANT => {
+            WidthLowerIssue::RANGED_LIST_BOUND_NOT_CONSTANT
+        }
+        WidthLowerIssue::RANGED_LIST_EMPTY => WidthLowerIssue::RANGED_LIST_EMPTY,
+        WidthLowerIssue::RANGED_LIST_BOUND_NEGATIVE => WidthLowerIssue::RANGED_LIST_BOUND_NEGATIVE,
         crate::MATRIX_SHAPE_TWO_DIM_MSG => ISSUE_MATRIX_SHAPE_TWO_DIM,
         crate::ATOMIC_ELEMENT_MSG => ISSUE_ATOMIC_ELEMENT,
         crate::VECTOR_WIDTH_SINGLE_DIM_MSG => ISSUE_VECTOR_WIDTH_SINGLE_DIM,

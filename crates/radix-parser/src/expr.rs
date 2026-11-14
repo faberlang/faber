@@ -3924,6 +3924,7 @@ impl Parser {
                 | TokenKind::FloatText { .. }
                 | TokenKind::MathAtom(_)
                 | TokenKind::String(_)
+                | TokenKind::LParen
                 | TokenKind::LBracket
         ) && !matches!(
             self.peek_at(2).kind,
