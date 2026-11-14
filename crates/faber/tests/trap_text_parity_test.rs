@@ -549,7 +549,9 @@ fn the_runner_and_clif_print_the_same_trap_text_and_exit_with_the_same_status() 
 
     // Fixtures are independent, but unrestricted parallelism would multiply
     // compiler memory use. Three at a time removes the serial subprocess cost
-    // while keeping resource use bounded on the test host.
+    // while keeping resource use bounded on the test host. Collect all
+    // differences before failing so one run reports every pair that diverged.
+    let mut differences = Vec::new();
     for batch in fixtures.chunks(3) {
         let budget_ref = &budget;
         let dir_path = dir.path();
@@ -572,12 +574,22 @@ fn the_runner_and_clif_print_the_same_trap_text_and_exit_with_the_same_status() 
                 .collect::<Vec<_>>()
         });
         for (name, expected, runner, clif) in results {
-            assert_eq!(
-                runner,
-                (Some(70), format!("{expected}\n").into_bytes()),
-                "{name}: runner"
-            );
-            assert_eq!(clif, runner, "{name}: clif differs from the runner");
+            let expected = (Some(70), format!("{expected}\n").into_bytes());
+            if runner != expected {
+                differences.push(format!(
+                    "{name}: runner produced {runner:?}; expected {expected:?}"
+                ));
+            }
+            if clif != runner {
+                differences.push(format!(
+                    "{name}: runner produced {runner:?}; clif produced {clif:?}"
+                ));
+            }
         }
     }
+    assert!(
+        differences.is_empty(),
+        "runner/CLIF trap parity differences:\n{}",
+        differences.join("\n")
+    );
 }
