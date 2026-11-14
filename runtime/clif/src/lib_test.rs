@@ -96,11 +96,7 @@ fn typed_tuple_display_preserves_nested_tuple_identity() {
         &[(TAG_TEXT, text as i64), (TAG_TUPLE, nested as i64)],
     );
     assert_eq!(
-        format!(
-            "{} {}",
-            tokens().tuple,
-            list_text(unsafe { list_ref(tuple) })
-        ),
+        element_text_in(TAG_TUPLE, tuple as i64, false),
         "tuple [\"a\", tuple [0.5, true]]"
     );
 }

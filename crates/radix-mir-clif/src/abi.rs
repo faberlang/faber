@@ -135,7 +135,7 @@ pub const TAG_TEXT: i64 = 3;
 /// Base tagged-cell discriminator for raw bits, carried as a zero-extended pattern.
 /// Widths 8, 16, 32 and 64 use `TAG_BITS + log2(width / 8)`: tags 4, 5, 6 and 7.
 pub const TAG_BITS: i64 = 4;
-/// Tagged-cell discriminator for a runtime list handle, also used for tuples.
+/// Tagged-cell discriminator for a runtime list handle.
 pub const TAG_LIST: i64 = 8;
 /// Tagged-cell discriminator for a device-bridge tensor registry handle, used only in
 /// [`device`] bridge calls. The payload is the same nonzero `i64` handle a tensor value
@@ -152,7 +152,7 @@ pub const TAG_TENSOR_VALUE: i64 = 22;
 /// Tagged-cell discriminator for a runtime record or variant handle.
 pub const TAG_STRUCT: i64 = 9;
 /// Tagged-cell discriminator for a tuple handle, kept distinct for recursive typed display.
-pub const TAG_TUPLE: i64 = 22;
+pub const TAG_TUPLE: i64 = 23;
 /// Tagged-cell discriminator for a boxed optional handle; zero payload denotes none.
 pub const TAG_OPT: i64 = 10;
 /// Tagged-cell discriminator for a runtime map or set handle.
