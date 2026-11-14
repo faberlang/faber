@@ -103,6 +103,19 @@ fn list_window_is_admitted_by_the_rust_emitter() {
 }
 
 #[test]
+fn list_window_is_admitted_by_the_llvm_emitters() {
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Numerus);
+    let list = types.array(int);
+    let range = types.intervallum(int);
+    let module = index_module(list, range);
+    for target in [Target::MirLlvm, Target::MirLlvmHost] {
+        reject_list_window(&module, &types, target)
+            .unwrap_or_else(|error| panic!("{target:?} carries the list window: {error:?}"));
+    }
+}
+
+#[test]
 fn list_window_is_admitted_by_the_sexp_emitter() {
     let mut types = TypeTable::new();
     let int = types.primitive(Primitive::Numerus);

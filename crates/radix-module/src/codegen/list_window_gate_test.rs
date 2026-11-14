@@ -70,10 +70,17 @@ fn sexp_admits_the_list_window() {
     assert!(issues(Target::MirSexp).is_empty());
 }
 
+#[cfg(feature = "mir-wasm")]
+#[test]
+fn wasm_rejects_the_list_window_before_emission() {
+    assert_rejected(Target::MirWasm);
+}
+
 #[cfg(feature = "mir-llvm")]
 #[test]
-fn llvm_rejects_the_list_window_before_emission() {
-    assert_rejected(Target::MirLlvm);
+fn llvm_admits_the_list_window_before_emission() {
+    assert!(issues(Target::MirLlvm).is_empty());
+    assert!(issues(Target::MirLlvmHost).is_empty());
 }
 
 #[cfg(feature = "hir-faber")]

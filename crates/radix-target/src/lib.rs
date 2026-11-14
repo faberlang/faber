@@ -627,7 +627,11 @@ impl Target {
     /// can be emitted.
     #[must_use]
     pub fn supports_list_windows(self) -> bool {
-        self.lowers_cli_entry() || matches!(self, Target::HirFaber | Target::MirStepper)
+        self.lowers_cli_entry()
+            || matches!(
+                self,
+                Target::HirFaber | Target::MirStepper | Target::MirLlvm | Target::MirLlvmHost
+            )
     }
 
     /// Return whole native effect families declared for target admission.
