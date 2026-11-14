@@ -422,6 +422,8 @@ abi_string_family! {
         SYMBOL_MAP_IS_EMPTY = "__faber_rt_v1_map_is_empty",
         SYMBOL_MAP_KEYS = "__faber_rt_v1_map_keys",
         SYMBOL_MAP_VALUES = "__faber_rt_v1_map_values",
+        // Canonicalize a tuple key by its typed fields so separately built equal tuples share a handle.
+        SYMBOL_MAP_TUPLE_KEY = "__faber_rt_v1_map_tuple_key",
         // Specialized indexed assignment for a text key and i64 value; ptr denotes the key carrier,
         // not a promise of arbitrary aggregate layout support.
         SYMBOL_AGGREGATE_SET_INDEX_PTR_I64 = "__faber_rt_v1_aggregate_set_index_ptr_i64",
@@ -564,7 +566,7 @@ abi_string_family! {
         SYMBOL_TENSOR_COPY_INTO = "__faber_rt_v1_tensor_copy_into",
         // `(ctx, lhs, rhs, op, result_kind) -> ptr_result`: pairwise elementwise lift of equal lists.
         SYMBOL_ARRAY_LIFT_ZIP = "__faber_rt_v1_array_lift_zip",
-        // `(ctx, array, scalar, op, scalar_left, result_kind) -> ptr_result`: broadcast a scalar.
+        // `(ctx, array, scalar, op, scalar_left, scalar_kind, result_kind) -> ptr_result`: broadcast a scalar.
         SYMBOL_ARRAY_LIFT_SCALAR = "__faber_rt_v1_array_lift_scalar",
         // `(ctx, array, op) -> ptr_result`: unary elementwise lift of a list.
         SYMBOL_ARRAY_LIFT_UNARY = "__faber_rt_v1_array_lift_unary",
