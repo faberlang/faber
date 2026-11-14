@@ -1458,6 +1458,15 @@ fn ensure_tensor_bracket_index_array_types(hir: &radix_hir::HirModule, types: &m
                     && let Some(index_ty) = index.ty
                 {
                     self.elements.insert(index_ty);
+                } else if object_is_coordinate
+                    && !index_is_list
+                    && matches!(index.kind, HirExpressionKind::Literal(HirLiteral::Int(_)))
+                {
+                    // AIR unrolling synthesizes integer tensor coordinates without a HIR type
+                    // annotation. Their source kind fixes the ordinary `numerus` carrier, and
+                    // host TensorGet still needs its one-element coordinate-list type.
+                    self.elements
+                        .insert(self.types.primitive(Primitive::Numerus));
                 }
             }
             walk_expr(self, expr);

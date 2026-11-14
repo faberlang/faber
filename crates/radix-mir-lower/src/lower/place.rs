@@ -719,8 +719,16 @@ impl FunctionBuilder<'_> {
         // Scalar coordinates must use the same list-shaped call interface as rank-N coordinates.
         // Preserve the analyzed element type instead of silently coercing it to `numerus`.
         let scalar = self.lower_expr_value(index)?;
-        let elem_ty = index.ty.map(MirType::semantic)?;
-        let Some(list_ty) = self.types.find_array(elem_ty.semantic_id()) else {
+        let elem_ty = match index.ty {
+            Some(ty) => ty,
+            None if matches!(index.kind, HirExpressionKind::Literal(HirLiteral::Int(_))) => {
+                // `air_unroll` creates untyped integer literals for each fixed tensor lane. The
+                // literal itself is enough to select the scalar coordinate carrier.
+                self.types.primitive(Primitive::Numerus)
+            }
+            None => return None,
+        };
+        let Some(list_ty) = self.types.find_array(elem_ty) else {
             self.errors
                 .push(MirError::missing_type(index.span, "tensor scalar bracket index list wrapper"));
             return None;
