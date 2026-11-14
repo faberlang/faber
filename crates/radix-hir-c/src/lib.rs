@@ -155,7 +155,9 @@ use crate::ty::{Elem, Ty, classify};
 use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::names::{DisplayTokens, NameCatalog};
 use radix_codegen_shared::{Codegen, CodegenError};
-use radix_hir::{DefId, HirFunction, HirId, HirModule};
+use radix_hir::{
+    DefId, HirBinOp, HirExpression, HirExpressionKind, HirFunction, HirId, HirModule, HirUnOp,
+};
 use radix_lexer::Interner;
 use radix_types::TypeTable;
 use std::fmt::Write as _;
@@ -461,6 +463,122 @@ impl Codegen for CCodegen<'_> {
     }
 }
 
+/// Whether the C leaf has a lowering for one form recognized by the shared
+/// shaped-lift policy. Float tensor arithmetic, fixed-vector operators and whole matrix equality
+/// fit the current C carrier operations; every other classified shape remains a shared-issue
+/// refusal at the emitter boundary.
+fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpression) -> bool {
+    let class = |expr: &HirExpression| expr.ty.and_then(|ty| classify(types, ty).ok());
+    let is_float_tensor = |element: crate::ty::TensorElem| {
+        matches!(
+            element,
+            crate::ty::TensorElem::Float | crate::ty::TensorElem::Float32
+        )
+    };
+    match &expr.kind {
+        HirExpressionKind::Binary(op, lhs, rhs) => {
+            let (left, right) = (class(lhs), class(rhs));
+            match (left, right) {
+                (Some(Ty::Tensor(a)), Some(Ty::Tensor(b))) => {
+                    a == b
+                        && is_float_tensor(a)
+                        && matches!(
+                            op,
+                            HirBinOp::Add
+                                | HirBinOp::Sub
+                                | HirBinOp::Hadamard
+                                | HirBinOp::HadamardDiv
+                        )
+                }
+                (Some(Ty::Tensor(element)), Some(scalar))
+                | (Some(scalar), Some(Ty::Tensor(element))) => {
+                    is_float_tensor(element)
+                        && matches!(
+                            (element, scalar),
+                            (crate::ty::TensorElem::Float, Ty::Float)
+                                | (crate::ty::TensorElem::Float32, Ty::Float32)
+                        )
+                        && matches!(
+                            op,
+                            HirBinOp::Add
+                                | HirBinOp::Sub
+                                | HirBinOp::Mul
+                                | HirBinOp::Div
+                                | HirBinOp::TrueDiv
+                        )
+                }
+                (
+                    Some(Ty::Matrix(a, rows, columns)),
+                    Some(Ty::Matrix(b, other_rows, other_columns)),
+                ) => {
+                    a == b
+                        && rows == other_rows
+                        && columns == other_columns
+                        && matches!(
+                            op,
+                            HirBinOp::Eq
+                                | HirBinOp::StrictEq
+                                | HirBinOp::NotEq
+                                | HirBinOp::StrictNotEq
+                        )
+                }
+                (Some(Ty::Vector(..)), _) | (_, Some(Ty::Vector(..))) => matches!(
+                    op,
+                    HirBinOp::Add
+                        | HirBinOp::Sub
+                        | HirBinOp::Mul
+                        | HirBinOp::Div
+                        | HirBinOp::Mod
+                        | HirBinOp::TrueDiv
+                        | HirBinOp::Hadamard
+                        | HirBinOp::HadamardDiv
+                        | HirBinOp::ApproxEq
+                        | HirBinOp::ApproxNotEq
+                        | HirBinOp::Lt
+                        | HirBinOp::Gt
+                        | HirBinOp::LtEq
+                        | HirBinOp::GtEq
+                        | HirBinOp::And
+                        | HirBinOp::Or
+                ),
+                _ => false,
+            }
+        }
+        HirExpressionKind::Unary(op, operand) => match class(operand) {
+            Some(Ty::Vector(element, _)) => match op {
+                HirUnOp::Neg => true,
+                HirUnOp::Not => element == crate::ty::TensorElem::Bool,
+                HirUnOp::BitNot => false,
+            },
+            _ => false,
+        },
+        HirExpressionKind::Si {
+            cond,
+            then_block,
+            then_catch: None,
+            else_block: Some(else_block),
+        } => {
+            let Some(Ty::Vector(crate::ty::TensorElem::Bool, width)) = class(cond) else {
+                return false;
+            };
+            let Some(Ty::Vector(_, result_width)) = class(expr) else {
+                return false;
+            };
+            width == result_width
+                && then_block.statements.is_empty()
+                && then_block.expr.is_some()
+                && else_block.statements.is_empty()
+                && else_block.expr.is_some()
+        }
+        HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
+            matches!(class(receiver), Some(Ty::Vector(..)))
+                && matches!(interner.resolve(*method), "maximus" | "minimus")
+                && args.len() == 1
+        }
+        _ => false,
+    }
+}
+
 /// Collect candidate namespace function calls for package import resolution.
 ///
 /// Reports every HIR method call whose receiver is a bare `Path`, including paths to ordinary
@@ -511,6 +629,13 @@ impl CCodegen<'_> {
         types: &TypeTable,
         arena: bool,
     ) -> Result<(String, bool), CodegenError> {
+        radix_codegen_shared::reject_emitter_owned_tensor_lift(
+            hir,
+            types,
+            self.names.interner(),
+            radix_codegen_shared::unsupported::Target::HirC,
+            |expr| c_supports_shaped_lift(types, self.names.interner(), expr),
+        )?;
         Emitter {
             names: &self.names,
             types,

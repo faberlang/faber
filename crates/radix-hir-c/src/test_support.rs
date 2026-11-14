@@ -23,6 +23,31 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static NEXT_C_PROGRAM: AtomicUsize = AtomicUsize::new(0);
 
+/// Assert that a shaped operation is refused by the C emitter under one of the
+/// shared lift issue identities, and return its operator label.
+pub(crate) fn rejected_shaped_lift(name: &str, source: &str, expected_issue: &str) -> String {
+    let result = compile_c(name, source);
+    assert!(result.output.is_none(), "{name} must not emit a program");
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == Some("CODEGEN001"))
+        .unwrap_or_else(|| panic!("expected CODEGEN001, got {:?}", result.diagnostics));
+    let arg = |wanted: &str| {
+        diagnostic
+            .args
+            .iter()
+            .find(|arg| arg.name == wanted)
+            .map_or_else(
+                || panic!("missing diagnostic arg {wanted}"),
+                |arg| arg.value.as_str(),
+            )
+    };
+    assert_eq!(arg("issue"), expected_issue);
+    assert_eq!(arg("target"), "HirC");
+    arg("op").to_owned()
+}
+
 /// Compile complete source under the C target, retaining output and all diagnostics.
 ///
 /// `name` identifies the source in diagnostics and supplies the root for build-time

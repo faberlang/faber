@@ -4,7 +4,7 @@
 
 use crate::codegen::Target;
 use crate::driver::{Config, ModuleCompileRequest, Session};
-use radix_codegen_shared::{CodegenError, reject_tensor_lift};
+use radix_codegen_shared::{CodegenError, reject_tensor_lift, reject_tensor_lift_with_emitter_policy};
 use radix_hir::{
     HirBinOp, HirBlock, HirExpression, HirExpressionKind, HirId, HirModule, HirStatement, HirStatementKind,
 };
@@ -52,7 +52,7 @@ fn issue_of(error: &CodegenError) -> Option<&str> {
 
 #[cfg(feature = "hir-ts")]
 #[test]
-fn shared_gate_defers_tensor_policy_to_typescript_but_keeps_other_targets_gated() {
+fn shared_gate_defers_tensor_policy_to_owned_emitters_and_keeps_others_gated() {
     let mut types = TypeTable::new();
     let element = types.primitive(Primitive::Fractus);
     let shape = types.intern_index(radix_types::IndexExpr::Literal(2));
@@ -82,6 +82,10 @@ fn shared_gate_defers_tensor_policy_to_typescript_but_keeps_other_targets_gated(
 
     reject_tensor_lift(&hir, &types, &interner, Target::HirTypeScript)
         .expect("the TypeScript emitter owns its shaped-lift policy");
+    reject_tensor_lift_with_emitter_policy(&hir, &types, &interner, Target::HirC, |_| true)
+        .expect("the C emitter owns its shaped-lift policy");
+    reject_tensor_lift_with_emitter_policy(&hir, &types, &interner, Target::HirSwift, |_| true)
+        .expect("the Swift emitter owns its shaped-lift policy");
     let error = reject_tensor_lift(&hir, &types, &interner, Target::HirHaskell)
         .expect_err("the shared gate still decides for other source emitters");
     assert_eq!(issue_of(&error), Some("tensor_lift_unsupported_on_target"));

@@ -91,24 +91,87 @@ pub fn reject_tensor_lift(
     interner: &Interner,
     target: Target,
 ) -> Result<(), CodegenError> {
-    /// Visitor state for one program scan: the borrowed companions plus, at
-    /// most, the first classified witness.
-    struct Gate<'a> {
+    if reject_tensor_lift_list_gates(hir, types, target)? {
+        return Ok(());
+    }
+    reject_emitter_owned_tensor_lift_forms(hir, types, interner, target, |_| false, true)
+}
+
+/// Apply a source emitter's local admission subset to the shared shaped-form
+/// classifiers. Emitters use this when they own the local shaped-form policy.
+/// Shared list checks still run first, with Rust retaining its list-lift exception.
+///
+/// `supports` is consulted only for classified shaped operations. A supported
+/// parent does not hide an unsupported shaped child; traversal continues until
+/// the first refusal in HIR visitor order.
+///
+/// # Errors
+/// Propagates list-lift or list-window errors before returning the shared tensor,
+/// tensor-equality, vector or matrix lift rejection for the first classified
+/// form that `supports` declines.
+///
+/// # Panics
+/// Panics if a consulted type ID or symbol is outside its matching arena.
+pub fn reject_tensor_lift_with_emitter_policy(
+    hir: &HirModule,
+    types: &TypeTable,
+    interner: &Interner,
+    target: Target,
+    mut supports: impl FnMut(&HirExpression) -> bool,
+) -> Result<(), CodegenError> {
+    if reject_tensor_lift_list_gates(hir, types, target)? {
+        return Ok(());
+    }
+    reject_emitter_owned_tensor_lift_forms(
+        hir,
+        types,
+        interner,
+        target,
+        |expr| supports(expr),
+        false,
+    )
+}
+
+fn reject_tensor_lift_list_gates(
+    hir: &HirModule,
+    types: &TypeTable,
+    target: Target,
+) -> Result<bool, CodegenError> {
+    if matches!(target, Target::HirFaber) {
+        return Ok(true);
+    }
+    // Delegation order is observable: a list rejection wins over a later shaped witness.
+    // Rust has its own list lift emission, but still needs the separate window policy.
+    if !matches!(target, Target::HirRust) {
+        crate::lista_lift_gate::reject_lista_lift(hir, types, target)?;
+    }
+    crate::list_window_gate::reject_list_window(hir, types, target)?;
+    Ok(false)
+}
+
+fn reject_emitter_owned_tensor_lift_forms(
+    hir: &HirModule,
+    types: &TypeTable,
+    interner: &Interner,
+    target: Target,
+    mut supports: impl FnMut(&HirExpression) -> bool,
+    defer_owned: bool,
+) -> Result<(), CodegenError> {
+    struct Gate<'a, F> {
         types: &'a TypeTable,
         interner: &'a Interner,
         target: Target,
-        // Keep a classified witness, not a borrowed expression, for one structured rejection.
+        supports: F,
+        defer_owned: bool,
         found: Option<(Family, String, Operands)>,
     }
-    impl HirVisitor for Gate<'_> {
+    impl<F: FnMut(&HirExpression) -> bool> HirVisitor for Gate<'_, F> {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            // Keep the first witness only; a later form must not replace it.
             if self.found.is_some() {
                 return;
             }
             let register = register_form(self.types, self.interner, expr);
-            let target_name = self.target.as_str();
-            let target_rejects_register = match target_name {
+            let target_rejects_register = match self.target.as_str() {
                 // Go's current carrier tests pin register comparisons, boolean logic and
                 // mask selection as fail-closed. Some lower-level emission helpers can
                 // spell these forms, but the compiler route must not expose them yet.
@@ -125,43 +188,73 @@ pub fn reject_tensor_lift(
                 }),
                 _ => false,
             };
-            self.found = if target_rejects_register {
-                register.clone()
-            } else {
+            let form = if target_rejects_register {
+                register
+            } else if self.defer_owned && emitter_owns_shaped_lift_policy(self.target) {
                 None
+            } else {
+                lifted_form(self.types, self.interner, self.target, expr)
+                    .map(|(family, label)| (family, label, Operands::Scalar))
+                    .or(register)
             };
-            if self.found.is_none() {
-                self.found = lifted_form(self.types, self.interner, self.target, expr)
-                    .filter(|_| !emitter_owns_shaped_lift_policy(self.target))
-                    .map(|(family, label)| (family, label, Operands::Scalar));
-            }
-            if self.found.is_none() && !emitter_owns_shaped_lift_policy(self.target) {
-                self.found = register;
+            if let Some((family, label, operands)) = form
+                && (target_rejects_register || !(self.supports)(expr))
+            {
+                self.found = Some((family, label, operands));
             }
             if self.found.is_none() {
                 walk_expr(self, expr);
             }
         }
     }
-    if matches!(target, Target::HirFaber) {
-        return Ok(());
-    }
-    // Delegation order is observable: a list rejection wins over a later shaped witness.
-    // Rust has its own list lift emission, but still needs the separate window policy.
-    if !matches!(target, Target::HirRust) {
-        crate::lista_lift_gate::reject_lista_lift(hir, types, target)?;
-    }
-    crate::list_window_gate::reject_list_window(hir, types, target)?;
     let mut gate = Gate {
         types,
         interner,
         target,
+        supports: &mut supports,
+        defer_owned,
         found: None,
     };
     walk_program(&mut gate, hir);
     match gate.found {
         None => Ok(()),
-        Some((Family::TensorEquality, label, _)) => Err(CodegenError {
+        Some((family, label, operands)) => Err(lift_error(family, label, operands, target)),
+    }
+}
+
+/// Apply a leaf emitter's shaped-form subset without running list gates. Use this only when the
+/// containing compilation route already applies the shared list checks or the leaf deliberately
+/// preserves its standalone behavior outside that route.
+///
+/// `supports` is consulted only for classified shaped operations. A supported parent does not hide
+/// an unsupported shaped child; traversal continues until the first refusal in HIR visitor order.
+///
+/// # Errors
+/// Returns the shared tensor, tensor-equality, vector or matrix lift rejection for the first
+/// classified form that `supports` declines.
+///
+/// # Panics
+/// Panics if a consulted type ID or symbol is outside its matching arena.
+pub fn reject_emitter_owned_tensor_lift(
+    hir: &HirModule,
+    types: &TypeTable,
+    interner: &Interner,
+    target: Target,
+    mut supports: impl FnMut(&HirExpression) -> bool,
+) -> Result<(), CodegenError> {
+    reject_emitter_owned_tensor_lift_forms(
+        hir,
+        types,
+        interner,
+        target,
+        |expr| supports(expr),
+        false,
+    )
+}
+
+fn lift_error(family: Family, label: String, operands: Operands, target: Target) -> CodegenError {
+    match family {
+        Family::TensorEquality => CodegenError {
             message: format!(
                 "tensor {label} is not supported on the {target:?} target: \
                  whole-tensor equality has only the MIR runner as its executor"
@@ -171,8 +264,8 @@ pub fn reject_tensor_lift(
                 DiagnosticArg::new("op", label),
                 DiagnosticArg::new("target", format!("{target:?}")),
             ],
-        }),
-        Some((Family::Tensor, label, _)) => Err(CodegenError {
+        },
+        Family::Tensor => CodegenError {
             message: format!(
                 "tensor elementwise {label} is not supported on the {target:?} target: \
                  the lifted operator has only the MIR runner as its executor"
@@ -182,8 +275,8 @@ pub fn reject_tensor_lift(
                 DiagnosticArg::new("op", label),
                 DiagnosticArg::new("target", format!("{target:?}")),
             ],
-        }),
-        Some((family @ (Family::Vector | Family::Matrix), label, operands)) => {
+        },
+        family @ (Family::Vector | Family::Matrix) => {
             let (name, plural, issue) = if matches!(family, Family::Vector) {
                 ("vector", "vectors", VECTOR_ISSUE)
             } else {
@@ -194,7 +287,7 @@ pub fn reject_tensor_lift(
                 Operands::Scalar => " against a scalar".to_owned(),
                 Operands::Single => String::new(),
             };
-            Err(CodegenError {
+            CodegenError {
                 message: format!(
                     "{name} {label}{operands} is not supported on the {target:?} target: \
                      the lanes are unrolled only on MIR-backed targets"
@@ -204,7 +297,7 @@ pub fn reject_tensor_lift(
                     DiagnosticArg::new("op", label),
                     DiagnosticArg::new("target", format!("{target:?}")),
                 ],
-            })
+            }
         }
     }
 }
