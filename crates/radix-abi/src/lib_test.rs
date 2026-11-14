@@ -27,6 +27,18 @@ fn genus_field_policy_family_is_a_closed_two_row_contract() {
 }
 
 #[test]
+fn magnus_value_kind_is_a_distinct_pointer_carrier_row() {
+    use super::{VALUE_KIND_MAGNUS, VALUE_KIND_ROWS};
+
+    assert_eq!(VALUE_KIND_MAGNUS, 19);
+    assert!(
+        VALUE_KIND_ROWS
+            .iter()
+            .any(|(name, value)| *name == "VALUE_KIND_MAGNUS" && *value == 19)
+    );
+}
+
+#[test]
 fn symbol_names_and_values_are_unique() {
     let mut by_name: HashMap<&str, &str> = HashMap::new();
     let mut by_value: HashMap<&str, &str> = HashMap::new();

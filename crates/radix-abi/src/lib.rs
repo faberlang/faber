@@ -648,6 +648,8 @@ abi_enum_family! {
         VALUE_KIND_INSTANS = 17,
         // Pointer to a NUL-terminated ASCII payload, not a text slice descriptor.
         VALUE_KIND_ASCII = 18,
+        // Pointer-carried arbitrary-precision Numerus (`Magnus`) handle.
+        VALUE_KIND_MAGNUS = 19,
     }
 }
 
