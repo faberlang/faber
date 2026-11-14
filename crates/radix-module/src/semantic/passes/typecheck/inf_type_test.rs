@@ -190,21 +190,26 @@ fn inf_value_flow_still_lowers_to_mir() {
     );
 }
 
-/// Every HIR backend rejects a module that names `inf`, by one named issue
-/// carrying the type and the target.
-#[cfg(all(feature = "hir-swift", feature = "hir-haskell"))]
+/// Swift still fails closed on the unbounded integer with a named diagnostic.
+#[cfg(feature = "hir-swift")]
 #[test]
-fn every_hir_backend_fails_closed_with_a_named_diagnostic() {
-    for (target, name) in [
-        // HirTypeScript, HirRust, HirGo and HirPython carry `inf` (U6t/U6r/U6g/U6p).
-        (Target::HirSwift, "HirSwift"),
-        // HirPython carries `inf` as its own `int` (inf-U6p).
-        (Target::HirHaskell, "HirHaskell"),
+fn the_swift_backend_fails_closed_with_a_named_diagnostic() {
+    let result = compile_for_target_and_get_result_la(INF_FILE, Target::HirSwift);
+    let diagnostic = expect(&result.diagnostics, "CODEGEN001", "inf_target_unsupported");
+    assert_eq!(arg_of(diagnostic, "type"), Some("inf"));
+    assert_eq!(arg_of(diagnostic, "target"), Some("HirSwift"));
+}
+
+/// Haskell carries `inf` as native arbitrary-precision `Integer`.
+#[cfg(feature = "hir-haskell")]
+#[test]
+fn the_haskell_backend_carries_inf() {
+    for source in [
+        "functio divide(inf a, inf b) → inf { redde a / b }\nincipit { nota divide(-7, 2) }\n",
+        INF_BIG_LITERAL,
     ] {
-        let result = compile_for_target_and_get_result_la(INF_FILE, target);
-        let diagnostic = expect(&result.diagnostics, "CODEGEN001", "inf_target_unsupported");
-        assert_eq!(arg_of(diagnostic, "type"), Some("inf"), "{name}");
-        assert_eq!(arg_of(diagnostic, "target"), Some(name), "{name}");
+        let result = compile_for_target_and_get_result_la(source, Target::HirHaskell);
+        assert_accepts(&result.diagnostics);
     }
 }
 
