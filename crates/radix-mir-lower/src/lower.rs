@@ -2623,6 +2623,7 @@ pub struct FunctionBuilderContext<'a> {
     /// folded initializer, inlined by a `module.Tab.Z` read.
     imported_static_fields: Arc<FxHashMap<(DefId, Symbol), HirExpression>>,
     imported_constants: Arc<FxHashMap<(DefId, Symbol), InterfaceConstValue>>,
+    imported_constant_bindings: Arc<FxHashMap<DefId, InterfaceConstValue>>,
     provider_imports: Arc<FxHashMap<DefId, ProviderImport>>,
     imported_type_members: Arc<FxHashMap<(DefId, Symbol), MirType>>,
     method_targets: Arc<FxHashMap<(DefId, Symbol), MethodTarget>>,
@@ -2716,6 +2717,7 @@ impl<'a> FunctionBuilderContext<'a> {
             static_fields: Arc::new(FxHashMap::default()),
             imported_static_fields: Arc::new(FxHashMap::default()),
             imported_constants: Arc::new(FxHashMap::default()),
+            imported_constant_bindings: Arc::new(FxHashMap::default()),
             provider_imports: Arc::new(FxHashMap::default()),
             imported_type_members: Arc::new(FxHashMap::default()),
             method_targets: Arc::new(FxHashMap::default()),

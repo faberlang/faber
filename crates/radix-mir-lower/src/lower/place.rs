@@ -846,6 +846,16 @@ impl FunctionBuilder<'_> {
     /// Returns `None` on expression/projection failure. Unbound paths are diagnosed as unsupported;
     /// value materialization requires an analyzed result type.
     pub(super) fn lower_projectable_place(&mut self, expr: &HirExpression) -> Option<MirPlace> {
+        if let HirExpressionKind::Path(def_id) = expr.kind
+            && self
+                .context
+                .imported_constant_bindings
+                .contains_key(&def_id)
+        {
+            let ty = self.expr_ty(expr)?;
+            let operand = self.lower_expr_value(expr)?;
+            return Some(self.materialize_operand_place(operand, ty, expr.span));
+        }
         match &expr.kind {
             HirExpressionKind::Path(def_id) => {
                 if let Some(place) = self.captured_bindings.get(def_id).cloned() {

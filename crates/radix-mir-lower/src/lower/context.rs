@@ -113,6 +113,8 @@ struct FrozenMaps<'a> {
     /// Folded scalar, text, or list values of imported constants by (module binding, member):
     /// a single-file `module.NAME` read inlines the interface's value.
     imported_constants: Arc<FxHashMap<(DefId, Symbol), InterfaceConstValue>>,
+    /// Folded constants bound directly by a selective import, keyed by its local definition.
+    imported_constant_bindings: Arc<FxHashMap<DefId, InterfaceConstValue>>,
     /// Imported struct → field defaults in interface order. Expressions are owned
     /// consumer-local copies, not references into the producer's HIR or arenas.
     imported_struct_defaults: Arc<FxHashMap<DefId, Vec<(Symbol, HirExpression)>>>,
@@ -188,6 +190,8 @@ pub struct LoweringContextMaps<'a> {
     imported_static_fields: FxHashMap<(DefId, Symbol), HirExpression>,
     /// Folded values for observed (module binding, constant member) reads in this HIR.
     imported_constants: FxHashMap<(DefId, Symbol), InterfaceConstValue>,
+    /// Folded constants introduced as local names by selective imports.
+    imported_constant_bindings: FxHashMap<DefId, InterfaceConstValue>,
     /// Import-item definition → raw provider route plus any resolved package targets.
     provider_imports: FxHashMap<DefId, ProviderImport>,
     /// (Import-item definition, type member) → resolver-known nominal type for qualified tests.
@@ -276,6 +280,7 @@ impl<'a> LoweringContextMaps<'a> {
             static_fields: FxHashMap::default(),
             imported_static_fields: FxHashMap::default(),
             imported_constants: FxHashMap::default(),
+            imported_constant_bindings: FxHashMap::default(),
             provider_imports: FxHashMap::default(),
             imported_type_members: FxHashMap::default(),
             imported_method_providers: FxHashMap::default(),
@@ -305,6 +310,7 @@ impl<'a> LoweringContextMaps<'a> {
                 static_fields: Arc::new(FxHashMap::default()),
                 imported_static_fields: Arc::new(FxHashMap::default()),
                 imported_constants: Arc::new(FxHashMap::default()),
+                imported_constant_bindings: Arc::new(FxHashMap::default()),
                 imported_struct_defaults: Arc::new(FxHashMap::default()),
                 provider_imports: Arc::new(FxHashMap::default()),
                 imported_type_members: Arc::new(FxHashMap::default()),
@@ -401,6 +407,7 @@ impl<'a> LoweringContextMaps<'a> {
             static_fields: Arc::new(core::mem::take(&mut maps.static_fields)),
             imported_static_fields: Arc::new(core::mem::take(&mut maps.imported_static_fields)),
             imported_constants: Arc::new(core::mem::take(&mut maps.imported_constants)),
+            imported_constant_bindings: Arc::new(core::mem::take(&mut maps.imported_constant_bindings)),
             imported_struct_defaults: Arc::new(core::mem::take(&mut maps.imported_struct_defaults)),
             provider_imports: Arc::new(core::mem::take(&mut maps.provider_imports)),
             imported_type_members: Arc::new(core::mem::take(&mut maps.imported_type_members)),
@@ -497,6 +504,7 @@ impl<'a> LoweringContextMaps<'a> {
             static_fields: Arc::clone(&self.frozen.static_fields),
             imported_static_fields: Arc::clone(&self.frozen.imported_static_fields),
             imported_constants: Arc::clone(&self.frozen.imported_constants),
+            imported_constant_bindings: Arc::clone(&self.frozen.imported_constant_bindings),
             provider_imports: Arc::clone(&self.frozen.provider_imports),
             imported_type_members: Arc::clone(&self.frozen.imported_type_members),
             method_targets: Arc::clone(&self.frozen.method_targets),
@@ -1061,13 +1069,14 @@ impl<'a> LoweringContextMaps<'a> {
         }
     }
 
-    /// Record folded values for imported module constants read as `module.NAME`.
+    /// Record folded values for imported constants read through either a module namespace or a
+    /// selective local binding.
     ///
     /// A direct single-file route has no sibling body to link, so reads can inline
-    /// the interface's scalar, text, or list value. Only observed field reads on
-    /// resolver-known module bindings with a canonical constant value are indexed;
-    /// missing values add no entry. Package-linked reads rewritten to definition
-    /// paths no longer match this scan. Collection copies values without evaluating HIR.
+    /// the interface's scalar, text, or list value. Only observed qualified reads and selected
+    /// imports with a canonical constant value are indexed; missing values add no entry.
+    /// Package-linked reads rewritten to definition paths no longer match the qualified scan.
+    /// Collection copies values without evaluating HIR.
     fn record_imported_constants(&mut self, unit: AnalyzedModuleApplicationView<'_>) {
         // Discover uses, not every possible export: unlike the declaration
         // collector, this visitor must recurse into bodies and nested expressions.
@@ -1098,6 +1107,23 @@ impl<'a> LoweringContextMaps<'a> {
         let mut reads = Reads { unit, found: FxHashMap::default() };
         radix_hir::visit::walk_program(&mut reads, unit.hir);
         self.imported_constants = reads.found;
+        for item in &unit.hir.items {
+            let HirItemKind::Import(import) = &item.kind else {
+                continue;
+            };
+            if !import.selective {
+                continue;
+            }
+            for binding in &import.items {
+                if let Some(value) = unit
+                    .resolver
+                    .namespace_file_const_value_canonical(import.path, binding.name)
+                {
+                    self.imported_constant_bindings
+                        .insert(binding.def_id, value.clone());
+                }
+            }
+        }
     }
 
     /// Record a local method target and its receiver-first validation signature.

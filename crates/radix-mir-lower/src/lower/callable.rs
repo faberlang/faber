@@ -701,6 +701,7 @@ impl FunctionBuilder<'_> {
             static_fields: Arc::clone(&context.static_fields),
             imported_static_fields: Arc::clone(&context.imported_static_fields),
             imported_constants: Arc::clone(&context.imported_constants),
+            imported_constant_bindings: Arc::clone(&context.imported_constant_bindings),
             provider_imports: Arc::clone(&context.provider_imports),
             imported_type_members: Arc::clone(&context.imported_type_members),
             method_targets: Arc::clone(&context.method_targets),

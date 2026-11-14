@@ -336,6 +336,24 @@ fn interface_const_value_from_wire(value: radix_hir_fhir::ConstValueWire) -> Int
     }
 }
 
+/// Intern imported constant payloads in their raw form so MIR can represent interface text
+/// values using the same consumer interner as source literals.
+fn intern_interface_const_texts(value: &InterfaceConstValue, interner: &mut Interner) {
+    match value {
+        InterfaceConstValue::Text(text) => {
+            interner.intern_raw(text);
+        }
+        InterfaceConstValue::List(items) => {
+            for item in items {
+                intern_interface_const_texts(item, interner);
+            }
+        }
+        InterfaceConstValue::Int(_)
+        | InterfaceConstValue::Float(_)
+        | InterfaceConstValue::Bool(_) => {}
+    }
+}
+
 /// Translate the wire nominal category without resolving any identity.
 #[cfg(feature = "hir-fhir")]
 fn interface_nominal_kind_from_wire(kind: radix_hir_fhir::NominalKind) -> InterfaceNominalKind {
@@ -1678,6 +1696,7 @@ impl Resolver {
                             if is_const {
                                 imported.const_members.insert(member_sym);
                                 if let FileExportKind::Const(_, Some(value)) = &export.kind {
+                                    intern_interface_const_texts(value, interner);
                                     imported.const_values.insert(member_sym, value.clone());
                                 }
                             }
