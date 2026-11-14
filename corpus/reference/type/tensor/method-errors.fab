@@ -11,6 +11,8 @@ locale = "en"
 no_expected = "traps-by-design"
 
 [case.expect]
+exit_nonzero = true
+stderr_contains = "tensor conversion expected 4 elements, got 3"
 check_only = true
 
 [case.targets.swift]

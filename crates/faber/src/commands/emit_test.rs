@@ -20,6 +20,22 @@ const CONSTS_PRINTING: &str = "+++\nlocale = \"en\"\n+++\n\n@ public\nfn shout()
 #[cfg(feature = "hir-ts")]
 const COMPTIME_CONSUMER: &str = "+++\nlocale = \"en\"\n+++\n\nimport from \"./consts\" consts\n\nconst int G = comptime {\n    return consts.seven()\n}\n\nmain {\n    print G\n}\n";
 
+#[cfg(feature = "hir-ts")]
+#[test]
+fn typescript_emit_names_test_only_input_refusal() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let input = fixture(
+        dir.path(),
+        "test-only.fab",
+        "+++ faber test\ntest \"only\" { assert true }\n",
+    );
+    let command = emit_command(&input, Target::HirTypeScript);
+    let diagnostic = emit::typescript_test_only_source_diagnostic(&command)
+        .expect("test-only TypeScript input is refused");
+    assert_eq!(diagnostic.code, Some("PKG001"));
+    assert_eq!(diagnostic.issue(), Some("test_only_source"));
+}
+
 const FORBIDDEN_CONSUMER: &str = "+++\nlocale = \"en\"\n+++\n\nimport from \"./consts\" consts\n\nconst int G = comptime {\n    return consts.shout()\n}\n\nmain {\n    print G\n}\n";
 
 #[cfg(all(

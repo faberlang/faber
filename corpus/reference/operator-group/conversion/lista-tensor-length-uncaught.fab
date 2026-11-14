@@ -12,6 +12,8 @@ no_expected = "traps-by-design"
 
 [case.expect]
 check_only = true
+exit_nonzero = true
+stderr_contains = "tensor conversion expected 4 elements, got 1"
 
 +++ faber
 # =============================================================================
