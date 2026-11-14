@@ -10,9 +10,8 @@
 //!
 //! `lower` owns Cranelift instructions, host ISA configuration, runtime imports and shims.
 //! Success returns relocatable bytes or a finalized executable image, never runs the program.
-//! With no explicit entry, no MIR bodies are emitted. The object route's process shim returns
-//! zero, while invoking an entry-less in-process JIT image reports `NO_ENTRY_FUNCTION` through
-//! the runtime trap channel. Reported capability and lowering failures become `ClifError`
+//! With no explicit entry, no MIR bodies are emitted, but entry shims still install default
+//! display words and return zero. Reported capability and lowering failures become `ClifError`
 //! without diagnostics or partial output; dependency panics are not caught. Neither route
 //! launches tools or writes an artifact file. JIT compilation can write a Cranelift profiling
 //! map on Unix when `PERF_BUILDID_DIR` is set, in addition to allocating executable memory.
@@ -231,14 +230,12 @@ fn prepare(
 /// `faber_clif_incipit` and C `main` shims. These shims install display words even with no body;
 /// the entry-less object therefore still needs the runtime at link time.
 ///
-/// Under that entry convention, the object route's process shim returns zero when no entry
-/// exists; an in-process JIT invocation instead reports [`radix_mir::names::NO_ENTRY_FUNCTION`]
-/// through the runtime trap channel. A unit entry returns zero; an integer status must be in
-/// 0..=255 before conversion to `i32`, otherwise it reports a runtime logic trap. Success means
-/// object emission completed, not that the runtime has
-/// been linked or the program executed. The token and interner are borrowed without mutation;
-/// bytes are returned without filesystem I/O. There is no cross-target parameter: code uses the
-/// compiler process's host ISA, speed optimization and position-independent mode.
+/// Under that entry convention, the shim returns zero for a unit entry or no entry, and the
+/// low 32 bits of an integer entry's result otherwise. Success means object emission completed,
+/// not that the runtime has been linked or the program executed. The token and interner are
+/// borrowed without mutation; bytes are returned without filesystem I/O. There is no cross-target
+/// parameter: code uses the compiler process's host ISA, speed optimization and
+/// position-independent mode.
 ///
 /// # Errors
 ///
@@ -310,24 +307,22 @@ pub fn emit_object_with_device(
 ///
 /// `runtime` supplies `(exact symbol name, host C function address)` pairs for every runtime
 /// import the generated program uses. An empty table is not sufficient even for an entry-less
-/// image, whose shim imports display-token setup and the trap used when invoked without an entry.
-/// The JIT also registers its own libc/libm helpers before adding this table. Duplicate names use
-/// the last supplied address, and runtime entries can override those helpers. Runtime address
-/// validity and signature compatibility are not verified: callers must supply the matching ABI
-/// implementations and keep them callable for the image's life. The table itself is only borrowed
-/// for emission; the provider code must remain available afterward. No generated program code is
-/// invoked and no external linker is launched. Cranelift may append a profiling map on Unix when
-/// `PERF_BUILDID_DIR` is set; no object artifact is written.
+/// image, whose shim imports display-token setup. The JIT also registers its own libc/libm
+/// helpers before adding this table. Duplicate names use the last supplied address, and runtime
+/// entries can override those helpers. Runtime address validity and signature compatibility are
+/// not verified: callers must supply the matching ABI implementations and keep them callable
+/// for the image's life. The table itself is only borrowed for emission; the provider code must
+/// remain available afterward. No generated program code is invoked and no external linker is
+/// launched. Cranelift may append a profiling map on Unix when `PERF_BUILDID_DIR` is set; no
+/// object artifact is written.
 ///
 /// # Errors
 ///
 /// Returns [`ClifError`] for the shared pre-pass gaps, late unsupported shapes or Cranelift
-/// construction/finalization failures. A JIT image without an entry can still be emitted; calling
-/// its incipit reports [`radix_mir::names::NO_ENTRY_FUNCTION`] through the runtime trap channel.
-/// A missing named import is a late subset-category refusal before finalization, rather than a
-/// deferred lookup during execution. That check covers named function imports declared by
-/// lowering, not every compiler-generated libcall; Cranelift's platform symbol lookup remains
-/// enabled for those relocation targets.
+/// construction/finalization failures. A missing named import is a late subset-category
+/// refusal before finalization, rather than a deferred lookup during execution. That check
+/// covers named function imports declared by lowering, not every compiler-generated libcall;
+/// Cranelift's platform symbol lookup remains enabled for those relocation targets.
 ///
 /// # Panics
 ///

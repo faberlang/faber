@@ -5,9 +5,7 @@
 //! `emit_object`/`emit_jit` adapters in `emit.rs` prepare these from validated MIR and classify
 //! reachable capabilities; these lower-level routines repeat neither check. An entry ID belongs to
 //! that program and must select an ordinary parameterless entry, not a generator or failable call.
-//! No entry still produces shims that install the supplied tokens; the object shim returns zero,
-//! while invoking the in-process JIT incipit reports `NO_ENTRY_FUNCTION` through the runtime trap
-//! channel.
+//! No entry still produces shims that install the supplied tokens and return zero.
 //!
 //! `lower_module` defines reachable functions; `entry_shims.rs` owns the host wrappers. The object
 //! route returns relocatable bytes with C `main`; the JIT route finalizes executable mappings and
@@ -138,12 +136,10 @@ pub struct JitProgram {
 impl JitProgram {
     /// Return the emitted C-ABI entry pointer without executing it.
     ///
-    /// Calling it installs display tokens and runs the selected MIR entry if one exists. With no
-    /// entry, it reports [`radix_mir::names::NO_ENTRY_FUNCTION`] through the runtime trap channel;
-    /// a unit entry returns zero, and an integer status must be in 0..=255 before conversion
-    /// to `i32`. An out-of-range status reports a runtime logic trap. This is not an alternate-exit
-    /// dispatcher. A runtime trap
-    /// may terminate the process. Keep this image and its runtime symbol providers alive until
+    /// Calling it installs display tokens and runs the selected MIR entry if one exists. It returns
+    /// zero for no entry or a unit entry; an entry's first `i64` return is truncated to its low 32
+    /// bits for status, without a range check. This is not an alternate-exit dispatcher. A runtime
+    /// trap may terminate the process. Keep this image and its runtime symbol providers alive until
     /// the call completes; the raw function pointer does not carry a Rust lifetime tying it to
     /// `self`.
     ///
@@ -219,10 +215,9 @@ pub(crate) fn jit_libcall_symbols() -> Vec<(&'static str, *const u8)> {
 /// Duplicate names use the last supplied address; runtime entries can override built-in helpers.
 /// Null addresses and ABI mismatches are not checked. Providers must keep the supplied code valid
 /// throughout execution; successful compilation proves name coverage, not pointer safety. An empty
-/// runtime table declines even with no MIR entry, because the shim imports display-token setup
-/// and the no-entry runtime trap. Names are copied into Cranelift and input data into the image;
-/// neither input is borrowed by the result, but the functions addressed by `runtime` are not
-/// owned by it.
+/// runtime table declines even with no MIR entry, because the shim imports display-token setup.
+/// Names are copied into Cranelift and input data into the image; neither input is borrowed by the
+/// result, but the functions addressed by `runtime` are not owned by it.
 ///
 /// Finalization allocates executable code/data and applies relocations in this process. It does
 /// not create an artifact file, launch tools, or install runtime execution state. Cranelift may

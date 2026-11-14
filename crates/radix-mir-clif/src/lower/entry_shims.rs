@@ -7,11 +7,10 @@
 //!
 //! The entry must need only the hidden arena argument: user parameters are refused in
 //! `lower_module`, while generator/closure hidden parameters remain a caller precondition here.
-//! An object process shim with no entry returns status zero; an in-process JIT shim reports
-//! `NO_ENTRY_FUNCTION` through the runtime trap channel. An entry with an initial `i64` return
-//! supplies a POSIX status only after a signed 0..=255 check. Out-of-range values call the runtime
-//! logic-trap route instead of being truncated. This is an ABI convention, not signature validation
-//! or alternate-exit handling. The incipit always attempts token installation; the runtime's
+//! No entry is valid and returns status zero; an entry with an initial `i64` return supplies a
+//! POSIX status only after a signed 0..=255 check. Out-of-range values call the runtime logic-trap
+//! route instead of being truncated. This is an ABI convention, not signature validation or
+//! alternate-exit handling. The incipit always attempts token installation; the runtime's
 //! one-time token storage keeps the first installed vocabulary across repeated calls.
 //!
 //! Emission interns token bytes and mutates module declarations/definitions, returning `Decline`
@@ -118,19 +117,6 @@ pub(super) fn define_entry_shims(
                 builder.switch_to_block(valid_block);
                 status = builder.ins().ireduce(types::I32, code);
             }
-        } else if mode == EntryMode::InProcess {
-            // A host JIT invocation is an executable run, not a no-op object library: match the
-            // runner's pre-execution refusal when the MIR program has no declared entry.
-            let message = radix_mir::names::NO_ENTRY_FUNCTION;
-            let data = state.string_data(message.as_bytes())?;
-            let global = state.module.declare_data_in_func(data, builder.func);
-            let pointer = builder.ins().symbol_value(state.pointer, global);
-            let length = builder
-                .ins()
-                .iconst(types::I64, i64::try_from(message.len()).unwrap_or(0));
-            let trap = state.runtime_id(&abi::TRAP)?;
-            let trap_ref = state.module.declare_func_in_func(trap, builder.func);
-            builder.ins().call(trap_ref, &[arena, pointer, length]);
         }
         // A device-session route finishes before the status leaves: flush launched work,
         // surface an unhandled recoverable fault, and release the session. The bridge
