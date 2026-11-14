@@ -22,11 +22,12 @@ remain mechanically easy to match.
   discard semantics; only introduce an internal target name when an adapter
   must forward that otherwise-discarded value.
 
-The prefix rule applies to parameters and locals only. Do not rename fields,
-function names, type names or modules with it: fields are serialization keys,
-and functions/types/modules are caller-visible names with separate API and
-export rules. Target-specific reserved-name tables may remain only for those
-non-binding positions that still need escaping. Diagnostics and runtime
+The prefix rule applies to value parameters and locals only. Do not rename
+fields, generic type parameters, function names, type names or modules with it:
+fields are serialization keys, generic parameters use their target type-name
+policy, and functions/types/modules are caller-visible names with separate API
+and export rules. Target-specific reserved-name tables may remain only for
+those non-binding positions that still need escaping. Diagnostics and runtime
 messages should display the original source spelling, not `p_`/`l_` names.
 
 ## Call-site and presentation rules

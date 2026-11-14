@@ -124,8 +124,10 @@ present, not just for reserved words, builtins or names that shadow generated
 helpers. It keeps bindings distinct from target keywords, builtins and emitter
 runtime names, and prefix-plus-original-name is injective. A target may still
 sanitize characters or resolve collisions when its identifier rules require
-it; name policies for fields, functions, types and modules are separate because
-those names are serialized keys or caller-visible API.
+it; name policies for fields, generic type parameters, functions, types and
+modules are separate: fields are serialization keys, generic parameters use
+their target type-name policy, and functions/types/modules are caller-visible
+API.
 
 Swift has two-name parameter declarations: retain the authored external label
 and use `label p_name: Type` internally, so callers continue to write
