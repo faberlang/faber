@@ -27,7 +27,7 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Linkage, Module, default_libcall_names};
-use handroll::FxHashMap;
+use handroll::{FxHashMap, FxHashSet};
 use radix_lexer::Interner;
 use radix_lexer::Symbol;
 use radix_mir::{
@@ -632,6 +632,12 @@ struct KernelLowerer<'a, 'f> {
     /// Folded bodies route tensor parameters through synthetic tensor
     /// locals; each alias records the parameter local it currently names.
     tensor_aliases: FxHashMap<MirLocalId, MirLocalId>,
+    /// Bindings proven writable by an emitted cell store. This is a descriptor fact, not a
+    /// control-flow fact: scratch starts as the launch snapshot even if a store is skipped.
+    writable_bindings: FxHashSet<usize>,
+    /// Launch-invariant current-view pointers, selected once in the entry block rather than
+    /// on every lane's cell load.
+    current_pointers: FxHashMap<usize, Value>,
     /// Immutable expression DAGs for straight-line whole-tensor values.
     tensor_values: FxHashMap<SlotKey, std::rc::Rc<tensor_lower::TensorExpression>>,
     /// Block-local scalarized aggregate fields, including index tuples.
@@ -832,6 +838,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             slots,
             tensors,
             tensor_aliases: FxHashMap::default(),
+            writable_bindings: FxHashSet::default(),
+            current_pointers: FxHashMap::default(),
             tensor_values: FxHashMap::default(),
             aggregates: FxHashMap::default(),
             text_values: FxHashMap::default(),
@@ -891,6 +899,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.lane_end_param = Some(params[1]);
         self.args_ptr = Some(params[2]);
         self.status_ptr = Some(params[4]);
+        self.select_current_pointers();
         // Scalar parameters are launch-invariant: decode once per chunk.
         let scalar_seeds: Vec<(MirLocalId, usize)> = self
             .params
@@ -938,6 +947,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         self.status_ptr = Some(status);
         if self.takes_args {
             self.args_ptr = Some(params[params.len() - 2]);
+            self.select_current_pointers();
         }
         let mut next = 0usize;
         for param in &self.function.params {
@@ -3766,11 +3776,13 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
 
     // ---- Tensor cell access ----
 
-    /// Checked flat load: `0 <= index < total elements`, like `value_at`.
+    /// Checked flat load: `0 <= index < total elements`, like `value_at`. A writable binding's
+    /// private scratch is the current storage, so a lane sees its own earlier writes; read-only
+    /// bindings continue to read the immutable launch snapshot.
     fn load_tensor_cell(&mut self, binding: &TensorBinding, index: Value) -> Scalar {
         let total = self.total_elements(binding);
         self.bounds_guard(index, total);
-        let address = self.cell_address_read(binding, index);
+        let address = self.cell_address_current(binding, index);
         let value = self.load_cell(binding.codec, address);
         (value, cell_carrier(binding.codec))
     }
@@ -3780,6 +3792,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     fn store_tensor_cell(&mut self, binding: &TensorBinding, index: Value, value: Value) {
         let total = self.total_elements(binding);
         self.bounds_guard(index, total);
+        self.writable_bindings.insert(binding.binding);
         let address = self.cell_address_scratch(binding, index);
         match binding.codec {
             CellCodec::Bf16 => {
@@ -3802,10 +3815,35 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         }
     }
 
-    /// Address of cell `index` in the launch snapshot view.
-    fn cell_address_read(&mut self, binding: &TensorBinding, index: Value) -> Value {
-        let read_ptr = self.binding_read_ptr(binding.binding);
-        self.cell_address(read_ptr, binding.codec, index)
+    /// Select each tensor's current storage once per native call. Read-only bindings retain
+    /// their launch snapshot; writable bindings start with an identical private scratch copy.
+    fn select_current_pointers(&mut self) {
+        for binding in 0..self.bindings.len() {
+            if !matches!(
+                self.bindings[binding],
+                BindingFact::Tensor { .. } | BindingFact::Output { .. }
+            ) {
+                continue;
+            }
+            let read = self.binding_read_ptr(binding);
+            let scratch = self.binding_scratch_ptr(binding);
+            let null = self.builder.ins().iconst(self.pointer, 0);
+            let writable = self.builder.ins().icmp(IntCC::NotEqual, scratch, null);
+            let base = self.builder.ins().select(writable, scratch, read);
+            self.current_pointers.insert(binding, base);
+        }
+    }
+
+    /// Address of a cell in the current tensor view. Indexed stores require writable scratch;
+    /// resolve those bindings statically so their reads and writes use the identical base. This
+    /// avoids a pointer select in the hot path and lets Cranelift forward same-cell stores.
+    /// Other bindings (including captured helper inputs) use the descriptor's current view.
+    fn cell_address_current(&mut self, binding: &TensorBinding, index: Value) -> Value {
+        if self.writable_bindings.contains(&binding.binding) {
+            return self.cell_address_scratch(binding, index);
+        }
+        let base = self.current_pointers[&binding.binding];
+        self.cell_address(base, binding.codec, index)
     }
 
     /// Address of cell `index` in the write target's scratch.
