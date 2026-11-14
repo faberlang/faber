@@ -1521,7 +1521,8 @@ pub const INF_TO_INT: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I64, I64],
     ret: Some(I64),
 };
-/// An inf in the exact unsigned 64-bit range; status 0 means success and 6 means out of range.
+/// An inf as an unsigned 64-bit value, returned as its raw i64 bits. Sets
+/// [`PARSE_STATUS`] to 0 on success or 6 when negative or above `u64::MAX`.
 pub const INF_TO_U64: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_inf_to_u64",
     params: &[Ptr],

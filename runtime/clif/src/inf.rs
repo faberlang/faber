@@ -573,7 +573,7 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_to_int(
     }
 }
 
-/// An inf in the exact unsigned 64-bit range; status 0 means success, 6 means out of range.
+/// An inf as an unsigned 64-bit value carried in the i64 bit pattern; status 0 means success, 6 means out of range.
 ///
 /// # Safety
 ///

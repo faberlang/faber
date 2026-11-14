@@ -96,7 +96,11 @@ fn typed_tuple_display_preserves_nested_tuple_identity() {
         &[(TAG_TEXT, text as i64), (TAG_TUPLE, nested as i64)],
     );
     assert_eq!(
-        format!("{} {}", tokens().tuple, list_text(unsafe { list_ref(tuple) })),
+        format!(
+            "{} {}",
+            tokens().tuple,
+            list_text(unsafe { list_ref(tuple) })
+        ),
         "tuple [\"a\", tuple [0.5, true]]"
     );
 }
@@ -113,6 +117,22 @@ fn duplicate_preserves_optional_tuple_payloads() {
     let copied = duplicate(arena, TAG_OPT, original as i64) as *const Present;
     assert_ne!(unsafe { (*copied).bits }, tuple as i64);
     assert_eq!(unsafe { (*copied).tag }, TAG_TUPLE);
+}
+
+#[test]
+fn inf_to_u64_checks_the_full_unsigned_range() {
+    let arena = crate::test_arena_ptr();
+    let maximum =
+        unsafe { inf::__faber_clif_v1_inf_digits(arena, text_new(arena, b"18446744073709551615")) };
+    let converted = unsafe { inf::__faber_clif_v1_inf_to_u64(arena, maximum) };
+    assert_eq!(u64::from_ne_bytes(converted.to_ne_bytes()), u64::MAX);
+    assert_eq!(PARSE_STATUS.load(std::sync::atomic::Ordering::Relaxed), 0);
+
+    for digits in [b"18446744073709551616".as_slice(), b"-1"] {
+        let value = unsafe { inf::__faber_clif_v1_inf_digits(arena, text_new(arena, digits)) };
+        assert_eq!(unsafe { inf::__faber_clif_v1_inf_to_u64(arena, value) }, 0);
+        assert_eq!(PARSE_STATUS.load(std::sync::atomic::Ordering::Relaxed), 6);
+    }
 }
 
 #[test]
