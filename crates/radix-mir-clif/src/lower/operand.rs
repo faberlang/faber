@@ -33,6 +33,10 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Fit typed elements, retaining bits patterns and float rounding.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "contextual integer literals round into the destination float cell"
+    )]
     pub(super) fn element_operand(
         &mut self,
         operand: &MirOperand,
@@ -76,8 +80,22 @@ impl FunctionLower<'_, '_> {
             let value = self.coerce(value, have, rep)?;
             return Ok((value, rep));
         }
-        let (value, have) = self.scalar(operand)?;
-        let value = self.coerce(value, have, rep)?;
+        // MIR may use an integer literal for a numeric default or a bounds-fault sentinel.
+        // Only constants have contextual cross-family stores; named integer values still need
+        // an explicit conversion, so do not broaden `coerce`.
+        let contextual_float = match operand {
+            MirOperand::Constant(super::MirConstant::Int(value)) => Some(*value as f64),
+            MirOperand::Constant(super::MirConstant::UInt(value)) => Some(*value as f64),
+            _ => None,
+        };
+        let value = if rep == Rep::Float
+            && let Some(value) = contextual_float
+        {
+            self.builder.ins().f64const(value)
+        } else {
+            let (value, have) = self.scalar(operand)?;
+            self.coerce(value, have, rep)?
+        };
         if rep == Rep::Float {
             let value = self.round_float_cell(value, element)?;
             return Ok((value, rep));

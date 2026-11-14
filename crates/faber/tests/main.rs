@@ -50,6 +50,7 @@ mod norma_trap_message_test;
 mod norma_value_missing_key_test;
 mod norma_vector_test;
 mod public_cut_target_gate_test;
+mod reduction_jit_test;
 mod run_default_engine_test;
 mod run_host_tensor_jit_test;
 mod run_integration_test;

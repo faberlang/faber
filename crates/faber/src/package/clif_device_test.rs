@@ -835,6 +835,61 @@ fn tensor_extrema_keep_nonzero_ties_and_order_adjacent_values() {
 }
 
 #[test]
+fn tensor_extremum_bridge_folds_cells_and_returns_identity_for_empty_input() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-extremum-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let tensor_handle_for = |values, shape| {
+            let value = tensor_value_kind(values, Some(DenseKind::F64), shape, Span::default())
+                .expect("float tensor");
+            with_bridge(arena, |state| {
+                let Value::Tensor(tensor) = value else {
+                    panic!("tensor carrier");
+                };
+                tensor_handle(state, &tensor)
+            })
+        };
+        let nonempty = tensor_handle_for(
+            vec![Value::Float(-3.0), Value::Float(5.0), Value::Float(1.25)],
+            vec![3],
+        );
+        let empty = tensor_handle_for(Vec::new(), vec![0]);
+        let identity_value = 2.5_f64;
+        let identity = faber_rt_clif::__faber_clif_v1_opt_some(
+            arena,
+            abi::TAG_FLOAT as i32,
+            i64::from_ne_bytes(identity_value.to_bits().to_ne_bytes()),
+        );
+        // SAFETY: all handles and the optional payload belong to this live arena.
+        unsafe {
+            let maximum = tensor_extremum(arena, nonempty, 1, identity);
+            assert_eq!(
+                f64::from_bits(faber_rt_clif::__faber_clif_v1_opt_bits(arena, maximum) as u64),
+                5.0
+            );
+            let empty_result = tensor_extremum(arena, empty, 1, identity);
+            assert_eq!(empty_result, identity);
+            assert_eq!(
+                f64::from_bits(faber_rt_clif::__faber_clif_v1_opt_bits(arena, empty_result) as u64),
+                identity_value
+            );
+        }
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime C ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+#[test]
 fn reshape_shares_storage_and_materialize_owns_a_logical_copy() {
     unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
         // SAFETY: run_program supplies its live root arena.
@@ -1247,3 +1302,5 @@ unsafe extern "C" fn tensor_index_view_entry(arena: *const std::ffi::c_void) -> 
     BRIDGE.with(|bridge| drop(bridge.borrow_mut().take()));
     status
 }
+#[path = "clif_reduction_timing_test.rs"]
+mod reduction_timing_tests;

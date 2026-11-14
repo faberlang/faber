@@ -200,6 +200,9 @@ fn fake_faber(dir: &Path, behavior: &str) -> PathBuf {
         "engine-refuse" => {
             "#!/bin/sh\necho 'error[ENGINE001:refused] refusing to run on the MIR interpreter: clif-jit declined: unsupported runtime call' >&2\nexit 69\n"
         }
+        "jit-refuse-reference-run" => {
+            "#!/bin/sh\nif [ \"$3\" = reference ]; then echo hello; exit 0; fi\necho 'compilation failed' >&2\nexit 65\n"
+        }
         "run" => "#!/bin/sh\necho hello\nexit 0\n",
         // Write fixed bytes to the last program argument: the resolved file-oracle path.
         "write" => "#!/bin/sh\nfor last; do :; done\nprintf 'sliced' > \"$last\"\nexit 0\n",
@@ -519,4 +522,46 @@ fn clif_jit_target_forwards_a_pinned_device_mode_before_the_input() {
             "/d/main.fab"
         ]
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn check_only_libraries_require_no_entry_and_valid_mir() {
+    for lower_exit in [0, 65] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let faber = dir.path().join("faber");
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$PWD/commands\"\nif [ \"$1\" = check ]; then exit {lower_exit}; fi\nif [ \"$3\" = reference ]; then echo '{no_entry}' >&2; exit 70; fi\necho 'compilation failed' >&2\nexit 65\n",
+            no_entry = radix_mir::names::NO_ENTRY_FUNCTION,
+        );
+        fs::write(&faber, script).expect("write fake faber");
+        fs::set_permissions(&faber, fs::Permissions::from_mode(0o755)).expect("chmod");
+        let mut case = running_case(dir.path());
+        let expectation = case.expect.as_mut().expect("expectation");
+        expectation.check_only = true;
+        expectation.stdout = None;
+        let row = run_case(&case, &faber);
+        assert_eq!(row["status"], if lower_exit == 0 { "pass" } else { "fail" });
+        assert_eq!(row["phase"], "lower");
+        assert_eq!(row["lower_exit"], lower_exit);
+        let commands = fs::read_to_string(dir.path().join("commands")).expect("command log");
+        let commands: Vec<_> = commands.lines().collect();
+        assert_eq!(commands.len(), 3);
+        assert!(commands[0].starts_with("run --target clif-jit --device cpu "));
+        assert!(commands[1].starts_with("run --device reference "));
+        assert!(commands[2].starts_with("check --lower --target runner "));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn successful_reference_execution_never_replaces_a_jit_refusal() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let faber = fake_faber(dir.path(), "jit-refuse-reference-run");
+    let mut case = running_case(dir.path());
+    case.expect.as_mut().expect("expectation").check_only = true;
+    let row = run_case(&case, &faber);
+    assert_eq!(row["status"], "fail");
+    assert!(row.get("lower_command").is_none());
+    assert_eq!(row["exit"], 65);
 }

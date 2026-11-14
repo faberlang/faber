@@ -21,8 +21,10 @@
 //! A refusal is a failure unless the case's known-results pin is a diagnostic `known-fail` whose
 //! fragment the refusal carries (or a tested rejection); run-output pins cannot be satisfied by a
 //! refusal. An `ENGINE001`/`ENGINE002` interpreter refusal is judged the same way, never passed.
-//! Otherwise the parent's runner judges compare the captured result. Fixture, launch, and timeout
-//! errors fail their case rather than aborting the suite.
+//! Otherwise the parent's runner judges compare the captured result. A check-only library may
+//! use the shared no-entry probe and validated-MIR check; neither probe output nor a successful
+//! reference execution can replace a failed native execution of a program with an entry.
+//! Fixture, launch, and timeout errors fail their case rather than aborting the suite.
 //! Stdout receives case rows and one summary; stderr receives a human summary. A failing or wholly
 //! inapplicable run exits 1; a run with only accepted expected failures can still return normally.
 
@@ -210,8 +212,9 @@ fn refusal_reason(output: &Output) -> String {
 /// when those stages complete; early harness errors carry total time only.
 ///
 /// A refusal goes to `judge_refusal`; all other results use the parent's pass or known-failure
-/// judge. Sharing those judges does not include the runner lane's library-shaped `check --lower`
-/// retry: this lane always makes only one native JIT attempt.
+/// judge. A failed check-only library may use the shared library detour: the reference probe
+/// must independently report no entry, then `check --lower` must validate its MIR. Program output
+/// from that probe never supplies the verdict, and a program with an entry keeps its JIT failure.
 fn run_case(case: &Case, faber: &Path) -> Value {
     let started = Instant::now();
     let Some(outcome) = case.target.outcome.judged() else {
@@ -286,7 +289,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     };
     let (status, reason) = file_output.judge(case, status, reason);
     let compare_ms = ms(comparing);
-    json!({
+    let mut row = json!({
         "schema": 1,
         "type": "case",
         "case": case.id,
@@ -296,7 +299,12 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         "command": {"argv": argv, "cwd": case.dir},
         "exit": output.status.code(),
         "timing_ms": {"read": read_ms, "run": run_ms, "compare": compare_ms, "total": ms(started)}
-    })
+    });
+    // Only pass expectations can take this route. A stale expected-failure pin must still fail
+    // until it is removed, and an executable program must still run on the native JIT.
+    super::external::lower_library_detour(case, faber, &mut row, matches!(outcome, Judged::Pass));
+    row["timing_ms"]["total"] = json!(ms(started));
+    row
 }
 
 /// Judge output classified as a compile refusal, returning status and an optional explanation.

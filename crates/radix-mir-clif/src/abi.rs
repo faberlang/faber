@@ -1953,6 +1953,13 @@ pub mod device {
         params: &[I64, I64],
         ret: Some(I64),
     };
+    /// Fold max (1) or min (0) over logical cells as binary64. Empty tensors
+    /// return the supplied optional identity; nonempty tensors return a present result.
+    pub const TENSOR_EXTREMUM: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_extremum",
+        params: &[I64, I32, Ptr],
+        ret: Some(Ptr),
+    };
     /// Apply a unary tensor operation with an explicit output backing kind:
     /// (handle, operation code, dense kind) -> handle. Codes 0..18 are the
     /// catalogued tensor math functions (0..=17); 100..101 are relu and gelu,
@@ -2610,6 +2617,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_SET,
     device::TENSOR_COPY_INTO,
     device::TENSOR_SUM,
+    device::TENSOR_EXTREMUM,
     device::TENSOR_EMPTY,
     device::TENSOR_EXTENT,
     device::TENSOR_LENGTH,

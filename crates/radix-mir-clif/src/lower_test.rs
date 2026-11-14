@@ -2841,3 +2841,46 @@ fn ledger_literals_index_store_lookup_and_equality_lower_to_ordered_runtime() {
         );
     }
 }
+
+#[test]
+fn tensor_extremum_reductions_lower_through_the_optional_result_bridge() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(float, extent)));
+    let optional_float = MirType::semantic(types.intern(Type::Option(float)));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, tensor), local(1, optional_float)],
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::Collection(MirCollectionOp::TensorMax),
+            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+            Some(MirPlace::local(MirLocalId(1))),
+            optional_float,
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let route = crate::capability::DeviceRoute::default();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: Some(&route),
+    };
+    let bytes = lower_program(&input).expect("tensor extrema lower to the host bridge");
+    let symbol = crate::abi::device::TENSOR_EXTREMUM.name;
+    assert!(
+        bytes
+            .windows(symbol.len())
+            .any(|window| window == symbol.as_bytes())
+    );
+}

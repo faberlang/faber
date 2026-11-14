@@ -433,3 +433,103 @@ fn tensor_linear_index_rejects_out_of_bounds() {
         );
     }
 }
+
+#[test]
+fn tensor_extrema_preserve_empty_identities_and_ignore_nan_like_the_runner() {
+    let arena = arena();
+    let empty = f64_tensor(arena, 0.0, &[0]);
+    let identity = crate::__faber_clif_v1_opt_some(arena, TAG_FLOAT, 0.5_f64.to_bits() as i64);
+    // SAFETY: live tensor and optional handles in the test arena.
+    unsafe {
+        assert!(
+            super::__faber_clif_v1_tensor_extremum(arena, empty, 1, std::ptr::null()).is_null()
+        );
+        assert_eq!(
+            super::__faber_clif_v1_tensor_extremum(arena, empty, 0, identity),
+            identity
+        );
+        let tensor = f64_tensor(arena, f64::NAN, &[3]);
+        __faber_clif_v1_tensor_set(
+            arena,
+            tensor,
+            shape_list(arena, &[1]),
+            TAG_FLOAT,
+            4.0_f64.to_bits() as i64,
+        );
+        __faber_clif_v1_tensor_set(
+            arena,
+            tensor,
+            shape_list(arena, &[2]),
+            TAG_FLOAT,
+            (-2.0_f64).to_bits() as i64,
+        );
+        for (maximum, expected) in [(1, 4.0_f64), (0, -2.0_f64)] {
+            let result = super::__faber_clif_v1_tensor_extremum(arena, tensor, maximum, identity);
+            let bits = crate::__faber_clif_v1_opt_bits(arena, result);
+            assert_eq!(f64::from_bits(bits as u64).to_bits(), expected.to_bits());
+        }
+    }
+}
+
+#[test]
+fn tensor_float_division_broadcasts_and_keeps_ieee_zero_behavior() {
+    let arena = arena();
+    let tensor = f64_tensor(arena, 6.0, &[2]);
+    // SAFETY: live tensor handle; scalar cells carry binary64 bits.
+    unsafe {
+        let result = __faber_clif_v1_tensor_lift(
+            arena,
+            3,
+            19,
+            tensor,
+            TAG_FLOAT,
+            3.0_f64.to_bits() as i64,
+            1,
+        );
+        assert_eq!(element(arena, result, &[0]).to_bits(), 2.0_f64.to_bits());
+        let result = __faber_clif_v1_tensor_lift(arena, 3, 19, tensor, TAG_FLOAT, 0, 1);
+        assert_eq!(
+            element(arena, result, &[1]).to_bits(),
+            f64::INFINITY.to_bits()
+        );
+    }
+}
+
+/// The linked runtime uses the same one-dispatch-per-operation contract as the JIT bridge.
+#[test]
+#[ignore = "paired linked-runtime tensor throughput probe"]
+fn floating_lift_throughput() {
+    let arena = arena();
+    for (op, expected) in [(0, 9.0_f64), (1, 3.0), (2, 18.0), (3, 2.0)] {
+        let input = f64_tensor(arena, 6.0, &[65_536]);
+        let mut samples = Vec::new();
+        for sample in 0..12 {
+            let start = std::time::Instant::now();
+            // SAFETY: the test arena, tensor, and broadcast cell remain live.
+            let result = unsafe {
+                __faber_clif_v1_tensor_lift(
+                    arena,
+                    op,
+                    19,
+                    input,
+                    TAG_FLOAT,
+                    3.0_f64.to_bits() as i64,
+                    1,
+                )
+            };
+            let elapsed = start.elapsed().as_nanos();
+            assert_eq!(
+                element(arena, result, &[65_535]).to_bits(),
+                expected.to_bits()
+            );
+            if sample > 1 {
+                samples.push(elapsed);
+            }
+        }
+        samples.sort_unstable();
+        eprintln!(
+            "LIFT_TIMING op={op} cells=65536 median_ns={}",
+            samples[samples.len() / 2]
+        );
+    }
+}

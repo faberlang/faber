@@ -1308,6 +1308,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
             tensor_materialize as *const u8,
         ),
         (device::TENSOR_SUM.name, tensor_sum as *const u8),
+        (device::TENSOR_EXTREMUM.name, tensor_extremum as *const u8),
         (
             device::SPARSE_NONZERO_COUNT.name,
             sparse_nonzero_count as *const u8,
@@ -2401,6 +2402,50 @@ unsafe extern "C" fn sparse_nonzero_count(arena: *const Arena, handle: i64) -> i
     })
 }
 
+/// Fold logical cells in runner order; identity is used only if the tensor is empty.
+///
+/// # Safety
+///
+/// `handle` names a live tensor; `identity` is null or a live optional float cell.
+unsafe extern "C" fn tensor_extremum(
+    arena: *const Arena,
+    handle: i64,
+    maximum: i32,
+    identity: *const faber_rt_clif::Present,
+) -> *const faber_rt_clif::Present {
+    // SAFETY: the run's arena is live for the duration of the call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        let tensor = lookup_tensor(arena, state, handle);
+        let tensor = tensor.borrow();
+        let values =
+            tensor
+                .logical_values()
+                .unwrap_or_else(|| match tensor.take_residency_error() {
+                    Some(error) => fail_run(arena, state, &error),
+                    None => trap(arena, "tensor logical layout is invalid"),
+                });
+        let mut values = values.iter();
+        let Some(first) = values.next() else {
+            return identity;
+        };
+        let mut result = value_as_float(arena, first);
+        for value in values {
+            let value = value_as_float(arena, value);
+            result = if maximum != 0 {
+                result.max(value)
+            } else {
+                result.min(value)
+            };
+        }
+        faber_rt_clif::__faber_clif_v1_opt_some(
+            arena,
+            i32::try_from(abi::TAG_FLOAT).unwrap_or_else(|_| trap(arena, "invalid float cell tag")),
+            i64::from_ne_bytes(result.to_bits().to_ne_bytes()),
+        )
+    })
+}
+
 /// One bridge lift operand: a broadcast scalar cell, or a tensor's owned logical data.
 enum LiftOperand {
     Scalar(Value),
@@ -2860,6 +2905,24 @@ unsafe extern "C" fn tensor_method(
     })
 }
 
+/// Apply one floating operator to all cells after selecting it once for the whole lift.
+/// Monomorphized operators keep division out of the existing add/subtract/multiply cell loops.
+fn lift_float_values(
+    arena: &Arena,
+    kind_code: i64,
+    left: &[f64],
+    right: &[f64],
+    count: usize,
+    operator: impl Fn(f64, f64) -> f64,
+) -> Vec<Value> {
+    (0..count)
+        .map(|index| {
+            let value = operator(left[index], right[index]);
+            lift_result_value(arena, kind_code, Some(value), None)
+        })
+        .collect()
+}
+
 /// Apply one elementwise operator over a tensor and a tensor or broadcast scalar:
 /// (op, left tag, left bits, right tag, right bits, result element kind) -> handle.
 ///
@@ -2880,7 +2943,7 @@ unsafe extern "C" fn tensor_lift(
     let arena = unsafe { &*arena };
     let kind_code = kind;
     let kind = kind_from_code(arena, kind_code);
-    if !matches!(op, 0..=2) {
+    if !matches!(op, 0..=3) || (op == 3 && !matches!(kind, DenseKind::F32 | DenseKind::F64)) {
         trap(arena, "device bridge tensor lift operator");
     }
     let op = op;
@@ -2920,17 +2983,12 @@ unsafe extern "C" fn tensor_lift(
         let data: Vec<Value> = if float_domain {
             let left = lift_floats(arena, &left, count);
             let right = lift_floats(arena, &right, count);
-            (0..count)
-                .map(|index| {
-                    let (a, b) = (left[index], right[index]);
-                    let value = match op {
-                        0 => a + b,
-                        1 => a - b,
-                        _ => a * b,
-                    };
-                    lift_result_value(arena, kind_code, Some(value), None)
-                })
-                .collect()
+            match op {
+                0 => lift_float_values(arena, kind_code, &left, &right, count, |a, b| a + b),
+                1 => lift_float_values(arena, kind_code, &left, &right, count, |a, b| a - b),
+                2 => lift_float_values(arena, kind_code, &left, &right, count, |a, b| a * b),
+                _ => lift_float_values(arena, kind_code, &left, &right, count, |a, b| a / b),
+            }
         } else {
             let overflow = || trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW);
             let left = lift_ints(arena, &left, count);

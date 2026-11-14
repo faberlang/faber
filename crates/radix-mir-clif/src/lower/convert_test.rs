@@ -767,8 +767,8 @@ fn narrow_tensor_host_backing_does_not_claim_a_dense_byte_codec() {
     let byte = table.bits(BitsWidth::B8);
     let bytes = table.array(byte);
     for (width, code) in [
-        (NumericWidth::I8, crate::abi::device::TENSOR_KIND_I8),
-        (NumericWidth::I16, crate::abi::device::TENSOR_KIND_I16),
+        (NumericWidth::I8, crate::abi::device::DENSE_KIND_I64),
+        (NumericWidth::I16, crate::abi::device::DENSE_KIND_I64),
         (NumericWidth::U16, crate::abi::device::TENSOR_KIND_U16),
     ] {
         let element = table.sized_numeric(Primitive::Numerus, width);

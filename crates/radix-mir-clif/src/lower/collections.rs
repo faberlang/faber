@@ -400,6 +400,48 @@ impl FunctionLower<'_, '_> {
                 let count = self.call_runtime(&abi::device::TENSOR_LENGTH, &[handle])?;
                 self.finish_collection(destination, (count, Rep::Int))
             }
+            (MirCollectionOp::TensorMax | MirCollectionOp::TensorMin, Rep::Tensor) => {
+                if !(1..=2).contains(&args.len()) {
+                    return Err(Decline::new("tensor extremum arity"));
+                }
+                let identity = if let Some(identity) = args.get(1) {
+                    let float =
+                        MirType::semantic(self.state.input.types.primitive(Primitive::Fractus));
+                    let (value, rep) = self.element_operand(identity, float)?;
+                    self.wrap_some(value, rep)?
+                } else {
+                    self.builder.ins().iconst(types::I64, 0)
+                };
+                let maximum = self
+                    .builder
+                    .ins()
+                    .iconst(types::I32, i64::from(op == MirCollectionOp::TensorMax));
+                let result = self
+                    .call_runtime(&abi::device::TENSOR_EXTREMUM, &[handle, maximum, identity])?
+                    .ok_or_else(|| Decline::new("tensor extremum result"))?;
+                let Some(destination) = destination else {
+                    return Ok(());
+                };
+                let (_, rep) = self.place_slot(destination)?;
+                let destination_ty = self.place_type(destination)?;
+                let payload_ty = match resolve(self.state.input.types, destination_ty.semantic_id())
+                {
+                    Type::Option(inner) => MirType::semantic(*inner),
+                    _ => destination_ty,
+                };
+                // The bridge always returns a binary64 box; do not reinterpret it as
+                // integer bits even when the source tensor has integer elements.
+                if rep_of(self.state.input.types, payload_ty)? != Rep::Float {
+                    return Err(Decline::new("non-floating tensor extremum result"));
+                }
+                let result = self.coerce(result, Rep::Opt, rep)?;
+                let result = if rep == Rep::Float {
+                    self.round_float_cell(result, self.place_type(destination)?)?
+                } else {
+                    result
+                };
+                self.define_result(destination, Some(result), rep)
+            }
             (MirCollectionOp::Sum, Rep::Tensor) => {
                 let element = self.tensor_element_type(receiver)?;
                 let element_ty = MirType::semantic(element);

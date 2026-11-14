@@ -801,6 +801,43 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_sum(
     }
 }
 
+/// Fold max/min in row-major order, using the optional identity only for empty tensors.
+///
+/// # Safety
+///
+/// `handle` names a live tensor; `identity` is null or a live optional float cell.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_extremum(
+    arena: *const Arena,
+    handle: i64,
+    maximum: i32,
+    identity: *const crate::Present,
+) -> *const crate::Present {
+    // SAFETY: live arena and tensor handle for the call.
+    let tensor = unsafe { host(arena) }.get(handle);
+    let number = |offset| {
+        tensor.float_at(offset).unwrap_or_else(|| {
+            #[allow(clippy::cast_precision_loss)]
+            tensor.int_at(offset).map_or_else(
+                || exit_trap("tensor extremum element type", TrapKind::ProgramLogic),
+                |value| value as f64,
+            )
+        })
+    };
+    if tensor.cells.is_empty() {
+        return identity;
+    }
+    let mut result = number(0);
+    for offset in 1..tensor.cells.len() {
+        result = if maximum != 0 {
+            result.max(number(offset))
+        } else {
+            result.min(number(offset))
+        };
+    }
+    crate::__faber_clif_v1_opt_some(arena, TAG_FLOAT, result.to_bits() as i64)
+}
+
 /// Copy a tensor's logical cells into a fresh list tagged for its element type.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_tensor_flatten(
@@ -956,6 +993,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_bytes(
 const LIFT_ADD: i64 = 0;
 const LIFT_SUB: i64 = 1;
 const LIFT_MUL: i64 = 2;
+const LIFT_DIV: i64 = 3;
 
 /// One lift operand: a broadcast scalar cell, or a tensor's owned data.
 enum Operand {
@@ -1009,6 +1047,25 @@ unsafe fn operand(arena: *const Arena, tag: i32, bits: i64) -> Operand {
     }
 }
 
+/// Select a floating operator once, then walk the cells without per-cell opcode dispatch.
+fn lift_float_cells(
+    alloc: RegionAllocator,
+    kind: DenseKind,
+    left: &[f64],
+    right: &[f64],
+    count: usize,
+    operator: impl Fn(f64, f64) -> f64,
+) -> RegionVec<u64> {
+    from_fn(alloc, count, |index| {
+        let value = operator(left[index], right[index]);
+        match kind {
+            DenseKind::F32 => u64::from((value as f32).to_bits()),
+            DenseKind::F64 => value.to_bits(),
+            _ => exit_trap("tensor lift result kind", TrapKind::ProgramLogic),
+        }
+    })
+}
+
 /// Apply one elementwise operator over a tensor and a tensor or broadcast scalar.
 ///
 /// Two tensors must share one shape, as the interpreter's lift requires; a
@@ -1030,7 +1087,9 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_lift(
     kind: i64,
 ) -> i64 {
     let kind = kind_from_code(kind);
-    if !matches!(op, LIFT_ADD | LIFT_SUB | LIFT_MUL) {
+    if !matches!(op, LIFT_ADD | LIFT_SUB | LIFT_MUL | LIFT_DIV)
+        || (op == LIFT_DIV && !DenseKind::is_float(kind))
+    {
         exit_trap("tensor lift operator", TrapKind::ProgramLogic);
     }
     // SAFETY: operand cells name live tensors for the call.
@@ -1063,19 +1122,12 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_lift(
     let cells = if float_domain {
         let left = float_series(&left, count);
         let right = float_series(&right, count);
-        from_fn(alloc, count, |index| {
-            let (a, b) = (left[index], right[index]);
-            let value = match op {
-                LIFT_ADD => a + b,
-                LIFT_SUB => a - b,
-                _ => a * b,
-            };
-            match kind {
-                DenseKind::F32 => u64::from((value as f32).to_bits()),
-                DenseKind::F64 => value.to_bits(),
-                _ => exit_trap("tensor lift result kind", TrapKind::ProgramLogic),
-            }
-        })
+        match op {
+            LIFT_ADD => lift_float_cells(alloc, kind, &left, &right, count, |a, b| a + b),
+            LIFT_SUB => lift_float_cells(alloc, kind, &left, &right, count, |a, b| a - b),
+            LIFT_MUL => lift_float_cells(alloc, kind, &left, &right, count, |a, b| a * b),
+            _ => lift_float_cells(alloc, kind, &left, &right, count, |a, b| a / b),
+        }
     } else {
         let left = int_series(&left, count);
         let right = int_series(&right, count);

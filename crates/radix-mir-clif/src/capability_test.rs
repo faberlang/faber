@@ -780,6 +780,36 @@ fn host_tensor_route_admits_arithmetic_and_refuses_other_lifts() {
 }
 
 #[test]
+fn host_tensor_route_admits_reductions_with_optional_results() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(float, extent)));
+    let optional_float = MirType::semantic(types.intern(Type::Option(float)));
+    let route = crate::capability::DeviceRoute::default();
+
+    for op in [MirCollectionOp::TensorMax, MirCollectionOp::TensorMin] {
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, tensor), local(1, optional_float)],
+            temps: Vec::new(),
+            statements: vec![runtime_call(
+                MirIntrinsic::Collection(op),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                optional_float,
+            )],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: ty(&types, Primitive::Vacuum),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        let routed = crate::capability::classify_with_types_and_device(&program, &types, &route);
+        assert!(routed.is_capable(), "route admits {op:?}: {routed:?}");
+    }
+}
+
+#[test]
 fn aggregate_construction_names_gap() {
     let types = TypeTable::new();
     let number = ty(&types, Primitive::Numerus);

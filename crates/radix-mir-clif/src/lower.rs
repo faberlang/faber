@@ -416,11 +416,10 @@ pub(crate) fn dense_vector_lanes(table: &TypeTable, element: TypeId) -> Option<(
 pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     match resolve(table, element) {
         Type::Primitive(Primitive::Textus) => Some(abi::device::TENSOR_KIND_TEXT),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8) => {
-            Some(abi::device::TENSOR_KIND_I8)
-        }
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I16) => {
-            Some(abi::device::TENSOR_KIND_I16)
+        // Signed narrow cells are range-checked at MIR stores; keep the sign-extended
+        // integer carrier so reductions can widen every term before accumulating.
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::I16) => {
+            Some(abi::device::DENSE_KIND_I64)
         }
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16) => {
             Some(abi::device::TENSOR_KIND_U16)

@@ -1185,7 +1185,7 @@ fn replace_c_no_entry_main_with_empty(code: &str) -> Option<String> {
     Some(adjusted)
 }
 
-/// Re-judge an external result as library-shaped when the target pin says that successful checks
+/// Re-judge a native or external result as library-shaped when the target pin says that successful checks
 /// suffice, but only after the runner independently refuses the source for lacking an entry.
 /// Target emitters/build tools do not reliably preserve that MIR diagnostic; the runner's refusal
 /// is compiler-originated and precedes program execution for entry-less inputs. For inputs with
@@ -1194,7 +1194,7 @@ fn replace_c_no_entry_main_with_empty(code: &str) -> Option<String> {
 /// pin also opts a successful external run into the detour; case-wide `check_only` keeps the
 /// failure-only fallback so unrelated compile-only cases are not probed after every successful
 /// execution.
-fn lower_library_detour(case: &Case, faber: &Path, row: &mut Value, allowed: bool) {
+pub(super) fn lower_library_detour(case: &Case, faber: &Path, row: &mut Value, allowed: bool) {
     let target_scoped_check_only = case
         .target
         .expect
