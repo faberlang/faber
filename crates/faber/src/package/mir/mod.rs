@@ -1406,7 +1406,7 @@ on the CPU device",
             .map_err(|message| vec![mir_diag(input, message)])?;
     }
     #[cfg(not(all(feature = "device", feature = "mir-metal")))]
-    let _ = (device, &emissions, &units_for_kir);
+    drop((device, emissions, units_for_kir));
     if matches!(
         backend,
         super::device::DeviceImageBackend::MetalSpanned
