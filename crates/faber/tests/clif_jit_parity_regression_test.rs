@@ -634,3 +634,45 @@ fn exact_decimal_float_order_matches_the_behavior_oracle() {
     assert_eq!(jit.stdout, runner.stdout);
     assert_eq!(jit.stdout, b"verum\nfalsum\nfalsum\nverum\n");
 }
+
+/// Exercise the actual programs, including cases whose corpus metadata is check-only.
+#[test]
+fn tensor_behavior_programs_match_the_reference_runner() {
+    for case in [
+        "corpus/behavior/tensor/batched-masked-softmax-decode-shape-typechecks/main.fab",
+        "corpus/behavior/tensor/batched-masked-softmax-prefill-shape-typechecks/main.fab",
+        "corpus/behavior/tensor/dense-tensor-to-sparsa-and-back-preserves-shape-and-nonzero-count/main.fab",
+        "corpus/behavior/tensor/expression-shape-hole-is-admitted-in-reshape-shape-slot/main.fab",
+        "corpus/behavior/tensor/runner-runs-tensor-arithmetic-reduction-fixture/main.fab",
+        "corpus/behavior/tensor/runner-runs-tensor-math-functions-fixture/main.fab",
+        "corpus/behavior/tensor/runner-runs-tensor-shape-fixture/main.fab",
+        "corpus/behavior/tensor/runner-runs-tensor-textus-fixture/main.fab",
+        "corpus/behavior/tensor/sparsa-sugar-typechecks-with-intrinsics/main.fab",
+        "corpus/behavior/tensor/tensor-arithmetic-expanded-operands-preserve-result-shape/main.fab",
+        "corpus/behavior/tensor/tensor-arithmetic-mixed-width-result-narrows-at-the-store/main.fab",
+        "corpus/behavior/tensor/tensor-expande-allows-inserted-and-singleton-stretch-axes/main.fab",
+        "corpus/behavior/tensor/tensor-forma-infers-output-shape/main.fab",
+        "corpus/behavior/tensor/tensor-reduction-media-fractus-f32-keeps-width/main.fab",
+        "corpus/behavior/tensor/tensor-reduction-media-numerus-family-returns-f64/main.fab",
+        "corpus/behavior/tensor/tensor-row-major-iteration/main.fab",
+        "corpus/behavior/tensor/tensor-sectio-infers-axis-zero-slice-shape/main.fab",
+        "corpus/behavior/tensor/tensor-sectio-on-inferred-reduction-output-slices-the-kept-axis/main.fab",
+        "corpus/behavior/tensor/tensor-sectio-step-infers-strided-axis-zero-shape/main.fab",
+        "corpus/behavior/tensor/tensor-store-narrowing-fitting-twin-stores/main.fab",
+        "corpus/behavior/tensor/tensor-store-narrowing-traps-at-the-store/main.fab",
+    ] {
+        let source = root().join(case);
+        let runner = run(&source, "runner");
+        let jit = run(&source, "clif-jit");
+        assert_eq!(jit.status.code(), runner.status.code(), "{case}: {jit:?}");
+        assert_eq!(jit.stdout, runner.stdout, "{case}: native output parity");
+        if case.contains("traps-at-the-store") {
+            assert!(
+                String::from_utf8_lossy(&jit.stderr).contains("does not fit in `i8`"),
+                "{jit:?}"
+            );
+        } else {
+            assert!(jit.status.success(), "{case}: {jit:?}");
+        }
+    }
+}
