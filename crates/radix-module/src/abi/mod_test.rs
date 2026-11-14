@@ -34,6 +34,7 @@ fn payload_symbol_rows_match_const_declarations() {
     assert_eq!(row_for("SYMBOL_INIT"), Some(host_abi::SYMBOL_INIT));
     assert_eq!(row_for("SYMBOL_TEXT_CONCAT"), Some(host_abi::SYMBOL_TEXT_CONCAT));
     assert_eq!(row_for("SYMBOL_PROGRAM_ENTRY"), Some(host_abi::SYMBOL_PROGRAM_ENTRY));
+    assert_eq!(row_for("SYMBOL_AD_ROUTES_REGISTER"), Some(host_abi::SYMBOL_AD_ROUTES_REGISTER));
     assert_eq!(row_for("SYMBOL_PROGRAM_ENTRY"), Some("__faber_program_entry_v1"));
     assert_eq!(row_for("SYMBOL_GRADIENT_CREATE"), Some(host_abi::SYMBOL_GRADIENT_CREATE));
     assert_eq!(
@@ -72,6 +73,23 @@ fn payload_enum_rows_match_const_declarations() {
     assert_eq!(row_for("VALUE_KIND_I64"), Some(host_abi::VALUE_KIND_I64));
     assert_eq!(row_for("VALUE_KIND_VALOR"), Some(host_abi::VALUE_KIND_VALOR));
     assert_eq!(row_for("VALUE_KIND_ASCII"), Some(host_abi::VALUE_KIND_ASCII));
+
+    let ad_value_kind = payload
+        .enums
+        .iter()
+        .find(|family| family.family == "ad_value_kind")
+        .expect("ad_value_kind family is reported");
+    assert_eq!(ad_value_kind.type_alias, "FaberRtAdValueKindV1");
+    assert_eq!(ad_value_kind.repr, "i32");
+    assert_eq!(ad_value_kind.rows.len(), host_abi::AD_VALUE_KIND_ROWS.len());
+    for (name, value) in host_abi::AD_VALUE_KIND_ROWS {
+        let row = ad_value_kind
+            .rows
+            .iter()
+            .find(|row| row.name == *name)
+            .expect("ad-value kind row has a payload entry");
+        assert_eq!(row.value, *value, "mismatch for {name}");
+    }
 }
 
 #[test]

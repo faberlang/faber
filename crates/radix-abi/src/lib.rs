@@ -573,6 +573,8 @@ abi_string_family! {
         // recovery for stream extraction.
         SYMBOL_SERMO_OPEN = "__faber_rt_v1_sermo_open",
         SYMBOL_SERMO_SET_OPENER = "__faber_rt_v1_sermo_set_opener",
+        // `(ctx, rows, count) -> status`: install emitted @ ad route adapters for this program.
+        SYMBOL_AD_ROUTES_REGISTER = "__faber_rt_v1_ad_routes_register",
         SYMBOL_SERMO_MATERIALIZE_TEXT = "__faber_rt_v1_sermo_materialize_text",
         SYMBOL_SERMO_MATERIALIZE_VALOR = "__faber_rt_v1_sermo_materialize_valor",
         SYMBOL_SERMO_MATERIALIZE_I64_OR = "__faber_rt_v1_sermo_materialize_i64_or",
@@ -710,6 +712,21 @@ abi_enum_family! {
         VALUE_KIND_ASCII = 18,
         // Pointer-carried arbitrary-precision Numerus (`Magnus`) handle.
         VALUE_KIND_MAGNUS = 19,
+    }
+}
+
+abi_enum_family! {
+    AD_VALUE_KIND_ROWS: type FaberRtAdValueKindV1 = i32 {
+        // The route handler has no opener or returns vacuum.
+        AD_VALUE_KIND_NONE = 0,
+        // Signed 64-bit Faber numerus.
+        AD_VALUE_KIND_I64 = 1,
+        // 64-bit IEEE Faber fractus.
+        AD_VALUE_KIND_F64 = 2,
+        // Logical boolean (the LLVM callback carrier is i1).
+        AD_VALUE_KIND_I1 = 3,
+        // UTF-8 text, carried as a byte pointer and length.
+        AD_VALUE_KIND_TEXT = 4,
     }
 }
 
