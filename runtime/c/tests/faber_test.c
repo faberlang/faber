@@ -437,6 +437,18 @@ int main(int argc, char **argv) {
 
     /* POSIX-backed regex matching, finding, and splitting. */
     {
+        static const char *const consentit_patterns[] = {
+            "\\d+", "^Roma", "three\\.js", "mori.*deferred", "href=.*canonical",
+            "\\s+", "\\{.*\"manual\""
+        };
+        static const char *const consentit_matches[] = {
+            "abc123", "Romae", "import 'three.js'", "mori \"deferred pending\"",
+            "href=\"/en/canonical/\"", "a  b", "{\"manual\": 1}"
+        };
+        static const char *const consentit_misses[] = {
+            "abc", "in Roma", "threejs", "mori done", "href=\"/other/\"", "ab",
+            "{\"auto\": 1}"
+        };
         static const char *const edge_want[] = {"", "a", ""};
         static const char *const adjacent_want[] = {"a", "", "b"};
         static const char *const empty_pattern_want[] = {"", "a", "b", "c", ""};
@@ -479,6 +491,18 @@ int main(int argc, char **argv) {
         faber_match *lazy_found = lazy_before_alternative->translated == NULL
                                       ? NULL
                                       : faber_regex_find(&arena, lazy_before_alternative, "aaa");
+        for (size_t consentit_index = 0;
+             consentit_index < sizeof consentit_patterns / sizeof consentit_patterns[0];
+             ++consentit_index) {
+            faber_regex *pattern = faber_regex_from_text(&arena, consentit_patterns[consentit_index]);
+            if (pattern->error != NULL ||
+                !faber_regex_matches(pattern, consentit_matches[consentit_index]) ||
+                faber_regex_matches(pattern, consentit_misses[consentit_index])) {
+                fprintf(stderr, "FAIL regex consentit matcher pattern [%s]\n",
+                        consentit_patterns[consentit_index]);
+                failures++;
+            }
+        }
         if (!faber_regex_matches(digits, order) || faber_regex_matches(digits, "nothing")) {
             fprintf(stderr, "FAIL regex matching\n");
             failures++;

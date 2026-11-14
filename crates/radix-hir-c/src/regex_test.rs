@@ -89,6 +89,24 @@ fn closure_regex_replace_emits_match_accessors() {
 }
 
 #[test]
+fn consentit_emits_the_shared_regex_matcher() {
+    let code = program(
+        "regex_consentit.fab",
+        r#"+++ toml
+locale = "la"
+
++++ faber
+incipit {
+    sit regex digits ← "\\d+" ↦ regex
+    nota digits.consentit("abc123")
+    nota digits.consentit("abc")
+}"#,
+    );
+    assert!(code.contains("#include \"faber_regex.h\""), "{code}");
+    assert!(code.contains("faber_regex_matches("), "{code}");
+}
+
+#[test]
 fn regex_matching_finding_and_split_emit_runtime_calls() {
     let code = program(
         "regex_matching.fab",
