@@ -215,6 +215,25 @@ impl TypeTableSnapshot {
         &self.indices
     }
 
+    /// Re-intern type- and index-parameter symbols through `remap`, slot-in-place.
+    ///
+    /// Both parameter forms live in the semantic type table but their `Symbol` values belong to
+    /// the source interner. Rehoming the interner without this pass can make a generic metadata
+    /// parameter resolve to an unrelated spelling in the destination interner while type IDs
+    /// still point at the source symbols.
+    pub fn remap_param_symbols(&mut self, mut remap: impl FnMut(LexSymbol) -> LexSymbol) {
+        for ty in &mut self.types {
+            if let Type::Param(symbol) = ty {
+                *symbol = remap(*symbol);
+            }
+        }
+        for index in &mut self.indices {
+            if let IndexExpr::Param(symbol) = index {
+                *symbol = remap(*symbol);
+            }
+        }
+    }
+
     /// Re-intern `Type::Record` field-name symbols through `remap`,
     /// slot-in-place.
     ///

@@ -25,6 +25,32 @@ use crate::{
 };
 
 #[test]
+fn snapshot_remaps_type_and_index_parameter_symbols_in_place() {
+    let mut types = TypeTable::new();
+    let type_param = types.intern(Type::Param(radix_lexer::Symbol(10)));
+    let index_param = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(10)));
+
+    let mut snapshot = types.snapshot();
+    snapshot.remap_param_symbols(|symbol| {
+        if symbol == radix_lexer::Symbol(10) {
+            radix_lexer::Symbol(12)
+        } else {
+            symbol
+        }
+    });
+    let remapped = TypeTable::from_snapshot(snapshot).expect("remapped snapshot is valid");
+
+    assert_eq!(
+        remapped.get(type_param),
+        &Type::Param(radix_lexer::Symbol(12))
+    );
+    assert_eq!(
+        remapped.get_index(index_param),
+        &IndexExpr::Param(radix_lexer::Symbol(12))
+    );
+}
+
+#[test]
 fn tensor_edge_policy_markers_keep_compiler_identity_and_are_non_value_types() {
     let mut types = TypeTable::new();
     let clamp = types.tensor_edge_policy(BuiltinTensorEdgePolicy::Clamp);

@@ -168,7 +168,7 @@ fn run_fmir_text_image_for_faber<H: Host + ?Sized>(
     radix::program::mir::run_package_fmir_text_image(image, &super::mir::faber_mir_seams(), host)
 }
 
-fn run_mir_for_faber<H: Host + ?Sized>(
+pub(super) fn run_mir_for_faber<H: Host + ?Sized>(
     config: &Config,
     input: &Path,
     host: &mut H,

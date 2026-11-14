@@ -87,6 +87,10 @@ pub(super) struct RemappedValidation {
     variant_field_order: HashMap<DefId, Vec<Symbol>>,
     /// Owned diagnostic/display spellings keyed by remapped nominal or variant definitions.
     display_names: HashMap<DefId, String>,
+    /// Compiler-owned conversation carrier definitions in the destination nominal namespace.
+    sermo_def: Option<DefId>,
+    meus_def: Option<DefId>,
+    tuus_def: Option<DefId>,
     /// Generic struct parameter symbols in binding order; empty means no parameters.
     struct_type_params: HashMap<DefId, Vec<Symbol>>,
     /// Struct → the contracts its `implet` clause names, both sides in the
@@ -172,6 +176,9 @@ impl RemappedValidation {
                 .entry(*def)
                 .or_insert_with(|| name.clone());
         }
+        self.sermo_def = self.sermo_def.or(other.sermo_def);
+        self.meus_def = self.meus_def.or(other.meus_def);
+        self.tuus_def = self.tuus_def.or(other.tuus_def);
         for (def, params) in &other.struct_type_params {
             self.struct_type_params
                 .entry(*def)
@@ -229,6 +236,9 @@ impl RemappedValidation {
         for (def, name) in &self.display_names {
             context.display_names.insert(*def, name.clone());
         }
+        context.sermo_def = context.sermo_def.or(self.sermo_def);
+        context.meus_def = context.meus_def.or(self.meus_def);
+        context.tuus_def = context.tuus_def.or(self.tuus_def);
         for (def, params) in &self.struct_type_params {
             context
                 .struct_type_params
@@ -701,6 +711,9 @@ fn collect_remapped_validation(
         remap_variant_def,
         &mut out,
     );
+    out.sermo_def = source.sermo_def.map(remap_nominal_def);
+    out.meus_def = source.meus_def.map(remap_nominal_def);
+    out.tuus_def = source.tuus_def.map(remap_nominal_def);
     for (def, sig) in &source.functions {
         let mut sig = sig.clone();
         rewrite_type_id(&mut sig.return_ty, type_rewrites);
@@ -2935,6 +2948,12 @@ fn rewrite_validation_def_ids(
             .entry(remap_nominal(enum_def))
             .or_insert_with(|| variants.into_iter().map(remap_variant).collect());
     }
+    // The conversation-owner identities are validation metadata too. They must
+    // follow their struct types into the package's canonical nominal namespace,
+    // or linked MIR has canonical receiver DefIds but source-local expected IDs.
+    context.sermo_def = context.sermo_def.map(remap_nominal);
+    context.meus_def = context.meus_def.map(remap_nominal);
+    context.tuus_def = context.tuus_def.map(remap_nominal);
     context.rebuild_variant_positions();
 }
 
@@ -3153,11 +3172,12 @@ fn import_shape_size_index(
 /// Re-intern executable and validation/capture text into the entry interner, then revalidate.
 ///
 /// Use the post-lowering source interner: runtime text may not exist in the analyzed interner.
-/// Record-field names also live in the type arena, so they are remapped in a slot-preserving
-/// snapshot before validation. The context receives an owned destination-interner clone;
-/// `lowered.interner` remains the source for the later template pass. This is an intermediate
-/// carrier state: use the validation context's interner for rewritten executable text, not the
-/// still-source `lowered.interner`. Apply the template pass once with that source interner.
+/// Record-field and type/index-parameter symbols live in the semantic type arena, so they are
+/// remapped in a slot-preserving snapshot before validation. The context receives an owned
+/// destination-interner clone; `lowered.interner` remains the source for the later template pass.
+/// This is an intermediate carrier state: use the validation context's interner for rewritten
+/// executable text, not the still-source `lowered.interner`. Apply the template pass once with
+/// that source interner.
 ///
 /// # Errors
 ///
@@ -3222,25 +3242,29 @@ fn remap_lowered_program_text_symbols<'a>(
             .map(|(name, ty)| (remap_metadata_symbol(name, source, target), ty))
             .collect();
     }
-    // Record field identities are the one field population that lives in the
-    // TYPE ARENA (`Type::Record`), not in the metadata maps above: remap their
-    // name symbols through the same source→target text mapping so the
-    // re-validation below resolves the record aggregates and `args.<field>`
-    // projections this remap just re-interned (mounted-command CLI records —
-    // the hazard `selected_cli_dispatch_function` documents for command
-    // symbols). The snapshot rebuild keeps every `TypeId` slot-in-place, so
-    // the program's still-source type ids resolve unchanged.
-    let has_records = (0..context.types.type_count()).any(|index| {
+    // Rehome symbols embedded in both record and parameter types. The field and generic-parameter
+    // side tables above are already re-interned; leaving the semantic `Type::Param` / `IndexExpr::Param`
+    // symbols source-local while switching the context interner below makes generic validation
+    // bind against unrelated destination symbols. The snapshot rewrite preserves every arena slot.
+    let has_embedded_symbols = (0..context.types.type_count()).any(|index| {
         matches!(
             context
                 .types
                 .get(TypeId(u32::try_from(index).unwrap_or(u32::MAX))),
-            Type::Record(_)
+            Type::Record(_) | Type::Param(_)
+        )
+    }) || (0..context.types.index_count()).any(|index| {
+        matches!(
+            context.types.get_index(radix_module::semantic::IndexId(
+                u32::try_from(index).unwrap_or(u32::MAX),
+            )),
+            IndexExpr::Param(_)
         )
     });
-    if has_records {
+    if has_embedded_symbols {
         let mut snapshot = context.types.snapshot();
         snapshot.remap_record_field_symbols(|symbol| remap_symbol(symbol, source, target));
+        snapshot.remap_param_symbols(|symbol| remap_symbol(symbol, source, target));
         let remapped_types = TypeTable::from_snapshot(snapshot)
             .map_err(|message| vec![mir_lowering_diag(diagnostic_path, message)])?;
         context = context.with_owned_types(remapped_types);
@@ -3814,7 +3838,7 @@ fn rewrite_lowered_struct_defs<'a>(
     lowered
 }
 
-/// Rewrite struct-constructor and custom tensor-edge-policy nominal IDs in a body.
+/// Rewrite struct-constructor, custom tensor-edge-policy, and receive/cursor frame nominal IDs.
 ///
 /// Function/source IDs and semantic types are separate identities and are not changed here.
 fn rewrite_function_struct_defs(function: &mut MirFunction, struct_remap: &HashMap<DefId, DefId>) {
@@ -3828,16 +3852,25 @@ fn rewrite_function_struct_defs(function: &mut MirFunction, struct_remap: &HashM
                         aggregate.kind = MirAggregateKind::Struct(*rewritten);
                     }
                 }
-                MirStatementKind::RuntimeCall { call, .. } => {
-                    if let MirIntrinsic::TensorLimes(radix_mir::MirEdgePolicy::Custom {
+                MirStatementKind::RuntimeCall { call, .. } => match &mut call.intrinsic {
+                    MirIntrinsic::TensorLimes(radix_mir::MirEdgePolicy::Custom {
                         policy_def,
                         ..
-                    }) = &mut call.intrinsic
-                        && let Some(rewritten) = struct_remap.get(policy_def)
-                    {
-                        *policy_def = *rewritten;
+                    }) => {
+                        if let Some(rewritten) = struct_remap.get(policy_def) {
+                            *policy_def = *rewritten;
+                        }
                     }
-                }
+                    MirIntrinsic::Sermo(
+                        radix_mir::MirSermoOp::Receive { frame }
+                        | radix_mir::MirSermoOp::Cursor { frame },
+                    ) => {
+                        if let Some(rewritten) = struct_remap.get(frame) {
+                            *frame = *rewritten;
+                        }
+                    }
+                    _ => {}
+                },
                 MirStatementKind::Assign { .. } | MirStatementKind::Call { .. } => {}
             }
         }
