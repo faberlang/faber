@@ -2811,9 +2811,11 @@ impl Emitter<'_> {
     /// Raw-bits complement is width-preserving and handled before integer promotion;
     /// other raw-bits unary operations reject. Integer negation and complement fold when
     /// known, otherwise use capped or modular-wide helpers rather than signed C overflow.
-    /// Decimal and float negation delegate to their carrier helpers. Logical negation
-    /// requires a truth carrier. All successful runtime forms preserve the operand effect;
-    /// bad carriers, unsupported bits operations, and out-of-cap integer folds reject.
+    /// An out-of-cap constant complement reaches the helper too, so the runner's run-time
+    /// `numerus overflow` is not converted into an emission refusal. Decimal and float negation
+    /// delegate to their carrier helpers. Logical negation requires a truth carrier. All
+    /// successful runtime forms preserve the operand effect; bad carriers and unsupported bits
+    /// operations reject.
     fn unary(&mut self, op: HirUnOp, operand: &HirExpression) -> Result<Operand, CodegenError> {
         let bits_width = operand
             .ty
@@ -2887,7 +2889,12 @@ impl Emitter<'_> {
                     .with_effect(inner.effect));
                 }
                 if let Some(value) = inner.constant {
-                    return self.int(!value);
+                    let folded = !value;
+                    if (CAP_MIN..=CAP_MAX).contains(&folded) {
+                        return self.int(folded);
+                    }
+                    // The runner faults with `numerus overflow` while evaluating
+                    // an out-of-cap complement; preserve that run-time failure.
                 }
                 self.support.need(Helper::Bitwise);
                 Ok(
@@ -3261,11 +3268,12 @@ impl Emitter<'_> {
     }
 
     /// Fold integer arithmetic when both values are known, otherwise select runtime helpers.
-    /// `wide` selects modular intermediate helpers only on the runtime path; folded results
-    /// still pass through `int` and its cap. With two constants, an `i128` overflow and a
-    /// result outside the cap reject, while a constant zero divisor reaches the runtime
-    /// helper and faults as the runner does. Both operands must be integer carriers;
-    /// earlier dispatch owns text concatenation, decimal operations, and float arithmetic.
+    /// `wide` selects modular intermediate helpers on the runtime path; folded results
+    /// still pass through `int` and its cap. With two constants, an `i128` overflow or
+    /// result outside the cap goes through the runtime helper (and faults there for plain
+    /// numerus); a zero divisor also reaches its runner-matching helper. Both operands must
+    /// be integer carriers; earlier dispatch owns text concatenation, decimal operations,
+    /// and float arithmetic.
     fn arithmetic(
         &mut self,
         op: HirBinOp,
@@ -3306,10 +3314,12 @@ impl Emitter<'_> {
             return self.runtime_arithmetic(op, helper, name, l, r, wide);
         }
         match fold(a, b) {
-            Some(value) => self.int(value),
-            None => Err(unsupported(
-                "integer constant beyond the 64-bit representation cap",
-            )),
+            Some(value) if (CAP_MIN..=CAP_MAX).contains(&value) => self.int(value),
+            // The runner evaluates an exact overflow and faults with
+            // `numerus overflow`; folding must not turn that run-time behavior
+            // into an emission refusal. This also preserves the modular-wide
+            // path, where a later wrapping store may still produce a value.
+            _ => self.runtime_arithmetic(op, helper, name, l, r, wide),
         }
     }
 
@@ -3419,9 +3429,10 @@ impl Emitter<'_> {
     /// Bitwise `∧ ∨ ⊻` and the shifts `⇐ ⇒`. All of them are exact and
     /// range-checked on the ordinary integer path, so there is no `int64_t` fast path:
     /// two's complement on the exact window can leave the cap. `wide` selects modular
-    /// runtime helpers; a constant pair still folds through the capped backstop. Failed
-    /// folds reject at emission time; dynamic bad counts and out-of-cap ordinary results
-    /// trap in runtime helpers. Non-integer carriers and unrelated operators reject.
+    /// runtime helpers; a constant pair still folds through the capped backstop. A shift
+    /// pair the folder cannot represent reaches the helper and keeps the runner's run-time
+    /// fault; dynamic bad counts and out-of-cap ordinary results trap there too. Non-integer
+    /// carriers and unrelated operators reject.
     fn bitwise(
         &mut self,
         op: HirBinOp,

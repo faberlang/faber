@@ -3,12 +3,13 @@
 
 use crate::test_support::{emitted, rejected};
 
+// `numerus-overflow.fab` is the oracle: `max * max` reaches the runner's
+// `numerus overflow` trap. A constant fold must emit the checked helper, not
+// refuse the program before it runs.
 #[test]
-fn integer_beyond_the_representation_cap() {
-    assert_eq!(
-        rejected("main {\n    let int a ← 9223372036854775807\n    print a * a\n}"),
-        "integer constant beyond the 64-bit representation cap"
-    );
+fn integer_fold_overflow_reaches_the_runtime_helper() {
+    let code = emitted("main {\n    let int a ← 9223372036854775807\n    print a * a\n}");
+    assert!(code.contains("faber_mul("), "{code}");
 }
 
 // A constant zero divisor is a run-time fault, not an emission refusal: the

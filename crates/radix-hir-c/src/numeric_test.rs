@@ -37,6 +37,25 @@ fn bitwise_constant_folds_with_the_cap() {
     assert!(code.contains("-INT64_C(1)"), "{code}");
 }
 
+// `shift-unmasked.fab` establishes that counts are not masked. A nonzero
+// left shift past the exact-integer cap instead faults at run time with
+// `numerus overflow`; the emitter must retain the helper call.
+#[test]
+fn overflowing_constant_shift_reaches_the_runtime_helper() {
+    let code =
+        emitted("main {\n    let int one ← 1\n    let int count ← 127\n    print one ⇐ count\n}");
+    assert!(code.contains("faber_shl("), "{code}");
+}
+
+// The complement is a constant fold too. `¬u64::MAX` falls below the exact
+// carrier cap, so it follows the same runner `numerus overflow` path as the
+// `max * max` oracle rather than being an emission-time refusal.
+#[test]
+fn out_of_cap_constant_complement_reaches_the_runtime_helper() {
+    let code = emitted("main {\n    let u64 full ← 18446744073709551615\n    print ¬ full\n}");
+    assert!(code.contains("faber_bit_not("), "{code}");
+}
+
 #[test]
 fn integer_methods_use_the_exact_helpers() {
     let code = emitted(
