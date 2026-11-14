@@ -331,7 +331,7 @@ pub extern "C" fn __faber_clif_v1_wide_mul(
     let product = join_wide(a_low, a_high).checked_mul(join_wide(b_low, b_high));
     match product {
         Some(value) if (EXACT_MIN..=EXACT_MAX).contains(&value) => return_wide(value),
-        _ => exact_trap("numerus overflow"),
+        _ => exact_trap(trap_text::NUMERUS_OVERFLOW),
     }
 }
 
@@ -2558,14 +2558,15 @@ pub unsafe extern "C" fn __faber_clif_v1_text_replace(
 /// `list` is a live runtime list of integers.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_list_sum_i64(
-    arena: *const Arena,
+    _arena: *const Arena,
     list: *const List,
 ) -> i64 {
     let mut total: i64 = 0;
     for &(_, bits) in &unsafe { list_ref(list) }.items {
-        match total.checked_add(bits) {
-            Some(next) => total = next,
-            None => unsafe { __faber_clif_v1_trap(arena, c"numerus overflow".as_ptr().cast(), 16) },
+        if let Some(next) = total.checked_add(bits) {
+            total = next;
+        } else {
+            exact_trap(trap_text::NUMERUS_OVERFLOW);
         }
     }
     total
@@ -2578,16 +2579,14 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sum_i64(
 /// `list` is a live runtime list of unsigned integers represented by their exact `u64` bits.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_list_sum_u64(
-    arena: *const Arena,
+    _arena: *const Arena,
     list: *const List,
 ) -> i64 {
     let mut total = 0_u64;
     for &(_, bits) in &unsafe { list_ref(list) }.items {
         total = total
             .checked_add(u64::from_ne_bytes(bits.to_ne_bytes()))
-            .unwrap_or_else(|| unsafe {
-                __faber_clif_v1_trap(arena, c"numerus overflow".as_ptr().cast(), 16)
-            });
+            .unwrap_or_else(|| exact_trap(trap_text::NUMERUS_OVERFLOW));
     }
     i64::from_ne_bytes(total.to_ne_bytes())
 }

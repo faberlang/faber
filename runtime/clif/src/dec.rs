@@ -27,7 +27,7 @@ pub(crate) struct Dec {
 }
 
 fn overflow<T>() -> T {
-    exact_trap("numerus overflow")
+    exact_trap(trap_text::NUMERUS_OVERFLOW)
 }
 
 fn division<T>() -> T {
