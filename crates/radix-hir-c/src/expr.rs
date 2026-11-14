@@ -570,6 +570,11 @@ impl Emitter<'_> {
                     _ => self.empty_list(expr),
                 }
             }
+            HirExpressionKind::Reduction {
+                op: radix_hir::HirReductionOp::ArgMax | radix_hir::HirReductionOp::ArgMin,
+                filum: None,
+                ..
+            } => self.tensor_arg_extremum_reduction(expr),
             HirExpressionKind::Reduction { filum: Some(_), .. } => self.grid_float_reduction(expr),
             HirExpressionKind::Reduction { .. } => self.range_sum_reduction(expr),
             HirExpressionKind::Array(elements) => {
@@ -1788,7 +1793,7 @@ impl Emitter<'_> {
             Value::List(elem) | Value::Set(elem) => self.elem_list_c_pointer(elem)?,
             Value::Tensor(elem) => {
                 self.need_class(Ty::Tensor(elem));
-                self.c_type(Ty::Tensor(elem))?
+                format!("{} ", self.c_type(Ty::Tensor(elem))?)
             }
             Value::Vector(elem, width) => {
                 self.need_class(Ty::Vector(elem, width));
@@ -3345,6 +3350,97 @@ impl Emitter<'_> {
             }
             _ => Err(unsupported("conversion between value classes")),
         }
+    }
+
+    /// Emit a flat tensor arg-extremum scan for the scalar C route. NaNs lose to
+    /// every number, all-NaN input keeps index zero, and strict comparisons preserve
+    /// the first index on ties. The optional result carrier handles a possibly empty
+    /// source; rank-one nonempty source types use a plain integer result.
+    fn tensor_arg_extremum_reduction(
+        &mut self,
+        expression: &HirExpression,
+    ) -> Result<Operand, CodegenError> {
+        let HirExpressionKind::Reduction {
+            op,
+            source,
+            coordinates,
+            group,
+            filum,
+            binding,
+            body,
+            identity,
+            ..
+        } = &expression.kind
+        else {
+            return Err(unsupported("tensor arg-extremum outside its reduction"));
+        };
+        if !matches!(
+            op,
+            radix_hir::HirReductionOp::ArgMax | radix_hir::HirReductionOp::ArgMin
+        ) || !coordinates.is_empty()
+            || group.is_some()
+            || filum.is_some()
+            || binding.is_some()
+            || body.is_some()
+            || identity.is_some()
+        {
+            return Err(unsupported("tensor arg-extremum outside the flat C subset"));
+        }
+        let mut tensor = self.expr(source)?;
+        let Value::Tensor(elem @ (TensorElem::Float | TensorElem::Float32)) = tensor.value else {
+            return Err(unsupported("tensor arg-extremum outside f32/f64"));
+        };
+        let result = expression
+            .ty
+            .map(|ty| classify(self.types, ty))
+            .transpose()?
+            .ok_or_else(|| unsupported("tensor arg-extremum without a result type"))?;
+        let optional = match result {
+            Ty::Int => false,
+            Ty::Opt(Inner::Int) => true,
+            _ => {
+                return Err(unsupported(
+                    "tensor arg-extremum result outside integer index",
+                ));
+            }
+        };
+
+        self.support.need(Helper::Tensor(elem.family()));
+        self.support.need_ints();
+        self.need_class(Ty::Tensor(elem));
+        if optional {
+            self.need_class(Ty::Opt(Inner::Int));
+        }
+        let prelude = self.bind(&mut tensor)?;
+        let n = self.temps;
+        self.temps += 1;
+        let found = format!("faber_found{n}");
+        let winner = format!("faber_winner{n}");
+        let index = format!("faber_index{n}");
+        let candidate = format!("faber_candidate{n}");
+        let best = format!("faber_best{n}");
+        let operator = if *op == radix_hir::HirReductionOp::ArgMax {
+            ">"
+        } else {
+            "<"
+        };
+        let text = format!(
+            "(__extension__ ({{ bool {found} = false; int64_t {winner} = 0; {cell} {best} = 0; for (size_t {index} = 0; {index} < {tensor}.storage->length; ++{index}) {{ {cell} {candidate} = {tensor}.storage->data[{index}]; if (!{found} || (isnan({best}) ? !isnan({candidate}) : (!isnan({candidate}) && {candidate} {operator} {best}))) {{ {found} = true; {winner} = (int64_t){index}; {best} = {candidate}; }} }} {result}; }}))",
+            cell = elem.c_type(),
+            tensor = tensor.text,
+            result = if optional {
+                format!("((faber_opt_i64){{{found}, {winner}}})")
+            } else {
+                winner.clone()
+            }
+        );
+        let text = crate::expr::wrap(&prelude, &text);
+        let value = if optional {
+            Value::Opt(Inner::Int)
+        } else {
+            Value::Int
+        };
+        Ok(Operand::new(text, value).with_effect(true))
     }
 
     /// Emit the C-supported scalar range-sum reduction. Its term is evaluated once per

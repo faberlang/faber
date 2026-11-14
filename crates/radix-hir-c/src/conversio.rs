@@ -288,6 +288,12 @@ impl Emitter<'_> {
             .ty
             .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Tensor(_))));
         let target_is_tensor = matches!(classify(self.types, target), Ok(Ty::Tensor(_)));
+        if target_is_tensor && !source_is_tensor {
+            let Ty::Tensor(elem) = classify(self.types, target)? else {
+                return Err(unsupported("tensor conversion target"));
+            };
+            return self.tensor_from_list(source, target, elem);
+        }
         if source_is_tensor || target_is_tensor {
             return Err(unsupported(
                 "tensor conversion outside the C carrier subset",

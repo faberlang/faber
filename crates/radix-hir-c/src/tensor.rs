@@ -22,6 +22,83 @@ enum TensorCoordinates {
 }
 
 impl Emitter<'_> {
+    /// Copy a flat unbounded numeric list into a tensor with a literal shape.
+    /// The semantic conversion has already proven equal element types; this route
+    /// checks that carrier fact again and lets the tensor constructor verify the
+    /// source length against the shape at runtime.
+    pub(crate) fn tensor_from_list(
+        &mut self,
+        source: &HirExpression,
+        target: TypeId,
+        elem: TensorElem,
+    ) -> Result<Operand, CodegenError> {
+        let Some(source_ty) = source.ty else {
+            return Err(unsupported("list-to-tensor source without a resolved type"));
+        };
+        let (_, mut source_ty) = self.types.peel_access_marker(source_ty);
+        while let Type::Alias(_, inner) = self.types.get(source_ty) {
+            source_ty = *inner;
+        }
+        if !matches!(self.types.get(source_ty), Type::Array(_)) {
+            return Err(unsupported(
+                "list-to-tensor conversion outside unbounded lists",
+            ));
+        }
+        let Some(shape_id) = tensor_shape_id(self.types, target) else {
+            return Err(unsupported("list-to-tensor target without a tensor shape"));
+        };
+        let IndexExpr::Tuple(axes) = self.types.get_index(shape_id) else {
+            return Err(unsupported(
+                "list-to-tensor conversion with a non-tuple shape",
+            ));
+        };
+        let rank = axes.len();
+        let mut dimensions = Vec::with_capacity(rank);
+        for axis in axes {
+            let IndexExpr::Literal(dimension) = self.types.get_index(*axis) else {
+                return Err(unsupported(
+                    "list-to-tensor conversion with a non-literal shape",
+                ));
+            };
+            let Ok(dimension) = i64::try_from(*dimension) else {
+                return Err(unsupported(
+                    "list-to-tensor dimension outside the C shape range",
+                ));
+            };
+            dimensions.push(dimension);
+        }
+        let mut flat = self.expr(source)?;
+        let Value::List(source_elem) = flat.value else {
+            return Err(unsupported("list-to-tensor source outside list storage"));
+        };
+        if source_elem.ty() != elem.ty() {
+            return Err(unsupported("list-to-tensor element class mismatch"));
+        }
+        let effect = flat.effect;
+        let prelude = self.bind(&mut flat)?;
+        self.support.need(Helper::Tensor(elem.family()));
+        self.need_class(Ty::Tensor(elem));
+        let dimensions = if dimensions.is_empty() {
+            "NULL".to_owned()
+        } else {
+            let values = dimensions
+                .iter()
+                .map(|dimension| format!("INT64_C({dimension})"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("(int64_t[]){{{values}}}")
+        };
+        let text = format!(
+            "faber_tensor_{}_from({}->len, {}->items, {}, {})",
+            elem.marker(),
+            flat.text,
+            flat.text,
+            rank,
+            dimensions
+        );
+        Ok(Operand::new(wrap(&prelude, &text), Value::Tensor(elem)).with_effect(effect))
+    }
+
     /// Construct a zero-initialized tensor with the literal shape of its expression type.
     /// Dynamic and inferred axes are refused rather than constructing a shape-less value.
     pub(crate) fn empty_tensor(

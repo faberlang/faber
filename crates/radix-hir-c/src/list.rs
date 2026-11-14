@@ -912,6 +912,29 @@ impl Emitter<'_> {
                 Value::Truth,
             )
             .with_effect(list.effect)),
+            IntrinsicMirKind::ListExtend => {
+                let [arg] = args else {
+                    return Err(unsupported("list extend without one list"));
+                };
+                let source = self.expr(&arg.expr)?;
+                let Value::List(source_elem) = source.value else {
+                    return Err(unsupported("list extend source that is not a list"));
+                };
+                if source_elem != elem {
+                    return Err(unsupported("list extend with mismatched element classes"));
+                }
+                let mut operands = [list, source];
+                let prelude = self.sequence(&mut operands)?;
+                let [list, source] = operands;
+                self.support.need(Helper::List(elem, ListOp::Push));
+                let call = format!(
+                    "faber_list_{}_push_all(faber_a, {}, {})",
+                    self.elem_suffix(elem)?,
+                    list.text,
+                    source.text
+                );
+                Ok(Operand::new(wrap(&prelude, &call), Value::Void).with_effect(true))
+            }
             IntrinsicMirKind::Collection(MirCollectionOp::Append) => {
                 let [arg] = args else {
                     return Err(unsupported("list append without one value"));
@@ -1532,7 +1555,10 @@ impl Emitter<'_> {
                     | MirCollectionOp::RemoveLast
                     | MirCollectionOp::ReverseInPlace
             );
-        let prelude = self.sequence(&mut operands)?;
+        let mut prelude = self.sequence(&mut operands)?;
+        if matches!(op, MirCollectionOp::ArgMax | MirCollectionOp::ArgMin) {
+            prelude.push_str(&self.bind(&mut operands[0])?);
+        }
         self.support.need(Helper::List(elem, ListOp::At));
         if let Some(inner) = inner {
             self.need_class(Ty::Opt(inner));
@@ -1610,21 +1636,48 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         let o = |at: usize| operands[at].text.clone();
         Ok(match op {
-            MirCollectionOp::ArgMax | MirCollectionOp::ArgMin if elem == Elem::Int => {
-                let which = if op == MirCollectionOp::ArgMax {
-                    "argmax"
-                } else {
-                    "argmin"
-                };
+            MirCollectionOp::ArgMax | MirCollectionOp::ArgMin
+                if matches!(
+                    elem,
+                    Elem::Int
+                        | Elem::Float
+                        | Elem::Float32
+                        | Elem::Sized(_)
+                        | Elem::Modular(_)
+                        | Elem::Saturating(_)
+                ) =>
+            {
                 self.support.need_ints();
+                self.need_class(Ty::Opt(Inner::Int));
+                let cell = self.c_type(elem.ty())?;
                 let n = self.temps;
                 self.temps += 1;
-                let t = format!("faber_o{n}");
+                let found = format!("faber_found{n}");
+                let winner = format!("faber_winner{n}");
+                let index = format!("faber_index{n}");
+                let candidate = format!("faber_candidate{n}");
+                let best = format!("faber_best{n}");
+                let comparison = if matches!(elem, Elem::Float | Elem::Float32) {
+                    let operator = if op == MirCollectionOp::ArgMax {
+                        ">"
+                    } else {
+                        "<"
+                    };
+                    format!(
+                        "(isnan({best}) ? !isnan({candidate}) : (!isnan({candidate}) && {candidate} {operator} {best}))"
+                    )
+                } else {
+                    let operator = if op == MirCollectionOp::ArgMax {
+                        ">"
+                    } else {
+                        "<"
+                    };
+                    format!("{candidate} {operator} {best}")
+                };
                 let text = format!(
-                    "(__extension__ ({{ int64_t {t} = 0; bool {t}h = faber_list_i64_{which}({}, &{t}); ((faber_opt_i64){{{t}h, {t}}}); }}))",
-                    o(0)
+                    "(__extension__ ({{ bool {found} = false; int64_t {winner} = 0; {cell} {best} = 0; for (int64_t {index} = 0; {index} < {list}->len; ++{index}) {{ {cell} {candidate} = {list}->items[{index}]; if (!{found} || {comparison}) {{ {found} = true; {winner} = {index}; {best} = {candidate}; }} }} ((faber_opt_i64){{{found}, {winner}}}); }}))",
+                    list = o(0)
                 );
-                self.need_class(Ty::Opt(Inner::Int));
                 Operand::new(text, Value::Opt(Inner::Int))
             }
             _ => return self.list_query_transform(elem, op, operands),

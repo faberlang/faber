@@ -5,6 +5,28 @@ use radix_codegen_shared::HostWorkerCount;
 use std::num::NonZeroU32;
 
 #[test]
+fn flat_tensor_arg_extrema_keep_the_first_all_nan_index() {
+    let source = r#"
+fn maximum(tensor<f64, [3]> values) → int {
+    return reduce via argmax from values
+}
+fn minimum(tensor<f64, [3]> values) → int {
+    return reduce via argmin from values
+}
+main {
+    let list<f64> flat ← [nan, nan, nan]
+    let tensor<f64, [3]> values ← flat ↦ tensor<f64, [3]>
+    print maximum(values)
+    print minimum(values)
+}
+"#;
+    let code = emitted(source);
+    assert!(code.contains(".storage->data"), "{code}");
+    assert!(code.contains("isnan(faber_best"), "{code}");
+    assert_eq!(run_c(source), "0\n0\n");
+}
+
+#[test]
 fn float_grid_sum_and_product_use_the_fixed_block_fold() {
     let source = "@ public\nkernel total(tensor<f32, [4]> xs) → f32 {\n    return reduce via sum from xs at [i] thread lane let x { return x }\n}\n@ public\nkernel product(tensor<f32, [4]> xs) → f32 {\n    return reduce via product from xs at [i] thread lane let x { return x }\n}\nmain {\n    mut tensor<f32, [4]> xs ← tf32[4] {}\n    xs[[0]] ← 1.5\n    xs[[1]] ← 2.0\n    xs[[2]] ← 3.0\n    xs[[3]] ← 4.0\n    print total(xs)\n    print product(xs)\n}";
     let code = emitted(source);
