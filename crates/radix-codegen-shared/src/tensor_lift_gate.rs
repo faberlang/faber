@@ -106,17 +106,37 @@ pub fn reject_tensor_lift(
             if self.found.is_some() {
                 return;
             }
-            self.found = lifted_form(self.types, self.interner, self.target, expr)
-                .filter(|_| !emitter_owns_shaped_lift_policy(self.target))
-                .map(|(family, label)| (family, label, Operands::Scalar))
-                .or_else(|| {
-                    // Rust, Python, TypeScript and Go classify and refuse their own register forms
-                    // in their emitters, so the shared register check does not decide for them.
-                    if emitter_owns_shaped_lift_policy(self.target) {
-                        return None;
-                    }
-                    register_form(self.types, self.interner, expr)
-                });
+            let register = register_form(self.types, self.interner, expr);
+            let target_rejects_register = match self.target {
+                // Go's current carrier tests pin register comparisons, boolean logic and
+                // mask selection as fail-closed. Some lower-level emission helpers can
+                // spell these forms, but the compiler route must not expose them yet.
+                Target::HirGo => register.as_ref().is_some_and(|(_, label, _)| {
+                    matches!(
+                        label.as_str(),
+                        "<" | ">" | "≤" | "≥" | "≅" | "≇" | "et" | "aut" | "non" | "✓ ✗"
+                    )
+                }),
+                // Python's ordinary collection operators do not define lane-wise boolean
+                // logic or selection for the fixed-width register carriers.
+                Target::HirPython => register.as_ref().is_some_and(|(_, label, _)| {
+                    matches!(label.as_str(), "et" | "aut" | "non" | "✓ ✗")
+                }),
+                _ => false,
+            };
+            self.found = if target_rejects_register {
+                register.clone()
+            } else {
+                None
+            };
+            if self.found.is_none() {
+                self.found = lifted_form(self.types, self.interner, self.target, expr)
+                    .filter(|_| !emitter_owns_shaped_lift_policy(self.target))
+                    .map(|(family, label)| (family, label, Operands::Scalar));
+            }
+            if self.found.is_none() && !emitter_owns_shaped_lift_policy(self.target) {
+                self.found = register;
+            }
             if self.found.is_none() {
                 walk_expr(self, expr);
             }
