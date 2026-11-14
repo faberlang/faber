@@ -579,7 +579,15 @@ impl FunctionBuilder<'_> {
     ) -> RangeFacts {
         let step = match step {
             None => StepFact::Default,
-            Some(step) => radix_semantic::passes::const_int_value(step).map_or(StepFact::Unknown, StepFact::Literal),
+            Some(step) => radix_semantic::passes::const_int_value(step)
+                .map(StepFact::Literal)
+                .unwrap_or_else(|| {
+                    if self.lane_positive_size_parameter(step) {
+                        StepFact::ProvenPositive
+                    } else {
+                        StepFact::Unknown
+                    }
+                }),
         };
         let ascends = match (
             radix_semantic::passes::const_int_value(start),
@@ -594,6 +602,28 @@ impl FunctionBuilder<'_> {
             _ => None,
         };
         RangeFacts { step, ascends, specialize_direction: self.device_role.is_some() }
+    }
+
+    /// Whether this expression names a size parameter, or an immutable alias
+    /// of one, whose positivity follows from the currently active lane domain.
+    fn lane_positive_size_parameter(&self, expr: &HirExpression) -> bool {
+        let mut source = expr;
+        loop {
+            match &source.kind {
+                HirExpressionKind::Path(def_id) => {
+                    let parameter = if self.size_params.contains_key(def_id) {
+                        Some(*def_id)
+                    } else {
+                        self.size_parameter_aliases.get(def_id).copied()
+                    };
+                    return parameter.is_some_and(|parameter| self.lane_positive_size_params.contains(&parameter));
+                }
+                HirExpressionKind::Widen { operand, .. } | HirExpressionKind::Conversio { source: operand, .. } => {
+                    source = operand
+                }
+                _ => return false,
+            }
+        }
     }
 
     /// The least value a range end can hold, when its expression bounds it.
@@ -1063,6 +1093,8 @@ pub(super) enum StepFact {
     Default,
     /// A written literal stride.
     Literal(i128),
+    /// A size-extent stride proven positive by an active lane domain.
+    ProvenPositive,
     /// A written stride known only at run time.
     Unknown,
 }
@@ -1079,10 +1111,10 @@ pub(super) struct RangeFacts {
 }
 
 impl RangeFacts {
-    /// A written stride is a positive literal, so it needs no run-time check
-    /// (and no panic path, which a device lane kernel cannot carry).
+    /// A written stride is a positive literal or an extent proven positive in
+    /// the active lane domain, so it needs no run-time check or panic path.
     fn positive_step(self) -> bool {
-        matches!(self.step, StepFact::Literal(step) if step > 0)
+        matches!(self.step, StepFact::Literal(step) if step > 0) || matches!(self.step, StepFact::ProvenPositive)
     }
 
     /// The walk ascends with a positive stride, so it needs no sign test and

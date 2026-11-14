@@ -2278,3 +2278,174 @@ main {}
         row.failures
     );
 }
+
+#[test]
+fn stepped_size_generic_ranges_keep_lane_and_extent_bounds() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn part_f2<size N, size P, size K>(
+    tensor<f32, [K]> gpx,
+    tensor<f32, [N, K]> gpw,
+    mut tensor<f32, [N, P]> gpo
+) → void {
+    for from gpo at [i, p] thread lane let e {
+        let i32 stride ← P
+        let i32 kn ← K
+        mut f32 acc ← 0.0
+        for range p ‥ kn step stride let k {
+            acc ← acc + gpw[[i, k]] * gpx[[k]]
+            let i32 extended ← k + P + P
+            let i32 remainder ← (k + P) % P
+        }
+        gpo[[i, p]] ← acc
+    }
+}
+main {}
+",
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    assert!(
+        !fixture.diagnostics.iter().any(|error| matches!(
+            error.issue(),
+            Some("nucleum_extent_unproven" | "unproven_kernel_index")
+        )),
+        "the stepped range and tensor indexes are proven: {:?}",
+        fixture.diagnostics
+    );
+    let report = target_row(&fixture, "part_f2", Target::MirMetal);
+    assert!(report.admitted, "{:?}", report.failures);
+    assert!(
+        report.extent_conditions.iter().any(|condition| {
+            condition.minimum == i128::from(i32::MIN) && condition.maximum == i128::from(i32::MAX)
+        }),
+        "generic-to-i32 fits and symbolic address/intermediate fits are launch conditions: {report:?}"
+    );
+}
+
+#[test]
+fn lane_extent_remainder_and_generic_sum_keep_symbolic_bounds() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn lane_math<size K, size H>(
+    tensor<f32, [K, H]> input,
+    mut tensor<i32, [K, H]> output
+) → void {
+    for from input at [qd, h] thread lane let value {
+        let i32 extended ← qd + H + H
+        let i32 remainder ← qd % H
+        output[[qd, h]] ← remainder
+    }
+}
+main {}
+",
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    let row = target_row(&fixture, "lane_math", Target::MirMetal);
+    assert!(row.admitted, "{:?}", row.failures);
+    assert!(
+        row.extent_conditions
+            .iter()
+            .any(|condition| condition.range.maximum != condition.range.minimum),
+        "symbolic sums and remainder bounds are retained: {row:?}"
+    );
+    assert!(
+        !fixture.diagnostics.iter().any(|error| matches!(
+            error.issue(),
+            Some("nucleum_extent_unproven" | "unproven_kernel_index")
+        )),
+        "the lane extent proves the divisor and indexes: {:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
+fn stepped_range_and_divisor_proofs_stay_conservative_without_lane_facts() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn bad_step<size K>(tensor<f32, [K]> input, i32 step) → void {
+    for range 0 ‥ K step step let k {
+        let f32 value ← input[[k]]
+    }
+}
+
+@ kernel
+@ public
+fn bad_end<size K>(tensor<f32, [K]> input, i32 p) → void {
+    let i32 kn ← K
+    for range p ‥ kn + 1 let k {
+        let f32 value ← input[[k]]
+    }
+}
+
+@ kernel
+@ public
+fn bad_divisor<size H>(tensor<f32, [H]> input, i32 qd) → i32 {
+    let i32 result ← qd % H
+    return result
+}
+main {}
+",
+    );
+    assert!(
+        fixture
+            .diagnostics
+            .iter()
+            .any(|error| error.issue() == Some("nucleum_extent_unproven")),
+        "dynamic signed step remains unproven: {:?}",
+        fixture.diagnostics
+    );
+    let index_warnings = fixture
+        .diagnostics
+        .iter()
+        .filter(|error| error.issue() == Some("unproven_kernel_index"))
+        .count();
+    assert!(
+        index_warnings >= 1,
+        "the end-past-tensor index retains WARN033: {:?}",
+        fixture.diagnostics
+    );
+    let step = target_row(&fixture, "bad_step", Target::MirMetal);
+    assert!(
+        step.failures.iter().any(|failure| matches!(
+            failure,
+            KernelRequirementFailure::UnsupportedIntegerRange { .. }
+        )),
+        "a signed i32 step may be zero or negative: {:?}",
+        step.failures
+    );
+    let divisor = target_row(&fixture, "bad_divisor", Target::MirMetal);
+    assert!(
+        divisor.failures.iter().any(|failure| matches!(
+            failure,
+            KernelRequirementFailure::DivideByZeroPossible { .. }
+        )),
+        "an extent outside a lane domain may be zero: {:?}",
+        divisor.failures
+    );
+}
+
+#[test]
+fn unscoped_size_extent_keeps_zero_possible() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn bad_divisor<size H>(tensor<f32, [H]> input) → i32 {
+    let i32 result ← 9 % H
+    return result
+}
+main {}
+",
+    );
+    let row = target_row(&fixture, "bad_divisor", Target::MirMetal);
+    assert!(row.failures.iter().any(|failure| matches!(
+        failure,
+        KernelRequirementFailure::DivideByZeroPossible { .. }
+    )));
+}

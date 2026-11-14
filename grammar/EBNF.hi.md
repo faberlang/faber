@@ -1614,6 +1614,15 @@ tier on anything but a kernel function `nucleum_tier_non_kernel`.
 `faber.toml` run every kernel at the default tier; they can only lower a tier
 and no environment variable controls them.
 
+**Kernel range proofs.** In `thread लेन`, a coordinate for extent `E` is in
+`[0, E − 1]`. A size-generic local keeps `[0, E]`; its `i32` fit is a launch
+condition. `for range a ‥ b step s` gives `[min(a), max(b) − 1]` when `s ≥ 1`
+is proven: a positive step only skips values. A lane body's own extent proves
+its size generic positive; other unproven steps stay unknown. Arithmetic keeps
+symbolic bounds and records portable-envelope conditions. A size divisor is
+nonzero only inside a lane domain carrying that extent; otherwise the existing
+divide-by-zero refusal remains.
+
 ### Annotations
 
 The accepted legacy `@ कर्नेल खंड` is a modifier on the `कर्नेल`

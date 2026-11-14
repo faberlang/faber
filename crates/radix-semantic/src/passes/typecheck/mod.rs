@@ -724,6 +724,8 @@ pub(crate) struct TypeChecker<'a> {
     pub current_size_param_defs: FxHashSet<DefId>,
     /// The same `size` parameters by source name, for synthesized extent values.
     pub current_size_param_by_name: FxHashMap<Symbol, DefId>,
+    /// Size generics whose positivity is implied by the active tensor lane domain.
+    pub lane_positive_size_params: FxHashSet<DefId>,
 
     /// Expected normal result in the active body; `None` when no declared expectation is set.
     /// Inferred-return contexts additionally use `allow_inferred_return` and `inferred_return`.
@@ -1159,6 +1161,7 @@ impl<'a> TypeChecker<'a> {
             current_genus_type_params: FxHashSet::default(),
             current_size_param_defs: FxHashSet::default(),
             current_size_param_by_name: FxHashMap::default(),
+            lane_positive_size_params: FxHashSet::default(),
             current_return: None,
             current_error: None,
             in_main_frame: false,

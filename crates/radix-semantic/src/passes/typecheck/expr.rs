@@ -1089,12 +1089,14 @@ impl TypeChecker<'_> {
                 iter,
                 body: block,
                 mutable,
+                filum,
                 ..
             } => self.check_itera_expr(
                 *mode,
                 coordinate_bindings,
                 (*binding, *binding_name),
                 *mutable,
+                filum.is_some(),
                 binding_ty,
                 iter,
                 block,
@@ -1627,6 +1629,7 @@ impl TypeChecker<'_> {
         coordinate_bindings: &[(DefId, Symbol)],
         (binding, binding_name): (DefId, Symbol),
         mutable: bool,
+        lane_domain: bool,
         binding_ty: &mut Option<TypeId>,
         iter: &mut Box<HirExpression>,
         block: &mut HirBlock,
@@ -1758,7 +1761,28 @@ impl TypeChecker<'_> {
             }
             _ => {}
         }
+        let previous_positive_size_params = self.lane_positive_size_params.clone();
+        if lane_domain {
+            let shape = match self.types.get(dispatch_ty) {
+                Type::Tensor(_, shape) | Type::Matrix(_, shape) => Some(*shape),
+                _ => None,
+            };
+            if let Some(shape) = shape {
+                let dimensions = match self.types.get_index(shape) {
+                    IndexExpr::Tuple(dimensions) => dimensions.clone(),
+                    _ => vec![shape],
+                };
+                for dimension in dimensions {
+                    if let IndexExpr::Param(name) = self.types.get_index(dimension)
+                        && let Some(def_id) = self.current_size_param_by_name.get(name)
+                    {
+                        self.lane_positive_size_params.insert(*def_id);
+                    }
+                }
+            }
+        }
         self.check_loop_block_over(std::iter::once(&**iter), block);
+        self.lane_positive_size_params = previous_positive_size_params;
         *binding_ty = Some(self.resolve_inferred_type(elem_ty));
         self.release_range_binders(
             std::iter::once(binding).chain(coordinate_bindings.iter().map(|(def_id, _)| *def_id)),

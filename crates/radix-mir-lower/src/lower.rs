@@ -2868,6 +2868,11 @@ pub struct FunctionBuilder<'a> {
     /// Enclosing callable's `magnitudo` parameters, def → name. A body path to one of these defs
     /// lowers to the symbolic size operand, never a runtime local.
     size_params: FxHashMap<DefId, Symbol>,
+    /// Immutable locals that directly preserve a size parameter's extent value.
+    size_parameter_aliases: FxHashMap<DefId, DefId>,
+    /// Size parameters known positive while lowering a lane body over a domain
+    /// carrying that extent.
+    lane_positive_size_params: FxHashSet<DefId>,
     /// Enclosing callable's contract-bound methods, keyed by `(type parameter, method)`: the
     /// contract method a `T` receiver call targets until monomorphization picks the witness's own
     /// method.
@@ -2950,6 +2955,8 @@ impl<'a> FunctionBuilder<'a> {
             shared_bindings: FxHashSet::default(),
             shared_cells: FxHashMap::default(),
             size_params: FxHashMap::default(),
+            size_parameter_aliases: FxHashMap::default(),
+            lane_positive_size_params: FxHashSet::default(),
             bound_methods: FxHashMap::default(),
             parent_function_id,
             device_role,
