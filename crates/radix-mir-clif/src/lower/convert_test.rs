@@ -2,7 +2,10 @@
 //! and which stay declined by name.
 
 use super::rep_of;
-use super::{MemberTest, Num, Seq, member_tests, numeric_conversion, sequence_conversion};
+use super::{
+    MemberTest, Num, Seq, dynamic_collection_conversion, dynamic_collection_kind, member_tests,
+    numeric_conversion, sequence_conversion,
+};
 use crate::lower::{ProgramInput, lower_program_jit};
 use crate::{StructMeta, abi, emit_program};
 use radix_lexer::{Interner, Span};
@@ -868,6 +871,44 @@ fn tensor_float_conversions_require_matching_shapes_and_floating_targets() {
     );
     assert_eq!(
         super::tensor_float_conversion(&table, integers, other),
+        None
+    );
+}
+
+#[test]
+fn dynamic_collection_conversions_admit_only_supported_scalar_targets() {
+    let mut types = TypeTable::new();
+    let value = types.primitive(Primitive::Valor);
+    let integer = types.primitive(Primitive::Numerus);
+    let float = types.primitive(Primitive::Fractus);
+    let text = types.primitive(Primitive::Textus);
+    let boolean = types.primitive(Primitive::Bivalens);
+    let source_list = types.array(value);
+    let integer_list = types.array(integer);
+    let float_list = types.array(float);
+    assert_eq!(dynamic_collection_kind(&types, integer_list), Some(0));
+    assert_eq!(
+        dynamic_collection_conversion(&types, source_list, integer_list),
+        Some(0)
+    );
+    assert_eq!(
+        dynamic_collection_conversion(&types, source_list, float_list),
+        Some(1)
+    );
+
+    let source_map = types.intern(Type::Map(text, value));
+    let integer_map = types.intern(Type::Map(text, integer));
+    let boolean_map = types.intern(Type::Map(text, boolean));
+    assert_eq!(
+        dynamic_collection_conversion(&types, source_map, integer_map),
+        Some(0)
+    );
+    assert_eq!(
+        dynamic_collection_conversion(&types, source_map, boolean_map),
+        Some(2)
+    );
+    assert_eq!(
+        dynamic_collection_conversion(&types, integer_list, source_list),
         None
     );
 }

@@ -963,11 +963,10 @@ fn conversation_lower_identity_value_opener_boxes_the_scalar() {
     }
 }
 
-/// A nihil box unboxed into a map takes the failed path without trapping
-/// under the nil: the payload read is the null-safe `opt_bits_or`, never
-/// the trapping `opt_bits` unwrap.
+/// A nihil box unboxed into a map uses the runtime's null-safe scalar-map decoder, which returns
+/// a null handle for absent input instead of unwrapping the open-data payload.
 #[test]
-fn conversation_lower_nil_value_to_map_unbox_reads_the_payload_null_safely() {
+fn conversation_lower_nil_value_to_map_unbox_uses_null_safe_map_decode() {
     let mut types = TypeTable::new();
     let value = ty(&types, Primitive::Valor);
     let text = types.primitive(Primitive::Textus);
@@ -1021,12 +1020,12 @@ fn conversation_lower_nil_value_to_map_unbox_reads_the_payload_null_safely() {
     )
     .expect("the nihil valor-to-map unbox lowers");
 
-    let name = b"__faber_clif_v1_opt_bits_or";
+    let name = b"__faber_clif_v1_dyn_scalar_map";
     let named = object
         .bytes
         .windows(name.len())
         .any(|window| window == name);
-    assert!(named, "the object names the null-safe payload read");
+    assert!(named, "the object names the null-safe scalar map decoder");
 }
 
 #[test]

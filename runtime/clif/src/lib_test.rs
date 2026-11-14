@@ -1,5 +1,82 @@
 use super::*;
 
+#[allow(clippy::cast_possible_wrap)] // runtime handles are 64-bit pointer-shaped cell payloads
+#[test]
+fn dynamic_collection_conversions_are_strict_and_genus_values_become_objects() {
+    let arena = crate::test_arena_ptr();
+    let int_items = list_new_from(arena, &[(TAG_INT, 5), (TAG_INT, -2)]);
+    let boxed_list = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, int_items as i64) };
+    let floats = unsafe { __faber_clif_v1_dyn_scalar_list(arena, boxed_list, 1) };
+    assert_eq!(
+        unsafe { list_ref(floats) }.items.as_slice(),
+        &[
+            (TAG_FLOAT, 5.0_f64.to_bits().cast_signed()),
+            (TAG_FLOAT, (-2.0_f64).to_bits().cast_signed()),
+        ]
+    );
+    let strings = list_new_from(arena, &[(TAG_TEXT, text_new(arena, b"5") as i64)]);
+    assert!(unsafe { __faber_clif_v1_list_scalar_convert(arena, strings, 0) }.is_null());
+
+    let key = text_new(arena, b"count");
+    let map = arena.put(Map {
+        set: false,
+        entries: ArenaBuf::from_slice(arena, &[(TAG_TEXT, key as i64, TAG_INT, 5)]),
+        slots: ArenaBuf::new(),
+        index_mask: 0,
+        indexed_len: 0,
+    });
+    let boxed_map = unsafe { __faber_clif_v1_dyn_box(arena, TAG_MAP, map as i64) };
+    let widened = unsafe { __faber_clif_v1_dyn_scalar_map(arena, boxed_map, 1) };
+    assert_eq!(
+        unsafe { &*widened }.entries.as_slice(),
+        &[(
+            TAG_TEXT,
+            key as i64,
+            TAG_FLOAT,
+            5.0_f64.to_bits().cast_signed()
+        )]
+    );
+    let converted = unsafe { __faber_clif_v1_map_scalar_convert(arena, map, 1) };
+    assert_eq!(
+        unsafe { &*converted }.entries.as_slice(),
+        &[(
+            TAG_TEXT,
+            key as i64,
+            TAG_FLOAT,
+            5.0_f64.to_bits().cast_signed()
+        )]
+    );
+
+    let flat = list_new_from(arena, &[(TAG_INT, 1), (TAG_INT, 2)]);
+    let tensor = unsafe { __faber_clif_v1_dyn_box(arena, TAG_TENSOR_VALUE, flat as i64) };
+    let boxed_tensor = unsafe { tensor.as_ref().expect("boxed tensor") };
+    assert_eq!(boxed_tensor.tag, TAG_TENSOR_VALUE);
+    assert_eq!(
+        unsafe { __faber_clif_v1_union_has_tag(arena, tensor, TAG_TENSOR) },
+        0
+    );
+    assert_eq!(
+        element_text_in(boxed_tensor.tag, boxed_tensor.bits, true),
+        "[1, 2]"
+    );
+
+    let record_name = text_new(arena, b"Punctum");
+    let field_name = text_new(arena, b"x");
+    let record = arena.put(Record {
+        name: record_name,
+        variant: false,
+        fields: ArenaBuf::from_slice(arena, &[(field_name, TAG_INT, 7)]),
+        display_order: ArenaBuf::from_slice(arena, &[0]),
+    });
+    let boxed_record = unsafe { __faber_clif_v1_dyn_box(arena, TAG_STRUCT, record as i64) };
+    let object = unsafe { boxed_record.as_ref().expect("boxed genus") };
+    assert_eq!(object.tag, TAG_STRUCT);
+    assert_eq!(
+        record_text_in(unsafe { &*(object.bits as *const Record) }, true),
+        "{\"x\": 7}"
+    );
+}
+
 #[test]
 fn dynamic_list_failure_selects_the_whole_fallback() {
     let arena = crate::test_arena_ptr();

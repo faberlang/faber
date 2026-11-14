@@ -1036,6 +1036,63 @@ pub(super) enum Failure {
 /// payload must remain defined even when it is true so selection/recovery never uses poison.
 type SequenceValue = (Value, Option<(Value, Failure)>, Rep);
 
+/// Select a strict dynamic scalar decoder for an array or text-keyed map target.
+pub(crate) fn dynamic_collection_kind(table: &TypeTable, target: TypeId) -> Option<i64> {
+    let element = match resolve(table, target) {
+        Type::Array(element) | Type::BoundedArray { element, .. } => *element,
+        Type::Map(key, value)
+            if matches!(
+                resolve(table, *key),
+                Type::Primitive(Primitive::Textus | Primitive::Ascii)
+            ) =>
+        {
+            *value
+        }
+        _ => return None,
+    };
+    Some(match resolve(table, element) {
+        Type::Primitive(Primitive::Numerus)
+        | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64) => 0,
+        Type::Primitive(Primitive::Fractus)
+        | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => 1,
+        Type::Primitive(Primitive::Bivalens) => 2,
+        Type::Primitive(Primitive::Textus | Primitive::Ascii) => 3,
+        _ => return None,
+    })
+}
+
+/// An explicit conversion between dynamic-valued collections and scalar-valued collections.
+pub(crate) fn dynamic_collection_conversion(
+    table: &TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> Option<i64> {
+    let dynamic_source = match (resolve(table, source), resolve(table, target)) {
+        (Type::Array(from) | Type::BoundedArray { element: from, .. }, Type::Array(_))
+        | (
+            Type::Array(from) | Type::BoundedArray { element: from, .. },
+            Type::BoundedArray { .. },
+        ) => {
+            matches!(resolve(table, *from), Type::Primitive(Primitive::Valor))
+        }
+        (Type::Map(source_key, from), Type::Map(target_key, _)) => {
+            matches!(resolve(table, *from), Type::Primitive(Primitive::Valor))
+                && matches!(
+                    resolve(table, *source_key),
+                    Type::Primitive(Primitive::Textus | Primitive::Ascii)
+                )
+                && matches!(
+                    resolve(table, *target_key),
+                    Type::Primitive(Primitive::Textus | Primitive::Ascii)
+                )
+        }
+        _ => false,
+    };
+    dynamic_source
+        .then(|| dynamic_collection_kind(table, target))
+        .flatten()
+}
+
 impl FunctionLower<'_, '_> {
     /// Unwrap an optional scalar, convert its payload, and treat absence as conversion failure.
     /// Open-data optionals use the dynamic box itself as their nullable carrier, so they must not
@@ -1717,6 +1774,25 @@ impl FunctionLower<'_, '_> {
             (Some(operand), None) => Some(self.scalar(operand)?),
             _ => None,
         };
+        if let Some(kind) =
+            dynamic_collection_kind(self.state.input.types, conversion.target_ty.semantic_id())
+        {
+            let kind = self.builder.ins().iconst(types::I32, kind);
+            let map = self
+                .call_runtime(&abi::DYN_SCALAR_MAP, &[value, kind])?
+                .ok_or_else(|| Decline::new("open scalar map result"))?;
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let failed = self.builder.ins().icmp(IntCC::Equal, map, zero);
+            let converted = self.finish_conversion(
+                map,
+                Some((failed, Failure::Static("valor to map conversion failed"))),
+                recovery,
+                Rep::Map,
+                region,
+            )?;
+            self.builder.def_var(variable, converted);
+            return Ok(());
+        }
         let tag = self.builder.ins().iconst(types::I32, abi::TAG_MAP);
         let is_map = self
             .call_runtime(&abi::UNION_HAS_TAG, &[value, tag])?
@@ -1958,7 +2034,7 @@ impl FunctionLower<'_, '_> {
             (Some(operand), None) => Some(self.scalar(operand)?),
             _ => None,
         };
-        let Type::Array(element) =
+        let (Type::Array(element) | Type::BoundedArray { element, .. }) =
             resolve(self.state.input.types, conversion.target_ty.semantic_id())
         else {
             return Err(Decline::new("open list target"));
@@ -2027,7 +2103,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("valor tensor source"));
         };
         let list = self.dense_tensor_list(tensor, *element)?;
-        let tag = self.builder.ins().iconst(types::I32, abi::TAG_TENSOR);
+        let tag = self.builder.ins().iconst(types::I32, abi::TAG_TENSOR_VALUE);
         let bits = self.element_bits(list, Rep::List);
         let boxed = self
             .call_runtime(&abi::OPT_SOME, &[tag, bits])?
@@ -2604,7 +2680,9 @@ impl FunctionLower<'_, '_> {
     /// The `dyn_scalar_list` element kind (0 integer, 1 float, 2 boolean, 3 text) of a field
     /// typed as a list of that scalar, or `None` for any other field type.
     fn scalar_list_kind(&self, field_ty: TypeId) -> Option<i64> {
-        let Type::Array(element) = resolve(self.state.input.types, field_ty) else {
+        let (Type::Array(element) | Type::BoundedArray { element, .. }) =
+            resolve(self.state.input.types, field_ty)
+        else {
             return None;
         };
         self.scalar_element_kind(*element)
@@ -2618,7 +2696,8 @@ impl FunctionLower<'_, '_> {
             Type::Primitive(Primitive::Fractus)
             | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => Some(1),
             Type::Primitive(Primitive::Bivalens) => Some(2),
-            Type::Primitive(Primitive::Textus) => Some(3),
+            Type::Primitive(Primitive::Textus | Primitive::Ascii) => Some(3),
+            Type::Array(_) | Type::BoundedArray { .. } | Type::Struct(_) => Some(4),
             _ => None,
         }
     }

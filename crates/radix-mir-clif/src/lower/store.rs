@@ -1,12 +1,14 @@
 //! Conversion entry points and store policy: `convert`, explicit conversions, optional
 //! boxing, and the integer and decimal store checks a destination applies.
 
+use super::convert::Failure;
 use super::{
     BitsWidth, Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MirConversion,
     MirOperand, MirPlace, MirType, NumericWidth, Primitive, Reduction, Rep, StorePolicy, TrapCode,
-    Type, Value, Variable, abi, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion,
-    numeric_conversion, rep_of, resolve, sequence_conversion, tensor_array_conversion,
-    tensor_integer_store, types, u64_to_trapping_int, wrapping_u64_to_u64,
+    Type, Value, Variable, abi, bytes_tensor_conversion, bytes_u64_read,
+    dynamic_collection_conversion, flat_tensor_conversion, numeric_conversion, rep_of, resolve,
+    sequence_conversion, tensor_array_conversion, tensor_integer_store, types, u64_to_trapping_int,
+    wrapping_u64_to_u64,
 };
 
 impl FunctionLower<'_, '_> {
@@ -435,7 +437,7 @@ impl FunctionLower<'_, '_> {
         if rep == Rep::Opt
             && slot_rep == Rep::List
             && matches!(source, Type::Primitive(Primitive::Valor))
-            && matches!(target, Type::Array(_))
+            && matches!(target, Type::Array(_) | Type::BoundedArray { .. })
         {
             return self.open_list_convert(conversion, value, variable);
         }
@@ -486,6 +488,51 @@ impl FunctionLower<'_, '_> {
             if slot_rep != want {
                 return Err(Decline::new("dynamic collection result representation"));
             }
+            self.builder.def_var(variable, converted);
+            return Ok(());
+        }
+        if let Some(kind) = dynamic_collection_conversion(
+            self.state.input.types,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        ) {
+            let kind = self.builder.ins().iconst(types::I32, kind);
+            let region = self.recovery_region(conversion);
+            let recovery = match (&conversion.recovery, region) {
+                (Some(operand), None) => Some(self.scalar(operand)?),
+                _ => None,
+            };
+            let (collection, failure, result_rep) = match (rep, slot_rep) {
+                (Rep::List, Rep::List) => {
+                    let list = self
+                        .call_runtime(&abi::LIST_SCALAR_CONVERT, &[value, kind])?
+                        .ok_or_else(|| Decline::new("typed list conversion result"))?;
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    let failed = self.builder.ins().icmp(IntCC::Equal, list, zero);
+                    (list, failed, Rep::List)
+                }
+                (Rep::Map, Rep::Map) => {
+                    let map = self
+                        .call_runtime(&abi::MAP_SCALAR_CONVERT, &[value, kind])?
+                        .ok_or_else(|| Decline::new("typed map conversion result"))?;
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    let failed = self.builder.ins().icmp(IntCC::Equal, map, zero);
+                    (map, failed, Rep::Map)
+                }
+                _ => return Err(Decline::new("dynamic collection conversion representation")),
+            };
+            let message = if result_rep == Rep::List {
+                "valor to lista conversion failed"
+            } else {
+                "valor to tabula conversion failed"
+            };
+            let converted = self.finish_conversion(
+                collection,
+                Some((failure, Failure::Static(message))),
+                recovery,
+                result_rep,
+                region,
+            )?;
             self.builder.def_var(variable, converted);
             return Ok(());
         }

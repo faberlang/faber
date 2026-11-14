@@ -146,6 +146,9 @@ pub const TAG_TENSOR: i64 = 19;
 /// upstream)`, is a unit parameter. The payload is zero and never read; the bridge decodes
 /// the cell as the runner's unit value so the dispatcher sees the interpreter's arguments.
 pub const TAG_UNIT: i64 = 20;
+/// Tagged-cell discriminator for a dense tensor flattened into an open-data list. Unlike
+/// [`TAG_TENSOR`], its payload points to the flattened list rather than a device tensor handle.
+pub const TAG_TENSOR_VALUE: i64 = 22;
 /// Tagged-cell discriminator for a runtime record or variant handle.
 pub const TAG_STRUCT: i64 = 9;
 /// Tagged-cell discriminator for a boxed optional handle; zero payload denotes none.
@@ -1325,11 +1328,28 @@ pub const DYN_BYTES: RuntimeSymbol = RuntimeSymbol {
 };
 
 /// An open-data list of scalars as a fresh list of one element kind, or null: (box, kind) -> list.
-/// `kind` is 0 integer, 1 float (integers widen), 2 boolean, 3 text. Null covers an absent box,
-/// a payload that is not a list, and an element of another kind. This is the element check of a
-/// `json`/`value` document decoded into a scalar-list struct field.
+/// `kind` is 0 integer, 1 float (integers widen), 2 boolean, 3 text, 4 nested list or genus record.
+/// Null covers an absent box, a payload that is not a list, or an element of another kind.
 pub const DYN_SCALAR_LIST: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dyn_scalar_list",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+/// An open-data map of scalar values as a fresh typed map, or null: (box, kind) -> map.
+pub const DYN_SCALAR_MAP: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_scalar_map",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+/// Convert the dynamically boxed cells of a typed list into a fresh typed list, or null.
+pub const LIST_SCALAR_CONVERT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_scalar_convert",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+/// Convert the dynamically boxed values of a typed map into a fresh typed map, or null.
+pub const MAP_SCALAR_CONVERT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_map_scalar_convert",
     params: &[Ptr, I32],
     ret: Some(Ptr),
 };
@@ -2483,6 +2503,9 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     DYN_JSON,
     DYN_BYTES,
     DYN_SCALAR_LIST,
+    DYN_SCALAR_MAP,
+    LIST_SCALAR_CONVERT,
+    MAP_SCALAR_CONVERT,
     INF_INT,
     INF_FROM_FLOAT,
     INF_WIDE,

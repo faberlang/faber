@@ -476,6 +476,8 @@ const TAG_DEC: i32 = 15;
 const TAG_INF: i32 = 16;
 const TAG_INS: i32 = 17;
 const TAG_TENSOR: i32 = 19;
+/// A flattened dense tensor carried by `valor`; unlike `TAG_TENSOR`, the payload is a List.
+const TAG_TENSOR_VALUE: i32 = 22;
 
 /// A runtime map (`set` false) or set (`set` true): tagged key/value entries
 /// in insertion order.
@@ -558,7 +560,9 @@ fn element_text_in(tag: i32, bits: i64, dynamic: bool) -> String {
         TAG_INS => unsafe { ins::text(bits as *const u8) },
         TAG_MATCH => regex_rt::match_element_text(bits),
         TAG_REGEX => regex_rt::regex_element_text(bits),
-        TAG_LIST => list_text_in(unsafe { list_ref(bits as *const List) }, dynamic),
+        TAG_LIST | TAG_TENSOR_VALUE => {
+            list_text_in(unsafe { list_ref(bits as *const List) }, dynamic)
+        }
         TAG_STRUCT => record_text_in(unsafe { &*(bits as *const Record) }, dynamic),
         TAG_TENSOR if dynamic => list_text_in(unsafe { list_ref(bits as *const List) }, true),
         TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
@@ -3721,9 +3725,8 @@ pub unsafe extern "C" fn __faber_clif_v1_union_is_struct(
 fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
     let payload = match tag {
         TAG_OPT => return (tag, bits),
-        TAG_INT | TAG_FLOAT | TAG_FLOAT32 | TAG_BOOL | TAG_TEXT | TAG_CHAR | TAG_STRUCT => {
-            (tag, bits)
-        }
+        TAG_INT | TAG_FLOAT | TAG_FLOAT32 | TAG_BOOL | TAG_TEXT | TAG_CHAR | TAG_STRUCT
+        | TAG_TENSOR_VALUE => (tag, bits),
         TAG_INF => match unsafe { inf::as_i64(bits as *const u8) } {
             Some(integer) => (TAG_INT, integer),
             None => (TAG_INF, bits),
@@ -3849,12 +3852,9 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_bytes(
     list_new_from(arena, &bytes)
 }
 
-/// An open-data list of scalars as a fresh list of one element kind, or null when the box is
-/// absent, holds another payload, or has an element of another kind. `kind` selects the element:
-/// 0 integer, 1 float (an integer element widens), 2 boolean, 3 text. This is the element check
-/// of a `json`/`value` document decoded into a struct field of type `list<int|float|bool|string>`:
-/// each element is a raw cell or a boxed `TAG_OPT` payload and is read by value, so the result is
-/// its own list.
+/// An open-data list as a fresh list of one element kind, or null when the box is absent, holds
+/// another payload, or has an element of another kind. `kind` selects integer, float, boolean,
+/// text, or nested list/genus values (0 through 4). The result owns a fresh list of its cells.
 ///
 /// # Safety
 ///
@@ -3869,30 +3869,11 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_scalar_list(
     else {
         return std::ptr::null_mut();
     };
-    let list = unsafe { list_ref(present.bits as *const List) };
-    let mut items = Vec::with_capacity(list.items.len());
-    for &(tag, bits) in &list.items {
-        let (tag, bits) = match tag {
-            TAG_OPT => match unsafe { (bits as *const Present).as_ref() } {
-                Some(inner) => (inner.tag, inner.bits),
-                None => return std::ptr::null_mut(),
-            },
-            tag => (tag, bits),
-        };
-        let cell = match (kind, tag) {
-            (0, TAG_INT) => (TAG_INT, bits),
-            (1, TAG_INT) => {
-                let float = i64_to_f64(bits);
-                (TAG_FLOAT, float.to_bits().cast_signed())
-            }
-            (1, tag) if is_float_tag(tag) => (TAG_FLOAT, bits),
-            (2, TAG_BOOL) => (TAG_BOOL, bits),
-            (3, TAG_TEXT) => (TAG_TEXT, bits),
-            _ => return std::ptr::null_mut(),
-        };
-        items.push(cell);
-    }
-    list_new_from(arena, &items)
+    scalar_list_from(
+        arena,
+        unsafe { list_ref(present.bits as *const List) },
+        kind,
+    )
 }
 
 /// A scalar integer stored directly or inside an open-data box.
@@ -3975,6 +3956,7 @@ fn dyn_scalar_cell(kind: i32, tag: i32, bits: i64) -> Option<(i32, i64)> {
         (1, tag) if is_float_tag(tag) => Some((TAG_FLOAT, bits)),
         (2, TAG_BOOL) => Some((TAG_BOOL, bits)),
         (3, TAG_TEXT) => Some((TAG_TEXT, bits)),
+        (4, TAG_LIST | TAG_STRUCT) => Some((tag, bits)),
         _ => None,
     }
 }
@@ -3986,6 +3968,92 @@ fn dyn_cell(tag: i32, bits: i64) -> Option<(i32, i64)> {
     } else {
         Some((tag, bits))
     }
+}
+
+/// Build a fresh typed list after unwrapping and validating each dynamic cell.
+fn scalar_list_from(arena: *const Arena, list: &List, kind: i32) -> *mut List {
+    let mut items = Vec::with_capacity(list.items.len());
+    for &(tag, bits) in &list.items {
+        let Some(cell) =
+            dyn_cell(tag, bits).and_then(|(tag, bits)| dyn_scalar_cell(kind, tag, bits))
+        else {
+            return std::ptr::null_mut();
+        };
+        items.push(cell);
+    }
+    list_new_from(arena, &items)
+}
+
+/// Build a fresh typed map after validating its text keys and every dynamic value.
+fn scalar_map_from(arena: *const Arena, map: &Map, kind: i32) -> *mut Map {
+    if map.set {
+        return std::ptr::null_mut();
+    }
+    let mut entries = Vec::with_capacity(map.entries.len());
+    for &(key_tag, key_bits, value_tag, value_bits) in &map.entries {
+        if key_tag != TAG_TEXT {
+            return std::ptr::null_mut();
+        }
+        let Some((value_tag, value_bits)) = dyn_cell(value_tag, value_bits)
+            .and_then(|(tag, bits)| dyn_scalar_cell(kind, tag, bits))
+        else {
+            return std::ptr::null_mut();
+        };
+        entries.push((key_tag, key_bits, value_tag, value_bits));
+    }
+    arena.put(Map {
+        set: false,
+        entries: ArenaBuf::from_slice(arena, &entries),
+        slots: ArenaBuf::new(),
+        index_mask: 0,
+        indexed_len: 0,
+    })
+}
+
+/// An open-data map of scalar values as a fresh typed map, or null on a key/value mismatch.
+///
+/// # Safety
+///
+/// `handle` is null or a live boxed payload.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dyn_scalar_map(
+    arena: *const Arena,
+    handle: *const Present,
+    kind: i32,
+) -> *mut Map {
+    let Some(present) = (unsafe { handle.as_ref() }).filter(|present| present.tag == TAG_MAP)
+    else {
+        return std::ptr::null_mut();
+    };
+    scalar_map_from(arena, unsafe { &*(present.bits as *const Map) }, kind)
+}
+
+/// Convert a typed list's dynamic cells into a fresh typed list, or null on any mismatch.
+///
+/// # Safety
+///
+/// `list` is a live runtime list.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_list_scalar_convert(
+    arena: *const Arena,
+    list: *const List,
+    kind: i32,
+) -> *mut List {
+    scalar_list_from(arena, unsafe { list_ref(list) }, kind)
+}
+
+/// Convert a typed map's dynamic values into a fresh typed map, or null on any mismatch.
+///
+/// # Safety
+///
+/// `map` is a live runtime map.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_map_scalar_convert(
+    arena: *const Arena,
+    map: *const Map,
+    kind: i32,
+) -> *mut Map {
+    scalar_map_from(arena, unsafe { &*map }, kind)
 }
 
 /// Unwrap a map's stored open-data cells and optionally widen numeric values to floats.

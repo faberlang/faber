@@ -905,6 +905,16 @@ impl<'a> ClifCapability<'a> {
         let dynamic_collection = matches!(
             intrinsic,
             MirIntrinsic::Convert(conversion) if self.dynamic_collection_default(conversion)
+        ) || matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && crate::lower::dynamic_collection_conversion(
+                        self.types,
+                        conversion.source_ty.semantic_id(),
+                        conversion.target_ty.semantic_id(),
+                    )
+                    .is_some()
         );
         let type_check = matches!(
             intrinsic,
@@ -1078,7 +1088,7 @@ impl<'a> ClifCapability<'a> {
                     && matches!(
                         self.types
                             .get(self.resolve_alias(conversion.target_ty.semantic_id())),
-                        Type::Array(element)
+                        Type::Array(element) | Type::BoundedArray { element, .. }
                             if matches!(
                                 self.types.get(self.resolve_alias(*element)),
                                 Type::Primitive(
