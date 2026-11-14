@@ -50,6 +50,7 @@ report. It checks the runtime first: `faber.h` compiles on its own and
 | --- | --- |
 | `int`, `char`, `string` and `bool` locals, `var` and `const` | `int64_t`, `uint32_t` Unicode scalars, `const char *`, `bool` (`<stdbool.h>`), `const` when immutable |
 | functions with `int`, `string` and `bool` parameters and results, or no result; recursion | `static` C functions named `f_<name>` with prototypes first, so any call order works; parameters `p_<name>`; a result returns through its `return` store. A function nothing else calls (a library module defines many) is `static __attribute__((unused))`, so `-Wunused-function` stays quiet under `-Werror` |
+| finite async functions and `async_main` | The entry runs as ordinary C `main`. An explicit await-binding may call a same-module, top-level, finite, non-failable async function; C runs that body synchronously to completion and returns its payload directly. Legacy `@ futura` is accepted for these functions. No promise carrier or scheduler is emitted. |
 | calls | C leaves argument and operand order unspecified, so when two or more operands of one evaluation include a call, they are bound to temporaries in source order inside a GNU statement expression; an exact argument is checked like a store (`argument`) |
 | module constants | `static const` `k_<name>` with the folded value; a list, a genus, a byte buffer, or any value that is not a self-contained literal is a plain `static` set first in `main`, in source order, because the arena it allocates in belongs to `main` |
 | type-level class constants `const T X = e` | a file-scope `static const` named `k_<Genus>_<NAME>` with its folded value, read through the type name (`Color.RUBER`); never an instance member, so a construction does not set it. It carries `__attribute__((unused))` so a constant no code reads stays legal under `-Werror`. A value that allocates (a byte buffer, a list, a genus) is a plain `static` assigned first in `main`, like a module constant |
@@ -126,18 +127,17 @@ other list methods,
 `ref` / `mut` on scalars, generic genera,
 contracts, shorthand object-literal fields,
 bitwise operators, shifts, other `for` loops (lockstep, map and text sources),
-generic functions, async functions (including `@ futura`), async entries, graphics-stage/device fragments,
+generic functions, async generators, async methods, failable async functions, unawaited future values, awaited calls outside the local finite-async subset, graphics-stage/device fragments,
 error-channel and command functions, parameter access markers, capturing closures,
-the other collections, tensor operations outside the supported scalar/tensor subset, annotations, imports, `match` values, and every other expression and statement kind. Regex matcher operations outside the POSIX-compatible subset are refused by name. Each is an
-`unsupported(<construct>)` site; async posture is refused as `futura annotation`
-or `async entry`, and the construct name tables are in `expr.rs` and `ty.rs`.
+the other collections, tensor operations outside the supported scalar/tensor subset, annotations other than visibility/kernel-role markers and finite `@ futura`, imports, `match` values, and every other expression and statement kind. Regex matcher operations outside the POSIX-compatible subset are refused by name. Async entry bodies run to completion, but awaited operations are limited to direct calls to local finite async functions; future/cursor carriers are not represented. Other unsupported annotations are named `annotation` / `futura annotation outside a finite async function`, and the construct name tables are in `expr.rs` and `ty.rs`.
 
 For executable emission, a non-exported top-level async/generator declaration whose deferred
 signature is never referenced by any HIR expression is omitted: `faber run` executes the entry
 block, and the declaration cannot affect that program. A reference from any function body keeps
-the declaration subject to the normal named rejection, even if that body is itself unused. Module-only
+the declaration subject to its normal target checks, even if that body is itself unused. Module-only
 units, package exports, and CLI commands also keep their declaration so their callable surface is
-not silently erased. This omits dead source; it does not represent or emulate a promise/cursor in C.
+not silently erased. Async run-to-completion is deliberately narrow and does not create a
+promise/cursor carrier.
 
 ## Genus-list differential regression subset
 

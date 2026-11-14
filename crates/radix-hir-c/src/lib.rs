@@ -337,8 +337,9 @@ impl<'a> CCodegen<'a> {
     /// Choose whether subsequent passes emit a library translation unit without `main`.
     ///
     /// When enabled, entry execution is skipped and run-time constant initializers are rejected
-    /// because this file has no entry in which to run them. Entry async/annotation checks still
-    /// apply. Setting `true` enables package mode; setting `false` does not reset package mode.
+    /// because this file has no entry in which to run them. Entry annotation checks still apply;
+    /// async entries use the normal C `main` ABI when an entry is emitted. Setting `true` enables
+    /// package mode; setting `false` does not reset package mode.
     pub fn set_module_only(&mut self, module_only: bool) {
         if module_only {
             self.package_mode = true;
@@ -568,6 +569,7 @@ impl CCodegen<'_> {
             discard_binding_exprs: self.discard_binding_exprs.clone(),
             cli_bindings: FxHashMap::default(),
             cli_entry_var: None,
+            awaiting_async_function: None,
         }
         .program(hir)
     }
@@ -720,6 +722,8 @@ pub(crate) struct Emitter<'a> {
     /// The claimed C variable of the entry's parsed record, set before the
     /// entry block writes so its `args` local binds to it.
     cli_entry_var: Option<String>,
+    /// Definition allowed while an await-binding emits its direct local finite-async call.
+    awaiting_async_function: Option<DefId>,
 }
 
 /// One concrete generic function instance discovered by a direct call.
@@ -748,9 +752,8 @@ impl Emitter<'_> {
     /// uses even though helper requirements are discovered while writing bodies. Unsupported input
     /// aborts assembly with no source result; module-only output still includes synthesized bodies.
     fn program(mut self, hir: &HirModule) -> Result<(String, bool), CodegenError> {
-        if hir.entry_is_async {
-            return Err(unsupported("async entry"));
-        }
+        // Finite async entries use the ordinary C `main` ABI. Awaited local finite-async calls
+        // are emitted synchronously at their binding site, so no entry wrapper or scheduler is needed.
         if !hir.entry_annotations.is_empty() && self.cli.is_none() {
             return Err(unsupported("entry annotation"));
         }

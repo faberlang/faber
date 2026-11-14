@@ -1813,14 +1813,18 @@ impl Emitter<'_> {
             }
             return Err(unsupported("call to a function outside the program"));
         };
-        let (name, params, pointees, omissions, ret, err) = (
+        let (name, params, pointees, omissions, ret, err, is_async) = (
             function.name.clone(),
             function.params.clone(),
             function.pointee.clone(),
             function.omissions.clone(),
             function.ret,
             function.err,
+            function.is_async,
         );
+        if is_async && self.awaiting_async_function != Some(def_id) {
+            return Err(unsupported("async call without await-binding"));
+        }
         // A call from a function to itself is no use: a function only it
         // calls is as unused as one nothing calls.
         if self.current != Some(def_id) {

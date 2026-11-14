@@ -1,6 +1,6 @@
 //! Visibility markers do not change C output; other annotation families stay refused.
 
-use crate::test_support::{inline, program, rejected_construct};
+use crate::test_support::{inline, program, rejected_construct, run_c};
 use crate::{CCodegen, error::UNSUPPORTED_ISSUE};
 use radix_codegen_shared::Codegen;
 use radix_diagnostics::Span;
@@ -73,22 +73,18 @@ fn authored_english_hir_visibility_families_are_also_ignored() {
 }
 
 #[test]
-fn futura_annotations_are_refused_by_name() {
+fn finite_futura_annotations_run_to_completion_in_async_entries() {
     for annotation in ["@ future", "@ future { }"] {
-        let source = format!("{annotation}\nfn f() → void {{\n    return\n}}\nmain {{\n}}");
-        assert_eq!(
-            rejected_construct("futura.fab", &inline(&source)),
-            "futura annotation (async functions are not supported)"
+        let source = format!(
+            "{annotation}\nfn responde() → int {{\n    return 42\n}}\nasync_main {{\n    await_const int responsum ← responde()\n    print responsum\n}}"
         );
+        assert_eq!(run_c(&source), "42\n");
     }
 }
 
 #[test]
-fn async_entries_are_refused_by_name() {
-    assert_eq!(
-        rejected_construct("async_entry.fab", &inline("async_main {\n}")),
-        "async entry"
-    );
+fn async_entries_run_their_body_to_completion() {
+    assert_eq!(run_c("async_main {\n    print \"ready\"\n}"), "ready\n");
 }
 
 #[test]
