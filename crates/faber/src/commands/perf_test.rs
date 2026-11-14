@@ -65,6 +65,45 @@ fn manifest_parses_all_declared_keys_and_optional_build_flags() {
 }
 
 #[test]
+fn every_documented_performance_scenario_has_a_valid_manifest() {
+    let performance =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../performance");
+    let mut scenario_count = 0;
+    for entry in std::fs::read_dir(&performance).expect("performance directory") {
+        let scenario = entry.expect("scenario entry").path();
+        if !scenario.join("README.md").is_file() {
+            continue;
+        }
+        scenario_count += 1;
+        let manifest_path = scenario.join("perf.toml");
+        assert!(
+            manifest_path.is_file(),
+            "documented scenario {} must have perf.toml",
+            scenario.display()
+        );
+        let text = std::fs::read_to_string(&manifest_path).expect("scenario manifest");
+        let manifest = parse_manifest(&text).expect("valid scenario manifest");
+        let cases_root = scenario.join(&manifest.cases_dir);
+        for variant in manifest.variant {
+            assert!(
+                cases_root
+                    .join(variant.directory)
+                    .join("faber.toml")
+                    .is_file(),
+                "{} variant {} must refer to a Faber package",
+                scenario.display(),
+                variant.name
+            );
+        }
+        if let Some(input) = manifest.input.file {
+            assert!(cases_root.join(input).is_file(), "fixed input must exist");
+        }
+    }
+    let manifests = super::discover_manifests(&performance).expect("manifest discovery");
+    assert_eq!(manifests.len(), scenario_count);
+}
+
+#[test]
 fn manifest_rejects_missing_required_keys_and_unknown_keys() {
     let missing = VALID.replace("run = \"echo run\"\n", "");
     assert!(
