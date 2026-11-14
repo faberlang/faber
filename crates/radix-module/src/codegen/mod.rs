@@ -506,7 +506,7 @@ fn generate_from_analyzed_with_worker_count_and_options(
                 Err(unavailable_target_error(Target::HirTypeScript))
             }
         }
-        Target::HirGo => generate_go_from_analyzed(analysis, hir, host_worker_count),
+        Target::HirGo => generate_go_from_analyzed(analysis, hir, module_name, host_worker_count),
         Target::HirSwift => generate_swift_from_analyzed(analysis, hir, output_mode, module_name, host_worker_count),
         Target::HirPython => generate_python_from_analyzed(analysis, hir, host_worker_count),
         Target::HirHaskell => generate_haskell_from_analyzed(analysis, hir),
@@ -809,6 +809,7 @@ fn register_go_cross_file_defids(
 fn generate_go_from_analyzed(
     analysis: &dyn CodegenAnalysis,
     hir: &HirModule,
+    private_nominal_prefix: Option<&str>,
     host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::Output, CodegenError> {
     /// Imported functions that declare a `⇥` channel, keyed by (module path def,
@@ -910,6 +911,9 @@ fn generate_go_from_analyzed(
     }
 
     let mut r#gen = go::GoCodegen::new(hir, analysis.types(), analysis.interner());
+    if let Some(prefix) = private_nominal_prefix {
+        r#gen.set_private_nominal_prefix(prefix, hir);
+    }
     r#gen.set_display_tokens(display_tokens_for_module(analysis));
     r#gen.set_failable_facts(&failable_facts(analysis.function_facts()));
     r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
@@ -1280,6 +1284,7 @@ fn go_imported_generators(
 fn generate_go_from_analyzed(
     _analysis: &dyn CodegenAnalysis,
     _hir: &HirModule,
+    _private_nominal_prefix: Option<&str>,
     _host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::Output, CodegenError> {
     Err(unavailable_target_error(Target::HirGo))
