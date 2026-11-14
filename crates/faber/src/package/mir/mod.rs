@@ -1331,7 +1331,33 @@ on the CPU device",
     let emissions = std::mem::take(&mut image.emissions);
     let units: Vec<radix_mir::KernelUnit> =
         image.kernels.into_iter().map(|(_, unit)| unit).collect();
-    let units_for_kir = units.clone();
+    // Row kernels whose launch KIR owns: printed for the opened device's
+    // target, one module per class (launch ownership, design unit 5). A row
+    // kernel KIR cannot launch is refused by name; the session still opens.
+    #[cfg(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm")))]
+    let kir_units = if matches!(
+        backend,
+        super::device::DeviceImageBackend::Metal
+            | super::device::DeviceImageBackend::MetalSpanned
+            | super::device::DeviceImageBackend::Cuda
+            | super::device::DeviceImageBackend::CudaSpanned
+            | super::device::DeviceImageBackend::Amd
+    ) {
+        Some(
+            super::device::kir_row_units(
+                &units,
+                &emissions,
+                &lowered.device_function_metadata,
+                device,
+                gpu_library.as_deref(),
+            )
+            .map_err(|message| vec![mir_diag(input, message)])?,
+        )
+    } else {
+        None
+    };
+    #[cfg(not(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm"))))]
+    drop((device, emissions, gpu_library));
     let dispatcher_start = Instant::now();
     let fused_entries = fusions
         .iter()
@@ -1386,32 +1412,10 @@ on the CPU device",
         .borrow_mut()
         .set_partition_facts(read_maps, identity_sums);
     dispatcher.borrow_mut().set_reduce_fusions(fusions);
-    // Row kernels whose launch KIR owns: printed for the opened device's
-    // target, one module per class (launch ownership, design unit 5).
-    #[cfg(all(feature = "device", feature = "mir-metal"))]
-    if matches!(
-        backend,
-        super::device::DeviceImageBackend::Metal
-            | super::device::DeviceImageBackend::MetalSpanned
-            | super::device::DeviceImageBackend::Cuda
-            | super::device::DeviceImageBackend::CudaSpanned
-            | super::device::DeviceImageBackend::Amd
-    ) {
-        let kir_units = super::device::kir_row_units(
-            &units_for_kir,
-            &emissions,
-            &lowered.device_function_metadata,
-            device,
-            gpu_library.as_deref(),
-        )
-        .map_err(|message| vec![mir_diag(input, message)])?;
-        dispatcher
-            .borrow_mut()
-            .set_kir_units(kir_units)
-            .map_err(|message| vec![mir_diag(input, message)])?;
+    #[cfg(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm")))]
+    if let Some(kir_units) = kir_units {
+        dispatcher.borrow_mut().set_kir_units(kir_units);
     }
-    #[cfg(not(all(feature = "device", feature = "mir-metal")))]
-    drop((device, emissions, units_for_kir, gpu_library));
     if matches!(
         backend,
         super::device::DeviceImageBackend::MetalSpanned
