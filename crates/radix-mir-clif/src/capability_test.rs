@@ -1123,7 +1123,10 @@ fn cursor_stream_gaps(stepped: bool) -> Vec<String> {
 
 #[test]
 fn stepped_cursor_stream_names_gap() {
-    assert_eq!(cursor_stream_gaps(true), ["stepped cursor stream"]);
+    assert_eq!(
+        cursor_stream_gaps(true),
+        ["stepped cursor stream (requires lazy generator suspension)"]
+    );
 }
 
 #[test]
