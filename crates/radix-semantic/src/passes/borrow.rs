@@ -479,8 +479,9 @@ struct BorrowChecker<'a> {
 
 /// Collect call-argument positions that can supply every explicit value return
 /// in a function body. Straight-line name bindings and rebindings are followed;
-/// control-flow rebindings and returns from other expressions leave the summary
-/// unavailable so call-site analysis keeps its conservative type-based fallback.
+/// fresh collection literals contribute no input source, while control-flow
+/// rebindings and other returns leave the summary unavailable so call-site
+/// analysis keeps its conservative type-based fallback.
 fn returned_parameter_indexes(func: &HirFunction) -> Option<FxHashSet<usize>> {
     let body = func.body.as_ref()?;
     let parameters = func
@@ -514,7 +515,8 @@ struct ReturnedParameterCollector {
     bindings: FxHashMap<DefId, FxHashSet<usize>>,
     sources: FxHashSet<usize>,
     saw_value_return: bool,
-    /// Every value return seen so far resolved to a tracked parameter source.
+    /// Every value return seen so far resolved to a tracked parameter source or
+    /// a known-fresh collection literal.
     complete: bool,
     /// Root function body is depth one; deeper blocks may execute conditionally.
     block_depth: usize,
@@ -522,8 +524,13 @@ struct ReturnedParameterCollector {
 
 impl ReturnedParameterCollector {
     fn expression_sources(&self, expression: &HirExpression) -> Option<FxHashSet<usize>> {
-        let root = BorrowChecker::root_def_id(expression)?;
-        self.bindings.get(&root).cloned()
+        if let Some(root) = BorrowChecker::root_def_id(expression) {
+            return self.bindings.get(&root).cloned();
+        }
+        // A collection literal allocates a new container. Its elements can be
+        // borrowed values, but the container itself does not alias a list
+        // argument passed to the function.
+        matches!(expression.kind, HirExpressionKind::Array(_)).then(FxHashSet::default)
     }
 
     fn update_binding(&mut self, binding: DefId, value: &HirExpression) {
@@ -2017,15 +2024,17 @@ impl<'a> BorrowChecker<'a> {
     ///
     /// A paired argument can supply the result when its nonexclusive parameter
     /// has the same carrier type, ignoring access, aliases, and option wrappers.
-    /// For local functions and methods whose every explicit value return names
-    /// a parameter directly, that summary narrows the candidates. Other bodies
-    /// retain this type-based fallback. Move-mode and `copy`/`own` parameters are
-    /// excluded. Nested argument calls contribute their sources recursively.
+    /// For local functions and methods with a complete return-source summary,
+    /// only returned parameter positions are candidates; fresh collection
+    /// literals contribute no source. Other bodies retain this type-based
+    /// fallback. Move-mode and `copy`/`own` parameters are excluded. Nested
+    /// argument calls contribute their sources recursively.
     ///
     /// Missing signatures/types and non-call shapes return no sources. A spread
     /// ends the paired scan, leaving earlier sources intact; method receivers
-    /// are not treated as result sources. Empty means no provenance recognized
-    /// by this heuristic, not a guarantee that a call allocates fresh storage.
+    /// are not treated as result sources. An absent summary falls back to the
+    /// type heuristic; an empty summary proves no tracked parameter supplies the
+    /// returned value.
     fn call_result_sources(&self, call: &HirExpression) -> Vec<DefId> {
         let Some(result) = call.ty else {
             return Vec::new();
