@@ -3276,3 +3276,92 @@ fn vector_tensor_conversion_emits_the_existing_flat_list_path() {
         "vectors must reuse the list's bulk path"
     );
 }
+
+fn matrix_access_fixture(rows: u8, columns: u8) -> (MirProgram, TypeTable) {
+    let mut types = TypeTable::new();
+    let number = ty(&types, Primitive::Numerus);
+    let row_count = types.intern_index(radix_types::IndexExpr::Literal(u64::from(rows)));
+    let column_count = types.intern_index(radix_types::IndexExpr::Literal(u64::from(columns)));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![row_count, column_count]));
+    let matrix = MirType::semantic(types.intern(Type::Matrix(number.semantic_id(), shape)));
+    let projection = MirProjection::MatrixCell {
+        row: rows.saturating_sub(1),
+        column: columns.saturating_sub(1),
+    };
+    let mut program = list_access_program(&types, matrix, number, &projection);
+    let MirStatementKind::Construct { aggregate, .. } =
+        &mut program.functions[0].blocks[0].statements[0].kind
+    else {
+        unreachable!();
+    };
+    aggregate.kind = MirAggregateKind::Matrix;
+    aggregate.fields = MirAggregateFields::Ordered(
+        (0..u64::from(rows) * u64::from(columns))
+            .map(|n| {
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
+                    i64::try_from(n).unwrap(),
+                )))
+            })
+            .collect(),
+    );
+    if rows == 0 || columns == 0 {
+        program.functions[0].blocks[0].statements.truncate(1);
+    }
+    (program, types)
+}
+
+#[test]
+fn rectangular_matrix_cells_and_empty_axes_lower_without_a_device_bridge() {
+    for (rows, columns) in [(2, 3), (0, 3), (2, 0)] {
+        let (program, types) = matrix_access_fixture(rows, columns);
+        let object = emit_program(
+            &program,
+            &types,
+            &Interner::new(),
+            Some(MirFunctionId(0)),
+            ["true", "false", "none", "tuple"].map(str::to_owned),
+            &StructMeta::default(),
+        )
+        .expect("host matrix lowers");
+        assert!(names(&object.bytes, "__faber_clif_v1_list_new"));
+        if rows > 0 && columns > 0 {
+            assert!(names(&object.bytes, "__faber_clif_v1_list_get"));
+            assert!(names(&object.bytes, "__faber_clif_v1_list_set"));
+        }
+        assert!(!names(&object.bytes, "__faber_clif_v1_tensor"));
+    }
+}
+
+#[test]
+fn matrix_fixture_boundary_refuses_bad_cell_counts_and_out_of_shape_cells() {
+    for bad_count in [true, false] {
+        let (mut program, types) = matrix_access_fixture(2, 3);
+        let statements = &mut program.functions[0].blocks[0].statements;
+        if bad_count {
+            let MirStatementKind::Construct { aggregate, .. } = &mut statements[0].kind else {
+                unreachable!()
+            };
+            aggregate.fields = MirAggregateFields::Ordered(Vec::new());
+        } else {
+            let MirStatementKind::Assign { place, .. } = &mut statements[2].kind else {
+                unreachable!()
+            };
+            place.projections = vec![MirProjection::MatrixCell { row: 2, column: 0 }];
+        }
+        let error = emit_program(
+            &program,
+            &types,
+            &Interner::new(),
+            Some(MirFunctionId(0)),
+            ["true", "false", "none", "tuple"].map(str::to_owned),
+            &StructMeta::default(),
+        )
+        .expect_err("malformed matrix fixture declines");
+        let wanted = if bad_count {
+            "matrix construct cell count"
+        } else {
+            "matrix cell outside shape"
+        };
+        assert!(format!("{error:?}").contains(wanted));
+    }
+}

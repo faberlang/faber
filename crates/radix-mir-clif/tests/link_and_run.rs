@@ -2627,3 +2627,75 @@ fn vector_to_tensor_count_mismatch_recovers_or_reports_the_vector_failure() {
         }
     }
 }
+
+#[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
+fn rectangular_matrix_cells_display_and_value_copies_link_and_run() {
+    let (mut program, mut types) = fixture(vec![], vec![]);
+    let element = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32));
+    let rows = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let columns = types.intern_index(radix_types::IndexExpr::Literal(3));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![rows, columns]));
+    let matrix = MirType::semantic(types.intern(Type::Matrix(element.semantic_id(), shape)));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let cell = |id| MirPlace {
+        base: MirPlaceBase::Temp(MirTempId(id)),
+        projections: vec![MirProjection::MatrixCell { row: 1, column: 2 }],
+    };
+    program.functions[1]
+        .temps
+        .extend([temp(1, matrix), temp(2, matrix), temp(3, element)]);
+    program.functions[1].blocks[0].statements.extend([
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::temp(MirTempId(1)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Matrix,
+                ty: matrix,
+                fields: MirAggregateFields::Ordered(
+                    (1..=6)
+                        .map(|n| {
+                            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Float(
+                                f64::from(n),
+                            )))
+                        })
+                        .collect(),
+                ),
+            },
+        }),
+        assign(
+            MirPlace::temp(MirTempId(2)),
+            10,
+            matrix,
+            MirValueKind::Operand(MirOperand::Temp(MirTempId(1))),
+        ),
+        assign(
+            cell(2),
+            11,
+            element,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(9.25))),
+        ),
+        assign(
+            MirPlace::temp(MirTempId(3)),
+            12,
+            element,
+            MirValueKind::Operand(MirOperand::Place(cell(2))),
+        ),
+        nota(MirOperand::Temp(MirTempId(3)), vacuum),
+        nota(MirOperand::Temp(MirTempId(1)), vacuum),
+        nota(MirOperand::Temp(MirTempId(2)), vacuum),
+    ]);
+    let run = build_and_run("rectangular-matrix", &program, &types, &mut Interner::new());
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        concat!(
+            "3628800\n1.5\ntrue\n9.25\n",
+            "[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]\n",
+            "[[1.0, 2.0, 3.0], [4.0, 5.0, 9.25]]\n",
+        )
+    );
+}

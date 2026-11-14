@@ -2017,3 +2017,81 @@ fn only_unique_synchronous_acyclic_literal_yields_can_be_materialized_eagerly() 
     }
     assert!(!finite_pure_generator_source(&program, source));
 }
+
+#[test]
+fn matrix_values_construction_and_literal_cells_are_host_capable() {
+    let mut types = TypeTable::new();
+    let number = ty(&types, Primitive::Numerus);
+    let rows = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let columns = types.intern_index(radix_types::IndexExpr::Literal(3));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![rows, columns]));
+    let matrix = MirType::semantic(types.intern(Type::Matrix(number.semantic_id(), shape)));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, matrix), local(1, number)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Matrix,
+                        ty: matrix,
+                        fields: MirAggregateFields::Ordered(
+                            (0..6)
+                                .map(|n| {
+                                    MirAggregateItem::Operand(MirOperand::Constant(
+                                        MirConstant::Int(n),
+                                    ))
+                                })
+                                .collect(),
+                        ),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                            base: MirPlaceBase::Local(MirLocalId(0)),
+                            projections: vec![MirProjection::MatrixCell { row: 1, column: 2 }],
+                        })),
+                        ty: number,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    assert!(classify_with_types(&program, &types).is_capable());
+}
+
+#[test]
+fn matrix_with_non_literal_shape_keeps_a_named_gap() {
+    let mut types = TypeTable::new();
+    let number = ty(&types, Primitive::Numerus);
+    let not_a_shape = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let matrix = MirType::semantic(types.intern(Type::Matrix(number.semantic_id(), not_a_shape)));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, matrix)],
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let verdict = classify_with_types(&program, &types);
+    assert_eq!(verdict.gaps()[0].shape(), "matrix non-literal shape");
+}
