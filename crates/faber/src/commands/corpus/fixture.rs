@@ -93,11 +93,6 @@ pub(super) struct Golden {
 }
 
 impl Golden {
-    /// The exact fixture bytes, for comparisons that are byte-exact.
-    pub(super) fn bytes(&self) -> &[u8] {
-        &self.bytes
-    }
-
     /// Whether actual stdout matches; see [`Golden::stdout_mismatch`].
     pub(super) fn stdout_matches(&self, actual: &[u8]) -> bool {
         self.stdout_mismatch(actual).is_none()

@@ -61,12 +61,12 @@ outcome = \"not-applicable\"
 reason = \"no device workload\"
 [case.targets.rust]
 outcome = \"known-fail\"
-known_fail_why = \"recorded\"
+description = \"recorded\"
 
 
 [case.targets.wasm]
 outcome = \"known-fail\"
-known_fail_why = \"recorded\"
+description = \"recorded\"
 +++ faber
 main {
     print \"hello\"
@@ -86,11 +86,11 @@ reason = \"no device workload\"
 
 [case.targets.rust]
 outcome = \"known-fail\"
-known_fail_why = \"recorded\"
+description = \"recorded\"
 
 [case.targets.wasm]
 outcome = \"known-fail\"
-known_fail_why = \"recorded\"
+description = \"recorded\"
 
 +++ faber
 main {
@@ -116,7 +116,7 @@ fn adjacent_target_tables_gain_one_blank_line() {
 #[test]
 fn missing_blank_before_the_faber_marker_is_inserted() {
     let formatted = format_idempotent(MESSY_HEADER_CASE);
-    assert!(formatted.contains("known_fail_why = \"recorded\"\n\n+++ faber\n"));
+    assert!(formatted.contains("description = \"recorded\"\n\n+++ faber\n"));
 }
 
 #[test]

@@ -1,14 +1,10 @@
-//! The reduction corpus cases must not retain stale Cranelift expected-failure pins.
+//! Reduction cases retain their own output oracles, independent of a target.
 
 use std::path::Path;
 
 #[test]
-fn reduction_cases_have_no_clif_jit_expected_failure_pins() {
+fn reduction_cases_carry_their_own_output_oracles() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let known_results: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(root.join("corpus/known-results.json")).expect("read known results"),
-    )
-    .expect("parse known results");
     for name in [
         "a-grouped-reduce-sum-widens-narrow-terms-before-accumulating",
         "a-grouped-reduction-copied-into-a-mut-tensor-takes-its-buckets",
@@ -23,10 +19,15 @@ fn reduction_cases_have_no_clif_jit_expected_failure_pins() {
         "thread-placement-is-checked-1",
         "vel-binds-the-identity-to-the-grouped-reduction",
     ] {
-        let key = format!("behavior/reduction/{name}/main.fab");
+        let path = root.join(format!("corpus/behavior/reduction/{name}/main.fab"));
+        let source = std::fs::read_to_string(&path).expect("read reduction case");
         assert!(
-            known_results[&key]["targets"]["clif-jit"].is_null(),
-            "{name} still has a clif-jit expected-result pin"
+            source.contains("+++ text stdout"),
+            "{name}: missing output oracle"
+        );
+        assert!(
+            !source.contains("outcome ="),
+            "{name}: runtime outcomes do not belong in a case"
         );
     }
 }

@@ -17,7 +17,6 @@ fn base_case() -> Case {
         id: "c".to_owned(),
         category: None,
         domain: None,
-        inherits_suite_group_not_applicable: false,
         dir: PathBuf::from("/d"),
         input: PathBuf::from("/d/main.fab"),
         args: Vec::new(),
@@ -27,15 +26,10 @@ fn base_case() -> Case {
         target: TargetExpectation {
             outcome: Outcome::Pass,
             phase: None,
-            failure_kind: None,
-            observed_exit: None,
             args: None,
             device_mode: None,
-            diagnostic_contains: None,
             reason: None,
-            expect: None,
             timeout_secs: None,
-            known_fail_why: None,
             rejects: false,
             reject_tokens: Vec::new(),
         },
@@ -88,13 +82,21 @@ fn clif_jit_target_pins_the_engine_and_passes_case_args() {
 #[test]
 fn an_engine_refusal_pin_uses_default_routing_and_keeps_case_args() {
     let mut case = base_case();
-    case.target.outcome = Outcome::KnownFail;
+    case.target.outcome = Outcome::Rejects;
     case.target.phase = Some("run".to_owned());
-    case.target.diagnostic_contains = Some("error[ENGINE001:refused]".to_owned());
     case.args = vec!["payload".to_owned()];
     assert_eq!(
         clif_jit_run_args(&case, None),
-        ["run", "--device", "cpu", "/d/main.fab", "--", "payload"]
+        [
+            "run",
+            "--target",
+            "clif-jit",
+            "--device",
+            "cpu",
+            "/d/main.fab",
+            "--",
+            "payload"
+        ]
     );
 }
 
@@ -136,56 +138,49 @@ fn the_compile_refusal_is_detected_by_its_closing_line() {
 
 #[test]
 fn a_refusal_fails_a_passing_case_and_keeps_a_rejects_pin_rejected() {
-    let refused = exited(
+    let output = exited(
         65,
         "",
-        "error[TST001:clif-policy] clif target declines: shape\ncompilation failed\n",
+        "error[TST001:clif_policy] target declines shape\ncompilation failed\n",
     );
-    let (status, reason) = judge_refusal(&base_case(), Judged::Pass, &refused);
-    assert_eq!(status, "fail");
-    let reason = reason.expect("the refusal is named");
-    assert!(
-        reason.contains("refused where the case is pinned to pass"),
-        "reason names the pass pin: {reason}"
+    let (status, reason) = judge_refusal(&base_case(), Judged::Pass, &output);
+    assert_eq!(
+        status, "fail",
+        "an arbitrary compiler error is not a capability declaration"
     );
-    assert!(
-        reason.contains("clif-jit refuses the program"),
-        "reason names the refusal: {reason}"
+    assert!(reason.expect("diagnostic").contains("TST001:clif_policy"));
+    let mut reject = base_case();
+    reject.target.reject_tokens = vec!["TST001:clif_policy".to_owned()];
+    assert_eq!(
+        judge_refusal(&reject, Judged::Rejects, &output),
+        ("refused", Some("TST001:clif_policy".to_owned()))
     );
-    assert!(
-        reason.contains("clif target declines"),
-        "reason carries the refusal diagnostic: {reason}"
+    let changed = exited(
+        65,
+        "",
+        "error[TST001:different] target declines shape\ncompilation failed\n",
     );
-
-    let mut rejects = base_case();
-    rejects.target.outcome = Outcome::KnownFail;
-    rejects.target.rejects = true;
-    rejects.target.phase = Some("run".to_owned());
-    rejects.target.diagnostic_contains = Some("clif target declines".to_owned());
-    let (status, reason) = judge_refusal(&rejects, Judged::KnownFail, &refused);
-    assert_eq!(status, "rejected");
-    assert_eq!(reason, None);
-
-    // The pinned fragment must still name the refusal: a different refusal is a divergence.
-    rejects.target.diagnostic_contains = Some("some_other_fragment".to_owned());
-    let (status, _) = judge_refusal(&rejects, Judged::KnownFail, &refused);
-    assert_eq!(status, "fail");
+    assert_eq!(judge_refusal(&reject, Judged::Rejects, &changed).0, "fail");
 }
 
 #[test]
 fn a_refusal_where_the_run_was_pinned_fails() {
-    let mut mismatch = base_case();
-    mismatch.target.outcome = Outcome::KnownFail;
-    mismatch.target.phase = Some("run".to_owned());
-    mismatch.target.failure_kind = Some("stdout-mismatch".to_owned());
-    let refused = exited(65, "", "compilation failed\n");
-    let (status, reason) = judge_refusal(&mismatch, Judged::KnownFail, &refused);
+    let output = exited(65, "", "compilation failed\n");
+    let (status, reason) = judge_refusal(&base_case(), Judged::Pass, &output);
     assert_eq!(status, "fail");
     assert!(
         reason
-            .unwrap()
-            .contains("refused where a run-phase failure was pinned")
+            .expect("unnamed failure")
+            .contains("compilation failed")
     );
+    let named = exited(
+        69,
+        "",
+        "error[ENGINE002:refused] kernel k requires an interpreted lane\n",
+    );
+    let (status, reason) = judge_refusal(&base_case(), Judged::Pass, &named);
+    assert_eq!(status, "refused");
+    assert!(reason.expect("named refusal").contains("ENGINE002:refused"));
 }
 
 /// A stand-in `faber` for the clif-jit lane: `run --target clif-jit` either
@@ -280,12 +275,10 @@ fn an_engine_refusal_matches_its_named_known_failure_pin() {
     let dir = tempfile::tempdir().expect("tempdir");
     let faber = fake_faber(dir.path(), "engine-refuse");
     let mut case = running_case(dir.path());
-    case.target.outcome = Outcome::KnownFail;
+    case.target.outcome = Outcome::Rejects;
     case.target.phase = Some("run".to_owned());
-    case.target.diagnostic_contains = Some("error[ENGINE001:refused]".to_owned());
-    case.target.known_fail_why = Some("clif native decline".to_owned());
     let row = run_case(&case, &faber);
-    assert_eq!(row["status"], "expected-fail");
+    assert_eq!(row["status"], "refused");
     assert_eq!(row["exit"], 69);
 }
 
@@ -344,7 +337,7 @@ fn vector_acceptance_cases_keep_their_pass_and_numerical_oracles() {
                         "error[ENGINE002:refused] refusing to run kernel `{kernel}` on the interpreted lane engine: kernel body place projection\n"
                     ),
                 );
-                assert_eq!(judge_refusal(&case, Judged::Pass, &refused).0, "fail");
+                assert_eq!(judge_refusal(&case, Judged::Pass, &refused).0, "refused");
             }
         }
     }
@@ -354,109 +347,31 @@ fn vector_acceptance_cases_keep_their_pass_and_numerical_oracles() {
 /// the group's `clif-jit`/`runner` expectation — the runner lane's own.
 #[test]
 fn clif_jit_expectations_fall_back_to_the_runner_pins() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let manifest_path = dir.path().join("case.toml");
-    let reject_pin = r#"
-version = 1
-input = "main.fab"
-
-[expect]
-check_only = true
-
-[targets.runner]
-outcome = "rejects"
-phase = "run"
-diagnostic_contains = "frag"
-"#;
-    let case = super::super::parse_case(
-        reject_pin,
-        &manifest_path,
-        dir.path(),
-        "clif-jit",
-        &BTreeMap::new(),
-        &BTreeMap::new(),
-        None,
-    )
-    .expect("clif-jit falls back to the case's runner pin");
-    assert!(matches!(case.target.outcome, Outcome::KnownFail));
-    assert!(case.target.rejects);
-    assert_eq!(case.target.diagnostic_contains.as_deref(), Some("frag"));
-
-    // An explicit clif-jit pin wins over the runner pin.
-    let own_pin = r#"
-version = 1
-input = "main.fab"
-
-[expect]
-check_only = true
-
-[targets.clif-jit]
-outcome = "not-applicable"
-reason = "lane excluded"
-"#;
-    let case = super::super::parse_case(
-        own_pin,
-        &manifest_path,
-        dir.path(),
-        "clif-jit",
-        &BTreeMap::new(),
-        &BTreeMap::new(),
-        None,
-    )
-    .expect("the clif-jit pin is used directly");
-    assert!(matches!(case.target.outcome, Outcome::NotApplicable));
-
-    // Group fallback: no case pin, the group's runner expectation applies.
-    let unpinned =
-        "version = 1\ngroup = \"language\"\ninput = \"main.fab\"\n\n[expect]\ncheck_only = true\n";
-    let pass = TargetExpectation {
-        outcome: Outcome::Pass,
-        phase: None,
-        failure_kind: None,
-        observed_exit: None,
-        args: None,
-        device_mode: None,
-        diagnostic_contains: None,
-        reason: None,
-        expect: None,
-        timeout_secs: None,
-        known_fail_why: None,
-        rejects: false,
-        reject_tokens: Vec::new(),
+    let dir = tempfile::tempdir().expect("suite");
+    fs::write(dir.path().join("main.fab"), "main {}\n").expect("input");
+    let manifest = dir.path().join("case.toml");
+    let source = "version = 1\ninput = 'main.fab'\n[expect]\ncheck_only = true\n[targets.runner]\ntimeout_secs = 7\nargs = ['runner']\n";
+    let load = |source: &str| {
+        super::super::parse_case(
+            source,
+            &manifest,
+            dir.path(),
+            "clif-jit",
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            None,
+        )
+        .expect("execution options")
     };
-    let groups = BTreeMap::from([(
-        "language".to_owned(),
-        BTreeMap::from([("runner".to_owned(), pass)]),
-    )]);
-    let case = super::super::parse_case(
-        unpinned,
-        &manifest_path,
-        dir.path(),
-        "clif-jit",
-        &BTreeMap::new(),
-        &groups,
-        None,
-    )
-    .expect("clif-jit falls back to the group's runner expectation");
-    assert!(matches!(case.target.outcome, Outcome::Pass));
-
-    // A target with no pin and no group fallback is still an error.
-    let error = match super::super::parse_case(
-        unpinned,
-        &manifest_path,
-        dir.path(),
-        "oracle",
-        &BTreeMap::new(),
-        &BTreeMap::new(),
-        None,
-    ) {
-        Err(message) => message,
-        Ok(_) => panic!("an unpinned target must be an error"),
-    };
-    assert!(
-        error.contains("target oracle has no expectation"),
-        "{error}"
-    );
+    let fallback = load(source);
+    assert_eq!(fallback.timeout, Duration::from_secs(7));
+    assert_eq!(fallback.args, ["runner"]);
+    let own = load(&format!(
+        "{source}\n[targets.clif-jit]\ntimeout_secs = 9\nargs = ['jit']\n"
+    ));
+    assert_eq!(own.timeout, Duration::from_secs(9));
+    assert_eq!(own.args, ["jit"]);
+    assert!(matches!(own.target.outcome, Outcome::Pass));
 }
 
 /// Load a directory case whose only oracle is a file digest, pinned on the runner only, as the
@@ -468,7 +383,7 @@ fn file_oracle_case(dir: &Path, digest_of: &[u8]) -> Case {
     let manifest = format!(
         "version = 1\ninput = \"main.fab\"\nargs = [\"{{file:out/result.bin}}\"]\n\n\
          [expect]\nfiles = [{{ path = \"out/result.bin\", sha256 = \"{}\" }}]\n\n\
-         [targets.runner]\noutcome = \"pass\"\n",
+         [targets.runner]\n",
         handroll::sha256_hex(digest_of)
     );
     super::super::parse_case(

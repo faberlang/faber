@@ -1,4 +1,4 @@
-//! Execute the intentional aborts with their known sexp oracles.
+//! Execute the intentional aborts against their case-owned oracles.
 //!
 //! These proofs require Racket and are explicit so ordinary CLI tests do not
 //! silently skip the runtime assertions on hosts without that toolchain.
@@ -20,30 +20,17 @@ fn repository() -> PathBuf {
         .expect("repository root")
 }
 
-/// Stage only the selected cases, as a reference suite of their own with their known
-/// results, so a counterfactual recipe stays out of the real suite. The sexp lane uses the
+/// Stage selected cases with their own oracles, so a counterfactual recipe stays out of the real suite. The sexp lane uses the
 /// harness default recipe unless `sexp_recipe` overrides it.
 fn trap_suite(cases: &[&str], sexp_recipe: Option<&str>) -> tempfile::TempDir {
     let root = repository();
-    let known: serde_json::Map<String, serde_json::Value> = serde_json::from_str(
-        &fs::read_to_string(root.join("corpus/known-results.json")).expect("read known results"),
-    )
-    .expect("parse known results");
     let temp = tempfile::tempdir().expect("temporary trap suite");
-    let mut staged = serde_json::Map::new();
     for case in cases {
         let to = temp.path().join(case);
         fs::create_dir_all(to.parent().expect("case parent")).expect("create trap case directory");
         fs::copy(root.join("corpus").join(case), &to).expect("copy trap case");
-        staged.insert((*case).to_owned(), known[*case].clone());
     }
-    fs::write(
-        temp.path().join("known-results.json"),
-        serde_json::to_string(&staged).expect("serialize staged known results"),
-    )
-    .expect("write staged known results");
-    let mut manifest =
-        "version = 1\ncases_dir = \".\"\nknown_results = \"../known-results.json\"\n".to_owned();
+    let mut manifest = "version = 1\ncases_dir = \".\"\n".to_owned();
     if let Some(recipe) = sexp_recipe {
         manifest.push_str(recipe);
     }
@@ -107,7 +94,7 @@ fn corpus_sexp_runtime_traps_reach_run_oracles() {
     assert_eq!(summary["cases"], 19);
     assert_eq!(summary["passed"], 19);
     assert_eq!(summary["not_applicable"], 0);
-    assert_eq!(summary["expected_failures"], 0);
+    assert_eq!(summary["refused"], 0);
     assert_eq!(summary["failed"], 0);
 }
 
@@ -122,7 +109,10 @@ fn corpus_sexp_eager_build_rejects_runtime_trap() {
         ),
     );
     let output = run(&suite.path().join("reference"));
-    assert!(!output.status.success(), "the eager build must fail");
+    assert!(
+        output.status.success(),
+        "a completed run exits zero even when a case fails"
+    );
     let rows = records(&output);
     assert_eq!(rows.len(), 2, "{rows:?}");
     let row = &rows[0];

@@ -403,18 +403,6 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
             assert_eq!(runner.status.code(), Some(0), "{case}: {runner:?}");
             assert_eq!(runner.stdout, golden(case), "{case}: runner matches golden");
         }
-        // The compiler known-result rows remain for targets that still decline AIR; the MIR runner
-        // and CLIF JIT now both support these cases.
-        let known: serde_json::Value = serde_json::from_str(
-            &fs::read_to_string(root().join("corpus/known-results.json")).expect("known results"),
-        )
-        .expect("JSON");
-        let pin = &known[format!("reference/{case}.fab")]["targets"];
-        assert_eq!(pin["clif-jit"]["outcome"].as_str(), Some("pass"));
-        assert!(
-            pin.get("runner").is_none(),
-            "the MIR runner must not be pinned for a supported AIR case"
-        );
     }
 }
 
@@ -522,10 +510,6 @@ fn small_unwrap_and_open_integer_programs_preserve_output_and_abort() {
 
 #[test]
 fn cursor_conversation_shape_and_numeric_corpus_rows_execute_natively() {
-    let pins: serde_json::Value = serde_json::from_slice(
-        &fs::read(root().join("corpus/known-results.json")).expect("known results"),
-    )
-    .expect("valid known results");
     for case in [
         "corpus/behavior/route-serve/digestio-is-gone-with-the-only-kernel/main.fab",
         "corpus/behavior/route-serve/unknown-route-stays-unrouted/main.fab",
@@ -554,11 +538,6 @@ fn cursor_conversation_shape_and_numeric_corpus_rows_execute_natively() {
         "corpus/behavior/element-relaxation/tensor-textus-construction-and-accipe-typecheck/main.fab",
         "corpus/behavior/expanded-axis/bare-expande-without-axis-stays-the-ordinary-intrinsic/main.fab",
     ] {
-        let key = case.strip_prefix("corpus/").expect("corpus path");
-        assert!(
-            pins[key]["targets"].get("clif-jit").is_none(),
-            "{case}: no failure pin"
-        );
         let output = Command::new(env!("CARGO_BIN_EXE_faber"))
             .args(["corpus", case, "--target", "clif-jit"])
             .current_dir(root())
@@ -577,7 +556,7 @@ fn cursor_conversation_shape_and_numeric_corpus_rows_execute_natively() {
             .find(|row| row["type"] == "summary")
             .expect("corpus summary row");
         assert_eq!(summary["passed"], 1, "{case}: {stdout}");
-        assert_eq!(summary["expected_failures"], 0, "{case}: {stdout}");
+        assert_eq!(summary["refused"], 0, "{case}: {stdout}");
         assert_eq!(summary["status"], "pass", "{case}: {stdout}");
     }
 }
