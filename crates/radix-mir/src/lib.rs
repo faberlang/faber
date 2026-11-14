@@ -187,8 +187,8 @@ pub use device::{
 pub use device_program::{
     Binding, BufferId, BufferIdentity, BufferLifetime, BufferRegistry, BufferRole, BufferVersion,
     DataFlowPair, DeviceProgram, DeviceProgramError, DeviceProgramLifetime, DeviceResource,
-    KernelLaunchPlan, KernelUnit, LaunchId, LaunchUnit, ObservationCadence, RegistryBuffer,
-    RegistryVersion, ResultBuffer,
+    KernelEmission, KernelLaunchPlan, KernelUnit, LaunchId, LaunchUnit, ObservationCadence,
+    RegistryBuffer, RegistryVersion, ResultBuffer,
 };
 // Launch descriptors and executor-plan mapping for device programs.
 pub use device_program_plans::{
