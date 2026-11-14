@@ -76,6 +76,18 @@ unsafe extern "C" fn trap_stub(
 ) {
 }
 
+extern "C" fn f16_to_bits_stub(_arena: *const std::ffi::c_void, value: f64) -> i64 {
+    if value.to_bits() == 2049.0_f64.to_bits() {
+        0x6800
+    } else {
+        0
+    }
+}
+
+extern "C" fn f16_from_bits_stub(_arena: *const std::ffi::c_void, pattern: i64) -> f64 {
+    if pattern == 0x6800 { 2048.0 } else { f64::NAN }
+}
+
 fn trapping_float_conversion_program(input: f64) -> (MirProgram, TypeTable, Interner) {
     let mut types = TypeTable::new();
     let float = MirType::semantic(types.primitive(Primitive::Fractus));
@@ -318,6 +330,14 @@ fn saturating_policy_f16_arithmetic_rounds_before_its_store() {
             (call_boundary_stub as *const ()).cast::<u8>(),
         ),
         (abi::TRAP.name, (trap_stub as *const ()).cast::<u8>()),
+        (
+            abi::F16_TO_BITS.name,
+            (f16_to_bits_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::F16_FROM_BITS.name,
+            (f16_from_bits_stub as *const ()).cast::<u8>(),
+        ),
     ];
     let jit = lower_program_jit(&program_input, &runtime).expect("the policy-float program lowers");
     // SAFETY: This fixture does not access the arena; all imported runtime stubs ignore it.
