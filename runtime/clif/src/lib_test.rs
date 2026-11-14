@@ -1,6 +1,63 @@
 use super::*;
 
 #[test]
+fn dynamic_list_failure_selects_the_whole_fallback() {
+    let arena = crate::test_arena_ptr();
+
+    let source_list = list_new_from(
+        arena,
+        &[
+            (TAG_INT, 1),
+            (TAG_TEXT, text_new(arena, b"not an integer") as i64),
+        ],
+    );
+    let fallback_list = list_new_from(arena, &[(TAG_INT, 9)]);
+    let converted_list =
+        unsafe { __faber_clif_v1_dyn_list_int_default(arena, source_list, fallback_list) };
+    assert_eq!(
+        unsafe { list_ref(converted_list) }.items.as_slice(),
+        &[(TAG_INT, 9)],
+        "one invalid item must recover the entire list"
+    );
+}
+
+#[test]
+fn dynamic_map_failure_selects_the_whole_fallback() {
+    let arena = crate::test_arena_ptr();
+    let source_map = __faber_clif_v1_map_new(arena, 0);
+    let fallback_map = __faber_clif_v1_map_new(arena, 0);
+    let good_key = text_new(arena, b"good");
+    let bad_key = text_new(arena, b"bad");
+    let fallback_key = text_new(arena, b"fallback");
+    unsafe {
+        __faber_clif_v1_map_set(arena, source_map, TAG_TEXT, good_key as i64, TAG_INT, 1);
+        __faber_clif_v1_map_set(
+            arena,
+            source_map,
+            TAG_TEXT,
+            bad_key as i64,
+            TAG_TEXT,
+            text_new(arena, b"not an integer") as i64,
+        );
+        __faber_clif_v1_map_set(
+            arena,
+            fallback_map,
+            TAG_TEXT,
+            fallback_key as i64,
+            TAG_INT,
+            9,
+        );
+    }
+    let converted_map =
+        unsafe { __faber_clif_v1_dyn_map_int_default(arena, source_map, fallback_map) };
+    assert_eq!(
+        unsafe { __faber_clif_v1_map_eq(arena, converted_map, fallback_map) },
+        1,
+        "one invalid value must recover the entire map"
+    );
+}
+
+#[test]
 fn inf_pack_formats_full_radix_payloads_and_rejects_negative_values() {
     let arena = crate::test_arena_ptr();
     let digits = text_new(arena, b"18446744073709551616");
@@ -1406,21 +1463,22 @@ fn maps_compare_without_order_but_ledgers_keep_insertion_order() {
 fn native_frame_depth_is_arena_local_and_balanced() {
     let arena = Arena::new();
     let independent = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
     for expected in 1..=10_000 {
         // SAFETY: the local arena is live and every entered frame leaves below.
-        unsafe { __faber_clif_v1_call_enter(&arena) };
+        unsafe { __faber_clif_v1_call_enter(arena_ptr) };
         assert_eq!(arena.call_depth.get(), expected);
         assert_eq!(independent.call_depth.get(), 0);
     }
     for expected in (0..10_000).rev() {
         // SAFETY: a matching call-enter was made above.
-        unsafe { __faber_clif_v1_call_leave(&arena) };
+        unsafe { __faber_clif_v1_call_leave(arena_ptr) };
         assert_eq!(arena.call_depth.get(), expected);
     }
     // SAFETY: demonstrate that returning from a deep call restores the full budget.
     unsafe {
-        __faber_clif_v1_call_enter(&arena);
-        __faber_clif_v1_call_leave(&arena);
+        __faber_clif_v1_call_enter(arena_ptr);
+        __faber_clif_v1_call_leave(arena_ptr);
     }
     assert_eq!(arena.call_depth.get(), 0);
 }

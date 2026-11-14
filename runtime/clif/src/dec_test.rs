@@ -108,7 +108,7 @@ fn decimal_float_order_agrees_with_unbounded_cross_products() {
         random ^= random << 13;
         random ^= random >> 7;
         random ^= random << 17;
-        let carrier = i128::from(random) * i128::from(random.rotate_left(23) as i64);
+        let carrier = i128::from(random) * i128::from(random.rotate_left(23).cast_signed());
         let scale = sample % 39;
         let float = f64::from_bits(random.rotate_left(37));
         if !float.is_finite() || float == 0.0 {

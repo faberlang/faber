@@ -3910,7 +3910,7 @@ unsafe fn dynamic_integer(tag: i32, bits: i64) -> Option<i64> {
     }
 }
 
-/// Convert boxed integers in a list and use the fallback list's same-index cell on mismatch.
+/// Convert boxed integers in a list and use the entire fallback list on mismatch.
 ///
 /// # Safety
 ///
@@ -3922,22 +3922,17 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_list_int_default(
     fallback: *const List,
 ) -> *mut List {
     let source = unsafe { list_ref(source) };
-    let fallback = unsafe { list_ref(fallback) };
-    let converted = source
-        .items
-        .iter()
-        .enumerate()
-        .map(|(index, &(tag, bits))| {
-            let value = unsafe { dynamic_integer(tag, bits) }
-                .or_else(|| fallback.items.get(index).map(|(_, value)| value))
-                .unwrap_or(0);
-            (TAG_INT, value)
-        })
-        .collect::<Vec<_>>();
+    let mut converted = Vec::with_capacity(source.items.len());
+    for &(tag, bits) in &source.items {
+        let Some(value) = (unsafe { dynamic_integer(tag, bits) }) else {
+            return fallback.cast_mut();
+        };
+        converted.push((TAG_INT, value));
+    }
     list_new_from(arena, &converted)
 }
 
-/// Convert boxed integers in a map and use fallback values with the same key on mismatch.
+/// Convert boxed integers in a map and use the entire fallback map on mismatch.
 ///
 /// # Safety
 ///
@@ -3949,7 +3944,6 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_map_int_default(
     fallback: *const Map,
 ) -> *mut Map {
     let source = unsafe { &*source };
-    let fallback = unsafe { &*fallback };
     let mut converted = Map {
         set: false,
         entries: ArenaBuf::new(),
@@ -3958,10 +3952,9 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_map_int_default(
         indexed_len: 0,
     };
     for &(key_tag, key_bits, value_tag, value_bits) in &source.entries {
-        let default = map_find(fallback, key_tag, key_bits)
-            .map(|position| fallback.entries[position])
-            .map_or(0, |(_, _, tag, bits)| if tag == TAG_INT { bits } else { 0 });
-        let value = unsafe { dynamic_integer(value_tag, value_bits) }.unwrap_or(default);
+        let Some(value) = (unsafe { dynamic_integer(value_tag, value_bits) }) else {
+            return fallback.cast_mut();
+        };
         let position = converted.entries.len();
         converted
             .entries

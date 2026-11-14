@@ -1347,13 +1347,13 @@ pub const DYN_NESTED_SCALAR_LIST: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I32],
     ret: Some(Ptr),
 };
-/// Convert `list<valor>` to `list<numerus>`, substituting the fallback cell at each failed index.
+/// Convert `list<valor>` to `list<numerus>`, selecting the whole fallback on any item mismatch.
 pub const DYN_LIST_INT_DEFAULT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dyn_list_int_default",
     params: &[Ptr, Ptr],
     ret: Some(Ptr),
 };
-/// Convert `map<K, valor>` to `map<K, numerus>`, substituting fallback values by key.
+/// Convert `map<K, valor>` to `map<K, numerus>`, selecting the whole fallback on any value mismatch.
 pub const DYN_MAP_INT_DEFAULT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dyn_map_int_default",
     params: &[Ptr, Ptr],
