@@ -241,7 +241,7 @@ fn latin_continue_in_nested_loop_is_not_a_passthrough_site() {
         10,
         HirExpressionKind::Loop(plain_block(vec![continue_statement()])),
     )]);
-    assert!(passthrough_perge_sites(&body).is_empty());
+    assert_eq!(passthrough_perge_sites(&body), Vec::<HirId>::new());
     assert!(!block_may_exit_early(&body));
 }
 

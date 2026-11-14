@@ -49,9 +49,8 @@ fn go_matrix_lifts_bypass_shared_admission_for_the_emitter() {
         reject_tensor_lift(&module, &types, &interner, Target::HirGo).is_ok(),
         "Go matrix lift admission belongs to its emitter"
     );
-    let refused = match reject_tensor_lift(&module, &types, &interner, Target::HirSwift) {
-        Err(error) => error,
-        Ok(()) => panic!("Swift keeps the shared matrix-lift refusal"),
+    let Err(refused) = reject_tensor_lift(&module, &types, &interner, Target::HirSwift) else {
+        panic!("Swift keeps the shared matrix-lift refusal");
     };
     assert!(
         refused

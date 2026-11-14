@@ -2,6 +2,7 @@ use super::reject_kernel_role_function;
 use radix_hir::HirFunction;
 use radix_lexer::Interner;
 
+#[allow(clippy::default_trait_access)]
 fn function() -> HirFunction {
     let mut interner = Interner::new();
     HirFunction {
