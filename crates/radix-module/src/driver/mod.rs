@@ -611,6 +611,7 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
                 &analysis.interner,
                 cli_program,
                 &analysis.presentation,
+                &analysis.tensor_edge_policies,
                 &analysis.display_tokens,
             ) {
                 Ok(output) => {

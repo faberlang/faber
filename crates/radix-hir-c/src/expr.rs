@@ -359,7 +359,9 @@ impl Emitter<'_> {
                 }
             }
             HirExpressionKind::Literal(literal) => self.typed_literal(expr, literal),
-            HirExpressionKind::Binary(op, left, right) => self.binary(*op, left, right, expr.ty),
+            HirExpressionKind::Binary(op, left, right) => {
+                self.binary(expr.id, *op, left, right, expr.ty)
+            }
             HirExpressionKind::Unary(op, operand) => self.unary(*op, operand),
             HirExpressionKind::Conversio {
                 source,
@@ -2984,6 +2986,7 @@ impl Emitter<'_> {
     /// `ty` is the optional analyzed result type, used for list results and modular mode.
     fn binary(
         &mut self,
+        expression_id: radix_hir::HirId,
         op: HirBinOp,
         left: &HirExpression,
         right: &HirExpression,
@@ -3131,11 +3134,23 @@ impl Emitter<'_> {
         let modular = |t: Option<radix_types::TypeId>| {
             t.is_some_and(|t| matches!(classify(self.types, t), Ok(Ty::Modular(_))))
         };
-        let modular_origin = modular(ty)
-            || modular(left.ty)
-            || modular(right.ty)
-            || self.has_modular_origin(left)
-            || self.has_modular_origin(right);
+        let word_route = self.word_routes.get(&expression_id).copied();
+        let modular_result = modular(ty);
+        let modular_origin = modular_result
+            || match op {
+                HirBinOp::Div | HirBinOp::Mod => {
+                    word_route.is_some_and(|route| {
+                        matches!(route.policy, radix_hir::WordDivisionPolicy::Modular)
+                    }) || self.has_nested_modular_origin(left)
+                        || self.has_nested_modular_origin(right)
+                }
+                _ => {
+                    modular(left.ty)
+                        || modular(right.ty)
+                        || self.has_modular_origin(left)
+                        || self.has_modular_origin(right)
+                }
+            };
         let wide = self.modular_mode == ModularMode::PreserveWide && modular_origin;
         match op {
             HirBinOp::Add if l.value == Value::Text && r.value == Value::Text => self.concat(l, r),
@@ -3174,11 +3189,21 @@ impl Emitter<'_> {
         {
             return true;
         }
+        self.has_nested_modular_origin(expr)
+    }
+
+    /// Search below an operand's root type for modular origins in its arithmetic tree.
+    /// A direct `/` or `%` operand is classified by its semantic `WordRouteFact`; this walk
+    /// preserves the older propagation for a modular value nested inside that operand.
+    fn has_nested_modular_origin(&self, expr: &HirExpression) -> bool {
+        let nested = |expr: &HirExpression| {
+            expr.ty
+                .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Modular(_))))
+                || self.has_nested_modular_origin(expr)
+        };
         match &expr.kind {
-            HirExpressionKind::Binary(_, left, right) => {
-                self.has_modular_origin(left) || self.has_modular_origin(right)
-            }
-            HirExpressionKind::Unary(_, operand) => self.has_modular_origin(operand),
+            HirExpressionKind::Binary(_, left, right) => nested(left) || nested(right),
+            HirExpressionKind::Unary(_, operand) => nested(operand),
             _ => false,
         }
     }

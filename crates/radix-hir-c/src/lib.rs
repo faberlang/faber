@@ -260,6 +260,8 @@ pub struct CCodegen<'a> {
     cli: Option<crate::cli::CliPlan>,
     /// Expression IDs whose values are discarded by authored wildcard/name-hole bindings.
     discard_binding_exprs: FxHashSet<HirId>,
+    /// Semantic word-division route rows keyed by binary-expression identity.
+    word_routes: FxHashMap<HirId, radix_hir::WordRouteFact>,
 }
 
 impl<'a> CCodegen<'a> {
@@ -279,6 +281,7 @@ impl<'a> CCodegen<'a> {
             package_mode: false,
             cli: None,
             discard_binding_exprs: FxHashSet::default(),
+            word_routes: FxHashMap::default(),
         }
     }
 
@@ -298,6 +301,18 @@ impl<'a> CCodegen<'a> {
     /// an unsupported bare value expression. IDs must belong to this codegen module's HIR.
     pub fn set_discard_binding_exprs(&mut self, exprs: impl IntoIterator<Item = HirId>) {
         self.discard_binding_exprs = exprs.into_iter().collect();
+    }
+
+    /// Install semantic word-division routes for this module's typed HIR.
+    ///
+    /// The IDs and facts must belong to the HIR and type arena used for emission. This method
+    /// copies only the rows supplied; it does not infer a route from operand types or validate
+    /// that a row names a division expression.
+    pub fn set_word_routes(
+        &mut self,
+        routes: impl IntoIterator<Item = (HirId, radix_hir::WordRouteFact)>,
+    ) {
+        self.word_routes = routes.into_iter().collect();
     }
 
     /// Replace namespace call facts keyed by receiver `DefId` and member `Symbol` in this module.
@@ -692,6 +707,7 @@ impl CCodegen<'_> {
             used_import_names: FxHashSet::default(),
             cli: self.cli.clone(),
             discard_binding_exprs: self.discard_binding_exprs.clone(),
+            word_routes: self.word_routes.clone(),
             cli_bindings: FxHashMap::default(),
             cli_entry_var: None,
             awaiting_async_function: None,
@@ -841,6 +857,8 @@ pub(crate) struct Emitter<'a> {
     cli: Option<crate::cli::CliPlan>,
     /// Authored discard-binding initializer IDs carried by the matching presentation sidecar.
     discard_binding_exprs: FxHashSet<HirId>,
+    /// Semantic word-division routes carried by the matching analyzed sidecar.
+    word_routes: FxHashMap<HirId, radix_hir::WordRouteFact>,
     /// A binding holding a CLI argument record: its surface index and the
     /// claimed C variable name, by definition id.
     cli_bindings: FxHashMap<DefId, (usize, String)>,

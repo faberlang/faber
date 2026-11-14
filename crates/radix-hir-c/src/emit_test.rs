@@ -246,6 +246,21 @@ fn remainder_by_a_variable_has_a_checked_narrow_path_and_exact_fallback() {
 }
 
 #[test]
+fn division_and_remainder_use_the_analyzed_word_operand_route() {
+    let code = emitted(
+        "main {\n    let wrapping<u32> numerator ← 8\n    let wrapping<u32> denominator ← 2\n    let int quotient ← numerator / denominator\n    let int remainder ← numerator % denominator\n    print quotient\n    print remainder\n}",
+    );
+    assert!(
+        code.contains("faber_div_wide(((int64_t)l_numerator), ((int64_t)l_denominator))"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_rem_wide(((int64_t)l_numerator), ((int64_t)l_denominator))"),
+        "{code}"
+    );
+}
+
+#[test]
 fn effectful_and_modular_remainder_stay_exact() {
     let effectful = emitted(
         "fn divisor() → int {\n    print \"divisor\"\n    return 2\n}\nmain {\n    mut int n ← 7\n    let int r ← n % divisor()\n    print r\n}",

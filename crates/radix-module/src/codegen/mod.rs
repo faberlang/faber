@@ -1480,6 +1480,13 @@ fn generate_c_from_analyzed(
             .iter()
             .map(|binding| binding.expr_id),
     );
+    r#gen.set_word_routes(
+        analysis
+            .tensor_edge_policies()
+            .word_routes
+            .iter()
+            .map(|(site, route)| (*site, *route)),
+    );
     let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
     let code = match host_worker_count {
         Some(count) => c::with_host_worker_count(output.code, count),
@@ -1507,6 +1514,7 @@ pub fn generate_c_cli(
     interner: &Interner,
     cli_program: &crate::cli::CliProgram,
     presentation: &radix_hir::HirPresentation,
+    tensor_edge_policies: &radix_hir::TensorEdgePolicyTable,
     display_tokens: &radix_codegen_shared::names::DisplayTokens,
 ) -> Result<crate::COutput, CodegenError> {
     {
@@ -1523,6 +1531,12 @@ pub fn generate_c_cli(
                 .discard_binding_stmts
                 .iter()
                 .map(|binding| binding.expr_id),
+        );
+        r#gen.set_word_routes(
+            tensor_edge_policies
+                .word_routes
+                .iter()
+                .map(|(site, route)| (*site, *route)),
         );
         // Command definitions resolve against this module's own function
         // items; a command the module lacks fails the plan build.
