@@ -1308,7 +1308,8 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Pass literal route as raw bytes/length; refuse MIR handler routes.
+    /// Pass literal route as raw bytes/length; refuse MIR handler routes because the CLIF runtime
+    /// has no handler dispatch table.
     pub(super) fn runtime_sermo_open(
         &mut self,
         destination: Option<&MirPlace>,
@@ -1324,7 +1325,9 @@ impl FunctionLower<'_, '_> {
             self.state.input.interner.resolve(*symbol),
         );
         if self.state.input.structs.handler_routes.contains(&text) {
-            return Err(Decline::new("call handler conversation"));
+            return Err(Decline::new(
+                "Faber handler conversation route (no CLIF handler dispatch table)",
+            ));
         }
         // The `ad` boundary is where the effect begins (a write, a send, a process start).
         self.device_barrier()?;

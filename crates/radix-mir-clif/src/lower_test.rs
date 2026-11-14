@@ -1650,8 +1650,11 @@ fn registered_call_handler_refuses_before_opening_a_native_conversation() {
         ["true", "false", "none", "tuple"].map(str::to_owned),
         &structs,
     )
-    .expect_err("a registered MIR handler cannot be served by the leaf runtime");
-    assert_eq!(error.shape, "call handler conversation");
+    .expect_err("a registered Faber handler cannot be served without a CLIF handler table");
+    assert_eq!(
+        error.shape,
+        "Faber handler conversation route (no CLIF handler dispatch table)"
+    );
 }
 
 /// A callee whose parameter 0 is a plain `number` the metadata marks optional, plus an entry
