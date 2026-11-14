@@ -154,6 +154,9 @@ pub struct ClifCapability<'a> {
     /// Dense host tensors that participate in a supported value conversion. This admits their
     /// carrier without admitting unrelated tensor construction or collection operations.
     host_tensors: FxHashSet<TypeId>,
+    /// Object artifacts use the archive's dense-only tensor representation, not the JIT view
+    /// bridge. Their transpose operation is refused rather than copying a value that should alias.
+    object_runtime: bool,
     /// Collected gap occurrences in visitor order; empty means no known refusal was found.
     gaps: Vec<CapabilityGap>,
     /// Whether the function being visited keeps every `b64 ↦ u64` conversion in an exact flow
@@ -358,6 +361,7 @@ impl<'a> ClifCapability<'a> {
         signatures: &'a FxHashMap<DefId, MirFunctionSignature>,
         interner: Option<&'a Interner>,
         device: Option<&'a DeviceRoute>,
+        object_runtime: bool,
     ) -> Self {
         Self {
             types,
@@ -370,6 +374,7 @@ impl<'a> ClifCapability<'a> {
             sermo_handles: FxHashSet::default(),
             eager_generators: FxHashSet::default(),
             host_tensors: FxHashSet::default(),
+            object_runtime,
             gaps: Vec::new(),
             bit_pattern_ok: true,
             patterns: crate::lower::PatternFacts::default(),
@@ -1690,6 +1695,18 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
+        if self.object_runtime
+            && matches!(
+                call.intrinsic,
+                MirIntrinsic::Collection(MirCollectionOp::TensorTranspose)
+            )
+        {
+            self.record(Gap::Policy(
+                "tensor transpose view (unavailable on clif object runtime)".to_owned(),
+            ));
+            radix_mir::visit::walk_runtime_call(self, call);
+            return;
+        }
         // Bridge-backed device operations: the tensor collection operations, a byte image decoded
         // to a tensor, a tensor copied out as a list, checked shape obligations. A route is required, and the shape-check descriptor encoding has
         // no opcode for field-axis expressions, so those stay named refusals. Scan and
@@ -1978,6 +1995,7 @@ pub fn classify_clif_lowerability(
         &validated.validation().functions,
         Some(interner),
         None,
+        false,
     )
     .classify_program(validated.program())
 }
@@ -2004,12 +2022,34 @@ pub fn classify_clif_reachable(
     interner: &Interner,
     device: Option<&DeviceRoute>,
 ) -> Lowerability {
+    classify_clif_reachable_for_output(validated, entry, interner, device, false)
+}
+
+/// Object artifacts use the host runtime instead of the JIT bridge and therefore cannot carry
+/// shared-storage tensor transpose views. Keep that target-specific refusal in capability checks.
+pub(crate) fn classify_clif_reachable_for_object(
+    validated: &ValidatedMir<'_>,
+    entry: Option<MirFunctionId>,
+    interner: &Interner,
+    device: Option<&DeviceRoute>,
+) -> Lowerability {
+    classify_clif_reachable_for_output(validated, entry, interner, device, true)
+}
+
+fn classify_clif_reachable_for_output(
+    validated: &ValidatedMir<'_>,
+    entry: Option<MirFunctionId>,
+    interner: &Interner,
+    device: Option<&DeviceRoute>,
+    object_runtime: bool,
+) -> Lowerability {
     let program = validated.program();
     let mut classifier = ClifCapability::new(
         validated.validation().types.as_table(),
         &validated.validation().functions,
         Some(interner),
         device,
+        object_runtime,
     );
     classifier.reachable = Some(reachable_from(program, entry));
     classifier.classify_program(program)
@@ -2029,7 +2069,7 @@ pub fn classify_clif_reachable(
 /// this classifier must terminate; this entry does not check that precondition.
 #[must_use]
 pub fn classify_with_types(program: &MirProgram, types: &TypeTable) -> Lowerability {
-    ClifCapability::new(types, &FxHashMap::default(), None, None).classify_program(program)
+    ClifCapability::new(types, &FxHashMap::default(), None, None, false).classify_program(program)
 }
 
 /// Classify a fixture program with caller-supplied types and an embedder device route.
@@ -2043,7 +2083,18 @@ pub fn classify_with_types_and_device(
     types: &TypeTable,
     device: &DeviceRoute,
 ) -> Lowerability {
-    ClifCapability::new(types, &FxHashMap::default(), None, Some(device)).classify_program(program)
+    ClifCapability::new(types, &FxHashMap::default(), None, Some(device), false)
+        .classify_program(program)
+}
+
+#[cfg(test)]
+pub(crate) fn classify_with_types_and_device_for_object(
+    program: &MirProgram,
+    types: &TypeTable,
+    device: &DeviceRoute,
+) -> Lowerability {
+    ClifCapability::new(types, &FxHashMap::default(), None, Some(device), true)
+        .classify_program(program)
 }
 
 /// Classify every function with caller-supplied types and the interner owning the program's
@@ -2065,7 +2116,7 @@ pub fn classify_with_interner(
     types: &TypeTable,
     interner: &Interner,
 ) -> Lowerability {
-    ClifCapability::new(types, &FxHashMap::default(), Some(interner), None)
+    ClifCapability::new(types, &FxHashMap::default(), Some(interner), None, false)
         .classify_program(program)
 }
 
