@@ -332,15 +332,18 @@ impl<'a> ClifCapability<'a> {
     ///
     /// With a device route, the function is a kernel the session did not take as a
     /// dispatch target: the shape names it and carries the session's reason when one was
-    /// recorded. Without a route, or without an interner to name it, the shape stays the
-    /// generic `shader function`.
+    /// recorded. Without a route, object emission names the shader and states that it cannot
+    /// dispatch device kernels. The host-only fixture API may still lack an interner, in which
+    /// case the function name is omitted.
     fn shader_function_shape(&self, function: &MirFunction) -> String {
-        let Some(device) = self.device else {
-            return "shader function".to_owned();
-        };
         let name = match (function.name, self.interner) {
             (Some(name), Some(interner)) => format!(" `{}`", interner.resolve(name)),
             _ => String::new(),
+        };
+        let Some(device) = self.device else {
+            return format!(
+                "shader function{name} requires a device dispatch route; CLIF object emission cannot dispatch device kernels"
+            );
         };
         match device.declined.get(&function.id) {
             Some(reason) => {
