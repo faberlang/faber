@@ -307,6 +307,7 @@ pub(crate) fn numeric_conversion(
             Num::Text | Num::Float(_) | Num::PolicyFloat(..) | Num::Dec | Num::Inf,
             Num::Inf | Num::Dec,
         )
+        | (Num::Inf, Num::Text)
         | (
             Num::Float(_)
             | Num::PolicyFloat(..)
@@ -1275,7 +1276,7 @@ impl FunctionLower<'_, '_> {
             Num::Inf => Rep::Inf,
             Num::Ins(_) => Rep::Ins,
             Num::Nil => return Err(Decline::new("conversion to the absent value")),
-            Num::Text if plan.source == Num::Dyn => Rep::Text,
+            Num::Text if matches!(plan.source, Num::Dyn | Num::Inf) => Rep::Text,
             Num::Text => return Err(Decline::new("text conversion target")),
         };
         let converted = match (failed, recovery) {
@@ -3332,6 +3333,11 @@ impl FunctionLower<'_, '_> {
             }
             (Num::Text, Num::Inf) => self.text_to_inf(conversion, value)?,
             (Num::Inf, Num::Int(to)) => self.convert_inf_int(value, to, wide)?,
+            (Num::Inf, Num::Text) => (
+                self.call_runtime(&abi::INF_TEXT, &[value])?
+                    .ok_or_else(|| Decline::new("inf text result"))?,
+                None,
+            ),
             (Num::Inf, Num::Dec) => self.convert_inf_dec(value)?,
             (Num::Inf, Num::Dyn) => self.convert_inf_dyn(value)?,
             (Num::Dyn, Num::Inf) => self.convert_dyn_inf(value)?,
