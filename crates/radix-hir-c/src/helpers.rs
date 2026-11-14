@@ -49,6 +49,8 @@ pub(crate) enum Helper {
     Regex,
     /// Tagged dynamic-value tree construction and display, backed by the current arena.
     Valor,
+    /// Runtime Magnus arbitrary-precision integer values; construction and arithmetic allocate.
+    Magnus,
     /// A concrete element family and operation; allocation depends on the operation.
     List(Elem, ListOp),
     /// A concrete tensor element family; unlike arena collections it allocates on the C heap.
@@ -170,6 +172,7 @@ impl Helper {
             | Helper::TextAlloc
             | Helper::Regex
             | Helper::Valor
+            | Helper::Magnus
             | Helper::List(_, ListOp::New | ListOp::Of | ListOp::Push | ListOp::Show) => true,
             Helper::Types
             | Helper::Trap
@@ -250,6 +253,12 @@ impl Support {
         self.helpers.insert(helper);
     }
 
+    /// Whether Magnus list storage needs its generated family declaration.
+    pub(crate) fn has_magnus_list_family(&self) -> bool {
+        self.helpers
+            .contains(&Helper::List(Elem::Inf, ListOp::Struct))
+    }
+
     /// Whether regex runtime support was requested by emitted code.
     pub(crate) fn uses_regex(&self) -> bool {
         self.helpers.contains(&Helper::Regex)
@@ -300,6 +309,9 @@ impl Support {
         }
         if self.helpers.contains(&Helper::GridReduce) {
             out.push_str("#include \"faber_grid_reduce.h\"\n");
+        }
+        if self.helpers.contains(&Helper::Magnus) {
+            out.push_str("#include \"faber_magnus.h\"\n");
         }
         for helper in &self.helpers {
             if let Helper::LeafHeader(prefix) = helper {

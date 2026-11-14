@@ -352,6 +352,7 @@ impl Emitter<'_> {
             Elem::Float => "double".to_owned(),
             Elem::Float32 => "float".to_owned(),
             Elem::Decimal => "faber_dec".to_owned(),
+            Elem::Inf => "faber_magnus".to_owned(),
             Elem::Match => "faber_elem_match".to_owned(),
             Elem::Sized(width) | Elem::Modular(width) | Elem::Saturating(width) => {
                 width.c_type().to_owned()
@@ -387,6 +388,7 @@ impl Emitter<'_> {
             Elem::Float => "f64".to_owned(),
             Elem::Float32 => "f32".to_owned(),
             Elem::Decimal => "d64".to_owned(),
+            Elem::Inf => "magnus".to_owned(),
             Elem::Match => "match".to_owned(),
             Elem::Sized(width) | Elem::Modular(width) | Elem::Saturating(width) => {
                 width.marker().to_owned()
@@ -427,6 +429,9 @@ impl Emitter<'_> {
     /// pointer to a not-yet-declared struct is valid C).
     pub(crate) fn nested_list_family_declarations(&self) -> String {
         let mut out = String::new();
+        if self.support.has_magnus_list_family() {
+            out.push_str("FABER_LIST_FAMILY(magnus, faber_magnus, ((faber_magnus){0}))\n");
+        }
         for family in self.support.nested_list_families() {
             let Elem::Nested(packed) = family else {
                 continue;

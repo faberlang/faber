@@ -81,6 +81,16 @@ impl IntWidth {
         }
     }
 
+    /// Return the number of bits in this cell, for modulo conversion.
+    pub(crate) fn bits(self) -> u32 {
+        match self {
+            IntWidth::I8 | IntWidth::U8 => 8,
+            IntWidth::I16 | IntWidth::U16 => 16,
+            IntWidth::I32 | IntWidth::U32 => 32,
+            IntWidth::U64 => 64,
+        }
+    }
+
     /// Return inclusive cell bounds as `i128`, including the full `u64` maximum.
     pub(crate) fn range(self) -> (i128, i128) {
         match self {
@@ -182,6 +192,7 @@ impl Inner {
             | Ty::Record(_)
             | Ty::None
             | Ty::Decimal
+            | Ty::Inf
             | Ty::Valor
             | Ty::Tensor(_)
             | Ty::Vector(..)
@@ -239,6 +250,8 @@ pub(crate) enum Ty {
     Opt(Inner),
     /// Bare `int` (`i64`): C `int64_t`.
     Int,
+    /// `inf`: an arena-backed arbitrary-precision signed integer.
+    Inf,
     /// `d64`: an exact decimal. A stored cell holds a `faber_dec` pair at
     /// scale 8; an unstored computation holds its own scale.
     Decimal,
@@ -327,6 +340,8 @@ pub(crate) enum Elem {
     Float32,
     /// `d64` decimal cell and display family.
     Decimal,
+    /// An arena-backed arbitrary-precision integer cell.
+    Inf,
     /// A persistent regex-match pointer, used by `regex.find_all` results.
     Match,
     /// `i8`…`u64` (`trapping<W>`): the stored cell is the plain C width and
@@ -378,6 +393,7 @@ impl Ord for Elem {
             Self::Float32 => 4,
             Self::Decimal => 11,
             Self::Match => 12,
+            Self::Inf => 13,
             Self::Sized(_) => 5,
             Self::Modular(_) => 6,
             Self::Saturating(_) => 7,
@@ -415,6 +431,7 @@ impl Elem {
             Elem::Float => Ty::Float,
             Elem::Float32 => Ty::Float32,
             Elem::Decimal => Ty::Decimal,
+            Elem::Inf => Ty::Inf,
             Elem::Match => Ty::Match,
             Elem::Sized(width) => Ty::Sized(width),
             Elem::Modular(width) => Ty::Modular(width),
@@ -442,6 +459,7 @@ impl Elem {
             Self::Float32 => 4,
             Self::Decimal => 11,
             Self::Match => 12,
+            Self::Inf => 13,
             Self::Sized(_) => 5,
             Self::Modular(_) => 6,
             Self::Saturating(_) => 7,
@@ -524,6 +542,7 @@ impl Elem {
             10 => Elem::Genus(DefId(payload)),
             11 => Elem::Decimal,
             12 => Elem::Match,
+            13 => Elem::Inf,
             _ => return None,
         };
         Some(base)
@@ -564,6 +583,7 @@ impl Ty {
     pub(crate) fn builtin_c_type(self) -> Option<&'static str> {
         match self {
             Ty::Int => Some("int64_t"),
+            Ty::Inf => Some("faber_magnus"),
             Ty::Char => Some("uint32_t"),
             Ty::None => Some("int"),
             Ty::Sized(width) | Ty::Modular(width) | Ty::Saturating(width) => Some(width.c_type()),
@@ -724,6 +744,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64)
         | Type::SizedInstans(_) => Ok(Ty::Int),
         Type::SizedNumeric(Primitive::Numerus, width) => match width {
+            NumericWidth::Inf => Ok(Ty::Inf),
             NumericWidth::D64 => Ok(Ty::Decimal),
             NumericWidth::I8 => Ok(Ty::Sized(IntWidth::I8)),
             NumericWidth::I16 => Ok(Ty::Sized(IntWidth::I16)),
@@ -734,6 +755,9 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             NumericWidth::U64 => Ok(Ty::Sized(IntWidth::U64)),
             _ => Err(unsupported(describe(types.get(ty)))),
         },
+        Type::ModularWord(NumericWidth::Inf) | Type::SaturatingWord(NumericWidth::Inf) => {
+            Ok(Ty::Inf)
+        }
         Type::ModularWord(width) => match int_width(*width) {
             Some(width) => Ok(Ty::Modular(width)),
             None => Err(unsupported(describe(types.get(ty)))),
@@ -774,6 +798,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         // the list carrier: it is appended at the back and drained from the front.
         Type::Array(inner) | Type::Queue(inner) | Type::BoundedArray { element: inner, .. } => {
             match classify(types, *inner)? {
+                Ty::Inf => Ok(Ty::List(Elem::Inf)),
                 Ty::Int => Ok(Ty::List(Elem::Int)),
                 Ty::Char => Err(unsupported("list of characters")),
                 Ty::Valor => Ok(Ty::Valor),
@@ -814,6 +839,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         // A set is the list storage under the set contract (`add` unique,
         // `delete` by value), so only a scalar element class is carried.
         Type::Set(inner) => match classify(types, *inner)? {
+            Ty::Inf => Err(unsupported("set of unbounded integers")),
             Ty::Int => Ok(Ty::Set(Elem::Int)),
             Ty::Char => Err(unsupported("set of characters")),
             Ty::Text => Ok(Ty::Set(Elem::Text)),
@@ -1028,6 +1054,7 @@ pub(crate) fn mentions_genus(class: Ty) -> bool {
         Ty::Int
         | Ty::Char
         | Ty::Decimal
+        | Ty::Inf
         | Ty::Sized(_)
         | Ty::Modular(_)
         | Ty::Saturating(_)

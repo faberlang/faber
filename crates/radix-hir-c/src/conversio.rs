@@ -67,6 +67,8 @@ enum Kind {
     FloatInt,
     /// Parse a character as one ASCII decimal digit.
     CharInt,
+    /// Narrow an arbitrary-precision integer to an integer cell.
+    MagnusInt,
 }
 
 impl Kind {
@@ -78,6 +80,7 @@ impl Kind {
             Kind::IntInt => "FABER_CONV_INT_INT",
             Kind::FloatInt => "FABER_CONV_FLOAT_INT",
             Kind::CharInt => "FABER_CONV_CHAR_INT",
+            Kind::MagnusInt => "FABER_CONV_INT_INT",
         }
     }
 }
@@ -815,6 +818,14 @@ impl Emitter<'_> {
             (Value::Int | Value::Exact | Value::Float, Ty::Float32) => {
                 Operand::new(format!("((float){})", value.text), Value::Float32)
             }
+            (Value::Inf, Ty::Inf) => value,
+            (Value::Inf, Ty::Text) => {
+                self.support.need(Helper::Magnus);
+                Operand::new(
+                    format!("faber_magnus_decimal(faber_a, {})", value.text),
+                    Value::Text,
+                )
+            }
             (Value::Int | Value::Exact, Ty::Text) => Operand::new(self.show(&value)?, Value::Text),
             (Value::Float, Ty::Text) => {
                 self.support.need(Helper::FloatText);
@@ -1005,8 +1016,32 @@ impl Emitter<'_> {
             (Value::Int | Value::Exact, Ty::Modular(width)) => {
                 self.store_word(&value, Ty::Modular(width), "wrapping", width)
             }
+            (Value::Inf, Ty::Modular(width)) => {
+                self.support.need(Helper::Magnus);
+                let reduced = Operand::new(
+                    format!("faber_magnus_mod({}, {})", value.text, width.bits()),
+                    Value::Exact,
+                )
+                .with_effect(value.effect);
+                self.store_word(&reduced, Ty::Modular(width), "wrapping", width)
+            }
             (Value::Int | Value::Exact, Ty::Saturating(width)) => {
                 self.store_word(&value, Ty::Saturating(width), "saturating", width)
+            }
+            (Value::Inf, Ty::Saturating(width)) => {
+                self.support.need(Helper::Magnus);
+                let (low, high) = width.range();
+                let clamped = Operand::new(
+                    format!(
+                        "faber_magnus_clamp({}, {}, {})",
+                        value.text,
+                        bound_text(low),
+                        bound_text(high)
+                    ),
+                    Value::Exact,
+                )
+                .with_effect(value.effect);
+                self.store_word(&clamped, Ty::Saturating(width), "saturating", width)
             }
             _ => return self.collection_conversion(value, class, params, recovery),
         };
@@ -1260,8 +1295,11 @@ impl Emitter<'_> {
         params: &[Symbol],
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
-        let integer = matches!(value.value, Value::Int | Value::Exact);
+        let integer = matches!(value.value, Value::Int | Value::Exact | Value::Inf);
         let operand = match (value.value, class) {
+            (Value::Inf, Ty::Int | Ty::Sized(_)) => {
+                self.fallible_int(value, class, Kind::MagnusInt, None, params, recovery)?
+            }
             (_, Ty::Int | Ty::Sized(_)) if integer => {
                 self.fallible_int(value, class, Kind::IntInt, None, params, recovery)?
             }
@@ -2017,6 +2055,13 @@ impl Emitter<'_> {
                 "faber_try_int({}, {low_text}, {high_text}, &{v})",
                 value.text
             ),
+            Kind::MagnusInt => {
+                self.support.need(Helper::Magnus);
+                format!(
+                    "faber_magnus_try_int({}, {low_text}, {high_text}, &{v})",
+                    value.text
+                )
+            }
             Kind::TextInt => format!(
                 "faber_try_text_int({}, {radix}, {low_text}, {high_text}, &{v})",
                 value.text
@@ -2158,7 +2203,7 @@ impl Emitter<'_> {
 /// Callers supply bounds in `[-2^63, 2^64 - 1]`, not arbitrary `i128` values. `INT64_MIN` avoids
 /// negating an unrepresentable positive signed literal; larger positive bounds use `UINT64_C`
 /// before widening, so C never parses them as overflowing signed constants.
-fn bound_text(value: i128) -> String {
+pub(crate) fn bound_text(value: i128) -> String {
     if value == i128::from(i64::MIN) {
         "INT64_MIN".to_owned()
     } else if value < 0 {

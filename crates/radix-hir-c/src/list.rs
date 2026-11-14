@@ -392,6 +392,7 @@ impl Emitter<'_> {
         let operand = self.expr(value)?;
         let operand = match elem {
             Elem::Int => self.store_value(operand, Ty::Int)?,
+            Elem::Inf => self.store_value(operand, Ty::Inf)?,
             // A sized element keeps the sized store rule: the typechecker's
             // element store (an `Element` site) already checked the range, and
             // an exact value that arrives with no store node narrows through
@@ -1902,6 +1903,26 @@ impl Emitter<'_> {
         }
         if elem == Elem::OptionalInt {
             return Err(unsupported("display of a list of optionals"));
+        }
+        if elem == Elem::Inf {
+            self.support.need(Helper::Magnus);
+            self.support.need(Helper::List(elem, ListOp::Show));
+            let name = format!("faber_magnus_list_{}", self.temps);
+            self.temps += 1;
+            return Ok(format!(
+                "(__extension__ ({{ faber_list_magnus *{name} = {{}}; size_t faber_cap = 3; int64_t faber_i; size_t faber_at = 0; \
+                 char *faber_out; for (faber_i = 0; faber_i < {name}->len; faber_i++) \
+                 faber_cap = faber_collection_size_add(faber_cap, \
+                 (size_t)faber_magnus_bits({name}->items[faber_i]) + 2); \
+                 faber_out = (char *)faber_alloc(faber_a, sizeof(faber_text_header) + faber_cap) \
+                 + sizeof(faber_text_header); faber_out[faber_at++] = '['; \
+                 for (faber_i = 0; faber_i < {name}->len; faber_i++) {{ char *faber_v = \
+                 faber_magnus_decimal(faber_a, {name}->items[faber_i]); size_t faber_n = strlen(faber_v); \
+                 if (faber_i > 0) {{ faber_out[faber_at++] = ','; faber_out[faber_at++] = ' '; }} \
+                 memcpy(faber_out + faber_at, faber_v, faber_n); faber_at += faber_n; }} \
+                 faber_out[faber_at++] = ']'; faber_out[faber_at] = '\\0'; \
+                 faber_text_seal(faber_out - sizeof(faber_text_header), faber_at, (int64_t)faber_at); }}))"
+            ));
         }
         self.support.need(Helper::List(elem, ListOp::Show));
         if elem != Elem::Bool {

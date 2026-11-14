@@ -137,6 +137,16 @@ fn a_list_converts_to_a_fixed_bounded_copy() {
 }
 
 #[test]
+fn inf_narrowing_falls_back_and_policy_conversions_keep_the_big_value() {
+    let source = "main {\n    let inf big ← 18446744073709551616\n    let u8 checked ← big ↦ u8 ⊥ 7\n    let wrapping<u8> wrapped ← big ↦ wrapping<u8>\n    let saturating<u8> clamped ← big ↦ saturating<u8>\n    print checked, wrapped, clamped\n}";
+    let code = emitted(source);
+    assert!(code.contains("faber_magnus_try_int("), "{code}");
+    assert!(code.contains("faber_magnus_mod("), "{code}");
+    assert!(code.contains("faber_magnus_clamp("), "{code}");
+    assert_eq!(run_c(source), "7 0 255\n");
+}
+
+#[test]
 fn a_bounded_list_conversion_with_recovery_takes_the_fallback() {
     let code = emitted(
         "main {\n    let list<int> d ← [1, 2, 3]\n    print d ↦ list<int, size 2> ⊥ [7, 8]\n}",

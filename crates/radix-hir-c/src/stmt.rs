@@ -2038,6 +2038,10 @@ impl Emitter<'_> {
                             format!("faber_i128_text({}, (char[41]){{0}})", value.text),
                         )
                     }
+                    Value::Inf => {
+                        self.support.need(Helper::Magnus);
+                        ("%s", format!("faber_magnus_decimal(faber_a, {})", value.text))
+                    }
                     Value::Text => ("%s", value.text),
                     Value::Valor => {
                         self.support.need(Helper::Valor);

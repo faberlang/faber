@@ -130,6 +130,7 @@ impl Emitter<'_> {
                 Value::Exact | Value::Void | Value::None => {
                     return Err(unsupported("switch over a value with no class"));
                 }
+                Value::Inf => return Err(unsupported("switch over an inf value")),
                 Value::Func(_) => {
                     return Err(unsupported("switch over a function value"));
                 }

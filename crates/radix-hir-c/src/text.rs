@@ -234,6 +234,10 @@ impl Emitter<'_> {
                 self.support.need(Helper::ExactText);
                 Ok(format!("faber_exact_text(faber_a, {})", operand.text))
             }
+            Value::Inf => {
+                self.support.need(Helper::Magnus);
+                Ok(format!("faber_magnus_decimal(faber_a, {})", operand.text))
+            }
             Value::Truth => {
                 let tokens = self.names.display_tokens();
                 let (yes, no) = (

@@ -1,6 +1,6 @@
 //! Range loops and the output kinds that share a statement position.
 
-use crate::test_support::emitted;
+use crate::test_support::{emitted, run_c};
 
 #[test]
 fn a_bounded_range_walks_an_int64_counter_from_the_bounds() {
@@ -137,6 +137,34 @@ fn debug_and_warn_write_to_standard_error() {
         "{code}"
     );
     assert!(code.contains("printf(\"%s\\n\", \"p\");"), "{code}");
+}
+
+#[test]
+fn inf_range_steps_directions_and_products_use_big_integer_arithmetic() {
+    let source = "main {\n    let inf neg ← 0 - 3\n    for range 0 ‥ neg let d {\n        print d\n    }\n    let inf end ← 3\n    for range 1 … end step 2 let s {\n        print s\n    }\n    let inf n ← 2\n    for range 0 ‥ n let i {\n        for range 0 ‥ n let j {\n            print i * 18446744073709551616 + j\n        }\n    }\n}";
+    assert_eq!(
+        run_c(source),
+        "0\n-1\n-2\n1\n3\n0\n1\n18446744073709551616\n18446744073709551617\n"
+    );
+}
+
+#[test]
+fn inf_ranges_keep_exact_counters_across_the_u64_boundary() {
+    let source = "main {\n    let inf lo ← 18446744073709551614\n    let inf hi ← 18446744073709551618\n    for range lo ‥ hi let m {\n        print m + m\n    }\n}";
+    let code = emitted(source);
+    assert!(code.contains("for (faber_magnus faber_r1 = faber_a1;"), "{code}");
+    assert!(code.contains("faber_magnus_cmp(faber_r1, faber_e1) < 0"), "{code}");
+    assert!(code.contains("faber_magnus_add(faber_a, faber_r1, faber_s1)"), "{code}");
+    assert_eq!(
+        run_c(source),
+        "36893488147419103228\n36893488147419103230\n36893488147419103232\n36893488147419103234\n"
+    );
+}
+
+#[test]
+fn bounded_range_start_joins_an_inf_end_in_the_magnus_carrier() {
+    let source = "main {\n    let i32 a ← 5\n    let inf hi ← 7\n    for range a ‥ hi let m {\n        print m\n    }\n}";
+    assert_eq!(run_c(source), "5\n6\n");
 }
 
 #[test]

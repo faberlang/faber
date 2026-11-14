@@ -482,6 +482,10 @@ impl Emitter<'_> {
         );
         match field.ty {
             Ty::Int | Ty::Char | Ty::Sized(_) | Ty::Bool | Ty::None => Ok(format!("({a} == {b})")),
+            Ty::Inf => {
+                self.support.need(crate::helpers::Helper::Magnus);
+                Ok(format!("(faber_magnus_cmp({a}, {b}) == 0)"))
+            }
 
             Ty::Text => {
                 self.support.need_stdio();

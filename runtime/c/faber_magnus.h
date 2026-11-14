@@ -70,6 +70,66 @@ static inline faber_magnus faber_magnus_from_u64(faber_arena *a, uint64_t v) {
 static inline faber_magnus faber_magnus_from_i64(faber_arena *a, int64_t v) {
   return faber_magnus_from_i128(a, (faber_i128)v);
 }
+static inline faber_magnus faber_magnus_neg(faber_magnus x) {
+  if (x.length)
+    x.negative = !x.negative;
+  return x;
+}
+static inline bool faber_magnus_to_i128(faber_magnus x, faber_i128 *out) {
+  faber_u128 magnitude = 0;
+  size_t i;
+  if (x.length > 4)
+    return false;
+  for (i = x.length; i; i--)
+    magnitude = (magnitude << 32) | x.limbs[i - 1];
+  if (x.negative) {
+    faber_u128 limit = (faber_u128)1 << 127;
+    if (magnitude > limit)
+      return false;
+    *out = magnitude == limit ? -((faber_i128)(limit - 1)) - 1
+                              : -(faber_i128)magnitude;
+    return true;
+  }
+  if (magnitude > (((faber_u128)1 << 127) - 1))
+    return false;
+  *out = (faber_i128)magnitude;
+  return true;
+}
+static inline faber_i128 faber_magnus_i128_or_trap(faber_magnus x) {
+  faber_i128 value;
+  if (!faber_magnus_to_i128(x, &value))
+    faber_trap("inf value does not fit in the exact conversion carrier");
+  return value;
+}
+static inline int faber_magnus_try_int(faber_magnus x, faber_i128 low,
+                                      faber_i128 high, faber_i128 *out) {
+  faber_i128 value;
+  if (!faber_magnus_to_i128(x, &value) || value < low || value > high)
+    return 1;
+  *out = value;
+  return 0;
+}
+static inline faber_i128 faber_magnus_mod(faber_magnus x, unsigned width) {
+  uint64_t low = 0;
+  uint64_t mask;
+  if (width == 0 || width > 64)
+    faber_trap("invalid Magnus modulus width");
+  if (x.length > 0)
+    low = x.limbs[0];
+  if (x.length > 1)
+    low |= (uint64_t)x.limbs[1] << 32;
+  if (x.negative)
+    low = (uint64_t)0 - low;
+  mask = width == 64 ? UINT64_MAX : (UINT64_C(1) << width) - 1;
+  return (faber_i128)(low & mask);
+}
+static inline faber_i128 faber_magnus_clamp(faber_magnus x, faber_i128 low,
+                                             faber_i128 high) {
+  faber_i128 value;
+  if (!faber_magnus_to_i128(x, &value))
+    return x.negative ? low : high;
+  return value < low ? low : value > high ? high : value;
+}
 static inline int faber_magnus_cmp_abs(faber_magnus a, faber_magnus b) {
   size_t i;
   if (a.length != b.length)
@@ -152,6 +212,20 @@ static inline faber_magnus faber_magnus_mul(faber_arena *ar, faber_magnus a,
     }
   }
   return faber_magnus_norm(r);
+}
+static inline faber_magnus faber_magnus_abs(faber_magnus x) {
+  x.negative = false;
+  return x;
+}
+static inline bool faber_magnus_approx(faber_arena *ar, faber_magnus a,
+                                       faber_magnus b) {
+  faber_magnus aa = faber_magnus_abs(a);
+  faber_magnus ab = faber_magnus_abs(b);
+  faber_magnus difference = faber_magnus_abs(faber_magnus_sub(ar, a, b));
+  faber_magnus scale = faber_magnus_from_u64(ar, UINT64_C(1000000000));
+  faber_magnus scaled = faber_magnus_mul(ar, difference, scale);
+  faber_magnus larger = faber_magnus_cmp(aa, ab) >= 0 ? aa : ab;
+  return faber_magnus_cmp(scaled, larger) <= 0;
 }
 static inline uint64_t faber_magnus_bits(faber_magnus x) {
   uint32_t top;

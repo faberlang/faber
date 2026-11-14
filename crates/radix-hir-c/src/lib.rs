@@ -1050,6 +1050,7 @@ impl Emitter<'_> {
             Ty::Bool => self.support.need_bool(),
             Ty::Float | Ty::Float32 => self.support.need(crate::helpers::Helper::Float),
             Ty::Decimal => self.support.need(crate::helpers::Helper::Decimal),
+            Ty::Inf => self.support.need(crate::helpers::Helper::Magnus),
             Ty::Text | Ty::Genus(_) | Ty::None => {}
             Ty::Record(id) => {
                 let fields = match self.types.get(radix_types::TypeId(id)) {
@@ -1079,6 +1080,9 @@ impl Emitter<'_> {
                 }
                 if elem == crate::ty::Elem::Bool {
                     self.support.need_bool();
+                }
+                if elem == crate::ty::Elem::Inf {
+                    self.support.need(crate::helpers::Helper::Magnus);
                 }
             }
             Ty::Vector(elem, width) => {

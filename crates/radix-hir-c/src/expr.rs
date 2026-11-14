@@ -78,6 +78,8 @@ pub(crate) enum Value {
     /// An integer consumed as a `faber_i128` carrier: a capped exact intermediate or
     /// a full-width unsigned read. Modular operations also use it before store reduction.
     Exact,
+    /// An arena-backed `faber_magnus` value for unbounded integers.
+    Inf,
     /// Counted runtime text, represented by `const char *` pointing after its text header.
     Text,
     /// A dynamically tagged value tree allocated from the current arena.
@@ -138,6 +140,7 @@ impl From<Ty> for Value {
             | Ty::Modular(IntWidth::U64)
             | Ty::Saturating(IntWidth::U64)
             | Ty::Bits(BitsWidth::B64) => Value::Exact,
+            Ty::Inf => Value::Inf,
             // A narrower raw-bits cell widens to an `int64_t` like `u8`…`u32`.
             Ty::Int
             | Ty::Char
@@ -266,7 +269,7 @@ impl Operand {
     /// Whether this is an integer arithmetic carrier, not a float, decimal, or optional.
     /// The answer does not distinguish signed, unsigned, raw-bits, or word origins.
     pub(crate) fn is_integer(&self) -> bool {
-        matches!(self.value, Value::Int | Value::Exact)
+        matches!(self.value, Value::Int | Value::Exact | Value::Inf)
     }
 }
 
@@ -506,6 +509,7 @@ impl Emitter<'_> {
         // An integer literal typed as a float is that float (`1` in a
         // `float` slot is `1.0`); typecheck admits no other crossing.
         let float_class = expr.ty.and_then(|ty| classify(self.types, ty).ok());
+        let as_inf = matches!(float_class, Some(Ty::Inf));
         let as_float = matches!(float_class, Some(Ty::Float | Ty::Float32));
         let as_float32 = matches!(float_class, Some(Ty::Float32));
         let as_decimal = expr
@@ -532,6 +536,8 @@ impl Emitter<'_> {
                 ))
             }
             HirLiteral::Nil => self.none_value(expr),
+            HirLiteral::Int(value) if as_inf => Ok(self.inf_u64(*value)),
+            HirLiteral::BigInt(digits) if as_inf => self.inf_decimal_literal(digits),
             HirLiteral::Int(value) if as_decimal => Ok(self.decimal_int_literal(*value)),
             HirLiteral::FloatText { text, .. } if as_decimal => self.decimal_text_literal(*text),
             // An `f32` literal is the front end's folded binary32
@@ -2275,6 +2281,10 @@ impl Emitter<'_> {
             Value::None => "int ".to_owned(),
             Value::Int => "int64_t ".to_owned(),
             Value::Exact => "faber_i128 ".to_owned(),
+            Value::Inf => {
+                self.support.need(Helper::Magnus);
+                "faber_magnus ".to_owned()
+            }
             Value::Text => "const char *".to_owned(),
             Value::Valor => "faber_valor *".to_owned(),
             Value::Regex => "faber_regex *".to_owned(),
@@ -2358,6 +2368,61 @@ impl Emitter<'_> {
             narrow,
             stored: None,
         })
+    }
+
+    /// Build an arena-backed inf value from a source literal with unsigned-u64 magnitude.
+    /// The literal's analyzed type must be `inf`; the runtime constructor copies it into the
+    /// current program arena, which is guaranteed by the Magnus helper request.
+    fn inf_u64(&mut self, value: u64) -> Operand {
+        self.support.need(Helper::Magnus);
+        Operand::new(
+            format!("faber_magnus_from_u64(faber_a, UINT64_C({value}))"),
+            Value::Inf,
+        )
+    }
+
+    /// Parse the HIR's canonical decimal spelling of a literal larger than u64.
+    /// The source parser has already validated the decimal digits, but the generated runtime
+    /// status check keeps the C helper's success contract explicit.
+    fn inf_decimal_literal(&mut self, digits: &str) -> Result<Operand, CodegenError> {
+        self.support.need(Helper::Magnus);
+        self.support.need(Helper::Trap);
+        let n = self.temps;
+        self.temps += 1;
+        Ok(Operand::new(
+            format!(
+                "(__extension__ ({{ bool faber_ok{n} = false; faber_magnus faber_v{n} = \\
+                 faber_magnus_parse(faber_a, \"{digits}\", 10, &faber_ok{n}); \\
+                 if (!faber_ok{n}) faber_trap(\"invalid inf literal\"); faber_v{n}; }}))"
+            ),
+            Value::Inf,
+        ))
+    }
+
+    /// Convert a bounded integer expression to the arena-backed carrier, or retain an existing
+    /// inf value unchanged. `value` must be integer-like; callers establish that before use.
+    pub(crate) fn magnus_value(&mut self, value: &Operand) -> String {
+        self.support.need(Helper::Magnus);
+        if value.value == Value::Inf {
+            value.text.clone()
+        } else {
+            format!(
+                "faber_magnus_from_i128(faber_a, (faber_i128)({}))",
+                value.text
+            )
+        }
+    }
+
+    /// Narrow an inf value to the emitter's i128 intermediate for a bounded store.
+    /// Values outside that intermediate fail explicitly rather than wrapping before the
+    /// destination's own width check runs.
+    pub(crate) fn magnus_exact(&mut self, value: &Operand) -> Operand {
+        self.support.need(Helper::Magnus);
+        Operand::new(
+            format!("faber_magnus_i128_or_trap({})", value.text),
+            Value::Exact,
+        )
+        .with_effect(value.effect)
     }
 
     /// A `d64` integer literal: an exact carrier at scale 0, not yet a checked store.
@@ -2735,6 +2800,7 @@ impl Emitter<'_> {
             // A stored decimal is a `faber_dec` pair at scale 8; a read is the
             // pair itself.
             Ty::Decimal => Operand::new(cell.to_owned(), Value::Decimal),
+            Ty::Inf => Operand::new(cell.to_owned(), Value::Inf),
             // A modular or saturating word reads widened like a sized integer,
             // but with no `int64_t` fast path: its arithmetic must stay exact
             // until the store reduces or clamps.
@@ -2847,6 +2913,14 @@ impl Emitter<'_> {
                 Ok(Self::float_negate(&inner))
             }
             HirUnOp::Neg if inner.value == Value::Decimal => Ok(self.decimal_negate(&inner)),
+            HirUnOp::Neg if inner.value == Value::Inf => {
+                self.support.need(Helper::Magnus);
+                Ok(Operand::new(
+                    format!("faber_magnus_neg({})", inner.text),
+                    Value::Inf,
+                )
+                .with_effect(inner.effect))
+            }
             HirUnOp::Neg if !inner.is_integer() => Err(unsupported("negation of a non-integer")),
             HirUnOp::Neg => {
                 if let Some(value) = inner.constant {
@@ -3284,6 +3358,26 @@ impl Emitter<'_> {
         if !l.is_integer() || !r.is_integer() {
             return Err(unsupported("arithmetic on text or a boolean"));
         }
+        if l.value == Value::Inf || r.value == Value::Inf {
+            let name = match op {
+                HirBinOp::Add => "faber_magnus_add",
+                HirBinOp::Sub => "faber_magnus_sub",
+                HirBinOp::Mul => "faber_magnus_mul",
+                other => return Err(unsupported(binary_name(other))),
+            };
+            let effect = l.effect || r.effect;
+            let mut operands = [l, r];
+            let prelude = self.sequence(&mut operands)?;
+            let [left, right] = operands;
+            let left = self.magnus_value(&left);
+            let right = self.magnus_value(&right);
+            self.support.need(Helper::Magnus);
+            return Ok(Operand::new(
+                wrap(&prelude, &format!("{name}(faber_a, {left}, {right})")),
+                Value::Inf,
+            )
+            .with_effect(effect));
+        }
         let (fold, helper, name): (Fold, Helper, &str) = match op {
             HirBinOp::Add => (i128::checked_add, Helper::Add, "faber_add"),
             HirBinOp::Sub => (i128::checked_sub, Helper::Sub, "faber_sub"),
@@ -3381,6 +3475,26 @@ impl Emitter<'_> {
         mut l: Operand,
         mut r: Operand,
     ) -> Result<Operand, CodegenError> {
+        if l.value == Value::Inf || r.value == Value::Inf {
+            if !l.is_integer() || !r.is_integer() {
+                return Err(unsupported("approximate equality between inf and float"));
+            }
+            let effect = l.effect || r.effect;
+            let mut operands = [l, r];
+            let prelude = self.sequence(&mut operands)?;
+            let [l, r] = operands;
+            let left = self.magnus_value(&l);
+            let right = self.magnus_value(&r);
+            self.support.need(Helper::Magnus);
+            self.support.need(Helper::Approx);
+            let call = format!("faber_magnus_approx(faber_a, {left}, {right})");
+            let text = if op == HirBinOp::FuzzyNotEq {
+                format!("(!{call})")
+            } else {
+                call
+            };
+            return Ok(Operand::new(wrap(&prelude, &text), Value::Truth).with_effect(effect));
+        }
         let is_float = |value: Value| matches!(value, Value::Float | Value::Float32);
         let name = if l.is_integer() && r.is_integer() {
             "faber_approx_int"
@@ -3572,6 +3686,10 @@ impl Emitter<'_> {
     /// Rejects any exact constant rather than emitting a fit check for it; this path
     /// expects dynamic exact intermediates. Dynamic overflow is a generated runtime trap.
     pub(crate) fn fit(&mut self, value: Operand) -> Result<Operand, CodegenError> {
+        if value.value == Value::Inf {
+            let exact = self.magnus_exact(&value);
+            return self.fit(exact);
+        }
         if value.value != Value::Exact {
             return Ok(value);
         }
@@ -3714,6 +3832,11 @@ impl Emitter<'_> {
         // read as unsigned: exactly what `strcmp` compares.
         let body = if text_pair {
             format!("(strcmp({}, {}) {glyph} 0)", l.text, r.text)
+        } else if l.value == Value::Inf || r.value == Value::Inf {
+            self.support.need(Helper::Magnus);
+            let left = self.magnus_value(&l);
+            let right = self.magnus_value(&r);
+            format!("(faber_magnus_cmp({left}, {right}) {glyph} 0)")
         } else if truth_pair
             || (l.constant.is_some() && r.constant.is_some())
             || !Self::negative_constant(&l, &r)
@@ -3807,6 +3930,12 @@ impl Emitter<'_> {
             | (Ty::Bool, Value::Truth)
             | (Ty::Float, Value::Float)
             | (Ty::Float32, Value::Float32) => Ok(value),
+            (Ty::Inf, Value::Inf) => Ok(value),
+            (Ty::Inf, Value::Int | Value::Exact) => {
+                let effect = value.effect;
+                let text = self.magnus_value(&value);
+                Ok(Operand::new(text, Value::Inf).with_effect(effect))
+            }
             // A store across the two float widths is the C cast: `f32`
             // narrows, `float` widens.
             (Ty::Float32, Value::Float) => Ok(Operand::new(
@@ -3837,18 +3966,57 @@ impl Emitter<'_> {
                 let text = self.store_exact(&value, &at);
                 Ok(Operand::new(text, Value::Int).with_effect(value.effect))
             }
+            (Ty::Int, Value::Inf) => {
+                let at = self.text_literal(&self.store_position(site))?;
+                let exact = self.magnus_exact(&value);
+                let text = self.store_exact(&exact, &at);
+                Ok(Operand::new(text, Value::Int).with_effect(value.effect))
+            }
             (Ty::Sized(width), Value::Int | Value::Exact) => {
                 let at = self.text_literal(&self.store_position(site))?;
                 Ok(self.store_sized(&value, width, &at))
             }
+            (Ty::Sized(width), Value::Inf) => {
+                let at = self.text_literal(&self.store_position(site))?;
+                let exact = self.magnus_exact(&value);
+                Ok(self.store_sized(&exact, width, &at))
+            }
             (Ty::Bits(width), Value::Int | Value::Exact) => Self::store_bits(&value, width),
+            (Ty::Bits(width), Value::Inf) => {
+                let exact = self.magnus_exact(&value);
+                Self::store_bits(&exact, width)
+            }
             // A modular word reduces modulo 2^W at the store; a saturating
             // word clamps. Both are total (they never trap).
             (Ty::Modular(width), Value::Int | Value::Exact) => {
                 Ok(self.store_word(&value, Ty::Modular(width), "wrapping", width))
             }
+            (Ty::Modular(width), Value::Inf) => {
+                self.support.need(Helper::Magnus);
+                let reduced = Operand::new(
+                    format!("faber_magnus_mod({}, {})", value.text, width.bits()),
+                    Value::Exact,
+                )
+                .with_effect(value.effect);
+                Ok(self.store_word(&reduced, Ty::Modular(width), "wrapping", width))
+            }
             (Ty::Saturating(width), Value::Int | Value::Exact) => {
                 Ok(self.store_word(&value, Ty::Saturating(width), "saturating", width))
+            }
+            (Ty::Saturating(width), Value::Inf) => {
+                self.support.need(Helper::Magnus);
+                let (low, high) = width.range();
+                let clamped = Operand::new(
+                    format!(
+                        "faber_magnus_clamp({}, {}, {})",
+                        value.text,
+                        crate::conversio::bound_text(low),
+                        crate::conversio::bound_text(high)
+                    ),
+                    Value::Exact,
+                )
+                .with_effect(value.effect);
+                Ok(self.store_word(&clamped, Ty::Saturating(width), "saturating", width))
             }
             (Ty::Opt(slot), Value::Opt(inner)) if slot == inner => Ok(value),
             (Ty::Opt(inner), form) if form == Value::from(inner.ty()) => {
@@ -4132,8 +4300,46 @@ impl Emitter<'_> {
     /// recursive optional settling can propagate the same errors. Dynamic fit failures
     /// become runtime traps rather than emission errors.
     pub(crate) fn settle(&mut self, value: Operand, class: Ty) -> Result<Operand, CodegenError> {
+        if value.value == Value::Inf {
+            match class {
+                Ty::Modular(width) => {
+                    self.support.need(Helper::Magnus);
+                    let reduced = Operand::new(
+                        format!("faber_magnus_mod({}, {})", value.text, width.bits()),
+                        Value::Exact,
+                    )
+                    .with_effect(value.effect);
+                    return self.settle(reduced, class);
+                }
+                Ty::Saturating(width) => {
+                    self.support.need(Helper::Magnus);
+                    let (low, high) = width.range();
+                    let clamped = Operand::new(
+                        format!(
+                            "faber_magnus_clamp({}, {}, {})",
+                            value.text,
+                            crate::conversio::bound_text(low),
+                            crate::conversio::bound_text(high)
+                        ),
+                        Value::Exact,
+                    )
+                    .with_effect(value.effect);
+                    return self.settle(clamped, class);
+                }
+                Ty::Int | Ty::Sized(_) | Ty::Bits(_) => {
+                    let exact = self.magnus_exact(&value);
+                    return self.settle(exact, class);
+                }
+                _ => {}
+            }
+        }
         match class {
             Ty::Int => self.fit(value),
+            Ty::Inf if value.value == Value::Inf => Ok(value),
+            Ty::Inf if matches!(value.value, Value::Int | Value::Exact) => {
+                let text = self.magnus_value(&value);
+                Ok(Operand::new(text, Value::Inf).with_effect(value.effect))
+            }
             Ty::Sized(width) => {
                 let integer = matches!(value.value, Value::Int | Value::Exact);
                 let (low, high) = width.range();
