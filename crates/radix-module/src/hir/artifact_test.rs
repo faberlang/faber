@@ -2480,6 +2480,7 @@ fn proven_index_accesses_survive_fhir_round_trip() {
 fn tensor_edge_policy_facts_survive_fhir_round_trip() {
     use radix_hir::{
         ResolvedTensorEdgePolicy, TensorEdgePolicyProviderImpl, TensorEdgePolicyRequirement, TensorShiftContext,
+        WordDivisionPolicy, WordRouteFact,
     };
     use radix_types::{BuiltinTensorEdgePolicy, IndexExpr, Primitive, RuntimeExtentId, Type};
 
@@ -2542,6 +2543,10 @@ fn tensor_edge_policy_facts_survive_fhir_round_trip() {
     unit.tensor_edge_policies
         .limes_contexts
         .insert(function_hir, context);
+    unit.tensor_edge_policies.word_routes.insert(
+        function_hir,
+        WordRouteFact { policy: WordDivisionPolicy::Modular, width: radix_types::NumericWidth::U32 },
+    );
     unit.tensor_edge_policies.function_requirements.insert(
         function_def,
         vec![

@@ -297,6 +297,13 @@ fn tensor_edge_policies_wire(table: &radix_hir::TensorEdgePolicyTable) -> Tensor
         .collect();
     word_routes.sort_by_key(|row| row.site.0);
 
+    let mut word_routes: Vec<_> = table
+        .word_routes
+        .iter()
+        .map(|(site, route)| WordRouteWire { site: *site, route: *route })
+        .collect();
+    word_routes.sort_by_key(|row| row.site.0);
+
     TensorEdgePolicyTableWire {
         calls,
         shifted_expressions,

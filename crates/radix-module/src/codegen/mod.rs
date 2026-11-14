@@ -1343,6 +1343,7 @@ fn generate_python_from_analyzed(
     r#gen.set_display_tokens(display_tokens_for_module(analysis));
     r#gen.set_failable_facts(&failable_facts(analysis.function_facts()));
     r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
+    r#gen.set_word_routes(&analysis.tensor_edge_policies().word_routes);
     if let Some(count) = host_worker_count {
         r#gen.set_host_worker_count(count);
     }
