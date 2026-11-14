@@ -782,10 +782,9 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<(Value, Rep)> {
         let (mut a, a_rep) = self.scalar_wide(lhs)?;
         let (mut b, b_rep) = self.scalar_wide(rhs)?;
-        let modular_reduction = [lhs, rhs].into_iter().find_map(|operand| {
+        let modular_operand = [lhs, rhs].into_iter().any(|operand| {
             self.operand_type(operand)
-                .ok()
-                .and_then(|ty| self.word_reduction(ty))
+                .is_ok_and(|ty| self.word_reduction(ty).is_some())
         });
         if matches!((a_rep, b_rep), (Rep::Inf, Rep::Dec) | (Rep::Dec, Rep::Inf))
             && matches!(
@@ -831,36 +830,22 @@ impl FunctionLower<'_, '_> {
         {
             return self.inf_binary(op, (a, a_rep), (b, b_rep));
         }
-        if let Some(reduction) = modular_reduction
+        if modular_operand
             && matches!(op, MirBinOp::Div | MirBinOp::Mod)
             && a_rep == Rep::Int
             && b_rep == Rep::Int
         {
-            // `scalar_wide` can leave U64 patterns in I128 temporaries. Materialize the
-            // modular operands in their word carrier before emitting the I64 division.
-            let a = if self.is_wide(a) {
-                self.builder.ins().ireduce(types::I64, a)
+            // Modular values are already reduced by their typed stores. Keep this operation exact;
+            // only the modular result path (`word_value`) or a later wrapping store reduces it.
+            // Retain the modular-origin zero-divisor diagnostic without changing nonzero operands.
+            let zero = if self.is_wide(b) {
+                self.wide_const(0)
             } else {
-                a
+                self.builder.ins().iconst(types::I64, 0)
             };
-            let b = if self.is_wide(b) {
-                self.builder.ins().ireduce(types::I64, b)
-            } else {
-                b
-            };
-            let a = self.reduce_word(a, reduction);
-            let b = self.reduce_word(b, reduction);
-            let result = if reduction == Reduction::Pattern64 {
-                self.unsigned_div_with_message(
-                    a,
-                    b,
-                    op == MirBinOp::Mod,
-                    "modulus division failed",
-                )?
-            } else {
-                self.floor_div_with_message(a, b, op == MirBinOp::Mod, "modulus division failed")?
-            };
-            return Ok((self.reduce_word(result, reduction), Rep::Int));
+            let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
+            self.trap_if(is_zero, "modulus division failed")?;
+            return self.int_binary(op, a, b, cap);
         }
         if matches!(
             (a_rep, b_rep),

@@ -1390,11 +1390,98 @@ fn power_of_two_division_preserves_signed_floor_results() {
     );
 }
 
+#[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
+fn modular_division_keeps_exact_integer_result_until_store() {
+    let (mut program, mut types) = fixture(vec![], vec![]);
+    let modular = MirType::semantic(types.intern(Type::ModularWord(NumericWidth::I8)));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let entry = &mut program.functions[1];
+    entry.temps.extend([
+        temp(1, modular),
+        temp(2, modular),
+        temp(3, number),
+        temp(4, modular),
+        temp(5, number),
+        temp(6, number),
+    ]);
+    entry.blocks[0].statements.extend([
+        assign(
+            MirPlace::temp(MirTempId(1)),
+            10,
+            modular,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(-128))),
+        ),
+        assign(
+            MirPlace::temp(MirTempId(2)),
+            11,
+            modular,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(-1))),
+        ),
+        assign(
+            MirPlace::temp(MirTempId(3)),
+            12,
+            number,
+            binary(
+                MirBinOp::Div,
+                MirOperand::Temp(MirTempId(1)),
+                MirOperand::Temp(MirTempId(2)),
+            ),
+        ),
+        nota(MirOperand::Temp(MirTempId(3)), vacuum),
+        assign(
+            MirPlace::temp(MirTempId(4)),
+            13,
+            modular,
+            binary(
+                MirBinOp::Div,
+                MirOperand::Temp(MirTempId(1)),
+                MirOperand::Temp(MirTempId(2)),
+            ),
+        ),
+        nota(MirOperand::Temp(MirTempId(4)), vacuum),
+        assign(
+            MirPlace::temp(MirTempId(5)),
+            14,
+            number,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(128))),
+        ),
+        assign(
+            MirPlace::temp(MirTempId(6)),
+            15,
+            number,
+            binary(
+                MirBinOp::Div,
+                MirOperand::Temp(MirTempId(1)),
+                MirOperand::Temp(MirTempId(5)),
+            ),
+        ),
+        nota(MirOperand::Temp(MirTempId(6)), vacuum),
+    ]);
+
+    let run = build_and_run(
+        "modular-exact-division",
+        &program,
+        &types,
+        &mut Interner::new(),
+    );
+    assert!(
+        run.status.success(),
+        "exit {:?}: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\n128\n-128\n-1\n"
+    );
+}
+
 /// Intermediates are exact in `[-2^63, 2^64 - 1]`: `max + 1` prints, adding
 /// `max` reaches the top of the range, the squared product goes through the
-/// runtime, `/ 3` and `% 7` through the runtime
-/// division, and a product past the range ends the run with the runner's
-/// wording.
+/// runtime, `/ 3` and `% 7` through the runtime division, and a product past the
+/// range ends the run with the runner's wording.
 #[test]
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn exact_intermediates_pass_the_i64_carrier() {
