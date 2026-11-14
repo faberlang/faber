@@ -508,7 +508,44 @@ fn the_runner_and_clif_print_the_same_trap_text_and_exit_with_the_same_status() 
             ),
             "error: textus to bounded textus conversion failed",
         ),
+        (
+            "negative_shift_count",
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+                "../../corpus/behavior/inf/a-negative-shift-count-is-the-run-time-trap/main.fab",
+            ),
+            "error: negative shift count",
+        ),
+        (
+            "computed_zero_interval_step",
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+                "../../corpus/behavior/range-step/computed-zero-step-traps-at-run-time/main.fab",
+            ),
+            "error: interval step must be positive",
+        ),
+        (
+            "bounded_byte_append_at_capacity",
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+                "../../corpus/behavior/bounded-octeti/bounded-octeti-append-at-capacity-fails-at-capacity/main.fab",
+            ),
+            "error: bounded collection push at capacity",
+        ),
+        (
+            "text_to_numeric_conversion_failure",
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+                "../../corpus/behavior/textus-conversio/textus-to-sized-numerus-rejects-non-numeric-text/main.fab",
+            ),
+            "error: textus to numerus conversion failed",
+        ),
+        (
+            "decimal_division_by_zero",
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+                "../../corpus/behavior/decimal-faults/d64-division-by-zero-reports-numerus-division-failed/main.fab",
+            ),
+            "error: numerus division failed",
+        ),
     ]);
+
+    assert_eq!(fixtures.len(), 23, "keep the complete trap parity baseline");
 
     // Fixtures are independent, but unrestricted parallelism would multiply
     // compiler memory use. Three at a time removes the serial subprocess cost

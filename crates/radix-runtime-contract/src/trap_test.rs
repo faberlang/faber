@@ -192,11 +192,28 @@ fn any_other_abort_is_program_logic() {
 }
 
 #[test]
-fn the_shared_division_trap_text_is_pinned() {
-    use super::text::{MODULUS_DIVISION_FAILED, NUMERUS_DIVISION_FAILED};
+fn shared_arithmetic_and_collection_trap_texts_are_pinned() {
+    use super::text::{
+        BOUNDED_COLLECTION_PUSH_AT_CAPACITY, INTERVAL_BOUNDS_MONOTONIC, INTERVAL_CLAMP_EMPTY,
+        INTERVAL_STEP, MODULUS_DIVISION_FAILED, NEGATIVE_SHIFT_COUNT, NUMERUS_DIVISION_FAILED,
+    };
 
     assert_eq!(NUMERUS_DIVISION_FAILED, "numerus division failed");
     assert_eq!(MODULUS_DIVISION_FAILED, "modulus division failed");
+    assert_eq!(INTERVAL_STEP, "interval step must be positive");
+    assert_eq!(
+        INTERVAL_BOUNDS_MONOTONIC,
+        "interval bounds must be monotonic (start ≤ end)"
+    );
+    assert_eq!(
+        INTERVAL_CLAMP_EMPTY,
+        "interval clamp produced an empty interval"
+    );
+    assert_eq!(
+        BOUNDED_COLLECTION_PUSH_AT_CAPACITY,
+        "bounded collection push at capacity"
+    );
+    assert_eq!(NEGATIVE_SHIFT_COUNT, "negative shift count");
 }
 
 #[test]

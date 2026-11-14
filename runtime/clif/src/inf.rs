@@ -242,7 +242,7 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_shift(
 ) -> *const u8 {
     let (value, count) = unsafe { (big(value), big(count)) };
     if count.is_negative() {
-        exact_trap("negative shift count");
+        exact_trap(trap_text::NEGATIVE_SHIFT_COUNT);
     }
     let shifted = match direction {
         0 => {

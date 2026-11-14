@@ -145,7 +145,7 @@ impl FunctionLower<'_, '_> {
                 .builder
                 .ins()
                 .icmp(IntCC::SignedLessThanOrEqual, step, zero);
-            self.trap_if(invalid, "interval step must be positive")?;
+            self.trap_if(invalid, trap_text::INTERVAL_STEP)?;
             Some(step)
         } else {
             None
@@ -155,7 +155,7 @@ impl FunctionLower<'_, '_> {
                 .builder
                 .ins()
                 .icmp(IntCC::SignedGreaterThan, start, end);
-            self.trap_if(reversed, "interval bounds must be monotonic (start ≤ end)")?;
+            self.trap_if(reversed, trap_text::INTERVAL_BOUNDS_MONOTONIC)?;
         }
         let list = self
             .call_runtime(&abi::LIST_NEW, &[])?
@@ -1172,7 +1172,7 @@ impl FunctionLower<'_, '_> {
                 .ok_or_else(|| Decline::new("interval clamp result"))?;
             let zero = self.builder.ins().iconst(types::I64, 0);
             let empty = self.builder.ins().icmp(IntCC::Equal, boxed, zero);
-            self.trap_if(empty, "interval clamp produced an empty interval")?;
+            self.trap_if(empty, trap_text::INTERVAL_CLAMP_EMPTY)?;
             (self.call_runtime(&abi::OPT_BITS, &[boxed])?, Rep::Tuple)
         };
 
@@ -1341,7 +1341,7 @@ impl FunctionLower<'_, '_> {
                 .builder
                 .ins()
                 .icmp(IntCC::SignedGreaterThanOrEqual, live, limit);
-            self.trap_if(full, "bounded collection push at capacity")?;
+            self.trap_if(full, trap_text::BOUNDED_COLLECTION_PUSH_AT_CAPACITY)?;
         }
         Ok(())
     }

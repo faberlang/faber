@@ -89,6 +89,18 @@ pub mod text {
     /// A stepped interval has a zero or negative step.
     pub const INTERVAL_STEP: &str = "interval step must be positive";
 
+    /// An unstepped interval's bounds are reversed.
+    pub const INTERVAL_BOUNDS_MONOTONIC: &str = "interval bounds must be monotonic (start ≤ end)";
+
+    /// Clamping produced no interval members.
+    pub const INTERVAL_CLAMP_EMPTY: &str = "interval clamp produced an empty interval";
+
+    /// A bounded collection push reached its capacity.
+    pub const BOUNDED_COLLECTION_PUSH_AT_CAPACITY: &str = "bounded collection push at capacity";
+
+    /// A negative shift count is not a valid integer operation.
+    pub const NEGATIVE_SHIFT_COUNT: &str = "negative shift count";
+
     /// A successful non-null assertion was made on `nihil`.
     pub const UNWRAP_OF_NIHIL: &str = "unwrap of nihil";
 

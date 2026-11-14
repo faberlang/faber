@@ -604,7 +604,7 @@ impl FunctionLower<'_, '_> {
                     .builder
                     .ins()
                     .icmp(IntCC::SignedGreaterThanOrEqual, count, limit);
-                self.trap_if(negative, "negative shift count")?;
+                self.trap_if(negative, trap_text::NEGATIVE_SHIFT_COUNT)?;
                 (large, self.builder.ins().ireduce(types::I64, count))
             } else {
                 let zero = self.builder.ins().iconst(types::I64, 0);
@@ -614,7 +614,7 @@ impl FunctionLower<'_, '_> {
                     .builder
                     .ins()
                     .icmp(IntCC::SignedGreaterThanOrEqual, count, limit);
-                self.trap_if(negative, "negative shift count")?;
+                self.trap_if(negative, trap_text::NEGATIVE_SHIFT_COUNT)?;
                 (large, count)
             };
             let shifted = self.builder.ins().ishl(a, narrow_count);
@@ -1097,7 +1097,7 @@ impl FunctionLower<'_, '_> {
     pub(super) fn int_shift_left(&mut self, a: Value, count: Value) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let negative = self.builder.ins().icmp(IntCC::SignedLessThan, count, zero);
-        self.trap_if(negative, "negative shift count")?;
+        self.trap_if(negative, trap_text::NEGATIVE_SHIFT_COUNT)?;
         let limit = self.builder.ins().iconst(types::I64, 63);
         let large = self
             .builder
@@ -1118,7 +1118,7 @@ impl FunctionLower<'_, '_> {
     pub(super) fn int_shift_right(&mut self, a: Value, count: Value) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let negative = self.builder.ins().icmp(IntCC::SignedLessThan, count, zero);
-        self.trap_if(negative, "negative shift count")?;
+        self.trap_if(negative, trap_text::NEGATIVE_SHIFT_COUNT)?;
         let limit = self.builder.ins().iconst(types::I64, 63);
         let clamped = self.builder.ins().umin(count, limit);
         Ok(self.builder.ins().sshr(a, clamped))
@@ -1228,7 +1228,7 @@ impl FunctionLower<'_, '_> {
                 let zero = self.builder.ins().iconst(types::I64, 0);
                 self.builder.ins().icmp(IntCC::SignedLessThan, count, zero)
             };
-            self.trap_if(negative, "negative shift count")?;
+            self.trap_if(negative, trap_text::NEGATIVE_SHIFT_COUNT)?;
             let limit = self.builder.ins().iconst(types::I64, bits);
             let inside = self
                 .builder

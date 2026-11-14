@@ -1120,7 +1120,7 @@ impl FunctionLower<'_, '_> {
     fn wide_shift_left(&mut self, a: Value, count: Value) -> Lowered<Value> {
         let zero = self.wide_const(0);
         let negative = self.builder.ins().icmp(IntCC::SignedLessThan, count, zero);
-        self.trap_if(negative, "negative shift count")?;
+        self.trap_if(negative, trap_text::NEGATIVE_SHIFT_COUNT)?;
         let limit = self.wide_const(64);
         let large = self
             .builder
@@ -1152,7 +1152,7 @@ impl FunctionLower<'_, '_> {
     fn wide_shift_right(&mut self, a: Value, count: Value) -> Lowered<Value> {
         let zero = self.wide_const(0);
         let negative = self.builder.ins().icmp(IntCC::SignedLessThan, count, zero);
-        self.trap_if(negative, "negative shift count")?;
+        self.trap_if(negative, trap_text::NEGATIVE_SHIFT_COUNT)?;
         let limit = self.wide_const(127);
         let large = self
             .builder

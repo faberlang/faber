@@ -3318,7 +3318,7 @@ unsafe fn interval_stride(handle: *const List) -> i64 {
     match items.get(3) {
         None => 1,
         Some((TAG_INT, stride)) if stride > 0 => stride,
-        Some(_) => exact_trap("interval step must be positive"),
+        Some(_) => exact_trap(trap_text::INTERVAL_STEP),
     }
 }
 
