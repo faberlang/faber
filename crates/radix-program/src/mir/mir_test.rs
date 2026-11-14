@@ -872,13 +872,14 @@ fn record_field_string(
 // packet shape, DDCP2-U2), 7 → 8 (the ordered `MirIntrinsic::Scan`
 // payload), 8 → 9 (the `EligibilityScope` intrinsic vocabulary), 9 → 10
 // (mandatory compilation-mode identity in the toolchain section), and
-// 10 → 11 (complete compiled device-function provenance). No dual-format
+// 10 → 11 (complete compiled device-function provenance), and 11 → 12
+// (word-origin division/remainder routes). No dual-format
 // reader exists; non-current images fail admission closed.
 #[test]
-fn package_mir_artifact_version_is_11_for_carried_semantics_schema() {
+fn package_mir_artifact_version_is_12_for_carried_semantics_schema() {
     assert_eq!(
-        PACKAGE_MIR_ARTIFACT_VERSION, 11,
-        "the carried semantics schema require the FMIR artifact version 11 clean break"
+        PACKAGE_MIR_ARTIFACT_VERSION, 12,
+        "the carried semantics schema requires the FMIR artifact version 12 clean break"
     );
 }
 

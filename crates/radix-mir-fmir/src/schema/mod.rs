@@ -115,7 +115,8 @@ mod host_execution_project_test;
 // must reject the image before interpreting the MIR payload.
 // Version 10 records mandatory compilation-mode identity in the toolchain.
 // Version 11 preserves complete compiled device-function provenance.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 11;
+// Version 12 carries the word-origin division/remainder operation tags.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 12;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.

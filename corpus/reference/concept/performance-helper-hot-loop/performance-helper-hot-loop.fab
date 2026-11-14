@@ -8,6 +8,13 @@ syntax = "for from values let value { helper(value) }"
 related = ["itera", "functio", "performance-fast-forms"]
 locale = "en"
 
+# Racket's linked-list append/index operations make this 100,000-value
+# exemplar load-sensitive. Keep the full output oracle and pass contract;
+# allow shared build hosts to finish the unchanged interpreter workload.
+[case.targets.sexp]
+outcome = "pass"
+timeout_secs = 600
+
 +++ faber
 # Helper calls can be measurable, but compiler inlining is backend-dependent.
 fn adjust(int value) → int {

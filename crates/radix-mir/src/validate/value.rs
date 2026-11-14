@@ -140,19 +140,24 @@ impl Validator<'_, '_> {
                 let lhs_ty = self.validate_operand(scope, lhs, value.span);
                 let rhs_ty = self.validate_operand(scope, rhs, value.span);
                 match op {
-                    MirBinOp::Add | MirBinOp::Sub | MirBinOp::Mul | MirBinOp::Div => {
+                    MirBinOp::Add
+                    | MirBinOp::Sub
+                    | MirBinOp::Mul
+                    | MirBinOp::Div
+                    | MirBinOp::DivWord(_) => {
+                        let op = (*op).without_word_route();
                         if let Some(ty) = lhs_ty
-                            && !self.is_arithmetic_operand_type(*op, ty)
+                            && !self.is_arithmetic_operand_type(op, ty)
                         {
                             self.error(value.span, "binary arithmetic lhs is not numeric");
                         }
                         if let Some(ty) = rhs_ty
-                            && !self.is_arithmetic_operand_type(*op, ty)
+                            && !self.is_arithmetic_operand_type(op, ty)
                         {
                             self.error(value.span, "binary arithmetic rhs is not numeric");
                         }
                     }
-                    MirBinOp::Mod => {
+                    MirBinOp::Mod | MirBinOp::ModWord(_) => {
                         if let Some(ty) = lhs_ty
                             && !self.is_numeric_integral_type(ty)
                             && !self.is_float_type(ty)

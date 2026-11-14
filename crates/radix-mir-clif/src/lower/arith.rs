@@ -523,7 +523,7 @@ impl FunctionLower<'_, '_> {
             }
             MirValueKind::Binary { op, lhs, rhs }
                 if matches!(
-                    op,
+                    op.without_word_route(),
                     MirBinOp::Add
                         | MirBinOp::Sub
                         | MirBinOp::Mul
@@ -541,9 +541,9 @@ impl FunctionLower<'_, '_> {
                 if a_rep != Rep::Int || b_rep != Rep::Int {
                     return Ok(None);
                 }
-                match op {
+                match op.without_word_route() {
                     MirBinOp::Div | MirBinOp::Mod if unsigned => {
-                        self.unsigned_div(a, b, *op == MirBinOp::Mod)?
+                        self.unsigned_div(a, b, op.without_word_route() == MirBinOp::Mod)?
                     }
                     MirBinOp::Shr if unsigned => {
                         let zero = self.builder.ins().iconst(types::I64, 0);
@@ -817,6 +817,8 @@ impl FunctionLower<'_, '_> {
             } else {
                 trap_text::NUMERUS_DIVISION_FAILED
             };
+        // Word-origin tags retain the ordinary exact arithmetic and strength reductions.
+        let op = op.without_word_route();
         let (mut a, a_rep) = self.scalar_wide(lhs)?;
         let (mut b, b_rep) = self.scalar_wide(rhs)?;
         let modular_operand = [lhs, rhs].into_iter().any(|operand| {

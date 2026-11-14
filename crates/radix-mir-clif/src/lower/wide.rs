@@ -63,7 +63,7 @@ pub(super) fn cap_int(table: &TypeTable, ty: MirType) -> bool {
 /// False means another dispatch path is needed, such as `wide_compare`, not necessarily refusal.
 pub(super) fn arithmetic(op: MirBinOp) -> bool {
     matches!(
-        op,
+        op.without_word_route(),
         MirBinOp::Add
             | MirBinOp::Sub
             | MirBinOp::Mul

@@ -182,6 +182,8 @@ pub const EXACT_CMP_FLOAT_INT: RuntimeItem =
 pub const EXACT_CMP_SCALED_FLOAT: RuntimeItem = exact_row("cmp_scaled_float", RuntimeKind::Fn);
 /// `exact.div`: Exact integer intermediate division entry, not a destination-width store.
 pub const EXACT_DIV: RuntimeItem = exact_row_for("div", RuntimeKind::Fn, EXACT_RUST_GO_TS);
+/// `exact.div_word`: exact integer division with the modular-word zero-divisor wording.
+pub const EXACT_DIV_WORD: RuntimeItem = exact_row("div_word", RuntimeKind::Fn);
 /// `exact.div_m`: wrapping-word (`modulus<W>`) division; the zero divisor
 /// takes the word's own wording (`modulus division failed`), not the numerus
 /// one. Go-only; the value math is the exact-carrier division.
@@ -199,6 +201,8 @@ pub const EXACT_MUL: RuntimeItem = exact_row_for("mul", RuntimeKind::Fn, EXACT_R
 pub const EXACT_POW: RuntimeItem = exact_row_for("pow", RuntimeKind::Fn, EXACT_RUST_GO_TS);
 /// `exact.rem`: Exact integer intermediate remainder entry, not a destination-width store.
 pub const EXACT_REM: RuntimeItem = exact_row("rem", RuntimeKind::Fn);
+/// `exact.rem_word`: exact integer remainder with the modular-word zero-divisor wording.
+pub const EXACT_REM_WORD: RuntimeItem = exact_row("rem_word", RuntimeKind::Fn);
 /// `exact.shl`: Exact integer intermediate left shift entry, not a destination-width store.
 pub const EXACT_SHL: RuntimeItem = exact_row_for("shl", RuntimeKind::Fn, EXACT_RUST_GO_TS);
 /// `exact.shr`: Exact integer intermediate right shift entry, not a destination-width store.
@@ -1387,12 +1391,14 @@ pub const TABLE: &[RuntimeItem] = &[
     EXACT_CMP_SCALED_FLOAT,
     EXACT_DIV,
     EXACT_DIV_M,
+    EXACT_DIV_WORD,
     EXACT_MOD_M,
     EXACT_FIT,
     EXACT_INT,
     EXACT_MUL,
     EXACT_POW,
     EXACT_REM,
+    EXACT_REM_WORD,
     EXACT_SHL,
     EXACT_SHR,
     EXACT_STORE,

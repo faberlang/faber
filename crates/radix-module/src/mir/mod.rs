@@ -96,6 +96,9 @@ mod index_proof_test;
 #[cfg(all(test, feature = "mir-metal"))]
 #[path = "shift_view_test.rs"]
 mod shift_view_test;
+#[cfg(test)]
+#[path = "word_route_test.rs"]
+mod word_route_test;
 
 #[cfg(all(test, feature = "mir-metal"))]
 #[path = "bits_reinterpretation_metal_test.rs"]

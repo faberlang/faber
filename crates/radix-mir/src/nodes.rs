@@ -29,7 +29,7 @@ use crate::{MirAtomicOp, MirCollectionOp, MirKernelBuiltin, MirKernelShaderStage
 use handroll::FxHashMap;
 use radix_hir::DefId;
 use radix_lexer::{Span, Symbol};
-use radix_types::{IndexId, TypeId};
+use radix_types::{IndexId, NumericWidth, TypeId};
 use serde::{Deserialize, Serialize};
 
 /// Stable identifier for a MIR function within one `MirProgram`.
@@ -1129,6 +1129,10 @@ pub enum MirBinOp {
     Div,
     /// Remainder corresponding to floor division for integer operands.
     Mod,
+    /// Floor division retaining a modular-word operand-origin policy and width.
+    DivWord(NumericWidth),
+    /// Remainder retaining a modular-word operand-origin policy and width.
+    ModWord(NumericWidth),
     /// Equality comparison under the operand type's equality rules.
     Eq,
     /// Negated equality comparison.
@@ -1141,8 +1145,7 @@ pub enum MirBinOp {
     LtEq,
     /// Greater-than-or-equal comparison.
     GtEq,
-    /// Boolean conjunction of explicit inputs; source short-circuit control flow is
-    /// lowered separately.
+    /// Boolean conjunction of explicit inputs; source short-circuit control flow is lowered separately.
     And,
     /// Boolean disjunction of explicit inputs; this tag does not encode a lazy expression tree.
     Or,
@@ -1158,6 +1161,27 @@ pub enum MirBinOp {
     Shl,
     /// Right shift under the operand type's bit/width rules.
     Shr,
+}
+
+impl MirBinOp {
+    /// Route width attached to a word-origin integer division or remainder.
+    #[must_use]
+    pub const fn word_route_width(self) -> Option<NumericWidth> {
+        match self {
+            Self::DivWord(width) | Self::ModWord(width) => Some(width),
+            _ => None,
+        }
+    }
+
+    /// Ordinary arithmetic tag represented by this operation, if it is a routed word division.
+    #[must_use]
+    pub const fn without_word_route(self) -> Self {
+        match self {
+            Self::DivWord(_) => Self::Div,
+            Self::ModWord(_) => Self::Mod,
+            other => other,
+        }
+    }
 }
 
 /// Callable target reference.

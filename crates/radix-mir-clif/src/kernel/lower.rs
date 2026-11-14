@@ -1406,6 +1406,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         rhs: &MirOperand,
         ty: MirType,
     ) -> Result<Scalar, String> {
+        // Operand-origin policy does not change the kernel's arithmetic instructions.
+        let op = op.without_word_route();
         let (a, a_carrier) = self.eval_operand(lhs)?;
         let (b, b_carrier) = self.eval_operand(rhs)?;
         match (a_carrier, b_carrier) {
