@@ -71,15 +71,18 @@ must_use_candidate = "allow"
 too_many_lines = "allow"
 
 # Faster debug builds for test cycles. Line-table-only debuginfo is enough
-# for stack traces and basic debugging; full debuginfo (default) is expensive
-# to compile and bloats artifacts. Higher codegen-units lets rustc parallelize
-# the codegen phase across more threads.
+# for stack traces and basic debugging; fuller debuginfo is expensive to
+# compile and bloats artifacts. Every object in target/ (libraries, test
+# binaries and each incremental session) carries it, and on the build hosts
+# those artifacts are most of what is written to disk, so the smallest form
+# that keeps file:line backtraces is used. Higher codegen-units lets rustc
+# parallelize the codegen phase across more threads.
 [profile.dev]
-debug = 1
+debug = "line-tables-only"
 codegen-units = 256
 
 [profile.test]
-debug = 1
+debug = "line-tables-only"
 codegen-units = 256
 
 # The compile pipeline and the MIR runner are CPU-bound interpreters of large
