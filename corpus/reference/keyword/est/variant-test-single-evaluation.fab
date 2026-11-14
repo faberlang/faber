@@ -9,10 +9,6 @@ syntax = "<effectful expr> is <variant>"
 related = ["est", "discretio", "discerne"]
 locale = "en"
 
-+++ text stdout
-subject
-true
-
 +++ faber
 # =============================================================================
 # est — An enum-variant type test evaluates its subject expression once.
@@ -42,3 +38,7 @@ fn subject() → Forma {
 main {
     print subject() is Numerus
 }
+
++++ text stdout
+subject
+true

@@ -9,14 +9,6 @@ syntax = "<expr> is <Enum>.<Variant>"
 related = ["est", "discretio", "discerne"]
 locale = "en"
 
-+++ text stdout
-true
-false
-true
-false
-false
-false
-
 +++ faber
 # =============================================================================
 # est — Qualified type tests distinguish same-named variants of different enums.
@@ -67,3 +59,11 @@ main {
     print alpha_is_beta_shared(variant Alpha.Shared)
     print beta_is_alpha_shared(variant Beta.Shared)
 }
+
++++ text stdout
+true
+false
+true
+false
+false
+false
