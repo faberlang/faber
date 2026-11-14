@@ -78,6 +78,44 @@ fn host_tensor_create_get_set_and_sum_matches_reference() {
     }
 }
 
+#[test]
+fn vector_to_tensor_conversion_matches_reference() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let path = dir.path().join("vector-tensor.fab");
+    fs::write(
+        &path,
+        r#"main {
+    let vf32[3] values ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>
+    let tf32[3] tensor ← values ↦ tensor<f32, [3]>
+    print tensor.flatten()
+}
+"#,
+    )
+    .expect("write vector-to-tensor program");
+    let reference = faber()
+        .args(["run", "--device", "reference"])
+        .arg(&path)
+        .output()
+        .expect("run reference");
+    let jit = faber()
+        .args(["run", "--target", "clif-jit", "--device", "cpu"])
+        .arg(&path)
+        .output()
+        .expect("run CLIF JIT");
+    assert!(
+        reference.status.success(),
+        "reference: {}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+    assert!(
+        jit.status.success(),
+        "CLIF JIT: {}",
+        String::from_utf8_lossy(&jit.stderr)
+    );
+    assert_eq!(reference.stdout, b"[1.0, 2.0, 3.0]\n");
+    assert_eq!(jit.stdout, reference.stdout);
+}
+
 /// BF16 cells must be rounded before the shared transport sees them. These values include
 /// both tie directions, values needing rounding, a signed value and an arithmetic store;
 /// exact dyadics alone (as in the GEMV proof) would hide an F32-only carrier bug.

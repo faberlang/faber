@@ -499,23 +499,15 @@ fn kernel_free_files_and_packages_run_in_host_mode_under_explicit_devices() {
 fn kernel_declaring_inputs_keep_the_device_route() {
     let source = root().join("corpus/reference/kernel/cuda/addita-proof.fab");
     let plain = outcome(faber().arg("run").arg(&source));
-    // This corpus file declares a kernel but has no `main`, so the run route must
-    // select the native CPU device and then report the missing entry rather than
-    // mistaking the declaration for a runnable program or falling back to the runner.
+    // Whole-tensor addition now has a compiled CPU body; the explicit device route
+    // must succeed without an interpreter admission note.
     let jit = outcome(
         faber()
             .args(["run", "--target", "clif-jit", "--device", "cpu"])
             .arg(&source),
     );
-    assert_eq!(jit.status, Some(70), "{:?}", jit.stderr);
+    assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
     assert!(jit.stdout.is_empty());
-    assert!(jit.stderr.contains("engine: clif-jit"), "{}", jit.stderr);
-    assert!(
-        jit.stderr.contains("selected backend `cpu`"),
-        "{}",
-        jit.stderr
-    );
-    assert!(jit.stderr.contains("no entry function"), "{}", jit.stderr);
     assert!(lane_notes(&jit.stderr).is_empty(), "{}", jit.stderr);
     assert!(!has_diagnostic_identity(
         &jit.stderr,

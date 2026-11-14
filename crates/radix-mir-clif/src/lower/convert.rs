@@ -705,8 +705,8 @@ pub(crate) fn tensor_array_conversion(
     (resolve(table, *from) == resolve(table, *to)).then_some(*to)
 }
 
-/// The element of a flat list or row-major register matrix read as a tensor of the same
-/// element with literal extents: `list<E> | matrix<E, shape> ↦ tensor<E, dims>`.
+/// The element of a flat list, vector, or row-major register matrix read as a tensor of the same
+/// element with literal extents: `list<E> | vector<E, N> | matrix<E, shape> ↦ tensor<E, dims>`.
 ///
 /// The carrier must fill the shape exactly; a count mismatch is the conversion's recoverable
 /// failure. A tensor of another element would convert each cell, and one without literal extents
@@ -716,8 +716,10 @@ pub(crate) fn flat_tensor_conversion(
     source: TypeId,
     target: TypeId,
 ) -> Option<TypeId> {
-    let (Type::Array(from) | Type::BoundedArray { element: from, .. } | Type::Matrix(from, _)) =
-        resolve(table, source)
+    let (Type::Array(from)
+    | Type::BoundedArray { element: from, .. }
+    | Type::Matrix(from, _)
+    | Type::Vector(from, _)) = resolve(table, source)
     else {
         return None;
     };
