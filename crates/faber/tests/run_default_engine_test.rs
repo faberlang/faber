@@ -106,6 +106,15 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+fn with_empty_entry(source: &Path) -> (tempfile::TempDir, PathBuf) {
+    let workspace = tempfile::tempdir().expect("scratch source workspace");
+    let executable = workspace.path().join("entry.fab");
+    let mut contents = fs::read_to_string(source).expect("read source fixture");
+    contents.push_str("\nmain {}\n");
+    fs::write(&executable, contents).expect("write executable source fixture");
+    (workspace, executable)
+}
+
 const DECLINED_PROGRAM: &str = r#"
 fn count_items(channel s) → int {
     mut int n ← 0
@@ -499,12 +508,24 @@ fn kernel_free_files_and_packages_run_in_host_mode_under_explicit_devices() {
 fn kernel_declaring_inputs_keep_the_device_route() {
     let source = root().join("corpus/reference/kernel/cuda/addita-proof.fab");
     let plain = outcome(faber().arg("run").arg(&source));
-    // Whole-tensor addition now has a compiled CPU body; the explicit device route
-    // must succeed without an interpreter admission note.
-    let jit = outcome(
+    let entryless_jit = outcome(
         faber()
             .args(["run", "--target", "clif-jit", "--device", "cpu"])
             .arg(&source),
+    );
+    assert_eq!(entryless_jit.status, Some(70), "{entryless_jit:?}");
+    assert!(
+        entryless_jit.stderr.contains("no entry function"),
+        "{entryless_jit:?}"
+    );
+
+    // The source exemplum declares a kernel but no entry. Add an empty entry for the explicit JIT
+    // route so this also proves the CPU device path accepts the whole-tensor kernel declaration.
+    let (_workspace, executable) = with_empty_entry(&source);
+    let jit = outcome(
+        faber()
+            .args(["run", "--target", "clif-jit", "--device", "cpu"])
+            .arg(&executable),
     );
     assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
     assert!(jit.stdout.is_empty());

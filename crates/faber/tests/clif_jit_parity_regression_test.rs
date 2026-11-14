@@ -12,6 +12,15 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+fn with_empty_entry(source: &Path) -> (tempfile::TempDir, PathBuf) {
+    let workspace = tempfile::tempdir().expect("scratch source workspace");
+    let executable = workspace.path().join("entry.fab");
+    let mut contents = fs::read_to_string(source).expect("read source fixture");
+    contents.push_str("\nincipit {}\n");
+    fs::write(&executable, contents).expect("write executable source fixture");
+    (workspace, executable)
+}
+
 fn run(source: &Path, engine: &str) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
     command.args(["run", "--device", "reference"]);
@@ -359,7 +368,24 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
             .join("corpus")
             .join("reference")
             .join(format!("{case}.fab"));
-        let jit = run(&source, "clif-jit");
+        let (jit_workspace, jit_source) = if case == "annotation/cape/receptio-air" {
+            let entryless = run(&source, "clif-jit");
+            assert_eq!(
+                entryless.status.code(),
+                Some(70),
+                "{case}: a JIT image without an entry is not executable: {entryless:?}"
+            );
+            assert!(
+                String::from_utf8_lossy(&entryless.stderr).contains("no entry function"),
+                "{case}: {entryless:?}"
+            );
+            let (workspace, executable) = with_empty_entry(&source);
+            (Some(workspace), executable)
+        } else {
+            (None, source.clone())
+        };
+        let jit = run(&jit_source, "clif-jit");
+        drop(jit_workspace);
         assert_eq!(jit.status.code(), Some(0), "{case}: {jit:?}");
         if golden_section(case).is_some() {
             assert_eq!(jit.stdout, golden(case), "{case}: display rule");
