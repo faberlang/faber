@@ -501,6 +501,15 @@ pub struct Present {
     bits: i64,
 }
 
+/// Read a nullable runtime cell without exposing its allocation layout.
+///
+/// # Safety
+/// `handle` must be null or a live present optional allocation.
+pub unsafe fn optional_cell(handle: *const Present) -> Option<(i32, i64)> {
+    // SAFETY: the caller supplies a live optional handle or null.
+    unsafe { handle.as_ref() }.map(|present| (present.tag, present.bits))
+}
+
 /// A runtime `genus` instance: its display name and named, tagged fields in
 /// declaration order.
 pub struct Record {
