@@ -151,6 +151,9 @@ pub struct ClifCapability<'a> {
     sermo_handles: FxHashSet<TypeId>,
     /// Cursor producers whose current body is effect-free and eligible for eager materialization.
     eager_generators: FxHashSet<DefId>,
+    /// Dense host tensors that participate in a supported value conversion. This admits their
+    /// carrier without admitting unrelated tensor construction or collection operations.
+    host_tensors: FxHashSet<TypeId>,
     /// Collected gap occurrences in visitor order; empty means no known refusal was found.
     gaps: Vec<CapabilityGap>,
     /// Whether the function being visited keeps every `b64 ↦ u64` conversion in an exact flow
@@ -366,11 +369,70 @@ impl<'a> ClifCapability<'a> {
             interner,
             sermo_handles: FxHashSet::default(),
             eager_generators: FxHashSet::default(),
+            host_tensors: FxHashSet::default(),
             gaps: Vec::new(),
             bit_pattern_ok: true,
             patterns: crate::lower::PatternFacts::default(),
             matrix_places: Vec::new(),
         }
+    }
+
+    /// Find dense tensor types directly involved in conversion forms the CLIF lowering serves
+    /// through the host bridge. A tensor's type alone does not grant the rest of the device API.
+    fn host_tensor_types(types: &TypeTable, program: &MirProgram) -> FxHashSet<TypeId> {
+        let mut tensors = FxHashSet::default();
+        for function in &program.functions {
+            for block in &function.blocks {
+                for statement in &block.statements {
+                    let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                        continue;
+                    };
+                    let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+                        continue;
+                    };
+                    if conversion.store.is_some() {
+                        continue;
+                    }
+                    let source = conversion.source_ty.semantic_id();
+                    let target = conversion.target_ty.semantic_id();
+                    let peel_aliases = |mut type_id| {
+                        while let Type::Alias(_, inner) = types.get(type_id) {
+                            type_id = *inner;
+                        }
+                        type_id
+                    };
+                    let source_type = peel_aliases(source);
+                    let target_type = peel_aliases(target);
+                    let tensor_conversion =
+                        crate::lower::tensor_bytes_conversion(types, source, target).is_some()
+                            || crate::lower::bytes_tensor_conversion(types, source, target)
+                                .is_some()
+                            || crate::lower::flat_tensor_conversion(types, source, target)
+                                .is_some()
+                            || crate::lower::tensor_array_conversion(types, source, target)
+                                .is_some()
+                            || crate::lower::tensor_representation_conversion(
+                                types, source, target,
+                            )
+                            || crate::lower::tensor_float_conversion(types, source, target)
+                                .is_some()
+                            || (matches!(types.get(source_type), Type::Tensor(..))
+                                && matches!(
+                                    types.get(target_type),
+                                    Type::Primitive(Primitive::Valor)
+                                ));
+                    if !tensor_conversion {
+                        continue;
+                    }
+                    for candidate in [source_type, target_type] {
+                        if matches!(types.get(candidate), Type::Tensor(..)) {
+                            tensors.insert(candidate);
+                        }
+                    }
+                }
+            }
+        }
+        tensors
     }
 
     /// Inspect `program` using this classifier's borrowed facts and optional function filter.
@@ -411,6 +473,7 @@ impl<'a> ClifCapability<'a> {
             .filter_map(|function| function.source)
             .collect();
         self.sermo_handles = sermo_handle_types(program);
+        self.host_tensors = Self::host_tensor_types(self.types, program);
         self.patterns = crate::lower::PatternFacts::of_program(self.types, program);
         self.visit_program(program);
         if self.gaps.is_empty() {
@@ -539,6 +602,9 @@ impl<'a> ClifCapability<'a> {
             Type::Vector(element, _) | Type::Matrix(element, _) => {
                 self.type_gap(MirType::semantic(*element))
             }
+            // Dense tensor handles also use the host bridge for flattening and open-data boxing,
+            // independently of a device session. Device operations are still checked separately.
+            Type::Tensor(..) if self.host_tensors.contains(&ty.semantic_id()) => None,
             // The object route has no device session for tensor handles; retain the value family
             // in this policy refusal instead of lumping it in with other device payloads.
             // A vector element of dense scalar lanes is also carried (boxed vectors), so a
@@ -925,6 +991,17 @@ impl<'a> ClifCapability<'a> {
             MirIntrinsic::TypeCheck(op)
                 if crate::lower::member_tests(self.types, op.ty.semantic_id()).is_some()
         );
+        let tensor_bytes = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && crate::lower::tensor_bytes_conversion(
+                        self.types,
+                        conversion.source_ty.semantic_id(),
+                        conversion.target_ty.semantic_id(),
+                    )
+                    .is_some()
+        );
         let sequence = matches!(
             intrinsic,
             MirIntrinsic::Convert(conversion)
@@ -964,6 +1041,7 @@ impl<'a> ClifCapability<'a> {
             || numeric
             || dynamic_collection
             || sequence
+            || tensor_bytes
             || type_check
             || set_to_list
             || struct_identity

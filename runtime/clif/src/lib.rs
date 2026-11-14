@@ -3843,6 +3843,147 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_list(
     }
 }
 
+/// Convert a map's entries to the requested scalar key/value tags, unboxing dynamic cells.
+/// A failed root or entry kind returns null without changing the source map.
+///
+/// # Safety
+///
+/// `handle` is null or a live runtime map.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dyn_map_convert(
+    arena: *const Arena,
+    handle: *const Map,
+    key_target: i32,
+    value_target: i32,
+) -> *mut Map {
+    let Some(source) = (unsafe { handle.as_ref() }).filter(|source| !source.set) else {
+        return std::ptr::null_mut();
+    };
+    let mut entries = Vec::with_capacity(source.entries.len());
+    for &(mut key_tag, mut key_bits, mut value_tag, mut value_bits) in &source.entries {
+        if key_tag == TAG_OPT {
+            let Some(inner) = (unsafe { (key_bits as *const Present).as_ref() }) else {
+                return std::ptr::null_mut();
+            };
+            key_tag = inner.tag;
+            key_bits = inner.bits;
+        }
+        if value_tag == TAG_OPT {
+            match unsafe { (value_bits as *const Present).as_ref() } {
+                Some(inner) => {
+                    value_tag = inner.tag;
+                    value_bits = inner.bits;
+                }
+                None if value_target == TAG_OPT => {}
+                None => return std::ptr::null_mut(),
+            }
+        }
+        if key_tag != key_target {
+            return std::ptr::null_mut();
+        }
+        let converted = match value_target {
+            // Open-data maps retain heterogeneous payload tags, including absent values.
+            // Map projection boxes these raw cells when they are read as `valor`.
+            TAG_OPT => Some((value_tag, value_bits)),
+            TAG_FLOAT if value_tag == TAG_INT => {
+                Some((TAG_FLOAT, (value_bits as f64).to_bits().cast_signed()))
+            }
+            TAG_FLOAT if value_tag == TAG_FLOAT || value_tag == TAG_FLOAT32 => {
+                Some((TAG_FLOAT, value_bits))
+            }
+            TAG_FLOAT32 if value_tag == TAG_INT => Some((
+                TAG_FLOAT32,
+                f64::from(value_bits as f64 as f32).to_bits().cast_signed(),
+            )),
+            TAG_FLOAT32 if value_tag == TAG_FLOAT || value_tag == TAG_FLOAT32 => Some((
+                TAG_FLOAT32,
+                f64::from(f64::from_bits(value_bits.cast_unsigned()) as f32)
+                    .to_bits()
+                    .cast_signed(),
+            )),
+            tag if tag == value_tag => Some((value_tag, value_bits)),
+            _ => None,
+        };
+        let Some((value_tag, value_bits)) = converted else {
+            return std::ptr::null_mut();
+        };
+        entries.push((key_tag, key_bits, value_tag, value_bits));
+    }
+    arena.put(Map {
+        set: false,
+        ledger: false,
+        entries: ArenaBuf::from_slice(arena, &entries),
+        slots: ArenaBuf::new(),
+        index_mask: 0,
+        indexed_len: 0,
+    })
+}
+
+/// Convert every element in an open-data list to one target payload kind. `name` is required for
+/// a struct target and ignored for scalar targets; any absent, wrong-kind, or wrong-name element
+/// makes the whole conversion fail.
+///
+/// # Safety
+///
+/// `handle` is null or a live boxed payload; `name` is null or a text handle.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_dyn_list_convert(
+    arena: *const Arena,
+    handle: *const Present,
+    target: i32,
+    name: *const u8,
+) -> *mut List {
+    let Some(present) = (unsafe { handle.as_ref() }).filter(|present| present.tag == TAG_LIST)
+    else {
+        return std::ptr::null_mut();
+    };
+    let source = unsafe { list_ref(present.bits as *const List) };
+    let mut items = Vec::with_capacity(source.items.len());
+    for &(mut tag, mut bits) in &source.items {
+        if tag == TAG_OPT {
+            let Some(inner) = (unsafe { (bits as *const Present).as_ref() }) else {
+                return std::ptr::null_mut();
+            };
+            tag = inner.tag;
+            bits = inner.bits;
+        }
+        let converted = match target {
+            TAG_INT if tag == TAG_INT => Some(bits),
+            TAG_FLOAT if tag == TAG_FLOAT || tag == TAG_FLOAT32 => Some(bits),
+            TAG_FLOAT if tag == TAG_INT => Some((bits as f64).to_bits().cast_signed()),
+            TAG_FLOAT32 if tag == TAG_FLOAT || tag == TAG_FLOAT32 => Some(
+                f64::from(f64::from_bits(bits.cast_unsigned()) as f32)
+                    .to_bits()
+                    .cast_signed(),
+            ),
+            TAG_FLOAT32 if tag == TAG_INT => {
+                Some(f64::from(bits as f64 as f32).to_bits().cast_signed())
+            }
+            TAG_BOOL if tag == TAG_BOOL => Some(bits),
+            TAG_TEXT if tag == TAG_TEXT => Some(bits),
+            TAG_CHAR if tag == TAG_CHAR => Some(bits),
+            TAG_STRUCT if tag == TAG_STRUCT && !name.is_null() => {
+                let record = unsafe { &*(bits as *const Record) };
+                (unsafe { text_bytes(record.name) == text_bytes(name) } && !record.variant)
+                    .then_some(bits)
+            }
+            _ => None,
+        };
+        let Some(bits) = converted else {
+            return std::ptr::null_mut();
+        };
+        let item_tag = if target == TAG_FLOAT32 {
+            TAG_FLOAT32
+        } else {
+            target
+        };
+        items.push((item_tag, bits));
+    }
+    list_new_from(arena, &items)
+}
+
 /// An open-data list of byte values as a fresh `b8` list, or null when the box is absent, holds
 /// another payload, or has an element that is not an integer or bit pattern in `0..=255`. This
 /// is the `valor ↦ list<b8>` extraction: the elements are open-data boxes or raw cells, and each
@@ -4315,6 +4456,7 @@ pub unsafe extern "C" fn __faber_clif_v1_dyn_json_record_map(
     }
     arena.put(Map {
         set: false,
+        ledger: false,
         entries: ArenaBuf::from_slice(arena, &entries),
         slots: ArenaBuf::new(),
         index_mask: 0,

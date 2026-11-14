@@ -1164,4 +1164,3 @@ fn tensor_byte_encoding_uses_semantic_width_not_the_host_backing_width() {
     let tensor = table.intern(Type::Tensor(bf16, shape));
     assert!(super::tensor_bytes_conversion(&table, tensor, bytes).is_none());
 }
-

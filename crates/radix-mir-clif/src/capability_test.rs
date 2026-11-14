@@ -868,6 +868,50 @@ fn object_tensor_refusal_names_the_missing_device_conversion_bridge() {
 }
 
 #[test]
+fn host_tensor_open_data_conversion_is_capable_without_a_device_route() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let shape = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(integer, shape)));
+    let valor = ty(&types, Primitive::Valor);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, tensor), local(1, valor)],
+        temps: Vec::new(),
+        statements: vec![MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::local(MirLocalId(1))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Convert(MirConversion {
+                        store: None,
+                        flavor: MirConversionFlavor::Cast,
+                        source_ty: tensor,
+                        target_ty: valor,
+                        params: Vec::new(),
+                        recovery: None,
+                        struct_defaults: Vec::new(),
+                    }),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    return_ty: valor,
+                },
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    assert!(
+        verdict.is_capable(),
+        "a tensor participating in supported open-data boxing uses the host bridge: {verdict:?}"
+    );
+}
+
+#[test]
 fn vector_value_and_construction_are_capable() {
     let mut types = TypeTable::new();
     let float = types.primitive(Primitive::Fractus);

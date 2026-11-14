@@ -7,8 +7,8 @@ use super::{
     MirOperand, MirPlace, MirType, NumericWidth, Primitive, Reduction, Rep, StorePolicy, TrapCode,
     Type, Value, Variable, abi, bytes_tensor_conversion, bytes_u64_read,
     dynamic_collection_conversion, flat_tensor_conversion, numeric_conversion, rep_of, resolve,
-    sequence_conversion, tensor_array_conversion, tensor_integer_store, types, u64_to_trapping_int,
-    wrapping_u64_to_u64,
+    sequence_conversion, tensor_array_conversion, tensor_bytes_conversion, tensor_integer_store,
+    types, u64_to_trapping_int, wrapping_u64_to_u64,
 };
 
 impl FunctionLower<'_, '_> {
@@ -34,6 +34,18 @@ impl FunctionLower<'_, '_> {
             let destination =
                 destination.ok_or_else(|| Decline::new("matrix conversion without destination"))?;
             return self.matrix_convert(destination, conversion, argument);
+        }
+        if conversion.store.is_none()
+            && let Some(plan) = tensor_bytes_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let Some(destination) = destination else {
+                return Err(Decline::new("conversion without destination"));
+            };
+            return self.tensor_bytes_convert(destination, conversion, argument, plan);
         }
         if conversion.store.is_none()
             && let Some(plan) = bytes_tensor_conversion(

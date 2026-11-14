@@ -40,6 +40,8 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(root, __faber_clif_v1_list_scalar_convert),
         sym!(root, __faber_clif_v1_map_scalar_convert),
         sym!(root, __faber_clif_v1_dyn_list),
+        sym!(root, __faber_clif_v1_dyn_list_convert),
+        sym!(root, __faber_clif_v1_dyn_map_convert),
         sym!(root, __faber_clif_v1_dyn_list_int_default),
         sym!(root, __faber_clif_v1_dyn_map),
         sym!(root, __faber_clif_v1_dyn_map_int_default),

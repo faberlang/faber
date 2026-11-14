@@ -616,6 +616,53 @@ fn encode_scalar(from: TypeId, table: &TypeTable) -> Option<Seq> {
     })
 }
 
+/// Byte encoding plan for a dense tensor converted directly to `list<b8>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TensorBytes {
+    /// Semantic tensor element type used by the host bridge's flatten operation.
+    pub(crate) element: TypeId,
+    /// Encoded element width in bytes.
+    pub(crate) bytes: u32,
+    /// Encode IEEE floating-point payloads rather than integer bit patterns.
+    pub(crate) float: bool,
+    /// Whether the conversion requires an explicit endian clause.
+    pub(crate) wide: bool,
+}
+
+/// Plan `tensor<E, shape> ↦ list<b8>` for dense scalar cells supported by the host bridge.
+pub(crate) fn tensor_bytes_conversion(
+    table: &TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> Option<TensorBytes> {
+    let Type::Tensor(element, _) = resolve(table, source) else {
+        return None;
+    };
+    if !matches!(list_element(table, target), Some(to) if matches!(resolve(table, to), Type::Bits(BitsWidth::B8)))
+    {
+        return None;
+    }
+    let (bytes, float) = match resolve(table, *element) {
+        Type::Primitive(Primitive::Fractus)
+        | Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => (8, true),
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => (4, true),
+        Type::Primitive(Primitive::Numerus)
+        | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64 | NumericWidth::U64) => {
+            (8, false)
+        }
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32 | NumericWidth::U32) => (4, false),
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I16 | NumericWidth::U16) => (2, false),
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::U8) => (1, false),
+        _ => return None,
+    };
+    Some(TensorBytes {
+        element: *element,
+        bytes,
+        float,
+        wide: bytes > 1,
+    })
+}
+
 /// A byte image read as a dense tensor: the element's bridge kind code and whether the element is
 /// wider than a byte and therefore needs a byte-order hint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1535,6 +1582,35 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    /// Encode a tensor's row-major cells directly as a byte list.
+    pub(super) fn tensor_bytes_convert(
+        &mut self,
+        destination: &MirPlace,
+        conversion: &MirConversion,
+        argument: &MirOperand,
+        plan: TensorBytes,
+    ) -> Lowered<()> {
+        let (tensor, rep) = self.scalar(argument)?;
+        if rep != Rep::Tensor {
+            return Err(Decline::new("tensor byte source"));
+        }
+        let list = self.dense_tensor_list(tensor, plan.element)?;
+        let big = if plan.wide {
+            self.byte_order_flag(conversion, "tensor byte conversion without a byte order")?
+        } else {
+            0
+        };
+        let width = self.builder.ins().iconst(types::I32, i64::from(plan.bytes));
+        let flags = self
+            .builder
+            .ins()
+            .iconst(types::I32, big | if plan.float { 4 } else { 0 });
+        let bytes = self
+            .call_runtime(&abi::LIST_ENCODE_BYTES, &[list, width, flags])?
+            .ok_or_else(|| Decline::new("tensor byte encoding result"))?;
+        self.define_result(destination, Some(bytes), Rep::List)
+    }
+
     /// Decode a byte list into a bridge tensor, routing a wrong byte count as conversion failure.
     ///
     /// The target's literal dimensions win over the evaluated shape operand, exactly as in the
@@ -2415,9 +2491,11 @@ impl FunctionLower<'_, '_> {
                 entry,
                 absent,
                 field_ty.semantic_id(),
-                json_origin,
-                depth,
-                defaults,
+                StructDecodeContext {
+                    json_origin,
+                    defaults,
+                    depth,
+                },
             )?;
             let field_default = defaults
                 .iter()
@@ -2466,9 +2544,7 @@ impl FunctionLower<'_, '_> {
         entry: Value,
         absent: Value,
         field_ty: TypeId,
-        json_origin: bool,
-        depth: usize,
-        defaults: &[radix_mir::MirStructFieldDefaults],
+        context: StructDecodeContext<'_>,
     ) -> Lowered<(Value, Value, Value)> {
         let StructDecodeContext {
             json_origin,
@@ -2503,8 +2579,12 @@ impl FunctionLower<'_, '_> {
             }
         };
         if let Some(inner) = self.state.input.types.nullable_inner(field_ty) {
-            let (inner_bits, inner_tag, inner_failed) =
-                self.struct_decode_field(entry, absent, inner, json_origin, depth, defaults)?;
+            let (inner_bits, inner_tag, inner_failed) = self.struct_decode_field(
+                entry,
+                absent,
+                inner,
+                StructDecodeContext { depth, ..context },
+            )?;
             let boxed = self
                 .call_runtime(&abi::OPT_SOME, &[inner_tag, inner_bits])?
                 .ok_or_else(|| Decline::new("optional field payload box"))?;

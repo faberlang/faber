@@ -1313,6 +1313,23 @@ pub const DYN_LIST: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
+/// Convert a raw map's key/value cells to requested scalar tags: (map, key tag, value tag) ->
+/// fresh map or null when the root or any entry has another kind.
+pub const DYN_MAP_CONVERT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_map_convert",
+    params: &[Ptr, I32, I32],
+    ret: Some(Ptr),
+};
+
+/// Convert every value in an open-data list to one requested element kind: (box, tag, name) ->
+/// a fresh typed list, or null if the payload/any element does not match. `name` is used only for
+/// `TAG_STRUCT`; a null name selects scalar conversion.
+pub const DYN_LIST_CONVERT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_list_convert",
+    params: &[Ptr, I32, Ptr],
+    ret: Some(Ptr),
+};
+
 /// Unwrap the values of a raw map carrier into a fresh typed-map payload; kind 1 widens integer
 /// values to floats. Returns null when a requested scalar widening finds an incompatible value.
 pub const DYN_MAP: RuntimeSymbol = RuntimeSymbol {
@@ -2559,6 +2576,8 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     DEC_TO_INT,
     DYN_BOX,
     DYN_LIST,
+    DYN_MAP_CONVERT,
+    DYN_LIST_CONVERT,
     DYN_MAP,
     DYN_RECORD_LIST,
     DYN_JSON_RECORD_LIST,
