@@ -1263,14 +1263,55 @@ impl FunctionLower<'_, '_> {
         let result = {
             if let Some(destination) = destination {
                 let ty = self.place_type(destination)?;
-                if rep_of(self.state.input.types, ty)? != Rep::List {
-                    return Err(Decline::new("interval materialized as a non-list"));
+                match resolve(self.state.input.types, ty.semantic_id()) {
+                    Type::Tensor(element, _) => {
+                        if self.state.input.device.is_none() {
+                            return Err(Decline::new("interval materialized as a non-list"));
+                        }
+                        let list = self
+                            .call_runtime(&abi::INTERVAL_MATERIALIZE, &[handle])?
+                            .ok_or_else(|| Decline::new("interval materialize list result"))?;
+                        let extents =
+                            self.tensor_extents(ty, None, "interval materialize tensor")?;
+                        let kind = self.flat_kind(*element, "interval materialize tensor")?;
+                        let kind = self.builder.ins().iconst(types::I64, kind);
+                        let zero_tag = self.builder.ins().iconst(types::I32, 0);
+                        let zero_bits = self.builder.ins().iconst(types::I64, 0);
+                        let exact = self.builder.ins().iconst(types::I32, 0);
+                        let tensor = self
+                            .call_runtime(
+                                &abi::device::TENSOR_FROM_FLAT,
+                                &[list, extents, kind, zero_tag, zero_bits, exact],
+                            )?
+                            .ok_or_else(|| Decline::new("interval materialize tensor result"))?;
+                        let zero = self.builder.ins().iconst(types::I64, 0);
+                        let failed = self.builder.ins().icmp(IntCC::Equal, tensor, zero);
+                        let tensor = self.finish_conversion(
+                            tensor,
+                            Some((
+                                failed,
+                                convert::Failure::Call(&abi::device::TENSOR_FLAT_FAILURE),
+                            )),
+                            None,
+                            Rep::Tensor,
+                            None,
+                        )?;
+                        (Some(tensor), Rep::Tensor)
+                    }
+                    _ if rep_of(self.state.input.types, ty)? != Rep::List => {
+                        return Err(Decline::new("interval materialized as a non-list"));
+                    }
+                    _ => (
+                        self.call_runtime(&abi::INTERVAL_MATERIALIZE, &[handle])?,
+                        Rep::List,
+                    ),
                 }
+            } else {
+                (
+                    self.call_runtime(&abi::INTERVAL_MATERIALIZE, &[handle])?,
+                    Rep::List,
+                )
             }
-            (
-                self.call_runtime(&abi::INTERVAL_MATERIALIZE, &[handle])?,
-                Rep::List,
-            )
         };
 
         self.finish_collection(destination, result)
