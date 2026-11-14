@@ -727,6 +727,8 @@ abi_enum_family! {
         AD_VALUE_KIND_I1 = 3,
         // UTF-8 text, carried as a byte pointer and length.
         AD_VALUE_KIND_TEXT = 4,
+        // A list, carried as an opaque pointer to the runtime's boxed Valor.
+        AD_VALUE_KIND_LIST = 5,
     }
 }
 
