@@ -1167,6 +1167,7 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorTranspose
                 | MirCollectionOp::TensorMean
                 | MirCollectionOp::TensorMaterialize
+                | MirCollectionOp::TensorSliceNd
                 | MirCollectionOp::TensorShape
                 | MirCollectionOp::TensorRank
                 | MirCollectionOp::SparseGet

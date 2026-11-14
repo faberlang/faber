@@ -48,6 +48,24 @@ impl FunctionLower<'_, '_> {
             return self.tensor_bytes_convert(destination, conversion, argument, plan);
         }
         if conversion.store.is_none()
+            && shape.is_none()
+            && (super::tensor_identity_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            ) || super::numeric_tensor_retag(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            ))
+        {
+            let (handle, rep) = self.scalar(argument)?;
+            if rep != Rep::Tensor {
+                return Err(Decline::new("tensor identity source"));
+            }
+            return self.finish_collection(destination, (Some(handle), rep));
+        }
+        if conversion.store.is_none()
             && let Some(plan) = bytes_tensor_conversion(
                 self.state.input.types,
                 conversion.source_ty.semantic_id(),

@@ -1274,9 +1274,36 @@ on the CPU device",
         // The CPU device runs lane kernels only natively: a kernel without a native executor is
         // refused by name before the session runs (operator rule, 2026-11-10: no interpreted lane
         // fallback).
+        #[cfg(feature = "mir-clif")]
+        let reachable_names: std::collections::HashSet<&str> = {
+            let names = radix_mir::names::MirNames::new(
+                validated.program(),
+                validated.validation().types.as_table(),
+                interner,
+            );
+            let entry = names.explicit_entry_function().map(|function| function.id);
+            let reachable = radix_mir_clif::capability::reachable_from(validated.program(), entry);
+            validated
+                .program()
+                .functions
+                .iter()
+                .filter(|function| entry.is_none() || reachable.contains(&function.id))
+                .filter_map(|function| function.name.map(|name| interner.resolve(name)))
+                .collect()
+        };
         let refused: Vec<Diagnostic> = cpu
             .interpreted_kernels()
             .iter()
+            .filter(|(_kernel, _)| {
+                #[cfg(feature = "mir-clif")]
+                {
+                    reachable_names.contains(_kernel.as_str())
+                }
+                #[cfg(not(feature = "mir-clif"))]
+                {
+                    true
+                }
+            })
             .map(|(kernel, reason)| {
                 crate::engine_route::lane_interpreter_diagnostic(kernel, reason)
             })

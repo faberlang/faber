@@ -620,6 +620,9 @@ struct KernelLowerer<'a, 'f> {
     /// `radix_mir::checked_sites`. A lane that fails one leaves through the
     /// record exit with that slot, and the host raises the site's outcome.
     checked: FxHashMap<(usize, usize), u32>,
+    /// Site exits are filled after all body edges have been emitted. Switching away from an
+    /// unfinished body block or sealing an exit before its guard is emitted breaks SSA building.
+    checked_exits: Vec<(Block, u32)>,
     /// The block and statement position being lowered.
     current_statement: (usize, usize),
     function: &'a MirFunction,
@@ -826,6 +829,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 .zip(request.checked_slots.iter().copied())
                 .map(|(site, slot)| ((site.block, site.statement), slot))
                 .collect(),
+            checked_exits: Vec::new(),
             current_statement: (0, 0),
             function,
             blocks: FxHashMap::default(),
@@ -1037,6 +1041,13 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
 
     /// Store the status record for each exit and return.
     fn emit_exits(&mut self) {
+        for (exit, slot) in std::mem::take(&mut self.checked_exits) {
+            self.builder.switch_to_block(exit);
+            let slot = self.builder.ins().iconst(types::I64, i64::from(slot));
+            self.builder.def_var(self.fault_detail, slot);
+            self.builder.ins().jump(self.recoverable_exit, &[]);
+            self.builder.seal_block(exit);
+        }
         self.builder.switch_to_block(self.done_ok);
         self.release_grouped_state();
         let kind = self
@@ -3342,17 +3353,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             return Err(missing.to_owned());
         };
         self.faults_possible = true;
-        let here = self
-            .builder
-            .current_block()
-            .ok_or("kernel checked site outside a block")?;
         let exit = self.builder.create_block();
-        self.builder.switch_to_block(exit);
-        let slot = self.builder.ins().iconst(types::I64, i64::from(slot));
-        self.builder.def_var(self.fault_detail, slot);
-        self.builder.ins().jump(self.recoverable_exit, &[]);
-        self.builder.seal_block(exit);
-        self.builder.switch_to_block(here);
+        self.checked_exits.push((exit, slot));
         Ok(exit)
     }
 

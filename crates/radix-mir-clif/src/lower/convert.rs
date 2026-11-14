@@ -737,6 +737,40 @@ pub(crate) fn tensor_float_conversion(
     }
 }
 
+/// Dense/sparse representation-only conversions share a cell, as on the runner. Different
+/// element carriers are deliberately not admitted by this identity plan.
+pub(crate) fn tensor_identity_conversion(
+    table: &TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> bool {
+    let (Type::Tensor(from, _) | Type::Sparsa(from, _)) = resolve(table, source) else {
+        return false;
+    };
+    let (Type::Tensor(to, _) | Type::Sparsa(to, _)) = resolve(table, target) else {
+        return false;
+    };
+    resolve(table, *from) == resolve(table, *to)
+}
+
+/// Numeric dense tensor retags preserve the existing cell, matching the runner's eager-sequence
+/// conversion. This is not an elementwise cast: declared element types select later operations.
+/// Keep this separate from the same-carrier dense/sparse representation plan.
+pub(crate) fn numeric_tensor_retag(table: &TypeTable, source: TypeId, target: TypeId) -> bool {
+    let (Type::Tensor(from, _), Type::Tensor(to, _)) =
+        (resolve(table, source), resolve(table, target))
+    else {
+        return false;
+    };
+    matches!(
+        resolve(table, *from),
+        Type::Primitive(Primitive::Numerus | Primitive::Fractus)
+    ) && matches!(
+        resolve(table, *to),
+        Type::Primitive(Primitive::Numerus | Primitive::Fractus)
+    )
+}
+
 /// The element of a tensor read as a list of the same element: `tensor<E, dims> ↦ list<E>`.
 ///
 /// The cells are the tensor's logical cells in row-major order, copied unchanged; a list of any

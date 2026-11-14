@@ -1176,3 +1176,70 @@ fn tensor_byte_encoding_uses_semantic_width_not_the_host_backing_width() {
     let tensor = table.intern(Type::Tensor(bf16, shape));
     assert!(super::tensor_bytes_conversion(&table, tensor, bytes).is_none());
 }
+
+#[test]
+fn dense_sparse_identity_requires_the_same_element_carrier() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent, extent]));
+    let dense = types.intern(Type::Tensor(float, shape));
+    let sparse = types.intern(Type::Sparsa(float, shape));
+    let other = types.intern(Type::Tensor(integer, shape));
+    assert!(super::tensor_identity_conversion(&types, dense, sparse));
+    assert!(super::tensor_identity_conversion(&types, sparse, dense));
+    assert!(!super::tensor_identity_conversion(&types, dense, other));
+    for (width, code) in [
+        (NumericWidth::I8, crate::abi::device::TENSOR_KIND_I8),
+        (NumericWidth::I16, crate::abi::device::TENSOR_KIND_I16),
+        (NumericWidth::U16, crate::abi::device::TENSOR_KIND_U16),
+    ] {
+        let element = types.sized_numeric(Primitive::Numerus, width);
+        assert_eq!(crate::lower::tensor_kind_code(&types, element), Some(code));
+        assert_eq!(
+            crate::lower::dense_kind_code(&types, element),
+            None,
+            "a widened host backing must not pretend to have a narrow byte codec"
+        );
+    }
+}
+
+#[test]
+fn numeric_dense_tensor_retags_match_the_shared_cell_runner_contract() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Numerus);
+    let boolean = types.primitive(Primitive::Bivalens);
+    for dimensions in [vec![], vec![2, 3]] {
+        let axes = dimensions
+            .into_iter()
+            .map(|n| types.intern_index(radix_types::IndexExpr::Literal(n)))
+            .collect();
+        let shape = types.intern_index(radix_types::IndexExpr::Tuple(axes));
+        let dense_float = types.intern(Type::Tensor(float, shape));
+        let dense_integer = types.intern(Type::Tensor(integer, shape));
+        let dense_boolean = types.intern(Type::Tensor(boolean, shape));
+        let sparse_float = types.intern(Type::Sparsa(float, shape));
+        assert!(super::numeric_tensor_retag(
+            &types,
+            dense_float,
+            dense_integer
+        ));
+        assert!(super::numeric_tensor_retag(
+            &types,
+            dense_integer,
+            dense_float
+        ));
+        assert!(!super::numeric_tensor_retag(
+            &types,
+            dense_integer,
+            dense_boolean
+        ));
+        assert!(!super::numeric_tensor_retag(
+            &types,
+            sparse_float,
+            dense_integer
+        ));
+    }
+}

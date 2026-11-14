@@ -2490,6 +2490,33 @@ impl FunctionLower<'_, '_> {
         Ok(bits)
     }
 
+    /// Views retain storage identity and residency; only the descriptor gets a fresh handle.
+    fn tensor_view(
+        &mut self,
+        destination: Option<&MirPlace>,
+        op: MirCollectionOp,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let (symbol, count) = match op {
+            MirCollectionOp::TensorSliceNd => (&abi::device::TENSOR_SLICE_ND, 6),
+            _ => return Err(Decline::new("tensor view operation")),
+        };
+        if args.len() != count {
+            return Err(Decline::new("tensor view arity"));
+        }
+        let mut values = Vec::with_capacity(count);
+        for (index, operand) in args.iter().enumerate() {
+            let (value, rep) = self.scalar(operand)?;
+            let expected = if index == 0 { Rep::Tensor } else { Rep::List };
+            if rep != expected {
+                return Err(Decline::new("tensor view operand"));
+            }
+            values.push(value);
+        }
+        let handle = self.call_runtime(symbol, &values)?;
+        self.finish_collection(destination, (handle, Rep::Tensor))
+    }
+
     /// Lower the bridge-backed tensor collection operations: creation by fill and shape,
     /// checked coordinate reads and coordinate writes. The element carrier comes from the
     /// call's result type (creation) or the receiver's element type (reads/writes); the
@@ -2516,6 +2543,7 @@ impl FunctionLower<'_, '_> {
                     .ok_or_else(|| Decline::new("tensor transpose result"))?;
                 self.finish_collection(destination, (Some(transposed), Rep::Tensor))
             }
+            MirCollectionOp::TensorSliceNd => self.tensor_view(destination, op, args),
             MirCollectionOp::TensorCopyInto => {
                 let [destination, source] = args else {
                     return Err(Decline::new("tensor copy-into arity"));

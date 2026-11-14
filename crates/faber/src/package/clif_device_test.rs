@@ -1391,3 +1391,69 @@ unsafe extern "C" fn tensor_index_view_entry(arena: *const std::ffi::c_void) -> 
 }
 #[path = "clif_reduction_timing_test.rs"]
 mod reduction_timing_tests;
+
+#[test]
+fn reshape_and_strided_slice_share_storage_and_check_descriptors() {
+    use radix_mir_runner::Value;
+    use radix_mir_runner::dense::DenseStorage;
+    use radix_mir_runner::value::TensorValue;
+
+    let source =
+        TensorValue::try_contiguous_typed(DenseStorage::I64(vec![0, 1, 2, 3, 4, 5]), vec![2, 3])
+            .expect("source");
+    let reshaped = reshape_tensor_view(&source, vec![3, 2]).expect("reshape");
+    assert_eq!(reshaped.shape, [3, 2]);
+    assert!(reshaped.set_value_at(3, Value::Int(30)).is_some());
+    assert!(matches!(source.value_at(3), Some(Value::Int(30))));
+    assert!(reshape_tensor_view(&source, vec![5]).is_err());
+
+    let sliced = slice_tensor_view(
+        &source,
+        &[1, 0],
+        &[1, 3],
+        &[1, 2],
+        &[false, true],
+        &[true, false],
+    )
+    .expect("drop row axis, stride columns");
+    assert_eq!(sliced.shape, [2]);
+    assert!(matches!(sliced.value_at(0), Some(Value::Int(30))));
+    assert!(matches!(sliced.value_at(1), Some(Value::Int(5))));
+    assert!(sliced.set_value_at(1, Value::Int(50)).is_some());
+    assert!(matches!(source.value_at(5), Some(Value::Int(50))));
+    for (starts, ends, steps) in [
+        (vec![0], vec![2, 3], vec![1, 1]),
+        (vec![0, 0], vec![2, 4], vec![1, 1]),
+        (vec![0, 0], vec![2, 3], vec![1, 0]),
+        (vec![2, 0], vec![1, 3], vec![1, 1]),
+        (vec![-1, 0], vec![2, 3], vec![1, 1]),
+    ] {
+        assert!(
+            slice_tensor_view(
+                &source,
+                &starts,
+                &ends,
+                &steps,
+                &[true, true],
+                &[false, false],
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn view_bridge_symbols_are_installed_once() {
+    let symbols = bridge_symbols();
+    for symbol in [
+        device::TENSOR_RESHAPE,
+        device::TENSOR_SLICE_ND,
+    ] {
+        let entries: Vec<_> = symbols
+            .iter()
+            .filter(|(name, _)| *name == symbol.name)
+            .collect();
+        assert_eq!(entries.len(), 1);
+        assert!(!entries[0].1.is_null());
+    }
+}

@@ -343,7 +343,9 @@ fn run_clif_jit_on_device_with(
         &crate::package::mir::faber_mir_seams(),
         |lowered, validated, exit_code, _host| {
             let prepare_ns = wall_nanoseconds(prepare_started);
-            if !crate::package::mir::lowered_declares_kernels(lowered) {
+            if !crate::package::mir::lowered_declares_kernels(lowered)
+                || !has_reachable_kernels(validated)
+            {
                 if matches!(
                     &route,
                     Route::Default {
@@ -819,6 +821,24 @@ fn constant_status_refusal(
                  clif-jit device route",
             )
         })
+    })
+}
+
+/// Uncalled compute declarations need neither a session nor a native executor. Use the same
+/// conservative static call edges as host capability checking, including function constants.
+fn has_reachable_kernels(validated: &radix_mir::ValidatedMir<'_>) -> bool {
+    let Some(interner) = validated.validation().interner.as_interner() else {
+        return true;
+    };
+    let types = validated.validation().types.as_table();
+    let names = radix_mir::names::MirNames::new(validated.program(), types, interner);
+    let Some(entry) = names.explicit_entry_function() else {
+        return true;
+    };
+    let reachable = radix_mir_clif::capability::reachable_from(validated.program(), Some(entry.id));
+    validated.program().functions.iter().any(|function| {
+        reachable.contains(&function.id)
+            && function.shader_stage == Some(radix_mir::MirKernelShaderStage::Compute)
     })
 }
 
@@ -1316,6 +1336,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_EXTENT.name, tensor_extent as *const u8),
         (device::TENSOR_RANK.name, tensor_rank as *const u8),
         (device::TENSOR_SHAPE.name, tensor_shape as *const u8),
+        (device::TENSOR_SLICE_ND.name, tensor_slice_nd as *const u8),
         (
             device::TENSOR_SHAPE_CHECK.name,
             tensor_shape_check as *const u8,
@@ -3653,6 +3674,134 @@ unsafe extern "C" fn tensor_shape(arena: *const Arena, handle: i64) -> *mut List
         }
         list
     })
+}
+
+fn reshape_tensor_view(tensor: &TensorValue, shape: Vec<i64>) -> Result<TensorValue, &'static str> {
+    let count = tensor
+        .logical_len()
+        .ok_or("tensor reshape input layout is invalid")?;
+    let requested = tensor_shape_element_count(&shape)
+        .ok_or(radix_runtime_contract::tensor::ERR_ELEMENT_COUNT_OVERFLOW)?;
+    if requested != count {
+        return Err(radix_runtime_contract::tensor::ERR_FORMA_ELEMENT_COUNT);
+    }
+    tensor
+        .reshaped_view(shape)
+        .ok_or("tensor reshape requires a layout-preserving view")
+}
+
+/// Slice and optionally drop axes, preserving shared storage and residency.
+///
+/// # Safety
+/// All five descriptor lists are live for this call; `handle` is a bridge tensor.
+unsafe extern "C" fn tensor_slice_nd(
+    arena: *const Arena,
+    handle: i64,
+    starts: *mut List,
+    ends: *mut List,
+    steps: *mut List,
+    keeps: *mut List,
+    inclusives: *mut List,
+) -> i64 {
+    // SAFETY: the running image owns this arena throughout the call.
+    let arena = unsafe { &*arena };
+    let starts = shape_from_list(arena, starts, ERR_ACCIPE_INVALID_INDEX);
+    let ends = shape_from_list(arena, ends, ERR_ACCIPE_INVALID_INDEX);
+    let steps = shape_from_list(arena, steps, ERR_ACCIPE_INVALID_INDEX);
+    let keeps = view_flags(arena, keeps);
+    let inclusives = view_flags(arena, inclusives);
+    with_bridge(arena, |state| {
+        collect_if_due(arena, state, &[handle]);
+        let tensor = lookup_tensor(arena, state, handle);
+        let view = slice_tensor_view(
+            &tensor.borrow(),
+            &starts,
+            &ends,
+            &steps,
+            &keeps,
+            &inclusives,
+        )
+        .unwrap_or_else(|message| trap(arena, message));
+        tensor_handle(state, &Rc::new(RefCell::new(view)))
+    })
+}
+
+fn view_flags(arena: &Arena, list: *mut List) -> Vec<bool> {
+    // SAFETY: the image holds the descriptor list live throughout the call.
+    unsafe { list_cells(arena, list) }
+        .into_iter()
+        .map(|(tag, bits)| {
+            if i64::from(tag) != abi::TAG_BOOL {
+                trap(arena, "bivalens list type mismatch");
+            }
+            bits != 0
+        })
+        .collect()
+}
+
+/// The runner's checked strided-view law, including axis drops and inclusive endpoints.
+fn slice_tensor_view(
+    tensor: &TensorValue,
+    starts: &[i64],
+    ends: &[i64],
+    steps: &[i64],
+    keeps: &[bool],
+    inclusives: &[bool],
+) -> Result<TensorValue, &'static str> {
+    let rank = tensor.shape.len();
+    if [
+        starts.len(),
+        ends.len(),
+        steps.len(),
+        keeps.len(),
+        inclusives.len(),
+    ]
+    .iter()
+    .any(|len| *len != rank)
+    {
+        return Err(ERR_ACCIPE_INVALID_INDEX);
+    }
+    let mut shape = Vec::with_capacity(rank);
+    let mut strides = Vec::with_capacity(rank);
+    let mut offset = tensor.offset;
+    for axis in 0..rank {
+        let step = steps[axis];
+        let start = starts[axis];
+        let end = ends[axis]
+            .checked_add(i64::from(inclusives[axis]))
+            .ok_or("tensor slice-nd shape overflow")?;
+        if step < 1
+            || start < 0
+            || start > end
+            || end > tensor.shape[axis]
+            || (!keeps[axis] && start >= tensor.shape[axis])
+        {
+            return Err(ERR_ACCIPE_INVALID_INDEX);
+        }
+        let step_stride = isize::try_from(step).map_err(|_| "tensor slice-nd stride overflow")?;
+        let axis_stride = tensor.strides[axis];
+        let delta = isize::try_from(start)
+            .map_err(|_| "tensor slice-nd offset overflow")?
+            .checked_mul(axis_stride)
+            .ok_or("tensor slice-nd stride overflow")?;
+        offset = offset
+            .checked_add(delta)
+            .ok_or("tensor slice-nd offset overflow")?;
+        if keeps[axis] {
+            let extent = usize::try_from(end - start)
+                .map_err(|_| "tensor slice-nd shape overflow")?
+                .div_ceil(usize::try_from(step).map_err(|_| "tensor slice-nd shape overflow")?);
+            shape.push(i64::try_from(extent).map_err(|_| "tensor slice-nd shape overflow")?);
+            strides.push(
+                axis_stride
+                    .checked_mul(step_stride)
+                    .ok_or("tensor slice-nd stride overflow")?,
+            );
+        }
+    }
+    tensor
+        .logical_view(shape, strides, offset)
+        .ok_or("tensor slice-nd view exceeds backing storage")
 }
 
 /// Read one axis extent.

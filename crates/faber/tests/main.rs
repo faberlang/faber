@@ -9,6 +9,7 @@ mod c_build_cli_test;
 mod check_device_advice_test;
 mod clif_jit_parity_regression_test;
 mod clif_jit_test;
+mod clif_tensor_views_test;
 mod cmd_hir_load_fhir_test;
 mod compile_time_local_run_test;
 mod complexity_budget_test;

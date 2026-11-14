@@ -72,8 +72,9 @@ mod wide;
 /// Shared conversion classification implemented in `lower/convert.rs`.
 pub(crate) use convert::{
     byte_element, bytes_tensor_conversion, bytes_u64_read, dynamic_collection_conversion,
-    flat_tensor_conversion, member_tests, numeric_conversion, optional_numeric_conversion,
-    sequence_conversion, tensor_array_conversion, tensor_bytes_conversion, tensor_float_conversion,
+    flat_tensor_conversion, member_tests, numeric_conversion, numeric_tensor_retag,
+    optional_numeric_conversion, sequence_conversion, tensor_array_conversion,
+    tensor_bytes_conversion, tensor_float_conversion, tensor_identity_conversion,
     tensor_integer_store, tensor_representation_conversion, u64_to_trapping_int,
     wrapping_u64_to_u64,
 };

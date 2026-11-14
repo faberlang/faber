@@ -2053,6 +2053,14 @@ pub mod device {
         params: &[],
         ret: Some(I64),
     };
+    /// Embedder-only symbol (not part of the object runtime table).
+    /// Storage-sharing multidimensional slice: (tensor, starts, ends, steps, keeps, inclusives).
+    /// Each list has one cell per input axis; false keep flags drop an axis.
+    pub const TENSOR_SLICE_ND: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_slice_nd",
+        params: &[I64, Ptr, Ptr, Ptr, Ptr, Ptr],
+        ret: Some(I64),
+    };
     /// Read one axis extent: (handle, zero-based axis) -> extent. An out-of-range axis
     /// terminates the run like the interpreter's extent read.
     pub const TENSOR_EXTENT: RuntimeSymbol = RuntimeSymbol {
@@ -2303,6 +2311,7 @@ pub mod device {
             TENSOR_EXPAND.name,
             TENSOR_TRANSPOSE.name,
             TENSOR_MATERIALIZE.name,
+            TENSOR_SLICE_ND.name,
             DEVICE_CALL.name,
             DEVICE_TRY_CALL.name,
         ]

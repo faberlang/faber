@@ -338,7 +338,11 @@ impl MirVisitor for DirectCallees<'_> {
 /// `None` yields an empty set. The seen set terminates recursion and duplicate edges; a
 /// missing function ID stays in the set but has no body to walk. Definition-source lookup
 /// keeps one function per `DefId`, so this is not specialization-aware call resolution.
-fn reachable_from(program: &MirProgram, entry: Option<MirFunctionId>) -> FxHashSet<MirFunctionId> {
+#[must_use]
+pub fn reachable_from(
+    program: &MirProgram,
+    entry: Option<MirFunctionId>,
+) -> FxHashSet<MirFunctionId> {
     let sources: FxHashMap<DefId, MirFunctionId> = program
         .functions
         .iter()
@@ -1786,6 +1790,7 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::SparseSet
                         | MirCollectionOp::SparseDensify
                         | MirCollectionOp::SparseNonzeroCount
+                        | MirCollectionOp::TensorSliceNd
                         | MirCollectionOp::TensorAdd
                         | MirCollectionOp::TensorSub
                         | MirCollectionOp::TensorMul
@@ -1862,6 +1867,13 @@ impl MirVisitor for ClifCapability<'_> {
                             conversion.target_ty.semantic_id()).is_some())
                 || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                     if crate::lower::tensor_integer_store(self.types, conversion).is_some())
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && (crate::lower::tensor_identity_conversion(
+                        self.types, conversion.source_ty.semantic_id(), conversion.target_ty.semantic_id(),
+                    ) || crate::lower::numeric_tensor_retag(
+                        self.types, conversion.source_ty.semantic_id(), conversion.target_ty.semantic_id(),
+                    )))
                 || matches!(&call.intrinsic, MirIntrinsic::TensorShapeCheck(check)
                 if crate::abi::encode_shape_check(check).is_some())
                 || matches!(&call.intrinsic, MirIntrinsic::TensorShapeSize(expression)
