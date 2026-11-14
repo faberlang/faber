@@ -1173,6 +1173,13 @@ fn type_form_signature(analysis: &AnalyzedModule, form: &HirTypeForm) -> String 
                     radix_hir::HirRangeBound::Name { name, lifted } => {
                         format!("{}{}", if *lifted { "size " } else { "" }, analysis.interner.resolve(*name))
                     }
+                    radix_hir::HirRangeBound::Affine { name, lifted, offset } => format!(
+                        "{}{}{}{}",
+                        if *lifted { "size " } else { "" },
+                        analysis.interner.resolve(*name),
+                        if *offset < 0 { "-" } else { "+" },
+                        offset.unsigned_abs()
+                    ),
                 };
                 format!(
                     "range({}{}{})",

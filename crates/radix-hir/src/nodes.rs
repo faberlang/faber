@@ -3675,6 +3675,12 @@ pub enum HirRangeBound {
         name: Symbol,
         lifted: bool,
     },
+    /// A named endpoint adjusted by one authored natural-literal offset.
+    Affine {
+        name: Symbol,
+        lifted: bool,
+        offset: i128,
+    },
 }
 
 /// Authored source path for one resolved enum or union variant.
