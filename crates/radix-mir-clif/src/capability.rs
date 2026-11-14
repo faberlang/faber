@@ -1280,12 +1280,22 @@ impl<'a> ClifCapability<'a> {
             MirValueKind::Option(MirOptionOp::Chain { link, .. })
                 if !matches!(
                     link,
-                    MirOptionChainLink::Field(_)
-                        | MirOptionChainLink::Index(_)
-                        | MirOptionChainLink::Call {
-                            callee: MirCallee::Value(_),
-                            ..
-                        }
+                    MirOptionChainLink::Field(_) | MirOptionChainLink::Index(_)
+                ) && !matches!(
+                    link,
+                    MirOptionChainLink::Call {
+                        callee: MirCallee::Value(_),
+                        ..
+                    } | MirOptionChainLink::Call {
+                        callee: MirCallee::Function(_),
+                        ..
+                    }
+                ) && !matches!(
+                    link,
+                    MirOptionChainLink::Call {
+                        callee: MirCallee::Definition { type_args, .. },
+                        ..
+                    } if type_args.is_empty()
                 ) =>
             {
                 Some(Gap::Subset("optional chain".to_owned()))

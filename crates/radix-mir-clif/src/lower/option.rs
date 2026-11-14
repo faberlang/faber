@@ -97,12 +97,22 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<(Value, Rep)> {
         if !matches!(
             link,
-            MirOptionChainLink::Field(_)
-                | MirOptionChainLink::Index(_)
-                | MirOptionChainLink::Call {
-                    callee: MirCallee::Value(_),
-                    ..
-                }
+            MirOptionChainLink::Field(_) | MirOptionChainLink::Index(_)
+        ) && !matches!(
+            link,
+            MirOptionChainLink::Call {
+                callee: MirCallee::Value(_),
+                ..
+            } | MirOptionChainLink::Call {
+                callee: MirCallee::Function(_),
+                ..
+            }
+        ) && !matches!(
+            link,
+            MirOptionChainLink::Call {
+                callee: MirCallee::Definition { type_args, .. },
+                ..
+            } if type_args.is_empty()
         ) {
             return Err(Decline::new("optional chain link"));
         }
@@ -193,6 +203,18 @@ impl FunctionLower<'_, '_> {
             } if inner_rep == Rep::Func => {
                 let (result, result_rep) = self
                     .indirect_call_value(payload, inner, args)?
+                    .ok_or_else(|| Decline::new("chain call result"))?;
+                self.coerce(result, result_rep, Rep::Opt)?
+            }
+            MirOptionChainLink::Call { callee, args }
+                if matches!(callee, MirCallee::Function(_))
+                    || matches!(
+                        callee,
+                        MirCallee::Definition { type_args, .. } if type_args.is_empty()
+                    ) =>
+            {
+                let (result, result_rep) = self
+                    .direct_call_value(callee, args)?
                     .ok_or_else(|| Decline::new("chain call result"))?;
                 self.coerce(result, result_rep, Rep::Opt)?
             }

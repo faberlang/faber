@@ -287,6 +287,71 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    /// Call a statically resolved infallible function and return its value in SSA form.
+    ///
+    /// Optional-chain method links use this path while they are already inside the
+    /// present-base branch. Failable and generator calls still require their statement-level
+    /// control-flow forms, and callable values use `indirect_call_value` instead.
+    pub(super) fn direct_call_value(
+        &mut self,
+        callee: &MirCallee,
+        args: &[MirOperand],
+    ) -> Lowered<Option<(Value, Rep)>> {
+        let id = match callee {
+            MirCallee::Function(id) => *id,
+            MirCallee::Definition { source, type_args } if type_args.is_empty() => {
+                let mut matches = self
+                    .state
+                    .input
+                    .program
+                    .functions
+                    .iter()
+                    .filter(|function| function.source == Some(*source));
+                match (matches.next(), matches.next()) {
+                    (Some(function), None) => function.id,
+                    _ => return Err(Decline::new("ambiguous definition call")),
+                }
+            }
+            _ => return Err(Decline::new("optional chain direct call")),
+        };
+        let function = self
+            .state
+            .input
+            .program
+            .functions
+            .iter()
+            .find(|function| function.id == id)
+            .ok_or_else(|| Decline::new("unknown callee"))?;
+        if function.error_ty.is_some() {
+            return Err(Decline::new("failable call outside a try"));
+        }
+        if function.is_generator {
+            return Err(Decline::new("direct call of a generator"));
+        }
+        let params: Vec<Rep> = function
+            .params
+            .iter()
+            .enumerate()
+            .map(|(index, param)| {
+                rep_of(
+                    self.state.input.types,
+                    self.state.param_type(id, index, param.ty),
+                )
+            })
+            .collect::<Lowered<_>>()?;
+        let result_rep = rep_of(self.state.input.types, function.return_ty)?;
+        let reference = self.function_ref(id)?;
+        let mut values = Vec::with_capacity(args.len() + 2);
+        values.push(self.arena.expect("arena entry parameter"));
+        let by_address = self.address_flags(id);
+        let returns = self.call_arguments(&by_address, args, &params, Some(id), &mut values)?;
+        self.publish_tensors();
+        let call = self.builder.ins().call(reference, &values);
+        let results = self.builder.inst_results(call).to_vec();
+        self.read_back_arguments(args, &returns)?;
+        Ok(results.first().map(|result| (*result, result_rep)))
+    }
+
     /// A call result stored in an exact slot: the callee handed over a `u64` pattern, which the
     /// slot holds zero-extended.
     fn pattern_result(&mut self, destination: &MirPlace, result: Value) -> Value {

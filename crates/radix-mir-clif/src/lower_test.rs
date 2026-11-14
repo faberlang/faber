@@ -2738,6 +2738,103 @@ fn extended_tensor_arithmetic_uses_a_distinct_collecting_bridge() {
 }
 
 #[test]
+fn optional_chain_calls_a_direct_method_only_on_the_present_path() {
+    let mut types = TypeTable::new();
+    let object_def = radix_hir::DefId(71);
+    let object = MirType::semantic(types.intern(Type::Struct(object_def)));
+    let optional_object = MirType::semantic(types.option(object.semantic_id()));
+    let text = ty(&types, Primitive::Textus);
+    let optional_text = MirType::semantic(types.option(text.semantic_id()));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let mut interner = Interner::new();
+    let result_text = interner.intern("present");
+
+    let mut entry = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, optional_object), local(1, optional_text)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Option(MirOptionOp::None),
+                        ty: optional_object,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(1)),
+                    value: MirValue {
+                        id: MirValueId(1),
+                        kind: MirValueKind::Option(MirOptionOp::Chain {
+                            base: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                            link: MirOptionChainLink::Call {
+                                callee: MirCallee::definition(object_def),
+                                args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                            },
+                        }),
+                        ty: optional_text,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    entry.functions.push(MirFunction {
+        id: MirFunctionId(1),
+        source: Some(object_def),
+        name: None,
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: object,
+            mode: MirParamMode::Owned,
+            span: sample_span(),
+        }],
+        locals: vec![local(0, object)],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::String(
+                    result_text,
+                )))),
+                span: sample_span(),
+            },
+            span: sample_span(),
+        }],
+        return_ty: text,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: sample_span(),
+    });
+    let object_file = emit_program(
+        &entry,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("optional direct method call lowers");
+    assert_ne!(object_file.bytes.len(), 0);
+}
+
+#[test]
 fn ledger_literals_index_store_lookup_and_equality_lower_to_ordered_runtime() {
     let mut types = TypeTable::new();
     let text = types.primitive(Primitive::Textus);
