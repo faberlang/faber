@@ -187,6 +187,56 @@ fn sermo_handle_types(program: &MirProgram) -> FxHashSet<TypeId> {
     handles
 }
 
+fn generator_successors(kind: &MirTerminatorKind) -> Option<Vec<radix_mir::MirBlockId>> {
+    Some(match kind {
+        MirTerminatorKind::Return(_) => Vec::new(),
+        MirTerminatorKind::Goto(target) => vec![*target],
+        MirTerminatorKind::Branch {
+            then_block,
+            else_block,
+            ..
+        } => vec![*then_block, *else_block],
+        MirTerminatorKind::Switch { cases, default, .. } => cases
+            .iter()
+            .map(|case| case.target)
+            .chain(std::iter::once(*default))
+            .collect(),
+        MirTerminatorKind::ReturnError(_)
+        | MirTerminatorKind::ReturnThread
+        | MirTerminatorKind::TryCall { .. }
+        | MirTerminatorKind::Unreachable => return None,
+    })
+}
+
+fn generator_path_is_acyclic(
+    function: &MirFunction,
+    id: radix_mir::MirBlockId,
+    active: &mut FxHashSet<radix_mir::MirBlockId>,
+    done: &mut FxHashSet<radix_mir::MirBlockId>,
+) -> bool {
+    if done.contains(&id) {
+        return true;
+    }
+    if !active.insert(id) {
+        return false;
+    }
+    let Some(block) = function.block_by_id(id) else {
+        return false;
+    };
+    let Some(next) = generator_successors(&block.terminator.kind) else {
+        return false;
+    };
+    if !next
+        .into_iter()
+        .all(|target| generator_path_is_acyclic(function, target, active, done))
+    {
+        return false;
+    }
+    active.remove(&id);
+    done.insert(id);
+    true
+}
+
 /// Eager collection is safe only for a non-failing, effect-free producer whose control-flow
 /// graph is acyclic. The collector ABI drains the generator before the consumer runs, so a
 /// possible cycle or producer effect would change laziness, termination, or interleaving.
@@ -214,60 +264,12 @@ fn generator_can_be_materialized(function: &MirFunction) -> bool {
             }
         }
     }
-    fn successors(kind: &MirTerminatorKind) -> Option<Vec<radix_mir::MirBlockId>> {
-        Some(match kind {
-            MirTerminatorKind::Return(_) => Vec::new(),
-            MirTerminatorKind::Goto(target) => vec![*target],
-            MirTerminatorKind::Branch {
-                then_block,
-                else_block,
-                ..
-            } => vec![*then_block, *else_block],
-            MirTerminatorKind::Switch { cases, default, .. } => cases
-                .iter()
-                .map(|case| case.target)
-                .chain(std::iter::once(*default))
-                .collect(),
-            MirTerminatorKind::ReturnError(_)
-            | MirTerminatorKind::ReturnThread
-            | MirTerminatorKind::TryCall { .. }
-            | MirTerminatorKind::Unreachable => return None,
-        })
-    }
-    fn visit(
-        function: &MirFunction,
-        id: radix_mir::MirBlockId,
-        active: &mut FxHashSet<radix_mir::MirBlockId>,
-        done: &mut FxHashSet<radix_mir::MirBlockId>,
-    ) -> bool {
-        if done.contains(&id) {
-            return true;
-        }
-        if !active.insert(id) {
-            return false;
-        }
-        let Some(block) = function.block_by_id(id) else {
-            return false;
-        };
-        let Some(next) = successors(&block.terminator.kind) else {
-            return false;
-        };
-        if !next
-            .into_iter()
-            .all(|target| visit(function, target, active, done))
-        {
-            return false;
-        }
-        active.remove(&id);
-        done.insert(id);
-        true
-    }
     let mut active = FxHashSet::default();
     let mut done = FxHashSet::default();
     function
         .blocks
         .iter()
-        .all(|block| visit(function, block.id, &mut active, &mut done))
+        .all(|block| generator_path_is_acyclic(function, block.id, &mut active, &mut done))
 }
 
 /// A source identity is materializable only when it resolves to one safe generator body.
@@ -282,7 +284,6 @@ pub(crate) fn finite_pure_generator_source(program: &MirProgram, source: DefId) 
     };
     matches.next().is_none() && generator_can_be_materialized(function)
 }
-
 
 /// Collect static reachability edges: direct calls, function constants and cursor producers.
 ///
