@@ -117,18 +117,29 @@ int main(int argc, char **argv) {
 
     {
         int64_t left_shape[2] = {1, 3};
-        int64_t right_shape[2] = {3, 1};
+        int64_t right_shape[2] = {3, 33};
         const float left_values[3] = {16777216.0f, 1.0f, -16777216.0f};
-        const float right_values[3] = {1.0f, 1.0f, 1.0f};
-        faber_tensor_f32 left = faber_tensor_f32_from(3, left_values, 2, left_shape);
-        faber_tensor_f32 right = faber_tensor_f32_from(3, right_values, 2, right_shape);
-        faber_tensor_f32 product = faber_tensor_f32_matmul(left, right, 0);
+        float right_values[99];
+        size_t index;
+        faber_tensor_f32 left;
+        faber_tensor_f32 right;
+        faber_tensor_f32 product;
 
-        if (product.storage->data[0] != 1.0f) {
-            fprintf(stderr,
-                    "FAIL f32 matmul rounds after the complete dot product: got %.9g, want 1.0\n",
-                    (double)product.storage->data[0]);
-            failures++;
+        for (index = 0; index < 99; index++) {
+            right_values[index] = 1.0f;
+        }
+        left = faber_tensor_f32_from(3, left_values, 2, left_shape);
+        right = faber_tensor_f32_from(99, right_values, 2, right_shape);
+        product = faber_tensor_f32_matmul(left, right, 0);
+
+        for (index = 0; index < 33; index++) {
+            if (product.storage->data[index] != 1.0f) {
+                fprintf(stderr,
+                        "FAIL f32 matmul rounds after the complete dot product: column %zu got %.9g, want 1.0\n",
+                        index, (double)product.storage->data[index]);
+                failures++;
+                break;
+            }
         }
         faber_tensor_f32_release(&product);
         faber_tensor_f32_release(&left);

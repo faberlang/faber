@@ -5250,52 +5250,46 @@ static inline faber_text faber_float_display(faber_arena *arena, double value) {
     FABER_TENSOR_LIFT(NAME, ELEM, mul, a * b)                                         \
     FABER_TENSOR_LIFT(NAME, ELEM, div, a / b)                                         \
     FABER_TENSOR_LIFT(NAME, ELEM, rdiv, b / a)                                        \
-    /* Row-major matrix product; each dot accumulates in f64 and rounds once to \
-     * ELEM. The row-wise loop order keeps input reads sequential. */                  \
-    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_matmul(             \
-        faber_tensor_##NAME left, faber_tensor_##NAME right, unsigned release) {      \
-        faber_tensor_##NAME result;                                                   \
-        int64_t shape[2];                                                             \
-        size_t rows, inner, columns, i, k, j;                                         \
-        double *accum = NULL;                                                         \
-        if (left.storage->rank != 2 || right.storage->rank != 2 ||                    \
-            left.storage->shape[1] != right.storage->shape[0]) {                      \
-            faber_trap("tensor matrix product shapes do not agree");                  \
-        }                                                                             \
-        rows = (size_t)left.storage->shape[0];                                        \
-        inner = (size_t)left.storage->shape[1];                                       \
-        columns = (size_t)right.storage->shape[1];                                    \
-        shape[0] = left.storage->shape[0];                                            \
-        shape[1] = right.storage->shape[1];                                           \
-        result = faber_tensor_##NAME##_empty_shape(2, shape);                         \
-        if (columns != 0) {                                                           \
-            if (columns > SIZE_MAX / sizeof(*accum)) {                                \
-                faber_trap("tensor element count overflow");                         \
-            }                                                                         \
-            accum = malloc(columns * sizeof(*accum));                                \
-            if (accum == NULL) {                                                      \
-                faber_trap("out of memory");                                         \
-            }                                                                         \
-        }                                                                             \
-        for (i = 0; i < rows; i++) {                                                  \
-            ELEM *out = result.storage->data + i * columns;                           \
-            for (j = 0; j < columns; j++) {                                           \
-                accum[j] = 0.0;                                                       \
-            }                                                                         \
-            for (k = 0; k < inner; k++) {                                             \
-                ELEM a = left.storage->data[i * inner + k];                           \
-                const ELEM *row = right.storage->data + k * columns;                  \
-                for (j = 0; j < columns; j++) {                                       \
-                    accum[j] += (double)a * (double)row[j];                           \
-                }                                                                     \
-            }                                                                         \
-            for (j = 0; j < columns; j++) {                                           \
-                out[j] = (ELEM)accum[j];                                              \
-            }                                                                         \
-        }                                                                             \
-        free(accum);                                                                  \
-        FABER_TENSOR_RELEASE(NAME, left, right, release);                             \
-        return result;                                                                \
+    /* Bounded output-column tiles keep row reads contiguous; dots accumulate in \
+     * f64 and round once to ELEM. */ \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_matmul( \
+        faber_tensor_##NAME left, faber_tensor_##NAME right, unsigned release) { \
+        faber_tensor_##NAME result; \
+        int64_t shape[2]; \
+        size_t rows, inner, columns, i, j, k, start, width; \
+        if (left.storage->rank != 2 || right.storage->rank != 2 || \
+            left.storage->shape[1] != right.storage->shape[0]) { \
+            faber_trap("tensor matrix product shapes do not agree"); \
+        } \
+        rows = (size_t)left.storage->shape[0]; \
+        inner = (size_t)left.storage->shape[1]; \
+        columns = (size_t)right.storage->shape[1]; \
+        shape[0] = left.storage->shape[0]; \
+        shape[1] = right.storage->shape[1]; \
+        result = faber_tensor_##NAME##_empty_shape(2, shape); \
+        for (i = 0; i < rows; i++) { \
+            ELEM *out = result.storage->data + i * columns; \
+            for (start = 0; start < columns;) { \
+                double accum[32] = {0.0}; \
+                width = columns - start; \
+                if (width > 32) { \
+                    width = 32; \
+                } \
+                for (k = 0; k < inner; k++) { \
+                    ELEM a = left.storage->data[i * inner + k]; \
+                    const ELEM *row = right.storage->data + k * columns + start; \
+                    for (j = 0; j < width; j++) { \
+                        accum[j] += (double)a * (double)row[j]; \
+                    } \
+                } \
+                for (j = 0; j < width; j++) { \
+                    out[start + j] = (ELEM)accum[j]; \
+                } \
+                start += width; \
+            } \
+        } \
+        FABER_TENSOR_RELEASE(NAME, left, right, release); \
+        return result; \
     }
 
 /* The exact sum of every element, rounded once, as the list sum does. */
