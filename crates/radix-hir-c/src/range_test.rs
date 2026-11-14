@@ -152,9 +152,18 @@ fn inf_range_steps_directions_and_products_use_big_integer_arithmetic() {
 fn inf_ranges_keep_exact_counters_across_the_u64_boundary() {
     let source = "main {\n    let inf lo ← 18446744073709551614\n    let inf hi ← 18446744073709551618\n    for range lo ‥ hi let m {\n        print m + m\n    }\n}";
     let code = emitted(source);
-    assert!(code.contains("for (faber_magnus faber_r1 = faber_a1;"), "{code}");
-    assert!(code.contains("faber_magnus_cmp(faber_r1, faber_e1) < 0"), "{code}");
-    assert!(code.contains("faber_magnus_add(faber_a, faber_r1, faber_s1)"), "{code}");
+    assert!(
+        code.contains("for (faber_magnus faber_r1 = faber_a1;"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_magnus_cmp(faber_r1, faber_e1) < 0"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_magnus_add(faber_a, faber_r1, faber_s1)"),
+        "{code}"
+    );
     assert_eq!(
         run_c(source),
         "36893488147419103228\n36893488147419103230\n36893488147419103232\n36893488147419103234\n"

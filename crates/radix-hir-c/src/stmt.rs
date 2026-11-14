@@ -2040,7 +2040,10 @@ impl Emitter<'_> {
                     }
                     Value::Inf => {
                         self.support.need(Helper::Magnus);
-                        ("%s", format!("faber_magnus_decimal(faber_a, {})", value.text))
+                        (
+                            "%s",
+                            format!("faber_magnus_decimal(faber_a, {})", value.text),
+                        )
                     }
                     Value::Text => ("%s", value.text),
                     Value::Valor => {

@@ -3543,6 +3543,7 @@ FABER_MAP(text, faber_text, FABER_LIST_EQ_TEXT, FABER_HASH_TEXT, text, faber_tex
 /* Dynamically tagged values. Every node, aggregate index, and aggregate item array is
  * owned by the current arena; there is no process-global value store. Tables keep text keys
  * in the runner's sorted order for dynamic display and extraction. */
+struct faber_magnus;
 typedef enum faber_valor_tag {
     FABER_VALOR_NIHIL,
     FABER_VALOR_BIVALENS,
@@ -3550,7 +3551,8 @@ typedef enum faber_valor_tag {
     FABER_VALOR_FRACTUS,
     FABER_VALOR_TEXTUS,
     FABER_VALOR_LISTA,
-    FABER_VALOR_TABULA
+    FABER_VALOR_TABULA,
+    FABER_VALOR_MAGNUS
 } faber_valor_tag;
 
 typedef struct faber_valor faber_valor;
@@ -3566,6 +3568,7 @@ struct faber_valor {
         int64_t numerus;
         double fractus;
         faber_text textus;
+        struct faber_magnus *magnus;
         struct {
             faber_valor **items;
             int64_t len;
@@ -3576,6 +3579,7 @@ struct faber_valor {
             int64_t cap;
         } tabula;
     } as;
+    faber_text magnus_text;
 };
 
 static inline faber_valor *faber_valor_alloc(faber_arena *arena, faber_valor_tag tag) {
@@ -3802,6 +3806,8 @@ static inline size_t faber_valor_show_size(const faber_valor *value, faber_text 
     }
     case FABER_VALOR_TEXTUS:
         return strlen(value->as.textus);
+    case FABER_VALOR_MAGNUS:
+        return strlen(value->magnus_text);
     case FABER_VALOR_LISTA:
         size = 2;
         for (index = 0; index < value->as.lista.len; ++index) {
@@ -3866,6 +3872,11 @@ static inline size_t faber_valor_show_write(const faber_valor *value, faber_text
     case FABER_VALOR_TEXTUS: {
         size_t length = strlen(value->as.textus);
         memcpy(out + at, value->as.textus, length);
+        return at + length;
+    }
+    case FABER_VALOR_MAGNUS: {
+        size_t length = strlen(value->magnus_text);
+        memcpy(out + at, value->magnus_text, length);
         return at + length;
     }
     case FABER_VALOR_LISTA:

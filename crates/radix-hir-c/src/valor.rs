@@ -202,6 +202,14 @@ impl Emitter<'_> {
                 "int64_t",
                 "valor to numerus conversion failed",
             ),
+            Ty::Inf => {
+                self.support.need(Helper::Magnus);
+                (
+                    "faber_valor_inf",
+                    "faber_magnus",
+                    "valor to numerus conversion failed",
+                )
+            }
             Ty::Float => (
                 "faber_valor_numerus_f64",
                 "double",
@@ -222,9 +230,20 @@ impl Emitter<'_> {
         let temp = format!("faber_valor_result_{}", self.temps);
         self.temps += 1;
         let (declaration, success_expr) = match target {
-            Ty::Int | Ty::Float => (
-                format!("{result_type} {temp} = 0; "),
-                format!("{extract}({}, &{temp})", value.text),
+            Ty::Int | Ty::Float | Ty::Inf => (
+                format!(
+                    "{result_type} {temp} = {}; ",
+                    if target == Ty::Inf {
+                        "(faber_magnus){0}"
+                    } else {
+                        "0"
+                    }
+                ),
+                if target == Ty::Inf {
+                    format!("{extract}(faber_a, {}, &{temp})", value.text)
+                } else {
+                    format!("{extract}({}, &{temp})", value.text)
+                },
             ),
             Ty::List(Elem::Int) | Ty::Map(Elem::Text, Elem::Int) => (
                 format!(
@@ -402,6 +421,10 @@ impl Emitter<'_> {
     /// Box a statically typed scalar or byte list into a fresh dynamic node tree.
     fn valor_box(&mut self, value: Operand, source: Option<Ty>) -> Result<Operand, CodegenError> {
         let text = match (source, value.value) {
+            (Some(Ty::Inf), Value::Inf) => {
+                self.support.need(Helper::Magnus);
+                format!("faber_valor_magnus(faber_a, {})", value.text)
+            }
             (Some(Ty::Int | Ty::Sized(_) | Ty::Modular(_) | Ty::Saturating(_)), Value::Int) => {
                 format!("faber_valor_numerus(faber_a, (int64_t)({}))", value.text)
             }

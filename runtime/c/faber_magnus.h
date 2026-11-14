@@ -9,7 +9,9 @@
 #include <ctype.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct faber_magnus {
@@ -227,6 +229,46 @@ static inline bool faber_magnus_approx(faber_arena *ar, faber_magnus a,
   faber_magnus larger = faber_magnus_cmp(aa, ab) >= 0 ? aa : ab;
   return faber_magnus_cmp(scaled, larger) <= 0;
 }
+static inline faber_magnus faber_magnus_parse(faber_arena *a, const char *s,
+                                              unsigned base, bool *ok);
+static inline faber_magnus faber_magnus_from_double(faber_arena *a, double value,
+                                                     unsigned mode, bool *ok) {
+  char digits[1200];
+  double rounded;
+  int length;
+  if (!isfinite(value)) {
+    *ok = false;
+    return faber_magnus_from_u64(a, 0);
+  }
+  switch (mode) {
+  case 0:
+    rounded = floor(value);
+    break;
+  case 1:
+    rounded = ceil(value);
+    break;
+  case 2:
+    rounded = trunc(value);
+    break;
+  default: {
+    double below = floor(value);
+    double gap = value - below;
+    if (gap < 0.5)
+      rounded = below;
+    else if (gap > 0.5)
+      rounded = below + 1.0;
+    else
+      rounded = fmod(below, 2.0) == 0.0 ? below : below + 1.0;
+    break;
+  }
+  }
+  length = snprintf(digits, sizeof(digits), "%.0f", rounded);
+  if (length < 0 || (size_t)length >= sizeof(digits)) {
+    *ok = false;
+    return faber_magnus_from_u64(a, 0);
+  }
+  return faber_magnus_parse(a, digits, 10, ok);
+}
 static inline uint64_t faber_magnus_bits(faber_magnus x) {
   uint32_t top;
   uint64_t n;
@@ -367,5 +409,123 @@ static inline char *faber_magnus_text(faber_arena *a, faber_magnus x,
 }
 static inline char *faber_magnus_decimal(faber_arena *a, faber_magnus x) {
   return faber_magnus_text(a, x, 10);
+}
+static inline faber_text faber_magnus_text_value(faber_arena *a, faber_magnus x) {
+  char *text = faber_magnus_decimal(a, x);
+  size_t length = strlen(text);
+  return faber_text_make(a, text, length, (int64_t)length);
+}
+static inline double faber_magnus_f64(faber_arena *a, faber_magnus x) {
+  return strtod(faber_magnus_decimal(a, x), NULL);
+}
+static inline faber_i128 faber_magnus_store(faber_arena *a, faber_magnus x,
+                                            faber_i128 low, faber_i128 high,
+                                            const char *width, const char *at) {
+  faber_i128 value;
+  if (!faber_magnus_to_i128(x, &value) || value < low || value > high) {
+    fprintf(stderr, "error: %s does not fit in `%s` (%s)\\n",
+            faber_magnus_decimal(a, x), width, at);
+    exit(EX_SOFTWARE);
+  }
+  return value;
+}
+
+typedef struct faber_magnus_bytes {
+  size_t length;
+  uint8_t *items;
+} faber_magnus_bytes;
+
+static inline faber_magnus_bytes faber_magnus_to_bytes(faber_arena *a,
+                                                       faber_magnus x,
+                                                       bool big_endian) {
+  uint64_t bits = faber_magnus_bits(x);
+  size_t magnitude_bytes = bits ? (size_t)(bits / 8 + (bits % 8 != 0)) : 1;
+  bool extend = false;
+  size_t length, i;
+  uint8_t carry = 1;
+  faber_magnus_bytes result;
+  if (bits && bits % 8 == 0) {
+    if (!x.negative) {
+      extend = true;
+    } else {
+      bool power_two = true;
+      for (i = 0; i + 1 < x.length; i++)
+        power_two = power_two && x.limbs[i] == 0;
+      power_two = power_two && x.limbs[x.length - 1] != 0 &&
+                  (x.limbs[x.length - 1] & (x.limbs[x.length - 1] - 1)) == 0;
+      extend = !power_two;
+    }
+  }
+  if (magnitude_bytes > SIZE_MAX - (size_t)extend)
+    faber_trap("out of memory");
+  length = magnitude_bytes + (size_t)extend;
+  result.items = faber_alloc(a, length);
+  result.length = length;
+  for (i = 0; i < length; i++) {
+    uint32_t magnitude = i < magnitude_bytes && i / 4 < x.length
+                             ? (x.limbs[i / 4] >> ((i % 4) * 8)) & UINT32_C(255)
+                             : 0;
+    uint8_t byte;
+    if (x.negative) {
+      byte = (uint8_t)(~magnitude + carry);
+      carry = byte == 0;
+    } else {
+      byte = (uint8_t)magnitude;
+    }
+    result.items[big_endian ? length - i - 1 : i] = byte;
+  }
+  return result;
+}
+
+static inline faber_magnus faber_magnus_from_bytes(faber_arena *a,
+                                                   const uint8_t *bytes,
+                                                   size_t length,
+                                                   bool big_endian) {
+  size_t count, i;
+  uint8_t carry = 1;
+  bool negative;
+  faber_magnus result;
+  if (!length)
+    return faber_magnus_from_u64(a, 0);
+  negative = ((big_endian ? bytes[0] : bytes[length - 1]) & UINT8_C(128)) != 0;
+  count = length / 4 + (length % 4 != 0);
+  result = faber_magnus_make(a, negative, count);
+  if (count)
+    memset(result.limbs, 0, count * sizeof(uint32_t));
+  for (i = 0; i < length; i++) {
+    uint8_t byte = big_endian ? bytes[length - i - 1] : bytes[i];
+    uint8_t magnitude;
+    if (negative) {
+      magnitude = (uint8_t)(~byte + carry);
+      carry = magnitude == 0;
+    } else {
+      magnitude = byte;
+    }
+    result.limbs[i / 4] |= (uint32_t)magnitude << ((i % 4) * 8);
+  }
+  return faber_magnus_norm(result);
+}
+
+static inline faber_valor *faber_valor_magnus(faber_arena *a, faber_magnus x) {
+  faber_valor *value = faber_valor_alloc(a, FABER_VALOR_MAGNUS);
+  value->as.magnus = faber_alloc(a, sizeof *value->as.magnus);
+  *value->as.magnus = x;
+  value->magnus_text = faber_magnus_decimal(a, x);
+  return value;
+}
+
+static inline bool faber_valor_inf(faber_arena *a, const faber_valor *value,
+                                   faber_magnus *out) {
+  if (!value)
+    return false;
+  if (value->tag == FABER_VALOR_NUMERUS) {
+    *out = faber_magnus_from_i64(a, value->as.numerus);
+    return true;
+  }
+  if (value->tag == FABER_VALOR_MAGNUS) {
+    *out = *value->as.magnus;
+    return true;
+  }
+  return false;
 }
 #endif

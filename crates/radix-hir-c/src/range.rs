@@ -45,6 +45,26 @@ struct RangeBound {
     constant: Option<i128>,
 }
 
+/// Whether a range visits its far bound.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Boundary {
+    Exclusive,
+    Inclusive,
+}
+
+impl Boundary {
+    fn inclusive(self) -> bool {
+        self == Self::Inclusive
+    }
+}
+
+/// Integer representation used for the induction variable and range bounds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Carrier {
+    Exact,
+    Magnus,
+}
+
 /// One prepared loop axis, referring to bound/stride temporaries emitted before the nest.
 /// A missing narrow proof selects checked exact arithmetic rather than assuming a safe C step.
 struct Axis {
@@ -61,7 +81,7 @@ struct Axis {
     /// The stride magnitude: a variable for a written step, `1` otherwise.
     step: String,
     /// Include the far bound when true; otherwise stop before it in either direction.
-    inclusive: bool,
+    boundary: Boundary,
     /// Both bounds have an `int64_t` read form, so condition-satisfying counter values fit the
     /// visible binder. This does not prove the post-body update fits; `narrow` carries that
     /// stronger proof. It is safe to cast only inside the loop body, after the condition.
@@ -74,7 +94,7 @@ struct Axis {
     /// direction selection; it does not mean the axis is invalid.
     narrow: Option<bool>,
     /// The bounds and binder use the arbitrary-precision Magnus carrier.
-    magnus: bool,
+    carrier: Carrier,
 }
 
 impl Axis {
@@ -82,12 +102,12 @@ impl Axis {
     /// `narrow` permits an ordinary signed update. `native` uses the checked 64-bit advance;
     /// otherwise the update stays exact. The caller emits the body/brace.
     fn head(&self) -> String {
-        let (below, above) = if self.inclusive {
+        let (below, above) = if self.boundary.inclusive() {
             ("<=", ">=")
         } else {
             ("<", ">")
         };
-        if self.magnus {
+        if self.carrier == Carrier::Magnus {
             return format!(
                 "for (faber_magnus {counter} = {start}; {up} ? \
                  faber_magnus_cmp({counter}, {end}) {below} 0 : \
@@ -125,12 +145,12 @@ impl Axis {
         if self.native {
             return format!(
                 "for (int64_t {counter} = (int64_t){start}; !{done} && ({up} ? {counter} {below} (int64_t){end} : {counter} {above} (int64_t){end}); {counter} = faber_range_advance_i64({counter}, (int64_t){end}, (int64_t){step}, {up}, {}, &{done})) {{",
-                u8::from(self.inclusive),
+                u8::from(self.boundary.inclusive()),
             );
         }
         format!(
             "for (faber_i128 {counter} = {start}; !{done} && ({up} ? {counter} {below} {end} : {counter} {above} {end}); {counter} = faber_range_advance({counter}, {end}, {step}, {up}, {}, &{done})) {{",
-            u8::from(self.inclusive),
+            u8::from(self.boundary.inclusive()),
         )
     }
 }
@@ -394,9 +414,7 @@ impl Emitter<'_> {
                 self.support.need(Helper::Magnus);
                 self.line(
                     out,
-                    &format!(
-                        "const bool {up} = faber_magnus_cmp({start_name}, {end_name}) <= 0;"
-                    ),
+                    &format!("const bool {up} = faber_magnus_cmp({start_name}, {end_name}) <= 0;"),
                 );
             } else {
                 self.line(
@@ -420,11 +438,19 @@ impl Emitter<'_> {
             up,
             done,
             step: step_text,
-            inclusive: matches!(kind, HirRangeKind::Inclusive),
+            boundary: if matches!(kind, HirRangeKind::Inclusive) {
+                Boundary::Inclusive
+            } else {
+                Boundary::Exclusive
+            },
             fits: start.fits && end.fits,
             native,
             narrow,
-            magnus,
+            carrier: if magnus {
+                Carrier::Magnus
+            } else {
+                Carrier::Exact
+            },
         })
     }
 
@@ -478,7 +504,7 @@ impl Emitter<'_> {
         };
         let raw = self.names.resolve_symbol(name);
         let c_name = self.scope.claim(&prefixed_binding_name(kind, raw));
-        if axis.magnus {
+        if axis.carrier == Carrier::Magnus {
             self.support.need(Helper::Magnus);
             let declaration = self.declare(Ty::Inf, &c_name, mutable)?;
             self.line(out, &format!("{declaration} = {} ;", axis.counter));

@@ -55,8 +55,14 @@ fn policy_float_type() {
 fn unbounded_integer_type_uses_the_magnus_runtime() {
     let code = emitted("main {\n    mut inf n ← 5\n    print n\n}");
     assert!(code.contains("#include \"faber_magnus.h\""), "{code}");
-    assert!(code.contains("faber_magnus_from_u64(faber_a, UINT64_C(5))"), "{code}");
-    assert!(code.contains("faber_magnus_decimal(faber_a, l_n)"), "{code}");
+    assert!(
+        code.contains("faber_magnus_from_u64(faber_a, UINT64_C(5))"),
+        "{code}"
+    );
+    assert!(
+        code.contains("faber_magnus_decimal(faber_a, l_n)"),
+        "{code}"
+    );
 }
 
 #[test]
@@ -64,8 +70,14 @@ fn inf_values_flow_through_calls_fields_and_lists() {
     let source = "class Box {\n    let inf a\n    mut inf b\n}\nfn echo(inf x) → inf {\n    return x\n}\nmain {\n    let inf x ← 18446744073709551616\n    let inf y ← echo(x)\n    let Box b ← Box { a = y, b = x }\n    let list<inf> xs ← [b.a, y]\n    let inf z ← xs[0]\n    print z, xs\n    print x ≈ y\n}";
     let code = emitted(source);
     assert!(code.contains("faber_magnus m_a;"), "{code}");
-    assert!(code.contains("FABER_LIST_FAMILY(magnus, faber_magnus"), "{code}");
-    assert_eq!(run_c(source), "18446744073709551616 [18446744073709551616, 18446744073709551616]\ntrue\n");
+    assert!(
+        code.contains("FABER_LIST_FAMILY(magnus, faber_magnus"),
+        "{code}"
+    );
+    assert_eq!(
+        run_c(source),
+        "18446744073709551616 [18446744073709551616, 18446744073709551616]\ntrue\n"
+    );
 }
 
 #[test]

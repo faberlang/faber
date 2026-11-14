@@ -147,6 +147,59 @@ fn inf_narrowing_falls_back_and_policy_conversions_keep_the_big_value() {
 }
 
 #[test]
+fn inf_conversions_widen_parse_and_round_without_a_fixed_width_intermediate() {
+    let source = "main {\n    let inf widened ← 18446744073709551615 ↦ inf\n    let inf parsed ← \"123456789012345678901234567890\" ↦ inf ⊥ 0\n    let inf hex ← \"ff\" ↦ inf via Hex ⊥ 0\n    let inf floored ← -2.5 ↦ inf via Floor ⊥ 99\n    let d64 decimal ← -2.5\n    let inf truncated ← decimal ↦ inf via Trunc ⊥ 99\n    let inf invalid ← ∞ ↦ inf via Trunc ⊥ 7\n    let f64 back ← widened ↦ f64\n    print widened + 1, parsed, hex, floored, truncated, invalid, back\n}";
+    let code = emitted(source);
+    assert!(code.contains("faber_magnus_parse(faber_a"), "{code}");
+    assert!(code.contains("faber_magnus_from_double(faber_a"), "{code}");
+    assert!(code.contains("faber_magnus_f64(faber_a"), "{code}");
+    assert_eq!(
+        run_c(source),
+        "18446744073709551616 123456789012345678901234567890 255 -3 -2 7 18446744073709551616.0\n"
+    );
+}
+
+#[test]
+fn inf_to_decimal_checks_the_bounded_decimal_slot_and_recovers() {
+    let source = "main {\n    let inf fits ← 42\n    let inf too_large ← 92233720369\n    let d64 okay ← fits ↦ d64 ⊥ 0.5\n    let d64 fallback ← too_large ↦ d64 ⊥ 1.25\n    print okay, fallback\n}";
+    assert_eq!(run_c(source), "42 1.25\n");
+}
+
+#[test]
+fn inf_values_store_into_bounded_cells_through_the_full_magnitude_check() {
+    let source = "main {\n    let inf value ← 255\n    let u8 small ← value\n    print small\n}";
+    let code = emitted(source);
+    assert!(code.contains("faber_magnus_store(faber_a"), "{code}");
+    assert_eq!(run_c(source), "255\n");
+}
+
+#[test]
+fn inf_converts_to_and_from_endian_bytes_and_dynamic_values() {
+    let source = "main {\n    let inf positive ← 128\n    let list<b8> bytes ← positive ↦ list<b8> via Be\n    let u8 first ← bytes[0] ↦ u8\n    let u8 second ← bytes[1] ↦ u8\n    let inf decoded ← bytes ↦ inf via Be\n    let inf negative ← -129\n    let list<b8> negative_bytes ← negative ↦ list<b8> via Be\n    let inf decoded_negative ← negative_bytes ↦ inf via Be\n    let list<b8> little_bytes ← negative ↦ list<b8> via Le\n    let u8 little_low ← little_bytes[0] ↦ u8\n    let u8 little_high ← little_bytes[1] ↦ u8\n    let inf decoded_little ← little_bytes ↦ inf via Le\n    let value boxed ← positive ↦ value\n    let inf from_box ← boxed ↦ inf\n    let value small_box ← 7 ↦ value\n    let inf from_small_box ← small_box ↦ inf\n    let value float_box ← 1.5 ↦ value\n    let inf fallback ← float_box ↦ inf ⊥ 9\n    print bytes.length(), first, second, decoded, negative_bytes.length(), decoded_negative, little_low, little_high, decoded_little, from_box, from_small_box, fallback\n    print boxed\n}";
+    let code = emitted(source);
+    assert!(code.contains("faber_magnus_to_bytes("), "{code}");
+    assert!(code.contains("faber_magnus_from_bytes("), "{code}");
+    assert!(code.contains("faber_valor_magnus(faber_a"), "{code}");
+    assert!(code.contains("faber_valor_inf(faber_a"), "{code}");
+    assert_eq!(
+        run_c(source),
+        "2 0 128 128 2 -129 127 255 -129 128 7 9\n128\n"
+    );
+}
+
+#[test]
+fn inf_to_text_returns_a_counted_text_value() {
+    let source = "main {\n    let inf number ← 18446744073709551616\n    let string text ← number ↦ string\n    print text.length(), text\n}";
+    assert_eq!(run_c(source), "20 18446744073709551616\n");
+}
+
+#[test]
+fn inf_text_conversion_recovery_remains_lazy_and_class_correct() {
+    let source = "main {\n    let inf parsed ← \"not-a-number\" ↦ inf ⊥ 18446744073709551616\n    print parsed\n}";
+    assert_eq!(run_c(source), "18446744073709551616\n");
+}
+
+#[test]
 fn a_bounded_list_conversion_with_recovery_takes_the_fallback() {
     let code = emitted(
         "main {\n    let list<int> d ← [1, 2, 3]\n    print d ↦ list<int, size 2> ⊥ [7, 8]\n}",
