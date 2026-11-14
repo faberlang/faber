@@ -1984,7 +1984,7 @@ fn inline_hash_is_a_trivia_token_followed_by_newline() {
     assert!(result.tokens[inline].kind.is_trivia());
     assert_eq!(
         result.tokens[inline].span.start,
-        "sit _ x ← 1 ".len() as u32
+        u32::try_from("sit _ x ← 1 ".len()).expect("test source length fits in a span")
     );
 }
 
