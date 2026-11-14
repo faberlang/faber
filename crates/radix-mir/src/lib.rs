@@ -47,8 +47,8 @@ pub mod dump;
 pub mod elementwise_plan;
 /// The exact float summation law shared by the interpreter and native backends.
 mod float_sum;
-pub mod generic;
 pub mod generator_frame;
+pub mod generic;
 pub mod gradient;
 pub mod host_partition;
 pub mod inference_blocker_matrix;
@@ -96,6 +96,8 @@ mod device_copy_into_test;
 mod figura;
 #[cfg(test)]
 mod function_index_test;
+#[cfg(test)]
+mod generator_frame_test;
 #[cfg(test)]
 mod inf_test;
 #[cfg(test)]

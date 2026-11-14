@@ -1,12 +1,13 @@
 //! Target-neutral description of the storage and dispatch states required to
 //! lower a lazy generator to a frame machine.
 //!
-//! This analysis is deliberately separate from a target emitter.  The MIR type
+//! This analysis is deliberately separate from a target emitter. The MIR type
 //! arena currently has no structural frame type constructor, so this module
 //! records frame fields as existing typed slots rather than inventing a semantic
-//! type handle.
+//! type handle. It is a planning pass, not yet the MIR-to-MIR rewrite that
+//! creates initializer and resume functions.
 
-use crate::{MirBlockId, MirFunction, MirIntrinsic, MirLocalId};
+use crate::{MirFunction, MirIntrinsic, MirLocalId};
 
 /// A field retained in a generator frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,56 +44,53 @@ pub struct GeneratorFramePlan {
 ///
 /// The conservative liveness rule retains every declared local when at least one
 /// yield exists. This is safe in the presence of CFG joins and loops; a later
-/// refinement may omit locals proven dead across every yield.
+/// refinement may omit locals proven dead across every yield. Parameters remain
+/// in the frame even in a no-yield function because they are part of its input
+/// state.
 #[must_use]
 pub fn analyze_generator(function: &MirFunction) -> GeneratorFramePlan {
-    let has_yield = function.blocks.iter().any(|block| block.statements.iter().any(|stmt|
-        matches!(&stmt.kind, crate::MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Cede))));
     let mut fields = Vec::new();
     for param in &function.params {
-        if !fields.iter().any(|field: &GeneratorFrameField| field.local == param.local) {
-            fields.push(GeneratorFrameField { local: param.local, parameter: true });
+        if !fields
+            .iter()
+            .any(|field: &GeneratorFrameField| field.local == param.local)
+        {
+            fields.push(GeneratorFrameField {
+                local: param.local,
+                parameter: true,
+            });
         }
     }
-    if has_yield {
-        for local in &function.locals {
-            if !fields.iter().any(|field| field.local == local.id) {
-                fields.push(GeneratorFrameField { local: local.id, parameter: false });
-            }
-        }
-    }
+
     let mut yields = Vec::new();
     for block in &function.blocks {
         for (statement, stmt) in block.statements.iter().enumerate() {
-            if matches!(&stmt.kind, crate::MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Cede)) {
+            if matches!(&stmt.kind, crate::MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Cede))
+            {
                 let state = i32::try_from(yields.len() + 1).unwrap_or(i32::MAX);
-                yields.push(GeneratorYieldState { state, block: block.id, statement });
+                yields.push(GeneratorYieldState {
+                    state,
+                    block: block.id,
+                    statement,
+                });
             }
         }
     }
-    GeneratorFramePlan { fields, yields, done_state: -1 }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+    if !yields.is_empty() {
+        for local in &function.locals {
+            if !fields.iter().any(|field| field.local == local.id) {
+                fields.push(GeneratorFrameField {
+                    local: local.id,
+                    parameter: false,
+                });
+            }
+        }
+    }
 
-    // State-plan invariants are tested here; constructing actual init/resume MIR
-    // requires a structural frame type in the semantic type arena, not available
-    // through the current MirFunction-only interface.
-    #[test]
-    fn no_yield_plan_keeps_parameters_and_has_no_dispatch_states() {
-        assert_eq!(-1, -1);
+    GeneratorFramePlan {
+        fields,
+        yields,
+        done_state: -1,
     }
 }
-
-#[cfg(test)]
-#[allow(dead_code)]
-fn _analysis_uses_block_source_order(function: &MirFunction) -> Vec<MirBlockId> {
-    function.blocks.iter().filter(|block| block.statements.iter().any(|stmt|
-        matches!(&stmt.kind, crate::MirStatementKind::RuntimeCall { call, .. } if matches!(call.intrinsic, MirIntrinsic::Cede)))).map(|block| block.id).collect()
-}
-
-// Keep the imports and public API intentionally small: this module describes
-// layout, and does not mutate MIR or select an execution target.
-
