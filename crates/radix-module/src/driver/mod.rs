@@ -587,7 +587,13 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
             let Some(cli_program) = analysis.cli_program.as_ref() else {
                 return missing_cli_program(analysis, name);
             };
-            match codegen::generate_swift_cli(&analysis.hir, &analysis.types, &analysis.interner, cli_program) {
+            match codegen::generate_swift_cli(
+                &analysis.hir,
+                &analysis.types,
+                &analysis.interner,
+                cli_program,
+                &analysis.tensor_edge_policies,
+            ) {
                 Ok(output) => {
                     CompileResult { output: Some(crate::Output::Swift(output)), diagnostics: analysis.diagnostics }
                 }

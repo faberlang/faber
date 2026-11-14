@@ -893,9 +893,9 @@ pub struct FunctionProvenanceTableWire {
 ///
 /// The current schema carries original typed-body eligibility facts for local named callables,
 /// imported authored device contracts with their body channels, closed scalar-f32 source proof
-/// contracts for imported ordinary callables, and test-hook presentation facts alongside their
-/// hook-expanded semantic test bodies.
-pub const SCHEMA_VERSION: u32 = 72;
+/// contracts for imported ordinary callables, test-hook presentation facts alongside their
+/// hook-expanded semantic test bodies, and word-origin division routes per binary site.
+pub const SCHEMA_VERSION: u32 = 73;
 
 /// Runtime boundary at which a retained shape equality must be enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1382,6 +1382,17 @@ pub struct TensorEdgePolicyTableWire {
     pub provider_impls: Vec<TensorEdgePolicyProviderImplWire>,
     /// Enum ordering rows per comparison site, sorted by left-operand HIR identity.
     pub ordo_order: Vec<OrdoOrderComparisonWire>,
+    /// Word division/remainder routes per binary expression, sorted by expression identity.
+    pub word_routes: Vec<WordRouteWire>,
+}
+
+/// A typed binary site's modular-word origin and width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordRouteWire {
+    /// Enclosing `/` or `%` expression identity.
+    pub site: radix_hir::HirId,
+    /// Policy and width selected from the typed operands.
+    pub route: radix_hir::WordRouteFact,
 }
 
 /// Analyzed provider module carried with an importing artifact for source emission.

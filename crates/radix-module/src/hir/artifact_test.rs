@@ -2184,6 +2184,45 @@ fn struct_field_type_sites_remap_to_struct_owner_once() {
 // of them keeps the probe and its available legs: the Faber leg does not
 // need the four private backends. With none of them the probe has nothing
 // to prove and compiles out.
+#[cfg(feature = "hir-swift")]
+#[test]
+fn swift_word_operand_route_survives_analyzed_fhir_round_trip() {
+    use crate::codegen::{Target, generate_from_analyzed};
+    use crate::driver::{Config, Session, analyze_source};
+    use radix_hir::WordDivisionPolicy;
+
+    let source = r#"incipit {
+    sit modulus<u32> dividend ← 9
+    sit numerus quotient ← dividend / 2
+    nota quotient
+}
+"#;
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirSwift)
+            .with_latin_locale()
+            .with_dev_locale_root(),
+    );
+    let unit = analyze_source(&session, "swift-word-route-round-trip.fab", source, AnalyzeRequest::default())
+        .expect("analyze the word-division route fixture");
+    let mut routes = unit.tensor_edge_policies.word_routes.iter();
+    let Some((site, route)) = routes.next() else {
+        panic!("word division should produce a route fact");
+    };
+    assert!(routes.next().is_none(), "fixture has one word division");
+    assert_eq!(route.policy, WordDivisionPolicy::Modular);
+    assert_eq!(route.width, radix_types::NumericWidth::U32);
+
+    let latin = crate::locale::latin_locale_pack();
+    let surface = crate::locale::KeywordSurface::new(&latin);
+    let original = generate_from_analyzed(Target::HirSwift, &unit, &surface).expect("emit original Swift");
+    let bytes = postcard::to_allocvec(&build_artifact_from_unit(&unit)).expect("serialize route artifact");
+    let loaded = load_fhir(&bytes).expect("load word-route artifact");
+    assert_eq!(loaded.tensor_edge_policies.word_routes.get(site), Some(route));
+    let restored = generate_from_analyzed(Target::HirSwift, &loaded, &surface).expect("emit restored Swift");
+    assert_eq!(output_code(&original), output_code(&restored));
+}
+
 #[cfg(any(
     feature = "hir-rust",
     feature = "hir-ts",

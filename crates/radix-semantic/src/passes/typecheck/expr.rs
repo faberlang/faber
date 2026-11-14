@@ -975,7 +975,16 @@ impl TypeChecker<'_> {
                 // when a previously resolved range-membership node is rechecked.
                 self.check_membership(op, lhs, rhs)
             }
-            HirExpressionKind::Binary(op, lhs, rhs) => self.check_binary(*op, lhs, rhs, expected),
+            HirExpressionKind::Binary(op, lhs, rhs) => {
+                let ty = self.check_binary(*op, lhs, rhs, expected);
+                self.tensor_edge_policies.word_routes.remove(&expr.id);
+                if let Some(route) =
+                    radix_hir::word_route_for_binary(*op, lhs.ty, rhs.ty, self.types)
+                {
+                    self.tensor_edge_policies.word_routes.insert(expr.id, route);
+                }
+                ty
+            }
             HirExpressionKind::Unary(op, operand) => self.check_unary(*op, operand, expected),
             HirExpressionKind::Call(callee, type_args, args, conversion) => {
                 // Nested calls each own their argument contracts; the id is

@@ -30,7 +30,7 @@ use radix_hir_fhir::{
     RadixBackwardWire, RadixLaneEntryWire, RadixLaneWire, RegionRelationshipWire, ResolvedTensorEdgePolicyWire,
     ResolvedUseKeyWire, ResolvedUseKindWire, ResolvedUseWire, ReturnedBorrowWire, SCHEMA_VERSION, SourceIdentity,
     TensorEdgePolicyCallWire, TensorEdgePolicyFunctionRequirementsWire, TensorEdgePolicyProviderImplWire,
-    TensorEdgePolicyRequirementWire, TensorEdgePolicyTableWire, TensorShiftContextWire,
+    TensorEdgePolicyRequirementWire, TensorEdgePolicyTableWire, TensorShiftContextWire, WordRouteWire,
 };
 use std::collections::BTreeMap;
 
@@ -290,6 +290,12 @@ fn tensor_edge_policies_wire(table: &radix_hir::TensorEdgePolicyTable) -> Tensor
         .map(|(lhs, rows)| OrdoOrderComparisonWire { lhs: *lhs, rows: rows.clone() })
         .collect();
     ordo_order.sort_by_key(|row| row.lhs.0);
+    let mut word_routes: Vec<_> = table
+        .word_routes
+        .iter()
+        .map(|(site, route)| WordRouteWire { site: *site, route: *route })
+        .collect();
+    word_routes.sort_by_key(|row| row.site.0);
 
     TensorEdgePolicyTableWire {
         calls,
@@ -301,6 +307,7 @@ fn tensor_edge_policies_wire(table: &radix_hir::TensorEdgePolicyTable) -> Tensor
         function_requirements,
         provider_impls,
         ordo_order,
+        word_routes,
     }
 }
 

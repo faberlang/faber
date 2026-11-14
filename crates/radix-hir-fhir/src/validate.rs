@@ -1515,6 +1515,23 @@ fn validate_ordo_order_rows(
     Ok(())
 }
 
+fn validate_word_route_rows(
+    table: &crate::artifact::TensorEdgePolicyTableWire,
+    checks: &IntegrityChecks<'_>,
+) -> Result<(), HirArtifactError> {
+    let mut sites = FxHashSet::default();
+    for row in &table.word_routes {
+        checks.check_hir(row.site)?;
+        if !sites.insert(row.site) {
+            return Err(HirArtifactError::MalformedSnapshot {
+                kind: "tensor edge policies",
+                detail: format!("duplicate word route row for HirId({})", row.site.0),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Check references in a carried provider's edge-policy table.
 ///
 /// Unlike the top-level walk, this does not check most duplicate keys, required
@@ -1558,7 +1575,8 @@ fn validate_tensor_edge_policy_ids(
         checks.check_type(provider.element_type)?;
         validate_resolved_tensor_edge_policy(&provider.policy, checks)?;
     }
-    validate_ordo_order_rows(table, checks)
+    validate_ordo_order_rows(table, checks)?;
+    validate_word_route_rows(table, checks)
 }
 
 /// Check shape-table keys, extent witnesses, and relation boundary tags.
@@ -3830,6 +3848,7 @@ pub(crate) fn validate_referential_integrity(
         }
     }
     validate_ordo_order_rows(edge_policies, &checks)?;
+    validate_word_route_rows(edge_policies, &checks)?;
     validate_nested_providers(&artifact.provider_units)?;
 
     // Presentation matching follows type-chain validation because authored

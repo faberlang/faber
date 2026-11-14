@@ -176,4 +176,9 @@ pub struct TensorEdgePolicyTable {
     /// These independent ordering facts travel through the same analyzed boundary
     /// to MIR lowering; a missing entry is not an ordering decision.
     pub ordo_order: crate::OrdoOrderTable,
+    /// Word-origin division/remainder policy keyed by the enclosing binary expression ID.
+    ///
+    /// Semantic checking records this after both operands are typed. The width and policy remain
+    /// available even if range-based result typing erases the modular-word result type.
+    pub word_routes: FxHashMap<HirId, crate::word_route::WordRouteFact>,
 }

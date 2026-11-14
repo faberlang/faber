@@ -1303,6 +1303,7 @@ fn generate_swift_from_analyzed(
     let mut r#gen = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
     r#gen.set_display_tokens(display_tokens_for_module(analysis));
     r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
+    r#gen.set_word_routes(&analysis.tensor_edge_policies().word_routes);
     r#gen.set_failable_facts(&failable_facts(analysis.function_facts()));
     r#gen.set_output_mode(
         match output_mode {
@@ -1885,7 +1886,7 @@ pub fn generate_python_cli(
 
 /// Emit Swift product source for an analyzed single-command or subcommand CLI.
 ///
-/// HIR, semantic types, interner, and CLI model must be from the same successfully
+/// HIR, semantic types, interner, policy facts, and CLI model must be from the same successfully
 /// analyzed/qualified program. The CLI model is converted to the neutral emitter
 /// form; unavailable declarations are removed. It returns source only and does not
 /// invoke the target runtime.
@@ -1899,6 +1900,7 @@ pub fn generate_swift_cli(
     #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] types: &TypeTable,
     #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] interner: &Interner,
     #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] cli_program: &crate::cli::CliProgram,
+    _tensor_edge_policies: &radix_hir::TensorEdgePolicyTable,
 ) -> Result<crate::SwiftOutput, CodegenError> {
     #[cfg(feature = "hir-swift")]
     {
@@ -1907,7 +1909,8 @@ pub fn generate_swift_cli(
         reject_leaf_routes_in_hir(hir, interner, Target::HirSwift)?;
         let ir = cli_ir::to_cli_ir(cli_program);
         let hir = hir.without_unavailable_declarations(interner);
-        let generator = swift::SwiftCodegen::new(&hir, types, interner);
+        let mut generator = swift::SwiftCodegen::new(&hir, types, interner);
+        generator.set_word_routes(&_tensor_edge_policies.word_routes);
         let output = generator.generate_cli(&hir, types, interner, &ir)?;
         Ok(crate::SwiftOutput { code: output.code })
     }
