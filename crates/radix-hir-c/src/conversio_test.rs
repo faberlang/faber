@@ -1,6 +1,6 @@
 //! Explicit conversions: the call chosen and where recovery goes.
 
-use crate::test_support::{emitted, run_c};
+use crate::test_support::{emitted, inline, program, run_c, run_c_code};
 
 #[test]
 fn ascii_byte_conversion_distinguishes_ascii_from_valid_utf8() {
@@ -165,6 +165,19 @@ fn a_bounded_text_conversion_checks_its_capacity() {
         "main {\n    let string raw ← \"ab\"\n    let string<size 8> t ← raw ↦ string<size 8>\n    print t\n}",
     );
     assert!(code.contains("faber_bounded_text(l_raw, 8)"), "{code}");
+}
+
+#[test]
+fn bounded_text_overflow_takes_the_authored_recovery() {
+    let source = r#"main {
+    let string raw ← "abcdef"
+    let string<size 4> a ← raw ↦ string<size 4> ⊥ ("fall" ↦ string<size 4>)
+    print a ↦ string
+}"#;
+    let code = program("bounded-textus.fab", &inline(source));
+    assert!(code.contains("faber_text_length(faber_v"), "{code}");
+    assert!(code.contains("? faber_v"), "{code}");
+    assert_eq!(run_c_code(&code), "fall\n");
 }
 
 #[test]

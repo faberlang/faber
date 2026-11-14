@@ -17,8 +17,9 @@
 //! ASCII, byte-text, and bounded-list conversions use statement expressions to retain status and
 //! select a lazy recovery branch, or emit a runtime failure when recovery is absent. Decimal
 //! stores additionally route failures through the active error channel. Recovery is not universal:
-//! bounded-text checks and decimal parsing/rounding paths call trapping helpers directly, and
-//! width-changing list conversions refuse recovery. Individual methods describe these differences.
+//! bounded-text checks without recovery and decimal parsing/rounding paths call trapping helpers
+//! directly, and width-changing list conversions refuse recovery. Individual methods describe
+//! these differences.
 //!
 //! Where recovery is supported, its expression is translated during emission even though the
 //! generated C evaluates it only on failure. Its helpers, literals, and possible effects must
@@ -438,15 +439,33 @@ impl Emitter<'_> {
         } else {
             self.bits_scalar_conversion(value, class, source_class, params, recovery)?
         };
-        let effect = source_effect || operand.effect;
-        // `textus ↦ string<N>`: the capacity check is a runtime store.
+        let mut effect = source_effect || operand.effect;
+        // `textus ↦ string<N>`: the capacity check is a runtime store. An authored recovery must
+        // receive the overflow branch, so bind the source once and select the fallback lazily.
         let operand = match self.text_capacity(target) {
             Some(capacity) if operand.value == Value::Text => {
                 self.support.need(Helper::TextRead);
-                Operand::new(
-                    format!("faber_bounded_text({}, {capacity})", operand.text),
-                    Value::Text,
-                )
+                if let Some(recovery) = recovery {
+                    let fallback = self.expr(recovery)?;
+                    if fallback.value != Value::Text {
+                        return Err(unsupported("recovery value of a different class"));
+                    }
+                    effect |= fallback.effect;
+                    let value = format!("faber_v{}", self.temps);
+                    self.temps += 1;
+                    Operand::new(
+                        format!(
+                            "(__extension__ ({{ faber_text {value} = {}; faber_text_length({value}) <= {capacity} ? {value} : {}; }}))",
+                            operand.text, fallback.text
+                        ),
+                        Value::Text,
+                    )
+                } else {
+                    Operand::new(
+                        format!("faber_bounded_text({}, {capacity})", operand.text),
+                        Value::Text,
+                    )
+                }
             }
             _ => operand,
         };
