@@ -2573,6 +2573,16 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sum_i64(
     _arena: *const Arena,
     list: *const List,
 ) -> i64 {
+    let items = &unsafe { list_ref(list) }.items;
+    if items.first().is_some_and(|cell| cell.0 == TAG_U64) {
+        let total = items
+            .iter()
+            .try_fold(0_u64, |total, &(_, bits)| {
+                total.checked_add(bits.cast_unsigned())
+            })
+            .unwrap_or_else(|| exact_trap("numerus overflow"));
+        return total.cast_signed();
+    }
     let mut total: i64 = 0;
     for &(_, bits) in &unsafe { list_ref(list) }.items {
         if let Some(next) = total.checked_add(bits) {
@@ -2671,6 +2681,14 @@ pub unsafe extern "C" fn __faber_clif_v1_list_extremum(
         .iter()
         .map(|&(tag, bits)| {
             let picked = match mode {
+                0 if tag == TAG_U64 => bits
+                    .cast_unsigned()
+                    .min(bound.cast_unsigned())
+                    .cast_signed(),
+                1 if tag == TAG_U64 => bits
+                    .cast_unsigned()
+                    .max(bound.cast_unsigned())
+                    .cast_signed(),
                 0 => bits.min(bound),
                 1 => bits.max(bound),
                 _ => {
@@ -3057,7 +3075,14 @@ pub unsafe extern "C" fn __faber_clif_v1_list_arg_extremum(
             continue;
         };
         let (best_tag, best_bits) = items[best];
-        let replaces = if tag == 0 && best_tag == 0 {
+        let replaces = if tag == TAG_U64 && best_tag == TAG_U64 {
+            let ordering = bits.cast_unsigned().cmp(&best_bits.cast_unsigned());
+            if want_max != 0 {
+                ordering.is_gt()
+            } else {
+                ordering.is_lt()
+            }
+        } else if tag == 0 && best_tag == 0 {
             if want_max != 0 {
                 bits > best_bits
             } else {

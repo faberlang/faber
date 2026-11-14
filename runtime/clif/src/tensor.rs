@@ -54,6 +54,7 @@ use crate::{Arena, List, exit_trap, list_new_from, list_ref, text_new};
 const TAG_TENSOR: i32 = 19;
 /// Cell tag of an integer carrier (see `abi::TAG_INT`).
 const TAG_INT: i32 = 0;
+const TAG_U64: i32 = crate::TAG_U64;
 /// Cell tag of a binary64 carrier (see `abi::TAG_FLOAT`).
 const TAG_FLOAT: i32 = 1;
 /// Cell tag of a boolean carrier (see `abi::TAG_BOOL`).
@@ -161,7 +162,8 @@ impl Tensor {
             DenseKind::I32 if tag == TAG_INT => i32::try_from(bits)
                 .map(|narrow| u64::from(narrow as u32))
                 .map_err(|_| NUMERUS_OVERFLOW.to_owned()),
-            DenseKind::I64 | DenseKind::U64 if tag == TAG_INT => Ok(bits as u64),
+            DenseKind::I64 if tag == TAG_INT => Ok(bits as u64),
+            DenseKind::U64 if tag == TAG_U64 || tag == TAG_INT => Ok(bits as u64),
             DenseKind::U8 if tag == TAG_INT => u8::try_from(bits)
                 .map(u64::from)
                 .map_err(|_| NUMERUS_OVERFLOW.to_owned()),
@@ -204,6 +206,7 @@ impl Tensor {
         match self.kind {
             DenseKind::F32 | DenseKind::F64 => TAG_FLOAT,
             DenseKind::Bool => TAG_BOOL,
+            DenseKind::U64 => TAG_U64,
             _ => TAG_INT,
         }
     }

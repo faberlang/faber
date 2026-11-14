@@ -1669,6 +1669,43 @@ fn text_index_reads_ascii_bytes_and_multibyte_scalars() {
 }
 
 #[test]
+fn unsigned_tensor_cells_keep_decimal_display_order_and_sum() {
+    let arena = crate::test_arena_ptr();
+    let high = (1_u64 << 63).cast_signed();
+    let list = list_new_from(arena, &[(TAG_U64, high), (TAG_U64, 7)]);
+    assert_eq!(
+        list_text(unsafe { list_ref(list) }),
+        "[9223372036854775808, 7]"
+    );
+    let sorted = unsafe { __faber_clif_v1_list_sorted(arena, list) };
+    assert_eq!(
+        list_text(unsafe { list_ref(sorted) }),
+        "[7, 9223372036854775808]"
+    );
+    assert_eq!(unsafe { __faber_clif_v1_list_get(arena, list, 0) }, high);
+    assert_eq!(
+        unsafe { __faber_clif_v1_list_sum_i64(arena, list) }.cast_unsigned(),
+        (1_u64 << 63) + 7
+    );
+    let tensor = unsafe {
+        tensor::__faber_clif_v1_tensor_from_flat(
+            arena,
+            list,
+            list_new_from(arena, &[(TAG_INT, 2)]),
+            6,
+            0,
+            0,
+            0,
+        )
+    };
+    let flat = unsafe { tensor::__faber_clif_v1_tensor_flatten(arena, tensor, TAG_U64) };
+    assert_eq!(
+        list_text(unsafe { list_ref(flat) }),
+        "[9223372036854775808, 7]"
+    );
+}
+
+#[test]
 fn maps_compare_without_order_but_ledgers_keep_insertion_order() {
     let arena = crate::test_arena_ptr();
     let first = __faber_clif_v1_map_new(arena, 0);
