@@ -1104,6 +1104,27 @@ fn textus_itera_de_and_scalar_receivers_keep_fail_closed_decline() {
 }
 
 #[test]
+fn air_rank1_tensor_iteration_lowers_to_mir() {
+    let source = r#"@ radix { lane = "air" }
+fn tensor_sum(tf32[4] x) → f32 {
+    mut f32 total ← 0.0
+    for from x let value {
+        total ← total + value
+    }
+    return total
+}"#;
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let unit = crate::driver::analyze_source(&session, "test.fab", source, AnalyzeRequest::default())
+        .expect("AIR rank-1 tensor source analyzes");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("AIR rank-1 tensor iteration lowers to MIR");
+    validate_program(lowered.validated.program(), lowered.validated.validation())
+        .expect("AIR rank-1 tensor iteration MIR validates");
+    let dump = dump_program(lowered.validated.program());
+    assert_eq!(dump.matches("runtime collection tensor_get").count(), 4, "{dump}");
+}
+
+#[test]
 fn tensor_itera_ex_rank1_lowers_to_literal_bound_index_loop() {
     let source = r"functio sumTensor(tensor<numerus, [8]> t) → numerus {
   varia numerus total ← 0
