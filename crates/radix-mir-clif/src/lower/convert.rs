@@ -29,6 +29,7 @@
 //! formatting, and traps. `jit.rs` packages the generated definitions into an object or JIT image.
 
 use radix_mir::{MirPlace, MirTypeCheckOp};
+use radix_types::FloatPolicy;
 
 use super::{
     BitsWidth, Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData,
@@ -75,6 +76,8 @@ pub(crate) enum Num {
     Int(IntKind),
     /// A declared float width carried as `f64` by lowering.
     Float(NumericWidth),
+    /// A declared float cell whose explicit conversion policy remains observable.
+    PolicyFloat(FloatPolicy, NumericWidth),
     /// Boolean carried as an `i8` zero or one.
     Bool,
     /// Text or ASCII sharing the runtime text-handle representation.
@@ -95,6 +98,17 @@ pub(crate) enum Num {
     Nil,
     /// A zero-extended raw pattern; numeric reinterpretation requires a matching scalar width.
     Bits(BitsWidth),
+}
+
+impl Num {
+    /// Remove only a target/source float policy for the shared arithmetic emitter; `Plan` keeps
+    /// the original category so target policy can be enforced after width rounding.
+    fn bare_float(self) -> Self {
+        match self {
+            Self::PolicyFloat(_, width) => Self::Float(width),
+            other => other,
+        }
+    }
 }
 
 /// Resolve an integer policy/width and its carrier bounds, or return `None` for other types.
@@ -185,7 +199,9 @@ pub(super) fn num_of(table: &TypeTable, id: TypeId) -> Option<Num> {
         Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => {
             Some(Num::Float(*width))
         }
-        Type::PolicyFloat(_, width) if width.is_float() => Some(Num::Float(*width)),
+        Type::PolicyFloat(policy, width) if width.is_float() => {
+            Some(Num::PolicyFloat(*policy, *width))
+        }
         Type::Primitive(Primitive::Bivalens) => Some(Num::Bool),
         Type::Primitive(Primitive::Textus | Primitive::Ascii) => Some(Num::Text),
         Type::Primitive(Primitive::Littera) => Some(Num::Char),
@@ -266,22 +282,35 @@ pub(crate) fn numeric_conversion(
         // must not route it through a signed cast.
         (Num::Int(from), target) if pattern_word(from) => match target {
             Num::Int(to) => to.policy != IntPolicy::Saturate,
-            Num::Inf | Num::Float(_) => true,
+            Num::Inf | Num::Float(_) | Num::PolicyFloat(..) => true,
             _ => false,
         },
         (Num::Int(_), Num::Int(to)) => match to.policy {
             IntPolicy::Trap | IntPolicy::Saturate | IntPolicy::Wrap => true,
         },
         (
-            Num::Int(_) | Num::Bool | Num::Float(_) | Num::Text | Num::Dec | Num::Inf,
-            Num::Float(_),
+            Num::Int(_)
+            | Num::Bool
+            | Num::Float(_)
+            | Num::PolicyFloat(..)
+            | Num::Text
+            | Num::Dec
+            | Num::Inf,
+            Num::Float(_) | Num::PolicyFloat(..),
         )
-        | (Num::Text | Num::Float(_) | Num::Int(_), Num::Bool)
+        | (Num::Text | Num::Float(_) | Num::PolicyFloat(..) | Num::Int(_), Num::Bool)
         | (Num::Text | Num::Int(_), Num::Char)
         | (Num::Text, Num::Regex)
-        | (Num::Text | Num::Float(_) | Num::Dec, Num::Inf | Num::Dec)
+        | (Num::Text | Num::Float(_) | Num::PolicyFloat(..) | Num::Dec, Num::Inf | Num::Dec)
         | (
-            Num::Float(_) | Num::Bool | Num::Text | Num::Char | Num::Nil | Num::Ins(_) | Num::Inf,
+            Num::Float(_)
+            | Num::PolicyFloat(..)
+            | Num::Bool
+            | Num::Text
+            | Num::Char
+            | Num::Nil
+            | Num::Ins(_)
+            | Num::Inf,
             Num::Dyn,
         )
         | (Num::Dyn, Num::Bool | Num::Text | Num::Inf)
@@ -294,7 +323,7 @@ pub(crate) fn numeric_conversion(
         (Num::Text | Num::Inf | Num::Dyn, Num::Int(to)) => {
             to.policy == IntPolicy::Trap && carrier_exact(to)
         }
-        (Num::Float(_), Num::Int(to)) => carrier_exact(to),
+        (Num::Float(_) | Num::PolicyFloat(..), Num::Int(to)) => carrier_exact(to),
         (Num::Dec, Num::Int(to)) => match to.policy {
             IntPolicy::Trap => carrier_exact(to),
             IntPolicy::Wrap | IntPolicy::Saturate => true,
@@ -306,7 +335,7 @@ pub(crate) fn numeric_conversion(
             from.policy == IntPolicy::Trap && carrier_exact(from)
         }
         (Num::Int(from), Num::Inf) => from.policy == IntPolicy::Trap,
-        (Num::Dyn, Num::Float(width)) => width == NumericWidth::F64,
+        (Num::Dyn, Num::Float(width) | Num::PolicyFloat(_, width)) => width == NumericWidth::F64,
         // A trapping integer can expose a same-width pattern; a u64 source keeps its exact
         // carrier until the low bits are extracted by conversion_source_int.
         (Num::Int(from), Num::Bits(width)) => {
@@ -317,7 +346,8 @@ pub(crate) fn numeric_conversion(
         (Num::Bits(width), Num::Int(to)) => {
             to.policy == IntPolicy::Trap && width.bits() == int_bits(to.width)
         }
-        (Num::Float(float), Num::Bits(width)) | (Num::Bits(width), Num::Float(float)) => {
+        (Num::Float(float) | Num::PolicyFloat(_, float), Num::Bits(width))
+        | (Num::Bits(width), Num::Float(float) | Num::PolicyFloat(_, float)) => {
             matches!(
                 (float, width),
                 (NumericWidth::F32, BitsWidth::B32)
@@ -646,9 +676,10 @@ pub(crate) fn tensor_float_conversion(
         return None;
     }
     match (num_of(table, *from)?, num_of(table, *to)?) {
-        (Num::Int(_) | Num::Float(_), Num::Float(NumericWidth::F32 | NumericWidth::F64)) => {
-            super::tensor_kind_code(table, *to)
-        }
+        (
+            Num::Int(_) | Num::Float(_) | Num::PolicyFloat(..),
+            Num::Float(NumericWidth::F32 | NumericWidth::F64),
+        ) => super::tensor_kind_code(table, *to),
         _ => None,
     }
 }
@@ -1040,7 +1071,7 @@ impl FunctionLower<'_, '_> {
         };
         let want = match plan.target {
             Num::Int(_) => Rep::Int,
-            Num::Float(_) => Rep::Float,
+            Num::Float(_) | Num::PolicyFloat(..) => Rep::Float,
             Num::Inf => Rep::Inf,
             Num::Bool => Rep::Bool,
             Num::Bits(width) => Rep::Bits(width),
@@ -1092,7 +1123,7 @@ impl FunctionLower<'_, '_> {
         let (converted, failed) = self.numeric_value(plan, conversion, value)?;
         let want = match plan.target {
             Num::Int(_) => Rep::Int,
-            Num::Float(_) => Rep::Float,
+            Num::Float(_) | Num::PolicyFloat(..) => Rep::Float,
             Num::Bool => Rep::Bool,
             Num::Bits(width) => Rep::Bits(width),
             Num::Char => Rep::Char,
@@ -2887,7 +2918,9 @@ impl FunctionLower<'_, '_> {
         if let (Num::Int(from), Num::Int(to)) = (plan.source, plan.target) {
             return self.int_to_int(from, to, value);
         }
-        Ok(match (plan.source, plan.target) {
+        let source = plan.source.bare_float();
+        let target = plan.target.bare_float();
+        let (mut converted, mut failed) = match (source, target) {
             (Num::Int(from), Num::Float(width)) => {
                 self.convert_int_float(value, width, pattern_word(from))
             }
@@ -2966,7 +2999,32 @@ impl FunctionLower<'_, '_> {
             (Num::Float(_), Num::Bits(width)) => self.convert_float_bits(value, width),
             (Num::Bits(width), Num::Float(_)) => self.convert_bits_float(value, width),
             _ => return Err(Decline::new("explicit numeric conversion")),
-        })
+        };
+        if let Num::PolicyFloat(policy, width) = plan.target {
+            // All explicit conversions land in the f64 carrier. Reapply the target precision
+            // before enforcing its policy, including int/bool/runtime conversions that did not
+            // perform their own narrow-width round trip.
+            converted = self.round_float_width(converted, width);
+            if policy == FloatPolicy::Trapping {
+                let policy_failed = self.trapping_float_failure(converted);
+                failed = Some(match failed {
+                    Some((failed, message)) => {
+                        (self.builder.ins().bor(failed, policy_failed), message)
+                    }
+                    None => (policy_failed, Failure::Static(trap_text::NUMERUS_OVERFLOW)),
+                });
+            }
+        }
+        Ok((converted, failed))
+    }
+
+    /// Check a width-rounded f64 carrier for NaN or either infinity.
+    fn trapping_float_failure(&mut self, value: Value) -> Value {
+        let nan = self.builder.ins().fcmp(FloatCC::Unordered, value, value);
+        let magnitude = self.builder.ins().fabs(value);
+        let limit = self.builder.ins().f64const(f64::INFINITY);
+        let at_limit = self.builder.ins().fcmp(FloatCC::Equal, magnitude, limit);
+        self.builder.ins().bor(nan, at_limit)
     }
 
     /// Convert a signed integer carrier to a float, rounding directly to `f32` for an `F32` target.
@@ -3010,7 +3068,7 @@ impl FunctionLower<'_, '_> {
         Ok({
             let rep = match plan.source {
                 Num::Int(_) => Rep::Int,
-                Num::Float(_) => Rep::Float,
+                Num::Float(_) | Num::PolicyFloat(..) => Rep::Float,
                 Num::Bool => Rep::Bool,
                 Num::Char => Rep::Char,
                 _ => Rep::Text,

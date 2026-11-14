@@ -3,14 +3,15 @@
 
 use super::rep_of;
 use super::{MemberTest, Num, Seq, member_tests, numeric_conversion, sequence_conversion};
-use crate::{StructMeta, emit_program};
+use crate::lower::{ProgramInput, lower_program_jit};
+use crate::{StructMeta, abi, emit_program};
 use radix_lexer::{Interner, Span};
 use radix_mir::{
     MirBlock, MirBlockId, MirConstant, MirConversion, MirConversionFlavor, MirFunction,
     MirFunctionId, MirIntrinsic, MirLocal, MirLocalId, MirOperand, MirPlace, MirProgram,
     MirRuntimeCall, MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType,
 };
-use radix_types::{BitsWidth, NumericWidth, Primitive, Type, TypeId, TypeTable};
+use radix_types::{BitsWidth, FloatPolicy, NumericWidth, Primitive, Type, TypeId, TypeTable};
 
 struct Fixture {
     types: TypeTable,
@@ -45,6 +46,183 @@ impl Fixture {
 
     fn supported(&self, source: TypeId, target: TypeId) -> bool {
         numeric_conversion(&self.types, source, target).is_some()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C" fn install_display_tokens(
+    _arena: *const std::ffi::c_void,
+    _true: *const std::ffi::c_void,
+    _true_len: i64,
+    _false: *const std::ffi::c_void,
+    _false_len: i64,
+    _none: *const std::ffi::c_void,
+    _none_len: i64,
+    _tuple: *const std::ffi::c_void,
+    _tuple_len: i64,
+) {
+}
+
+unsafe extern "C" fn call_boundary_stub(_arena: *const std::ffi::c_void) {}
+
+unsafe extern "C" fn trap_stub(
+    _arena: *const std::ffi::c_void,
+    _message: *const std::ffi::c_void,
+    _length: i64,
+) {
+}
+
+fn trapping_float_conversion_program(input: f64) -> (MirProgram, TypeTable, Interner) {
+    let mut types = TypeTable::new();
+    let float = MirType::semantic(types.primitive(Primitive::Fractus));
+    let policy_id = types.intern(Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32));
+    let policy_float = MirType::semantic(policy_id);
+    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let conversion = |source_ty, target_ty, recovery, args| MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(if target_ty == policy_float {
+                MirLocalId(0)
+            } else {
+                MirLocalId(1)
+            })),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty,
+                    target_ty,
+                    params: Vec::new(),
+                    recovery: Some(recovery),
+                    struct_defaults: Vec::new(),
+                }),
+                args,
+                return_ty: target_ty,
+            },
+        },
+        span: Span::default(),
+    };
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: policy_float,
+                    mutable: false,
+                    span: Span::default(),
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: integer,
+                    mutable: false,
+                    span: Span::default(),
+                },
+            ],
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    conversion(
+                        float,
+                        policy_float,
+                        MirOperand::Constant(MirConstant::Float(7.0)),
+                        vec![MirOperand::Constant(MirConstant::Float(input))],
+                    ),
+                    conversion(
+                        policy_float,
+                        integer,
+                        MirOperand::Constant(MirConstant::Int(99)),
+                        vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    ),
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(1),
+                    )))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: integer,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    (program, types, Interner::new())
+}
+
+#[test]
+fn policy_float_classification_preserves_conversion_policy() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let trapping = types.intern(Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32));
+    let saturating = types.intern(Type::PolicyFloat(
+        FloatPolicy::Saturating,
+        NumericWidth::F32,
+    ));
+
+    assert_eq!(
+        super::num_of(&types, trapping),
+        Some(Num::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32))
+    );
+    assert_eq!(
+        super::num_of(&types, saturating),
+        Some(Num::PolicyFloat(FloatPolicy::Saturating, NumericWidth::F32))
+    );
+    assert_eq!(
+        numeric_conversion(&types, float, trapping).map(super::Plan::target),
+        Some(Num::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32))
+    );
+    assert!(numeric_conversion(&types, trapping, float).is_some());
+}
+
+#[test]
+fn trapping_policy_float_conversion_uses_recovery_after_non_finite_rounding() {
+    for input_value in [f64::INFINITY, f64::MAX, f64::NAN] {
+        let (program, types, interner) = trapping_float_conversion_program(input_value);
+        let structs = StructMeta::default();
+        let tokens = ["true", "false", "none", "tuple"].map(str::to_owned);
+        let program_input = ProgramInput {
+            structs: &structs,
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens,
+            device: None,
+        };
+        let runtime = [
+            (
+                abi::SET_DISPLAY_TOKENS.name,
+                (install_display_tokens as *const ()).cast::<u8>(),
+            ),
+            (
+                abi::CALL_ENTER.name,
+                (call_boundary_stub as *const ()).cast::<u8>(),
+            ),
+            (
+                abi::CALL_LEAVE.name,
+                (call_boundary_stub as *const ()).cast::<u8>(),
+            ),
+            (abi::TRAP.name, (trap_stub as *const ()).cast::<u8>()),
+        ];
+        let jit =
+            lower_program_jit(&program_input, &runtime).expect("the conversion program lowers");
+        // SAFETY: The fixture uses no arena-backed operation; the runtime token stub ignores its
+        // arena and all token pointers, so a null arena is sufficient for this entry.
+        let status = unsafe { (jit.incipit())(std::ptr::null()) };
+        assert_eq!(
+            status, 7,
+            "input {input_value:?} must select conversion recovery"
+        );
     }
 }
 
