@@ -1,5 +1,10 @@
 use super::*;
 
+#[test]
+fn inf_runtime_does_not_allow_possible_truncation() {
+    assert!(!include_str!("inf.rs").contains("clippy::cast_possible_truncation"));
+}
+
 #[allow(clippy::cast_possible_wrap)] // runtime handles are 64-bit pointer-shaped cell payloads
 #[test]
 fn dynamic_collection_conversions_are_strict_and_genus_values_become_objects() {

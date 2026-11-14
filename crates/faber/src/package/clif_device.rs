@@ -2465,8 +2465,64 @@ fn value_as_int(arena: &Arena, value: &Value) -> i128 {
     }
 }
 
+/// Round a binary significand right to nearest, with ties to even.
+fn round_shift_right_even(value: u64, shift: u32) -> u64 {
+    let retained = value >> shift;
+    let remainder_mask = (1_u64 << shift) - 1;
+    let remainder = value & remainder_mask;
+    let halfway = 1_u64 << (shift - 1);
+    retained + u64::from(remainder > halfway || (remainder == halfway && retained & 1 != 0))
+}
+
+/// Convert a binary64 value to binary32 using its bit layout rather than a narrowing cast.
+fn f64_to_f32_bits(value: f64) -> u32 {
+    let bits = value.to_bits();
+    let sign = if bits >> 63 == 0 { 0 } else { 0x8000_0000 };
+    let exponent_bits = (bits >> 52) & 0x7ff;
+    let fraction = bits & 0x000f_ffff_ffff_ffff;
+    if exponent_bits == 0x7ff {
+        let payload = u32::try_from(fraction >> 29).unwrap_or_default();
+        return sign
+            | if fraction == 0 {
+                0x7f80_0000
+            } else {
+                0x7fc0_0000 | payload
+            };
+    }
+    if exponent_bits == 0 {
+        return sign;
+    }
+
+    let mut exponent = i64::from(u32::try_from(exponent_bits).unwrap_or_default()) - 1023;
+    let significand = (1_u64 << 52) | fraction;
+    if exponent >= -126 {
+        let mut rounded = round_shift_right_even(significand, 29);
+        if rounded == 1_u64 << 24 {
+            rounded >>= 1;
+            exponent += 1;
+        }
+        if exponent > 127 {
+            return sign | 0x7f80_0000;
+        }
+        let encoded_exponent = u32::try_from(exponent + 127).unwrap_or_default() << 23;
+        let encoded_fraction = u32::try_from(rounded - (1_u64 << 23)).unwrap_or_default();
+        sign | encoded_exponent | encoded_fraction
+    } else if exponent < -150 {
+        sign
+    } else {
+        let shift = u32::try_from(-(exponent + 97)).unwrap_or_default();
+        let rounded = round_shift_right_even(significand, shift);
+        sign | u32::try_from(rounded).unwrap_or_default()
+    }
+}
+
+/// Narrow a binary64 carrier to its nearest-even binary32 value without `as`.
+fn narrow_f64(value: f64) -> f32 {
+    f32::from_bits(f64_to_f32_bits(value))
+}
+
 /// Build one result cell value under the result kind, applying the store width.
-#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+#[allow(clippy::cast_precision_loss)]
 fn lift_result_value(arena: &Arena, kind: i64, float: Option<f64>, int: Option<i128>) -> Value {
     let overflow =
         move || -> ! { trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW) };
@@ -2476,7 +2532,7 @@ fn lift_result_value(arena: &Arena, kind: i64, float: Option<f64>, int: Option<i
             let value = float.or_else(|| int.map(|wide| wide as f64));
             let value = value.unwrap_or_else(|| trap(arena, "tensor lift element type mismatch"));
             let value = if kind == device::DENSE_KIND_F32 {
-                f64::from(value as f32)
+                f64::from(narrow_f64(value))
             } else {
                 value
             };
@@ -2602,7 +2658,7 @@ unsafe extern "C" fn tensor_map(arena: *const Arena, handle: i64, op: i64, kind:
                 };
                 match (output_kind, result) {
                     (Some(DenseKind::F32), Value::Float(value)) if !matches!(op, 101 | 103) => {
-                        Value::Float(f64::from(value as f32))
+                        Value::Float(f64::from(narrow_f64(value)))
                     }
                     (Some(DenseKind::U32), Value::Int(value)) if value >= 0 => {
                         Value::UInt(u64::from(
@@ -2628,13 +2684,12 @@ unsafe extern "C" fn tensor_map(arena: *const Arena, handle: i64, op: i64, kind:
 /// Publish cells whose result-width policy has already been applied by `lift_result_value`.
 /// F32 cells can be packed directly: asking `from_values_exact` to prove them again adds
 /// a full scan, while keeping an inexact result boxed would violate the declared width.
-#[allow(clippy::cast_possible_truncation)]
 fn lift_result_tensor(arena: &Arena, data: Vec<Value>, kind: DenseKind, shape: Vec<i64>) -> Tensor {
     if kind == DenseKind::F32 {
         let values = data
             .into_iter()
             .map(|value| match value {
-                Value::Float(value) => value as f32,
+                Value::Float(value) => narrow_f64(value),
                 _ => trap(arena, "tensor lift element type mismatch"),
             })
             .collect();

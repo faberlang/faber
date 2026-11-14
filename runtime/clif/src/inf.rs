@@ -279,11 +279,9 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_float(
 ) -> f64 {
     let value = unsafe { big(value) };
     match width {
-        1 | 3 =>
-        {
-            #[allow(clippy::cast_possible_truncation)]
-            f64::from(to_f64_round_to_odd(value) as f32)
-        }
+        1 | 3 => f64::from(f32::from_bits(super::f64_to_f32_bits(to_f64_round_to_odd(
+            value,
+        )))),
         2 => {
             if value
                 .abs()
@@ -488,7 +486,6 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_to_bytes(
 /// # Safety
 ///
 /// `list` is a live runtime list of byte cells.
-#[allow(clippy::cast_possible_truncation)] // byte-cell payloads are the raw low eight bits
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_inf_from_bytes(
     arena: *const super::Arena,

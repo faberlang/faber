@@ -15,6 +15,11 @@ use crate::package::LIBRARY_CACHE_BUILDS;
 use crate::package::mir::run_package_on_cpu_device_session;
 
 #[test]
+fn clif_device_bridge_does_not_suppress_possible_truncation() {
+    assert!(!include_str!("clif_device.rs").contains("clippy::cast_possible_truncation"));
+}
+
+#[test]
 fn genus_field_tags_resolve_scalar_alias_chains() {
     use radix_types::{DefId, NumericWidth, Primitive, Type, TypeTable};
 
@@ -533,8 +538,13 @@ fn floating_result_cells_round_only_f32_and_keep_ieee_values() {
         let arena = unsafe { &*pointer.cast::<Arena>() };
         for value in [
             1.0 / 3.0,
+            1.0 + 2.0_f64.powi(-24),
+            1.0 + 3.0 * 2.0_f64.powi(-24),
             0.0,
             -0.0,
+            2.0_f64.powi(-149),
+            2.0_f64.powi(-150),
+            -2.0_f64.powi(-150),
             f64::from(f32::from_bits(1)),
             f64::from(f32::from_bits(1)) / 2.0,
             f64::from(f32::MAX) * 2.0,
