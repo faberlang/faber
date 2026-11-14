@@ -97,6 +97,17 @@ codegen-units = 256
 [profile.dev.package.radix-mir]
 opt-level = 1
 
+[profile.dev.package.cranelift-codegen]
+# This optimizer runs on every JIT invocation, even in a development build.
+# Leave debug assertions enabled, as for the compiler pipeline below.
+opt-level = 1
+
+[profile.dev.package.radix-mir-clif]
+# `run` now JIT-compiles host and tensor code on the execution path. Optimize
+# the lowering driver too, not only the front end and the reference runner;
+# generated native code keeps its independent Cranelift speed settings.
+opt-level = 1
+
 [profile.dev.package.radix-mir-runner]
 opt-level = 1
 
