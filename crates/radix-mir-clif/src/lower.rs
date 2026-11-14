@@ -130,7 +130,9 @@ pub struct StructMeta {
     /// Optional types by function/zero-based parameter index. Absence retains the declared type;
     /// presence makes the parameter cross and live as that optional box.
     pub optional_params: FxHashMap<(MirFunctionId, usize), MirType>,
-    /// MIR handler routes to refuse: native conversations cannot dispatch them.
+    /// MIR handler routes for which a native handler body was resolved.
+    pub handler_targets: FxHashMap<String, MirFunctionId>,
+    /// MIR handler routes to refuse when no native handler body was resolved.
     pub handler_routes: FxHashSet<String>,
     /// Capture layouts by program-local environment ID; required by closure operations.
     pub environments: FxHashMap<MirClosureEnvironmentId, MirClosureEnvironment>,
@@ -725,6 +727,8 @@ struct FunctionLower<'f, 'a> {
     arena: Option<Value>,
     collector: Option<Value>,
     function_kind: FunctionKind,
+    /// Static conversation route → handler function IDs known to this function.
+    sermo_handlers: FxHashMap<Slot, MirFunctionId>,
     /// Slots physically holding shared-cell lists rather than their semantic content.
     cells: handroll::FxHashSet<Slot>,
     /// Next scratch temp ID, maintained above declared temps by `closure.rs`.
@@ -849,6 +853,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             values: FxHashMap::default(),
             refs: FxHashMap::default(),
             function_refs: FxHashMap::default(),
+            sermo_handlers: FxHashMap::default(),
             collector: None,
             function_kind: if function.is_generator {
                 FunctionKind::Generator

@@ -1716,11 +1716,124 @@ fn registered_call_handler_refuses_before_opening_a_native_conversation() {
         ["true", "false", "none", "tuple"].map(str::to_owned),
         &structs,
     )
-    .expect_err("a registered Faber handler cannot be served without a CLIF handler table");
+    .expect_err("a handler route without a resolved body remains fail-closed");
     assert_eq!(
         error.shape,
         "Faber handler conversation route (no CLIF handler dispatch table)"
     );
+}
+
+#[test]
+fn resolved_call_handler_lowers_to_a_native_conversation_and_direct_call() {
+    let mut types = TypeTable::new();
+    let handle = conversation_handle(&mut types);
+    let text = ty(&types, Primitive::Textus);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let mut interner = Interner::new();
+    let route = interner.intern("salutatio:saluta");
+    let opener = interner.intern("munde");
+    let handler_name = interner.intern("saluta");
+    let mut program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, handle), local(1, text)],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::SermoOpen,
+                vec![MirOperand::Constant(MirConstant::String(route))],
+                Some(MirPlace::local(MirLocalId(0))),
+                handle,
+            ),
+            runtime_call(
+                MirIntrinsic::SermoSetOpener,
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Constant(MirConstant::String(opener)),
+                ],
+                None,
+                vacuum,
+            ),
+            runtime_call(
+                MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: handle,
+                    target_ty: text,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(1))),
+                text,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    program.functions[0].id = MirFunctionId(1);
+    let handler = MirFunction {
+        id: MirFunctionId(0),
+        source: Some(radix_hir::DefId(7)),
+        name: Some(handler_name),
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: text,
+            mode: MirParamMode::Owned,
+            span: sample_span(),
+        }],
+        locals: vec![local(0, text)],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(0),
+                )))),
+                span: sample_span(),
+            },
+            span: sample_span(),
+        }],
+        return_ty: text,
+        error_ty: Some(text),
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: sample_span(),
+    };
+    program.functions.push(handler);
+    let mut structs = StructMeta::default();
+    structs.handler_routes.insert("salutatio:saluta".to_owned());
+    structs
+        .handler_targets
+        .insert("salutatio:saluta".to_owned(), MirFunctionId(0));
+    let object = emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(1)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &structs,
+    )
+    .expect("a resolved static handler and its text reply lower");
+    for name in [
+        "__faber_clif_v1_sermo_open_handler",
+        "__faber_clif_v1_sermo_set_handler_reply",
+        "__faber_clif_v1_sermo_set_handler_error",
+    ] {
+        assert!(
+            object
+                .bytes
+                .windows(name.len())
+                .any(|window| window == name.as_bytes()),
+            "the object references {name}"
+        );
+    }
 }
 
 /// A callee whose parameter 0 is a plain `number` the metadata marks optional, plus an entry

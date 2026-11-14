@@ -408,6 +408,8 @@ struct Slot {
     conversation: Conversation,
     /// The materialization fault. A later unit records leaf faults here.
     fault: Option<Fault>,
+    /// Exact alternate-exit text from a statically dispatched Faber handler.
+    handler_error: Option<String>,
 }
 
 /// The process-global conversation table. Handles combine a run generation
@@ -497,6 +499,7 @@ fn slot(table: &mut ConversationTable, handle: i64) -> Option<&mut Slot> {
 fn reopen(slot: &mut Slot, opener: &[Opener]) {
     slot.conversation = Conversation::open(slot.conversation.route()).with_opener(opener);
     slot.fault = None;
+    slot.handler_error = None;
 }
 
 /// Reopen a slot on explicit leaf arguments (the decoded valor payload).
@@ -504,6 +507,7 @@ fn reopen_arguments(slot: &mut Slot, arguments: Vec<Arg>, echo_list: bool) {
     slot.conversation = Conversation::open(slot.conversation.route()).with_arguments(arguments);
     slot.conversation.echo_list = echo_list;
     slot.fault = None;
+    slot.handler_error = None;
 }
 
 /// The positional leaf arguments a boxed opener payload carries.
@@ -689,8 +693,97 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_open(
     let slot = arena.put_drop(Slot {
         conversation: Conversation::open(route),
         fault: None,
+        handler_error: None,
     });
     table.register(slot)
+}
+
+/// Open a conversation owned by a statically dispatched Faber handler.
+///
+/// # Safety
+///
+/// When it is not null, `route` must point at `route_len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_sermo_open_handler(
+    arena: *const super::Arena,
+    route: *const u8,
+    route_len: i64,
+) -> i64 {
+    let Ok(length) = usize::try_from(route_len) else {
+        return 0;
+    };
+    if route.is_null() {
+        return 0;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(route, length) };
+    let Ok(route) = std::str::from_utf8(bytes) else {
+        return 0;
+    };
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let slot = arena.put_drop(Slot {
+        conversation: Conversation::open(route),
+        fault: None,
+        handler_error: None,
+    });
+    table.register(slot)
+}
+
+/// Cache a statically executed handler's scalar reply for normal materialization.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_set_handler_reply(
+    _arena: *const super::Arena,
+    handle: i64,
+    tag: i32,
+    bits: i64,
+) {
+    let reply = match tag {
+        super::TAG_INT => Reply::Int(bits),
+        super::TAG_FLOAT | super::TAG_FLOAT32 => Reply::Float(f64::from_bits(bits.cast_unsigned())),
+        super::TAG_BOOL => Reply::Bool(bits != 0),
+        super::TAG_TEXT | super::TAG_CHAR => Reply::Str(unsafe {
+            super::text_str(super::text_bytes(bits as *const u8)).into_owned()
+        }),
+        super::TAG_UNIT => Reply::Unit,
+        _ => return,
+    };
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(open) = slot(&mut table, handle) else {
+        return;
+    };
+    open.conversation.served = Some(Ok(reply));
+    open.fault = None;
+    open.handler_error = None;
+}
+
+/// Cache a statically executed handler's textual alternate exit.
+///
+/// # Safety
+///
+/// `message` must be null or a valid live runtime text handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_sermo_set_handler_error(
+    _arena: *const super::Arena,
+    handle: i64,
+    message: *const u8,
+) {
+    let message = if message.is_null() {
+        String::new()
+    } else {
+        unsafe { super::text_str(super::text_bytes(message)).into_owned() }
+    };
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(open) = slot(&mut table, handle) else {
+        return;
+    };
+    open.conversation.served = None;
+    open.handler_error = Some(message);
+    open.fault = None;
 }
 
 /// Reopen conversation `handle` with `nihil` as its only opener value.
@@ -791,7 +884,11 @@ fn record<T>(
     open: &mut Slot,
     materialize: impl FnOnce(&mut Conversation) -> Result<T, Fault>,
 ) -> Result<T, Fault> {
-    let served = materialize(&mut open.conversation);
+    let served = if let Some(message) = &open.handler_error {
+        Err(Fault::closed(LeafErrorKind::Unavailable, message))
+    } else {
+        materialize(&mut open.conversation)
+    };
     match &served {
         Ok(_) => open.fault = None,
         Err(fault) => open.fault = Some(fault.clone()),
@@ -1197,11 +1294,19 @@ pub extern "C" fn __faber_clif_v1_sermo_fault_message(
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let message = match slot(&mut table, handle).and_then(|open| open.fault.clone()) {
-        Some(fault) if fault.path().is_empty() => fault.kind_name().to_owned(),
-        Some(fault) => format!("{} {}", fault.kind_name(), fault.path()),
-        None => String::new(),
-    };
+    let message = slot(&mut table, handle)
+        .and_then(|open| {
+            open.handler_error.clone().or_else(|| {
+                open.fault.clone().map(|fault| {
+                    if fault.path().is_empty() {
+                        fault.kind_name().to_owned()
+                    } else {
+                        format!("{} {}", fault.kind_name(), fault.path())
+                    }
+                })
+            })
+        })
+        .unwrap_or_default();
     super::text_new(arena, message.as_bytes())
 }
 
@@ -1216,6 +1321,10 @@ pub extern "C" fn __faber_clif_v1_sermo_drain(_arena: *const super::Arena, handl
     let Some(open) = slot(&mut table, handle) else {
         return;
     };
+    if let Some(message) = open.handler_error.clone() {
+        open.fault = Some(Fault::closed(LeafErrorKind::Unavailable, &message));
+        return;
+    }
     match open.conversation.unit() {
         Ok(()) => open.fault = None,
         Err(fault) => open.fault = Some(fault),
@@ -1230,7 +1339,7 @@ pub extern "C" fn __faber_clif_v1_sermo_failed(_arena: *const super::Arena, hand
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     match slot(&mut table, handle) {
-        Some(open) if open.fault.is_none() => 0,
+        Some(open) if open.fault.is_none() && open.handler_error.is_none() => 0,
         _ => 1,
     }
 }

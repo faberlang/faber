@@ -433,7 +433,7 @@ fn rectangular_transpose_copies_all_cells_and_checks_descriptor_sizes() {
     for axes in [[0, 3], [2, 0], [0, 0]] {
         let (status, output) = run_shaped(Probe::Transpose, &[], 0, &axes);
         assert_eq!(status[0], abi::STATUS_OK);
-        assert!(output.is_empty());
+        assert_eq!(output, Vec::<f32>::new());
     }
 }
 

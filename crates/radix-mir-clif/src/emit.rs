@@ -155,8 +155,22 @@ fn prepare(
     // Nullable declarations keep their plain semantic field type in the validation metadata.
     // Widen only the backend's copy, preserving existing IDs while allowing option allocation.
     let mut table = types.clone();
-    // Both nominal structs and variants are runtime records. Their definition IDs remain
-    // the keys, while the validation context's field order keeps layout and display aligned.
+    // The route registry names source definitions, while CLIF dispatch needs program-local IDs.
+    // Keep only unique, actually lowered handlers; unresolved/imported handlers fail closed.
+    let handler_targets = validation
+        .ad_routes
+        .iter()
+        .filter_map(|(route, source)| {
+            let mut handlers = program
+                .functions
+                .iter()
+                .filter(|function| function.source == Some(*source));
+            let (Some(handler), None) = (handlers.next(), handlers.next()) else {
+                return None;
+            };
+            Some((route.clone(), handler.id))
+        })
+        .collect();
     let mut structs = StructMeta {
         order: validation
             .struct_field_order
@@ -184,8 +198,8 @@ fn prepare(
             .map(|(def, variants)| (*def, variants.clone()))
             .collect(),
         optional_params: handroll::FxHashMap::default(),
-        // Membership lets lowering refuse MIR handler dispatch without pretending that the
-        // native runtime can register those bodies or propagate their alternate exits.
+        // Native direct calls implement local routes; unresolved entries remain fail-closed.
+        handler_targets,
         handler_routes: validation.ad_routes.keys().cloned().collect(),
         environments: validation
             .closure_environments

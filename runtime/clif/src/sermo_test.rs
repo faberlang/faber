@@ -48,6 +48,7 @@ fn sermo_handles_are_run_scoped() {
     let first_slot = first_arena.put_drop(Slot {
         conversation: Conversation::open("tempus:nunc"),
         fault: None,
+        handler_error: None,
     });
     let stale_handle = table.register(first_slot);
     assert!(stale_handle > 0);
@@ -61,6 +62,7 @@ fn sermo_handles_are_run_scoped() {
     let second_slot = second_arena.put_drop(Slot {
         conversation: Conversation::open("tempus:monotonicum"),
         fault: None,
+        handler_error: None,
     });
     let current_handle = table.register(second_slot);
     assert!(current_handle > 0);
@@ -74,6 +76,42 @@ fn sermo_handles_are_run_scoped() {
         "tempus:monotonicum"
     );
     // The arena, not this test, owns and destroys this Slot.
+}
+
+#[test]
+fn static_faber_handler_reply_and_error_are_cached_as_conversation_outcomes() {
+    let arena = crate::test_arena_ptr();
+    let route = b"fixture:clif-handler";
+    let handle = unsafe {
+        super::__faber_clif_v1_sermo_open_handler(
+            arena,
+            route.as_ptr(),
+            i64::try_from(route.len()).unwrap(),
+        )
+    };
+    assert!(handle > 0);
+
+    let reply = crate::text_new(arena, b"salve");
+    super::__faber_clif_v1_sermo_set_handler_reply(arena, handle, crate::TAG_TEXT, reply as i64);
+    let materialized =
+        super::__faber_clif_v1_sermo_materialize_text(arena, handle, std::ptr::null());
+    assert_eq!(
+        unsafe { crate::text_str(crate::text_bytes(materialized)) },
+        "salve"
+    );
+    assert_eq!(super::__faber_clif_v1_sermo_failed(arena, handle), 0);
+
+    let failure = crate::text_new(arena, b"bad 4");
+    unsafe { super::__faber_clif_v1_sermo_set_handler_error(arena, handle, failure) };
+    assert!(
+        super::__faber_clif_v1_sermo_materialize_text(arena, handle, std::ptr::null(),).is_null()
+    );
+    assert_eq!(super::__faber_clif_v1_sermo_failed(arena, handle), 1);
+    let message = super::__faber_clif_v1_sermo_fault_message(arena, handle);
+    assert_eq!(
+        unsafe { crate::text_str(crate::text_bytes(message)) },
+        "bad 4"
+    );
 }
 
 #[test]

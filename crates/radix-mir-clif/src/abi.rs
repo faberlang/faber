@@ -1698,6 +1698,28 @@ pub const SERMO_OPEN: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I64],
     ret: Some(I64),
 };
+/// Open a conversation for a statically registered Faber route. Unlike `SERMO_OPEN`, the
+/// route need not belong to the shared host-leaf registry: the generated caller invokes its
+/// registered handler and seeds the cached reply or error before materialization.
+pub const SERMO_OPEN_HANDLER: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_open_handler",
+    params: &[Ptr, I64],
+    ret: Some(I64),
+};
+/// Store a statically executed route handler reply: (handle, value tag, payload bits).
+/// Supported tags are the scalar reply tags plus unit; subsequent materialization uses the
+/// same cache and fault path as native leaf replies.
+pub const SERMO_SET_HANDLER_REPLY: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_set_handler_reply",
+    params: &[I64, I32, I64],
+    ret: None,
+};
+/// Store a Faber handler's textual alternate exit as the conversation's failure message.
+pub const SERMO_SET_HANDLER_ERROR: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_set_handler_error",
+    params: &[I64, Ptr],
+    ret: None,
+};
 /// Reopen a conversation on `nihil` as its only opener value: (handle) -> unit.
 /// Discards the cached reply and recorded fault. An unknown handle is a no-op.
 pub const SERMO_SET_OPENER_NIL: RuntimeSymbol = RuntimeSymbol {
@@ -2648,7 +2670,10 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     FORMAT_INF,
     FORMAT_INS,
     SERMO_OPEN,
+    SERMO_OPEN_HANDLER,
     SERMO_TEXT,
+    SERMO_SET_HANDLER_REPLY,
+    SERMO_SET_HANDLER_ERROR,
     SERMO_SET_OPENER_NIL,
     SERMO_SET_OPENER_I64,
     SERMO_SET_OPENER_VALOR,

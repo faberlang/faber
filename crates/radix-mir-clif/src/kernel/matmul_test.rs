@@ -399,7 +399,11 @@ fn mixed_bf16_products_use_two_byte_weights_and_checked_shapes() {
             );
             let (status, output) = run_with_codec(vector, returned, BadInput::Truncated, true);
             assert_eq!(status[0], abi::STATUS_FATAL);
-            assert!(output.iter().all(|value| *value == 99.0));
+            assert!(
+                output
+                    .iter()
+                    .all(|value| value.to_bits() == 99.0_f32.to_bits())
+            );
             let (status, output) = run_with_codec(vector, returned, BadInput::ZeroInner, true);
             assert_eq!(status[0], abi::STATUS_OK);
             assert!(output.iter().all(|value| *value == 0.0));

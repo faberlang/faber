@@ -480,6 +480,7 @@ const TAG_INS: i32 = 17;
 const TAG_TENSOR: i32 = 19;
 /// A flattened dense tensor carried by `valor`; unlike `TAG_TENSOR`, the payload is a List.
 const TAG_TENSOR_VALUE: i32 = 22;
+const TAG_UNIT: i32 = 20;
 
 /// A runtime map, set, or ledger: tagged key/value entries in insertion order.
 /// Ledgers additionally preserve that order in equality and dynamic display.
