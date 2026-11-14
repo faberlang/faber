@@ -1395,11 +1395,8 @@ impl FunctionLower<'_, '_> {
                 let retagged = self
                     .call_runtime(&abi::LIST_RETAG, &[value, tag])?
                     .ok_or_else(|| Decline::new("retag result"))?;
-                let failed = self.over_capacity(
-                    value,
-                    capacity,
-                    "lista conversion exceeds the bounded capacity",
-                )?;
+                let failed =
+                    self.over_capacity(value, capacity, trap_text::LIST_TO_BOUNDED_FAILED)?;
                 (retagged, failed, Rep::List)
             }
             Seq::Encode(width) => {
@@ -1492,9 +1489,9 @@ impl FunctionLower<'_, '_> {
                         )
                 );
                 let failure = if bounded_bytes_failure {
-                    "list<b8> to bounded list<b8> conversion failed"
+                    trap_text::BYTES_TO_BOUNDED_FAILED
                 } else {
-                    "lista conversion exceeds the bounded capacity"
+                    trap_text::LIST_TO_BOUNDED_FAILED
                 };
                 let failed = self.over_capacity(value, capacity, failure)?;
                 (copied, failed, Rep::List)
@@ -2929,7 +2926,7 @@ impl FunctionLower<'_, '_> {
                 value,
                 Some((
                     over,
-                    Failure::Static("textus to bounded textus conversion failed"),
+                    Failure::Static(trap_text::TEXTUS_TO_BOUNDED_TEXTUS_FAILED),
                 )),
                 Rep::Text,
             )

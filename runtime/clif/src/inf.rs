@@ -9,7 +9,7 @@
 use super::magnus::{Magnus, MagnusError, Radix};
 use super::{exact_trap, exit_trap, text_new};
 use crate::arena::ArenaPointer;
-use radix_runtime_contract::trap::TrapKind;
+use radix_runtime_contract::trap::{TrapKind, text as trap_text};
 use std::cmp::Ordering;
 
 fn make(arena: *const super::Arena, value: Magnus) -> *const u8 {
@@ -194,10 +194,10 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_binary(
         2 => a * b,
         3 => a
             .div_floor(b)
-            .unwrap_or_else(|_| exact_trap("numerus division failed")),
+            .unwrap_or_else(|_| exact_trap(trap_text::NUMERUS_DIVISION_FAILED)),
         4 => a
             .mod_floor(b)
-            .unwrap_or_else(|_| exact_trap("numerus division failed")),
+            .unwrap_or_else(|_| exact_trap(trap_text::NUMERUS_DIVISION_FAILED)),
         5 => a.shl_by(b).unwrap_or_else(|error| match error {
             MagnusError::NegativeShift => exact_trap("negative shift count"),
             _ => exact_trap("inf size exhausted in shift"),

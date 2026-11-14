@@ -464,7 +464,7 @@ impl FunctionLower<'_, '_> {
     }
 
     pub(super) fn unsigned_div(&mut self, a: Value, b: Value, remainder: bool) -> Lowered<Value> {
-        self.unsigned_div_with_message(a, b, remainder, "numerus division failed")
+        self.unsigned_div_with_message(a, b, remainder, trap_text::MODULUS_DIVISION_FAILED)
     }
 
     /// Unsigned quotient or remainder with a caller-specific zero-divisor diagnostic.
@@ -548,7 +548,7 @@ impl FunctionLower<'_, '_> {
                         a,
                         b,
                         *op == MirBinOp::Mod,
-                        "modulus division failed",
+                        trap_text::MODULUS_DIVISION_FAILED,
                     )?,
                     MirBinOp::BitAnd => self.builder.ins().band(a, b),
                     MirBinOp::BitOr => self.builder.ins().bor(a, b),
@@ -780,6 +780,12 @@ impl FunctionLower<'_, '_> {
         cap: bool,
         narrow: bool,
     ) -> Lowered<(Value, Rep)> {
+        let division_failure =
+            if self.operand_word_width(lhs).is_some() || self.operand_word_width(rhs).is_some() {
+                trap_text::MODULUS_DIVISION_FAILED
+            } else {
+                trap_text::NUMERUS_DIVISION_FAILED
+            };
         let (mut a, a_rep) = self.scalar_wide(lhs)?;
         let (mut b, b_rep) = self.scalar_wide(rhs)?;
         let modular_operand = [lhs, rhs].into_iter().any(|operand| {
@@ -844,8 +850,8 @@ impl FunctionLower<'_, '_> {
                 self.builder.ins().iconst(types::I64, 0)
             };
             let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
-            self.trap_if(is_zero, "modulus division failed")?;
-            return self.int_binary(op, a, b, cap);
+            self.trap_if(is_zero, trap_text::MODULUS_DIVISION_FAILED)?;
+            return self.int_binary(op, a, b, cap, division_failure);
         }
         if matches!(
             (a_rep, b_rep),
@@ -865,11 +871,11 @@ impl FunctionLower<'_, '_> {
                         let mask = self.builder.ins().iconst(types::I64, (1i64 << shift) - 1);
                         self.builder.ins().band(a, mask)
                     }
-                    _ => return self.int_binary(op, a, b, cap),
+                    _ => return self.int_binary(op, a, b, cap, division_failure),
                 };
                 return Ok((computed, Rep::Int));
             }
-            return self.int_binary(op, a, b, cap);
+            return self.int_binary(op, a, b, cap, division_failure);
         }
         if a_rep == Rep::Int {
             a = self.narrow(a)?;
@@ -923,7 +929,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("mixed-representation operands"));
         }
         match a_rep {
-            Rep::Int => self.int_binary(op, a, b, cap),
+            Rep::Int => self.int_binary(op, a, b, cap, division_failure),
             Rep::Float => self.float_binary(op, a, b, narrow),
             Rep::Bool => self.bool_binary(op, a, b),
             Rep::Text => self.text_binary(op, a, b),
@@ -1038,6 +1044,7 @@ impl FunctionLower<'_, '_> {
         a: Value,
         b: Value,
         cap: bool,
+        division_failure: &'static str,
     ) -> Lowered<(Value, Rep)> {
         // Operand width matters: `(max + 1) % 1000` has a narrow result type but a wide dividend.
         if wide::arithmetic(op) && (cap || self.is_wide(a) || self.is_wide(b)) {
@@ -1048,8 +1055,14 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Add => (self.checked_add(a, b)?, Rep::Int),
             MirBinOp::Sub => (self.checked_sub(a, b)?, Rep::Int),
             MirBinOp::Mul => (self.checked_mul(a, b)?, Rep::Int),
-            MirBinOp::Div => (self.floor_div(a, b, false)?, Rep::Int),
-            MirBinOp::Mod => (self.floor_div(a, b, true)?, Rep::Int),
+            MirBinOp::Div => (
+                self.floor_div_with_message(a, b, false, division_failure)?,
+                Rep::Int,
+            ),
+            MirBinOp::Mod => (
+                self.floor_div_with_message(a, b, true, division_failure)?,
+                Rep::Int,
+            ),
             MirBinOp::BitAnd => (self.builder.ins().band(a, b), Rep::Int),
             MirBinOp::BitOr => (self.builder.ins().bor(a, b), Rep::Int),
             MirBinOp::BitXor => (self.builder.ins().bxor(a, b), Rep::Int),
@@ -1339,12 +1352,6 @@ impl FunctionLower<'_, '_> {
     /// Emit the shared number-overflow trap.
     pub(super) fn overflow_guard(&mut self, flag: Value) -> Lowered<()> {
         self.trap_if(flag, trap_text::NUMERUS_OVERFLOW)
-    }
-
-    /// Guard zero, substitute safe divisor for -1, then adjust to floor. Guarded negation checks
-    /// `MIN / -1` even for remainder.
-    pub(super) fn floor_div(&mut self, a: Value, b: Value, remainder: bool) -> Lowered<Value> {
-        self.floor_div_with_message(a, b, remainder, "numerus division failed")
     }
 
     /// Perform floor division using a caller-specific zero-divisor diagnostic.

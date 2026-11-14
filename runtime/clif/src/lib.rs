@@ -347,7 +347,7 @@ pub extern "C" fn __faber_clif_v1_wide_div(
 ) -> i64 {
     let (a, b) = (join_wide(a_low, a_high), join_wide(b_low, b_high));
     if b == 0 {
-        exact_trap("numerus division failed");
+        exact_trap(trap_text::NUMERUS_DIVISION_FAILED);
     }
     let quotient = a / b;
     let floored = if a % b != 0 && ((a < 0) != (b < 0)) {

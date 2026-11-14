@@ -12,6 +12,11 @@ impl FunctionLower<'_, '_> {
         if let Some(error) = self.pending_shape_error.take() {
             let zero = self.builder.ins().iconst(types::I64, 0);
             let failed = self.builder.ins().icmp(IntCC::NotEqual, error, zero);
+            let failing = self.builder.create_block();
+            self.builder.set_cold_block(failing);
+            let next = self.builder.create_block();
+            self.builder.ins().brif(failed, failing, &[], next, &[]);
+            self.builder.switch_to_block(failing);
             self.trap_with_text(error)?;
             self.builder.switch_to_block(next);
         }

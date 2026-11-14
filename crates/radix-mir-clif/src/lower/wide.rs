@@ -1058,7 +1058,7 @@ impl FunctionLower<'_, '_> {
     fn floor_div_exact(&mut self, a: Value, b: Value, remainder: bool) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
-        self.trap_if(is_zero, "numerus division failed")?;
+        self.trap_if(is_zero, trap_text::NUMERUS_DIVISION_FAILED)?;
         let minus_one = self.builder.ins().iconst(types::I64, -1);
         let is_minus_one = self.builder.ins().icmp(IntCC::Equal, b, minus_one);
         // Divide by 1 where the divisor is -1: sdiv would trap on i64::MIN,
