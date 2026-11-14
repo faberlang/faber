@@ -706,6 +706,7 @@ pub(crate) fn run_package_on_opened_cluster<H: radix_mir_runner::Host + ?Sized>(
     host: &mut H,
     collect_stats: bool,
 ) -> Result<DeviceSessionRun, DeviceSessionFailure> {
+    let device = (opened.device.class(), *opened.device.capabilities());
     let session = radix_device_core::session::DeviceSession::from_opened(opened)
         .map_err(|error| vec![super::host_factory::host_error_diagnostic(&error)])?;
     let admit_ns = elapsed_nanoseconds(admission_started.elapsed())
@@ -717,6 +718,7 @@ pub(crate) fn run_package_on_opened_cluster<H: radix_mir_runner::Host + ?Sized>(
         receipt,
         admit_ns,
         trace_kernels: false,
+        device,
     };
     run_package_with_admitted_session(config, input, admitted, host, collect_stats)
 }
@@ -934,6 +936,12 @@ pub(crate) struct AdmittedDeviceSession {
     pub(crate) admit_ns: u64,
     /// Whether to capture kernel calls instead of applying successful entry exit handling.
     pub(crate) trace_kernels: bool,
+    /// The opened device's class and capabilities, which select the KIR
+    /// target its kernels are printed for.
+    pub(crate) device: (
+        radix_device_core::backend::DeviceClass,
+        radix_device_core::discovery::DeviceCapabilities,
+    ),
 }
 
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
@@ -1008,6 +1016,7 @@ pub(crate) fn open_device_session(
         DeviceClass::Backend(DeviceBackend::Amd) => DeviceImageBackend::Amd,
         DeviceClass::Cpu => DeviceImageBackend::Cpu,
     };
+    let device = (opened.device.class(), *opened.device.capabilities());
     let session =
         DeviceSession::from_opened(opened).map_err(|error| vec![host_error_diagnostic(&error)])?;
     let admit_ns = elapsed_nanoseconds(admit_start.elapsed())
@@ -1018,6 +1027,7 @@ pub(crate) fn open_device_session(
         receipt: receipt.render(),
         admit_ns,
         trace_kernels: false,
+        device,
     })
 }
 
@@ -1164,7 +1174,10 @@ pub(crate) fn session_dispatcher(
     }
 
     let AdmittedDeviceSession {
-        session, backend, ..
+        session,
+        backend,
+        device,
+        ..
     } = admitted;
     let image_start = Instant::now();
     let cuda = matches!(
@@ -1315,8 +1328,10 @@ on the CPU device",
     let read_maps = std::mem::take(&mut image.read_maps);
     let identity_sums = std::mem::take(&mut image.identity_sums);
     let fusions = std::mem::take(&mut image.fusions);
+    let emissions = std::mem::take(&mut image.emissions);
     let units: Vec<radix_mir::KernelUnit> =
         image.kernels.into_iter().map(|(_, unit)| unit).collect();
+    let units_for_kir = units.clone();
     let dispatcher_start = Instant::now();
     let fused_entries = fusions
         .iter()
@@ -1371,6 +1386,27 @@ on the CPU device",
         .borrow_mut()
         .set_partition_facts(read_maps, identity_sums);
     dispatcher.borrow_mut().set_reduce_fusions(fusions);
+    // Row kernels whose launch KIR owns: printed for the opened device's
+    // target, one module per class (launch ownership, design unit 5).
+    #[cfg(all(feature = "device", feature = "mir-metal"))]
+    if matches!(
+        backend,
+        super::device::DeviceImageBackend::Metal | super::device::DeviceImageBackend::MetalSpanned
+    ) {
+        let kir_units = super::device::kir_row_units(
+            &units_for_kir,
+            &emissions,
+            &lowered.device_function_metadata,
+            device,
+        )
+        .map_err(|message| vec![mir_diag(input, message)])?;
+        dispatcher
+            .borrow_mut()
+            .set_kir_units(kir_units)
+            .map_err(|message| vec![mir_diag(input, message)])?;
+    }
+    #[cfg(not(all(feature = "device", feature = "mir-metal")))]
+    let _ = (device, &emissions, &units_for_kir);
     if matches!(
         backend,
         super::device::DeviceImageBackend::MetalSpanned
