@@ -618,7 +618,6 @@ fn extended_tensor_arithmetic_keeps_floor_signs_broadcasts_and_exact_extrema() {
                 (5, 0, vec![7, -7, -i64::MAX]),
                 (7, i64::MAX - 1, vec![i64::MAX - 1, i64::MAX - 1, i64::MAX]),
                 (8, -8, vec![-8, -8, -8]),
-                (9, 0, vec![7, 7, i64::MAX]),
             ] {
                 let result = tensor_arithmetic(
                     arena,
@@ -638,6 +637,15 @@ fn extended_tensor_arithmetic_keeps_floor_signs_broadcasts_and_exact_extrema() {
                     expected
                 );
             }
+            let absolute = tensor_map(arena, source, 0, device::DENSE_KIND_I64);
+            let actual = tensor_flatten(arena, absolute, abi::TAG_INT as i32);
+            assert_eq!(
+                list_cells(arena, actual)
+                    .into_iter()
+                    .map(|(_, bits)| bits)
+                    .collect::<Vec<_>>(),
+                [7, 7, i64::MAX]
+            );
             let result = tensor_arithmetic(
                 arena,
                 6,
