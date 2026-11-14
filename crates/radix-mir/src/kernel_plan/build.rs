@@ -959,10 +959,9 @@ fn rms_norm_runtime_const_facts(
     axis: u64,
 ) -> Option<(u32, Dim, MirLocalId, Dim)> {
     let args = transformer_statement_args(function, MirCollectionOp::TensorRmsNorm)?;
-    if args.len() != 4 {
-        return None;
-    }
-    let epsilon_bits = match literal_const_operand(function, &args[2]) {
+    let call = super::RowCall::of(MirCollectionOp::TensorRmsNorm, args)?;
+    let (epsilon, gamma) = (call.epsilon?, call.gamma?);
+    let epsilon_bits = match literal_const_operand(function, epsilon) {
         Some(MirConstant::Float(epsilon)) => {
             #[allow(clippy::cast_possible_truncation)]
             let epsilon = epsilon as f32;
@@ -973,7 +972,7 @@ fn rms_norm_runtime_const_facts(
         }
         Some(_) => return None,
         None => {
-            let epsilon_local = crate::read_analysis::operand_local(&args[2])?;
+            let epsilon_local = crate::read_analysis::operand_local(epsilon)?;
             let epsilon_ty = crate::local_ty::local_ty(function, epsilon_local)?;
             if !validation
                 .layouts
@@ -986,12 +985,12 @@ fn rms_norm_runtime_const_facts(
         }
     };
     let norm_dim = *dims.get(usize::try_from(axis).ok()?)?;
-    let gamma_ty = crate::local_ty::operand_local_ty(function, &args[3])?;
+    let gamma_ty = crate::local_ty::operand_local_ty(function, gamma)?;
     let gamma_dims = crate::tensor_type::tensor_dims(gamma_ty, validation).ok()?;
     if gamma_dims.len() != 1 || !affine_extent_agrees(gamma_dims[0], norm_dim) {
         return None;
     }
-    let gamma_local = crate::read_analysis::operand_local(&args[3])?;
+    let gamma_local = crate::read_analysis::operand_local(gamma)?;
     Some((epsilon_bits, norm_dim, gamma_local, gamma_dims[0]))
 }
 
@@ -1857,10 +1856,8 @@ fn layer_norm_const_facts(
     axis: u64,
 ) -> Option<u32> {
     let args = transformer_statement_args(function, MirCollectionOp::TensorLayerNorm)?;
-    if args.len() < 3 || args.len() > 5 {
-        return None;
-    }
-    let epsilon_bits = match literal_const_operand(function, &args[2]) {
+    let epsilon = super::RowCall::of(MirCollectionOp::TensorLayerNorm, args)?.epsilon?;
+    let epsilon_bits = match literal_const_operand(function, epsilon) {
         Some(MirConstant::Float(epsilon)) => {
             // WHY: the recipe stores operation-precision f32 bits; reject
             // overflow and positive underflow after IEEE-754 narrowing, as
@@ -1874,7 +1871,7 @@ fn layer_norm_const_facts(
         }
         Some(_) => return None,
         None => {
-            let epsilon_local = crate::read_analysis::operand_local(&args[2])?;
+            let epsilon_local = crate::read_analysis::operand_local(epsilon)?;
             let epsilon_ty = crate::local_ty::local_ty(function, epsilon_local)?;
             if !validation
                 .layouts
@@ -2023,10 +2020,9 @@ fn rms_norm_const_facts(
     axis: u64,
 ) -> Option<(u32, u64, MirLocalId)> {
     let args = transformer_statement_args(function, MirCollectionOp::TensorRmsNorm)?;
-    if args.len() != 4 {
-        return None;
-    }
-    let epsilon_bits = match literal_const_operand(function, &args[2]) {
+    let call = super::RowCall::of(MirCollectionOp::TensorRmsNorm, args)?;
+    let (epsilon, gamma) = (call.epsilon?, call.gamma?);
+    let epsilon_bits = match literal_const_operand(function, epsilon) {
         Some(MirConstant::Float(epsilon)) => {
             // WHY: the device recipe stores the operation-precision f32 bits;
             // reject overflow and underflow after IEEE-754 narrowing.
@@ -2039,7 +2035,7 @@ fn rms_norm_const_facts(
         }
         Some(_) => return None,
         None => {
-            let epsilon_local = crate::read_analysis::operand_local(&args[2])?;
+            let epsilon_local = crate::read_analysis::operand_local(epsilon)?;
             let epsilon_ty = crate::local_ty::local_ty(function, epsilon_local)?;
             if !validation
                 .layouts
@@ -2057,14 +2053,14 @@ fn rms_norm_const_facts(
     let norm_dim = dims[norm_index];
     // Gamma must scale each coordinate of the normalized row; any other
     // rank or width would require a different indexing recipe.
-    let gamma_ty = crate::local_ty::operand_local_ty(function, &args[3])?;
+    let gamma_ty = crate::local_ty::operand_local_ty(function, gamma)?;
     let Ok(gamma_dims) = crate::tensor_type::tensor_literal_dims(gamma_ty, validation) else {
         return None;
     };
     if gamma_dims.len() != 1 || gamma_dims[0] != norm_dim {
         return None;
     }
-    let gamma_local = crate::read_analysis::operand_local(&args[3])?;
+    let gamma_local = crate::read_analysis::operand_local(gamma)?;
     Some((epsilon_bits, norm_dim, gamma_local))
 }
 
