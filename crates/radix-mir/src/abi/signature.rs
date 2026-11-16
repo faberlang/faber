@@ -405,6 +405,22 @@ pub fn grid_reduce_helper_tensors(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
 ) -> Vec<MirLocalId> {
+    grid_reduce_capture_tensors(function, validation, true)
+}
+
+/// The tensor parameters a whole-grid reduction captures into its term and
+/// key helpers, alias-resolved, once each, in encounter order.
+///
+/// With `only_indexed`, a capture is kept only when the helper's index summary
+/// lists it as an unproven read (or no summary exists): the bounds-metadata
+/// set `grid_reduce_helper_tensors` returns. Without it, every direct tensor
+/// capture is kept, which is the set whose run-time extents a helper needs to
+/// linearize any index, proven or not.
+fn grid_reduce_capture_tensors(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+    only_indexed: bool,
+) -> Vec<MirLocalId> {
     let Some((thread, _)) = grid_reduce_node(function) else {
         return Vec::new();
     };
@@ -454,7 +470,8 @@ pub fn grid_reduce_helper_tensors(
             _ => None,
         };
         for (capture, operand) in args.iter().skip(start).take(count).enumerate() {
-            if let Some(indexed) = indexed
+            if only_indexed
+                && let Some(indexed) = indexed
                 && !indexed.iter().any(|position| *position as usize == capture)
             {
                 continue;
@@ -900,6 +917,7 @@ fn append_tensor_extent_resources(
     if collected.non_parameter_operand {
         return Err(MirAbiError::new(ERR_KERNEL_TENSOR_EXTENT_OPERAND));
     }
+    collect_grid_reduce_capture_reads(function, validation, &mut collected.reads);
     let scan = scan_node(function);
     if collected.reads.is_empty() && scan.is_none() {
         return Ok(());
@@ -1011,6 +1029,42 @@ fn append_tensor_extent_resources(
             .push(runtime_extent_resource(binding, extent_ty));
     }
     Ok(())
+}
+
+/// Collect the run-time axes of tensors a whole-grid reduction's term or key
+/// helper indexes at rank two or more.
+///
+/// A helper indexes a captured tensor with its own coordinates (`key[[i, j]]`),
+/// so it needs that tensor's trailing extents to linearize the index, as a scan
+/// capture does. The kernel body never reads them as `TensorExtent` values, so
+/// without this the signature binds extents only for tensors the body names,
+/// and a capture that shares the source's run-time shape has none. Rank-one
+/// captures linearize without an extent and add nothing. Literal axes add
+/// nothing. Every tensor capture counts, including one whose reads are proven
+/// in range and so carry no bounds metadata: the offset still needs the extent.
+fn collect_grid_reduce_capture_reads(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+    reads: &mut Vec<(MirLocalId, u32)>,
+) {
+    for local in grid_reduce_capture_tensors(function, validation, false) {
+        let Some(ty) = crate::local_ty::local_ty(function, local) else {
+            continue;
+        };
+        let Ok(dims) = crate::tensor_type::tensor_dims(ty, validation) else {
+            continue;
+        };
+        if dims.len() < 2 {
+            continue;
+        }
+        for (axis, dim) in dims.iter().enumerate() {
+            if matches!(dim, crate::tensor_type::Dim::Runtime)
+                && let Ok(axis) = u32::try_from(axis)
+            {
+                reads.push((local, axis));
+            }
+        }
+    }
 }
 
 /// Collect dynamic axes consumed by pointwise tensor operations. Runtime

@@ -960,7 +960,9 @@ pub enum MirProjection {
     /// list or text, or each axis extent of a tensor for its own coordinate.
     /// Same meaning and same operand as `Index`; a consumer may omit the
     /// bounds check and must never derive a proof of its own. Only checker
-    /// proofs reach it; a consumer that ignores proofs treats it as `Index`.
+    /// proofs, or index arithmetic in range by construction (the kernel
+    /// shift-view rewrite's clamped or wrapped base reads), reach it; a
+    /// consumer that ignores proofs treats it as `Index`.
     ProvenIndex(MirOperand),
     /// Zero-based literal vector lane; validity depends on the vector's declared width.
     VectorLane(u8),

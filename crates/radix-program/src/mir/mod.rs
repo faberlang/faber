@@ -881,6 +881,10 @@ mod generic_field_argument_link_tests;
 mod local_module_device_metadata_tests;
 
 #[cfg(test)]
+#[path = "imported_grouped_reduction_link_test.rs"]
+mod imported_grouped_reduction_link_tests;
+
+#[cfg(test)]
 #[path = "helper_order_device_test.rs"]
 mod helper_order_device_tests;
 
