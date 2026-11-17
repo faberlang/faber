@@ -416,8 +416,9 @@ fn rewrite_block(
                     continue;
                 }
                 *presentation = nested_presentation;
+                let index_ty = types.primitive(crate::Primitive::Numerus);
                 let (unrolled, acc_final) =
-                    emit_unrolled_lanes(presentation, &ready, interner, ids);
+                    emit_unrolled_lanes(presentation, &ready, interner, ids, index_ty);
                 freeze_accumulators(block, &acc_final);
                 // Only code after the splice may read the last generated binding. Earlier
                 // reads still refer to the original accumulator and precede all lane updates.
@@ -493,8 +494,9 @@ fn rewrite_block(
                     errors.push(decline(ready.span, causa));
                 } else {
                     *presentation = nested_presentation;
+                    let index_ty = types.primitive(crate::Primitive::Numerus);
                     let (unrolled, acc_final) =
-                        emit_unrolled_lanes(presentation, &ready, interner, ids);
+                        emit_unrolled_lanes(presentation, &ready, interner, ids, index_ty);
                     // WHY: the loop is the tail, so every statement precedes it
                     // and keeps reading the accumulator's own definition; the
                     // lane-final defs exist only inside the unrolled block.
@@ -2033,6 +2035,7 @@ fn emit_unrolled_lanes(
     ready: &ReadyUnroll,
     interner: &mut Interner,
     ids: &mut IdGen,
+    index_ty: TypeId,
 ) -> (Vec<HirStatement>, FxHashMap<DefId, DefId>) {
     let mut acc_current: FxHashMap<DefId, DefId> = ready
         .accumulators
@@ -2076,7 +2079,9 @@ fn emit_unrolled_lanes(
             let index = HirExpression {
                 id: ids.next_hir(),
                 kind: index_kind,
-                ty: None,
+                // MIR tensor reads need the scalar coordinate type to construct their list ABI.
+                // Keep this generated rank-1 index typed even though its literal child is synthetic.
+                ty: ready.coordinate_defs.is_empty().then_some(index_ty),
                 span: source.span,
             };
             let element = HirExpression {
