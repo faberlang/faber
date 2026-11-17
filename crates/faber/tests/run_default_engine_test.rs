@@ -2288,7 +2288,7 @@ main {
 fn assert_grouped_reduction_fallback_refused(source: &str, name: &str) {
     let dir = tempfile::tempdir().expect("scratch");
     let entry = dir.path().join(format!("{name}.fab"));
-    fs::write(&entry, source).expect("write retired reduction");
+    fs::write(&entry, source).expect("write refused grouped reduction");
     for device in ["reference", "cpu", "metal"] {
         let result = outcome(faber().args(["run", "--device", device]).arg(&entry));
         assert_eq!(result.status, Some(65), "{name} {device}: {result:?}");
@@ -2297,11 +2297,7 @@ fn assert_grouped_reduction_fallback_refused(source: &str, name: &str) {
             result
                 .stderr
                 .lines()
-                .any(|line| line.starts_with("error[PARSE030:reducta_identity_retired]")),
-            "{name} {device}: {result:?}"
-        );
-        assert!(
-            result.stderr.contains("coalesce"),
+                .any(|line| line.starts_with("error[SEM010:reducta_group_op_unsupported]")),
             "{name} {device}: {result:?}"
         );
     }
@@ -2320,8 +2316,8 @@ fn assert_grouped_extrema_fallbacks_refused() {
     }
 }
 
-/// Grouped extrema refuse their retired fallback clauses by name, for f32 and
-/// i32 terms. The permitted bodiless sum still spans many workgroups and keeps
+/// Grouped extrema stay refused with a following `coalesce` (it applies to the
+/// whole result and cannot fill an empty bucket), for f32 and i32 terms. The permitted bodiless sum still spans many workgroups and keeps
 /// its empty bucket and exact dyadic reference comparison on Metal.
 #[test]
 fn grouped_extrema_refuse_fallbacks_and_bodiless_sums_run_on_metal() {

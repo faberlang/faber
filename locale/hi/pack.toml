@@ -5084,4 +5084,4 @@ help = 'Reduction के परिणाम प्रकार वाला `{ve
 
 [diagnostics.PARSE030.issues.reducta_identity_retired]
 message = "reduction में `{keyword}` fallback clause को हटा दिया गया है"
-help = "clause हटाएँ और सिद्ध करें कि अधिकतम या न्यूनतम का स्रोत खाली नहीं है"
+help = "पहले स्रोत को समाप्त करें (`at [...]`, body या कोष्ठकों से); तब reduction के बाद `{keyword}` उसके परिणाम पर लागू होता है"

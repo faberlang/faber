@@ -6633,7 +6633,7 @@ help = "return a boolean value from the reduction body"
 
 [diagnostics.SEM010.issues.reducta_nullable_result_requires_coalesce]
 message = "this reduction can produce no value"
-help = "use a reduction over a provably non-empty source when a plain result is required; reduction coalesce clauses are retired"
+help = "follow the reduction with `coalesce` to give a plain value, or reduce over a provably non-empty source"
 
 [diagnostics.SEM010.issues.reducta_group_key_not_integer]
 message = "a grouped reduction key must be an integer"
@@ -6641,4 +6641,4 @@ help = "return an integer key from the grouping expression"
 
 [diagnostics.PARSE030.issues.reducta_identity_retired]
 message = "the reduction `{keyword}` fallback clause has been retired"
-help = "remove the clause and prove that any maximum or minimum source is non-empty"
+help = "end the source first (with `at [...]`, a body, or parentheses); `{keyword}` after the reduction then applies to its result"

@@ -5073,4 +5073,4 @@ help = 'Dùng giá trị `{vel}` có kiểu kết quả của phép rút gọn.'
 
 [diagnostics.PARSE030.issues.reducta_identity_retired]
 message = "mệnh đề dự phòng `{keyword}` của phép rút gọn đã bị loại bỏ"
-help = "bỏ mệnh đề này và chứng minh nguồn của phép lấy cực đại hoặc cực tiểu không rỗng"
+help = "hãy kết thúc nguồn trước (bằng `at [...]`, một thân, hoặc dấu ngoặc); khi đó `{keyword}` sau phép rút gọn áp dụng cho kết quả của nó"

@@ -402,11 +402,15 @@ Before writing any loop, check whether a dedicated construct states the intent:
   (`corpus/reference/concept/summa/extrema-no-coalesce.fab`). An expression operand
   stays parenthesized: `reduce via max from (row ⊙ scale)`. A reduction
   body can use `at [...]` coordinates. Empty-possible shapes return `T ∪ none`;
-  a plain result requires a provably non-empty source. Reduction `coalesce`
-  clauses and direct call-site coalescing of a reduction are retired and
-  refused by name (`corpus/reference/reject/reducta-coalesce-en/`). A symbolic
-  `size` alone includes zero; do not specialize a many-shape kernel merely to
-  evade the missing non-empty named-length bound.
+  `coalesce v` after the finished reduction gives a plain value, and `v` is used
+  only when the source is empty: it never seeds the fold
+  (`corpus/behavior/reduction/coalesce-after-a-maximum-fills-only-an-empty-source/`).
+  The reduction owns no fallback slot; `coalesce` is the ordinary operator on its
+  result (ruling 2026-11-12). End a bodiless source before it (`at [i]`, a body,
+  or parentheses): `reduce via max from xs coalesce v` is refused by name until
+  the `each` closer lands. Over a provably non-empty source the result is plain,
+  so `coalesce` there is refused as on any plain value
+  (`corpus/reference/reject/reducta-coalesce-en/`).
 - Best index over a list → use the twin method instead of a hand-rolled scan.
   Library code now calls the twin directly (`logits.argmax() coalesce 0`);
   the scan it replaced looked like this:
@@ -444,9 +448,9 @@ Before writing any loop, check whether a dedicated construct states the intent:
   NaN behavior is aligned with `reduce via max from`'s implemented fold: NaN
   never wins while a number participates, and an all-NaN source keeps index 0.
   `argmin()` mirrors `argmax()` for the least value.
-- Mathematical identities are not authored reduction fallback clauses.
-  `reduce via max from xs coalesce -∞` is retired, just like `coalesce 0.0`;
-  parenthesizing the reduction does not restore it. For finite/NaN detection,
+- Empty-source fallback for a max → `reduce via max from xs at [i] coalesce -∞`.
+  Use `-∞`, not `0.0`, when the result feeds a further max: `max(x, -∞) = x`. The
+  fallback is used only for an empty source either way. For finite/NaN detection,
   read the bit fields through `x ↦ b32 ↦ u32`
   (`corpus/reference/conversio/finite/finite-nan.fab`), not `x ≢ x`.
 - Dot/matmul/outer/elementwise → the tensor glyphs (`·` `⊗` `⊙` `⊘` `×`, see the

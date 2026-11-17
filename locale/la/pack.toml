@@ -6070,7 +6070,7 @@ help = "valorem logicum e corpore reductionis redde"
 
 [diagnostics.SEM010.issues.reducta_nullable_result_requires_coalesce]
 message = "haec reductio nullum valorem reddere potest"
-help = "utere fonte certo non vacuo si exitus non optionalis requiritur; clausula vel in reductione ablata est"
+help = "post reductionem `vel` adde ut valorem simplicem des, aut fonte certo non vacuo utere"
 
 [diagnostics.SEM010.issues.reducta_group_key_not_integer]
 message = "clavis reductionis gregatae integer esse debet"
@@ -6078,4 +6078,4 @@ help = "clavem integram e sententia gregationis redde"
 
 [diagnostics.PARSE030.issues.reducta_identity_retired]
 message = "clausula fallback `{keyword}` in reductione ablata est"
-help = "remove the clause and prove that any maximum or minimum source is non-empty"
+help = "fontem prius claude (per `apud [...]`, corpus, aut parentheses); tum `{keyword}` post reductionem ad exitum eius pertinet"

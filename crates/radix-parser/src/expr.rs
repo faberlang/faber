@@ -1029,13 +1029,11 @@ impl Parser {
         let mut left = self.parse_unary_inner()?;
 
         while self.check_keyword_ident(TokenKind::Vel) {
-            let mut operand = &left;
-            while let ExprKind::Paren(inner) = &operand.kind {
-                operand = inner;
-            }
-            if self.reducta_source_at == Some(self.expression_contexts)
-                || matches!(operand.kind, ExprKind::Reducta(_))
-            {
+            // A `vel` directly inside an unparenthesized reduction source is refused: without a
+            // closer the parser cannot tell the source's coalesce from one on the reduction's
+            // result. A `vel` after a complete reduction is this ordinary operator (ruling
+            // 2026-11-12, item 5).
+            if self.reducta_source_at == Some(self.expression_contexts) {
                 return Err(self.reducta_identity_retired_error(self.current_span()));
             }
             self.advance();
@@ -2239,7 +2237,7 @@ impl Parser {
                 self.parse_primary()?
             } else {
                 // GRAMMAR: group_key := unary. A trailing `vel` is not
-                // part of the key and is refused below as a retired clause.
+                // part of the key: it coalesces the reduction's result.
                 self.parse_unary_inner()?
             };
             Some(Box::new(group))
@@ -2262,11 +2260,9 @@ impl Parser {
         } else {
             (AstMutability::Immutable, None, None)
         };
-        if self.is_keyword_key("vel") {
-            return Err(self.reducta_identity_retired_error(self.current_span()));
-        }
-        // Source coalescing remains available inside explicit parentheses;
-        // unparenthesized coalescing was refused at the source's expression depth.
+        // A following `vel` is the ordinary coalesce operator on the reduction's result,
+        // parsed by the caller; the reduction owns no identity slot. Source coalescing remains
+        // available inside explicit parentheses.
         let identity = None;
         Ok(Expr {
             id: self.next_id(),

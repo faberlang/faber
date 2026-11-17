@@ -191,34 +191,19 @@ main {
     print p_count(a, g)
 }
 ";
-    // Bucket 2 never receives an element: sum 0, count 0. Retired fallback
-    // clauses must not be used to seed a grouped extremum's empty bucket.
+    // Bucket 2 never receives an element: sum 0, count 0. A `coalesce` after a reduction
+    // applies to its result and never seeds a grouped extremum's empty bucket.
     assert_thread_equals_plain(source, &["[9.0, 12.0, 0.0]", "[2, 2, 0]", "[9.0, 12.0, 0.0]", "[2, 2, 0]"]);
 }
 
 #[test]
-fn thread_empty_source_refuses_coalesce_and_preserves_none_and_count() {
-    for thread in ["thread lane ", ""] {
-        let source = format!(
-            "@ kernel\n@ public\nfn maximum(tf32[0] a) → f32 {{\n    return reduce via max from a at [i] {thread}let s {{ return s }} coalesce 7.5\n}}\nmain {{}}\n"
-        );
-        let diagnostics = match analyze_prepared_program_name(&session(), "retired-empty.fab", &english(&source)) {
-            Ok(_) => panic!("an empty reduction's retired fallback must be refused"),
-            Err(diagnostics) => diagnostics,
-        };
-        let diagnostic = diagnostics
-            .iter()
-            .find(|diagnostic| diagnostic.issue() == Some("reducta_identity_retired"))
-            .unwrap_or_else(|| panic!("missing named refusal: {diagnostics:?}"));
-        assert_eq!(diagnostic.code, Some("PARSE030"));
-        assert!(
-            diagnostic
-                .args
-                .iter()
-                .any(|arg| arg.name == "keyword" && arg.value == "coalesce")
-        );
-    }
+fn thread_empty_source_yields_the_coalesce_default_or_none() {
     let source = r"
+@ kernel
+@ public
+fn t_max(tf32[0] a) → f32 {
+    return reduce via max from a at [i] thread lane let s { return s } coalesce 7.5
+}
 @ kernel
 @ public
 fn t_argmax(tf32[0] a) → i32 ∪ none {
@@ -229,6 +214,9 @@ fn t_argmax(tf32[0] a) → i32 ∪ none {
 fn t_count(tf32[0] a) → i32 {
     return reduce via count from a at [i] thread lane let s { return s ≻ 0.0 }
 }
+fn p_max(tf32[0] a) → f32 {
+    return reduce via max from a at [i] let s { return s } coalesce 7.5
+}
 fn p_argmax(tf32[0] a) → int ∪ none {
     return reduce via argmax from a at [i] let s { return s }
 }
@@ -237,13 +225,15 @@ fn p_count(tf32[0] a) → int {
 }
 main {
     let tf32[0] a ← empty
+    print t_max(a)
     print t_argmax(a)
     print t_count(a)
+    print p_max(a)
     print p_argmax(a)
     print p_count(a)
 }
 ";
-    assert_thread_equals_plain(source, &["none", "0", "none", "0"]);
+    assert_thread_equals_plain(source, &["7.5", "none", "0", "7.5", "none", "0"]);
 }
 
 #[test]

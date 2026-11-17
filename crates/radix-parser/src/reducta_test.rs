@@ -68,21 +68,24 @@ fn reduction_node_owns_optional_clauses_and_body() {
 }
 
 #[test]
-fn reduction_fallback_clause_is_rejected_by_name() {
+fn a_bare_source_vel_is_refused_but_a_finished_reduction_takes_the_operator() {
+    // Ruling 2026-11-12 item 5: `vel` after a finished reduction is the general operator.
+    assert!(
+        parse_program_la("functio t(tensor<fractus, [4]> xs) → fractus { redde reducta via maxima ex xs vel 0.5 }")
+            .errors
+            .iter()
+            .any(|error| error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "reducta_identity_retired")),
+        "a bare-source `vel` is refused by name"
+    );
     for source in [
-        "functio t(tensor<fractus, [4]> xs) → fractus { redde reducta via maxima ex xs vel 0.5 }",
         "functio grouped(tensor<fractus, [4]> w, tensor<numerus, [4]> k) → tensor<fractus, [3]> { redde reducta via maxima ex w apud [i] pro [k[i]] vel 0.5 }",
         "functio with_body(tensor<fractus, [4]> xs) → fractus { redde reducta via maxima ex xs sit s { redde s } vel 0.5 }",
     ] {
         let result = parse_program_la(source);
-        assert!(
-            result.errors.iter().any(|error| error
-                .args
-                .iter()
-                .any(|arg| { arg.name == "issue" && arg.value == "reducta_identity_retired" })),
-            "expected named retired-identity error for {source:?}, got {:?}",
-            result.errors
-        );
+        assert!(result.errors.is_empty(), "{source:?}: {:?}", result.errors);
     }
 }
 
@@ -177,7 +180,7 @@ fn scan_refuses_the_first_operator() {
 }
 
 #[test]
-fn no_reduction_operator_accepts_a_fallback_clause() {
+fn no_reduction_operator_owns_a_fallback_clause() {
     for op in [
         "summa",
         "factum",
@@ -190,22 +193,41 @@ fn no_reduction_operator_accepts_a_fallback_clause() {
         "numeratio",
         "prima",
     ] {
+        let bare = format!("reducta via {op} ex xs vel 0");
+        assert!(
+            parse_program_la(&bare).errors.iter().any(|error| error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "reducta_identity_retired")),
+            "{bare}: a bare-source `vel` is refused by name"
+        );
         for tail in [
-            "vel 0",
             "apud [i] vel 0",
-            "sit x { redde x } vel",
+            "sit x { redde x } vel 0",
             "apud [i] filum f sit x { redde x } vel 0",
-            "pro [0] sit x { redde x } vel 0",
         ] {
             let source = format!("reducta via {op} ex xs {tail}");
             let result = parse_program_la(&source);
+            let program = result
+                .program
+                .as_ref()
+                .unwrap_or_else(|| panic!("{source}: {:?}", result.errors));
+            assert!(result.errors.is_empty(), "{source}: {:?}", result.errors);
+            let StmtKind::Expr(statement) = &program.statements[0].kind else {
+                panic!("{source}: expected an expression statement");
+            };
+            let ExprKind::Binary(coalesce) = &statement.expr.kind else {
+                panic!(
+                    "{source}: expected the general coalesce, got {:?}",
+                    statement.expr.kind
+                );
+            };
+            let ExprKind::Reducta(reduction) = &coalesce.lhs.kind else {
+                panic!("{source}: expected the reduction on the left");
+            };
             assert!(
-                result.errors.iter().any(|error| error
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "reducta_identity_retired")),
-                "{source}: {:?}",
-                result.errors
+                reduction.identity.is_none(),
+                "{source}: the reduction owns no fallback"
             );
         }
     }

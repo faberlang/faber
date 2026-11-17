@@ -4,8 +4,8 @@ kind = "reject"
 locale = "en"
 category = "reduction"
 grammar = ["reducta_expr", "reducta_op", "reducta_body", "apud_clause"]
-summary = "The retired reduction coalesce clause is refused by name, not reinterpreted as a call-site fallback."
-diagnostics = ["PARSE030:reducta_identity_retired"]
+summary = "Coalesce after a reduction is the general operator; a maximum over a literal non-empty shape is plain, so coalescing it is refused as on any plain value."
+diagnostics = ["SEM010:expression_type_mismatch"]
 
 [case.expect]
 check_only = true

@@ -245,11 +245,12 @@ impl FunctionBuilder<'_> {
         )
     }
 
-    /// Lower a selected coalesce as a grid reduction with an inactive-lane identity operand.
+    /// Lower a coalesce over a device reduction as one reduction node whose identity operand is
+    /// the coalesce's right side: the selected grid region, or a reduction nested in a lane loop.
     ///
     /// `reduction` must be the direct reduction on the left, `identity` the right side, and `expr`
     /// the analyzed outer expression supplying the result type/span. Callers must supply an
-    /// ungrouped reduction: this constructs a grid request with no grouping keys. It is not an
+    /// ungrouped reduction: this constructs a request with no grouping keys. It is not an
     /// ordinary optional-value fallback evaluated after the node.
     /// Success returns the materialized node result.
     ///
@@ -261,6 +262,7 @@ impl FunctionBuilder<'_> {
         reduction: &HirExpression,
         identity: &HirExpression,
         expr: &HirExpression,
+        form: MirFilumForm,
     ) -> Option<MirOperand> {
         let HirExpressionKind::Reduction { op, source, coordinates, filum: Some(filum), binding, body, .. } =
             &reduction.kind
@@ -270,7 +272,7 @@ impl FunctionBuilder<'_> {
         self.lower_filum_reduce_expr(
             &super::control::FilumReduceLowering {
                 op: *op,
-                form: MirFilumForm::Grid,
+                form,
                 source,
                 group: None,
                 coordinates,

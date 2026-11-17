@@ -5066,4 +5066,4 @@ help = '請使用與歸約結果型別相符的 `{vel}` 值。'
 
 [diagnostics.PARSE030.issues.reducta_identity_retired]
 message = "歸約中的 `{keyword}` 或取子句已移除"
-help = "刪除此子句，並證明最大值或最小值的來源非空"
+help = "先結束來源（使用 `at [...]`、函式本體或括號）；之後歸約後的 `{keyword}` 作用於其結果"

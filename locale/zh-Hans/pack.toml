@@ -5073,4 +5073,4 @@ help = '请使用与归约结果类型匹配的 `{vel}` 值。'
 
 [diagnostics.PARSE030.issues.reducta_identity_retired]
 message = "归约中的 `{keyword}` 兜底子句已被移除"
-help = "删除此子句，并证明最大值或最小值的来源非空"
+help = "先结束来源（使用 `at [...]`、函数体或括号）；之后归约后的 `{keyword}` 作用于其结果"

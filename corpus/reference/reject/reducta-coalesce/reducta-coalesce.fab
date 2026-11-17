@@ -4,7 +4,7 @@ kind = "reject"
 locale = "la"
 category = "reduction"
 grammar = ["reducta_expr", "reducta_op"]
-summary = "The retired fallback on a first reduction is refused during parsing."
+summary = "A vel straight after a bare reduction source is refused by name: without a closer it cannot be told from a vel on the source."
 diagnostics = ["PARSE030:reducta_identity_retired"]
 
 [case.expect]
