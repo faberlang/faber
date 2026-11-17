@@ -584,6 +584,89 @@ fn vector_tensor_element_reads_decline_on_host() {
 }
 
 #[test]
+fn interval_materialization_builds_a_tensor_through_the_jit_device_bridge() {
+    let mut types = TypeTable::new();
+    let integer_id = types.primitive(Primitive::Numerus);
+    let interval = MirType::semantic(types.intervallum(integer_id));
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(10));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+    let tensor = MirType::semantic(types.tensor_with_shape(integer_id, shape));
+    let list = MirType::semantic(types.array(integer_id));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, interval), local(1, tensor), local(2, list)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Interval { inclusive: false },
+                        ty: interval,
+                        fields: MirAggregateFields::Ordered(vec![
+                            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(0))),
+                            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(10))),
+                        ]),
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::IntervalMaterialize),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(1))),
+                tensor,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorFlatten),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                Some(MirPlace::local(MirLocalId(2))),
+                list,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let route = crate::capability::DeviceRoute::default();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: Some(&route),
+    };
+
+    let object =
+        lower_program(&input).expect("JIT device route lowers interval-to-tensor materialization");
+    for symbol in [
+        crate::abi::INTERVAL_MATERIALIZE.name,
+        crate::abi::device::TENSOR_FROM_FLAT.name,
+        crate::abi::device::TENSOR_FLATTEN.name,
+    ] {
+        assert!(names(&object, symbol), "missing {symbol}");
+    }
+
+    let object_input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: None,
+    };
+    let refusal = lower_program(&object_input).expect_err("object route has no tensor bridge");
+    assert_eq!(refusal.shape, "interval materialized as a non-list");
+}
+
+#[test]
 fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
     let mut types = TypeTable::new();
     let element_id = types.primitive(Primitive::Fractus);
