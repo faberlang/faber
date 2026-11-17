@@ -554,7 +554,8 @@ struct ModuleState<'a> {
     texts: FxHashMap<Vec<u8>, DataId>,
     shims: FxHashMap<MirFunctionId, FuncId>,
     pending_shims: Vec<MirFunctionId>,
-    /// Local functions whose addresses are handed to runtime imports.
+    /// Functions deliberately exposed as runtime-callable entry points (entry shims, not the
+    /// code pointers stored inside Faber function-value objects).
     runtime_addresses: FxHashSet<FuncId>,
     sermo_handles: FxHashSet<TypeId>,
     /// Which functions pass an exact `u64` across a call as its pattern.
@@ -634,8 +635,9 @@ fn check_runtime_boundary(
     runtime_addresses: &FxHashSet<FuncId>,
 ) -> Result<(), Decline> {
     // Imported and exported functions cross a runtime ABI that does not support multiple returns.
-    // Local functions are normally unrestricted; only those passed by address to runtime imports
-    // have the same boundary restriction.
+    // Local functions are unrestricted unless deliberately exposed as runtime-callable entry
+    // points; merely storing their code pointer inside an opaque Faber function value does not
+    // make the runtime invoke them.
     for (id, declaration) in module.declarations().get_functions() {
         let crosses_runtime =
             declaration.linkage != Linkage::Local || runtime_addresses.contains(&id);

@@ -8,6 +8,54 @@ use crate::driver::{AnalyzeRequest, Config, ModuleCompileRequest, Session};
 use crate::test_support::test_session_la;
 use std::path::PathBuf;
 
+#[cfg(feature = "mir-clif")]
+#[test]
+fn failable_closure_with_error_channel_emits_on_clif_jit() {
+    let source = r#"+++ toml
+locale = "en"
+
++++ faber
+main {
+    let (int) → int ⇥ string guard ← int x → int ⇥ string ∴ do {
+        if x ≻ 3 {
+            throw "too big"
+        }
+        return x + 1
+    }
+    do {
+        print guard(5)
+    }
+    catch err {
+        print "caught: §"(err)
+    }
+    do {
+        print guard(2)
+    }
+    catch err {
+        print "caught: §"(err)
+    }
+}
+"#;
+    let runtime_symbols = radix_mir_clif::abi::RUNTIME_SYMBOLS
+        .iter()
+        .map(|symbol| (symbol.name, unused_runtime_symbol as *const u8))
+        .collect();
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::MirClif)
+            .with_latin_locale()
+            .with_dev_locale_root()
+            .with_clif_engine(crate::ClifEngine::Jit(crate::ClifRuntimeTable::new(runtime_symbols))),
+    );
+    let result = compile(&session, "failable_closure.fab", source, ModuleCompileRequest::default());
+    assert!(result.success(), "clif-jit emission failed: {:?}", result.diagnostics);
+    assert!(matches!(result.output, Some(crate::Output::ClifJit(_))));
+}
+
+/// Satisfies JIT import-name resolution only; the generated program is never called.
+#[cfg(feature = "mir-clif")]
+extern "C" fn unused_runtime_symbol() {}
+
 // ── faber roundtrip / annotation ──
 
 #[test]
