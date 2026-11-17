@@ -42,6 +42,47 @@ fn dump_source(source: &str) -> String {
 }
 
 #[test]
+fn air_rank1_tensor_iteration_lowers_and_compiles_for_clif() {
+    let source = r#"
+@ radix { lane = "air" }
+fn tensor_sum(tf32[4] x) → f32 {
+    mut f32 total ← 0.0
+    for from x let value {
+        total ← total + value
+    }
+    return total
+}
+"#;
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let unit = crate::driver::analyze_source(&session, "air-rank1.fab", source, AnalyzeRequest::default())
+        .expect("AIR rank-1 source analysis succeeds");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("AIR rank-1 iteration lowers to validated MIR");
+    let gathers = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.statements)
+        .filter(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorGet)
+            )
+        })
+        .count();
+    assert_eq!(gathers, 4, "each statically unrolled lane reads one tensor element");
+    let result = crate::driver::compile_analyzed(&session, "air-rank1.fab", source, unit);
+    assert!(result.success(), "CLIF compilation failed: {:?}", result.diagnostics);
+    assert!(
+        matches!(result.output, Some(crate::Output::ClifObject(_))),
+        "expected a CLIF object for the declaration-only AIR function"
+    );
+}
+
+#[test]
 fn lowers_decimal_ordering_on_the_shared_scaled_carrier() {
     let dump = dump_source(
         r"
