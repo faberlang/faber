@@ -57,7 +57,7 @@ fn shifted_view_into_an_optional_element_slot_stays_pending() {
 #[test]
 fn shifted_optional_view_resolves_after_a_local_binding_or_coalesce() {
     accepts(&format!(
-        "main {{\n{}\nlet _ pending ← base.shift([1])\nlet tf32[3] wrapped ← pending.edge<wrap>()\nlet tf32[3] filled ← base.shift([1]) coalesce 0.0\nprint wrapped.flatten()\nprint filled.flatten()\n}}",
+        "main {{\n{}\nlet _ pending ← base.shift([1])\nlet tf32[3] wrapped ← pending.edge<wrap>()\nlet tf32[3] filled ← base.shift([1]) coalesce each 0.0\nprint wrapped.flatten()\nprint filled.flatten()\n}}",
         tensor_seed()
     ));
 }

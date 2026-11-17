@@ -361,6 +361,12 @@ impl super::FaberCodegen<'_> {
                 self.write_expr_prec(lhs, lhs_prec, names, surface, writer);
                 writer.write(" ");
                 writer.write(&self.binop_to_faber(*op, surface));
+                // An authored `coalesce each` keeps its modifier.
+                if *op == radix_hir::HirBinOp::Coalesce && self.coalesce_each_ids.contains(&expr.id)
+                {
+                    writer.write(" ");
+                    writer.write(surface.contextual_keyword("singula"));
+                }
                 writer.write(" ");
                 self.write_expr_prec(rhs, op_prec, names, surface, writer);
             }
@@ -1432,6 +1438,11 @@ impl super::FaberCodegen<'_> {
                 if let Some(identity) = identity {
                     writer.write(" ");
                     writer.write(surface.contextual_keyword("vel"));
+                    // A grouped extremum's fill was authored as `coalesce each`.
+                    if self.coalesce_each_ids.contains(&expr.id) {
+                        writer.write(" ");
+                        writer.write(surface.contextual_keyword("singula"));
+                    }
                     writer.write(" ");
                     self.write_expr(identity, names, surface, writer);
                 }

@@ -168,6 +168,8 @@ quilibet = "أي"
 argmaxima = "فهرس_الأكبر"
 argminima = "فهرس_الأصغر"
 prima = "الأول"
+# Element-wise coalesce modifier (`vel singula v`): fill each none cell.
+singula = "فرادى"
 # Sort expression surface (`ordinata via Dir ex source`).
 ordinata = "رتب"
 ascendens = "تصاعدي"
@@ -1833,6 +1835,18 @@ help = "أصلح عقد CLI annotation قبل emit runnable CLI code"
 [diagnostics.SEM010]
 message = "عدم تطابق في النوع"
 help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
+
+[diagnostics.SEM010.issues.tensor_coalesce_requires_each]
+message = "يعمل {vel} على القيمة كاملة، والموتر لا يكون {nihil} أبدًا"
+help = "استخدم `{vel} {singula} v` لملء خلايا الموتر التي قيمتها {nihil}"
+
+[diagnostics.SEM010.issues.coalesce_each_requires_tensor]
+message = "يملأ {vel} {singula} خلايا موتر قد تكون خلاياه {nihil}"
+help = "استخدم {vel} العادي مع قيمة قد تكون هي نفسها {nihil}"
+
+[diagnostics.SEM010.issues.reducta_group_cells_may_be_empty]
+message = "يترك {maxima} أو {minima} المجمّع دلوًا بلا قيمة إذا لم يصله أي عنصر"
+help = "املأ الدلاء الفارغة بـ `{vel} {singula} v`، أو صرّح بأن خلايا النتيجة من النوع `T ∪ {nihil}`"
 
 [diagnostics.SEM010.issues.sort_ref_requires_map]
 message = "`ref` يفرز مفاتيح خريطة، لذا يجب أن يكون المصدر خريطة"

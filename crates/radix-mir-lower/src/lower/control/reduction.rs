@@ -441,8 +441,17 @@ impl FunctionBuilder<'_> {
                 return Some(output);
             }
             if matches!(op, Op::Max | Op::Min) {
+                let Some(identity) = identity.clone() else {
+                    return self.reduction_optional_buckets(
+                        &buckets,
+                        result_ty,
+                        accumulator_ty,
+                        &group_dims,
+                        expr.span,
+                    );
+                };
                 for bucket in &buckets {
-                    self.reduction_empty_identity(bucket, identity.clone()?, accumulator_ty, expr.span);
+                    self.reduction_empty_identity(bucket, identity.clone(), accumulator_ty, expr.span);
                 }
             }
             return self.reduction_tensor(&buckets, result_ty, accumulator_ty, &group_dims, expr.span);
@@ -715,6 +724,54 @@ impl FunctionBuilder<'_> {
             result_ty,
             span,
         ))
+    }
+
+    /// Build a grouped max/min result whose cells are optional: `Some(accumulator)` for a bucket
+    /// an element reached, `none` for one no element reached (ruling 2026-11-16).
+    ///
+    /// `result_ty` must be the bucket tensor with `Option<accumulator_ty>` cells, as the checker
+    /// types a grouped extremum with no empty-bucket fill.
+    fn reduction_optional_buckets(
+        &mut self,
+        buckets: &[ReductionBucket],
+        result_ty: MirType,
+        accumulator_ty: MirType,
+        dims: &[usize],
+        span: Span,
+    ) -> Option<MirOperand> {
+        let cell_ty = MirType::semantic(
+            self.types
+                .find_equal(&Type::Option(accumulator_ty.semantic_id()))?,
+        );
+        let mut cells = Vec::with_capacity(buckets.len());
+        for bucket in buckets {
+            let cell = self.push_temp(cell_ty, span);
+            let seen = self.fresh_block(span);
+            let empty = self.fresh_block(span);
+            let join = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(bucket.seen),
+                    then_block: seen,
+                    else_block: empty,
+                },
+                span,
+            );
+            self.switch_to(seen);
+            let some = self.assign_temp(
+                MirValueKind::Option(MirOptionOp::Some(MirOperand::Temp(bucket.accumulator))),
+                cell_ty,
+                span,
+            );
+            self.assign(MirPlace::temp(cell), some, cell_ty, span);
+            self.terminate_current(MirTerminatorKind::Goto(join), span);
+            self.switch_to(empty);
+            self.assign(MirPlace::temp(cell), MirOperand::Constant(MirConstant::Nil), cell_ty, span);
+            self.terminate_current(MirTerminatorKind::Goto(join), span);
+            self.switch_to(join);
+            cells.push(ReductionBucket { accumulator: cell, ..bucket.clone() });
+        }
+        self.reduction_tensor(&cells, result_ty, cell_ty, dims, span)
     }
 
     /// Replace an unseen bucket's accumulator with the already-evaluated identity.

@@ -189,6 +189,8 @@ quilibet = "any"
 argmaxima = "argmax"
 argminima = "argmin"
 prima = "first"
+# Element-wise coalesce modifier (`vel singula v`): fill each none cell.
+singula = "each"
 # Sort expression surface (`ordinata via Dir ex source`).
 ordinata = "sort"
 ascendens = "asc"
@@ -2779,6 +2781,14 @@ help = "make the fallback match the nullable value's inner type"
 [diagnostics.SEM010.issues.tensor_coalesce_element_nullable_required]
 message = "{vel} on a tensor needs elements that may be nihil"
 help = "use a tensor whose element type is `T ∪ {nihil}`, or drop the {vel}"
+
+[diagnostics.SEM010.issues.tensor_coalesce_requires_each]
+message = "{vel} acts on the whole value, and a tensor is never nihil"
+help = "use `{vel} {singula} v` to fill the tensor's nihil cells"
+
+[diagnostics.SEM010.issues.coalesce_each_requires_tensor]
+message = "{vel} {singula} fills the cells of a tensor whose cells may be nihil"
+help = "use a plain {vel} on a value that may itself be nihil"
 
 [diagnostics.SEM010.issues.common_type_mismatch]
 message = "incompatible types"
@@ -6634,6 +6644,10 @@ help = "return a boolean value from the reduction body"
 [diagnostics.SEM010.issues.reducta_nullable_result_requires_coalesce]
 message = "this reduction can produce no value"
 help = "follow the reduction with `coalesce` to give a plain value, or reduce over a provably non-empty source"
+
+[diagnostics.SEM010.issues.reducta_group_cells_may_be_empty]
+message = "a grouped {maxima} or {minima} leaves a bucket without a value when no element reaches it"
+help = "fill the empty buckets with `{vel} {singula} v`, or declare the result's cells `T ∪ {nihil}`"
 
 [diagnostics.SEM010.issues.reducta_group_key_not_integer]
 message = "a grouped reduction key must be an integer"

@@ -2285,43 +2285,12 @@ main {
     }
 }
 
-fn assert_grouped_reduction_fallback_refused(source: &str, name: &str) {
-    let dir = tempfile::tempdir().expect("scratch");
-    let entry = dir.path().join(format!("{name}.fab"));
-    fs::write(&entry, source).expect("write refused grouped reduction");
-    for device in ["reference", "cpu", "metal"] {
-        let result = outcome(faber().args(["run", "--device", device]).arg(&entry));
-        assert_eq!(result.status, Some(65), "{name} {device}: {result:?}");
-        assert!(result.stdout.is_empty(), "{name} {device}: {result:?}");
-        assert!(
-            result
-                .stderr
-                .lines()
-                .any(|line| line.starts_with("error[SEM010:reducta_group_op_unsupported]")),
-            "{name} {device}: {result:?}"
-        );
-    }
-}
-
-fn assert_grouped_extrema_fallbacks_refused() {
-    for (operator, element, fallback) in [
-        ("max", "f32", "-99.0"),
-        ("min", "f32", "99.0"),
-        ("max", "i32", "0"),
-    ] {
-        let source = format!(
-            "@ kernel\n@ public\nfn extremum(tensor<{element}, [5000]> w, tensor<i32, [5000]> kk) → tensor<{element}, [8]> {{\n    return reduce via {operator} from w at [i] per [kk[i]] coalesce {fallback}\n}}\nmain {{}}\n"
-        );
-        assert_grouped_reduction_fallback_refused(&source, "grouped-extremum-retired");
-    }
-}
-
-/// Grouped extrema stay refused with a following `coalesce` (it applies to the
-/// whole result and cannot fill an empty bucket), for f32 and i32 terms. The permitted bodiless sum still spans many workgroups and keeps
-/// its empty bucket and exact dyadic reference comparison on Metal.
+/// Grouped `max`, `min` and `sum` run on Metal as whole-grid reductions, written without a
+/// `thread lane` term, over enough elements to span many workgroups, with `f32` and `i32` terms
+/// and an empty bucket that takes its `coalesce` value. Every value is a small dyadic, so Metal
+/// matches the reference interpreter to the bit.
 #[test]
-fn grouped_extrema_refuse_fallbacks_and_bodiless_sums_run_on_metal() {
-    assert_grouped_extrema_fallbacks_refused();
+fn grouped_extremum_and_bodiless_reductions_run_on_metal() {
     let stdout = assert_strict_metal_jit_matches_reference(
         r#"@ kernel
 @ public
@@ -2349,6 +2318,24 @@ fn fillk(mut tensor<i32, [5000]> k) → void {
 
 @ kernel
 @ public
+fn top(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via max from w at [i] per [kk[i]] coalesce each -99.0
+}
+
+@ kernel
+@ public
+fn bottom(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via min from w at [i] per [kk[i]] coalesce each 99.0
+}
+
+@ kernel
+@ public
+fn itop(tensor<i32, [5000]> v, tensor<i32, [5000]> kk) → tensor<i32, [8]> {
+    return reduce via max from v at [i] per [kk[i]] coalesce each 0
+}
+
+@ kernel
+@ public
 fn total(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
     return reduce via sum from w at [i] per [kk[i]]
 }
@@ -2360,9 +2347,12 @@ main {
     fillw(mut w)
     fillv(mut v)
     fillk(mut kk)
+    let tensor<f32, [8]> a ← top(w, kk)
+    let tensor<f32, [8]> b ← bottom(w, kk)
+    let tensor<i32, [8]> c ← itop(v, kk)
     let tensor<f32, [8]> d ← total(w, kk)
     for range 0 ‥ 8 let g {
-        print "§ §"(g, d[[g]])
+        print "§ § § § §"(g, a[[g]], b[[g]], c[[g]], d[[g]])
     }
 }
 "#,
@@ -2373,17 +2363,16 @@ main {
         .map(str::to_owned)
         .collect();
     assert_eq!(lines.len(), 8);
-    assert_eq!(lines[7], "7 0.0", "bucket 7 is empty: {lines:?}");
+    assert_eq!(
+        lines[7], "7 -99.0 99.0 0 0.0",
+        "bucket 7 is empty: {lines:?}"
+    );
 }
 
 /// `out ⇇ reduce … per …` and `out ⇇ x.softmax()` in a kernel write straight into the `mut`
 /// output's storage on Metal, as their `return` forms write a fresh output.
 #[test]
 fn copy_into_forms_of_grouped_reductions_and_softmax_run_on_metal() {
-    assert_grouped_reduction_fallback_refused(
-        "@ kernel\n@ public\nfn largest(tensor<f32, [12]> w, mut tensor<f32, [4]> out) → void {\n    out ⇇ reduce via max from w at [i] per [i % 3] coalesce -1.0\n}\nmain {}\n",
-        "grouped-copy-into-retired",
-    );
     let grouped = assert_strict_metal_jit_matches_reference(
         r#"# `out ⇇ reduce … per …` in a kernel is the same whole-grid reduction as
 # `return reduce … per …`: the device writes the buckets straight into the
@@ -2398,17 +2387,25 @@ fn fillw(mut tensor<f32, [12]> w) → void {
 
 @ kernel
 @ public
+fn largest(tensor<f32, [12]> w, mut tensor<f32, [4]> out) → void {
+    out ⇇ reduce via max from w at [i] per [i % 3] coalesce each -1.0
+}
+
+@ kernel
+@ public
 fn totals(tensor<f32, [12]> w, mut tensor<f32, [4]> out) → void {
     out ⇇ reduce via sum from w at [i] per [i % 3]
 }
 
 main {
     mut tensor<f32, [12]> w ← tf32[12] {}
+    mut tensor<f32, [4]> hi ← tf32[4] {}
     mut tensor<f32, [4]> sums ← tf32[4] {}
     fillw(mut w)
+    largest(w, mut hi)
     totals(w, mut sums)
     for range 0 ‥ 4 let g {
-        print "§ §"(g, sums[[g]])
+        print "§ § §"(g, hi[[g]], sums[[g]])
     }
 }
 
@@ -2417,7 +2414,7 @@ main {
     );
     assert_eq!(
         String::from_utf8_lossy(&grouped),
-        "0 3.0\n1 17.0\n2 9.0\n3 0.0\n"
+        "0 1.5 3.0\n1 5.0 17.0\n2 3.0 9.0\n3 -1.0 0.0\n"
     );
     let softmax = assert_strict_metal_jit_matches_reference(
         r#"@ kernel
@@ -2498,16 +2495,16 @@ fn assert_strict_cpu_matches_reference(source: &str, name: &str) -> Vec<u8> {
     reference.stdout
 }
 
-/// Grouped extrema refuse their retired fallback on every engine. Native
-/// CPU grouped sums keep the multi-workgroup/reference and empty-bucket checks,
-/// including the exact sum 1e16 + 1 - 1e16 = 1 without interpreter fallback.
+/// Grouped reductions run natively on the CPU device (no interpreter fallback): `max`, `min`
+/// (f32 and i32) and `sum`, returned or copied into a `mut` output, with and without a
+/// `thread lane` term, with keys read from a tensor or computed, and an empty bucket that takes
+/// its `coalesce` value. A float sum bucket is the exact sum rounded once, the grouped
+/// reduction's law on every device: 1e16 + 1 - 1e16 (in f32 terms) is 1, where a running sum
+/// gives 0. The reference interpreter's host form folds that bucket with a running f32 sum, so
+/// the exact case is checked by value rather than against it (both are within the kernel
+/// tolerance of exact math).
 #[test]
 fn grouped_reductions_run_natively_on_the_strict_cpu_device() {
-    assert_grouped_extrema_fallbacks_refused();
-    assert_grouped_reduction_fallback_refused(
-        "@ kernel\n@ public\nfn widest(tensor<f32, [6]> w) → tensor<f32, [3]> {\n    return reduce via max from w at [i] per [i % 2] coalesce -7.0\n}\nmain {}\n",
-        "grouped-exact-extremum-retired",
-    );
     assert_strict_cpu_matches_reference(
         r#"@ kernel
 @ public
@@ -2535,6 +2532,24 @@ fn fillk(mut tensor<i32, [5000]> k) → void {
 
 @ kernel
 @ public
+fn top(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via max from w at [i] per [kk[i]] coalesce each -99.0
+}
+
+@ kernel
+@ public
+fn bottom(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
+    return reduce via min from w at [i] per [kk[i]] coalesce each 99.0
+}
+
+@ kernel
+@ public
+fn itop(tensor<i32, [5000]> v, tensor<i32, [5000]> kk) → tensor<i32, [8]> {
+    return reduce via max from v at [i] per [kk[i]] coalesce each 0
+}
+
+@ kernel
+@ public
 fn total(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
     return reduce via sum from w at [i] per [kk[i]]
 }
@@ -2546,9 +2561,12 @@ main {
     fillw(mut w)
     fillv(mut v)
     fillk(mut kk)
+    let tensor<f32, [8]> a ← top(w, kk)
+    let tensor<f32, [8]> b ← bottom(w, kk)
+    let tensor<i32, [8]> c ← itop(v, kk)
     let tensor<f32, [8]> d ← total(w, kk)
     for range 0 ‥ 8 let g {
-        print "§ §"(g, d[[g]])
+        print "§ § § § §"(g, a[[g]], b[[g]], c[[g]], d[[g]])
     }
 }
 "#,
@@ -2580,12 +2598,20 @@ fn halves(tensor<f32, [6]> w, mut tensor<f32, [2]> out) → void {
     out ⇇ reduce via sum from w at [i] per [i / 3] thread lane let value { return value }
 }
 
+@ kernel
+@ public
+fn widest(tensor<f32, [6]> w) → tensor<f32, [3]> {
+    return reduce via max from w at [i] per [i % 2] coalesce each -7.0
+}
+
 main {
     mut tensor<f32, [6]> w ← tf32[6] {}
     mut tensor<f32, [2]> h ← tf32[2] {}
     fill(mut w)
     halves(w, mut h)
+    let tensor<f32, [3]> m ← widest(w)
     print "§ §"(h[[0]], h[[1]])
+    print "§ § §"(m[[0]], m[[1]], m[[2]])
 }
 "#,
     )
@@ -2601,7 +2627,7 @@ main {
         lines[0], "1.0 6.0",
         "the first bucket's exact sum is 1: {lines:?}"
     );
-    assert_eq!(lines.len(), 1, "only the exact sum runs: {lines:?}");
+    assert!(lines[1].ends_with(" -7.0"), "bucket 2 is empty: {lines:?}");
 }
 
 /// A native CPU kernel reads a negative `i32` cell as its signed value (the cell load

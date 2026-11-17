@@ -277,8 +277,8 @@ fn same_element_tensor_plus_keeps_its_emitter() {
 #[cfg(feature = "hir-rust")]
 #[test]
 fn rust_admits_scalar_coalesce_over_a_shifted_view() {
-    // The runtime carries `vel` over a nullable-element tensor as `coalesce`.
-    let found = issues(Target::HirRust, "sit tensor<f32, [2]> r ← a.disloco([1]) vel 0.0");
+    // The runtime carries `vel singula` over a nullable-element tensor as `coalesce`.
+    let found = issues(Target::HirRust, "sit tensor<f32, [2]> r ← a.disloco([1]) vel singula 0.0");
     // Only the unused-binding warnings remain: the form type-checks and emits.
     assert!(found.iter().all(|issue| issue == "unused_variable"), "{found:?}");
 }
@@ -286,7 +286,7 @@ fn rust_admits_scalar_coalesce_over_a_shifted_view() {
 #[cfg(feature = "hir-ts")]
 #[test]
 fn typescript_still_rejects_coalesce_over_a_shifted_view() {
-    assert_rejected(Target::HirTypeScript, "sit tensor<f32, [2]> r ← a.disloco([1]) vel 0.0");
+    assert_rejected(Target::HirTypeScript, "sit tensor<f32, [2]> r ← a.disloco([1]) vel singula 0.0");
 }
 
 /// `≡ ≢` between two tensors compare whole values; the runner, the

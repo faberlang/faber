@@ -1994,6 +1994,9 @@ pub enum BinOp {
     // Nullish
     /// Nullish coalescing (`vel`), retaining the fallback as the right operand.
     Coalesce,
+    /// Element-wise coalescing (`vel singula`): each none cell of the left operand becomes the
+    /// right operand. Rewritten by the type checker; never reaches code generation.
+    CoalesceEach,
     // Bitwise
     /// Bitwise conjunction.
     BitAnd,

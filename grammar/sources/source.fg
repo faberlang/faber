@@ -761,6 +761,7 @@ tree_sitter_missing = ["·", "×", "∇", "≺", "≻", "⊗", "⊙", "⊥"]
 # | Boolean | `falsum` | false |
 # | Boolean | `non` | not |
 # | Boolean | `vel` | nullable default |
+# | Boolean | `singula` | element-wise `vel` modifier: fill each nihil cell (en `each`; contextual) |
 # | Boolean | `verum` | true |
 # | Expression | `argmaxima` | argmax reduction operator (en `argmax`) |
 # | Expression | `argminima` | argmin reduction operator (en `argmin`) |
@@ -1577,7 +1578,7 @@ multiplicative_expr := vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' |
 # `vel` is local nullable elimination (`T ∪ nihil vel T → T`), not logical `aut`.
 # It binds tighter than arithmetic so `prefix + item vel ""` is `prefix + (item vel "")`.
 # `velRhs` greedily consumes a following range tail, so `a vel b ‥ c` is `a vel (b ‥ c)`.
-vel_expr   := unary_expr ('vel' vel_rhs)*
+vel_expr   := unary_expr ('vel' 'singula'? vel_rhs)*
 vel_rhs     := unary_expr vel_range_tail?
 vel_range_tail := ('‥' | '…' | 'ante' | 'usque') unary_expr ('per' unary_expr)?
 unary_expr      := ('-' | '¬' | 'non' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr

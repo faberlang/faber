@@ -161,7 +161,13 @@ pub fn lower_expr(lowerer: &mut Lowerer, expr: &Expr) -> HirExpression {
             }
         }
         ExprKind::Ident(ident) => lowerer.lower_nomen(ident),
-        ExprKind::Binary(bin) => lowerer.lower_binarius(bin),
+        ExprKind::Binary(bin) => {
+            // `coalesce each` lowers to the shared `Coalesce` node; the id records the modifier.
+            if bin.op == radix_syntax::BinOp::CoalesceEach {
+                lowerer.presentation.coalesce_each_ids.push(id);
+            }
+            lowerer.lower_binarius(bin)
+        }
         ExprKind::Unary(unary) => lowerer.lower_unarius(unary, id),
         ExprKind::Ternary(ternary) => lowerer.lower_ternary(ternary),
         ExprKind::Call(call) => lowerer.lower_vocare(call, id),
@@ -629,6 +635,7 @@ impl Lowerer<'_> {
             radix_syntax::BinOp::And => HirBinOp::And,
             radix_syntax::BinOp::Or => HirBinOp::Or,
             radix_syntax::BinOp::Coalesce => HirBinOp::Coalesce,
+            radix_syntax::BinOp::CoalesceEach => HirBinOp::Coalesce,
             radix_syntax::BinOp::BitAnd => HirBinOp::BitAnd,
             radix_syntax::BinOp::BitOr => HirBinOp::BitOr,
             radix_syntax::BinOp::BitXor => HirBinOp::BitXor,

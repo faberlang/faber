@@ -1030,8 +1030,15 @@ impl Parser {
 
         while self.check_keyword_ident(TokenKind::Vel) {
             self.advance();
+            // `vel singula v` reaches one level in: each none cell becomes `v`.
+            let op = if self.is_keyword_key("singula") {
+                self.advance();
+                BinOp::CoalesceEach
+            } else {
+                BinOp::Coalesce
+            };
             let right = self.parse_vel_rhs()?;
-            left = self.binary_expr(start, left, BinOp::Coalesce, right)?;
+            left = self.binary_expr(start, left, op, right)?;
         }
 
         Ok(left)

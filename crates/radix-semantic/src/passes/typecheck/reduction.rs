@@ -982,11 +982,9 @@ pub(super) fn check_reduction_expr(
         if matches!(
             op,
             HirReductionOp::ArgMax | HirReductionOp::ArgMin | HirReductionOp::First
-        ) || (matches!(op, HirReductionOp::Max | HirReductionOp::Min) && identity.is_none())
-        {
-            // Positional operators have no per-group meaning, and a grouped
-            // extremum needs the written identity element to seed empty
-            // buckets with.
+        ) {
+            // Positional operators have no per-group meaning. A grouped max/min without a fill
+            // has per-bucket optional results (ruling 2026-11-16), typed below.
             checker.error_issue(
                 SemanticErrorKind::TypeMismatch,
                 "reducta_group_op_unsupported",
@@ -1061,6 +1059,7 @@ pub(super) fn check_reduction_expr(
         op,
         HirReductionOp::Max | HirReductionOp::Min | HirReductionOp::ArgMax | HirReductionOp::ArgMin
     );
+    let identity_absent = identity.is_none();
     if let Some(identity) = identity {
         if !extremum {
             checker.error_issue(
@@ -1102,9 +1101,32 @@ pub(super) fn check_reduction_expr(
         if let Some((_, shape)) = expected_group {
             // The grouped result is the bucket tensor: element types above,
             // shape from the expected bucket. The list type is interned for
-            // the read-only table lowering reads.
-            checker.types.array(result);
-            return checker.types.tensor_with_shape(result, shape);
+            // the read-only table lowering reads. A max/min with no empty-bucket
+            // fill has per-bucket optional cells: a bucket no element reached is
+            // none (ruling 2026-11-16).
+            let cell = if extremum && identity_absent {
+                // A bucket no element reached has no extremum: the cells are optional, and a
+                // destination whose cells cannot be none needs `coalesce each`.
+                if let Some((expected_cell, _)) = expected_group {
+                    let expected_cell = checker.resolve_inferred_type(expected_cell);
+                    if !matches!(
+                        checker.types.get(expected_cell),
+                        Type::Option(_) | Type::Union(_) | Type::Infer(_)
+                    ) && expected_cell != checker.error_type
+                    {
+                        checker.error_issue(
+                            SemanticErrorKind::TypeMismatch,
+                            "reducta_group_cells_may_be_empty",
+                            span,
+                        );
+                    }
+                }
+                checker.types.option(result)
+            } else {
+                result
+            };
+            checker.types.array(cell);
+            return checker.types.tensor_with_shape(cell, shape);
         }
         // No provable bucket: the extent-unknown diagnostic above already
         // names the cause; the error type keeps a shape from being trusted.

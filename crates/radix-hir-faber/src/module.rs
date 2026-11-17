@@ -111,6 +111,8 @@ pub struct FaberCodegen<'a> {
     /// Ids of transpose `MethodCall`s authored with the `ᵀ` glyph; only these
     /// re-emit as `receiverᵀ` rather than `.transpose()`.
     pub(crate) glyph_ids: FxHashSet<radix_hir::HirId>,
+    /// Ids of `Coalesce` nodes authored as `coalesce each`; only these re-emit the modifier.
+    pub(crate) coalesce_each_ids: FxHashSet<radix_hir::HirId>,
     /// Ids of the outer `MethodCall` expressions lowered from an authored ∜
     /// glyph; only these re-emit as "∜ operand" rather than nested `.radix()`
     /// calls.
@@ -213,6 +215,7 @@ impl<'a> FaberCodegen<'a> {
             guard_si_ids: FxHashSet::default(),
             elige_expr_ids: FxHashSet::default(),
             glyph_ids: FxHashSet::default(),
+            coalesce_each_ids: FxHashSet::default(),
             radical_quarta_ids: FxHashSet::default(),
             numeric_twin_ids: FxHashSet::default(),
             empty_dense_ids: FxHashSet::default(),
@@ -299,6 +302,7 @@ pub fn empty_presentation() -> HirPresentation {
         guard_si_ids: Vec::new(),
         elige_expr_ids: Vec::new(),
         glyph_ids: Vec::new(),
+        coalesce_each_ids: Vec::new(),
         radical_quarta_ids: Vec::new(),
         numeric_twin_ids: Vec::new(),
         empty_dense_ids: Vec::new(),
@@ -439,6 +443,7 @@ impl FaberCodegen<'_> {
         self.guard_si_ids = presentation.guard_si_ids.iter().copied().collect();
         self.elige_expr_ids = presentation.elige_expr_ids.iter().copied().collect();
         self.glyph_ids = presentation.glyph_ids.iter().copied().collect();
+        self.coalesce_each_ids = presentation.coalesce_each_ids.iter().copied().collect();
         self.radical_quarta_ids = presentation.radical_quarta_ids.iter().copied().collect();
         self.numeric_twin_ids = presentation.numeric_twin_ids.iter().copied().collect();
         self.empty_dense_ids = presentation.empty_dense_ids.iter().copied().collect();

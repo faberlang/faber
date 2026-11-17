@@ -3283,6 +3283,14 @@ pub struct HirPresentation {
     /// rounding delimiters from the rewritten twin's name.
     pub glyph_ids: Vec<HirId>,
 
+    /// Ids of `Binary(Coalesce)` expressions authored as `vel singula` (en `coalesce each`).
+    /// The element-wise form lowers to the same `Coalesce` node the tensor lift uses; this set
+    /// lets the checker admit the element-wise fill (and refuse a plain `vel` on a tensor), and
+    /// lets Faber re-emission print the authored modifier. Defaulted so older serialized HIR
+    /// loads.
+    #[serde(default)]
+    pub coalesce_each_ids: Vec<HirId>,
+
     /// Ids of the outer `MethodCall` expressions lowered from an authored
     /// `∜` fourth root. `∜ x` and authored `√ √ x` lower to the same nested
     /// `.sqrt().sqrt()` shape, so this dedicated set is the only record that

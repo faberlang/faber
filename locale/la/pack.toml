@@ -184,6 +184,8 @@ quilibet = "quilibet"
 argmaxima = "argmaxima"
 argminima = "argminima"
 prima = "prima"
+# Element-wise coalesce modifier (`vel singula v`): fill each none cell.
+singula = "singula"
 # Sort expression surface (`ordinata via Dir ex source`).
 ordinata = "ordinata"
 ascendens = "ascendens"
@@ -2416,6 +2418,14 @@ help = "make the expression type match the expected type"
 [diagnostics.SEM010.issues.tensor_coalesce_element_nullable_required]
 message = "{vel} on a tensor needs elements that may be nihil"
 help = "use a tensor whose element type is T ∪ nihil, or drop the {vel}"
+
+[diagnostics.SEM010.issues.tensor_coalesce_requires_each]
+message = "{vel} totum valorem tangit, et tensor numquam nihil est"
+help = "scribe `{vel} {singula} v` ut cellas nihil tensoris impleas"
+
+[diagnostics.SEM010.issues.coalesce_each_requires_tensor]
+message = "{vel} {singula} cellas tensoris implet quarum cellae nihil esse possunt"
+help = "utere simplici {vel} in valore qui ipse nihil esse potest"
 
 [diagnostics.SEM010.issues.common_type_mismatch]
 message = "incompatible types"
@@ -6071,6 +6081,10 @@ help = "valorem logicum e corpore reductionis redde"
 [diagnostics.SEM010.issues.reducta_nullable_result_requires_coalesce]
 message = "haec reductio nullum valorem reddere potest"
 help = "post reductionem `vel` adde ut valorem simplicem des, aut fonte certo non vacuo utere"
+
+[diagnostics.SEM010.issues.reducta_group_cells_may_be_empty]
+message = "{maxima} aut {minima} per {pro} situlam sine valore relinquit quam nullum elementum attingit"
+help = "imple situlas vacuas per `{vel} {singula} v`, aut cellas exitus `T ∪ {nihil}` declara"
 
 [diagnostics.SEM010.issues.reducta_group_key_not_integer]
 message = "clavis reductionis gregatae integer esse debet"

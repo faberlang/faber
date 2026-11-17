@@ -883,6 +883,8 @@ impl TypeChecker<'_> {
         // refusals restore the saved conversion route after isolating nested
         // checks. Direct returns inside the kind match bypass that restoration.
 
+        // `grouped max/min coalesce each v` is the reduction with `v` as its empty-bucket fill.
+        self.desugar_grouped_coalesce_each(expr);
         // `t.sum(axis n)` / `t.mean(axis n)` expand to the grouped reduction
         // before the call is checked.
         if let super::reduction::AxisReduction::Refused = self.desugar_axis_reduction(expr) {
@@ -977,7 +979,11 @@ impl TypeChecker<'_> {
                 self.check_membership(op, lhs, rhs)
             }
             HirExpressionKind::Binary(op, lhs, rhs) => {
-                let ty = self.check_binary(*op, lhs, rhs, expected);
+                let ty = if *op == HirBinOp::Coalesce && self.coalesce_each_ids.contains(&expr.id) {
+                    self.check_coalesce_each(lhs, rhs)
+                } else {
+                    self.check_binary(*op, lhs, rhs, expected)
+                };
                 self.tensor_edge_policies.word_routes.remove(&expr.id);
                 if let Some(route) =
                     radix_hir::word_route_for_binary(*op, lhs.ty, rhs.ty, self.types)
@@ -1980,5 +1986,44 @@ impl TypeChecker<'_> {
     /// by `check_expr_with_expected`.
     pub fn check_expr(&mut self, expr: &mut HirExpression) -> TypeId {
         self.check_expr_with_expected(expr, None)
+    }
+}
+
+impl TypeChecker<'_> {
+    /// Fold `reduce via max … per … coalesce each v` into the grouped reduction with `v` as its
+    /// empty-bucket fill (ruling 2026-11-16).
+    ///
+    /// A grouped extremum's result is a tensor of per-bucket optional values; `coalesce each v`
+    /// fills the empty buckets. Folding keeps one grouped pass with a per-bucket seen flag on every
+    /// route, so no optional value is built only to be filled. The node keeps its id, which the
+    /// presentation records as `coalesce each` for re-emission. Any other node is left alone.
+    fn desugar_grouped_coalesce_each(&mut self, expr: &mut HirExpression) {
+        if !self.coalesce_each_ids.contains(&expr.id) {
+            return;
+        }
+        let HirExpressionKind::Binary(HirBinOp::Coalesce, lhs, _) = &expr.kind else {
+            return;
+        };
+        if !matches!(
+            &lhs.kind,
+            HirExpressionKind::Reduction {
+                op: radix_hir::HirReductionOp::Max | radix_hir::HirReductionOp::Min,
+                group: Some(_),
+                identity: None,
+                ..
+            }
+        ) {
+            return;
+        }
+        expr.kind = match std::mem::replace(&mut expr.kind, HirExpressionKind::Vacua) {
+            HirExpressionKind::Binary(_, lhs, rhs) => {
+                let mut reduction = *lhs;
+                if let HirExpressionKind::Reduction { identity, .. } = &mut reduction.kind {
+                    *identity = Some(rhs);
+                }
+                reduction.kind
+            }
+            other => other,
+        };
     }
 }

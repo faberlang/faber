@@ -230,6 +230,7 @@ fn forget_removed_nodes(presentation: &mut HirPresentation, removed: &LiveNodes)
     presentation.guard_si_ids.retain(|id| !gone(id));
     presentation.elige_expr_ids.retain(|id| !gone(id));
     presentation.glyph_ids.retain(|id| !gone(id));
+    presentation.coalesce_each_ids.retain(|id| !gone(id));
     presentation.radical_quarta_ids.retain(|id| !gone(id));
     presentation.numeric_twin_ids.retain(|id| !gone(id));
     presentation.empty_dense_ids.retain(|id| !gone(id));
