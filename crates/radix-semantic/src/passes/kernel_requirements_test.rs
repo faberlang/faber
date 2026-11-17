@@ -1696,7 +1696,7 @@ fn grouped_reduction_keys_have_coordinate_facts_and_count_cells_keep_their_bound
 @ kernel
 @ public
 fn grouped(tf32[6] a, tensor<i32, [6]> keys) → tf32[3] {
-    return reduce via sum from a at [i] per [keys[i]]
+    return reduce via sum from a at [i] per [keys[i]] each
 }
 @ kernel
 @ public

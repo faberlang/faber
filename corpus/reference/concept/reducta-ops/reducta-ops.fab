@@ -8,19 +8,19 @@ canonical = true
 
 +++ faber
 functio summa_tot(tensor<f32, [4]> a) → f32 {
-    redde reducta via summa ex a
+    redde reducta via summa ex a singula
 }
 
 functio factum_tot(tensor<f32, [4]> a) → f32 {
-    redde reducta via factum ex a
+    redde reducta via factum ex a singula
 }
 
 functio maxima_tot(tensor<f32, [4]> a) → f32 {
-    redde reducta via maxima ex a
+    redde reducta via maxima ex a singula
 }
 
 functio minima_tot(tensor<f32, [4]> a) → f32 {
-    redde reducta via minima ex a apud [i]
+    redde reducta via minima ex a apud [i] singula
 }
 
 functio maxima_vacua() → f32 ∪ nihil {

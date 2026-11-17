@@ -168,6 +168,8 @@ quilibet = "कोई"
 argmaxima = "argmax"
 argminima = "argmin"
 prima = "पहला"
+# Reduction closer: the source elements are the terms (`reducta via Op ex xs singula`).
+singula = "प्रत्येक"
 # Sort expression surface (`ordinata via Dir ex source`).
 ordinata = "क्रमबद्ध_करो"
 ascendens = "आरोही"
@@ -5082,6 +5084,6 @@ help = '`{vel}` मान हटाएँ; यह केवल `{maxima}`, `{min
 message = '`{vel}` मान reduction के परिणाम प्रकार से मेल नहीं खाता'
 help = 'Reduction के परिणाम प्रकार वाला `{vel}` मान दें।'
 
-[diagnostics.PARSE030.issues.reducta_identity_retired]
-message = "reduction में `{keyword}` fallback clause को हटा दिया गया है"
-help = "पहले स्रोत को समाप्त करें (`at [...]`, body या कोष्ठकों से); तब reduction के बाद `{keyword}` उसके परिणाम पर लागू होता है"
+[diagnostics.PARSE030.issues.reducta_requires_closer]
+message = "reduction किसी body या `{keyword}` से समाप्त होता है"
+help = "जब स्रोत के तत्व ही पद हों तो स्रोत के बाद `{keyword}` लिखें, या ऐसी body से समाप्त करें जो हर पद लौटाए"

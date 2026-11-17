@@ -173,7 +173,11 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
-        if group.is_none() && body.is_none() {
+        // The whole-tensor extremum shortcut yields a plain value. An optional result (a source
+        // not proven non-empty, no identity) takes the sequential fold below, which keeps the
+        // `seen` flag and yields `none` for an empty source.
+        let optional_result = matches!(self.types.get(expr.ty?), Type::Option(_)) && identity.is_none();
+        if group.is_none() && body.is_none() && !optional_result {
             let collection = match op {
                 Op::Max => Some(MirCollectionOp::TensorMax),
                 Op::Min => Some(MirCollectionOp::TensorMin),

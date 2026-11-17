@@ -157,7 +157,7 @@ fn k3_reduction_exempt_from_loop_carried_mutation() {
         r"incipit {
     varia tensor<numerus, [3]> cols ← vacua
     itera ex cols apud [i] filum outer sit col {
-        cols[i] ← reducta via summa ex cols apud [j]
+        cols[i] ← reducta via summa ex cols apud [j] singula
     }
 }",
         "written_storage_neighbor_read",
@@ -169,7 +169,7 @@ fn k3_reduction_exempt_from_loop_carried_mutation() {
     varia tensor<numerus, [3]> cols ← vacua
     varia numerus total ← 0
     itera ex rows apud [i] filum outer sit row {
-        total ← reducta via summa ex cols apud [j]
+        total ← reducta via summa ex cols apud [j] singula
     }
 }",
         "outer_local_mutation",

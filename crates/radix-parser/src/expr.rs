@@ -1029,13 +1029,6 @@ impl Parser {
         let mut left = self.parse_unary_inner()?;
 
         while self.check_keyword_ident(TokenKind::Vel) {
-            // A `vel` directly inside an unparenthesized reduction source is refused: without a
-            // closer the parser cannot tell the source's coalesce from one on the reduction's
-            // result. A `vel` after a complete reduction is this ordinary operator (ruling
-            // 2026-11-12, item 5).
-            if self.reducta_source_at == Some(self.expression_contexts) {
-                return Err(self.reducta_identity_retired_error(self.current_span()));
-            }
             self.advance();
             let right = self.parse_vel_rhs()?;
             left = self.binary_expr(start, left, BinOp::Coalesce, right)?;
@@ -2221,11 +2214,9 @@ impl Parser {
         // Captured before the source parses (see `parse_sort_expr`): a loop
         // head's `fixum name {` binder is not this expression's body.
         let body_barred = self.sort_body_barred_at == Some(self.expression_contexts);
-        let previous_source_at = self.reducta_source_at;
-        self.reducta_source_at = Some(self.expression_contexts.saturating_add(1));
-        let source = self.parse_expression();
-        self.reducta_source_at = previous_source_at;
-        let source = source?;
+        // The source is a full expression, as in the loop head: the closer (a body or
+        // `singula`), not a special rule, marks where the reduction ends.
+        let source = self.parse_expression()?;
         let apud = if self.eat_keyword_ident(TokenKind::Apud) {
             self.parse_apud_clause()?
         } else {
@@ -2257,12 +2248,15 @@ impl Parser {
                 Some(self.parse_ident()?),
                 Some(self.parse_block()?),
             )
-        } else {
+        } else if self.is_keyword_key("singula") {
+            // `singula` closes a bodiless reduction: the source elements are the terms.
+            self.advance();
             (AstMutability::Immutable, None, None)
+        } else {
+            return Err(self.reducta_closer_error(self.current_span()));
         };
         // A following `vel` is the ordinary coalesce operator on the reduction's result,
-        // parsed by the caller; the reduction owns no identity slot. Source coalescing remains
-        // available inside explicit parentheses.
+        // parsed by the caller; the reduction owns no identity slot (ruling 2026-11-12).
         let identity = None;
         Ok(Expr {
             id: self.next_id(),
@@ -2524,14 +2518,14 @@ impl Parser {
             .with_arg("operators", operators)
     }
 
-    /// Build the named parse diagnostic for the retired reduction fallback clause.
-    fn reducta_identity_retired_error(&self, span: Span) -> ParseError {
+    /// Build the named parse diagnostic for a reduction with neither a body nor `singula`.
+    fn reducta_closer_error(&self, span: Span) -> ParseError {
         let keyword = self
             .reader_keyword_surfaces
-            .get("vel")
-            .map_or("vel", String::as_str);
+            .get("singula")
+            .map_or("singula", String::as_str);
         ParseError::structured(ParseErrorKind::ExpressionInvalid, span)
-            .with_arg("issue", "reducta_identity_retired")
+            .with_arg("issue", "reducta_requires_closer")
             .with_arg("keyword", keyword)
     }
 

@@ -2310,7 +2310,7 @@ fn assert_grouped_extrema_fallbacks_refused() {
         ("max", "i32", "0"),
     ] {
         let source = format!(
-            "@ kernel\n@ public\nfn extremum(tensor<{element}, [5000]> w, tensor<i32, [5000]> kk) → tensor<{element}, [8]> {{\n    return reduce via {operator} from w at [i] per [kk[i]] coalesce {fallback}\n}}\nmain {{}}\n"
+            "@ kernel\n@ public\nfn extremum(tensor<{element}, [5000]> w, tensor<i32, [5000]> kk) → tensor<{element}, [8]> {{\n    return reduce via {operator} from w at [i] per [kk[i]] each coalesce {fallback}\n}}\nmain {{}}\n"
         );
         assert_grouped_reduction_fallback_refused(&source, "grouped-extremum-retired");
     }
@@ -2350,7 +2350,7 @@ fn fillk(mut tensor<i32, [5000]> k) → void {
 @ kernel
 @ public
 fn total(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
-    return reduce via sum from w at [i] per [kk[i]]
+    return reduce via sum from w at [i] per [kk[i]] each
 }
 
 main {
@@ -2381,7 +2381,7 @@ main {
 #[test]
 fn copy_into_forms_of_grouped_reductions_and_softmax_run_on_metal() {
     assert_grouped_reduction_fallback_refused(
-        "@ kernel\n@ public\nfn largest(tensor<f32, [12]> w, mut tensor<f32, [4]> out) → void {\n    out ⇇ reduce via max from w at [i] per [i % 3] coalesce -1.0\n}\nmain {}\n",
+        "@ kernel\n@ public\nfn largest(tensor<f32, [12]> w, mut tensor<f32, [4]> out) → void {\n    out ⇇ reduce via max from w at [i] per [i % 3] each coalesce -1.0\n}\nmain {}\n",
         "grouped-copy-into-retired",
     );
     let grouped = assert_strict_metal_jit_matches_reference(
@@ -2399,7 +2399,7 @@ fn fillw(mut tensor<f32, [12]> w) → void {
 @ kernel
 @ public
 fn totals(tensor<f32, [12]> w, mut tensor<f32, [4]> out) → void {
-    out ⇇ reduce via sum from w at [i] per [i % 3]
+    out ⇇ reduce via sum from w at [i] per [i % 3] each
 }
 
 main {
@@ -2505,7 +2505,7 @@ fn assert_strict_cpu_matches_reference(source: &str, name: &str) -> Vec<u8> {
 fn grouped_reductions_run_natively_on_the_strict_cpu_device() {
     assert_grouped_extrema_fallbacks_refused();
     assert_grouped_reduction_fallback_refused(
-        "@ kernel\n@ public\nfn widest(tensor<f32, [6]> w) → tensor<f32, [3]> {\n    return reduce via max from w at [i] per [i % 2] coalesce -7.0\n}\nmain {}\n",
+        "@ kernel\n@ public\nfn widest(tensor<f32, [6]> w) → tensor<f32, [3]> {\n    return reduce via max from w at [i] per [i % 2] each coalesce -7.0\n}\nmain {}\n",
         "grouped-exact-extremum-retired",
     );
     assert_strict_cpu_matches_reference(
@@ -2536,7 +2536,7 @@ fn fillk(mut tensor<i32, [5000]> k) → void {
 @ kernel
 @ public
 fn total(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
-    return reduce via sum from w at [i] per [kk[i]]
+    return reduce via sum from w at [i] per [kk[i]] each
 }
 
 main {

@@ -50,7 +50,7 @@ fn reduction_surface_round_trips_in_latin_english_and_simplified_chinese() {
         (
             "la",
             "reducta via summa ex",
-            "functio total(tf32[4] xs) → f32 { redde reducta via summa ex xs }\n",
+            "functio total(tf32[4] xs) → f32 { redde reducta via summa ex xs singula }\n",
             "functio total(tf32[4] xs) → f32 { redde reducta via unknown ex xs }\n",
             "functio total(tf32[4] xs) → f32 { redde reducta ex xs }\n",
             "summa, factum, maxima, minima, argmaxima, argminima, omnia, quilibet, numeratio, prima",
@@ -58,7 +58,7 @@ fn reduction_surface_round_trips_in_latin_english_and_simplified_chinese() {
         (
             "en",
             "reduce via sum from",
-            "fn total(tf32[4] xs) → f32 { return reduce via sum from xs }\n",
+            "fn total(tf32[4] xs) → f32 { return reduce via sum from xs each }\n",
             "fn total(tf32[4] xs) → f32 { return reduce via unknown from xs }\n",
             "fn total(tf32[4] xs) → f32 { return reduce from xs }\n",
             "sum, product, max, min, argmax, argmin, all, any, count, first",
@@ -66,7 +66,7 @@ fn reduction_surface_round_trips_in_latin_english_and_simplified_chinese() {
         (
             "zh-Hans",
             "归约 经由 求和 取自",
-            "函数 total(tf32[4] xs) → f32 { 返回 归约 经由 求和 取自 xs }\n",
+            "函数 total(tf32[4] xs) → f32 { 返回 归约 经由 求和 取自 xs 逐项 }\n",
             "函数 total(tf32[4] xs) → f32 { 返回 归约 经由 unknown 取自 xs }\n",
             "函数 total(tf32[4] xs) → f32 { 返回 归约 取自 xs }\n",
             "求和, 求积, 最大, 最小, 最大值索引, 最小值索引, 全部, 任一, 计数, 第一个",
@@ -978,47 +978,38 @@ fn reduction_sum_reemits_source_shape() {
 }
 
 #[test]
-fn reduction_max_coalesce_is_refused_by_name() {
-    let session = latin_source_session();
-    let pack = crate::locale::latin_locale_pack();
-    let source = "functio peak(tensor<f32, [4]> row, tensor<f32, [4]> scale) → f32 {\n    redde reducta via maxima ex (row ⊙ scale) vel 0.0\n}\n";
-    let result = reemit_faber(&session, &pack, "retired-reduction.fab", source);
-    assert!(!result.success(), "a retired clause must not re-emit");
-    assert!(result.output.is_none());
-    let diagnostic = result
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.issue() == Some("reducta_identity_retired"))
-        .unwrap_or_else(|| panic!("missing named refusal: {:?}", result.diagnostics));
-    assert_eq!(diagnostic.code, Some("PARSE030"));
+fn reduction_max_coalesce_reemits_as_the_general_operator() {
+    // Ruling 2026-11-12: the reduction ends at `singula`, and the `vel` after it is the
+    // ordinary operator on its optional result.
+    let code = assert_idempotent(
+        "functio peak<magnitudo N>(tensor<f32, [N]> row, tensor<f32, [N]> scale) → f32 {\n    redde reducta via maxima ex (row ⊙ scale) singula vel 0.0\n}\n",
+    );
     assert!(
-        diagnostic
-            .args
-            .iter()
-            .any(|arg| arg.name == "keyword" && arg.value == "vel")
+        code.contains("reducta via maxima ex row ⊙ scale singula vel 0.0"),
+        "the closer and the general coalesce must survive:\n{code}"
     );
 }
 
 #[test]
-fn reduction_max_parenthesizes_binary_source_without_a_fallback() {
+fn reduction_max_prints_a_binary_source_bare_before_the_closer() {
     let code = assert_idempotent(
-        "functio peak(tensor<f32, [4]> row, tensor<f32, [4]> scale) → f32 ∪ nihil {\n    redde reducta via maxima ex (row ⊙ scale)\n}\n",
+        "functio peak(tensor<f32, [4]> row, tensor<f32, [4]> scale) → f32 ∪ nihil {\n    redde reducta via maxima ex (row ⊙ scale) singula\n}\n",
     );
     assert!(
-        code.contains("reducta via maxima ex (row ⊙ scale)"),
-        "extremum source must stay grouped:\n{code}"
+        code.contains("reducta via maxima ex row ⊙ scale singula"),
+        "the closer, not parentheses, ends the source:\n{code}"
     );
 }
 
 #[test]
-fn reduction_as_a_binary_operand_stays_grouped() {
-    // `reducta via summa ex row / 4.0` re-parses as a sum of `row / 4.0`.
+fn reduction_as_a_binary_operand_needs_no_grouping() {
+    // The closer ends the reduction, so it needs no parentheses as an operand.
     let code = assert_idempotent(
-        "functio mean(tensor<f32, [4]> row) → f32 {\n    redde (reducta via summa ex row) / 4.0\n}\n",
+        "functio mean(tensor<f32, [4]> row) → f32 {\n    redde (reducta via summa ex row singula) / 4.0\n}\n",
     );
     assert!(
-        code.contains("(reducta via summa ex row) / 4.0"),
-        "reduction operand must stay grouped before the operator:\n{code}"
+        code.contains("redde reducta via summa ex row singula / 4.0"),
+        "a closed reduction is a bare operand:\n{code}"
     );
 }
 

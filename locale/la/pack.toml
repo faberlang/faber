@@ -184,6 +184,8 @@ quilibet = "quilibet"
 argmaxima = "argmaxima"
 argminima = "argminima"
 prima = "prima"
+# Reduction closer: the source elements are the terms (`reducta via Op ex xs singula`).
+singula = "singula"
 # Sort expression surface (`ordinata via Dir ex source`).
 ordinata = "ordinata"
 ascendens = "ascendens"
@@ -6076,6 +6078,6 @@ help = "post reductionem `vel` adde ut valorem simplicem des, aut fonte certo no
 message = "clavis reductionis gregatae integer esse debet"
 help = "clavem integram e sententia gregationis redde"
 
-[diagnostics.PARSE030.issues.reducta_identity_retired]
-message = "clausula fallback `{keyword}` in reductione ablata est"
-help = "fontem prius claude (per `apud [...]`, corpus, aut parentheses); tum `{keyword}` post reductionem ad exitum eius pertinet"
+[diagnostics.PARSE030.issues.reducta_requires_closer]
+message = "reductio corpore aut `{keyword}` clauditur"
+help = "scribe `{keyword}` post fontem si elementa eius termini sunt, aut corpore claude quod quemque terminum reddit"

@@ -23,8 +23,8 @@ locale = "en"
 #     identity tail.
 
 fn extrema(tf32[4] values) → list<f32> {
-    let f32 hi ← reduce via max from values
-    let f32 lo ← reduce via min from values
+    let f32 hi ← reduce via max from values each
+    let f32 lo ← reduce via min from values each
     return [hi, lo]
 }
 

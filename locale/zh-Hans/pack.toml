@@ -168,6 +168,8 @@ quilibet = "任一"
 argmaxima = "最大值索引"
 argminima = "最小值索引"
 prima = "第一个"
+# Reduction closer: the source elements are the terms (`reducta via Op ex xs singula`).
+singula = "逐项"
 # Sort expression surface (`ordinata via Dir ex source`).
 ordinata = "排序"
 ascendens = "升序"
@@ -5071,6 +5073,6 @@ help = '请移除 `{vel}` 值；只有 `{maxima}`、`{minima}`、`{argmaxima}` �
 message = '`{vel}` 值与归约结果类型不匹配'
 help = '请使用与归约结果类型匹配的 `{vel}` 值。'
 
-[diagnostics.PARSE030.issues.reducta_identity_retired]
-message = "归约中的 `{keyword}` 兜底子句已被移除"
-help = "先结束来源（使用 `at [...]`、函数体或括号）；之后归约后的 `{keyword}` 作用于其结果"
+[diagnostics.PARSE030.issues.reducta_requires_closer]
+message = "归约以函数体或 `{keyword}` 结尾"
+help = "当来源的元素本身就是各项时，在来源后写 `{keyword}`；否则以返回每一项的函数体结尾"

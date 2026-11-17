@@ -8,11 +8,11 @@ canonical = true
 
 +++ faber
 functio optimum(tensor<f32, [4]> a) → numerus {
-    redde reducta via argmaxima ex a
+    redde reducta via argmaxima ex a singula
 }
 
 functio infimum(tensor<f32, [4]> a) → numerus {
-    redde reducta via argminima ex a
+    redde reducta via argminima ex a singula
 }
 
 functio optimum_corpus(tensor<f32, [4]> a) → numerus {
@@ -22,20 +22,20 @@ functio optimum_corpus(tensor<f32, [4]> a) → numerus {
 }
 
 functio optimum_nan(tensor<f64, [4]> a) → numerus {
-    redde reducta via argmaxima ex a
+    redde reducta via argmaxima ex a singula
 }
 
 functio optimum_plana(tensor<f32, [2, 3]> m) → iuncta<numerus, numerus> {
-    redde reducta via argmaxima ex m apud [i, j]
+    redde reducta via argmaxima ex m apud [i, j] singula
 }
 
 functio infimum_plana(tensor<f32, [2, 3]> m) → iuncta<numerus, numerus> {
-    redde reducta via argminima ex m apud [i, j]
+    redde reducta via argminima ex m apud [i, j] singula
 }
 
 functio optimum_vacua() → numerus ∪ nihil {
     sit tf32[0] v ← vacua
-    redde reducta via argmaxima ex v apud [i]
+    redde reducta via argmaxima ex v apud [i] singula
 }
 
 incipit {

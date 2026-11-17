@@ -168,6 +168,8 @@ quilibet = "أي"
 argmaxima = "فهرس_الأكبر"
 argminima = "فهرس_الأصغر"
 prima = "الأول"
+# Reduction closer: the source elements are the terms (`reducta via Op ex xs singula`).
+singula = "فرادى"
 # Sort expression surface (`ordinata via Dir ex source`).
 ordinata = "رتب"
 ascendens = "تصاعدي"
@@ -5075,6 +5077,6 @@ help = 'أزل قيمة `{vel}`؛ فهذا الخيار متاح فقط لاخت
 message = 'قيمة `{vel}` لا تطابق نوع نتيجة الاختزال'
 help = 'استخدم قيمة `{vel}` من نوع نتيجة الاختزال.'
 
-[diagnostics.PARSE030.issues.reducta_identity_retired]
-message = "تم إيقاف بند القيمة البديلة `{keyword}` في الاختزال"
-help = "أنهِ المصدر أولًا (بـ `at [...]` أو بجسم أو بأقواس)؛ عندها ينطبق `{keyword}` بعد الاختزال على نتيجته"
+[diagnostics.PARSE030.issues.reducta_requires_closer]
+message = "ينتهي الاختزال بجسم أو بـ `{keyword}`"
+help = "اكتب `{keyword}` بعد المصدر عندما تكون عناصره هي الحدود، أو أنهِ بجسم يُرجع كل حد"

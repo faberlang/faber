@@ -1230,7 +1230,7 @@ fn other_reductions_stay_outside_the_air_subset() {
         r#"
 @ radix lane "air"
 functio total(tf32[4] x) → fractus {
-    redde reducta via summa ex x
+    redde reducta via summa ex x singula
 }
 "#,
     );

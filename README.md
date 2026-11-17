@@ -98,7 +98,7 @@ main {
     print bill
 
     let tf32[5] x ← [3.0, 1.0, 4.0, 1.0, 5.0] ↦ tf32[5]
-    print reduce via max from x
+    print reduce via max from x each
     print reduce via argmax from x at [i] let s { return s }
     print reduce via count from x at [i] let s { return s ≻ 2.0 }
 }
@@ -353,7 +353,7 @@ width, and they convert to numbers only by an explicit `↦`.
 
 **Sugar expands to one explicit form.** There are no hidden defaults. Every
 short form is a fixed expansion the reader could write out
-(`tf32[3, 2]` is `tensor<f32, [3, 2]>`; `t.sum()` is `reduce via sum from t`).
+(`tf32[3, 2]` is `tensor<f32, [3, 2]>`; `t.sum()` is `reduce via sum from t each`).
 
 **Methods check; operators do what was written.** Every operation that can fail
 has two spellings. A method is the checked form: `m.get(k)` returns `V ∪ none`.

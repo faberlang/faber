@@ -33,10 +33,10 @@ functio non_scalar(tensor<textus, [4]> values) → textus {
 }
 
 functio count_needs_bool(tensor<numerus, [4]> values) → numerus {
-    redde reducta via numeratio ex values
+    redde reducta via numeratio ex values singula
 }
 
 @ nucleum
 functio filum_needs_body(tensor<f32, [32]> values) → f32 {
-    redde reducta via summa ex values apud [i] filum f
+    redde reducta via summa ex values apud [i] filum f singula
 }

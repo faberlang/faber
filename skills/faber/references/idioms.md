@@ -397,18 +397,20 @@ Before writing any loop, check whether a dedicated construct states the intent:
   the distributed kernel-plan path inside a kernel entry. Never hand-accumulate.
 - Minimum/maximum over a shaped tensor → `reduce via min from` / `reduce via
   max from` (la `reducta via minima` / `reducta via maxima`). The
-  canonical form is bodiless — `reduce via max from values` on a statically
-  non-empty `tf32[4]` is a plain `f32`
-  (`corpus/reference/concept/summa/extrema-no-coalesce.fab`). An expression operand
-  stays parenthesized: `reduce via max from (row ⊙ scale)`. A reduction
-  body can use `at [...]` coordinates. Empty-possible shapes return `T ∪ none`;
+  canonical form is bodiless and ends with `each` — `reduce via max from values each`
+  on a statically non-empty `tf32[4]` is a plain `f32`
+  (`corpus/reference/concept/summa/extrema-no-coalesce.fab`). Every reduction ends
+  with a body or `each` (la `singula`); one with neither is refused by name
+  (`reducta_requires_closer`). The source is a full expression:
+  `reduce via max from row ⊙ scale each`. A reduction body can use `at [...]`
+  coordinates. Empty-possible shapes return `T ∪ none`;
   `coalesce v` after the finished reduction gives a plain value, and `v` is used
   only when the source is empty: it never seeds the fold
   (`corpus/behavior/reduction/coalesce-after-a-maximum-fills-only-an-empty-source/`).
   The reduction owns no fallback slot; `coalesce` is the ordinary operator on its
-  result (ruling 2026-11-12). End a bodiless source before it (`at [i]`, a body,
-  or parentheses): `reduce via max from xs coalesce v` is refused by name until
-  the `each` closer lands. Over a provably non-empty source the result is plain,
+  result (ruling 2026-11-12): `reduce via max from xs each coalesce v`. A
+  `coalesce` before the closer belongs to the source. Over a provably non-empty
+  source the result is plain,
   so `coalesce` there is refused as on any plain value
   (`corpus/reference/reject/reducta-coalesce-en/`).
 - Best index over a list → use the twin method instead of a hand-rolled scan.
@@ -448,7 +450,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
   NaN behavior is aligned with `reduce via max from`'s implemented fold: NaN
   never wins while a number participates, and an all-NaN source keeps index 0.
   `argmin()` mirrors `argmax()` for the least value.
-- Empty-source fallback for a max → `reduce via max from xs at [i] coalesce -∞`.
+- Empty-source fallback for a max → `reduce via max from xs each coalesce -∞`.
   Use `-∞`, not `0.0`, when the result feeds a further max: `max(x, -∞) = x`. The
   fallback is used only for an empty source either way. For finite/NaN detection,
   read the bit fields through `x ↦ b32 ↦ u32`

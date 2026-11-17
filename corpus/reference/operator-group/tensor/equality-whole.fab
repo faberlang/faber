@@ -52,9 +52,9 @@ main {
     print mask.flatten()
     let tensor<bool, [4]> apart ← a ≇ other
     print apart.flatten()
-    print reduce via all from mask
-    print reduce via any from apart
-    print reduce via count from mask
+    print reduce via all from mask each
+    print reduce via any from apart each
+    print reduce via count from mask each
     let tensor<f32, [4]> zeros ← [0.0, 1.0, 2.0, 3.0] ↦ tensor<f32, [4]>
     let tensor<f32, [4]> nans ← zeros ÷ zeros
     print nans.flatten()

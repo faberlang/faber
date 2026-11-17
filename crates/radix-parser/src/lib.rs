@@ -206,8 +206,6 @@ pub struct Parser {
     /// parenthesized source opens a deeper context and may carry a body.
     /// `None` leaves sort-body recognition unrestricted by this context guard.
     sort_body_barred_at: Option<u32>,
-    /// Only a parenthesized reduction source may use ordinary optional defaulting.
-    reducta_source_at: Option<u32>,
     /// Set while the annotated top-level `functio` or genus method that follows
     /// a `@ nondum` annotation is about to parse, so its signature may omit the
     /// body.
@@ -484,7 +482,6 @@ impl Parser {
             conversion_postfix_enabled: true,
             itera_source_and_barred_at: None,
             sort_body_barred_at: None,
-            reducta_source_at: None,
             nondum_function_pending: false,
             head_under_authored_annotations: false,
             budget_exhausted: false,

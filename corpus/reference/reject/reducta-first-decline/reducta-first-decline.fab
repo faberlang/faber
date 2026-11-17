@@ -21,7 +21,7 @@ check_only = true
 #   4. a list source — a reduction source is a tensor or matrix
 
 functio sine_corpore(tf32[4] x) → fractus ∪ nihil {
-    redde reducta via prima ex x
+    redde reducta via prima ex x singula
 }
 
 functio praedicatum_non_bivalens(tf32[4] x) → fractus ∪ nihil {

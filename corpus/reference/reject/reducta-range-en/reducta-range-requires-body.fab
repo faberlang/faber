@@ -14,5 +14,5 @@ check_only = true
 
 # This exemplum intentionally fails to compile. A range supplies positions, not data, so a range reduction needs a term body.
 main {
-    print reduce via sum from 0 ‥ 4
+    print reduce via sum from 0 ‥ 4 each
 }

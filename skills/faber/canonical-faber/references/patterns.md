@@ -603,11 +603,11 @@ while j ≺ end {
     j ← j + 1
 }
 
-# ✓ the canonical form is binderless; the caller owns the empty identity
-let f32 maximum ← reduce via max from (row ⊙ scale) coalesce 0.0
+# ✓ the canonical form is binderless and ends with `each`; the caller owns the empty fallback
+let f32 maximum ← reduce via max from row ⊙ scale each coalesce 0.0
 
 # ✓ the coordinate clause is the index-needing variant
-let f32 minimum ← reduce via min from values at [i] coalesce floor
+let f32 minimum ← reduce via min from values at [i] each coalesce floor
 ```
 
 `max` and `min` are selected through `via` like `sum`; they are not flags on
@@ -615,7 +615,9 @@ one another. The coordinate clause is optional; use `at [...]` when a body or
 group key needs the index. A fixed non-empty shape (`tf32[4]`) returns the
 element type with no `coalesce`; an empty-possible source without `coalesce`
 has result `T ∪ none` and the nullable result must be handled explicitly. A
-transform belongs in the operand (`reduce via max from (row ⊙ scale)`).
+transform belongs in the operand (`reduce via max from row ⊙ scale each`). Every
+reduction ends with a body or `each`; a `coalesce` after `each` is the ordinary
+operator on the result (ruling 2026-11-12).
 
 ## redundant-ascription
 
@@ -1154,7 +1156,7 @@ let int high ← left ⤒ right
 let list<int> clamped ← values ⤒ 4 ⤓ 8
 
 # ✓ whole-tensor reduction keeps its dedicated head and caller identity
-let f32 maximum ← reduce via max from scores coalesce 0.0
+let f32 maximum ← reduce via max from scores each coalesce 0.0
 ```
 
 ```fab

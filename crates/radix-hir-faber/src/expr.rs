@@ -1412,7 +1412,8 @@ impl super::FaberCodegen<'_> {
                 writer.write(" ");
                 writer.write(surface.keyword(TokenKind::Ex));
                 writer.write(" ");
-                self.write_expr_prec(source, 12, names, surface, writer);
+                // The source is a full expression: the closer ends the reduction.
+                self.write_expr(source, names, surface, writer);
                 self.write_apud_coordinates(coordinates, surface, writer);
                 if let Some(group) = group {
                     writer.write(" ");
@@ -1429,6 +1430,11 @@ impl super::FaberCodegen<'_> {
                     surface,
                     writer,
                 );
+                // A bodiless reduction ends with `singula`: the source elements are the terms.
+                if body.is_none() {
+                    writer.write(" ");
+                    writer.write(surface.contextual_keyword("singula"));
+                }
                 if let Some(identity) = identity {
                     writer.write(" ");
                     writer.write(surface.contextual_keyword("vel"));

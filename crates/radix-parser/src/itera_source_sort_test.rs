@@ -22,7 +22,7 @@ fn refused(source: &str) -> usize {
 fn bare_reduce_loop_source_is_refused_with_a_named_issue() {
     assert_eq!(
         refused(
-            "functio t(tensor<numerus, [4]> xs) { itera ex reducta via summa ex xs sit x { nota x } }"
+            "functio t(tensor<numerus, [4]> xs) { itera ex reducta via summa ex xs singula sit x { nota x } }"
         ),
         1
     );

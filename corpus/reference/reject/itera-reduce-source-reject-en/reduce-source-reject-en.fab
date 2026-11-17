@@ -18,7 +18,7 @@ check_only = true
 # written in a loop header. Bind the reduced value to a name, then loop over it.
 main {
     let list<int> xs ← [3, 1, 2]
-    for from reduce via sum from xs let x {
+    for from reduce via sum from xs each let x {
         print x
     }
 }
