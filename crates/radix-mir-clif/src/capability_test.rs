@@ -89,6 +89,34 @@ fn param(id: u32, ty: MirType) -> MirParam {
 }
 
 #[test]
+fn object_emission_names_kernels_and_explains_the_missing_device_route() {
+    let types = TypeTable::new();
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let mut program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut interner = Interner::new();
+    let fill = interner.intern("fill");
+    program.functions[0].name = Some(fill);
+    program.functions[0].shader_stage = Some(MirKernelShaderStage::Compute);
+
+    let verdict = classify_with_interner(&program, &types, &interner);
+    assert_eq!(verdict.gaps()[0].slug(), SLUG_CLIF_POLICY);
+    assert_eq!(
+        verdict.gaps()[0].shape(),
+        "shader function `fill` requires a device dispatch route; CLIF object emission cannot dispatch device kernels"
+    );
+}
+
+#[test]
 fn scalar_core_is_capable() {
     let types = TypeTable::new();
     let number = ty(&types, Primitive::Numerus);
