@@ -742,6 +742,34 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_shape(
     list_new_from(arena, &cells)
 }
 
+/// Average a dense tensor's logical cells in binary64; empty input yields NaN.
+#[allow(clippy::cast_precision_loss)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_mean(arena: *const Arena, handle: i64) -> f64 {
+    // SAFETY: live arena; the handle names a registry tensor.
+    let tensor = unsafe { host(arena) }.get(handle);
+    if tensor.lanes.is_some() {
+        exit_trap(
+            "tensor numeric element type mismatch",
+            TrapKind::ProgramLogic,
+        );
+    }
+    let mut sum = 0.0;
+    for offset in 0..tensor.logical_len() {
+        let value = tensor
+            .float_at(offset)
+            .or_else(|| tensor.int_at(offset).map(|integer| integer as f64))
+            .unwrap_or_else(|| {
+                exit_trap(
+                    "tensor numeric element type mismatch",
+                    TrapKind::ProgramLogic,
+                )
+            });
+        sum += value;
+    }
+    sum / tensor.logical_len() as f64
+}
+
 /// Sum a dense tensor's logical cells using the scalar carrier of its element kind.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_tensor_sum(

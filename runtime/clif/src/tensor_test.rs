@@ -2,8 +2,9 @@
 
 use super::{
     __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_duplicate, __faber_clif_v1_tensor_get,
-    __faber_clif_v1_tensor_lift, __faber_clif_v1_tensor_matmul, __faber_clif_v1_tensor_set,
-    __faber_clif_v1_tensor_sum, DenseKind, TAG_FLOAT, TAG_INT, Tensor, TensorHost, host,
+    __faber_clif_v1_tensor_lift, __faber_clif_v1_tensor_matmul, __faber_clif_v1_tensor_mean,
+    __faber_clif_v1_tensor_set, __faber_clif_v1_tensor_sum, DenseKind, TAG_FLOAT, TAG_INT, Tensor,
+    TensorHost, host,
 };
 use crate::arena_region::{RegionAllocator, collect};
 use crate::{Arena, List, list_new_from, test_arena_ptr};
@@ -279,6 +280,38 @@ fn tensor_sum_is_exact_dyadic() {
         2.0,
         "exact dyadic sum keeps the lost ones"
     );
+}
+
+#[test]
+fn tensor_mean_matches_binary64_float_and_integer_folds_and_empty_nan() {
+    let arena = arena();
+    let floats = f64_tensor(arena, 0.0, &[3]);
+    let integers =
+        unsafe { __faber_clif_v1_tensor_create(arena, TAG_INT, 0, shape_list(arena, &[3]), 2) };
+    for (index, value) in [1.0_f64, 2.0, 5.0].into_iter().enumerate() {
+        let index_list = shape_list(arena, &[index as i64]);
+        // SAFETY: both handles are live and the float value is representable.
+        unsafe {
+            __faber_clif_v1_tensor_set(
+                arena,
+                floats,
+                index_list,
+                TAG_FLOAT,
+                value.to_bits() as i64,
+            );
+            __faber_clif_v1_tensor_set(arena, integers, index_list, TAG_INT, [-1, 2, 5][index]);
+        }
+    }
+    // SAFETY: the handles name live tensors in this test's arena.
+    assert_eq!(
+        unsafe { __faber_clif_v1_tensor_mean(arena, floats) },
+        8.0 / 3.0
+    );
+    assert_eq!(unsafe { __faber_clif_v1_tensor_mean(arena, integers) }, 2.0);
+
+    let empty = f64_tensor(arena, 0.0, &[0]);
+    // SAFETY: the empty tensor handle is live in this test's arena.
+    assert!(unsafe { __faber_clif_v1_tensor_mean(arena, empty) }.is_nan());
 }
 
 /// A copy binding is independent storage: writes through one name never cross.

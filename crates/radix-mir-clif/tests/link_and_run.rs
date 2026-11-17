@@ -2062,8 +2062,8 @@ fn sermo_fault_answers_the_text_recovery() {
 }
 
 /// One rank-one f64 tensor program: create by fill, lift-multiply by a scalar,
-/// and sum. The MIR mirrors what package lowering emits for a small
-/// `tf64[4]` program.
+/// then compute and print both sum and mean. The MIR mirrors what package
+/// lowering emits for a small `tf64[4]` program.
 fn tensor_lift_program(types: &mut TypeTable) -> (MirProgram, TypeTable) {
     let float_id = types.primitive(Primitive::Fractus);
     let integer_id = types.primitive(Primitive::Numerus);
@@ -2174,6 +2174,13 @@ fn tensor_lift_program(types: &mut TypeTable) -> (MirProgram, TypeTable) {
                     float,
                 ),
                 nota(MirOperand::Place(MirPlace::local(MirLocalId(2))), vacuum),
+                call(
+                    Some(MirPlace::local(MirLocalId(2))),
+                    MirIntrinsic::Collection(MirCollectionOp::TensorMean),
+                    vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    float,
+                ),
+                nota(MirOperand::Place(MirPlace::local(MirLocalId(2))), vacuum),
             ],
             MirTerminatorKind::Return(None),
         )],
@@ -2194,16 +2201,16 @@ fn take_table(types: &TypeTable) -> TypeTable {
 
 /// The host-tensor route runs the tensor program against the archive's own
 /// registry and arithmetic: 4 elements of 3.0, lifted by the scalar 3.0, sum
-/// to 36.
+/// to 36 and mean to 9.
 #[test]
-fn host_tensor_object_runs_lift_and_sum() {
+fn host_tensor_object_runs_lift_sum_and_mean() {
     let mut types = TypeTable::new();
     let (program, types) = tensor_lift_program(&mut types);
     let mut interner = Interner::new();
     let output = build_and_run_emitter("tensor-lift", &program, &types, &mut interner, true);
     assert!(output.status.success(), "tensor program failed: {output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(stdout.trim(), "36.0", "sum of 4 × 3.0 lifted by 3.0");
+    assert_eq!(stdout.trim(), "36.0\n9.0", "sum and mean of four 9.0 cells");
 }
 
 /// The route-emitted object imports the tensor ABI and the frame protocol by
@@ -2230,6 +2237,7 @@ fn host_tensor_object_imports_the_tensor_abi() {
         "__faber_clif_v1_tensor_create",
         "__faber_clif_v1_tensor_lift",
         "__faber_clif_v1_tensor_sum",
+        "__faber_clif_v1_tensor_mean",
         "__faber_clif_v1_frame_enter",
         "__faber_clif_v1_frame_leave",
     ] {
