@@ -287,6 +287,191 @@ incipit {
     assert_eq!(jit.status, runner.status, "exit status");
 }
 
+#[test]
+fn clif_jit_runs_crypto_digest_in_a_catch_like_the_runner() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = write(
+        dir.path(),
+        "digest_catch",
+        r#"import from "norma:crypto" crypto
+
+main {
+    let list<b8> data ← |61 62 63|
+    do {
+        let list<b8> digest_bytes ← crypto.digest("sha256", data)
+        print digest_bytes.length()
+    }
+    catch err {
+        print err
+    }
+}
+"#,
+    );
+    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    assert_eq!(runner.status, Some(0), "runner: {runner:?}");
+    assert_eq!(runner.stdout, "32\n", "runner oracle");
+    assert_eq!(jit.status, runner.status, "clif-jit: {jit:?}");
+    assert_eq!(jit.stdout, runner.stdout, "digest and catch output");
+}
+
+#[test]
+fn clif_jit_preserves_imported_failable_union_payloads() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = write(
+        dir.path(),
+        "main",
+        r#"import from "./flt" flt
+
+import from "./proc" proc
+
+fn run(string command) → string ⇥ flt.IoFault {
+    return proc.exec_async(command)
+}
+
+fn probe(string command) → bool ⇥ flt.IoFault {
+    return proc.exec_async(command) ≡ "proof-ok"
+}
+
+union BoundaryError {
+    Wire {
+        string detail
+    }
+}
+
+@ conversion
+fn from_io(flt.IoFault fault) → BoundaryError {
+    return variant Wire { detail = flt.describe(fault) }
+}
+
+fn inspect(string command) → string ⇥ BoundaryError {
+    return proc.exec_async(command)
+}
+
+fn inspect_local(string command) → string ⇥ BoundaryError {
+    let string out ← run(command)
+    return out
+}
+
+fn boundary(BoundaryError fault) → string {
+    match fault {
+        case Wire let detail {
+            return "wire §"(detail)
+        }
+    }
+}
+
+main {
+    do {
+        print run("printf proof-ok")
+        print proc.exec("printf proof-ok")
+        print probe("printf proof-ok")
+        print proc.exec_async("exit 3")
+        print "unreachable"
+    }
+    catch err {
+        print "caught: §"(flt.describe(err))
+    }
+    do {
+        print run("exit 3")
+        print "unreachable"
+    }
+    catch err {
+        print "caught run: §"(flt.describe(err))
+    }
+    do {
+        print inspect("printf proof-ok")
+        print inspect_local("printf proof-ok")
+        print inspect("exit 3")
+        print "unreachable"
+    }
+    catch err {
+        print "caught: §"(boundary(err))
+    }
+    do {
+        print inspect_local("exit 3")
+        print "unreachable"
+    }
+    catch err {
+        print "caught local: §"(boundary(err))
+    }
+}
+"#,
+    );
+    write(
+        dir.path(),
+        "proc",
+        r#"import from "./flt" flt
+
+@ conversion
+fn io_fault(value raw) → flt.IoFault {
+    return flt.io_fault_from(raw)
+}
+
+@ public
+fn exec_async(string command) → string ⇥ flt.IoFault {
+    return call 'processus:exsequetur' (command) ↦ string
+}
+
+@ public
+fn exec(string command) → string ⇥ flt.IoFault {
+    return call 'processus:exsequi' (command) ↦ string
+}
+"#,
+    );
+    write(
+        dir.path(),
+        "flt",
+        r#"@ public
+union IoFault {
+    NotFound {
+        string path
+    },
+    Io {
+        string path
+    }
+}
+
+fn text_at(value raw, string key) → string {
+    let map<string, value> rec ← raw ↦ map<string, value> ⊥ empty
+    if rec.has(key) {
+        let value got ← rec[key]
+        return got ↦ string ⊥ ""
+    }
+    return ""
+}
+
+@ public
+@ conversion
+fn io_fault_from(value raw) → IoFault {
+    let string kind ← text_at(raw, "kind")
+    let string p ← text_at(raw, "path")
+    if kind ≡ "NotFound" then return variant NotFound { path = p }
+    return variant Io { path = p }
+}
+
+@ public
+fn describe(IoFault fault) → string {
+    match fault {
+        case NotFound let path {
+            return "not-found §"(path)
+        }
+        case Io let path {
+            return "io §"(path)
+        }
+    }
+}
+"#,
+    );
+    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    let expected = "proof-ok\nproof-ok\ntrue\ncaught: io exit 3\ncaught run: io exit 3\nproof-ok\nproof-ok\ncaught: wire io exit 3\ncaught local: wire io exit 3\n";
+    assert_eq!(runner.status, Some(0), "runner: {runner:?}");
+    assert_eq!(runner.stdout, expected, "runner output is the oracle");
+    assert_eq!(jit.status, runner.status, "clif-jit: {jit:?}");
+    assert_eq!(jit.stdout, runner.stdout, "imported error payload output");
+}
+
 /// A lone `.fab` file that imports a sibling module runs on `clif-jit` with
 /// the runner's output. The file is package-shaped — a single-file object
 /// carries no linked sibling code, so the imported call would decline as
