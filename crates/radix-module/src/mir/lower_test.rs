@@ -5856,22 +5856,28 @@ fn a_host_function_keeps_the_storage_preserving_copy_into() {
 
 #[test]
 fn bounded_append_inside_do_catch_lowers_through_a_failable_helper() {
-    // Need: a fixed-capacity `appende` is a bare runtime call with no
-    // error edge, so a `fac … cape` directly around it never caught the
-    // capacity failure. Inside a handler it must lower to a `try_call` of a
-    // `textus`-channel helper whose error edge is the handler.
+    // Fixed-capacity lists, queues, and stacks use a failable helper so the
+    // capacity check precedes mutation and the error edge reaches the handler.
     let dump = dump_source(
         r"
 functio exemplo() → vacuum {
     varia lista<numerus, magnitudo 2> xs ← [1, 2]
     fac { xs.appende(3) } cape err { nota err }
+    varia queue<numerus, magnitudo 2> q ← vacua
+    fac { q.appende(3) } cape err { nota err }
+    varia stack<numerus, magnitudo 2> s ← vacua
+    fac { s.appende(3) } cape err { nota err }
 }
 ",
     );
 
     assert!(
-        dump.contains("try_call"),
-        "the append reaches the handler through a try_call: {dump}"
+        dump.matches("try_call").count() >= 3,
+        "each bounded append reaches its handler through a try_call: {dump}"
+    );
+    assert!(
+        dump.matches("return_error").count() >= 3,
+        "each synthesized append helper returns capacity failure: {dump}"
     );
     assert!(
         dump.contains("function f1 -> ty#") && dump.contains("append"),

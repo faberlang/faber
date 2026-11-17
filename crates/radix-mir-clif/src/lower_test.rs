@@ -255,6 +255,80 @@ fn names(object: &[u8], symbol: &str) -> bool {
 }
 
 #[test]
+fn bounded_queue_and_stack_appends_emit_capacity_guards() {
+    let mut types = TypeTable::new();
+    let numerus_id = types.primitive(Primitive::Numerus);
+    let capacity = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let queue = MirType::semantic(types.bounded_queue(numerus_id, capacity));
+    let stack = MirType::semantic(types.bounded_stack(numerus_id, capacity));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, queue), local(1, stack)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Array,
+                        ty: queue,
+                        fields: MirAggregateFields::Ordered(Vec::new()),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(1)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Array,
+                        ty: stack,
+                        fields: MirAggregateFields::Ordered(Vec::new()),
+                    },
+                },
+                span: sample_span(),
+            },
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::Append),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Constant(MirConstant::Int(1)),
+                ],
+                None,
+                vacuum,
+            ),
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::Append),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    MirOperand::Constant(MirConstant::Int(1)),
+                ],
+                None,
+                vacuum,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object = emit_program(
+        &program,
+        &types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("bounded queue and stack appends lower");
+
+    assert!(names(&object.bytes, crate::abi::LIST_LEN.name));
+    assert!(names(&object.bytes, crate::abi::TRAP.name));
+}
+
+#[test]
 fn mutable_u64_parameter_with_large_unsigned_assignment_declines_cleanly() {
     let mut types = TypeTable::new();
     let program = mutable_u64_parameter_program(&mut types);
