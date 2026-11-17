@@ -786,12 +786,132 @@ fn unbounded_numeric_conversions_cover_float_decimal_and_identity_rows() {
     let float = f.primitive(Primitive::Fractus);
     let narrow_float = f.sized(Primitive::Fractus, NumericWidth::F32);
     let decimal = f.sized(Primitive::Numerus, NumericWidth::D64);
+    let text = f.primitive(Primitive::Textus);
     assert!(f.supported(float, inf));
     assert!(f.supported(decimal, inf));
     assert!(f.supported(inf, inf));
     assert!(f.supported(inf, decimal));
     assert!(f.supported(inf, float));
     assert!(f.supported(inf, narrow_float));
+    assert!(f.supported(inf, text));
+}
+
+static INF_TEXT_INPUT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static TEST_INF_HANDLE: u8 = 0;
+static TEST_TEXT_HANDLE: u8 = 0;
+
+extern "C" fn inf_digits_stub(_arena: *const std::ffi::c_void, _digits: *const u8) -> *const u8 {
+    std::ptr::addr_of!(TEST_INF_HANDLE)
+}
+
+extern "C" fn inf_text_stub(_arena: *const std::ffi::c_void, integer: *const u8) -> *const u8 {
+    INF_TEXT_INPUT.store(integer as usize, std::sync::atomic::Ordering::SeqCst);
+    std::ptr::addr_of!(TEST_TEXT_HANDLE)
+}
+
+#[test]
+fn explicit_inf_to_text_runs_the_exact_runtime_conversion_on_jit() {
+    use std::sync::atomic::Ordering;
+
+    let mut types = TypeTable::new();
+    let integer = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::Inf));
+    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: text,
+                mutable: false,
+                span: Span::default(),
+            }],
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(0))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(MirConversion {
+                                store: None,
+                                flavor: MirConversionFlavor::Runtime,
+                                source_ty: integer,
+                                target_ty: text,
+                                params: Vec::new(),
+                                recovery: None,
+                                struct_defaults: Vec::new(),
+                            }),
+                            args: vec![MirOperand::Constant(MirConstant::Magnus(
+                                "18446744073709551616".to_owned(),
+                            ))],
+                            return_ty: text,
+                        },
+                    },
+                    span: Span::default(),
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: unit,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    let structs = StructMeta::default();
+    let interner = Interner::new();
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: None,
+    };
+    let runtime = [
+        (
+            abi::SET_DISPLAY_TOKENS.name,
+            (install_display_tokens as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::CALL_ENTER.name,
+            (call_boundary_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::CALL_LEAVE.name,
+            (call_boundary_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::INF_DIGITS.name,
+            (inf_digits_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::INF_TEXT.name,
+            (inf_text_stub as *const ()).cast::<u8>(),
+        ),
+    ];
+    INF_TEXT_INPUT.store(0, Ordering::SeqCst);
+    let jit = lower_program_jit(&input, &runtime).expect("inf-to-text conversion lowers on JIT");
+    // SAFETY: Every runtime stub ignores its arena; the fake bignum and text handles are only
+    // compared as opaque pointers and are never dereferenced.
+    let status = unsafe { (jit.incipit())(std::ptr::null()) };
+    assert_eq!(status, 0);
+    assert_eq!(
+        INF_TEXT_INPUT.load(Ordering::SeqCst),
+        std::ptr::addr_of!(TEST_INF_HANDLE) as usize,
+        "the JIT must pass the exact inf handle through INF_TEXT"
+    );
 }
 
 fn ty(types: &TypeTable, primitive: Primitive) -> MirType {
