@@ -68,25 +68,69 @@ fn reduction_node_owns_optional_clauses_and_body() {
 }
 
 #[test]
-fn a_bare_source_vel_is_refused_but_a_finished_reduction_takes_the_operator() {
-    // Ruling 2026-11-12 item 5: `vel` after a finished reduction is the general operator.
-    assert!(
-        parse_program_la("functio t(tensor<fractus, [4]> xs) → fractus { redde reducta via maxima ex xs vel 0.5 }")
-            .errors
-            .iter()
-            .any(|error| error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "reducta_identity_retired")),
-        "a bare-source `vel` is refused by name"
-    );
+fn a_vel_after_any_reduction_is_the_operator() {
+    // Rulings 2026-11-12 item 5 and 2026-11-16: the source is tight, so `vel` after a bare
+    // source, a group or a body is the general operator on the reduction's result.
     for source in [
+        "functio t(tensor<fractus, [4]> xs) → fractus { redde reducta via maxima ex xs vel 0.5 }",
         "functio grouped(tensor<fractus, [4]> w, tensor<numerus, [4]> k) → tensor<fractus, [3]> { redde reducta via maxima ex w apud [i] pro [k[i]] vel 0.5 }",
         "functio with_body(tensor<fractus, [4]> xs) → fractus { redde reducta via maxima ex xs sit s { redde s } vel 0.5 }",
     ] {
         let result = parse_program_la(source);
         assert!(result.errors.is_empty(), "{source:?}: {:?}", result.errors);
     }
+}
+
+#[test]
+fn the_source_is_one_operand_a_parenthesized_expression_or_a_range() {
+    // Ruling 2026-11-16: a following operator applies to the reduction's result.
+    let result = parse_ok_la("reducta via summa ex xs + 1");
+    let program = result.program.expect("program");
+    let StmtKind::Expr(statement) = &program.statements[0].kind else {
+        panic!("expected an expression statement");
+    };
+    let ExprKind::Binary(sum) = &statement.expr.kind else {
+        panic!(
+            "expected `(reducta via summa ex xs) + 1`, got {:?}",
+            statement.expr.kind
+        );
+    };
+    let ExprKind::Reducta(reduction) = &sum.lhs.kind else {
+        panic!("expected the reduction on the left of `+`");
+    };
+    assert!(
+        matches!(reduction.source.kind, ExprKind::Ident(_)),
+        "{:?}",
+        reduction.source.kind
+    );
+
+    let result = parse_ok_la("reducta via summa ex (xs + 1)");
+    let program = result.program.expect("program");
+    let StmtKind::Expr(statement) = &program.statements[0].kind else {
+        panic!("expected an expression statement");
+    };
+    let ExprKind::Reducta(reduction) = &statement.expr.kind else {
+        panic!("expected one reduction over a parenthesized source");
+    };
+    assert!(
+        matches!(reduction.source.kind, ExprKind::Paren(_)),
+        "{:?}",
+        reduction.source.kind
+    );
+
+    let result = parse_ok_la("reducta via summa ex 0 ‥ 4 sit k { redde k }");
+    let program = result.program.expect("program");
+    let StmtKind::Expr(statement) = &program.statements[0].kind else {
+        panic!("expected an expression statement");
+    };
+    let ExprKind::Reducta(reduction) = &statement.expr.kind else {
+        panic!("expected a range reduction");
+    };
+    assert!(
+        matches!(reduction.source.kind, ExprKind::Intervallum(_)),
+        "{:?}",
+        reduction.source.kind
+    );
 }
 
 #[test]
@@ -193,15 +237,8 @@ fn no_reduction_operator_owns_a_fallback_clause() {
         "numeratio",
         "prima",
     ] {
-        let bare = format!("reducta via {op} ex xs vel 0");
-        assert!(
-            parse_program_la(&bare).errors.iter().any(|error| error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "reducta_identity_retired")),
-            "{bare}: a bare-source `vel` is refused by name"
-        );
         for tail in [
+            "vel 0",
             "apud [i] vel 0",
             "sit x { redde x } vel 0",
             "apud [i] filum f sit x { redde x } vel 0",

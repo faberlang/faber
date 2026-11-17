@@ -6639,6 +6639,3 @@ help = "follow the reduction with `coalesce` to give a plain value, or reduce ov
 message = "a grouped reduction key must be an integer"
 help = "return an integer key from the grouping expression"
 
-[diagnostics.PARSE030.issues.reducta_identity_retired]
-message = "the reduction `{keyword}` fallback clause has been retired"
-help = "end the source first (with `at [...]`, a body, or parentheses); `{keyword}` after the reduction then applies to its result"

@@ -515,7 +515,7 @@ scriptum_expr ::= 'scriptum' '(' STRING (',' expression)* ')'
 # [252] lege_expr
 lege_expr ::= 'lege' 'lineam'?
 # [253] reducta_expr
-reducta_expr ::= 'reducta' 'via' reducta_op 'ex' expression apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr ::= 'reducta' 'via' reducta_op 'ex' vel_rhs apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [254] reducta_op
 reducta_op ::= 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'omnia' | 'quilibet' | 'numeratio' | 'prima'
 # [255] reducta_group
@@ -1132,7 +1132,7 @@ productions. It is not a second keyword authority.
 | Params | `ut` | as / alias |
 | Declarations | `varia` | mutable binding |
 | Async | `variandum` | await-bind mutable |
-| Boolean | `vel` | nullable default / explicit reduction identity |
+| Boolean | `vel` | nullable default |
 | Boolean | `verum` | true |
 | Conversion | `via` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |
 | Diagnostics | `vide` | debug |
@@ -3264,7 +3264,7 @@ call arguments. Copy-with-changes is planned as `Genus { … } ex source`.
 ### Special Expressions
 
 
-`reducta via <op> ex source [apud [coords]] [pro key | pro [key, …]] ([filum f] (fixum | varia) x { redde term })?` is the general reduction form. There is no `coalesce` (`vel`) fallback clause on a reduction. Over a source not proven non-empty an extremum is optional; a following `vel v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12). A `vel` straight after a bare source is refused by name (`reducta_identity_retired`) until the `singula` (en `each`) closer lands. Without a body, the source elements are the terms. `via` is mandatory and selects exactly one of `summa`, `factum`, `maxima`, `minima`, `argmaxima`, `argminima`, `omnia`, `quilibet`, `numeratio`, or `prima`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `via` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.reducta(f)` (en `xs.reduce(f)`).
+`reducta via <op> ex source [apud [coords]] [pro key | pro [key, …]] ([filum f] (fixum | varia) x { redde term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `reducta via summa ex xs + 1` is `(reducta via summa ex xs) + 1`, and a compound source is parenthesized, `reducta via summa ex (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`vel`) fallback clause on a reduction. Over a source not proven non-empty an extremum is optional; a following `vel v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `reducta via maxima ex xs vel 0.0`. `via` is mandatory and selects exactly one of `summa`, `factum`, `maxima`, `minima`, `argmaxima`, `argminima`, `omnia`, `quilibet`, `numeratio`, or `prima`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `via` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.reducta(f)` (en `xs.reduce(f)`).
 
 The source is a shaped tensor or matrix; lists keep their methods. An optional `apud [coords]` binds one integer coordinate per source axis. A body is claimed only when `(fixum | varia) IDENTIFIER '{'` follows, so a declaration such as `fixum numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `redde` term per element. Without a body, each source element is the term. `filum f` requires a body and a kernel context; it retains the existing sum path, while other `filum` operators fail closed by name until their lowering is implemented. Without `filum`, the reduction is sequential in row-major order. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 

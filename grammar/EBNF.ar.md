@@ -515,7 +515,7 @@ scriptum_expr ::= 'حرر' '(' STRING (',' expression)* ')'
 # [252] lege_expr
 lege_expr ::= 'اقرأ' 'سطرا'?
 # [253] reducta_expr
-reducta_expr ::= 'اختزل' 'عبر' reducta_op 'من' expression apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr ::= 'اختزل' 'عبر' reducta_op 'من' vel_rhs apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [254] reducta_op
 reducta_op ::= 'المجموع' | 'حاصل_الضرب' | 'الأقصى' | 'الأدنى' | 'فهرس_الأكبر' | 'فهرس_الأصغر' | 'الكل' | 'أي' | 'العدّ' | 'الأول'
 # [255] reducta_group
@@ -1132,7 +1132,7 @@ productions. It is not a second keyword authority.
 | Params | `كـ` | as / alias |
 | Declarations | `متغير` | mutable binding |
 | Async | `انتظر_متغير` | await-bind mutable |
-| Boolean | `عوض` | nullable default / explicit reduction identity |
+| Boolean | `عوض` | nullable default |
 | Boolean | `صواب` | true |
 | Conversion | `عبر` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |
 | Diagnostics | `شاهد` | debug |
@@ -3264,7 +3264,7 @@ call arguments. Copy-with-changes is planned as `Genus { … } من source`.
 ### Special Expressions
 
 
-`اختزل عبر <op> من source [عند [coords]] [حسب key | حسب [key, …]] ([خيط f] (ثابت | متغير) x { أعد term })?` is the general reduction form. There is no `coalesce` (`عوض`) fallback clause on a reduction. Over a source not proven non-empty an extremum is optional; a following `عوض v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12). A `عوض` straight after a bare source is refused by name (`reducta_identity_retired`) until the `singula` (en `each`) closer lands. Without a body, the source elements are the terms. `عبر` is mandatory and selects exactly one of `المجموع`, `حاصل_الضرب`, `الأقصى`, `الأدنى`, `فهرس_الأكبر`, `فهرس_الأصغر`, `الكل`, `أي`, `العدّ`, or `الأول`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `عبر` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.اختزل(f)` (en `xs.reduce(f)`).
+`اختزل عبر <op> من source [عند [coords]] [حسب key | حسب [key, …]] ([خيط f] (ثابت | متغير) x { أعد term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `اختزل عبر المجموع من xs + 1` is `(اختزل عبر المجموع من xs) + 1`, and a compound source is parenthesized, `اختزل عبر المجموع من (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`عوض`) fallback clause on a reduction. Over a source not proven non-empty an extremum is optional; a following `عوض v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `اختزل عبر الأقصى من xs عوض 0.0`. `عبر` is mandatory and selects exactly one of `المجموع`, `حاصل_الضرب`, `الأقصى`, `الأدنى`, `فهرس_الأكبر`, `فهرس_الأصغر`, `الكل`, `أي`, `العدّ`, or `الأول`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `عبر` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.اختزل(f)` (en `xs.reduce(f)`).
 
 The source is a shaped tensor or matrix; lists keep their methods. An optional `عند [coords]` binds one integer coordinate per source axis. A body is claimed only when `(ثابت | متغير) IDENTIFIER '{'` follows, so a declaration such as `ثابت numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `أعد` term per element. Without a body, each source element is the term. `خيط f` requires a body and a kernel context; it retains the existing sum path, while other `خيط` operators fail closed by name until their lowering is implemented. Without `خيط`, the reduction is sequential in row-major order. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 

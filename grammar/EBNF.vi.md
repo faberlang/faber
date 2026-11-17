@@ -515,7 +515,7 @@ scriptum_expr ::= 'văn_bản_hóa' '(' STRING (',' expression)* ')'
 # [252] lege_expr
 lege_expr ::= 'đọc' 'dòng'?
 # [253] reducta_expr
-reducta_expr ::= 'rút_gọn' 'thông_qua' reducta_op 'từ' expression apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr ::= 'rút_gọn' 'thông_qua' reducta_op 'từ' vel_rhs apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [254] reducta_op
 reducta_op ::= 'tổng' | 'tích' | 'lớn_nhất' | 'nhỏ_nhất' | 'argmax' | 'argmin' | 'tất_cả' | 'bất_kỳ' | 'đếm' | 'đầu_tiên'
 # [255] reducta_group
@@ -1132,7 +1132,7 @@ productions. It is not a second keyword authority.
 | Params | `như` | as / alias |
 | Declarations | `biến` | mutable binding |
 | Async | `đợi_biến` | await-bind mutable |
-| Boolean | `hoặc_nếu_rỗng` | nullable default / explicit reduction identity |
+| Boolean | `hoặc_nếu_rỗng` | nullable default |
 | Boolean | `đúng` | true |
 | Conversion | `thông_qua` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |
 | Diagnostics | `xem` | debug |
@@ -3264,7 +3264,7 @@ call arguments. Copy-with-changes is planned as `Genus { … } từ source`.
 ### Special Expressions
 
 
-`rút_gọn thông_qua <op> từ source [tại [coords]] [theo key | theo [key, …]] ([sợi f] (hằng | biến) x { trả term })?` is the general reduction form. There is no `coalesce` (`hoặc_nếu_rỗng`) fallback clause on a reduction. Over a source not proven non-empty an extremum is optional; a following `hoặc_nếu_rỗng v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12). A `hoặc_nếu_rỗng` straight after a bare source is refused by name (`reducta_identity_retired`) until the `singula` (en `each`) closer lands. Without a body, the source elements are the terms. `thông_qua` is mandatory and selects exactly one of `tổng`, `tích`, `lớn_nhất`, `nhỏ_nhất`, `argmax`, `argmin`, `tất_cả`, `bất_kỳ`, `đếm`, or `đầu_tiên`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `thông_qua` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.rút_gọn(f)` (en `xs.reduce(f)`).
+`rút_gọn thông_qua <op> từ source [tại [coords]] [theo key | theo [key, …]] ([sợi f] (hằng | biến) x { trả term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `rút_gọn thông_qua tổng từ xs + 1` is `(rút_gọn thông_qua tổng từ xs) + 1`, and a compound source is parenthesized, `rút_gọn thông_qua tổng từ (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`hoặc_nếu_rỗng`) fallback clause on a reduction. Over a source not proven non-empty an extremum is optional; a following `hoặc_nếu_rỗng v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `rút_gọn thông_qua lớn_nhất từ xs hoặc_nếu_rỗng 0.0`. `thông_qua` is mandatory and selects exactly one of `tổng`, `tích`, `lớn_nhất`, `nhỏ_nhất`, `argmax`, `argmin`, `tất_cả`, `bất_kỳ`, `đếm`, or `đầu_tiên`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `thông_qua` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.rút_gọn(f)` (en `xs.reduce(f)`).
 
 The source is a shaped tensor or matrix; lists keep their methods. An optional `tại [coords]` binds one integer coordinate per source axis. A body is claimed only when `(hằng | biến) IDENTIFIER '{'` follows, so a declaration such as `hằng numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `trả` term per element. Without a body, each source element is the term. `sợi f` requires a body and a kernel context; it retains the existing sum path, while other `sợi` operators fail closed by name until their lowering is implemented. Without `sợi`, the reduction is sequential in row-major order. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 

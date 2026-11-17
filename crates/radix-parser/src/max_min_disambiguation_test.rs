@@ -107,40 +107,14 @@ fn extrema_head_call_receiver_and_mid_expression_stay_ordinary() {
 }
 
 #[test]
-fn a_bare_source_coalesce_is_still_refused_by_name() {
-    // Without a closer (`each`, not yet built) a `coalesce` straight after an unparenthesized
-    // bodiless source cannot be told apart from one on the source itself.
+fn a_bodiless_source_is_one_operand() {
+    // Ruling 2026-11-16: the source is tight, so a `coalesce` after a bare source applies to
+    // the reduction's result, not to the source.
     for source in [
-        "reduce via max from w coalesce",
-        "reduce via max from w coalesce )",
-        "reduce via max from w coalesce fallback at [i]",
+        "reduce via max from w coalesce 0.0",
+        "reduce via max from w at [i] coalesce 0.0",
     ] {
-        let result = parse_en(source);
-        let error = result
-            .errors
-            .iter()
-            .find(|error| {
-                error
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "reducta_identity_retired")
-            })
-            .unwrap_or_else(|| {
-                panic!(
-                    "expected a named refusal for {source:?}: {:?}",
-                    result.errors
-                )
-            });
-        assert!(
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "keyword" && arg.value == "coalesce")
-        );
-        assert_eq!(
-            &source[error.span.start as usize..error.span.end as usize],
-            "coalesce"
-        );
+        assert_coalesces_a_reduction(&parse_en(source), source);
     }
 }
 

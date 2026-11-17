@@ -32,12 +32,6 @@ main {}
 "#,
     );
     assert!(
-        diagnostics
-            .iter()
-            .all(|error| error.issue() != Some("reducta_identity_retired")),
-        "no reduction-specific refusal: {diagnostics:?}"
-    );
-    assert!(
         diagnostics.iter().any(|error| matches!(
             error.kind,
             crate::SemanticErrorKind::TypeMismatch

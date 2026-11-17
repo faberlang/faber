@@ -515,7 +515,7 @@ scriptum_expr ::= '格式化' '(' STRING (',' expression)* ')'
 # [252] lege_expr
 lege_expr ::= '读取' '行'?
 # [253] reducta_expr
-reducta_expr ::= '归约' '经由' reducta_op '取自' expression apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr ::= '归约' '经由' reducta_op '取自' vel_rhs apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [254] reducta_op
 reducta_op ::= '求和' | '求积' | '最大' | '最小' | '最大值索引' | '最小值索引' | '全部' | '任一' | '计数' | '第一个'
 # [255] reducta_group
@@ -1132,7 +1132,7 @@ productions. It is not a second keyword authority.
 | Params | `作为` | as / alias |
 | Declarations | `变量` | mutable binding |
 | Async | `等变` | await-bind mutable |
-| Boolean | `兜底` | nullable default / explicit reduction identity |
+| Boolean | `兜底` | nullable default |
 | Boolean | `真` | true |
 | Conversion | `经由` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |
 | Diagnostics | `查看` | debug |
@@ -3264,7 +3264,7 @@ call arguments. Copy-with-changes is planned as `Genus { … } 取自 source`.
 ### Special Expressions
 
 
-`归约 经由 <op> 取自 source [在 [coords]] [按 key | 按 [key, …]] ([线程 f] (常量 | 变量) x { 返回 term })?` is the general reduction form. There is no `coalesce` (`兜底`) fallback clause on a reduction. Over a source not proven non-empty an extremum is optional; a following `兜底 v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12). A `兜底` straight after a bare source is refused by name (`reducta_identity_retired`) until the `singula` (en `each`) closer lands. Without a body, the source elements are the terms. `经由` is mandatory and selects exactly one of `求和`, `求积`, `最大`, `最小`, `最大值索引`, `最小值索引`, `全部`, `任一`, `计数`, or `第一个`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `经由` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.归约(f)` (en `xs.reduce(f)`).
+`归约 经由 <op> 取自 source [在 [coords]] [按 key | 按 [key, …]] ([线程 f] (常量 | 变量) x { 返回 term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `归约 经由 求和 取自 xs + 1` is `(归约 经由 求和 取自 xs) + 1`, and a compound source is parenthesized, `归约 经由 求和 取自 (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`兜底`) fallback clause on a reduction. Over a source not proven non-empty an extremum is optional; a following `兜底 v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `归约 经由 最大 取自 xs 兜底 0.0`. `经由` is mandatory and selects exactly one of `求和`, `求积`, `最大`, `最小`, `最大值索引`, `最小值索引`, `全部`, `任一`, `计数`, or `第一个`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `经由` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.归约(f)` (en `xs.reduce(f)`).
 
 The source is a shaped tensor or matrix; lists keep their methods. An optional `在 [coords]` binds one integer coordinate per source axis. A body is claimed only when `(常量 | 变量) IDENTIFIER '{'` follows, so a declaration such as `常量 numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `返回` term per element. Without a body, each source element is the term. `线程 f` requires a body and a kernel context; it retains the existing sum path, while other `线程` operators fail closed by name until their lowering is implemented. Without `线程`, the reduction is sequential in row-major order. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 

@@ -760,7 +760,7 @@ tree_sitter_missing = ["·", "×", "∇", "≺", "≻", "⊗", "⊙", "⊥"]
 # | Boolean | `et` | and |
 # | Boolean | `falsum` | false |
 # | Boolean | `non` | not |
-# | Boolean | `vel` | nullable default / explicit reduction identity |
+# | Boolean | `vel` | nullable default |
 # | Boolean | `verum` | true |
 # | Expression | `argmaxima` | argmax reduction operator (en `argmax`) |
 # | Expression | `argminima` | argmin reduction operator (en `argmin`) |
@@ -1760,10 +1760,13 @@ scriptum_expr  := 'scriptum' '(' STRING (',' expression)* ')'
 lege_expr      := 'lege' 'lineam'?
 # General shaped-source reduction. `via` is mandatory; the operator is one of
 # the ten locale-pack words below. Grouping is contextual.
+# The source is tight (ruling 2026-11-16): one operand, a parenthesized
+# expression, or a written range with operand bounds, as on the right of `vel`.
+# A following operator applies to the reduction's result.
 # The body is claimed only by `(fixum | varia) IDENTIFIER '{'`, so a following
 # declaration remains a separate statement. `reducta` and its operator words
 # stay ordinary identifiers outside their grammar slots.
-reducta_expr := 'reducta' 'via' reducta_op 'ex' expression apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr := 'reducta' 'via' reducta_op 'ex' vel_rhs apud_clause? reducta_group? (filum_clause? reducta_body)?
 reducta_op := 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'omnia' | 'quilibet' | 'numeratio' | 'prima'
 reducta_group := 'pro' (group_key | '[' expression (',' expression)* ']')
 group_key := unary_expr

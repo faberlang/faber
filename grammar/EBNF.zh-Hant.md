@@ -515,7 +515,7 @@ scriptum_expr ::= '格式文字' '(' STRING (',' expression)* ')'
 # [252] lege_expr
 lege_expr ::= '讀取' '行'?
 # [253] reducta_expr
-reducta_expr ::= '歸約' '經由' reducta_op '取自' expression apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr ::= '歸約' '經由' reducta_op '取自' vel_rhs apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [254] reducta_op
 reducta_op ::= '求和' | '求積' | '最大' | '最小' | '最大值索引' | '最小值索引' | '全部' | '任一' | '計數' | '第一個'
 # [255] reducta_group
@@ -1132,7 +1132,7 @@ productions. It is not a second keyword authority.
 | Params | `作為` | as / alias |
 | Declarations | `變值` | mutable binding |
 | Async | `等變` | await-bind mutable |
-| Boolean | `或取` | nullable default / explicit reduction identity |
+| Boolean | `或取` | nullable default |
 | Boolean | `真` | true |
 | Conversion | `經由` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |
 | Diagnostics | `檢視` | debug |
@@ -3264,7 +3264,7 @@ call arguments. Copy-with-changes is planned as `Genus { … } 取自 source`.
 ### Special Expressions
 
 
-`歸約 經由 <op> 取自 source [在 [coords]] [按 key | 按 [key, …]] ([執行緒 f] (定值 | 變值) x { 傳回 term })?` is the general reduction form. There is no `coalesce` (`或取`) fallback clause on a reduction. Over a source not proven non-empty an extremum is optional; a following `或取 v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12). A `或取` straight after a bare source is refused by name (`reducta_identity_retired`) until the `singula` (en `each`) closer lands. Without a body, the source elements are the terms. `經由` is mandatory and selects exactly one of `求和`, `求積`, `最大`, `最小`, `最大值索引`, `最小值索引`, `全部`, `任一`, `計數`, or `第一個`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `經由` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.歸約(f)` (en `xs.reduce(f)`).
+`歸約 經由 <op> 取自 source [在 [coords]] [按 key | 按 [key, …]] ([執行緒 f] (定值 | 變值) x { 傳回 term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `歸約 經由 求和 取自 xs + 1` is `(歸約 經由 求和 取自 xs) + 1`, and a compound source is parenthesized, `歸約 經由 求和 取自 (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`或取`) fallback clause on a reduction. Over a source not proven non-empty an extremum is optional; a following `或取 v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `歸約 經由 最大 取自 xs 或取 0.0`. `經由` is mandatory and selects exactly one of `求和`, `求積`, `最大`, `最小`, `最大值索引`, `最小值索引`, `全部`, `任一`, `計數`, or `第一個`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `經由` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.歸約(f)` (en `xs.reduce(f)`).
 
 The source is a shaped tensor or matrix; lists keep their methods. An optional `在 [coords]` binds one integer coordinate per source axis. A body is claimed only when `(定值 | 變值) IDENTIFIER '{'` follows, so a declaration such as `定值 numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `傳回` term per element. Without a body, each source element is the term. `執行緒 f` requires a body and a kernel context; it retains the existing sum path, while other `執行緒` operators fail closed by name until their lowering is implemented. Without `執行緒`, the reduction is sequential in row-major order. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 

@@ -6076,6 +6076,3 @@ help = "post reductionem `vel` adde ut valorem simplicem des, aut fonte certo no
 message = "clavis reductionis gregatae integer esse debet"
 help = "clavem integram e sententia gregationis redde"
 
-[diagnostics.PARSE030.issues.reducta_identity_retired]
-message = "clausula fallback `{keyword}` in reductione ablata est"
-help = "fontem prius claude (per `apud [...]`, corpus, aut parentheses); tum `{keyword}` post reductionem ad exitum eius pertinet"

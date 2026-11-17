@@ -5064,6 +5064,3 @@ help = '請移除 `{vel}` 值；只有 `{maxima}`、`{minima}`、`{argmaxima}` �
 message = '`{vel}` 值與歸約結果型別不相符'
 help = '請使用與歸約結果型別相符的 `{vel}` 值。'
 
-[diagnostics.PARSE030.issues.reducta_identity_retired]
-message = "歸約中的 `{keyword}` 或取子句已移除"
-help = "先結束來源（使用 `at [...]`、函式本體或括號）；之後歸約後的 `{keyword}` 作用於其結果"

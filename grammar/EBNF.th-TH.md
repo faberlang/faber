@@ -515,7 +515,7 @@ scriptum_expr ::= 'จารึก' '(' STRING (',' expression)* ')'
 # [252] lege_expr
 lege_expr ::= 'อ่าน' 'บรรทัด'?
 # [253] reducta_expr
-reducta_expr ::= 'ลดรูป' 'ผ่านทาง' reducta_op 'ออก' expression apud_clause? reducta_group? (filum_clause? reducta_body)?
+reducta_expr ::= 'ลดรูป' 'ผ่านทาง' reducta_op 'ออก' vel_rhs apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [254] reducta_op
 reducta_op ::= 'ผลรวม' | 'ผลคูณ' | 'สูงสุด' | 'ต่ำสุด' | 'ดัชนีค่าสูงสุด' | 'ดัชนีค่าต่ําสุด' | 'ทั้งหมด' | 'ใดก็ได้' | 'นับ' | 'ตัวแรก'
 # [255] reducta_group
@@ -1132,7 +1132,7 @@ productions. It is not a second keyword authority.
 | Params | `ในชื่อ` | as / alias |
 | Declarations | `แปร` | mutable binding |
 | Async | `รอแปร` | await-bind mutable |
-| Boolean | `หรือว่าง` | nullable default / explicit reduction identity |
+| Boolean | `หรือว่าง` | nullable default |
 | Boolean | `จริง` | true |
 | Conversion | `ผ่านทาง` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |
 | Diagnostics | `ดู` | debug |
@@ -3264,7 +3264,7 @@ call arguments. Copy-with-changes is planned as `Genus { … } ออก source`
 ### Special Expressions
 
 
-`ลดรูป ผ่านทาง <op> ออก source [ที่ [coords]] [ตาม key | ตาม [key, …]] ([เส้นใย f] (คงที่ | แปร) x { คืน term })?` is the general reduction form. There is no `coalesce` (`หรือว่าง`) fallback clause on a reduction. Over a source not proven non-empty an extremum is optional; a following `หรือว่าง v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12). A `หรือว่าง` straight after a bare source is refused by name (`reducta_identity_retired`) until the `singula` (en `each`) closer lands. Without a body, the source elements are the terms. `ผ่านทาง` is mandatory and selects exactly one of `ผลรวม`, `ผลคูณ`, `สูงสุด`, `ต่ำสุด`, `ดัชนีค่าสูงสุด`, `ดัชนีค่าต่ําสุด`, `ทั้งหมด`, `ใดก็ได้`, `นับ`, or `ตัวแรก`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `ผ่านทาง` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.ลดรูป(f)` (en `xs.reduce(f)`).
+`ลดรูป ผ่านทาง <op> ออก source [ที่ [coords]] [ตาม key | ตาม [key, …]] ([เส้นใย f] (คงที่ | แปร) x { คืน term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `ลดรูป ผ่านทาง ผลรวม ออก xs + 1` is `(ลดรูป ผ่านทาง ผลรวม ออก xs) + 1`, and a compound source is parenthesized, `ลดรูป ผ่านทาง ผลรวม ออก (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`หรือว่าง`) fallback clause on a reduction. Over a source not proven non-empty an extremum is optional; a following `หรือว่าง v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `ลดรูป ผ่านทาง สูงสุด ออก xs หรือว่าง 0.0`. `ผ่านทาง` is mandatory and selects exactly one of `ผลรวม`, `ผลคูณ`, `สูงสุด`, `ต่ำสุด`, `ดัชนีค่าสูงสุด`, `ดัชนีค่าต่ําสุด`, `ทั้งหมด`, `ใดก็ได้`, `นับ`, or `ตัวแรก`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `ผ่านทาง` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.ลดรูป(f)` (en `xs.reduce(f)`).
 
 The source is a shaped tensor or matrix; lists keep their methods. An optional `ที่ [coords]` binds one integer coordinate per source axis. A body is claimed only when `(คงที่ | แปร) IDENTIFIER '{'` follows, so a declaration such as `คงที่ numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `คืน` term per element. Without a body, each source element is the term. `เส้นใย f` requires a body and a kernel context; it retains the existing sum path, while other `เส้นใย` operators fail closed by name until their lowering is implemented. Without `เส้นใย`, the reduction is sequential in row-major order. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 

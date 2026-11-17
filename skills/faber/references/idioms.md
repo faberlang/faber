@@ -406,9 +406,10 @@ Before writing any loop, check whether a dedicated construct states the intent:
   only when the source is empty: it never seeds the fold
   (`corpus/behavior/reduction/coalesce-after-a-maximum-fills-only-an-empty-source/`).
   The reduction owns no fallback slot; `coalesce` is the ordinary operator on its
-  result (ruling 2026-11-12). End a bodiless source before it (`at [i]`, a body,
-  or parentheses): `reduce via max from xs coalesce v` is refused by name until
-  the `each` closer lands. Over a provably non-empty source the result is plain,
+  result (ruling 2026-11-12): `reduce via max from xs coalesce v`. The source is
+  tight (ruling 2026-11-16): one operand, a parenthesized expression or a written
+  range, so `reduce via sum from xs + 1` is `(reduce via sum from xs) + 1`. Over a
+  provably non-empty source the result is plain,
   so `coalesce` there is refused as on any plain value
   (`corpus/reference/reject/reducta-coalesce-en/`).
 - Best index over a list → use the twin method instead of a hand-rolled scan.
