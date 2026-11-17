@@ -1128,6 +1128,38 @@ fn bit_operation_names_gap() {
     assert_eq!(verdict.gaps()[0].shape(), "bit operation");
 }
 
+#[test]
+fn sermo_inbound_cursor_names_the_live_streaming_gap() {
+    let types = TypeTable::new();
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        statements: vec![MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: None,
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Sermo(MirSermoOp::Cursor {
+                        frame: radix_hir::DefId(1),
+                    }),
+                    args: Vec::new(),
+                    return_ty: ty(&types, Primitive::Vacuum),
+                },
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    assert_eq!(verdict.gaps().len(), 1);
+    assert_eq!(verdict.gaps()[0].shape(), "sermo inbound cursor stream");
+}
+
 fn cursor_stream_gaps(stepped: bool) -> Vec<String> {
     let types = TypeTable::new();
     let number = ty(&types, Primitive::Numerus);

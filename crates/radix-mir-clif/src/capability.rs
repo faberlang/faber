@@ -1919,6 +1919,17 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
+        // CLIF conversations cross a synchronous, one-shot native-leaf boundary. They can
+        // materialize a complete reply, but cannot suspend and resume a live inbound cursor
+        // one frame at a time; admitting this operation would silently eager-drain the stream.
+        if matches!(
+            &call.intrinsic,
+            MirIntrinsic::Sermo(MirSermoOp::Cursor { .. })
+        ) {
+            self.record(Gap::Subset("sermo inbound cursor stream".to_owned()));
+            radix_mir::visit::walk_runtime_call(self, call);
+            return;
+        }
         // Conversation-to-value conversion is materialization, not ordinary scalar display.
         // The conversion predicate recognizes only reply shapes with a lowering path; other
         // operations can pass this family-level gate and still be refused by the emitter.
