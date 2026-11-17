@@ -589,6 +589,47 @@ fn process_argv_provider_is_admitted_without_a_device_route() {
 }
 
 #[test]
+fn clif_object_transpose_refuses_instead_of_copying_a_shared_view() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Fractus);
+    let row = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let column = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![row, column]));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, tensor)],
+        temps: Vec::new(),
+        statements: vec![runtime_call(
+            MirIntrinsic::Collection(MirCollectionOp::TensorTranspose),
+            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+            tensor,
+        )],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let route = crate::capability::DeviceRoute::default();
+    let jit_verdict = crate::capability::classify_with_types_and_device(&program, &types, &route);
+    assert!(
+        jit_verdict.is_capable(),
+        "the JIT bridge supports views: {jit_verdict:?}"
+    );
+
+    let object_verdict =
+        crate::capability::classify_with_types_and_device_for_object(&program, &types, &route);
+    assert_eq!(object_verdict.gaps().len(), 1);
+    assert_eq!(
+        object_verdict.gaps()[0].shape(),
+        "tensor transpose view (unavailable on clif object runtime)"
+    );
+    assert_eq!(object_verdict.gaps()[0].slug(), SLUG_CLIF_POLICY);
+}
+
+#[test]
 fn host_tensor_route_admits_construction_element_access_and_sum() {
     let mut types = TypeTable::new();
     let float = types.primitive(Primitive::Fractus);
