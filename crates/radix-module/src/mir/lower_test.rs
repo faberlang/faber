@@ -5652,7 +5652,7 @@ fn sequential_reduction_sum_transformed_term_runs_inside_the_portable_fold() {
 fn ungrouped_float_host_sum_uses_the_portable_sequential_fold() {
     let dump = dump_source(
         r"functio total(tensor<f32, [4]> values) → f32 {
-    redde reducta via summa ex values singula
+    redde reducta via summa ex values
 }",
     );
     assert!(
@@ -5672,7 +5672,7 @@ fn ungrouped_integer_host_sum_keeps_the_sequential_fold() {
         &session,
         "host-sum.fab",
         r"fn total(ti8[3] values) → i8 {
-    return reduce via sum from values each
+    return reduce via sum from values
 }",
         AnalyzeRequest::default(),
     )

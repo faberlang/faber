@@ -31,7 +31,6 @@ impl KeywordPack for EnReductionPack {
             "at" => Some("apud"),
             "per" => Some("pro"),
             "coalesce" => Some("vel"),
-            "each" => Some("singula"),
             _ => None,
         }
     }
@@ -46,7 +45,6 @@ impl KeywordPack for EnReductionPack {
             "apud" => Some("at"),
             "pro" => Some("per"),
             "vel" => Some("coalesce"),
-            "singula" => Some("each"),
             _ => None,
         }
     }
@@ -74,13 +72,13 @@ fn coalesce_after_a_grouped_reduction_is_the_general_operator_in_both_locales() 
     // applies to the reduction's result.
     for (source, result) in [
         (
-            "reduce via max from w at [i] per k[i] each coalesce 0.5",
-            parse_en("reduce via max from w at [i] per k[i] each coalesce 0.5"),
+            "reduce via max from w at [i] per k[i] coalesce 0.5",
+            parse_en("reduce via max from w at [i] per k[i] coalesce 0.5"),
         ),
         (
-            "reducta via maxima ex w apud [i] pro k[i] singula vel 0.5",
+            "reducta via maxima ex w apud [i] pro k[i] vel 0.5",
             crate::test_support::parse_program_la(
-                "reducta via maxima ex w apud [i] pro k[i] singula vel 0.5",
+                "reducta via maxima ex w apud [i] pro k[i] vel 0.5",
             ),
         ),
     ] {
@@ -109,13 +107,13 @@ fn extrema_head_call_receiver_and_mid_expression_stay_ordinary() {
 }
 
 #[test]
-fn a_reduction_without_a_closer_is_refused_by_name() {
-    // Ruling 2026-11-12 item 1: a reduction ends with a body or `each`.
+fn a_bare_source_coalesce_is_still_refused_by_name() {
+    // Without a closer (`each`, not yet built) a `coalesce` straight after an unparenthesized
+    // bodiless source cannot be told apart from one on the source itself.
     for source in [
-        "reduce via max from w",
-        "reduce via max from w at [i]",
-        "reduce via max from w at [i] per k[i]",
-        "reduce via max from w coalesce 0.0",
+        "reduce via max from w coalesce",
+        "reduce via max from w coalesce )",
+        "reduce via max from w coalesce fallback at [i]",
     ] {
         let result = parse_en(source);
         let error = result
@@ -125,7 +123,7 @@ fn a_reduction_without_a_closer_is_refused_by_name() {
                 error
                     .args
                     .iter()
-                    .any(|arg| arg.name == "issue" && arg.value == "reducta_requires_closer")
+                    .any(|arg| arg.name == "issue" && arg.value == "reducta_identity_retired")
             })
             .unwrap_or_else(|| {
                 panic!(
@@ -137,9 +135,11 @@ fn a_reduction_without_a_closer_is_refused_by_name() {
             error
                 .args
                 .iter()
-                .any(|arg| arg.name == "keyword" && arg.value == "each"),
-            "{source:?}: {:?}",
-            error.args
+                .any(|arg| arg.name == "keyword" && arg.value == "coalesce")
+        );
+        assert_eq!(
+            &source[error.span.start as usize..error.span.end as usize],
+            "coalesce"
         );
     }
 }
@@ -147,11 +147,10 @@ fn a_reduction_without_a_closer_is_refused_by_name() {
 #[test]
 fn coalesce_after_a_finished_reduction_is_the_general_operator() {
     for source in [
-        "reduce via max from w each coalesce 0.0",
-        "reduce via max from w at [i] each coalesce 0.0",
-        "reduce via max from w at [i] per k[i] each coalesce 0.0",
-        "(reduce via max from w each) coalesce 0.0",
-        "((reduce via min from w each)) coalesce 0.0",
+        "reduce via max from w at [i] coalesce 0.0",
+        "reduce via max from w at [i] per k[i] coalesce 0.0",
+        "(reduce via max from w) coalesce 0.0",
+        "((reduce via min from w)) coalesce 0.0",
     ] {
         assert_coalesces_a_reduction(&parse_en(source), source);
     }
@@ -190,15 +189,12 @@ fn assert_coalesces_a_reduction(result: &ParseResult, source: &str) {
 
 #[test]
 fn optional_sources_and_unrelated_coalescing_remain_available() {
-    // The source is a full expression (ruling 2026-11-12 item 3), so it may coalesce
-    // without parentheses; the closer marks where the reduction ends.
     for source in [
-        "reduce via max from w coalesce fallback each",
-        "reduce via max from (w coalesce fallback) each",
-        "reduce via max from (w coalesce fallback) at [i] each",
-        "reduce via max from make(w coalesce fallback) at [i] each",
-        "reduce via max from w each\nx coalesce fallback",
-        "reduce via max from (reduce via min from (w coalesce fallback) each) each",
+        "reduce via max from (w coalesce fallback)",
+        "reduce via max from (w coalesce fallback) at [i]",
+        "reduce via max from make(w coalesce fallback) at [i]",
+        "reduce via max from w\nx coalesce fallback",
+        "reduce via max from (reduce via min from (w coalesce fallback))",
     ] {
         assert_parse_ok(&parse_en(source), source);
     }

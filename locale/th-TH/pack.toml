@@ -168,8 +168,6 @@ quilibet = "ใดก็ได้"
 argmaxima = "ดัชนีค่าสูงสุด"
 argminima = "ดัชนีค่าต่ําสุด"
 prima = "ตัวแรก"
-# Reduction closer: the source elements are the terms (`reducta via Op ex xs singula`).
-singula = "แต่ละ"
 # Sort expression surface (`ordinata via Dir ex source`).
 ordinata = "เรียง"
 ascendens = "น้อยไปมาก"
@@ -5084,6 +5082,6 @@ help = 'นำค่า `{vel}` ออก เพราะใช้ได้เ�
 message = 'ค่า `{vel}` ไม่ตรงกับชนิดผลลัพธ์ของการลดค่า'
 help = 'ใช้ค่า `{vel}` ที่มีชนิดตรงกับผลลัพธ์ของการลดค่า'
 
-[diagnostics.PARSE030.issues.reducta_requires_closer]
-message = "การลดรูปต้องจบด้วยส่วนเนื้อหาหรือ `{keyword}`"
-help = "เขียน `{keyword}` หลังแหล่งข้อมูลเมื่อสมาชิกของมันคือพจน์ หรือจบด้วยส่วนเนื้อหาที่คืนค่าแต่ละพจน์"
+[diagnostics.PARSE030.issues.reducta_identity_retired]
+message = "ยกเลิกส่วน fallback `{keyword}` ของ reduction แล้ว"
+help = "ปิดแหล่งข้อมูลก่อน (ด้วย `at [...]` ส่วนเนื้อหา หรือวงเล็บ) แล้ว `{keyword}` หลังการลดรูปจะใช้กับผลลัพธ์ของมัน"

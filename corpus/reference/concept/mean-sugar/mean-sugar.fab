@@ -10,7 +10,7 @@ canonical = true
 main {
     let list<f32> flat ← [3.0, 1.0, 3.0, 2.0]
     let tf32[4] a ← flat ↦ tensor<f32, [4]>
-    let f32 viaSum ← (reduce via sum from a each) / 4.0
+    let f32 viaSum ← (reduce via sum from a) / 4.0
     print a.mean()
     print viaSum
     let list<f32> emptyData ← []

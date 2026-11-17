@@ -8,7 +8,7 @@ canonical = true
 
 +++ faber
 fn total(tf32[4] a) → f32 {
-    return reduce via product from a each
+    return reduce via product from a
 }
 
 fn big(tf32[4] a) → int {
@@ -30,7 +30,7 @@ fn some_huge(tf32[4] a) → bool {
 }
 
 fn peak(tf32[4] a) → f32 {
-    return reduce via max from a at [i] each
+    return reduce via max from a at [i]
 }
 
 main {

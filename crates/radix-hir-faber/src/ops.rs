@@ -65,20 +65,20 @@ impl super::FaberCodegen<'_> {
             // and value are complete ternaries (parser locks it just above
             // assignment), so it shares the Si/Conversio level.
             //
-            // `scan via … ex <source>` and `ordinata via … ex <source>` end in
-            // an open tail (the source): a following operator or postfix
-            // member would be absorbed into that tail. Parenthesize them as an
-            // operand of anything tighter than the ternary level.
+            // `reducta via … ex <source>`, `scan via … ex <source>`, and
+            // `ordinata via … ex <source>` end
+            // in an open tail (the source, then `vel <identity>`): a following
+            // operator or postfix member would be absorbed into that tail
+            // (`reduce via sum from a / 4.0` re-parses as a sum of `a / 4.0`).
+            // Parenthesize them as an operand of anything tighter than the
+            // ternary level.
             HirExpressionKind::Si { .. }
             | HirExpressionKind::Conversio { .. }
             | HirExpressionKind::CallDefault { .. }
             | HirExpressionKind::CopyInto { .. }
+            | HirExpressionKind::Reduction { .. }
             | HirExpressionKind::Scan { .. }
             | HirExpressionKind::Sort { .. } => 2,
-            // A reduction always ends with a closer (a body or `singula`, ruling
-            // 2026-11-12), so an operator after it cannot reach into it: it is
-            // a bare operand. Only a postfix owner still groups it.
-            HirExpressionKind::Reduction { .. } => 13,
             HirExpressionKind::Binary(op, _, _) => self.binop_precedence(*op),
             // TypeCheck (`expr est <type>`) behaves like Is (precedence 4):
             // both are relational-style checks spelled with `est`.

@@ -30,7 +30,7 @@ locale = "en"
 # =============================================================================
 
 fn max_static(tf32[4] values) → f32 {
-    let f32 result ← reduce via max from values each
+    let f32 result ← reduce via max from values
     return result
 }
 
@@ -43,7 +43,7 @@ fn max_scaled(tf32[4] row, tf32[4] scale) → f32 {
 }
 
 fn min_static(tf32[4] values) → f32 {
-    let f32 result ← reduce via min from values at [i] each
+    let f32 result ← reduce via min from values at [i]
     return result
 }
 

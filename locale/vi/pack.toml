@@ -168,8 +168,6 @@ quilibet = "bất_kỳ"
 argmaxima = "argmax"
 argminima = "argmin"
 prima = "đầu_tiên"
-# Reduction closer: the source elements are the terms (`reducta via Op ex xs singula`).
-singula = "từng"
 # Sort expression surface (`ordinata via Dir ex source`).
 ordinata = "sắp_xếp"
 ascendens = "tăng_dần"
@@ -5073,6 +5071,6 @@ help = 'Bỏ giá trị `{vel}`; chỉ các phép rút gọn `{maxima}`, `{minim
 message = 'Giá trị `{vel}` không khớp với kiểu kết quả của phép rút gọn'
 help = 'Dùng giá trị `{vel}` có kiểu kết quả của phép rút gọn.'
 
-[diagnostics.PARSE030.issues.reducta_requires_closer]
-message = "một phép rút gọn kết thúc bằng một thân hoặc `{keyword}`"
-help = "viết `{keyword}` sau nguồn khi các phần tử của nó là các số hạng, hoặc kết thúc bằng một thân trả về từng số hạng"
+[diagnostics.PARSE030.issues.reducta_identity_retired]
+message = "mệnh đề dự phòng `{keyword}` của phép rút gọn đã bị loại bỏ"
+help = "hãy kết thúc nguồn trước (bằng `at [...]`, một thân, hoặc dấu ngoặc); khi đó `{keyword}` sau phép rút gọn áp dụng cho kết quả của nó"

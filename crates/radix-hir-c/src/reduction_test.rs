@@ -8,10 +8,10 @@ use std::num::NonZeroU32;
 fn flat_tensor_arg_extrema_keep_the_first_all_nan_index() {
     let source = r#"
 fn maximum(tensor<f64, [3]> values) → int {
-    return reduce via argmax from values each
+    return reduce via argmax from values
 }
 fn minimum(tensor<f64, [3]> values) → int {
-    return reduce via argmin from values each
+    return reduce via argmin from values
 }
 main {
     let list<f64> flat ← [nan, nan, nan]

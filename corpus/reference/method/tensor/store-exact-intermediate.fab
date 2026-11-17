@@ -37,7 +37,7 @@ main {
     # but only the stored 100 is a boundary event, and it fits.
     let list<i8> l ← [100, 100, -100]
     let ti8[3] t ← l ↦ tensor<i8, [3]>
-    let i8 s ← reduce via sum from t each
+    let i8 s ← reduce via sum from t
     print s
     let i8 s2 ← t.sum()
     print s2
@@ -46,7 +46,7 @@ main {
     # on the intermediate 200.
     let list<i8> p ← [100, 2, 0]
     let ti8[3] pt ← p ↦ tensor<i8, [3]>
-    print reduce via product from pt each
+    print reduce via product from pt
 
     # (3) exact i8 matmul — the dot product is summed in the ether; the stored
     # 1x1 result is 100.

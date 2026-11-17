@@ -68,9 +68,8 @@ fn reduction_node_owns_optional_clauses_and_body() {
 }
 
 #[test]
-fn a_reduction_needs_a_closer_and_a_following_vel_is_the_operator() {
-    // Ruling 2026-11-12 items 1 and 5: a reduction ends with a body or `singula`, and a
-    // `vel` after it is the general operator.
+fn a_bare_source_vel_is_refused_but_a_finished_reduction_takes_the_operator() {
+    // Ruling 2026-11-12 item 5: `vel` after a finished reduction is the general operator.
     assert!(
         parse_program_la("functio t(tensor<fractus, [4]> xs) → fractus { redde reducta via maxima ex xs vel 0.5 }")
             .errors
@@ -78,12 +77,11 @@ fn a_reduction_needs_a_closer_and_a_following_vel_is_the_operator() {
             .any(|error| error
                 .args
                 .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "reducta_requires_closer")),
-        "a reduction with neither a body nor `singula` is refused by name"
+                .any(|arg| arg.name == "issue" && arg.value == "reducta_identity_retired")),
+        "a bare-source `vel` is refused by name"
     );
     for source in [
-        "functio t(tensor<fractus, [4]> xs) → fractus { redde reducta via maxima ex xs singula vel 0.5 }",
-        "functio grouped(tensor<fractus, [4]> w, tensor<numerus, [4]> k) → tensor<fractus, [3]> { redde reducta via maxima ex w apud [i] pro [k[i]] singula vel 0.5 }",
+        "functio grouped(tensor<fractus, [4]> w, tensor<numerus, [4]> k) → tensor<fractus, [3]> { redde reducta via maxima ex w apud [i] pro [k[i]] vel 0.5 }",
         "functio with_body(tensor<fractus, [4]> xs) → fractus { redde reducta via maxima ex xs sit s { redde s } vel 0.5 }",
     ] {
         let result = parse_program_la(source);
@@ -93,9 +91,8 @@ fn a_reduction_needs_a_closer_and_a_following_vel_is_the_operator() {
 
 #[test]
 fn body_lookahead_does_not_claim_a_following_call() {
-    let result = parse_ok_la(
-        "functio t(tensor<numerus, [4]> xs) → numerus { reducta via summa ex xs singula }",
-    );
+    let result =
+        parse_ok_la("functio t(tensor<numerus, [4]> xs) → numerus { reducta via summa ex xs }");
     let program = result.program.expect("program");
     let StmtKind::Func(function) = &program.statements[0].kind else {
         panic!("expected function");
@@ -110,7 +107,7 @@ fn body_lookahead_does_not_claim_a_following_call() {
     assert!(reduction.body.is_none());
 
     let declaration = parse_ok_la(
-        "functio t(tensor<numerus, [4]> xs) → numerus { sit numerus total ← reducta via summa ex xs singula redde total }",
+        "functio t(tensor<numerus, [4]> xs) → numerus { sit numerus total ← reducta via summa ex xs redde total }",
     );
     let program = declaration.program.expect("program");
     let StmtKind::Func(function) = &program.statements[0].kind else {
@@ -201,12 +198,11 @@ fn no_reduction_operator_owns_a_fallback_clause() {
             parse_program_la(&bare).errors.iter().any(|error| error
                 .args
                 .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "reducta_requires_closer")),
-            "{bare}: the source takes the `vel` and the closer is missing"
+                .any(|arg| arg.name == "issue" && arg.value == "reducta_identity_retired")),
+            "{bare}: a bare-source `vel` is refused by name"
         );
         for tail in [
-            "singula vel 0",
-            "apud [i] singula vel 0",
+            "apud [i] vel 0",
             "sit x { redde x } vel 0",
             "apud [i] filum f sit x { redde x } vel 0",
         ] {

@@ -40,7 +40,7 @@ fn matching_reduction_and_identifier_omnia_are_not_modifier_tokens() {
     let source = r"discretio Mandatum { Moveo, Tace }
 functio probe(Mandatum m, tensor<numerus, [4]> xs, numerus omnia) → numerus {
     discerne omnia m {
-        casu Moveo { redde reducta via omnia ex xs singula }
+        casu Moveo { redde reducta via omnia ex xs }
         casu Tace { redde omnia }
     }
 }

@@ -773,7 +773,6 @@ tree_sitter_missing = ["·", "×", "∇", "≺", "≻", "⊗", "⊙", "⊥"]
 # | Expression | `ascendens` | ascending sort direction (en `asc`; contextual) |
 # | Expression | `descendens` | descending sort direction (en `desc`; contextual) |
 # | Expression | `pro` | grouped reduction clause (en `per`; contextual) |
-# | Expression | `singula` | bodiless reduction closer: the source elements are the terms (en `each`; contextual) |
 # | Expression | `quilibet` | any reduction operator (en `any`; contextual) |
 # | Expression | `reducta` | reduction expression head (en `reduce`; contextual) |
 # | Expression | `summa` | sum reduction operator (en `sum`) |
@@ -1761,13 +1760,10 @@ scriptum_expr  := 'scriptum' '(' STRING (',' expression)* ')'
 lege_expr      := 'lege' 'lineam'?
 # General shaped-source reduction. `via` is mandatory; the operator is one of
 # the ten locale-pack words below. Grouping is contextual.
-# A reduction always ends with a closer: a body, claimed only by
-# `(fixum | varia) IDENTIFIER '{'`, or `singula` (en `each`), which makes the
-# source elements the terms. The source is a full expression; the closer marks
-# where the reduction ends, so a following `vel` is the ordinary operator on its
-# result. `reducta`, its operator words and `singula` stay ordinary identifiers
-# outside their grammar slots.
-reducta_expr := 'reducta' 'via' reducta_op 'ex' expression apud_clause? reducta_group? (filum_clause? reducta_body | 'singula')
+# The body is claimed only by `(fixum | varia) IDENTIFIER '{'`, so a following
+# declaration remains a separate statement. `reducta` and its operator words
+# stay ordinary identifiers outside their grammar slots.
+reducta_expr := 'reducta' 'via' reducta_op 'ex' expression apud_clause? reducta_group? (filum_clause? reducta_body)?
 reducta_op := 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'omnia' | 'quilibet' | 'numeratio' | 'prima'
 reducta_group := 'pro' (group_key | '[' expression (',' expression)* ']')
 group_key := unary_expr

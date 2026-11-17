@@ -32,6 +32,12 @@ main {}
 "#,
     );
     assert!(
+        diagnostics
+            .iter()
+            .all(|error| error.issue() != Some("reducta_identity_retired")),
+        "no reduction-specific refusal: {diagnostics:?}"
+    );
+    assert!(
         diagnostics.iter().any(|error| matches!(
             error.kind,
             crate::SemanticErrorKind::TypeMismatch
@@ -124,10 +130,10 @@ fn product_reduction_terms_are_wide() {
 incipit {
     sit lista<i8> p ← [100, 2, 0]
     sit ti8[3] pt ← p ↦ ti8[3]
-    nota reducta via factum ex pt singula
+    nota reducta via factum ex pt
     sit lista<u8> q ← [100, 2, 0]
     sit tu8[3] qt ← q ↦ tu8[3]
-    nota reducta via factum ex qt singula
+    nota reducta via factum ex qt
 }
 ",
     );

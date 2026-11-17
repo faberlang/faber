@@ -214,9 +214,6 @@ pub enum KeywordOwner {
     /// Grouping word after the source and optional `apud` clause (`pro`).
     ReductionGroup,
 
-    /// Closer of a bodiless reduction (`singula`): the source elements are the terms.
-    ReductionCloser,
-
     /// Grouping word in an ordered prefix scan (`pro`).
     ScanGroup,
 
@@ -425,7 +422,6 @@ const STATEMENT_INTRODUCER: &[KeywordOwner] = &[KeywordOwner::StatementIntroduce
 const DECLARATION_MARKER: &[KeywordOwner] = &[KeywordOwner::DeclarationMarker];
 const REDUCTION_HEAD: &[KeywordOwner] = &[KeywordOwner::ReductionHead];
 const REDUCTION_OPERATOR: &[KeywordOwner] = &[KeywordOwner::ReductionOperator];
-const REDUCTION_CLOSER: &[KeywordOwner] = &[KeywordOwner::ReductionCloser];
 const REDUCTION_SCAN_GROUP: &[KeywordOwner] =
     &[KeywordOwner::ReductionGroup, KeywordOwner::ScanGroup];
 const SORT_HEAD: &[KeywordOwner] = &[KeywordOwner::SortHead];
@@ -1031,14 +1027,6 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         text: "prima",
         token_kind: None,
         scope: KeywordScope::Contextual(REDUCTION_OPERATOR),
-        category: KeywordKind::Misc,
-    },
-    // `singula` closes a reduction that has no body (ruling 2026-11-12): the
-    // source elements are the terms. Tokenless and claimed only in that slot.
-    KeywordSpec {
-        text: "singula",
-        token_kind: None,
-        scope: KeywordScope::Contextual(REDUCTION_CLOSER),
         category: KeywordKind::Misc,
     },
     // === Keywords: Sort expression (`ordinata via Dir ex source`) ===
@@ -1829,7 +1817,6 @@ fn keyword_owner_is_identifier_like(owner: KeywordOwner) -> bool {
         | KeywordOwner::ReductionHead
         | KeywordOwner::ReductionOperator
         | KeywordOwner::ReductionGroup
-        | KeywordOwner::ReductionCloser
         | KeywordOwner::ScanGroup
         | KeywordOwner::SortHead
         | KeywordOwner::SortDirection
