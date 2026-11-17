@@ -1702,14 +1702,17 @@ impl MirVisitor for ClifCapability<'_> {
             return;
         }
         // A stepped stream is lazy in the oracle: materializing it would change
-        // what the program prints, so it declines by name.
+        // what the program prints. This CLIF lowering has no resumable generator frame, so
+        // refuse the precise cursor shape rather than changing producer/consumer ordering.
         if let MirIntrinsic::CursorStream(stream) = &call.intrinsic
             && stream.stepped
             && !self.eager_generators.contains(&stream.callee)
         {
             // A cursor that may be infinite or has producer effects must resume one yield at a
             // time so early termination and producer/consumer ordering remain observable.
-            self.record(Gap::Subset("stepped cursor stream".to_owned()));
+            self.record(Gap::Subset(
+                "stepped cursor stream (requires lazy generator suspension)".to_owned(),
+            ));
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
