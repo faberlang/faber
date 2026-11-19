@@ -1449,6 +1449,25 @@ impl<'a> BorrowChecker<'a> {
         self.errors.push(error);
     }
 
+    /// Record an explicit call-site `mut` marker as a use of the argument
+    /// parameter's mutability. A call whose callee contract is unavailable
+    /// (a function value through `?` or `!`, an unresolved method, or a
+    /// provider kernel) still states at the call site that it writes the
+    /// argument, so WARN008 must not call that parameter's `mut` unused.
+    fn note_mut_forwarding(&mut self, args: &[HirCallArg]) {
+        for arg in args {
+            if !matches!(arg.marker, Some(radix_hir::HirArgMarker::Mut)) {
+                continue;
+            }
+            let Some(def_id) = Self::root_def_id(&arg.expr) else {
+                continue;
+            };
+            if let Some(usage) = self.param_usage.get_mut(&def_id) {
+                usage.facts.record(ParamUsageFacts::PASSED_IN_OR_EX);
+            }
+        }
+    }
+
     /// Record parameter forwarding demand and reject read-only sources in
     /// incompatible destinations before acquisition or transfer is attempted.
     /// These checks use both legacy parameter modes and type access markers.
@@ -3325,9 +3344,15 @@ impl HirVisitor for BorrowChecker<'_> {
                 walk_expr(self, expr);
             }
             HirExpressionKind::Call(callee, _, args, _) => {
+                self.note_mut_forwarding(args);
                 self.visit_expr(callee);
                 self.check_call_args(callee, args);
                 self.check_closure_call(callee, expr.span);
+            }
+            HirExpressionKind::OptionalChain(_, radix_hir::HirOptionalChainKind::Call(args))
+            | HirExpressionKind::NonNull(_, radix_hir::HirNonNullKind::Call(args)) => {
+                self.note_mut_forwarding(args);
+                walk_expr(self, expr);
             }
             HirExpressionKind::Discerne {
                 scrutinees, arms, ..
@@ -3613,6 +3638,7 @@ impl HirVisitor for BorrowChecker<'_> {
                 {
                     self.check_args_against(&params, false, args);
                 } else {
+                    self.note_mut_forwarding(args);
                     for arg in args {
                         self.check_arg_expr(arg);
                     }
