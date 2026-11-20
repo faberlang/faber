@@ -572,7 +572,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         }
         // The built-in executors (`runner`, `clif-jit`) run the input through
         // this faber binary itself; every other target is recipe-driven.
-        if !matches!(args.target.as_str(), "runner" | "clif-jit") {
+        if !matches!(args.target.as_str(), "interpreter" | "clif-jit") {
             fail_usage("non-runner targets require a suite with a target recipe");
         }
         LoadedSuite {
@@ -657,7 +657,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
             return;
         }
     }
-    if args.target != "runner" {
+    if args.target != "interpreter" {
         external::execute(
             &suite.cases,
             &input,
@@ -948,7 +948,7 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
     // target the suite declares no table for resolves to a harness default
     // recipe later in this load (targets are invocation-scoped, not
     // suite-scoped, so a suite need not pin the target list it runs on).
-    if !matches!(target, "runner" | "clif-jit")
+    if !matches!(target, "interpreter" | "clif-jit")
         && !suite.targets.contains_key(target)
         && !standard_targets::has_default(target)
     {
@@ -1031,8 +1031,8 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
     let suite_recipe = suite.targets.get(target);
     // A recipe from the harness defaults is not a suite configuration: an
     // embedded_only suite may still substitute the embedded runtime for it.
-    let from_default = !matches!(target, "runner" | "clif-jit") && suite_recipe.is_none();
-    let recipe = if matches!(target, "runner" | "clif-jit") {
+    let from_default = !matches!(target, "interpreter" | "clif-jit") && suite_recipe.is_none();
+    let recipe = if matches!(target, "interpreter" | "clif-jit") {
         None
     } else {
         match suite_recipe {
@@ -1537,7 +1537,7 @@ fn resolve_case(
         .remove(target)
         .or_else(|| {
             (target == "clif-jit")
-                .then(|| targets.remove("runner"))
+                .then(|| targets.remove("interpreter"))
                 .flatten()
         })
         .unwrap_or_else(TargetExpectation::pass);
@@ -1594,7 +1594,7 @@ fn resolve_case(
         ));
     }
     let mut expectation = expectation;
-    if sections.test_only && target != "runner" && expectation.outcome.judged().is_some() {
+    if sections.test_only && target != "interpreter" && expectation.outcome.judged().is_some() {
         expectation.outcome = Outcome::NotApplicable;
         expectation.reason = Some("test-only case: its tests run on the runner target".to_owned());
     }
@@ -1631,7 +1631,7 @@ fn resolve_case(
 /// (`clif-jit`), which judges the runner's own expectations. Both take
 /// runner-shaped pins: a run-phase outcome judged from the run itself.
 fn runs_program_in_memory(target: &str) -> bool {
-    matches!(target, "runner" | "clif-jit")
+    matches!(target, "interpreter" | "clif-jit")
 }
 
 /// Validate SHA-256 file expectations and their relative output paths.
@@ -1858,7 +1858,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     let started = Instant::now();
     let Some(outcome) = case.target.outcome.judged() else {
         return json!({
-            "schema": 1, "type": "case", "case": case.id, "target": "runner",
+            "schema": 1, "type": "case", "case": case.id, "target": "interpreter",
             "status": "not-applicable", "reason": case.target.reason,
             "timing_ms": {"read": 0.0, "run": 0.0, "compare": 0.0, "total": ms(started)}
         });
@@ -1869,7 +1869,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     if case.test_only && run_tests {
         // A test-only case has no program to run: its tests are the whole case.
         let mut row = json!({
-            "schema": 1, "type": "case", "case": case.id, "target": "runner",
+            "schema": 1, "type": "case", "case": case.id, "target": "interpreter",
             "status": "pass", "reason": null, "phase": "test",
         });
         test_section::fold(&mut row, test_section::run(case, faber));
@@ -1911,14 +1911,14 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     let output = match run_bounded(&mut command, stdin, case.timeout) {
         Ok(output) => output,
         Err(error) if error.is_timeout() => {
-            let (status, reason) = judge_run_timeout(case, error.describe("runner"));
+            let (status, reason) = judge_run_timeout(case, error.describe("interpreter"));
             return json!({
-                "schema": 1, "type": "case", "case": case.id, "target": "runner",
+                "schema": 1, "type": "case", "case": case.id, "target": "interpreter",
                 "status": status, "phase": "run", "reason": reason,
                 "timing_ms": {"read": read_ms, "run": ms(running), "compare": 0.0, "total": ms(started)}
             });
         }
-        Err(error) => return case_error(case, &error.describe("runner"), started),
+        Err(error) => return case_error(case, &error.describe("interpreter"), started),
     };
     let run_ms = ms(running);
     let comparing = Instant::now();
@@ -1931,7 +1931,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         lower.args(&lower_args).current_dir(&case.dir);
         Some(match run_bounded(&mut lower, Stdio::null(), case.timeout) {
             Ok(lowered) => (lower_args, lowered),
-            Err(error) => return case_error(case, &error.describe("runner"), started),
+            Err(error) => return case_error(case, &error.describe("interpreter"), started),
         })
     } else {
         None
@@ -1959,7 +1959,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         "schema": 1,
         "type": "case",
         "case": case.id,
-        "target": "runner",
+        "target": "interpreter",
         "status": status,
         "reason": reason,
         "command": {"argv": argv, "cwd": case.dir},
@@ -1987,7 +1987,7 @@ fn runner_lower_args(case: &Case) -> Vec<String> {
         "check".to_owned(),
         "--lower".to_owned(),
         "--target".to_owned(),
-        "runner".to_owned(),
+        "interpreter".to_owned(),
     ];
     append_device_mode_args(&mut args, case);
     args.push(case.input.display().to_string());
@@ -2330,7 +2330,7 @@ fn exit_matches(expected: &Expected, status: &std::process::ExitStatus) -> bool 
 /// the run: ignoring it would let a broken fixture pass as green.
 fn case_error(case: &Case, reason: &str, started: Instant) -> Value {
     json!({
-        "schema": 1, "type": "case", "case": case.id, "target": "runner",
+        "schema": 1, "type": "case", "case": case.id, "target": "interpreter",
         "status": "fail", "reason": reason,
         "timing_ms": {"total": ms(started)}
     })

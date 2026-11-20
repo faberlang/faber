@@ -307,7 +307,7 @@ fn vector_acceptance_cases_keep_their_pass_and_numerical_oracles() {
     ] {
         let manifest_path = suite.join(name).join("case.toml");
         let manifest = fs::read_to_string(&manifest_path).expect("acceptance manifest");
-        for target in ["runner", "clif-jit"] {
+        for target in ["interpreter", "clif-jit"] {
             let case = super::super::parse_case(
                 &manifest,
                 &manifest_path,
@@ -365,7 +365,7 @@ fn clif_jit_expectations_fall_back_to_the_runner_pins() {
     };
     let fallback = load(source);
     assert_eq!(fallback.timeout, Duration::from_secs(7));
-    assert_eq!(fallback.args, ["runner"]);
+    assert_eq!(fallback.args, ["interpreter"]);
     let own = load(&format!(
         "{source}\n[targets.clif-jit]\ntimeout_secs = 9\nargs = ['jit']\n"
     ));

@@ -37,7 +37,7 @@ fn test_args(case: &Case) -> Vec<String> {
         "--device".to_owned(),
         "reference".to_owned(),
         "--only-in".to_owned(),
-        "runner".to_owned(),
+        "interpreter".to_owned(),
     ]
 }
 

@@ -117,8 +117,8 @@ pub enum FaberCliTarget {
 
     /// The MIR interpreter's legacy artifact spelling, retained so `build` and `emit` can refuse it
     /// by name. Source `run` selects interpretation with `--device reference` instead.
-    #[value(name = "runner", hide = true)]
-    Runner,
+    #[value(name = "interpreter", hide = true)]
+    Interpreter,
 
     /// Legacy source-backed MIR package artifact runtime.
     #[value(name = "scena", hide = true)]
@@ -147,7 +147,7 @@ impl FaberCliTarget {
     /// interpreter). `build` and `emit` refuse both by name; source `run` selects the interpreter
     /// with `--device reference`.
     pub fn is_in_memory_engine(self) -> bool {
-        matches!(self, Self::ClifJit | Self::Runner)
+        matches!(self, Self::ClifJit | Self::Interpreter)
     }
 
     /// Map this spelling to compiler identity without checking availability or input policy.
@@ -183,7 +183,7 @@ impl FaberCliTarget {
             FaberCliTarget::MirClif | FaberCliTarget::ClifJit => Target::MirClif,
             // Artifact commands reject engine spellings before this total mapping. Keep the
             // interpreter identity distinct from the compiled Cranelift target above.
-            FaberCliTarget::Runner => Target::MirStepper,
+            FaberCliTarget::Interpreter => Target::MirStepper,
             FaberCliTarget::MirScena => Target::MirScena,
             FaberCliTarget::MirFmir => Target::MirFmir,
             FaberCliTarget::MirFmirBinary => Target::MirFmirBinary,
@@ -220,7 +220,7 @@ pub fn faber_target_row_specs() -> Result<Vec<FaberTargetRowSpec>, String> {
     for variant in FaberCliTarget::value_variants() {
         if matches!(
             variant,
-            FaberCliTarget::MirScena | FaberCliTarget::ClifJit | FaberCliTarget::Runner
+            FaberCliTarget::MirScena | FaberCliTarget::ClifJit | FaberCliTarget::Interpreter
         ) {
             // Execution engines are not additional emit products. A plain run can try JIT and
             // fall back to interpretation before execution; neither deserves a separate emit row.

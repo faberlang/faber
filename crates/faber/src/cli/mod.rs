@@ -804,8 +804,8 @@ pub struct CorpusArgs {
     /// expected output is read from the input's own sections (`+++ text stdout`, ...)
     pub input: PathBuf,
 
-    /// Target to verify (runner, rust, or a target named in corpus.toml)
-    #[arg(long, default_value = "runner")]
+    /// Target to verify (clif-jit, interpreter, rust, or a target named in corpus.toml)
+    #[arg(long, default_value = "clif-jit")]
     pub target: String,
 
     /// Only run suite cases whose id contains this substring. Selectors
@@ -1115,8 +1115,8 @@ pub struct ReplArgs {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
 pub enum RunTarget {
     /// Retired spelling retained only to provide a clear migration error.
-    #[value(name = "runner", hide = true)]
-    Runner,
+    #[value(name = "interpreter", hide = true)]
+    Interpreter,
     /// Build and run the package as a Python program.
     #[value(name = "python")]
     Python,

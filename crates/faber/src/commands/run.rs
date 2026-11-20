@@ -86,7 +86,7 @@ use device_route::try_device_session;
 /// with a reporting failure. Denial-code names are validated, but neither those codes nor
 /// `deny_warnings` are installed as an interpreter warning policy here.
 pub(super) fn cmd_run(args: &RunArgs) {
-    if matches!(args.target, Some(crate::cli::RunTarget::Runner)) {
+    if matches!(args.target, Some(crate::cli::RunTarget::Interpreter)) {
         eprintln!(
             "error: `runner` is no longer a `faber run` target; use `--device interpreter` to select the MIR interpreter"
         );
@@ -176,7 +176,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
     let fallback = match args.target {
         // An explicit interpreter and non-JIT fallback reasons converge here. Host JIT declines
         // are refused by the shared diagnostic path before interpretation begins.
-        Some(crate::cli::RunTarget::Runner) => None,
+        Some(crate::cli::RunTarget::Interpreter) => None,
         Some(crate::cli::RunTarget::Python) => package::cmd_run_python(
             &input_path,
             args.locale.as_deref(),

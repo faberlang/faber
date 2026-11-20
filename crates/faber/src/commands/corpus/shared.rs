@@ -63,7 +63,7 @@ pub(in crate::commands) enum ChildError {
 }
 
 impl ChildError {
-    /// The row-level phrasing of the failure: `what` names the step ("runner",
+    /// The row-level phrasing of the failure: `what` names the step ("interpreter",
     /// "Rust emit", …), so a timeout says which bound was exceeded.
     pub(in crate::commands) fn describe(&self, what: &str) -> String {
         match self {

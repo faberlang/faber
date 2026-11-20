@@ -209,7 +209,7 @@ fn corpus_selection_every_domain_of_a_committed_suite_selects_the_suite() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../corpus")
             .join(name);
-        let loaded = load_suite(&root, "runner").unwrap_or_else(|message| panic!("{message}"));
+        let loaded = load_suite(&root, "interpreter").unwrap_or_else(|message| panic!("{message}"));
         let table = loaded.domains.expect("committed suite defines domains");
         let all: BTreeSet<String> = loaded.cases.iter().map(|case| case.id.clone()).collect();
         assert!(!all.is_empty());

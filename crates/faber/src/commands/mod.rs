@@ -437,7 +437,7 @@ fn reject_in_memory_engine(target: Option<crate::cli::FaberCliTarget>) {
         crate::cli::FaberCliTarget::ClifJit => {
             eprintln!("error: clif-jit runs in memory; use --target clif to build an executable");
         }
-        crate::cli::FaberCliTarget::Runner => {
+        crate::cli::FaberCliTarget::Interpreter => {
             eprintln!(
                 "error: runner is the in-memory interpreter; build needs a compiled target (see `faber targets`)"
             );

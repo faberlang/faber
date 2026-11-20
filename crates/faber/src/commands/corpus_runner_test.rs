@@ -189,7 +189,7 @@ fn runner_target_passes_explicit_device_mode_only_when_configured() {
             "check",
             "--lower",
             "--target",
-            "runner",
+            "interpreter",
             "--device-mode",
             "eligible",
             configured.input.to_str().expect("UTF-8 test path")
@@ -371,7 +371,7 @@ fn collect_drains_returns_buffered_results_even_when_the_deadline_has_passed() {
 fn runner_lower_standard_checks_then_lowers() {
     assert_eq!(
         runner_lower_args(&case(&[])),
-        ["check", "--lower", "--target", "runner", "/d/main.fab"]
+        ["check", "--lower", "--target", "interpreter", "/d/main.fab"]
     );
 }
 
@@ -457,7 +457,7 @@ fn load(source: &str, manifest: &str) -> Result<Case, String> {
         &text,
         &manifest_path,
         &cases,
-        "runner",
+        "interpreter",
         &BTreeMap::new(),
         &BTreeMap::new(),
         None,
@@ -561,7 +561,7 @@ fn bare_input(source: &str) -> (tempfile::TempDir, PathBuf) {
 }
 
 fn single(input: &Path) -> Result<Case, String> {
-    single_case(input, "runner").map_err(|error| error.message)
+    single_case(input, "interpreter").map_err(|error| error.message)
 }
 
 #[test]
@@ -632,7 +632,7 @@ fn load_source(source: &str, target: &str) -> Result<Case, String> {
 #[test]
 fn a_single_file_case_is_its_own_input_and_pins_an_ordinary_pass() {
     let (_dir, cases, file) = source_in_suite("group/nested", "probe.fab", SECTIONED);
-    let case = parse_source_case(&file, &cases, "runner", &BTreeMap::new()).expect("loads");
+    let case = parse_source_case(&file, &cases, "interpreter", &BTreeMap::new()).expect("loads");
     assert_eq!(case.id, "group/nested/probe.fab");
     assert_eq!(case.input, file);
     assert_eq!(case.dir, file.parent().expect("parent"));
@@ -642,7 +642,7 @@ fn a_single_file_case_is_its_own_input_and_pins_an_ordinary_pass() {
     assert_eq!(section_text(case.stdin.as_ref()), Some("in\n"));
 
     // No sections and no header: only a clean exit is asked, and that loads without check_only.
-    let plain = load_source("main {\n}\n", "runner").expect("a bare file is a case");
+    let plain = load_source("main {\n}\n", "interpreter").expect("a bare file is a case");
     let expect = plain.expect.as_ref().expect("default oracle");
     assert!(expect.stdout.is_none() && expect.stderr.is_none() && !expect.check_only);
 }
@@ -653,9 +653,9 @@ fn a_single_file_case_header_carries_the_case_options() {
     let (_dir, cases, file) = source_in_suite("g", "probe.fab", source);
     let groups = BTreeMap::from([(
         "language".to_owned(),
-        BTreeMap::from([("runner".to_owned(), TargetExpectation::pass())]),
+        BTreeMap::from([("interpreter".to_owned(), TargetExpectation::pass())]),
     )]);
-    let case = parse_source_case(&file, &cases, "runner", &groups).expect("header loads");
+    let case = parse_source_case(&file, &cases, "interpreter", &groups).expect("header loads");
     assert_eq!(case.category.as_deref(), Some("numbers"));
     assert_eq!(case.domain.as_deref(), Some("core"));
     assert_eq!(case.args, ["one", "two"]);
@@ -671,10 +671,10 @@ fn the_rest_of_the_header_is_ignored_and_an_unknown_case_key_is_refused() {
     // tests below.
     let ignored = "+++ toml\ncategory = \"c\"\nkind = \"k\"\nexplains = [\"a\"]\n\
 term = \"axis\"\n+++ faber\nmain {\n}\n";
-    assert!(load_source(ignored, "runner").is_ok());
+    assert!(load_source(ignored, "interpreter").is_ok());
 
     let unknown = "+++ toml\n[case]\ncatagory = \"typo\"\n+++ faber\nmain {\n}\n";
-    let error = load_source(unknown, "runner").err().expect("unknown key");
+    let error = load_source(unknown, "interpreter").err().expect("unknown key");
     assert!(error.contains("`catagory`"), "{error}");
     assert!(error.contains("group/probe.fab"), "{error}");
 
@@ -682,10 +682,10 @@ term = \"axis\"\n+++ faber\nmain {\n}\n";
     // file-path keys are gone from the oracle table.
     for key in ["id = \"x\"", "input = \"y\"", "version = 1"] {
         let source = format!("+++ toml\n[case]\n{key}\n+++ faber\nmain {{\n}}\n");
-        assert!(load_source(&source, "runner").is_err(), "{key}");
+        assert!(load_source(&source, "interpreter").is_err(), "{key}");
     }
     let path_key = "+++ toml\n[case.expect]\nstdout = \"out.expected\"\n+++ faber\nmain {\n}\n";
-    let error = load_source(path_key, "runner").err().expect("path key");
+    let error = load_source(path_key, "interpreter").err().expect("path key");
     assert!(error.contains("`stdout`"), "{error}");
 }
 
@@ -693,7 +693,7 @@ term = \"axis\"\n+++ faber\nmain {\n}\n";
 fn a_header_diagnostics_key_is_the_reject_oracle_for_every_target() {
     let source = "+++ toml\ndiagnostics = [\"SEM005:ad_route_duplicate\"]\n+++ faber\n\
 @ ad 'x:y'\n";
-    for target in ["runner", "clif-jit", "go"] {
+    for target in ["interpreter", "clif-jit", "go"] {
         let case = load_source(source, target).expect("the header oracle loads");
         assert!(
             case.target.rejects,
@@ -710,7 +710,7 @@ fn a_header_diagnostics_key_is_the_reject_oracle_for_every_target() {
         );
     }
     // No key and no pin: the ordinary pass default, unchanged.
-    let plain = load_source("+++ toml\nterm = \"x\"\n+++ faber\nmain {\n}\n", "runner")
+    let plain = load_source("+++ toml\nterm = \"x\"\n+++ faber\nmain {\n}\n", "interpreter")
         .expect("a header without the key is ordinary");
     assert!(plain.target.reject_tokens.is_empty());
     assert!(matches!(plain.target.outcome, Outcome::Pass));
@@ -723,7 +723,7 @@ fn selected_gradient_exemplar_resolves_the_shared_rejection_for_every_target() {
 
     let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
     let token = "SEM010:gradient_expression_unsupported";
-    for target in ["c", "clif", "go", "llvm", "python", "rust", "ts", "runner"] {
+    for target in ["c", "clif", "go", "llvm", "python", "rust", "ts", "interpreter"] {
         let loaded = super::load_suite(&suite, target)
             .unwrap_or_else(|error| panic!("{target}: reference suite loads: {error}"));
         let case = loaded
@@ -787,11 +787,11 @@ fn selected_gradient_exemplar_resolves_the_shared_rejection_for_every_target() {
 #[test]
 fn an_explicit_pin_overrides_the_header_diagnostics_oracle() {
     let source = "+++ toml\ndiagnostics = [\"SEM005:x\"]\n[case.targets.runner]\ntimeout_secs = 7\n+++ faber\nmain {}\n";
-    let case = load_source(source, "runner").expect("execution options coexist with oracle");
+    let case = load_source(source, "interpreter").expect("execution options coexist with oracle");
     assert_eq!(case.target.reject_tokens, ["SEM005:x"]);
     assert_eq!(case.timeout, Duration::from_secs(7));
     let rejected = source.replace("timeout_secs = 7", "outcome = \"not-applicable\"");
-    let error = load_source(&rejected, "runner")
+    let error = load_source(&rejected, "interpreter")
         .err()
         .expect("an outcome cannot override the oracle");
     assert!(error.contains("outcome"), "{error}");
@@ -810,20 +810,20 @@ fn a_malformed_header_diagnostics_key_is_a_load_error() {
         "diagnostics = [\"SEM005:\"]",
     ] {
         let source = format!("+++ toml\n{bad}\n+++ faber\nmain {{\n}}\n");
-        let error = load_source(&source, "runner").err().expect(bad);
+        let error = load_source(&source, "interpreter").err().expect(bad);
         assert!(error.contains("diagnostics"), "{bad}: {error}");
         assert!(error.contains("group/probe.fab"), "{bad}: {error}");
     }
     // A duplicate token is collapsed, not refused: the oracle is the set of tokens.
     let twin = "+++ toml\ndiagnostics = [\"SEM005:x\", \"SEM005:x\"]\n+++ faber\nmain {\n}\n";
-    let case = load_source(twin, "runner").expect("duplicates collapse");
+    let case = load_source(twin, "interpreter").expect("duplicates collapse");
     assert_eq!(case.target.reject_tokens, ["SEM005:x"]);
 }
 
 #[test]
 fn the_legacy_header_pair_carries_a_case_table_too() {
     let source = "+++\n[case]\nargs = [\"payload\"]\n+++\nmain {}\n";
-    let case = load_source(source, "runner").expect("legacy header loads");
+    let case = load_source(source, "interpreter").expect("legacy header loads");
     assert_eq!(case.args, ["payload"]);
     assert!(matches!(case.target.outcome, Outcome::Pass));
 }
@@ -834,7 +834,7 @@ fn a_single_file_target_pin_is_honoured_and_rejects_keeps_its_label() {
         let source = format!(
             "+++ toml\n[case.targets.runner]\noutcome = {outcome:?}\n+++ faber\nmain {{}}\n"
         );
-        for target in ["runner", "clif-jit", "go"] {
+        for target in ["interpreter", "clif-jit", "go"] {
             let error = load_source(&source, target)
                 .err()
                 .expect("outcomes are not target options");
@@ -846,7 +846,7 @@ fn a_single_file_target_pin_is_honoured_and_rejects_keeps_its_label() {
 #[test]
 fn a_single_file_default_pin_serves_unnamed_targets_before_the_group() {
     let source = "+++ toml\n[case.default]\noutcome = \"not-applicable\"\nreason = \"fallback\"\n+++ faber\nmain {}\n";
-    for target in ["runner", "go", "anything"] {
+    for target in ["interpreter", "go", "anything"] {
         let error = load_source(source, target)
             .err()
             .expect("case defaults cannot pin outcomes");
@@ -878,7 +878,7 @@ fn a_single_file_group_pin_applies_when_the_case_names_no_pin() {
 fn timeout_known_fail_pins_require_run_bound_and_no_diagnostic_or_output_oracles() {
     let source = "+++ toml\n[case.targets.runner]\ntimeout_secs = 1\n+++ faber\nmain {}\n";
     assert_eq!(
-        load_source(source, "runner")
+        load_source(source, "interpreter")
             .expect("positive bound")
             .timeout,
         Duration::from_secs(1)
@@ -891,7 +891,7 @@ fn timeout_known_fail_pins_require_run_bound_and_no_diagnostic_or_output_oracles
         "observed_exit = 1",
     ] {
         let source = source.replace("timeout_secs = 1", &format!("timeout_secs = 1\n{field}"));
-        let error = load_source(&source, "runner")
+        let error = load_source(&source, "interpreter")
             .err()
             .expect("outcome field rejected");
         assert!(
@@ -901,7 +901,7 @@ fn timeout_known_fail_pins_require_run_bound_and_no_diagnostic_or_output_oracles
     }
     let error = load_source(
         &source.replace("timeout_secs = 1", "timeout_secs = 0"),
-        "runner",
+        "interpreter",
     )
     .err()
     .expect("zero bound");
@@ -912,7 +912,7 @@ fn timeout_known_fail_pins_require_run_bound_and_no_diagnostic_or_output_oracles
 fn a_single_file_pin_still_goes_through_the_shared_validation() {
     let source =
         "+++ toml\n[case.targets.runner]\noutcome = \"known-fail\"\n+++ faber\nmain {\n}\n";
-    let error = load_source(source, "runner")
+    let error = load_source(source, "interpreter")
         .err()
         .expect("known-fail needs an oracle");
     assert!(error.contains("outcome"), "{error}");
@@ -1028,7 +1028,7 @@ fn a_suite_cases_dir_may_point_outside_the_suite_directory() {
         "version = 1\ncases_dir = \"../container\"\n",
     )
     .expect("suite manifest");
-    let loaded = super::load_suite(&suite, "runner")
+    let loaded = super::load_suite(&suite, "interpreter")
         .map_err(|error| error.message)
         .expect("the suite serves the container");
     assert_eq!(loaded.cases.len(), 1);
@@ -1042,7 +1042,7 @@ fn a_suite_cases_dir_may_point_outside_the_suite_directory() {
         ),
     )
     .expect("rewrite");
-    assert!(super::load_suite(&suite, "runner").map(|_| ()).is_err());
+    assert!(super::load_suite(&suite, "interpreter").map(|_| ()).is_err());
 }
 
 #[test]
@@ -1069,7 +1069,7 @@ fn a_package_directory_is_a_case_with_its_entry_header_as_oracle() {
         "version = 1\ncases_dir = \".\"\n",
     )
     .expect("suite");
-    let loaded = super::load_suite(&suite, "runner")
+    let loaded = super::load_suite(&suite, "interpreter")
         .map_err(|error| error.message)
         .expect("the package is a case");
     assert_eq!(loaded.cases.len(), 1);
@@ -1277,7 +1277,7 @@ fn a_suite_without_target_tables_serves_every_standard_target() {
         .and_then(|recipe| recipe.runtime.as_deref())
         .expect("default rust runtime");
     assert!(runtime.join("Cargo.toml").is_file());
-    let loaded = super::load_suite(suite.path(), "runner")
+    let loaded = super::load_suite(suite.path(), "interpreter")
         .unwrap_or_else(|error| panic!("runner always loads: {error}"));
     assert!(loaded.recipe.is_none());
 
@@ -1360,7 +1360,7 @@ fn a_listed_case_replaces_discovery() {
         "version = 1\ncases_dir = \".\"\ncases = [\"flood/smoke\"]\n",
     )
     .expect("suite");
-    let loaded = super::load_suite(&suite, "runner")
+    let loaded = super::load_suite(&suite, "interpreter")
         .map_err(|error| error.message)
         .expect("loads");
     let ids: Vec<&str> = loaded.cases.iter().map(|case| case.id.as_str()).collect();
@@ -1370,7 +1370,7 @@ fn a_listed_case_replaces_discovery() {
         "version = 1\ncases_dir = \".\"\ncases = [\"flood/missing\"]\n",
     )
     .expect("suite");
-    assert!(super::load_suite(&suite, "runner").is_err());
+    assert!(super::load_suite(&suite, "interpreter").is_err());
 }
 
 #[test]
@@ -1388,7 +1388,7 @@ fn a_header_category_counts_only_where_the_suite_declares_domains() {
         "version = 1\ncases_dir = \".\"\n",
     )
     .expect("suite");
-    let plain = super::load_suite(&suite, "runner")
+    let plain = super::load_suite(&suite, "interpreter")
         .map_err(|error| error.message)
         .expect("frontmatter is ignored without domains");
     assert_eq!(plain.cases[0].category, None);
@@ -1397,7 +1397,7 @@ fn a_header_category_counts_only_where_the_suite_declares_domains() {
         "version = 1\ncases_dir = \".\"\n\n[domains]\nnumerics = [\"arithmetic\"]\n",
     )
     .expect("suite");
-    let tagged = super::load_suite(&suite, "runner")
+    let tagged = super::load_suite(&suite, "interpreter")
         .map_err(|error| error.message)
         .expect("frontmatter category is the case category");
     assert_eq!(tagged.cases[0].category.as_deref(), Some("arithmetic"));
