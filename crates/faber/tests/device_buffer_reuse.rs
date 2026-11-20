@@ -358,6 +358,7 @@ fn metal_device_buffer_reuse_preserves_ordered_and_repeated_calls() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[cfg(all(target_os = "macos", feature = "mir-clif"))]
 #[test]
 fn metal_transposed_local_product_survives_a_later_launch() {

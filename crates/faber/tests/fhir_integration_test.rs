@@ -130,6 +130,7 @@ entry = "main.fab"
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn run_fhir_package_loads_and_runs_in_process() {
     let package = temp_dir("fhir-run");
@@ -162,6 +163,7 @@ entry = "main.fab"
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 #[ignore = "clean-room gate: scrubs PATH and spawns faber; run in periodic end-to-end coverage"]
 fn portable_default_init_check_build_run_clean_room() {

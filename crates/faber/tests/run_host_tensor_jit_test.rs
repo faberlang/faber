@@ -9,6 +9,7 @@ fn faber() -> Command {
     command
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn host_tensor_create_get_set_and_sum_matches_reference() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -183,6 +184,7 @@ fn bf16_host_tensor_stores_and_flat_lists_match_reference() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 /// Run even the two check-only exempla: native execution must agree with the runner,
 /// not just make the corpus's typecheck expectation pass.
 #[test]
@@ -283,6 +285,7 @@ fn sparse_tensor_aliases_copies_and_zero_extents_match_reference() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn extended_tensor_arithmetic_corpus_matches_reference() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -317,6 +320,7 @@ fn extended_tensor_arithmetic_corpus_matches_reference() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn tensor_quotients_keep_integer_zero_faults_and_ieee_float_behavior() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -360,6 +364,7 @@ fn tensor_quotients_keep_integer_zero_faults_and_ieee_float_behavior() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 /// The eager-lift regression set runs unchanged against both engines, including
 /// cases whose specified result is a trap after preserving earlier output.
 #[test]

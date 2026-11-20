@@ -148,6 +148,7 @@ fn a_tier_on_a_non_kernel_declaration_refuses_by_name() {
     assert!(stderr.contains(expected), "{stderr}");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn run_accepts_the_safe_switch_and_prints_the_same_answer() {
     let dir = TempDir::new("faber-kernel-tier", "run-safe");

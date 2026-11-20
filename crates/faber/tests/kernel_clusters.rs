@@ -79,6 +79,7 @@ fn scalar_oracle_matches_committed_fixture() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn diffusion_reference_matches_independent_integer_oracle() {
     for (cells, steps) in [(1031, 24), (5, 3)] {

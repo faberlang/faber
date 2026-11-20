@@ -102,6 +102,7 @@ fn assert_refused(source: &Path, shape: &str) {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_tensor_matmul_matches_the_runner_on_the_jit() {
     let case = "method/tensor/arithmetic-matmul";
@@ -122,6 +123,7 @@ fn corpus_tensor_matmul_matches_the_runner_on_the_jit() {
     assert_eq!(jit.stdout, runner.stdout, "{case}: jit matches the runner");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_tensor_methods_match_the_runner_on_clif_jit() {
     for case in [
@@ -151,6 +153,7 @@ fn corpus_tensor_methods_match_the_runner_on_clif_jit() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_optional_parameter_omissions_match_the_runner() {
     for (case, stdout) in [
@@ -176,6 +179,7 @@ fn corpus_optional_parameter_omissions_match_the_runner() {
 
 // The device routes run through the device runtime; a build without it (the public export)
 // sends `--device` to the runner and refuses kernel programs, so there is no route to compare.
+#[cfg(feature = "interpreter")]
 #[cfg(feature = "device-runtime")]
 #[test]
 fn wrapping_u64_host_arithmetic_matches_every_available_device_route() {
@@ -200,6 +204,7 @@ fn wrapping_u64_host_arithmetic_matches_every_available_device_route() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_b64_to_u64_conversion_matches_runner_above_signed_range() {
     let case = "conversio/bits/bits-scalar-conversion";
@@ -216,6 +221,7 @@ fn corpus_b64_to_u64_conversion_matches_runner_above_signed_range() {
     assert_eq!(jit.stdout, runner.stdout, "{case}: CLIF JIT matches runner");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
     for (case, shape, status, stdout) in [
@@ -278,6 +284,7 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_unwrap_and_inf_boxing_match_the_runner() {
     for (case, status) in [
@@ -301,6 +308,7 @@ fn corpus_unwrap_and_inf_boxing_match_the_runner() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn modular_division_traps_match_the_runner_diagnostic() {
     for case in [
@@ -329,6 +337,7 @@ fn modular_division_traps_match_the_runner_diagnostic() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn entryless_programs_are_rejected_like_the_runner() {
     for source in [
@@ -358,6 +367,7 @@ fn entryless_programs_are_rejected_like_the_runner() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn jit_specific_pins_preserve_correct_display_and_air_support() {
     for case in [
@@ -406,6 +416,7 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn small_i64_edge_range_loop_matches_the_runner() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -426,6 +437,7 @@ fn small_i64_edge_range_loop_matches_the_runner() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn small_optional_parameter_omissions_match_the_runner() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -473,6 +485,7 @@ fn small_unsupported_programs_decline_before_even_the_first_print() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn small_unwrap_and_open_integer_programs_preserve_output_and_abort() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -561,6 +574,7 @@ fn cursor_conversation_shape_and_numeric_corpus_rows_execute_natively() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn literal_cursor_and_tensor_view_behaviors_match_reference_execution() {
     for (case, expected) in [
@@ -608,6 +622,7 @@ fn effectful_and_infinite_cursors_still_decline_before_execution() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn projected_decimals_compare_with_floats_without_rounding_them_to_d64() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -628,6 +643,7 @@ fn projected_decimals_compare_with_floats_without_rounding_them_to_d64() {
     assert_eq!(jit.stdout, runner.stdout);
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn exact_decimal_float_order_matches_the_behavior_oracle() {
     let source =
@@ -640,6 +656,7 @@ fn exact_decimal_float_order_matches_the_behavior_oracle() {
     assert_eq!(jit.stdout, b"verum\nfalsum\nfalsum\nverum\n");
 }
 
+#[cfg(feature = "interpreter")]
 /// Exercise the actual programs, including cases whose corpus metadata is check-only.
 #[test]
 fn tensor_behavior_programs_match_the_reference_runner() {

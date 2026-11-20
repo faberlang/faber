@@ -49,6 +49,7 @@ fn hello_with_stdout(stdout: &str) -> String {
     with_stdout(HELLO, stdout)
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_judges_a_bare_input_by_its_own_sections() {
     let temp = tempfile::tempdir().expect("temporary input directory");
@@ -121,6 +122,7 @@ fn corpus_refuses_the_removed_expected_flag() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_judges_a_package_directory_by_its_entry_sections() {
     let temp = tempfile::tempdir().expect("temporary package directory");
@@ -157,6 +159,7 @@ fn corpus_judges_a_package_directory_by_its_entry_sections() {
     assert_eq!(records(&output.stdout)[0]["reason"], "stdout mismatch");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_rooted_input_uses_its_own_sections_and_original_working_directory() {
     let temp = tempfile::tempdir().expect("temporary rooted suite");
@@ -216,6 +219,7 @@ fn corpus_suite_rooted_input_uses_its_own_sections_and_original_working_director
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_allows_check_only_cases_and_target_expectation_overrides() {
     let suite = probe_suite("", "[expect]\nstdout_contains = 'Salve'\n");
@@ -241,6 +245,7 @@ fn corpus_suite_allows_check_only_cases_and_target_expectation_overrides() {
     assert!(corpus_error_message(&error).contains("expect"));
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_matches_intentional_nonzero_exit_and_stderr_fragment() {
     let temp = tempfile::tempdir().expect("temporary suite");
@@ -273,6 +278,7 @@ fn corpus_suite_matches_intentional_nonzero_exit_and_stderr_fragment() {
     assert_eq!(records(&output.stdout)[0]["status"], "pass");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_reports_mismatched_output_and_accepts_a_matching_oracle() {
     let suite = probe_suite("", "");
@@ -375,6 +381,7 @@ fn corpus_external_target_forwards_case_specific_arguments() {
     assert_eq!(rows[0]["command"]["argv"][4], "right");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_rejects_rooted_input_path_traversal() {
     let temp = tempfile::tempdir().expect("temporary suite");
@@ -708,6 +715,7 @@ fn corpus_roundtrip_reports_a_rejection_as_its_own_outcome() {
     assert_eq!(records(&output.stdout)[0]["status"], "pass");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_known_failure_becoming_green_requires_reclassification() {
     for target in ["interpreter"] {
@@ -735,6 +743,7 @@ fn corpus_known_failure_becoming_green_requires_reclassification() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_runner_reports_a_rejection_as_its_own_outcome() {
     let suite = probe_suite("", "[expect]\ncheck_only = true\n");
@@ -766,6 +775,7 @@ fn corpus_runner_reports_a_rejection_as_its_own_outcome() {
     assert_eq!(records(&output.stdout)[0]["status"], "pass");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_cases_need_no_target_classification() {
     let suite = probe_suite("", "[expect]\ncheck_only = true\n");
@@ -990,6 +1000,7 @@ fn canonical_nullable_list_type_test_executes_formatted_rust_and_checks_stdout()
     assert_eq!(records(&again.stdout)[0]["phase"], "run");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_loader_rejects_all_retired_target_outcome_fields() {
     for field in [
@@ -1076,6 +1087,7 @@ fn corpus_external_target_pins_a_wrong_exit_status() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_rejects_pins_the_target_cannot_judge_instead_of_panicking() {
     for target in [
@@ -1219,6 +1231,7 @@ fn corpus_times_out_a_hanging_case_and_kills_its_descendants() {
     assert!(!alive(), "the timed-out case's descendant must be killed");
 }
 
+#[cfg(feature = "interpreter")]
 #[cfg(feature = "hir-rust")]
 #[test]
 fn corpus_does_not_report_an_all_inapplicable_run_as_green() {
@@ -1280,6 +1293,7 @@ fn corpus_error_message(output: &std::process::Output) -> String {
         .to_owned()
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_filter_selects_matching_cases() {
     let temp = tempfile::tempdir().expect("temporary suite");
@@ -1333,6 +1347,7 @@ fn corpus_filter_selects_matching_cases() {
     assert!(corpus_error_message(&single).contains("--filter applies only to a suite"));
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_embedded_only_ignores_library_home_env() {
     let temp = tempfile::tempdir().expect("temporary suite");
@@ -1458,6 +1473,7 @@ const NO_INPUT: i32 = 66;
 const CANT_CREATE: i32 = 73;
 const CONFIG: i32 = 78;
 
+#[cfg(feature = "interpreter")]
 #[test]
 #[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn corpus_invocation_and_config_exit_classes() {
@@ -1563,6 +1579,7 @@ fn corpus_target_missing_from_the_build_exits_69() {
     assert_eq!(output.status.code(), Some(69));
 }
 
+#[cfg(feature = "interpreter")]
 #[cfg(feature = "hir-go")]
 #[test]
 fn corpus_write_failures_exit_73() {
@@ -1744,6 +1761,7 @@ fn file_suite(suite_extra: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
 /// A single-file case body that the checker refuses with `SEM002:unknown_type`.
 const REJECTED: &str = "main {\n    let linf prefixed ← 1\n    print prefixed\n}\n";
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_runs_single_file_cases_beside_directory_cases() {
     let suite = file_suite(
@@ -1789,6 +1807,7 @@ fn corpus_suite_runs_single_file_cases_beside_directory_cases() {
     assert_eq!(selected, (Some(0), strings(&["nested/b.fab"])));
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_single_file_case_fails_on_its_own_wrong_section() {
     let suite = file_suite(
@@ -1806,6 +1825,7 @@ fn corpus_suite_single_file_case_fails_on_its_own_wrong_section() {
     assert_eq!(rows[1]["reason"], "stdout mismatch");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_single_file_header_pins_a_rejection_and_a_default() {
     let source =
@@ -1828,6 +1848,7 @@ fn corpus_suite_single_file_header_pins_a_rejection_and_a_default() {
     assert!(corpus_error_message(&output).contains("default"));
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_refuses_an_unknown_case_key_and_ignores_other_header_keys() {
     let typo = "+++ toml\n[case]\ncatagory = \"x\"\n+++ faber\nmain {\n}\n";
@@ -1850,6 +1871,7 @@ fn corpus_suite_refuses_an_unknown_case_key_and_ignores_other_header_keys() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_refuses_a_stray_golden_beside_a_single_file_case() {
     let suite = file_suite("", &[("a.fab", HELLO), ("a.expected", "Salve, Munde!\n")]);
@@ -1858,6 +1880,7 @@ fn corpus_suite_refuses_a_stray_golden_beside_a_single_file_case() {
     assert!(corpus_error_message(&output).contains("a.expected"));
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_manifest_refuses_the_removed_file_path_keys_naming_them() {
     let shapes = [

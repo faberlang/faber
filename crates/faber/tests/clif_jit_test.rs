@@ -103,6 +103,7 @@ fn cases() -> Vec<(&'static str, &'static str, i32)> {
     ]
 }
 
+#[cfg(feature = "interpreter")]
 #[cfg(feature = "device-runtime")]
 #[test]
 fn clif_jit_runs_ranked_host_tensor_iteration_without_a_device_session() {
@@ -124,6 +125,7 @@ fn clif_jit_runs_ranked_host_tensor_iteration_without_a_device_session() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[cfg(feature = "device-runtime")]
 #[test]
 fn clif_jit_scalar_tensor_value_iteration_matches_reference() {
@@ -174,6 +176,7 @@ fn clif_jit_scalar_tensor_value_iteration_matches_reference() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[cfg(feature = "device-runtime")]
 #[test]
 fn clif_jit_keeps_tensor_shape_mismatches_recoverable_in_catches() {
@@ -189,6 +192,7 @@ fn clif_jit_keeps_tensor_shape_mismatches_recoverable_in_catches() {
     assert_eq!(jit.stdout, runner.stdout, "clif-jit matches runner");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn clif_jit_kernel_free_program_keeps_compiling_with_reference_selection() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -202,6 +206,7 @@ fn clif_jit_kernel_free_program_keeps_compiling_with_reference_selection() {
     assert_eq!(result.stdout, "hello\n");
 }
 
+#[cfg(feature = "interpreter")]
 #[cfg(feature = "device-runtime")]
 #[test]
 fn clif_jit_kernel_route_refuses_reference_without_a_device_session() {
@@ -223,6 +228,7 @@ fn clif_jit_kernel_route_refuses_reference_without_a_device_session() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn clif_jit_matches_the_runner_on_stdout_stderr_and_status() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -472,6 +478,7 @@ fn describe(IoFault fault) → string {
     assert_eq!(jit.stdout, runner.stdout, "imported error payload output");
 }
 
+#[cfg(feature = "interpreter")]
 /// A lone `.fab` file that imports a sibling module runs on `clif-jit` with
 /// the runner's output. The file is package-shaped — a single-file object
 /// carries no linked sibling code, so the imported call would decline as
@@ -573,6 +580,7 @@ main args args exit 3 {
 }
 ";
 
+#[cfg(feature = "interpreter")]
 /// `faber run --target clif-jit` binds a CLI entry's operands and options from the program
 /// arguments exactly as the runner's package route does, and a bad operand ends the run with the
 /// runner's own report and exit status rather than running with defaults.
@@ -636,6 +644,7 @@ fn clif_jit_binds_cli_operands_and_options_like_the_runner() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 /// The default engine runs a CLI entry on the JIT, where any interpreter landing is refused, and
 /// completes with the bound operands.
 #[cfg(feature = "device-runtime")]
@@ -1319,6 +1328,7 @@ main {
     ]
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn clif_jit_open_data_and_text_conversions_match_the_runner() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -1347,6 +1357,7 @@ fn clif_jit_open_data_and_text_conversions_match_the_runner() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn clif_jit_scalar_to_map_mismatch_uses_recovery_before_unboxing() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -1364,6 +1375,7 @@ fn clif_jit_scalar_to_map_mismatch_uses_recovery_before_unboxing() {
     assert_eq!(jit.stdout, runner.stdout);
 }
 
+#[cfg(feature = "interpreter")]
 /// A byte list read as `u64` preserves every bit, including the high bit; the runner, explicit
 /// CLIF JIT route, and default engine print the same unsigned value.
 #[test]
@@ -1385,6 +1397,7 @@ fn a_byte_list_read_as_u64_matches_runner_above_signed_range() {
     assert_eq!(default.stdout, runner.stdout);
 }
 
+#[cfg(feature = "interpreter")]
 /// A raw 64-bit pattern read as `u64` preserves its unsigned value through CLIF JIT.
 #[test]
 fn a_bit_pattern_read_as_u64_matches_runner_above_signed_range() {
@@ -1405,6 +1418,7 @@ fn a_bit_pattern_read_as_u64_matches_runner_above_signed_range() {
     assert_eq!(default.stdout, runner.stdout);
 }
 
+#[cfg(feature = "interpreter")]
 #[cfg(feature = "device-runtime")]
 #[test]
 fn clif_jit_tensor_views_and_ordinals_match_the_reference_cases() {

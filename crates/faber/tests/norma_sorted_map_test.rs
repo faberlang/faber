@@ -87,6 +87,7 @@ fn run_faber(args: &[&str]) -> (String, String, bool) {
     (stdout, stderr, status.success())
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn sorted_map_basic_runs() {
     let dir = temp_dir("sorted-map-all");

@@ -24,6 +24,7 @@ fn output(command: &mut Command) -> Output {
         .expect("spawn parity subprocess")
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 #[ignore = "toolchain test: spawns clang, llvm-as; run with scripta/toolchain-tests"]
 fn llvm_host_traps_and_exits_match_the_runner() {

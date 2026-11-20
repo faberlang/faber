@@ -90,6 +90,7 @@ kind = "bin"
     src.join("main.fab").display().to_string()
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn two_file_c_build_output_matches_the_runner() {

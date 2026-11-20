@@ -84,6 +84,7 @@ fn success_and_warnings_alone_exit_zero() {
     assert_eq!(code, Some(0), "a warning alone is success:\n{stderr}");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn source_with_error_diagnostics_exits_65_on_every_source_command() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -114,6 +115,7 @@ fn source_with_error_diagnostics_exits_65_on_every_source_command() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn package_source_errors_exit_65() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -176,6 +178,7 @@ fn help_and_version_still_exit_zero() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn bad_manifest_key_exits_78() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -424,6 +427,7 @@ fn successful_output_file_is_unchanged() {
     assert!(out.exists());
 }
 
+#[cfg(feature = "interpreter")]
 #[cfg(feature = "run")]
 #[test]
 fn run_statistics_write_failure_exits_73() {

@@ -41,6 +41,7 @@ fn output(command: &mut Command) -> Output {
         .expect("spawn list-search proof subprocess")
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 #[ignore = "toolchain test: spawns node, tsc; run with scripta/toolchain-tests"]
 fn ts_list_search_matches_runner_and_full_suite_stdout() {

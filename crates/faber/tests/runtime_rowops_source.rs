@@ -265,6 +265,7 @@ fn compare(device: &str) {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn runtime_rowops_reference_source_covers_changing_shapes() {
     let directory = TempDir::new("faber-runtime-rowops", "interpreter");

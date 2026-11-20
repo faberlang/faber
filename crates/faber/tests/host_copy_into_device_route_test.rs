@@ -66,6 +66,7 @@ fn metal_device_present() -> bool {
     false
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn host_copy_into_matches_reference_on_product_device_routes() {
     let package = package();
