@@ -300,6 +300,33 @@ impl KernelLowerer<'_, '_> {
         Ok(())
     }
 
+    /// One elementwise math function over an f64 intermediate, the same libm routine the
+    /// scalar and lane forms call; the caller rounds to the element width at the store.
+    fn tensor_math(&mut self, function: MirMathFunction, value: Value) -> Value {
+        let libm = &self.libm;
+        let routine = match function {
+            MirMathFunction::Abs => return self.builder.ins().fabs(value),
+            MirMathFunction::Sqrt => return self.builder.ins().sqrt(value),
+            MirMathFunction::Cbrt => libm.cbrt,
+            MirMathFunction::Exp => libm.exp,
+            MirMathFunction::Ln => libm.ln,
+            MirMathFunction::Log10 => libm.log10,
+            MirMathFunction::Sin => libm.sin,
+            MirMathFunction::Cos => libm.cos,
+            MirMathFunction::Tan => libm.tan,
+            MirMathFunction::Asin => libm.asin,
+            MirMathFunction::Acos => libm.acos,
+            MirMathFunction::Atan => libm.atan,
+            MirMathFunction::Sinh => libm.sinh,
+            MirMathFunction::Cosh => libm.cosh,
+            MirMathFunction::Tanh => libm.tanh,
+            MirMathFunction::Asinh => libm.asinh,
+            MirMathFunction::Acosh => libm.acosh,
+            MirMathFunction::Atanh => libm.atanh,
+        };
+        self.libm_unary(routine, value)
+    }
+
     fn tensor_element(
         &mut self,
         expression: &TensorExpression,
@@ -382,9 +409,9 @@ impl KernelLowerer<'_, '_> {
                         MirIntrinsic::Collection(MirCollectionOp::TensorNeg) => {
                             self.builder.ins().fneg(*value)
                         }
-                        MirIntrinsic::Collection(MirCollectionOp::TensorMath(
-                            MirMathFunction::Exp,
-                        )) => self.libm_unary(self.libm.exp, *value),
+                        MirIntrinsic::Collection(MirCollectionOp::TensorMath(function)) => {
+                            self.tensor_math(*function, *value)
+                        }
                         _ => {
                             return Err(format!(
                                 "kernel tensor operation {}",
