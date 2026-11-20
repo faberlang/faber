@@ -54,7 +54,7 @@ fn backend_check_preserves_native_import_refusals() {
     let source = la("importa python \"math\" m\nincipit { scribe m.sqrt(2.0) }");
     let python = check_backend(&source, Target::HirPython);
     assert!(python.success, "{:?}", python.diagnostics);
-    for (backend, build) in [(Target::HirRust, "rust"), (Target::MirStepper, "runner")] {
+    for (backend, build) in [(Target::HirRust, "rust"), (Target::MirStepper, "interpreter")] {
         let result = check_backend(&source, backend);
         assert!(!result.success, "{:?}", result.diagnostics);
         let refusals: Vec<_> = result
