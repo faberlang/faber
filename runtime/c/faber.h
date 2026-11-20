@@ -2169,9 +2169,9 @@ static inline double faber_dec_f64(faber_dec value) {
 }
 
 /* Parse decimal digit text (`4.2`, `1e-3`, `42`) to the carrier scaled by
- * `scale_digits`, rounding half-even; malformed text or a carrier beyond
- * `faber_i128` fails with the runner's text. */
-static inline faber_dec faber_dec_parse(faber_text text, uint32_t scale_digits) {
+ * `scale_digits`, rounding half-even. Returns 0, 1 when the text is not a
+ * number, or 2 when the carrier is beyond `faber_i128`. */
+static inline int faber_dec_try_parse(faber_text text, uint32_t scale_digits, faber_dec *out) {
     const char *rest = text;
     bool negative;
     bool seen_digit = false;
@@ -2190,7 +2190,7 @@ static inline faber_dec faber_dec_parse(faber_text text, uint32_t scale_digits) 
     while (*rest >= '0' && *rest <= '9') {
         if (__builtin_mul_overflow(mantissa, (faber_i128)10, &mantissa)
             || __builtin_add_overflow(mantissa, (faber_i128)(*rest - '0'), &mantissa)) {
-            faber_trap("decimal carrier is outside the declared width");
+            return 2;
         }
         seen_digit = true;
         rest++;
@@ -2200,7 +2200,7 @@ static inline faber_dec faber_dec_parse(faber_text text, uint32_t scale_digits) 
         while (*rest >= '0' && *rest <= '9') {
             if (__builtin_mul_overflow(mantissa, (faber_i128)10, &mantissa)
                 || __builtin_add_overflow(mantissa, (faber_i128)(*rest - '0'), &mantissa)) {
-                faber_trap("decimal carrier is outside the declared width");
+                return 2;
             }
             exp10 -= 1;
             seen_digit = true;
@@ -2218,24 +2218,24 @@ static inline faber_dec faber_dec_parse(faber_text text, uint32_t scale_digits) 
             exp++;
         }
         if (*exp < '0' || *exp > '9') {
-            faber_trap_class("textus to numerus conversion failed", EX_DATAERR);
+            return 1;
         }
         while (*exp >= '0' && *exp <= '9') {
             if (e > 100000000) {
-                faber_trap("decimal carrier is outside the declared width");
+                return 2;
             }
             e = e * 10 + (*exp - '0');
             exp++;
         }
         if (*exp != '\0') {
-            faber_trap_class("textus to numerus conversion failed", EX_DATAERR);
+            return 1;
         }
         exp10 += sign * e;
     } else if (*rest != '\0') {
-        faber_trap_class("textus to numerus conversion failed", EX_DATAERR);
+        return 1;
     }
     if (!seen_digit) {
-        faber_trap_class("textus to numerus conversion failed", EX_DATAERR);
+        return 1;
     }
     if (negative) {
         mantissa = -mantissa;
@@ -2245,18 +2245,35 @@ static inline faber_dec faber_dec_parse(faber_text text, uint32_t scale_digits) 
         faber_i128 factor;
         if (!faber_dec_pow10_try((uint32_t)shift, &factor)
             || __builtin_mul_overflow(mantissa, factor, &mantissa)) {
-            faber_trap("decimal carrier is outside the declared width");
+            return 2;
         }
-        return faber_dec_make(mantissa, scale_digits);
+        *out = faber_dec_make(mantissa, scale_digits);
+        return 0;
     }
     {
         faber_i128 divisor;
         if (!faber_dec_pow10_try((uint32_t)(-shift), &divisor)) {
             /* A denominator beyond i128 cannot produce a non-zero carrier. */
-            return faber_dec_make(0, scale_digits);
+            *out = faber_dec_make(0, scale_digits);
+            return 0;
         }
-        return faber_dec_make(faber_dec_rhe(mantissa, divisor), scale_digits);
+        *out = faber_dec_make(faber_dec_rhe(mantissa, divisor), scale_digits);
+        return 0;
     }
+}
+
+/* Parse decimal digit text as `faber_dec_try_parse` does; malformed text or a
+ * carrier beyond `faber_i128` fails with the runner's text. */
+static inline faber_dec faber_dec_parse(faber_text text, uint32_t scale_digits) {
+    faber_dec parsed = faber_dec_make(0, scale_digits);
+    int why = faber_dec_try_parse(text, scale_digits, &parsed);
+    if (why == 1) {
+        faber_trap_class("textus to numerus conversion failed", EX_DATAERR);
+    }
+    if (why != 0) {
+        faber_trap("decimal carrier is outside the declared width");
+    }
+    return parsed;
 }
 
 /* ------------------------------------------------------------------------ */
