@@ -231,10 +231,18 @@ impl FunctionLower<'_, '_> {
                 let program = self.call_runtime(&abi::REGEX_LITERAL, &[literal])?;
                 (program, Rep::Regex)
             }
-            MirConstant::String(symbol) | MirConstant::Ascii(symbol) => {
+            MirConstant::String(symbol) => {
                 let text = radix_lexer::textus_literal::decode_textus_literal(
                     self.state.input.interner.resolve(*symbol),
                 );
+                (Some(self.text_literal(text.as_bytes())?), Rep::Text)
+            }
+            // An ascii literal has its own escape set (`\'` among them).
+            MirConstant::Ascii(symbol) => {
+                let text = radix_lexer::ascii_literal::decode_ascii_literal(
+                    self.state.input.interner.resolve(*symbol),
+                )
+                .map_err(|_| Decline::new("ascii literal escape"))?;
                 (Some(self.text_literal(text.as_bytes())?), Rep::Text)
             }
             _ => return Err(Decline::new("constant")),
