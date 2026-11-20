@@ -108,3 +108,39 @@ locale = "en"
     );
     assert_ne!(not_yet[0]["entry"], launches[0]["entry"], "{kir}");
 }
+
+/// A kernel in a wrapping integer word stays on the old path: the printer's integers are exact
+/// 64-bit values, and the ring product of two 32-bit words leaves them.
+#[test]
+fn a_wrapping_word_kernel_stays_native_and_gives_the_reference_hash() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+    let case = root.join("reference/kernel/wrapping-u32-lane-hash.fab");
+    let directory = tempfile::tempdir().expect("create stats directory");
+    let stats = directory.path().join("stats.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "cpu", "--stats-file"])
+        .arg(&stats)
+        .arg(&case)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout={stdout:?} stderr={stderr:?}"
+    );
+    assert!(
+        stdout.ends_with("3235911000.0\n984285300.0\n2514390500.0\n2499183900.0\n"),
+        "stdout={stdout:?}"
+    );
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
+    let kir = &artifact["device"]["kir"];
+    assert!(
+        kir["launches"].as_array().is_none_or(Vec::is_empty),
+        "{kir}"
+    );
+    let form = kir["not_yet"][0]["form"].as_str().expect("form");
+    assert!(form.contains("wrapping"), "{kir}");
+}
