@@ -1669,6 +1669,22 @@ on the CPU device",
             )
             .map_err(|message| vec![mir_diag(input, message)])?,
         );
+        // User lane kernels join them on Metal: lowered from their emitted
+        // body, with faults delivered through the fault record.
+        kir_units.absorb(
+            super::device::kir_lane_units(
+                &units,
+                &emissions,
+                validated.validation(),
+                &lowered.device_function_metadata,
+                determinism,
+                device,
+                matches!(backend, super::device::DeviceImageBackend::MetalSpanned),
+                gpu_library.as_deref(),
+                &mut sink,
+            )
+            .map_err(|message| vec![mir_diag(input, message)])?,
+        );
         kir_units.modules = sink.finish();
         Some(kir_units)
     } else {
