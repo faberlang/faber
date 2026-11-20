@@ -317,6 +317,31 @@ impl FunctionBuilder<'_> {
             .is_some_and(radix_intrinsics::is_mutating_receiver)
     }
 
+    /// Evaluate a computed receiver into a fresh local ahead of a non-inline callback.
+    ///
+    /// Returns `Ok(None)` (as `Some(None)`) when the order cannot differ: the callback is an inline
+    /// closure, or the receiver has no effect. Otherwise the receiver is lowered now and a path to
+    /// the new local stands in for it; the caller removes that binding when the call is lowered.
+    fn hoist_receiver_before_callback(
+        &mut self,
+        receiver: &HirExpression,
+        callback: &HirExpression,
+    ) -> Option<Option<(HirExpression, DefId)>> {
+        if matches!(callback.kind, HirExpressionKind::Clausura(..)) || receiver.is_effect_free_operand() {
+            return Some(None);
+        }
+        let ty = self.expr_ty(receiver)?;
+        let value = self.lower_expr_value(receiver)?;
+        let local = self.next_local_id();
+        self.locals.push(MirLocalDecl { id: local, name: None, ty, mutable: false, span: receiver.span });
+        self.assign(MirPlace::local(local), value, ty, receiver.span);
+        let def = DefId(0x3FFF_0000 + local.0);
+        self.bindings.insert(def, LocalBinding { local, ty });
+        let mut bound = receiver.clone();
+        bound.kind = HirExpressionKind::Path(def);
+        Some(Some((bound, def)))
+    }
+
     /// Try semantic method targets before spelling-based intrinsics and collection fallback.
     ///
     /// Receiver-first definition/provider calls use parameter offset one for shape checks;
@@ -501,7 +526,11 @@ impl FunctionBuilder<'_> {
                 && radix_intrinsics::mir_is_higher_order_lista(entry)
             {
                 let closure = &args[0].expr;
-                return match entry.mir_kind {
+                // A callback that is not written inline is built by evaluating an expression, and
+                // source order runs the receiver before that expression.
+                let hoisted = self.hoist_receiver_before_callback(receiver, closure)?;
+                let receiver = hoisted.as_ref().map_or(receiver, |bound| &bound.0);
+                let result = match entry.mir_kind {
                     radix_intrinsics::IntrinsicMirKind::HigherOrderAll => self.lower_omnia(receiver, closure, expr),
                     radix_intrinsics::IntrinsicMirKind::HigherOrderAny => self.lower_quilibet(receiver, closure, expr),
                     radix_intrinsics::IntrinsicMirKind::HigherOrderFind => self.lower_reperta(receiver, closure, expr),
@@ -522,6 +551,10 @@ impl FunctionBuilder<'_> {
                     }
                     _ => None,
                 };
+                if let Some((_, def)) = hoisted {
+                    self.bindings.remove(&def);
+                }
+                return result;
             }
         }
 
