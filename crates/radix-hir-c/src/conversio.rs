@@ -765,8 +765,18 @@ impl Emitter<'_> {
                 Operand::new(format!("faber_bits_read_i64({})", value.text), Value::Int)
             }
             (Value::Int | Value::Exact, Ty::Sized(width)) if matches!(source_class, Some(Ty::Bits(bits)) if int_width_for_class(Ty::Sized(width)) == Some(bits_width(bits))) => {
+                // The read returns the width's own C type; the carrier is the wide one.
+                let carrier = if matches!(Value::from(class), Value::Exact) {
+                    "faber_i128"
+                } else {
+                    "int64_t"
+                };
                 Operand::new(
-                    format!("faber_bits_read_{}({})", width.marker(), value.text),
+                    format!(
+                        "(({carrier})faber_bits_read_{}({}))",
+                        width.marker(),
+                        value.text
+                    ),
                     Value::from(class),
                 )
             }
@@ -939,6 +949,38 @@ impl Emitter<'_> {
         Ok(operand)
     }
 
+    /// Parse decimal text and store it at scale eight, taking `recovery` when the text is not
+    /// a number or its carrier leaves the store. The fallback stays inside the conditional so
+    /// it runs only on failure.
+    fn text_to_decimal_recovering(
+        &mut self,
+        value: &Operand,
+        recovery: &HirExpression,
+    ) -> Result<Operand, CodegenError> {
+        let n = self.temps;
+        self.temps += 1;
+        let (parsed, carrier, ok) = (
+            format!("faber_p{n}"),
+            format!("faber_v{n}"),
+            format!("faber_s{n}"),
+        );
+        let fallback = self.expr(recovery)?;
+        if fallback.value != Value::Decimal {
+            return Err(unsupported("recovery value of a different class"));
+        }
+        let text = format!(
+            "(__extension__ ({{ faber_dec {parsed} = faber_dec_of(0); int64_t {carrier} = 0; \
+             bool {ok} = faber_dec_try_parse({}, 8, &{parsed}) == 0 \
+             && faber_dec_try_store({parsed}, &{carrier}); \
+             {ok} ? faber_dec_of({carrier}) : {}; }}))",
+            value.text, fallback.text
+        );
+        let mut operand = Operand::new(text, Value::Decimal);
+        operand.effect = value.effect | fallback.effect;
+        operand.stored = Some(Ty::Decimal);
+        Ok(operand)
+    }
+
     /// Build decimal overflow control flow, preferring the innermost handler to the caller.
     ///
     /// A local channel is marked as needing a handler label, then receives the shared text
@@ -1028,12 +1070,17 @@ impl Emitter<'_> {
                 );
                 self.decimal_store(parsed, recovery)?
             }
+            // Without recovery the parse traps itself; with one, a failed parse or a carrier
+            // outside the store takes the fallback.
             (Value::Text, Ty::Decimal) => {
                 self.support.need(Helper::Decimal);
-                Operand::new(
-                    format!("faber_dec_parse({}, 8)", value.text),
-                    Value::Decimal,
-                )
+                match recovery {
+                    None => Operand::new(
+                        format!("faber_dec_parse({}, 8)", value.text),
+                        Value::Decimal,
+                    ),
+                    Some(recovery) => self.text_to_decimal_recovering(&value, recovery)?,
+                }
             }
             // `↦ wrapping<W>` reduces modulo 2^W; `↦ saturating<W>` clamps.
             // Both are total, so a recovery is never taken.

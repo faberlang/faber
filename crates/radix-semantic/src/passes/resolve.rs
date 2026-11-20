@@ -4881,6 +4881,20 @@ fn lower_named_type(
         return Err(TypeLowerError::Issue(ISSUE_MATRIX_MISSING_FIGURA));
     }
 
+    if name_str == "iuncta" {
+        let mut elements = Vec::with_capacity(params.len());
+        for arg in params {
+            let GenericArgExpr::Type(param) = arg else {
+                return Err(TypeLowerError::Issue("iuncta_type_arg_shape"));
+            };
+            if matches!(param.kind, TypeExprKind::UnionHole) {
+                return Err(TypeLowerError::Issue("iuncta_union_type_arg_unsupported"));
+            }
+            elements.push(lower_type_expr(param, resolver, interner, types)?);
+        }
+        return Ok(types.tuple(elements));
+    }
+
     if name_str == "ratio" {
         let mut fields = Vec::with_capacity(params.len());
         for arg in params {

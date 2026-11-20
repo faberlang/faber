@@ -21,6 +21,7 @@
 //! - before `si` (guard), before `ex` (copy-with-changes rather than extraction), and before/after
 //!   `via` (conversion hint), whose parser interpretations depend on staying on the same line;
 //! - after `redde`, because its value must begin on the return's line;
+//! - after a math prefix word (`sin x`), whose operand must stay on its line;
 //! - after commas outside brackets or at an active statement-list depth, where a newline can end
 //!   a print/extraction list; nested call/collection commas remain eligible;
 //! - within the first three tokens of each original source line, keeping declaration heads intact;
@@ -184,6 +185,17 @@ impl<'a> Wrapper<'a> {
         }
     }
 
+    /// Whether `token` spells a math prefix word (`sin x`), which reads its operand from the
+    /// same line. The word is contextual, so an ordinary name spelled the same is protected too.
+    fn is_math_prefix_word(&self, token: &Token) -> bool {
+        let TokenKind::Ident(symbol) = token.kind else {
+            return false;
+        };
+        self.lexed
+            .reader_math_prefix_keys
+            .contains_key(self.lexed.interner.resolve(symbol))
+    }
+
     /// Mark eligible gaps while advancing lexical nesting through every token of the original line.
     /// Empty input yields no pieces. Only nonempty spaces/tabs qualify, and line-sensitive parser
     /// positions remove candidates rather than forcing a break. Even wholly protected lines must
@@ -230,7 +242,8 @@ impl<'a> Wrapper<'a> {
                     );
             }
             if breakable && let Some(p) = previous {
-                breakable = !matches!(key_at(p), Some("redde" | "via"));
+                breakable = !matches!(key_at(p), Some("redde" | "via"))
+                    && !self.is_math_prefix_word(line[p]);
                 if breakable && line[p].kind == TokenKind::Comma {
                     // Outside every bracket a comma belongs to a declaration
                     // head or a statement-level list, which a newline ends.
