@@ -1211,16 +1211,17 @@ pub const DEC_INT: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 /// `left op right` over decimals, op 0 `+`, 1 `-`, 2 `*`, 3 `/`, 4 `%`.
-/// Allocates a decimal result. Arithmetic/scale overflow and division by zero trap;
-/// division rounds half-even at the larger operand scale, and remainder uses floor division.
+/// Allocates a decimal result. The result is exact whatever its width: only division by zero
+/// and a scale beyond `u32` trap. Division rounds half-even at the larger operand scale, and
+/// remainder uses floor division.
 pub const DEC_BINARY: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dec_binary",
     params: &[Ptr, Ptr, I32],
     ret: Some(Ptr),
 };
 /// Exact sum of a list of decimal-handle payloads, as a new decimal handle.
-/// Empty returns decimal zero. Intermediate carrier/scale overflow traps; exceeding the
-/// narrower stored `d64` range alone does not fail until a later store.
+/// Empty returns decimal zero. The total is exact; exceeding the narrower stored `d64` range
+/// does not fail until a later store.
 pub const LIST_SUM_DEC: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_sum_dec",
     params: &[Ptr],
@@ -1468,7 +1469,8 @@ pub const INF_FROM_FLOAT: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 /// Exact conversion of a decimal by rounding mode 0 floor, 1 ceil, 2 half-even or 3 trunc.
-/// Failure returns null and sets [`PARSE_STATUS`] to 5.
+/// The host runtime never fails here (the integer is unbounded); a null return with
+/// [`PARSE_STATUS`] 5 is the failure shape other runtimes may use.
 pub const INF_FROM_DEC: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_inf_from_dec",
     params: &[Ptr, I32],

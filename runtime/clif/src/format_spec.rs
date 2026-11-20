@@ -337,25 +337,26 @@ pub(crate) fn render_float(
 /// sign, so a negative value that rounds to zero prints `-0.0`, as a float
 /// does. The kind is validated before rendering; scientific output is rendered
 /// from the exact digits.
-pub(crate) fn render_decimal(carrier: i128, scale: u32, spec: &LayoutSpec) -> String {
-    let magnitude = carrier.unsigned_abs();
+pub(crate) fn render_decimal(carrier: impl Into<Magnus>, scale: u32, spec: &LayoutSpec) -> String {
+    let carrier = carrier.into();
+    let magnitude = carrier.abs();
     let body = if spec.kind == Some(FormatKind::Scientific) {
-        scientific_decimal(magnitude, scale, spec.precision)
+        scientific_decimal(&magnitude, scale, spec.precision)
     } else {
         let digits = scale as usize;
         let (whole, fraction) = match spec.precision {
             None => {
-                let (whole, fraction) = split_fraction(magnitude, digits);
+                let (whole, fraction) = split_fraction(&magnitude, digits);
                 (whole, fraction.trim_end_matches('0').to_owned())
             }
             Some(p) if p >= digits => {
-                let (whole, mut fraction) = split_fraction(magnitude, digits);
+                let (whole, mut fraction) = split_fraction(&magnitude, digits);
                 fraction.push_str(&"0".repeat(p - digits));
                 (whole, fraction)
             }
             Some(p) => {
-                let rounded = round_half_even_pow10(magnitude, digits - p);
-                split_fraction(rounded, p)
+                let rounded = round_half_even_pow10(&magnitude, digits - p);
+                split_fraction(&rounded, p)
             }
         };
         if fraction.is_empty() {
@@ -365,7 +366,7 @@ pub(crate) fn render_decimal(carrier: i128, scale: u32, spec: &LayoutSpec) -> St
         }
     };
     finish(
-        sign_of(carrier < 0, spec.plus),
+        sign_of(carrier.is_negative(), spec.plus),
         &body,
         spec,
         FormatAlign::Right,
@@ -374,46 +375,49 @@ pub(crate) fn render_decimal(carrier: i128, scale: u32, spec: &LayoutSpec) -> St
 }
 
 /// The integer digits and the `digits` fraction digits of `magnitude × 10^-digits`.
-fn split_fraction(magnitude: u128, digits: usize) -> (String, String) {
-    let text = format!("{magnitude:0>width$}", width = digits + 1);
+fn split_fraction(magnitude: &Magnus, digits: usize) -> (String, String) {
+    let text = format!(
+        "{:0>width$}",
+        magnitude.to_string_radix(Radix::Dec),
+        width = digits + 1
+    );
     let (whole, fraction) = text.split_at(text.len() - digits);
     (whole.to_owned(), fraction.to_owned())
 }
 
 /// `magnitude / 10^shift` rounded to the nearest integer, ties to even.
-fn round_half_even_pow10(magnitude: u128, shift: usize) -> u128 {
-    let Some(divisor) = u32::try_from(shift)
-        .ok()
-        .and_then(|shift| 10_u128.checked_pow(shift))
-    else {
-        // 10^shift exceeds every `u128`, so the quotient is zero and the
+fn round_half_even_pow10(magnitude: &Magnus, shift: usize) -> Magnus {
+    if shift > magnitude.to_string_radix(Radix::Dec).len() {
+        // 10^shift exceeds the magnitude tenfold: the quotient is zero and the
         // remainder is below half of the divisor.
-        return 0;
+        return Magnus::zero();
+    }
+    let divisor = Magnus::from_u64(10)
+        .potentia(&Magnus::from_u64(shift as u64))
+        .unwrap_or_else(|_| Magnus::zero());
+    let Ok((quotient, remainder)) = magnitude.div_mod_floor(&divisor) else {
+        return Magnus::zero();
     };
-    let quotient = magnitude / divisor;
-    let remainder = magnitude % divisor;
-    let half = divisor / 2;
-    if remainder > half || (remainder == half && quotient % 2 == 1) {
-        quotient + 1
-    } else {
-        quotient
+    let twice = remainder.clone() + remainder;
+    match twice.cmp(&divisor) {
+        std::cmp::Ordering::Greater => quotient + Magnus::one(),
+        std::cmp::Ordering::Equal if quotient.is_odd() => quotient + Magnus::one(),
+        _ => quotient,
     }
 }
 
 /// Render a scaled decimal in scientific notation without converting to float.
-fn scientific_decimal(magnitude: u128, mut scale: u32, precision: Option<usize>) -> String {
-    if magnitude == 0 {
+fn scientific_decimal(magnitude: &Magnus, mut scale: u32, precision: Option<usize>) -> String {
+    if magnitude.is_zero() {
         return match precision {
             Some(p) if p > 0 => format!("0.{}e0", "0".repeat(p)),
             _ => "0e0".to_owned(),
         };
     }
 
-    let mut normalized_magnitude = magnitude;
-    let mut digits = magnitude.to_string();
+    let mut digits = magnitude.to_string_radix(Radix::Dec);
     while scale > 0 && digits.ends_with('0') {
         digits.pop();
-        normalized_magnitude /= 10;
         scale -= 1;
     }
     // A digit string never reaches i64's width; the cast cannot wrap.
@@ -424,8 +428,8 @@ fn scientific_decimal(magnitude: u128, mut scale: u32, precision: Option<usize>)
         let significant_digits = p + 1;
         if digits.len() > significant_digits {
             let dropped = digits.len() - significant_digits;
-            normalized_magnitude = round_half_even_pow10(normalized_magnitude, dropped);
-            digits = normalized_magnitude.to_string();
+            let kept = Magnus::parse_decimal(&digits).unwrap_or_else(|_| Magnus::zero());
+            digits = round_half_even_pow10(&kept, dropped).to_string_radix(Radix::Dec);
             while digits.len() > significant_digits && digits.ends_with('0') {
                 digits.pop();
                 exponent += 1;

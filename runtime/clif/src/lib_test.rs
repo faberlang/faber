@@ -757,10 +757,7 @@ fn inf_bitwise_and_wide_conversions_remain_exact() {
     assert_eq!(PARSE_STATUS.load(std::sync::atomic::Ordering::Relaxed), 6);
 
     let decimal = arena
-        .put(dec::Dec {
-            carrier: (1_i128 << 64) * 10 + 5,
-            scale: 1,
-        })
+        .put(dec::Dec::narrow((1_i128 << 64) * 10 + 5, 1))
         .cast::<u8>();
     let rounded = unsafe { dec::__faber_clif_v1_inf_from_dec(arena, decimal, 3) };
     assert_eq!(unsafe { inf::text(rounded) }, "18446744073709551616");

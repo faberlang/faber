@@ -84,7 +84,10 @@ fn decimal_float_order_keeps_exact_boundaries_and_non_finite_values() {
         (0, 8, -0.0, Some(Equal)),
         (1, 8, f64::NAN, None),
     ] {
-        assert_eq!(decimal_float_order(carrier, scale, float), expected);
+        assert_eq!(
+            decimal_float_order(&Num::Small(carrier, scale), float),
+            expected
+        );
     }
     let arena = crate::test_arena_ptr();
     let value = make(arena, 150_000_000, 8);
@@ -139,7 +142,7 @@ fn decimal_float_order_agrees_with_unbounded_cross_products() {
                 .expect("bounded shift");
         }
         assert_eq!(
-            decimal_float_order(carrier, scale, float),
+            decimal_float_order(&Num::Small(carrier, scale), float),
             Some(left.cmp(&right)),
             "sample {sample}"
         );
@@ -180,4 +183,137 @@ fn decimal_float_comparison_avoids_conversion_timings() {
         }
     }
     eprintln!("decimal-float comparison ns/op before={before:?} after={after:?}");
+}
+
+fn handle(carrier: i128, scale: u32) -> *const u8 {
+    make(crate::test_arena_ptr(), carrier, scale)
+}
+
+fn binary(op: i32, left: *const u8, right: *const u8) -> *const u8 {
+    // SAFETY: both handles come from `make` or an earlier result.
+    unsafe { __faber_clif_v1_dec_binary(crate::test_arena_ptr(), left, right, op) }
+}
+
+#[test]
+fn products_beyond_the_carrier_stay_exact() {
+    // 123.78901234 ^ 4 has carrier 12378901234^4 (about 2.3e40) at scale 32.
+    let big = handle(12_378_901_234, 8);
+    let square = binary(2, big, big);
+    let fourth = binary(2, square, square);
+    assert_eq!(
+        unsafe { text(fourth) },
+        "234816381.64733873648658106933288888235536"
+    );
+    let half = handle(50_000_000, 8);
+    assert_eq!(unsafe { order(fourth, half) }, Ordering::Greater);
+    let negated = unsafe { __faber_clif_v1_dec_neg(crate::test_arena_ptr(), fourth) };
+    assert_eq!(unsafe { order(negated, half) }, Ordering::Less);
+    // Dividing one square back out returns the other exactly.
+    let root = binary(3, fourth, square);
+    assert_eq!(unsafe { text(root) }, unsafe { text(square) });
+}
+
+#[test]
+fn wide_values_return_to_the_narrow_form_and_round_at_the_store() {
+    let arena = crate::test_arena_ptr();
+    let big = handle(i128::from(i64::MAX), 8);
+    let wide = binary(2, binary(2, big, big), binary(2, big, big));
+    // (i64::MAX^2)^2 exceeds i128; dividing one square back out is exact again.
+    let narrow = binary(3, wide, binary(2, big, big));
+    assert_eq!(unsafe { text(narrow) }, unsafe {
+        text(binary(2, big, big))
+    });
+    // Beyond the i64 slot: the store reports failure with the exact value.
+    assert!(unsafe { __faber_clif_v1_dec_store(arena, wide) }.is_null());
+    // A wide product below the slot rounds half-even at the store only.
+    let tiny = handle(3, 8);
+    let cube = binary(2, binary(2, tiny, tiny), tiny);
+    let sixth = binary(2, cube, cube);
+    let eighth = binary(2, binary(2, sixth, tiny), tiny);
+    let ninth = binary(2, eighth, tiny);
+    let tenth = binary(2, ninth, tiny);
+    assert_eq!(unsafe { order(tenth, handle(0, 8)) }, Ordering::Greater);
+    let stored = unsafe { __faber_clif_v1_dec_store(arena, tenth) };
+    assert_eq!(unsafe { text(stored) }, "0");
+}
+
+#[test]
+fn wide_sum_difference_remainder_and_division_are_exact() {
+    let big = handle(i128::from(i64::MAX), 8);
+    let square = binary(2, big, big);
+    let wide = binary(2, square, square);
+    let one = handle(100_000_000, 8);
+    // Adding and subtracting one stay exact beyond the carrier.
+    let up = binary(0, wide, one);
+    assert_eq!(unsafe { order(up, wide) }, Ordering::Greater);
+    assert_eq!(unsafe { text(binary(1, up, wide)) }, "1");
+    // Remainder by one is the fraction of the exact value.
+    let fraction = binary(4, wide, one);
+    assert_eq!(unsafe { order(fraction, one) }, Ordering::Less);
+    // A quotient rounds half-even at the larger operand scale: 1 / 3 at scale 8.
+    let three = handle(300_000_000, 8);
+    assert_eq!(unsafe { text(binary(3, one, three)) }, "0.33333333");
+}
+
+#[test]
+fn negating_the_most_negative_carrier_does_not_trap() {
+    let arena = crate::test_arena_ptr();
+    let minimum = handle(i128::MIN, 0);
+    let negated = unsafe { __faber_clif_v1_dec_neg(arena, minimum) };
+    assert_eq!(
+        unsafe { text(negated) },
+        "170141183460469231731687303715884105728"
+    );
+}
+
+#[test]
+fn wide_values_convert_to_integers_floats_and_compare_with_integers() {
+    let arena = crate::test_arena_ptr();
+    let big = handle(i128::from(i64::MAX), 0);
+    let wide = binary(2, binary(2, big, big), big);
+    let integer = unsafe { __faber_clif_v1_inf_from_dec(arena, wide, 3) };
+    assert_eq!(unsafe { crate::inf::text(integer) }, unsafe { text(wide) });
+    let float = unsafe { __faber_clif_v1_dec_to_float(arena, wide, 0) };
+    assert!((float / 7.846e56 - 1.0).abs() < 1e-3);
+    assert_eq!(
+        unsafe { __faber_clif_v1_dec_float_compare(arena, wide, f64::MAX) },
+        -1
+    );
+    // The float is the correctly rounded value, so the exact order is its rounding error's sign.
+    assert_ne!(
+        unsafe { __faber_clif_v1_dec_float_compare(arena, wide, float) },
+        2
+    );
+    // Out of the i64 range of dec_to_int.
+    let converted = unsafe { __faber_clif_v1_dec_to_int(arena, wide, 3, i64::MIN, i64::MAX) };
+    assert_eq!(converted, 0);
+    assert_eq!(
+        crate::PARSE_STATUS.load(std::sync::atomic::Ordering::Relaxed),
+        4
+    );
+    let one = unsafe { __faber_clif_v1_inf_from_dec(arena, handle(1, 0), 3) };
+    assert_eq!(
+        unsafe { crate::inf::__faber_clif_v1_inf_dec_compare(arena, one, wide) },
+        -1
+    );
+}
+
+#[test]
+fn scales_beyond_the_i128_power_of_ten_still_compare_and_store() {
+    let arena = crate::test_arena_ptr();
+    // 3e-8 ^ 9 has scale 72: 10^64 does not fit an i128 alignment factor.
+    let tiny = handle(3, 8);
+    let mut product = tiny;
+    for _ in 0..8 {
+        product = binary(2, product, tiny);
+    }
+    let half = handle(50_000_000, 8);
+    assert_eq!(unsafe { order(product, half) }, Ordering::Less);
+    assert_eq!(unsafe { order(product, handle(0, 8)) }, Ordering::Greater);
+    assert_eq!(
+        unsafe { text(__faber_clif_v1_dec_store(arena, product)) },
+        "0"
+    );
+    let float = unsafe { __faber_clif_v1_dec_to_float(arena, product, 0) };
+    assert!(float > 0.0 && float < 1e-60);
 }
