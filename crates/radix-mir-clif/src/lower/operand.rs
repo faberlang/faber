@@ -32,12 +32,36 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Fit typed elements, retaining bits patterns and float rounding.
+    /// Fit typed elements, retaining bits patterns and float rounding. An element of a
+    /// register-class type (a vector or matrix) is stored by copy, so a list, map, genus or
+    /// tuple literal built from one vector twice never shares its lanes.
+    pub(super) fn element_operand(
+        &mut self,
+        operand: &MirOperand,
+        element: MirType,
+    ) -> Lowered<(Value, Rep)> {
+        let (value, rep) = self.element_operand_value(operand, element)?;
+        if rep == Rep::List
+            && matches!(
+                resolve(self.state.input.types, element.semantic_id()),
+                Type::Vector(..) | Type::Matrix(..)
+            )
+        {
+            let tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
+            let copy = self
+                .call_runtime(&abi::DUPLICATE, &[tag, value])?
+                .ok_or_else(|| Decline::new("register value copy result"))?;
+            return Ok((copy, rep));
+        }
+        Ok((value, rep))
+    }
+
+    /// The element's carrier value, before any register-class copy.
     #[expect(
         clippy::cast_precision_loss,
         reason = "contextual integer literals round into the destination float cell"
     )]
-    pub(super) fn element_operand(
+    fn element_operand_value(
         &mut self,
         operand: &MirOperand,
         element: MirType,
