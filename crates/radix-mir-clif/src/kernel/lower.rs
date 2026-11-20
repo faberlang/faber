@@ -36,7 +36,9 @@ use radix_mir::{
     MirRuntimeCall, MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirUnOp, MirValue,
     MirValueId, MirValueKind, visit::MirVisitor as _,
 };
-use radix_types::{MirMathFunction, NumericWidth, Primitive, Type as SemanticType, TypeTable};
+use radix_types::{
+    BitsWidth, MirMathFunction, NumericWidth, Primitive, Type as SemanticType, TypeTable,
+};
 
 #[path = "aggregate_lower.rs"]
 mod aggregate_lower;
@@ -2358,6 +2360,15 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         if is_d64(self.types, conversion.source_ty) || is_d64(self.types, conversion.target_ty) {
             return self.lower_d64_convert(destination, conversion, operand);
         }
+        if matches!(
+            self.types.get(conversion.source_ty.semantic_id()),
+            SemanticType::Bits(_)
+        ) || matches!(
+            self.types.get(conversion.target_ty.semantic_id()),
+            SemanticType::Bits(_)
+        ) {
+            return self.lower_bits_convert(destination, conversion, operand);
+        }
         let (value, carrier) = self.eval_operand(operand)?;
         let destination = destination.ok_or("kernel conversion without destination")?;
         let (computed, computed_carrier) = match (source, target, carrier) {
@@ -2392,6 +2403,57 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             }
             _ => return Err("kernel conversion family".to_owned()),
         };
+        self.store_slot(destination, computed, computed_carrier)
+    }
+
+    /// A bit reinterpretation between `b32` and `f32` or `u32`. A `b32` is its 32-bit pattern
+    /// zero-extended in the integer carrier, exactly like a `u32` cell, so `b32` and `u32`
+    /// convert as copies and `f32` crosses by bitcast. Every other bits pairing declines by name.
+    fn lower_bits_convert(
+        &mut self,
+        destination: Option<&MirPlace>,
+        conversion: &MirConversion,
+        operand: &MirOperand,
+    ) -> Result<(), String> {
+        let destination = destination.ok_or("kernel conversion without destination")?;
+        if conversion.store.is_some()
+            || !conversion.params.is_empty()
+            || conversion.recovery.is_some()
+        {
+            return Err("kernel bit reinterpretation with a store policy or hints".to_owned());
+        }
+        let source = self.types.get(conversion.source_ty.semantic_id()).clone();
+        let target = self.types.get(conversion.target_ty.semantic_id()).clone();
+        let (value, carrier) = self.eval_operand(operand)?;
+        let f32_type = SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::F32);
+        let u32_type = SemanticType::SizedNumeric(Primitive::Numerus, NumericWidth::U32);
+        let b32_type = SemanticType::Bits(BitsWidth::B32);
+        let (computed, computed_carrier) =
+            if source == f32_type && target == b32_type && carrier == Carrier::F32 {
+                let bits = self
+                    .builder
+                    .ins()
+                    .bitcast(types::I32, MemFlagsData::new(), value);
+                (self.builder.ins().uextend(types::I64, bits), Carrier::Int)
+            } else if source == b32_type && target == f32_type && carrier == Carrier::Int {
+                let low = self.builder.ins().ireduce(types::I32, value);
+                (
+                    self.builder
+                        .ins()
+                        .bitcast(types::F32, MemFlagsData::new(), low),
+                    Carrier::F32,
+                )
+            } else if (source == b32_type && target == u32_type
+                || source == u32_type && target == b32_type)
+                && carrier == Carrier::Int
+            {
+                (value, Carrier::Int)
+            } else {
+                return Err(
+                    "kernel bit reinterpretation requires a same-width f32/b32 or b32/u32 pair"
+                        .to_owned(),
+                );
+            };
         self.store_slot(destination, computed, computed_carrier)
     }
 
@@ -4336,7 +4398,8 @@ fn carrier_of(table: &TypeTable, ty: MirType) -> Result<Carrier, String> {
         SemanticType::Primitive(Primitive::Numerus)
         | SemanticType::SizedNumeric(Primitive::Numerus, _)
         | SemanticType::ModularWord(_)
-        | SemanticType::SaturatingWord(_) => Ok(Carrier::Int),
+        | SemanticType::SaturatingWord(_)
+        | SemanticType::Bits(_) => Ok(Carrier::Int),
         SemanticType::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Ok(Carrier::F32),
         SemanticType::Primitive(Primitive::Fractus)
         | SemanticType::SizedNumeric(Primitive::Fractus, _)
