@@ -1484,22 +1484,34 @@ on the CPU device",
             | super::device::DeviceImageBackend::CudaSpanned
             | super::device::DeviceImageBackend::Amd
     ) {
-        Some(
-            super::device::kir_row_units(
+        let determinism = if deterministic_kernels {
+            radix_kir::Determinism::Deterministic
+        } else {
+            radix_kir::Determinism::Bounded
+        };
+        let mut kir_units = super::device::kir_row_units(
+            &units,
+            &emissions,
+            validated.validation().types.as_table(),
+            &lowered.device_function_metadata,
+            determinism,
+            device,
+            gpu_library.as_deref(),
+        )
+        .map_err(|message| vec![mir_diag(input, message)])?;
+        kir_units.absorb(
+            super::device::kir_gemv_units(
                 &units,
                 &emissions,
                 validated.validation().types.as_table(),
                 &lowered.device_function_metadata,
-                if deterministic_kernels {
-                    radix_kir::Determinism::Deterministic
-                } else {
-                    radix_kir::Determinism::Bounded
-                },
+                determinism,
                 device,
                 gpu_library.as_deref(),
             )
             .map_err(|message| vec![mir_diag(input, message)])?,
-        )
+        );
+        Some(kir_units)
     } else {
         None
     };
