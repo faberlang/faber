@@ -306,6 +306,38 @@ fn fmod_keeps_the_dividend_sign_and_matches_the_oracle() {
 }
 
 #[test]
+fn atan2_of_a_binary64_pair_takes_the_quadrant_and_matches_the_oracle() {
+    let mut k = KernelBuilder::new("atan2");
+    k.lane_domain();
+    let y = k.buffer("y", ScalarType::F32, Access::Read);
+    let x = k.buffer("x", ScalarType::F32, Access::Read);
+    let wide = k.buffer("wide", ScalarType::F64, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let widen = |e| radix_kir::Expr::Convert {
+        value: Box::new(e),
+        to: ScalarType::F64,
+        policy: StorePolicy::Plain,
+        rounding: Rounding::NearestEven,
+    };
+    k.store(
+        wide.at(i.clone()),
+        math2(MathFn::Atan2, widen(y.load(i.clone())), widen(x.load(i))),
+    );
+    let program = one_stage(k.finish(), grid(8));
+    let memory = Memory::new()
+        .with_buffer(
+            "y",
+            f32_buffer(&[1.0, 1.0, -1.0, -1.0, 0.0, -0.0, 5.0, f32::INFINITY]),
+        )
+        .with_buffer(
+            "x",
+            f32_buffer(&[2.0, -2.0, -2.0, 2.0, -3.0, -3.0, 0.0, f32::NEG_INFINITY]),
+        )
+        .with_buffer("wide", Buffer::zeroed(ScalarType::F64, 8));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+#[test]
 fn f64_lanes_and_float_precision_changes_at_the_store_match_the_oracle() {
     let mut k = KernelBuilder::new("wide");
     k.lane_domain();
