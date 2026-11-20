@@ -144,3 +144,62 @@ fn a_wrapping_word_kernel_stays_native_and_gives_the_reference_hash() {
     let form = kir["not_yet"][0]["form"].as_str().expect("form");
     assert!(form.contains("wrapping"), "{kir}");
 }
+
+/// An unsigned 32-bit product can pass `2^63 - 1`, which the printer's signed carrier cannot
+/// hold: the kernel stays on the old path and computes it.
+#[test]
+fn an_unsigned_product_kernel_stays_native_and_computes_the_wide_product() {
+    let source = r#"@ kernel
+@ public
+fn umul(tensor<u32, [4]> a, mut tensor<f32, [4]> o) → void {
+    for from a at [i] thread lane let x {
+        o[[i]] ← (x * x) ↦ f32
+    }
+}
+
+@ cli "cpu-lane-kir-umul"
+@ operand int unused
+main args args {
+    let list<u32> al ← [3, 4, 4294967295, 2]
+    let tensor<u32, [4]> a ← al ↦ tensor<u32, [4]>
+    mut tensor<f32, [4]> o ← tf32[4] {}
+    umul(a, mut o)
+    print o[[0]]
+    print o[[2]]
+}
+"#;
+    let directory = tempfile::tempdir().expect("create package");
+    let src = directory.path().join("src");
+    fs::create_dir_all(&src).expect("create source directory");
+    fs::write(src.join("main.fab"), source).expect("write source");
+    fs::write(
+        directory.path().join("faber.toml"),
+        "[package]\nname = \"cpu-lane-kir-umul\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("write manifest");
+    let stats = directory.path().join("stats.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "cpu", "--stats-file"])
+        .arg(&stats)
+        .arg(directory.path())
+        .args(["--", "0"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout={stdout:?} stderr={stderr:?}"
+    );
+    assert!(stdout.contains("\n9.0\n"), "stdout={stdout:?}");
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
+    let kir = &artifact["device"]["kir"];
+    assert!(
+        kir["launches"].as_array().is_none_or(Vec::is_empty),
+        "{kir}"
+    );
+    let form = kir["not_yet"][0]["form"].as_str().expect("form");
+    assert!(form.contains("unsigned product"), "{kir}");
+}
