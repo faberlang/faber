@@ -1863,6 +1863,10 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirLiftOp::Min
                         | MirLiftOp::Eq
                         | MirLiftOp::NotEq
+                        | MirLiftOp::Lt
+                        | MirLiftOp::Gt
+                        | MirLiftOp::LtEq
+                        | MirLiftOp::GtEq
                 )
             ) || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
             if conversion.store.is_none()
@@ -1928,11 +1932,12 @@ impl MirVisitor for ClifCapability<'_> {
         // A plain device handled block takes a failable kernel's fault at the call, so its
         // enter/exit markers are bookkeeping on this target, like the eligibility markers;
         // the synchronizing delivery point completes queued work through the bridge. An
-        // omnia region queues faults for its handler, which this host half does not
-        // implement, so it stays a named gap.
+        // omnia region queues faults for its handler and routes them through the bridge's
+        // block stack, which only a device route has: without one it stays a named gap.
         if matches!(
             &call.intrinsic,
-            MirIntrinsic::DeviceBlock(op) if !matches!(op, MirDeviceBlockOp::Enter { omnia: true, .. })
+            MirIntrinsic::DeviceBlock(op)
+                if self.device.is_some() || !matches!(op, MirDeviceBlockOp::Enter { omnia: true, .. })
         ) {
             radix_mir::visit::walk_runtime_call(self, call);
             return;

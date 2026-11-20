@@ -528,7 +528,7 @@ fn other_list_accesses_keep_checked_get_and_set() {
 }
 
 #[test]
-fn vector_tensor_element_reads_decline_on_host() {
+fn vector_tensor_element_read_lowers_and_optional_read_declines_on_host() {
     let mut types = TypeTable::new();
     let float = types.primitive(Primitive::Fractus);
     let integer = types.primitive(Primitive::Numerus);
@@ -579,8 +579,12 @@ fn vector_tensor_element_reads_decline_on_host() {
             cli_help: None,
             device: Some(&route),
         };
-        let error = lower_program(&input).expect_err("host vector-cell reads must decline");
-        assert_eq!(error.shape, "vector tensor element read");
+        if result_ty == vector {
+            lower_program(&input).expect("a vector cell reads as a fresh lane list");
+        } else {
+            let error = lower_program(&input).expect_err("optional vector reads must decline");
+            assert_eq!(error.shape, "vector tensor element read");
+        }
     }
 }
 
@@ -950,7 +954,7 @@ fn stepped_list_window_lowers_through_checked_list_range() {
 }
 
 #[test]
-fn vector_tensor_index_projection_declines_before_using_a_scalar_carrier() {
+fn vector_tensor_index_projection_reads_a_fresh_lane_list() {
     let mut types = TypeTable::new();
     let lane = types.intern(Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32));
     let lanes = types.intern_index(radix_types::IndexExpr::Literal(2));
@@ -968,8 +972,7 @@ fn vector_tensor_index_projection_declines_before_using_a_scalar_carrier() {
         cli_help: None,
         device: Some(&route),
     };
-    let error = lower_program(&input).expect_err("vector elements need a non-scalar bridge");
-    assert_eq!(error.shape, "tensor index element representation");
+    lower_program(&input).expect("a vector element projects as a fresh lane list");
 }
 
 #[test]

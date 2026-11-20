@@ -2,7 +2,7 @@
 
 use super::{
     AbiParam, Decline, FuncId, FunctionLower, InstBuilder, IntCC, Linkage, Lowered, MemFlagsData,
-    MirBlockId, MirCallee, MirCollectionOp, MirConstant, MirDeviceBlockOp, MirFunction,
+    MirBlockId, MirCallee, MirCollectionOp, MirConstant, MirFunction,
     MirFunctionId, MirIntrinsic, MirLiftOp, MirLocalId, MirOperand, MirParamMode, MirPlace,
     MirPlaceBase, MirProviderKind, MirRuntimeCall, MirSermoOp, MirStatementKind, MirTerminatorKind,
     MirType, Module, ModuleState, NumericWidth, Primitive, Rep, SemanticMutability, Signature,
@@ -386,7 +386,9 @@ impl FunctionLower<'_, '_> {
             .iter()
             .find(|function| function.id == id)
             .ok_or_else(|| Decline::new("unknown callee"))?;
-        if callee.error_ty.is_some() {
+        // A failable kernel is launched without waiting only under an omnia region, whose
+        // fault the bridge queues for the region's handler.
+        if callee.error_ty.is_some() && self.device_blocks.is_none() {
             return Err(Decline::new("failable device call"));
         }
         // Lane parameters are launch builtins the dispatcher seeds, never call
@@ -452,6 +454,7 @@ impl FunctionLower<'_, '_> {
         let mask_bits = i64::try_from(mutable_mask)
             .map_err(|_| Decline::new("device call mutable mask width"))?;
         let mask = self.builder.ins().iconst(types::I64, mask_bits);
+        self.tag_launch_owner()?;
         let results = self
             .call_runtime(&abi::device::DEVICE_CALL, &[function, mask, list])?
             .expect("device call returns a result list");
@@ -573,8 +576,8 @@ impl FunctionLower<'_, '_> {
     /// handled-block contract: a `⇥` kernel call waits at the call), so the returned status
     /// selects the MIR continuation here: nonzero carries the fault text into the error place
     /// and jumps to the error block; zero decodes an optional result and jumps to the ok block.
-    /// An omnia region queues faults for its handler instead and declines by name at its
-    /// enter marker; a dispatcher failure terminates the run like [`Self::device_call`].
+    /// An omnia region queues faults for its handler instead ([`Self::device_call`] under the
+    /// block stack); a dispatcher failure terminates the run like [`Self::device_call`].
     fn try_device_call(&mut self, request: DeviceTryCall<'_>) -> Lowered<()> {
         let DeviceTryCall {
             destination,
@@ -645,6 +648,7 @@ impl FunctionLower<'_, '_> {
         let mask_bits = i64::try_from(mutable_mask)
             .map_err(|_| Decline::new("device call mutable mask width"))?;
         let mask = self.builder.ins().iconst(types::I64, mask_bits);
+        self.tag_launch_owner()?;
         let results = self
             .call_runtime(&abi::device::DEVICE_TRY_CALL, &[function, mask, list])?
             .expect("device try call returns a result list");
@@ -735,28 +739,6 @@ impl FunctionLower<'_, '_> {
         self.define_slot(variable, error);
         self.builder.ins().jump(error_target, &[]);
         Ok(())
-    }
-
-    /// Lower one device fault-delivery marker.
-    ///
-    /// In a plain handled block the failable device call waits at the call and takes its
-    /// fault there ([`Self::try_device_call`]), so the enter/exit bookkeeping markers carry
-    /// no execution state on this route and lower to nothing. A synchronizing delivery
-    /// point completes queued work first (the `while` back edge inside a `do device`
-    /// region); a fault recorded there is fatal and the bridge fails the run, as the
-    /// interpreter's flush does. Omnia regions queue recoverable faults for their handler
-    /// instead, which this host half does not implement, so they decline by name.
-    fn device_block_marker(&mut self, op: MirDeviceBlockOp) -> Lowered<()> {
-        match op {
-            MirDeviceBlockOp::Enter { omnia: true, .. } => Err(Decline::new("omnia device block")),
-            MirDeviceBlockOp::Enter { omnia: false, .. }
-            | MirDeviceBlockOp::Exit { .. }
-            | MirDeviceBlockOp::Deliver { sync: false } => Ok(()),
-            MirDeviceBlockOp::Deliver { sync: true } => {
-                self.call_runtime(&abi::device::DEVICE_FLUSH, &[])?;
-                Ok(())
-            }
-        }
     }
 
     /// Eagerly collect a unique generator; no suspension survives.
@@ -1270,7 +1252,11 @@ impl FunctionLower<'_, '_> {
                 | MirLiftOp::Max
                 | MirLiftOp::Min
                 | MirLiftOp::Eq
-                | MirLiftOp::NotEq),
+                | MirLiftOp::NotEq
+                | MirLiftOp::Lt
+                | MirLiftOp::Gt
+                | MirLiftOp::LtEq
+                | MirLiftOp::GtEq),
             ) => self.tensor_lift(destination, *op, call, &call.args),
             MirIntrinsic::TensorShapeCheck(check) => self.tensor_shape_check(check, &call.args),
             MirIntrinsic::TensorShapeSize(expression) => {

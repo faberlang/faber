@@ -51,6 +51,8 @@ use radix_runtime_contract::tensor::{
     tensor_flat_offset, tensor_shape_element_count,
 };
 
+mod blocks;
+
 use super::clif_jit::{FailureRendering, run_device_image};
 use super::clif_registry::{RootStack, Tensor, TensorRegistry};
 use super::device::SessionKernelDispatcher;
@@ -1274,6 +1276,8 @@ struct BridgeState {
     timing: Option<JitRunTiming>,
     /// Source preparation and device-image build phase clocks for this run.
     build_phases: JitBuildPhases,
+    /// The handled device blocks open across the run's generated frames.
+    blocks: blocks::BlockStack,
 }
 
 /// One dispatch target's by-value struct parameter: its definition and declaration-ordered
@@ -1508,6 +1512,7 @@ fn install_bridge_with_build_phases(
             stats_reporter,
             timing: None,
             build_phases,
+            blocks: blocks::BlockStack::default(),
         });
     });
 }
@@ -1593,6 +1598,30 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::DEVICE_CALL.name, device_call as *const u8),
         (device::DEVICE_TRY_CALL.name, device_try_call as *const u8),
         (device::DEVICE_FINISH.name, device_finish as *const u8),
+        (
+            device::DEVICE_BLOCK_ENTER.name,
+            blocks::device_block_enter as *const u8,
+        ),
+        (
+            device::DEVICE_BLOCK_DEPTH.name,
+            blocks::device_block_depth as *const u8,
+        ),
+        (
+            device::DEVICE_BLOCK_OWNER.name,
+            blocks::device_block_owner as *const u8,
+        ),
+        (
+            device::DEVICE_BLOCK_EXIT.name,
+            blocks::device_block_exit as *const u8,
+        ),
+        (
+            device::DEVICE_BLOCK_DELIVER.name,
+            blocks::device_block_deliver as *const u8,
+        ),
+        (
+            device::DEVICE_BLOCK_ERROR.name,
+            blocks::device_block_error as *const u8,
+        ),
         (device::ENTRY_ARGS.name, entry_args as *const u8),
     ]
 }
@@ -1935,6 +1964,17 @@ fn value_cell(arena: &Arena, state: &mut BridgeState, value: &Value) -> (i32, i6
             }
             (abi::TAG_LIST as i32, list as i64)
         }
+        // A vector cell crosses as a fresh list of its lane cells, the representation
+        // generated code gives a register vector, so a host read never aliases the stored cell.
+        Value::Vector(lanes) => {
+            let list = faber_rt_clif::__faber_clif_v1_list_new(arena as *const Arena);
+            for lane in lanes.borrow().iter() {
+                let (tag, bits) = value_cell(arena, state, lane);
+                // SAFETY: fresh live list handle.
+                unsafe { push_cell(arena, list, tag, bits) };
+            }
+            (abi::TAG_LIST as i32, list as i64)
+        }
         _ => trap(arena, "device bridge result carrier"),
     }
 }
@@ -2141,7 +2181,7 @@ unsafe extern "C" fn tensor_from_flat(
             .unwrap_or_else(|| trap(arena, ERR_ELEMENT_COUNT_OVERFLOW));
         let mut data: Vec<Value> = cells
             .iter()
-            .map(|&(tag, bits)| cell_value(arena, state, tag, bits))
+            .map(|&(tag, bits)| flat_cell_value(arena, state, tag, bits))
             .collect();
         if flags & 1 != 0 {
             if data.len() > count {
@@ -2150,7 +2190,7 @@ unsafe extern "C" fn tensor_from_flat(
                     radix_mir::list_tensor_conversion::LIST_TO_TENSOR_STRUCTA_COUNT_MSG,
                 );
             }
-            let fill = cell_value(arena, state, fill_tag, fill_bits);
+            let fill = flat_cell_value(arena, state, fill_tag, fill_bits);
             data.resize(count, fill);
         } else if data.len() != count {
             state.flat_failure = Some((count, data.len()));
@@ -2162,6 +2202,27 @@ unsafe extern "C" fn tensor_from_flat(
             Err(error) => trap(arena, &error.message),
         }
     })
+}
+
+/// Decode one cell of a flat list that fills a tensor. A decimal handle is a `d64` list
+/// element; the tensor stores its raw `i64` mantissa, so the handle takes the `d64` store
+/// policy (half-even at scale 8, trapped outside the carrier) and crosses as that carrier.
+fn flat_cell_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64) -> Value {
+    if i64::from(tag) != abi::TAG_DEC {
+        return cell_value(arena, state, tag, bits);
+    }
+    const SUFFIX: &[u8] = b" does not fit in `d64` (tensor from flat)";
+    // SAFETY: a `TAG_DEC` payload is a live decimal handle from the runtime; the suffix is
+    // static readable text of the given length.
+    let raw = unsafe {
+        faber_rt_clif::__faber_clif_v1_dec_cell(
+            arena as *const Arena,
+            bits as *const u8,
+            SUFFIX.as_ptr(),
+            SUFFIX.len() as i64,
+        )
+    };
+    Value::Int(raw)
 }
 
 /// Create a vector-element tensor by repeating one fill vector, the bridge's vector-lane
@@ -2338,6 +2399,15 @@ unsafe extern "C" fn tensor_flatten(arena: *const Arena, handle: i64, tag: i32) 
                 }
                 // SAFETY: fresh live list handle.
                 unsafe { push_cell(arena, list, tag, lane_list as i64) };
+                continue;
+            }
+            // A decimal tensor cell is its raw carrier; a `list<d64>` holds decimal handles.
+            if i64::from(tag) == abi::TAG_DEC
+                && let Value::Int(raw) = value
+            {
+                let handle = faber_rt_clif::__faber_clif_v1_dec_stored(arena as *const Arena, *raw);
+                // SAFETY: fresh live list handle.
+                unsafe { push_cell(arena, list, tag, handle as i64) };
                 continue;
             }
             let (_, bits) = value_cell(arena, state, value);
@@ -3409,7 +3479,7 @@ unsafe extern "C" fn tensor_arithmetic(
     let arena = unsafe { &*arena };
     let kind_code = kind;
     let kind = kind_from_code(arena, kind_code);
-    if !matches!(op, 3..=12) {
+    if !matches!(op, 3..=16) {
         trap(arena, "device bridge tensor lift operator");
     }
     if matches!(op, 9 | 10) && !matches!(kind, DenseKind::F32 | DenseKind::F64) {
@@ -3454,13 +3524,31 @@ unsafe extern "C" fn tensor_arithmetic(
                 trap(arena, "tensor lift has no tensor operand")
             }
         };
-        if matches!(op, 11 | 12) {
+        if matches!(op, 11..=16) {
             let left_values = lift_values(&left, count);
             let right_values = lift_values(&right, count);
+            let ordering = match op {
+                13 => Some(radix_mir::MirBinOp::Lt),
+                14 => Some(radix_mir::MirBinOp::Gt),
+                15 => Some(radix_mir::MirBinOp::LtEq),
+                16 => Some(radix_mir::MirBinOp::GtEq),
+                _ => None,
+            };
             let data = (0..count)
-                .map(|index| {
-                    let equal = left_values[index] == right_values[index];
-                    Value::Bool(if op == 11 { equal } else { !equal })
+                .map(|index| match ordering {
+                    // The interpreter's own ordered comparison, so NaN, signed and unsigned
+                    // mixes and bit patterns order exactly as there.
+                    Some(order) => radix_mir_values::value::compare_values(
+                        left_values[index].clone(),
+                        right_values[index].clone(),
+                        order,
+                        Span::default(),
+                    )
+                    .unwrap_or_else(|error| trap(arena, &error.message)),
+                    None => {
+                        let equal = left_values[index] == right_values[index];
+                        Value::Bool(if op == 11 { equal } else { !equal })
+                    }
                 })
                 .collect();
             collect_if_due(arena, state, &extra);
@@ -4473,6 +4561,7 @@ unsafe extern "C" fn device_call(
                 dispatch_argument_value(arena, state, function, index, tag, bits)
             })
             .collect::<Vec<Value>>();
+        let owner = state.blocks.take_owner();
         let Some(dispatcher) = state.dispatcher.as_ref() else {
             trap(arena, "kernel dispatch without a device session");
         };
@@ -4484,7 +4573,10 @@ unsafe extern "C" fn device_call(
                     "kernel dispatcher is busy",
                 )
             })
-            .and_then(|mut dispatcher| dispatcher.dispatch(function, &mut values, Span::default()));
+            .and_then(|mut dispatcher| {
+                dispatcher.set_launch_owner(owner);
+                dispatcher.dispatch(function, &mut values, Span::default())
+            });
         let result = match dispatched {
             Ok(result) => result,
             Err(error) => fail_run(arena, state, &error),
@@ -4545,6 +4637,7 @@ unsafe extern "C" fn device_try_call(
                 dispatch_argument_value(arena, state, function, index, tag, bits)
             })
             .collect::<Vec<_>>();
+        let owner = state.blocks.take_owner();
         let Some(dispatcher) = state.dispatcher.clone() else {
             trap(arena, "kernel dispatch without a device session");
         };
@@ -4556,7 +4649,10 @@ unsafe extern "C" fn device_try_call(
                     "kernel dispatcher is busy",
                 )
             })
-            .and_then(|mut dispatcher| dispatcher.dispatch(function, &mut values, Span::default()));
+            .and_then(|mut dispatcher| {
+                dispatcher.set_launch_owner(owner);
+                dispatcher.dispatch(function, &mut values, Span::default())
+            });
         let result = match dispatched {
             Ok(result) => result,
             Err(error) => fail_run(arena, state, &error),
@@ -4601,6 +4697,15 @@ unsafe extern "C" fn device_try_call(
             .and_then(|mut dispatcher| KernelDispatcher::deliver_faults(&mut *dispatcher))
             .ok()
             .flatten();
+        // A fault an earlier launch of an enclosing block left behind is not this call's:
+        // it unwinds to its own block at that block's next delivery point.
+        let fault = match fault {
+            Some(fault) if fault.owner != owner => {
+                state.blocks.carry(fault);
+                None
+            }
+            other => other,
+        };
         let (status_tag, status_bits, error_tag, error_bits) = match fault {
             Some(fault) => (
                 abi::TAG_INT as i32,
@@ -4656,7 +4761,7 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
                 stats.created, stats.freed, stats.peak, stats.live, stats.collections
             );
         }
-        let Some(dispatcher) = state.dispatcher.as_ref() else {
+        let Some(dispatcher) = state.dispatcher.clone() else {
             return;
         };
         let finished = dispatcher
@@ -4690,7 +4795,7 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
                 &state.build_phases,
             );
         }
-        if let Some(fault) = leftover {
+        if let Some(fault) = state.blocks.take_carried().or(leftover) {
             trap(arena, &format!("unhandled kernel fault: {}", fault.text));
         }
     });

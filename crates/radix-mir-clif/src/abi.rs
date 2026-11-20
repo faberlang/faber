@@ -2166,7 +2166,7 @@ pub mod device {
     };
     /// Route one failable call to a device function through the embedder's kernel dispatcher,
     /// completing the launch and taking a recoverable kernel fault at the call (the plain
-    /// handled-block contract; an omnia region queues instead and is not admitted here):
+    /// handled-block contract; an omnia region queues through [`DEVICE_CALL`] instead):
     /// (function ordinal, mutable-argument mask, argument list) -> result list. The argument
     /// list and the mutable/return result cells follow [`DEVICE_CALL`]. The list then carries
     /// one `TAG_INT` status cell (zero ok, nonzero faulted) and one error cell: a `TAG_TEXT`
@@ -2176,6 +2176,55 @@ pub mod device {
         name: "__faber_clif_v1_device_try_call",
         params: &[I64, I64, Ptr],
         ret: Some(Ptr),
+    };
+    /// Open one handled device block: (omnia flag, handler ordinal) -> void. Embedder-only.
+    /// The bridge pushes a block with a fresh launch-owner id onto its run-wide block stack;
+    /// the handler ordinal is the MIR block id of the block's `cape` entry in the opening
+    /// function, handed back when a fault is routed to this block.
+    pub const DEVICE_BLOCK_ENTER: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_device_block_enter",
+        params: &[I32, I64],
+        ret: None,
+    };
+    /// The depth of the bridge's block stack: () -> depth. A function that opens handled
+    /// blocks reads it once at entry; every later block operation names that base, so the
+    /// blocks above it are this function's own. Embedder-only.
+    pub const DEVICE_BLOCK_DEPTH: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_device_block_depth",
+        params: &[],
+        ret: Some(I64),
+    };
+    /// Tag the next device call with the innermost block above the given base:
+    /// (base) -> void. Embedder-only.
+    pub const DEVICE_BLOCK_OWNER: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_device_block_owner",
+        params: &[I64],
+        ret: None,
+    };
+    /// Close the innermost block above the base: (base, error-edge flag) -> routed handler
+    /// ordinal plus one, or zero to continue. An omnia block completes its queued launches and
+    /// delivers its own fault first; the error edge closes first and discards faults owned by
+    /// that block or a newer one. A nonzero result leaves the routed fault text for
+    /// [`DEVICE_BLOCK_ERROR`]. Embedder-only.
+    pub const DEVICE_BLOCK_EXIT: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_device_block_exit",
+        params: &[I64, I32],
+        ret: Some(I64),
+    };
+    /// Take a fault a delivery point already surfaced: (base, sync flag) -> routed handler
+    /// ordinal plus one, or zero to continue. The synchronizing form completes queued
+    /// launches first. Embedder-only.
+    pub const DEVICE_BLOCK_DELIVER: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_device_block_deliver",
+        params: &[I64, I32],
+        ret: Some(I64),
+    };
+    /// The text of the fault the latest routing chose, as a `TAG_TEXT` payload:
+    /// () -> text bits. Embedder-only.
+    pub const DEVICE_BLOCK_ERROR: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_device_block_error",
+        params: &[],
+        ret: Some(I64),
     };
     /// The process argument vector as one fresh list of text cells: () -> list handle.
     /// The device embedder serves it from the run's captured program arguments.
