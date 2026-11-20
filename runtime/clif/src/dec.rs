@@ -311,7 +311,12 @@ pub unsafe extern "C" fn __faber_clif_v1_dec_store(
 ) -> *const u8 {
     let (carrier, scale) = unsafe { parts(value) };
     let rounded = if scale > STORED_SCALE {
-        pow10(scale - STORED_SCALE).and_then(|divisor| round_half_even_quotient(carrier, divisor))
+        // A divisor beyond the 128-bit range exceeds twice any carrier's magnitude, so the
+        // half-even quotient is zero.
+        match pow10(scale - STORED_SCALE) {
+            Some(divisor) => round_half_even_quotient(carrier, divisor),
+            None => Some(0),
+        }
     } else {
         pow10(STORED_SCALE - scale).and_then(|factor| carrier.checked_mul(factor))
     };
