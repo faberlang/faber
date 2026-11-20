@@ -886,6 +886,150 @@ fn tensor_index_projection_uses_the_device_bridge_without_coordinate_lists() {
     }
 }
 
+/// The lane, vector, tensor-of-two-vectors and list-of-vectors types of the register-store tests.
+fn register_vector_types(types: &mut TypeTable) -> (MirType, MirType, MirType, MirType) {
+    let lane = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let width = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let vector = types.intern(Type::Vector(lane, width));
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let rows = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+    let tensor = types.intern(Type::Tensor(vector, rows));
+    let list = types.intern(Type::Array(vector));
+    (
+        MirType::semantic(lane),
+        MirType::semantic(vector),
+        MirType::semantic(tensor),
+        MirType::semantic(list),
+    )
+}
+
+#[test]
+fn a_lane_store_into_a_tensor_row_is_written_back_to_the_tensor() {
+    let mut types = TypeTable::new();
+    let (lane, _vector, tensor, _list) = register_vector_types(&mut types);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, tensor)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Tensor,
+                        ty: tensor,
+                        fields: MirAggregateFields::Ordered(Vec::new()),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace {
+                        base: MirPlaceBase::Local(MirLocalId(0)),
+                        projections: vec![
+                            MirProjection::Index(MirOperand::Constant(MirConstant::Int(0))),
+                            MirProjection::VectorLane(3),
+                        ],
+                    },
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(9.0))),
+                        ty: lane,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let route = crate::capability::DeviceRoute::default();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: Some(&route),
+    };
+    let object = lower_program(&input).expect("a lane store into a tensor row lowers");
+    // The row is read as a fresh lane list, so the written lane list must be stored back.
+    assert!(names(&object, crate::abi::device::TENSOR_INDEX.name));
+    assert!(names(&object, crate::abi::LIST_SET.name));
+    assert!(
+        names(&object, crate::abi::device::TENSOR_SET.name),
+        "the changed row is written back into the tensor"
+    );
+}
+
+#[test]
+fn a_list_literal_of_one_vector_twice_copies_each_element() {
+    let mut types = TypeTable::new();
+    let (_lane, vector, _tensor, list) = register_vector_types(&mut types);
+    let lanes = (0..4)
+        .map(|lane| {
+            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Float(f64::from(lane))))
+        })
+        .collect();
+    let one = || MirAggregateItem::Operand(MirOperand::Place(MirPlace::local(MirLocalId(0))));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, vector), local(1, list)],
+        temps: Vec::new(),
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Vector,
+                        ty: vector,
+                        fields: MirAggregateFields::Ordered(lanes),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(1)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Array,
+                        ty: list,
+                        fields: MirAggregateFields::Ordered(vec![one(), one()]),
+                    },
+                },
+                span: sample_span(),
+            },
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object = emit_program(
+        &program,
+        &types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("a list of register vectors lowers");
+    // Nothing else in this program copies: the only duplicates are the stored elements.
+    assert!(
+        names(&object.bytes, crate::abi::DUPLICATE.name),
+        "each stored vector element is a copy, so two rows never share lanes"
+    );
+}
+
 #[test]
 fn stepped_list_window_lowers_through_checked_list_range() {
     let mut types = TypeTable::new();

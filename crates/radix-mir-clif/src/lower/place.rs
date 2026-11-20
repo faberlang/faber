@@ -6,12 +6,16 @@
 //! emits updates for projections whose carrier and runtime operation are known.
 
 use super::{
-    Decline, FunctionLower, InstBuilder, Lowered, MemFlagsData, MirCaptureMode, MirPlace,
-    MirProjection, Rep, Value, abi, types,
+    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirCaptureMode, MirPlace,
+    MirProjection, Rep, Type, Value, abi, resolve, types,
 };
 
 impl FunctionLower<'_, '_> {
     /// Mutate the final cell after reading its container prefix.
+    ///
+    /// A tensor element read hands back a fresh copy of a register-class element (a vector's
+    /// lane list), so after the final write the changed element is stored back into its tensor;
+    /// every other container is read by reference and already holds the write.
     pub(super) fn write_projected(
         &mut self,
         place: &MirPlace,
@@ -60,6 +64,14 @@ impl FunctionLower<'_, '_> {
                 let key_tag = self.cell_tag_value(key_rep, key_ty)?;
                 let key = self.element_bits(key, key_rep);
                 self.call_runtime(&abi::MAP_SET, &[handle, key_tag, key, tag, bits])?;
+            }
+            MirProjection::Index(last_index) | MirProjection::ProvenIndex(last_index)
+                if handle_rep == Rep::Tensor =>
+            {
+                let (index, index_rep) = self.scalar(last_index)?;
+                let index = self.integer_index(index, index_rep)?;
+                let coordinates = self.tensor_coordinates(handle, container_ty, index)?;
+                self.call_runtime(&abi::device::TENSOR_SET, &[handle, coordinates, tag, bits])?;
             }
             MirProjection::Index(last_index) | MirProjection::ProvenIndex(last_index) => {
                 if handle_rep != Rep::List {
@@ -132,6 +144,85 @@ impl FunctionLower<'_, '_> {
                 self.call_runtime(&abi::RECORD_SET, &[handle, position, name, tag, bits])?;
             }
         }
+        if self.element_read_copies(&container)? {
+            self.write_projected(&container, handle, Rep::List)?;
+        }
         Ok(())
+    }
+
+    /// Whether reading `place` yields a copy rather than the stored aggregate: a vector element
+    /// of a tensor, read through a linear index into the bridge.
+    fn element_read_copies(&self, place: &MirPlace) -> Lowered<bool> {
+        let Some((MirProjection::Index(_) | MirProjection::ProvenIndex(_), prefix)) =
+            place.projections.split_last()
+        else {
+            return Ok(false);
+        };
+        let parent = MirPlace {
+            base: place.base.clone(),
+            projections: prefix.to_vec(),
+        };
+        let parent_ty = self.place_type(&parent)?;
+        Ok(matches!(
+            resolve(self.state.input.types, parent_ty.semantic_id()),
+            Type::Tensor(..)
+        ))
+    }
+
+    /// The coordinate list of a row-major linear index into a tensor of statically known rank:
+    /// the bridge stores elements by coordinates, while a projection carries one linear index.
+    fn tensor_coordinates(
+        &mut self,
+        handle: Value,
+        tensor_ty: super::MirType,
+        index: Value,
+    ) -> Lowered<Value> {
+        let Type::Tensor(_, shape) = resolve(self.state.input.types, tensor_ty.semantic_id())
+        else {
+            return Err(Decline::new("tensor element write of a non-tensor"));
+        };
+        let rank = match self.state.input.types.get_index(*shape) {
+            radix_types::IndexExpr::Tuple(dims) => dims.len(),
+            radix_types::IndexExpr::Literal(_)
+            | radix_types::IndexExpr::Param(_)
+            | radix_types::IndexExpr::Runtime(_)
+            | radix_types::IndexExpr::LengthRange { .. }
+            | radix_types::IndexExpr::Affine { .. }
+            | radix_types::IndexExpr::Divide { .. } => 1,
+            radix_types::IndexExpr::Infer(_) | radix_types::IndexExpr::Unspecified => {
+                return Err(Decline::new("tensor element write of an unknown rank"));
+            }
+        };
+        let mut coordinates = Vec::with_capacity(rank);
+        let mut rest = index;
+        for axis in (0..rank).rev() {
+            if axis == 0 {
+                coordinates.push(rest);
+                break;
+            }
+            let axis_index = self.builder.ins().iconst(
+                types::I32,
+                i64::try_from(axis).map_err(|_| Decline::new("tensor axis"))?,
+            );
+            let extent = self
+                .call_runtime(&abi::device::TENSOR_EXTENT, &[handle, axis_index])?
+                .ok_or_else(|| Decline::new("tensor extent result"))?;
+            // A zero extent has no element to write; the store traps on the bounds check.
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let empty = self.builder.ins().icmp(IntCC::Equal, extent, zero);
+            let one = self.builder.ins().iconst(types::I64, 1);
+            let divisor = self.builder.ins().select(empty, one, extent);
+            coordinates.push(self.builder.ins().srem(rest, divisor));
+            rest = self.builder.ins().sdiv(rest, divisor);
+        }
+        coordinates.reverse();
+        let list = self
+            .call_runtime(&abi::LIST_NEW, &[])?
+            .ok_or_else(|| Decline::new("list new result"))?;
+        for coordinate in coordinates {
+            let tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
+            self.call_runtime(&abi::LIST_PUSH, &[list, tag, coordinate])?;
+        }
+        Ok(list)
     }
 }
