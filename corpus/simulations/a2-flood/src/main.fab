@@ -1,6 +1,6 @@
 # A2 flood solver: the corpus-size run (the launch graph).
 #
-#   faber run --device reference corpus/simulations/a2-flood
+#   faber run --device interpreter corpus/simulations/a2-flood
 #   faber run --device cpu --threads 2 corpus/simulations/a2-flood
 #   faber run --device metal corpus/simulations/a2-flood
 #

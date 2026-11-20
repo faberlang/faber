@@ -668,7 +668,7 @@ pub fn run_package_fmir_image_with_selection<H: Host + ?Sized>(
 /// Device execution uses the product's in-process session, which needs a lowered unit that a
 /// loaded image does not carry. The former child-process route is not available here:
 ///
-/// - `reference` and `cpu` admit the runner and permit kernels, even with a device section;
+/// - `interpreter` and `cpu` admit the runner and permit kernels, even with a device section;
 ///   this does not re-lower MIR or guarantee that every intrinsic is runner-supported;
 /// - a device-bearing image under any other selection fails with
 ///   `E_DEVICE_IMAGE_ROUTE_RETIRED`;
@@ -677,7 +677,7 @@ fn admit_runner_route(
     image: &FmirPackageImage,
     selection: DeviceSelection,
 ) -> Result<(), Vec<Diagnostic>> {
-    if matches!(selection, DeviceSelection::Cpu | DeviceSelection::Reference) {
+    if matches!(selection, DeviceSelection::Cpu | DeviceSelection::Interpreter) {
         return Ok(());
     }
     if image.device.is_some() {

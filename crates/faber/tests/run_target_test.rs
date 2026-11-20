@@ -1,7 +1,7 @@
-//! `faber run --device reference` selects the MIR runner. A plain
+//! `faber run --device interpreter` selects the MIR runner. A plain
 //! `faber run` uses the default host engine (clif-jit first, then the runner
 //! on a compile-time decline). The retired runner-target spelling is
-//! rejected with guidance to use `--device reference`; build and emit still
+//! rejected with guidance to use `--device interpreter`; build and emit still
 //! reject their hidden legacy artifact spelling by name.
 
 use std::fs;
@@ -43,7 +43,7 @@ fn retired_runner_target_suggests_reference_device() {
     let result = outcome(faber().args(["run", "--target", "runner"]).arg(&source));
     assert_eq!(result.status, Some(64), "usage status");
     assert!(
-        result.stderr.contains("--device reference"),
+        result.stderr.contains("--device interpreter"),
         "migration guidance: {}",
         result.stderr
     );

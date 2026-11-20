@@ -152,7 +152,7 @@ entry = "main.fab"
     let (stdout, stderr, ok) = run_faber(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         package.to_str().expect("utf8 package path"),
     ]);
     assert!(ok, "fhir run failed:\n{stderr}");
@@ -191,7 +191,7 @@ fn portable_default_init_check_build_run_clean_room() {
     );
 
     let (run_stdout, stderr, ok) =
-        run_faber_clean_room(&["run", "--device", "reference", package_str]);
+        run_faber_clean_room(&["run", "--device", "interpreter", package_str]);
     assert!(ok, "clean-room run failed:\n{stderr}");
     assert_eq!(
         run_stdout, "Hello, world!\n",

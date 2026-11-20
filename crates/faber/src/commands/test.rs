@@ -76,7 +76,7 @@ struct TestRunOptions {
     /// Arm the interpreter diagnostic meter for each executed case.
     collect_stats: bool,
     /// Whether the runner executes `@ kernel` functions. `Execute` under
-    /// `--device reference` and `--device cpu` (host form); every other route
+    /// `--device interpreter` and `--device cpu` (host form); every other route
     /// refuses. A package's kernels under the CPU device session
     /// (`cpu_session`) are dispatched instead.
     kernel_policy: RunnerKernelPolicy,
@@ -128,7 +128,7 @@ pub(super) fn cmd_test(args: &TestArgs) {
     // be asked for by name (operator rule, 2026-11-10: zero interpreter fallback). Listing runs
     // nothing.
     if !args.list {
-        super::run::require_explicit_reference(
+        super::run::require_explicit_interpreter(
             args.device,
             &faber_cli::engine_route::HostFallback::Tests,
         );
@@ -282,12 +282,12 @@ pub(super) fn cmd_test(args: &TestArgs) {
         }
     };
     options.diagnostics_locale_pack = diagnostics_locale_pack;
-    // `reference` (and `cpu` outside the CPU session) lower `@ kernel`
+    // `interpreter` (and `cpu` outside the CPU session) lower `@ kernel`
     // functions as ordinary host functions; the runner policy in `options`
     // then executes them. The CPU session keeps device-form kernels: its
     // image is built from them.
     let config =
-        if !cpu_session && matches!(selection, DeviceSelection::Cpu | DeviceSelection::Reference) {
+        if !cpu_session && matches!(selection, DeviceSelection::Cpu | DeviceSelection::Interpreter) {
             config.with_host_kernels()
         } else {
             config
@@ -356,13 +356,13 @@ fn cpu_session_route(selection: DeviceSelection, route: package::TestInputRoute)
 }
 
 /// The fail-closed message for a device selection `faber test` does not serve
-/// (`metal` / `cuda` / `amd`), or `None` for `reference`, `cpu` and `auto`. This checks route policy,
+/// (`metal` / `cuda` / `amd`), or `None` for `interpreter`, `cpu` and `auto`. This checks route policy,
 /// not whether the host has a compatible device; CPU kernel dispatch is selected separately.
 fn gpu_selection_refusal(selection: DeviceSelection) -> Option<String> {
     match selection {
-        DeviceSelection::Reference | DeviceSelection::Cpu | DeviceSelection::Auto => None,
+        DeviceSelection::Interpreter | DeviceSelection::Cpu | DeviceSelection::Auto => None,
         DeviceSelection::Metal | DeviceSelection::Cuda | DeviceSelection::Amd => Some(
-            "error: faber test runs cases on the MIR runner; `--device` accepts `reference` or `cpu` (kernels in host form) or `auto`; device dispatch of proba cases is a follow-on"
+            "error: faber test runs cases on the MIR runner; `--device` accepts `interpreter` or `cpu` (kernels in host form) or `auto`; device dispatch of proba cases is a follow-on"
                 .to_owned(),
         ),
     }

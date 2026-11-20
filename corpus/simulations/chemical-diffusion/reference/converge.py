@@ -247,7 +247,7 @@ def main() -> int:
         )
 
         runner = subprocess.run(
-            [args.faber, "run", "--device", "reference", str(SIM), "--",
+            [args.faber, "run", "--device", "interpreter", str(SIM), "--",
              args.case, str(steps), repr(dt), shape],
             capture_output=True, text=True, check=True,
         )

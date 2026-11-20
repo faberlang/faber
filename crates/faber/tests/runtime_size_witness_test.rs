@@ -14,7 +14,7 @@ fn run_size_spelling(
     );
     fs::write(&path, source).expect("write size witness source");
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["run", "--device", "reference"])
+        .args(["run", "--device", "interpreter"])
         .arg(&path)
         .output()
         .expect("run source on the reference runner");

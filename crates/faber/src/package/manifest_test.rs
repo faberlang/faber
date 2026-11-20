@@ -27,7 +27,7 @@ fn absent_device_key_is_none() {
 fn valid_device_spellings_parse() {
     for (spelling, expected) in [
         ("auto", DeviceChoice::Auto),
-        ("reference", DeviceChoice::Reference),
+        ("interpreter", DeviceChoice::Interpreter),
         ("cpu", DeviceChoice::Cpu),
         ("metal", DeviceChoice::Metal),
         ("cuda", DeviceChoice::Cuda),
@@ -131,7 +131,7 @@ fn invalid_threads_fail_closed_with_issue() {
 
 #[test]
 fn threads_beside_a_non_cpu_device_fail_closed() {
-    for device in ["auto", "reference", "metal", "cuda", "amd"] {
+    for device in ["auto", "interpreter", "metal", "cuda", "amd"] {
         let body = format!("device = \"{device}\"\nthreads = 2\n");
         let err = manifest_device_threads(&device_table(&body), Path::new("faber.toml"))
             .expect_err("threads with a non-cpu device must fail closed");
@@ -240,8 +240,8 @@ fn emitted_host_threads_resolve_flag_then_manifest_then_runtime_default() {
 
 #[test]
 fn manifest_threads_apply_only_on_the_cpu_device() {
-    let dir = threads_package("reference", "threads = 4\n");
-    for selection in [DeviceSelection::Reference, DeviceSelection::Auto] {
+    let dir = threads_package("interpreter", "threads = 4\n");
+    for selection in [DeviceSelection::Interpreter, DeviceSelection::Auto] {
         assert_eq!(
             resolve_cpu_threads(None, selection, &dir).expect("resolves"),
             None,
@@ -253,12 +253,12 @@ fn manifest_threads_apply_only_on_the_cpu_device() {
 #[test]
 fn threads_flag_requires_the_cpu_device() {
     let dir = threads_package("flag-reference", "");
-    let err = resolve_cpu_threads(Some(2), DeviceSelection::Reference, &dir)
+    let err = resolve_cpu_threads(Some(2), DeviceSelection::Interpreter, &dir)
         .expect_err("--threads with reference must fail closed");
     assert_eq!(err.issue(), Some("E_THREADS_REQUIRES_CPU"));
     assert!(
         err.args
-            .contains(&DiagnosticArg::new("device", "reference"))
+            .contains(&DiagnosticArg::new("device", "interpreter"))
     );
 }
 

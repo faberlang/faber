@@ -61,7 +61,7 @@ Common flows:
     faber run --device cuda  <device-package>   # NVIDIA CUDA (driver + clang
                                                 # with the NVPTX target)
     faber run --device auto  <device-package>   # exactly one admitted device
-    faber run --device reference <input>        # plain sequential code on the MIR
+    faber run --device interpreter <input>        # plain sequential code on the MIR
                                                 # runner; the oracle device
                                                 # results are checked against
     faber run --device cpu   <input>            # processor cores as one device:
@@ -73,7 +73,7 @@ Common flows:
                                                 # sets of 2 workers; same result
                                                 # at any partition count
 
-    `--device` takes auto|reference|cpu|metal|cuda. Precedence: `--device` > manifest
+    `--device` takes auto|interpreter|cpu|metal|cuda. Precedence: `--device` > manifest
     `[device] device` > auto. The cpu worker count: `--threads N` > manifest
     `[device] threads = N` > half the cores.
 
@@ -110,7 +110,7 @@ Common flows:
     faber test . --suite suite/path
     faber test . --tag slow
     faber test . --device cpu --threads 4    # kernels on the cpu device
-    faber test . --device reference          # kernels in sequence (oracle)
+    faber test . --device interpreter          # kernels in sequence (oracle)
 
   Explain corpus:
     faber explain --list

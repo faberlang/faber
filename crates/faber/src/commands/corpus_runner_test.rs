@@ -177,7 +177,7 @@ fn runner_target_passes_explicit_device_mode_only_when_configured() {
         [
             "run",
             "--device",
-            "reference",
+            "interpreter",
             "--device-mode",
             "eligible",
             configured.input.to_str().expect("UTF-8 test path")
@@ -201,14 +201,14 @@ fn runner_target_passes_explicit_device_mode_only_when_configured() {
 fn runner_target_pins_the_reference_route() {
     assert_eq!(
         runner_run_args(&case(&[])),
-        ["run", "--device", "reference", "/d/main.fab"]
+        ["run", "--device", "interpreter", "/d/main.fab"]
     );
     assert_eq!(
         runner_run_args(&case(&["a", "b"])),
         [
             "run",
             "--device",
-            "reference",
+            "interpreter",
             "/d/main.fab",
             "--",
             "a",
@@ -489,7 +489,7 @@ fn a_section_only_case_is_a_valid_pass_case() {
 #[test]
 fn run_stderr_oracles_ignore_route_report_lines_but_keep_program_output() {
     let stderr =
-        b"engine: runner (explicit reference)\nkernels: cpu, 4 workers, 1 partitions\nwarn\n";
+        b"engine: interpreter\nkernels: cpu, 4 workers, 1 partitions\nwarn\n";
     assert_eq!(
         super::without_engine_route_lines(stderr),
         b"warn\n",

@@ -61,7 +61,7 @@ boundary work; its applied-force compliance is zero.
 For a small interpreted check, explicitly select the MIR reference route:
 
 ```sh
-target/debug/faber run corpus/simulations/structural-fea --device reference
+target/debug/faber run corpus/simulations/structural-fea --device interpreter
 ```
 
 The commands above run the native Rust or interpreted host F64 solver; the

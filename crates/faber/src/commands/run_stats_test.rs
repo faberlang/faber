@@ -116,7 +116,7 @@ fn run_faber_with_route(package: &Path, flags: &[&str]) -> Output {
     Command::new(faber_binary())
         .arg("run")
         // Host-only statistics fixtures intentionally exercise the reference route.
-        .args(["--device", "reference"])
+        .args(["--device", "interpreter"])
         .args(flags)
         .arg(package)
         .output()

@@ -232,7 +232,7 @@ pub struct FailureRendering {
 pub struct KernelRouting<'a> {
     /// Interpreter-shaped analysis configuration (reader locale, safe-kernel tier, device mode).
     pub config: &'a radix::module::driver::Config,
-    /// The resolved device selection; never `reference`, which the caller keeps on the oracle.
+    /// The resolved device selection; never `interpreter`, which the caller keeps on the oracle.
     pub selection: radix::program::mir::DeviceSelection,
     /// CPU workers and partitions the device session is opened with.
     pub shape: crate::package::mir::CpuDeviceShape,

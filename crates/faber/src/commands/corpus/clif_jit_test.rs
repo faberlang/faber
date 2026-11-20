@@ -480,7 +480,7 @@ fn check_only_libraries_require_no_entry_and_valid_mir() {
         let commands: Vec<_> = commands.lines().collect();
         assert_eq!(commands.len(), 3);
         assert!(commands[0].starts_with("run --target clif-jit --device cpu "));
-        assert!(commands[1].starts_with("run --device reference "));
+        assert!(commands[1].starts_with("run --device interpreter "));
         assert!(commands[2].starts_with("check --lower --target runner "));
     }
 }

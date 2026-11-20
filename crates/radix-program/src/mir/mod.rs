@@ -255,7 +255,7 @@ pub enum DeviceSelection {
     /// runner routes admit this only for images without a device section and refuse kernels.
     Auto,
     /// Explicit sequential host reference execution, never an implicit fallback from a GPU.
-    Reference,
+    Interpreter,
     /// Explicit CPU request. A product device session may use workers; these package runner
     /// routes execute sequentially and request host-form kernels when lowering source.
     Cpu,
@@ -268,14 +268,14 @@ pub enum DeviceSelection {
 }
 
 impl DeviceSelection {
-    /// Parse a selection from its stable spelling (`auto` / `reference` /
+    /// Parse a selection from its stable spelling (`auto` / `interpreter` /
     /// `cpu` / `metal` / `cuda` / `amd`). Matching is exact and case-sensitive; an unknown or empty
     /// spelling returns `None`, not `Auto`. No capability probe is performed.
     #[must_use]
     pub fn from_spelling(spelling: &str) -> Option<Self> {
         match spelling {
             "auto" => Some(Self::Auto),
-            "reference" => Some(Self::Reference),
+            "interpreter" => Some(Self::Interpreter),
             "cpu" => Some(Self::Cpu),
             "metal" => Some(Self::Metal),
             "cuda" => Some(Self::Cuda),
@@ -290,7 +290,7 @@ impl DeviceSelection {
     pub const fn spelling(self) -> &'static str {
         match self {
             Self::Auto => "auto",
-            Self::Reference => "reference",
+            Self::Interpreter => "interpreter",
             Self::Cpu => "cpu",
             Self::Metal => "metal",
             Self::Cuda => "cuda",
@@ -306,7 +306,7 @@ impl DeviceSelection {
     #[must_use]
     pub const fn kernel_lowering(self) -> radix_types::KernelLowering {
         match self {
-            Self::Reference | Self::Cpu => radix_types::KernelLowering::Host,
+            Self::Interpreter | Self::Cpu => radix_types::KernelLowering::Host,
             Self::Auto | Self::Metal | Self::Cuda | Self::Amd => {
                 radix_types::KernelLowering::Device
             }
@@ -318,7 +318,7 @@ impl DeviceSelection {
     #[must_use]
     pub const fn kernel_policy(self) -> RunnerKernelPolicy {
         match self {
-            Self::Reference | Self::Cpu => RunnerKernelPolicy::Execute,
+            Self::Interpreter | Self::Cpu => RunnerKernelPolicy::Execute,
             Self::Auto | Self::Metal | Self::Cuda | Self::Amd => RunnerKernelPolicy::Refuse,
         }
     }

@@ -195,7 +195,7 @@ binary64 oracle.
 ```sh
 cargo build -p faber
 
-target/debug/faber run --device reference corpus/simulations/fusion-containment/src/magna.fab -- 256 1 0
+target/debug/faber run --device interpreter corpus/simulations/fusion-containment/src/magna.fab -- 256 1 0
 target/debug/faber run --device cpu --threads 4 corpus/simulations/fusion-containment/src/magna.fab -- 256 1 0
 target/debug/faber run --device metal corpus/simulations/fusion-containment/src/magna.fab -- 256 1 0
 
@@ -205,7 +205,7 @@ python3 corpus/acceptance/fusion-containment/run_partitions.py \
   --output corpus/acceptance/fusion-containment/receipts/partition-audit-public-2026-10-30
 ```
 
-`--device reference` is the plain sequential oracle route. The CPU and Metal
+`--device interpreter` is the plain sequential oracle route. The CPU and Metal
 device routes run from the build in this repository: the `cargo build -p faber`
 above produces the `target/debug/faber` that serves them, and timed runs use
 the release build (`cargo build -p faber --release`, then
@@ -230,7 +230,7 @@ partition driver retained stdout, stderr, stats and a hash-bound receipt.
 
 | Route | Threads / partitions | Input | Process wall time (s) | Retained evidence |
 | --- | ---: | --- | ---: | --- |
-| `--device reference` | sequential | 256 particles | 2.960 | [release smoke receipt](../../corpus/acceptance/fusion-containment/receipts/released-1.17.0-route-smoke-2026-10-30/receipt.json) |
+| `--device interpreter` | sequential | 256 particles | 2.960 | [release smoke receipt](../../corpus/acceptance/fusion-containment/receipts/released-1.17.0-route-smoke-2026-10-30/receipt.json) |
 | `--device cpu` | 4 threads | 256 particles | 1.218 | [release smoke receipt](../../corpus/acceptance/fusion-containment/receipts/released-1.17.0-route-smoke-2026-10-30/receipt.json) |
 | `--device metal` | 1 device | 256 particles | 0.271 | [release smoke receipt](../../corpus/acceptance/fusion-containment/receipts/released-1.17.0-route-smoke-2026-10-30/receipt.json) |
 | `run_partitions.py`, CPU p1 | 4 threads / 1 partition | 1,024 particles | 5.818 | [partition receipt](../../corpus/acceptance/fusion-containment/receipts/partition-audit-public-2026-10-30/receipt.json) |
@@ -274,7 +274,7 @@ check of the reference, CPU, and Metal routes; all three print the same
 nine-line transcript byte-identically. Run these from the repository root:
 
 ```sh
-target/debug/faber run --device reference corpus/simulations/fusion-containment/smoke
+target/debug/faber run --device interpreter corpus/simulations/fusion-containment/smoke
 target/debug/faber run --device cpu --threads 4 corpus/simulations/fusion-containment/smoke
 target/debug/faber run --device metal corpus/simulations/fusion-containment/smoke
 ```
@@ -356,7 +356,7 @@ python3 corpus/acceptance/fusion-containment/run_cpu.py --workers 1 2 4 8 --part
 
 Codex Faber idem manet. `--device cpu` eligit CPU; `--threads` numerum
 operariorum eligit. Ansae `filum` easdem particulas inter operarios dividunt.
-Optio `--device reference` sequitur viam simplicem, non hanc viam concurrentem.
+Optio `--device interpreter` sequitur viam simplicem, non hanc viam concurrentem.
 
 In CPU `run_scale.py` numerum fixum particularum et gregum probat, non tempus
 GPU. Optiones `--particles`, `--batches` et `--offset` pertinent ad CPU;

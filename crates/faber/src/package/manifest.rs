@@ -105,7 +105,7 @@ pub struct FaberManifest {
 /// The `faber run --device` / `[device] device` value set.
 ///
 /// This is a request, not evidence of backend availability. The command layer resolves
-/// CLI, manifest, and default precedence before admission. `reference` requests sequential
+/// CLI, manifest, and default precedence before admission. `interpreter` requests sequential
 /// interpretation; the product CPU route uses a device session and a shared worker budget.
 /// Neither is a silent fallback for an unavailable explicit GPU request.
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,7 +115,7 @@ pub enum DeviceChoice {
     Auto,
     /// Select the reference route explicitly: plain sequential code on the
     /// MIR runner; the oracle device results are checked against.
-    Reference,
+    Interpreter,
     /// Select CPU kernel dispatch through a device session. Logical partitions share
     /// the total worker budget; this choice does not imply CPU affinity or disjoint cores.
     Cpu,
@@ -134,7 +134,7 @@ impl DeviceChoice {
     pub fn from_spelling(spelling: &str) -> Option<Self> {
         match spelling {
             "auto" => Some(Self::Auto),
-            "reference" => Some(Self::Reference),
+            "interpreter" => Some(Self::Interpreter),
             "cpu" => Some(Self::Cpu),
             "metal" => Some(Self::Metal),
             "cuda" => Some(Self::Cuda),
@@ -145,14 +145,14 @@ impl DeviceChoice {
 
     /// Emit-target spelling associated with an explicit GPU run route.
     ///
-    /// `None` for `auto`, `reference`, and `cpu` means there is no single named emit target
+    /// `None` for `auto`, `interpreter`, and `cpu` means there is no single named emit target
     /// associated with that choice; `auto` can still admit a GPU. Capability reporting uses
     /// this mapping to relate run choices to targets. It neither checks feature availability
     /// nor promises that every program accepted by the emitter can execute on that route.
     #[must_use]
     pub const fn run_target_spelling(self) -> Option<&'static str> {
         match self {
-            Self::Auto | Self::Reference | Self::Cpu => None,
+            Self::Auto | Self::Interpreter | Self::Cpu => None,
             Self::Metal => Some("metal-text"),
             Self::Cuda => Some("llvm-text"),
             Self::Amd => Some("llvm-text"),
@@ -164,7 +164,7 @@ impl DeviceChoice {
     pub const fn spelling(self) -> &'static str {
         match self {
             Self::Auto => "auto",
-            Self::Reference => "reference",
+            Self::Interpreter => "interpreter",
             Self::Cpu => "cpu",
             Self::Metal => "metal",
             Self::Cuda => "cuda",
@@ -179,7 +179,7 @@ impl DeviceChoice {
     pub const fn selection(self) -> DeviceSelection {
         match self {
             Self::Auto => DeviceSelection::Auto,
-            Self::Reference => DeviceSelection::Reference,
+            Self::Interpreter => DeviceSelection::Interpreter,
             Self::Cpu => DeviceSelection::Cpu,
             Self::Metal => DeviceSelection::Metal,
             Self::Cuda => DeviceSelection::Cuda,
@@ -196,7 +196,7 @@ impl DeviceChoice {
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestDevice {
-    /// Device selection default: `"auto"` | `"reference"` | `"cpu"` | `"metal"` | `"cuda"` | `"amd"`.
+    /// Device selection default: `"auto"` | `"interpreter"` | `"cpu"` | `"metal"` | `"cuda"` | `"amd"`.
     /// `None` selects the portable default `auto`.
     #[serde(default)]
     pub device: Option<String>,
@@ -562,7 +562,7 @@ pub fn resolve_format_width(
 /// # Errors
 ///
 /// Fails when the manifest names a device spelling outside the supported set
-/// (`auto`, `reference`, `cpu`, `metal`, `cuda`).
+/// (`auto`, `interpreter`, `cpu`, `metal`, `cuda`).
 #[cfg(feature = "run")]
 pub fn manifest_device_choice(
     device: Option<&str>,

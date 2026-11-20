@@ -50,7 +50,7 @@ fn assert_route_matches(device: &str, package: &Path, expected: &str) {
         result.status.success(),
         "{device} route failed: stdout={stdout:?}, stderr={stderr:?}"
     );
-    assert_eq!(stdout, expected, "{device} differs from --device reference");
+    assert_eq!(stdout, expected, "{device} differs from --device interpreter");
 }
 
 #[cfg(target_os = "macos")]
@@ -69,7 +69,7 @@ fn metal_device_present() -> bool {
 #[test]
 fn host_copy_into_matches_reference_on_product_device_routes() {
     let package = package();
-    let reference = run("reference", package.path());
+    let reference = run("interpreter", package.path());
     let reference_stdout = String::from_utf8_lossy(&reference.stdout);
     let reference_stderr = String::from_utf8_lossy(&reference.stderr);
     assert!(

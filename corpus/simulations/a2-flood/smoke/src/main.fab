@@ -10,7 +10,7 @@ category = "simulation"
 # and `../reference/flood_reference.py` for the independent binary64 reference
 # the pinned golden derives from.
 #
-#   faber run --device reference corpus/simulations/a2-flood/smoke
+#   faber run --device interpreter corpus/simulations/a2-flood/smoke
 #   faber run --device cpu --threads 2 corpus/simulations/a2-flood/smoke
 
 import from "norma:process" process

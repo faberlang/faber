@@ -35,7 +35,7 @@ fn test_args(case: &Case) -> Vec<String> {
         "json".to_owned(),
         "--forbid-only".to_owned(),
         "--device".to_owned(),
-        "reference".to_owned(),
+        "interpreter".to_owned(),
         "--only-in".to_owned(),
         "interpreter".to_owned(),
     ]

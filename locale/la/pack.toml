@@ -5919,7 +5919,7 @@ help = "Utere fontibus tensorum eiusdem ordinis noti et extensionis aequalis pro
 message = "recusatur in interprete MIR exsequi: {detail}"
 
 [diagnostics.ENGINE001.issues.refused]
-message = "recusatur in interprete MIR exsequi: {detail}; `--device reference` da ut in interprete exsequatur"
+message = "recusatur in interprete MIR exsequi: {detail}; `--device interpreter` da ut in interprete exsequatur"
 
 [diagnostics.ENGINE002]
 message = "recusatur nucleum `{kernel}` in machina linearum interpretata currere: {detail}"

@@ -18,7 +18,7 @@ locale = "en"
 #   • Run it explicitly on CPU workers:
 #       faber run --device cpu --threads 4 --partitions 3 corpus/reference/kernel/f64-cpu/f64-cpu.fab
 #     Compare with the sequential oracle:
-#       faber run --device reference corpus/reference/kernel/f64-cpu/f64-cpu.fab
+#       faber run --device interpreter corpus/reference/kernel/f64-cpu/f64-cpu.fab
 #     Both print the same 140 lines.
 #   • These values distinguish binary64 arithmetic from silent f32 narrowing:
 #     `16777217.0 + 0.5` needs binary64, and a binary32 lane would lose it

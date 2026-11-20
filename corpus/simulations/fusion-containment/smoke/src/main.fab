@@ -11,7 +11,7 @@ category = "simulation"
 # produced `fixtures/magna-256.expected`. The driver below is magna.fab's
 # launch graph with the fixture operands in place of the CLI arguments.
 #
-#   faber run --device reference corpus/simulations/fusion-containment/smoke
+#   faber run --device interpreter corpus/simulations/fusion-containment/smoke
 #   faber run --device cpu --threads 2 corpus/simulations/fusion-containment/smoke
 #   faber run --device metal corpus/simulations/fusion-containment/smoke
 

@@ -47,13 +47,13 @@ fn ts_list_search_matches_runner_and_full_suite_stdout() {
     let root = repository();
     let runner = output(
         Command::new(env!("CARGO_BIN_EXE_faber"))
-            .args(["run", "--device", "reference"])
+            .args(["run", "--device", "interpreter"])
             .arg(root.join("corpus").join("reference").join(CASE))
             .current_dir(&root),
     );
     assert!(runner.status.success(), "runner failed: {runner:?}");
     assert_eq!(
-        runner.stderr, b"engine: runner (explicit reference)\n",
+        runner.stderr, b"engine: interpreter\n",
         "the explicit route receipt is separate from program diagnostics"
     );
 

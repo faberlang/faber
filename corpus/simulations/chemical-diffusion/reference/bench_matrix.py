@@ -154,7 +154,7 @@ def main() -> int:
         numba_columns(case, rows, cols, steps, dt)
         if not skipped("runner-reference"):
             report("runner-reference", time_command(
-                [str(FABER), "run", "--device", "reference", str(SIM), "--", *tail],
+                [str(FABER), "run", "--device", "interpreter", str(SIM), "--", *tail],
                 args.reps if rows * cols <= 70 * 66 else 3,
             ))
         for threads in (1, 2, 4):

@@ -43,7 +43,7 @@ fn binary_image_build_decision_and_cpu_runner_preserve_program_output() {
     assert!(decision.declared_artifacts.is_empty());
 
     let mut host = BufferHost::default();
-    run_package_fmir_image_with_selection(&image, DeviceSelection::Reference, &seams, &mut host)
+    run_package_fmir_image_with_selection(&image, DeviceSelection::Interpreter, &seams, &mut host)
         .expect("run a CPU-only image with an explicit host selection");
     assert_eq!(host.stdout_lines, vec!["binary".to_owned()]);
 }

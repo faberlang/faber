@@ -45,14 +45,14 @@ fn llvm_host_failable_mut_state_matches_runner() {
     .into_bytes();
     let runner = output(
         Command::new(env!("CARGO_BIN_EXE_faber"))
-            .args(["run", "--device", "reference"])
+            .args(["run", "--device", "interpreter"])
             .arg(&package)
             .current_dir(dir.path()),
     );
     assert!(runner.status.success(), "runner failed: {runner:?}");
     assert_eq!(runner.stdout, expected, "runner stdout");
     assert_eq!(
-        runner.stderr, b"engine: runner (explicit reference)\n",
+        runner.stderr, b"engine: interpreter\n",
         "the explicit route receipt is separate from the program's empty stderr"
     );
 

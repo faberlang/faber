@@ -62,15 +62,15 @@ mod tensor_rows;
 const CLIF_JIT_REFERENCE_KERNEL_DEVICE_UNAVAILABLE: &str =
     "clif_jit_reference_kernel_device_unavailable";
 
-/// Build the structured refusal for `--device reference` when an explicit CLIF-JIT kernel route
+/// Build the structured refusal for `--device interpreter` when an explicit CLIF-JIT kernel route
 /// has no device session. The issue and selection arguments identify this route independently of
 /// the message text; the usage class retains its existing exit status.
 fn clif_jit_reference_kernel_device_unavailable() -> Diagnostic {
     crate::exit_status::usage_diagnostic_error(
-        "`--device reference` has no device session for kernel packages on `--target clif-jit`",
+        "`--device interpreter` has no device session for kernel packages on `--target clif-jit`",
     )
     .with_arg("issue", CLIF_JIT_REFERENCE_KERNEL_DEVICE_UNAVAILABLE)
-    .with_arg(crate::exit_status::DEVICE_ARG, "reference")
+    .with_arg(crate::exit_status::DEVICE_ARG, "interpreter")
     .with_arg("target", "clif-jit")
 }
 
@@ -395,7 +395,7 @@ fn run_clif_jit_on_device_with(
                 ));
             }
             if crate::package::mir::lowered_declares_kernels(lowered)
-                && selection == DeviceSelection::Reference
+                && selection == DeviceSelection::Interpreter
             {
                 return Ok(DeviceJitOutcome::Failed(vec![
                     clif_jit_reference_kernel_device_unavailable(),
@@ -479,7 +479,7 @@ fn host_decline_refusal(refusal: &[Diagnostic]) -> Diagnostic {
 ///
 /// # Errors
 ///
-/// Returns the device admission diagnostics; `reference` has no session and is refused.
+/// Returns the device admission diagnostics; `interpreter` has no session and is refused.
 fn open_selected_device_session(
     input: &Path,
     selection: DeviceSelection,
@@ -520,7 +520,7 @@ fn open_selected_device_session(
             let mut registry = crate::package::mir::system_device_registry();
             open_device_session(input, selection, &mut registry, CpuDeviceShape::default())
         }
-        DeviceSelection::Reference => Err(vec![radix::program::mir::mir_diag(
+        DeviceSelection::Interpreter => Err(vec![radix::program::mir::mir_diag(
             input,
             "the reference selection has no device session",
         )]),

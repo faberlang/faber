@@ -12,7 +12,7 @@ category = "simulation"
 # the pinned stdout derives from.
 #
 #   faber run corpus/simulations/global-flood/smoke              (cpu, threaded)
-#   faber run --device reference corpus/simulations/global-flood/smoke
+#   faber run --device interpreter corpus/simulations/global-flood/smoke
 
 import from "norma:process" process
 

@@ -169,7 +169,7 @@ fn stdout(output: &Output) -> String {
 
 fn assert_cpu_matches_reference(label: &str, source: &str, expected: &str) {
     let (_directory, source_path) = source_file(label, source);
-    let reference = run_faber(&source_path, "reference", &[]);
+    let reference = run_faber(&source_path, "interpreter", &[]);
     assert!(
         reference.status.success(),
         "{label}: reference run failed:\n{}",
@@ -375,7 +375,7 @@ fn metal_transposed_local_product_survives_a_later_launch() {
     let (_, expected) = case
         .split_once("+++ text stdout\n")
         .expect("corpus regression has a stdout oracle");
-    for device in ["reference", "metal"] {
+    for device in ["interpreter", "metal"] {
         let options: &[&str] = if device == "metal" {
             &["--strict-engine"]
         } else {

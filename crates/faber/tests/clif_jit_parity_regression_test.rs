@@ -23,7 +23,7 @@ fn with_empty_entry(source: &Path) -> (tempfile::TempDir, PathBuf) {
 
 fn run(source: &Path, engine: &str) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
-    command.args(["run", "--device", "reference"]);
+    command.args(["run", "--device", "interpreter"]);
     if engine != "runner" {
         command.args(["--target", engine]);
     }

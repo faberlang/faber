@@ -92,7 +92,7 @@ fn source_with_error_diagnostics_exits_65_on_every_source_command() {
         vec!["check", &bad],
         vec!["run", &bad],
         // Tests run on the MIR interpreter, which `faber test` must be asked for by name.
-        vec!["test", "--device", "reference", &bad],
+        vec!["test", "--device", "interpreter", &bad],
         vec!["format", &bad],
         vec!["verify", &bad],
     ];
@@ -123,7 +123,7 @@ fn package_source_errors_exit_65() {
         &["check"][..],
         &["build"][..],
         &["run"][..],
-        &["test", "--device", "reference"][..],
+        &["test", "--device", "interpreter"][..],
     ] {
         let mut args = command.to_vec();
         args.push(root);
@@ -190,7 +190,7 @@ fn bad_manifest_key_exits_78() {
         &["check"][..],
         &["build"][..],
         &["run"][..],
-        &["test", "--device", "reference"][..],
+        &["test", "--device", "interpreter"][..],
     ] {
         let mut args = command.to_vec();
         args.push(root);
@@ -435,7 +435,7 @@ fn run_statistics_write_failure_exits_73() {
     let (code, stderr) = faber(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         "--stats-file",
         &stats,
         root.to_str().expect("utf8"),

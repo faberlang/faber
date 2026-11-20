@@ -1740,7 +1740,7 @@ fn runner_run_args_with_output_dir(case: &Case, output_dir: Option<&Path>) -> Ve
     let mut args = vec![
         "run".to_owned(),
         "--device".to_owned(),
-        "reference".to_owned(),
+        "interpreter".to_owned(),
     ];
     append_device_mode_args(&mut args, case);
     args.push(case.input.display().to_string());
@@ -1845,7 +1845,7 @@ fn append_device_mode_args(args: &mut Vec<String>, case: &Case) {
     }
 }
 
-/// Execute one case through a `faber run --device reference` child and judge it.
+/// Execute one case through a `faber run --device interpreter` child and judge it.
 ///
 /// Opens stdin before launching the child with `Case::dir` as cwd and the run bound; an unreadable
 /// stdin fixture produces a `fail` row, not a suite-load error. Not-applicable pins skip

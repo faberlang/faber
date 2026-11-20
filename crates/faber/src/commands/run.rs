@@ -14,10 +14,10 @@
 //! compiled in; a program that declares kernels runs its host half on the JIT against the device
 //! session the resolved `--device`, `--threads` and `--partitions` select. A host JIT compile
 //! decline is refused before interpretation; an execution failure is never retried. Every route
-//! that would land on the MIR interpreter without `--device reference` (a JIT decline, runner-only
+//! that would land on the MIR interpreter without `--device interpreter` (a JIT decline, runner-only
 //! options, ZIP archives, cluster placement) is refused with `ENGINE001` before any program code
 //! runs, and the runner's program-execution gate stays closed unless the run selected
-//! `--device reference`, so no unnamed route can reach the interpreter either. `--device
+//! `--device interpreter`, so no unnamed route can reach the interpreter either. `--device
 //! reference` explicitly selects the interpreter without an ENGINE diagnostic.
 //!
 //! Interpretation accepts packages, manifestless files, and extracted ZIP packages. Parsed numeric
@@ -172,7 +172,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
     };
 
     // `Some` names an interpreter landing that is refused before execution; `None` is the oracle
-    // (`--device reference`), or a failure the interpreter route reports itself.
+    // (`--device interpreter`), or a failure the interpreter route reports itself.
     let fallback = match args.target {
         // An explicit interpreter and non-JIT fallback reasons converge here. Host JIT declines
         // are refused by the shared diagnostic path before interpretation begins.
@@ -323,8 +323,8 @@ pub(super) fn cmd_run(args: &RunArgs) {
         faber_cli::engine_route::refuse_host_interpreter(reason);
     }
     // Every other route has run the program or exited. What remains is the interpreter, which
-    // only an explicit `--device reference` request selects.
-    if selection != DeviceSelection::Reference {
+    // only an explicit `--device interpreter` request selects.
+    if selection != DeviceSelection::Interpreter {
         eprintln!("error: the run left no engine to execute the program");
         exit_status::exit_software();
     }
@@ -337,7 +337,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
         }
         enable_device_counter_report(args.debug);
         // The only route that opens the interpreter: the caller asked for it by name.
-        eprintln!("engine: runner (explicit reference)");
+        eprintln!("engine: interpreter");
         open_interpreter();
         interpret_path(
             &input_path,
@@ -367,7 +367,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
 
 /// Decide whether the no-target route runs JIT, explicitly interprets, or refuses.
 ///
-/// `None` means the interpreter route follows: `--device reference` is the oracle by request, and
+/// `None` means the interpreter route follows: `--device interpreter` is the oracle by request, and
 /// a route-resolution, configuration, source or device-admission failure is reported by the
 /// interpreter route itself before any program code runs (the closed execution gate refuses any
 /// other landing). `Some(_)` names a host interpreter landing, which the caller refuses.
@@ -397,7 +397,7 @@ fn default_engine_route(
     let Ok((selection, workers)) = resolve_route_options(args, input_path) else {
         return None;
     };
-    if selection == DeviceSelection::Reference {
+    if selection == DeviceSelection::Interpreter {
         return None;
     }
     if args.shuffle_seed.is_some() {
@@ -974,7 +974,7 @@ fn interpret_path(
     #[cfg(not(feature = "device-runtime"))]
     if !matches!(
         selection,
-        DeviceSelection::Auto | DeviceSelection::Reference | DeviceSelection::Cpu
+        DeviceSelection::Auto | DeviceSelection::Interpreter | DeviceSelection::Cpu
     ) && package::mir::package_declares_kernels(&config, path).unwrap_or(true)
     {
         eprintln!(
@@ -1316,7 +1316,7 @@ fn resolve_emitted_host_workers(
         Ok(selection) => selection,
         Err(diagnostic) => fail(diagnostic),
     };
-    if args.threads.is_some() && selection == DeviceSelection::Reference {
+    if args.threads.is_some() && selection == DeviceSelection::Interpreter {
         let error = package::resolve_cpu_threads(args.threads, selection, input_path)
             .expect_err("explicit threads on reference must be refused");
         fail(error);
@@ -1371,7 +1371,7 @@ fn cpu_device_shape(
     }
 }
 
-/// Reject explicit partitions for `auto` and `reference`, which cannot honor partition shape.
+/// Reject explicit partitions for `auto` and `interpreter`, which cannot honor partition shape.
 /// `None` or CPU/Metal/CUDA selection succeeds; this checks route compatibility, not the numeric
 /// count. Failure is a usage-class diagnostic carrying `E_PARTITIONS_REQUIRES_CPU` and device name,
 /// despite the issue's historical CPU-only spelling.
@@ -1501,7 +1501,7 @@ fn eprint_archive_diagnostics(diagnostics: &[Diagnostic]) {
 /// Uses the script runner, not default JIT routing. The diagnostic identity is `command-line`;
 /// script errors and nonzero explicit exits terminate the process through the script adapter.
 pub(super) fn cmd_eval(source: &str, device: Option<DeviceChoice>, args: Vec<String>) {
-    require_explicit_reference(device, &faber_cli::engine_route::HostFallback::Script);
+    require_explicit_interpreter(device, &faber_cli::engine_route::HostFallback::Script);
     let mut host = StdioHost::with_argumenta(args);
     interpret_source_or_exit("command-line", source, &mut host);
 }
@@ -1509,7 +1509,7 @@ pub(super) fn cmd_eval(source: &str, device: Option<DeviceChoice>, args: Vec<Str
 #[cfg(feature = "interpreter")]
 /// Close the MIR runner's program-execution gate for the whole process: any program entry that
 /// would start on the interpreter is refused with `ENGINE001` and the unavailable exit status.
-/// Only an explicit `--device reference` request opens it again ([`open_interpreter`]).
+/// Only an explicit `--device interpreter` request opens it again ([`open_interpreter`]).
 pub(super) fn close_interpreter() {
     radix_mir_runner::close_program_execution(|| {
         faber_cli::engine_route::refuse_host_interpreter(
@@ -1519,19 +1519,19 @@ pub(super) fn close_interpreter() {
 }
 
 #[cfg(feature = "interpreter")]
-/// Open the gate: the command explicitly asked for the interpreter (`--device reference`).
+/// Open the gate: the command explicitly asked for the interpreter (`--device interpreter`).
 fn open_interpreter() {
     radix_mir_runner::open_program_execution();
 }
 
 #[cfg(feature = "interpreter")]
 /// Open the MIR interpreter for a command that runs only there, or refuse (`ENGINE001`) unless the
-/// caller selected `--device reference` by name.
-pub(super) fn require_explicit_reference(
+/// caller selected `--device interpreter` by name.
+pub(super) fn require_explicit_interpreter(
     device: Option<DeviceChoice>,
     reason: &faber_cli::engine_route::HostFallback,
 ) {
-    if device != Some(DeviceChoice::Reference) {
+    if device != Some(DeviceChoice::Interpreter) {
         faber_cli::engine_route::refuse_host_interpreter(reason);
     }
     open_interpreter();
@@ -1546,7 +1546,7 @@ pub(super) fn require_explicit_reference(
 /// lines are ignored; `:quit`, `:exit`, or EOF returns. A stdin read failure exits with `NO_INPUT`.
 /// `interpret_source` discards successful script exit statuses, so they do not end the REPL.
 pub(super) fn cmd_repl(args: ReplArgs) {
-    require_explicit_reference(args.device, &faber_cli::engine_route::HostFallback::Script);
+    require_explicit_interpreter(args.device, &faber_cli::engine_route::HostFallback::Script);
     let mut host = StdioHost::with_argumenta(args.args);
     let mut buffer = String::new();
     let stdin = io::stdin();
@@ -1612,7 +1612,7 @@ pub(super) fn cmd_fmir_run_image(args: FmirRunArgs) {
         .map_or(decision.declared_selection, DeviceChoice::selection);
     // An FMIR image runs only on the MIR interpreter: the image or the command line must select
     // the reference device by name.
-    if selection != DeviceSelection::Reference {
+    if selection != DeviceSelection::Interpreter {
         faber_cli::engine_route::refuse_host_interpreter(
             &faber_cli::engine_route::HostFallback::FmirImage,
         );

@@ -19,7 +19,7 @@ use std::path::Path;
 use std::time::Instant;
 
 /// Probe device-session eligibility without executing: GPUs select a session only when host-form
-/// package preparation finds kernels; `reference` never does; `auto`/`cpu` likewise require kernels.
+/// package preparation finds kernels; `interpreter` never does; `auto`/`cpu` likewise require kernels.
 ///
 /// Preparation errors leave automatic/CPU ownership to their existing fallback. For explicit
 /// GPUs, an error retains the device route so it can report its diagnostics; a confirmed absence
@@ -36,7 +36,7 @@ pub(super) fn device_session_selected(
         DeviceSelection::Metal | DeviceSelection::Cuda | DeviceSelection::Amd => {
             package::mir::package_declares_kernels(config, input).unwrap_or(true)
         }
-        DeviceSelection::Reference => false,
+        DeviceSelection::Interpreter => false,
         DeviceSelection::Auto | DeviceSelection::Cpu => {
             package::mir::package_declares_kernels(config, input).unwrap_or(false)
         }
@@ -47,7 +47,7 @@ pub(super) fn device_session_selected(
 ///
 /// `None` permits host interpretation because nothing ran. `Some(Ok(()))` means execution and
 /// requested reporting finished; `Some(Err(diagnostics))` is final and must not be retried.
-/// `reference` declines immediately; a GPU session is opened only if a kernel probe claims the
+/// `interpreter` declines immediately; a GPU session is opened only if a kernel probe claims the
 /// program. Normal `auto`/`cpu` preparation uses the same lowered unit for kernel detection and
 /// execution; preparation-error fallback is owned by the package service. The `cpu` shape supplies
 /// CPU workers and CPU/GPU partitions; GPU helpers clear the worker count, while automatic GPU
@@ -66,7 +66,7 @@ pub(super) fn try_device_session(
     stats_file: Option<&std::path::PathBuf>,
 ) -> Option<Result<(), Vec<Diagnostic>>> {
     match selection {
-        DeviceSelection::Reference => None,
+        DeviceSelection::Interpreter => None,
         DeviceSelection::Cpu => run_cpu_on_device_session_with(
             config,
             input,

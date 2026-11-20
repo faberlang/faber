@@ -4,7 +4,7 @@
 Times the package program (`../`, invoked with CASE STEPS DT SHAPE, stdout to
 /dev/null) as a fresh process per repetition, route by route:
 
-- runner-reference: `faber run --device reference ...` — the sequential MIR
+- runner-reference: `faber run --device interpreter ...` — the sequential MIR
   runner. This is the interpreter route (the oracle device); it is NEVER a
   compiled-speed claim.
 - runner-cpu-<N>: `faber run --device cpu --threads N ...` — the interpreter
@@ -89,7 +89,7 @@ def main() -> int:
     )
 
     report("runner-reference", time_command(
-        [str(FABER), "run", "--device", "reference", str(SIM), "--", *argv_tail], REPO, args.reps))
+        [str(FABER), "run", "--device", "interpreter", str(SIM), "--", *argv_tail], REPO, args.reps))
     for threads in args.threads:
         report("runner-cpu-%d" % threads, time_command(
             [str(FABER), "run", "--device", "cpu", "--threads", str(threads), str(SIM), "--", *argv_tail],

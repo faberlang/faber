@@ -116,7 +116,7 @@ pub enum FaberCliTarget {
     ClifJit,
 
     /// The MIR interpreter's legacy artifact spelling, retained so `build` and `emit` can refuse it
-    /// by name. Source `run` selects interpretation with `--device reference` instead.
+    /// by name. Source `run` selects interpretation with `--device interpreter` instead.
     #[value(name = "interpreter", hide = true)]
     Interpreter,
 
@@ -145,7 +145,7 @@ impl FaberCliTarget {
     /// Whether this spelling names an engine that runs in memory and has no build or emit output:
     /// `clif-jit` (Cranelift, in this process) and the legacy `runner` spelling (the MIR
     /// interpreter). `build` and `emit` refuse both by name; source `run` selects the interpreter
-    /// with `--device reference`.
+    /// with `--device interpreter`.
     pub fn is_in_memory_engine(self) -> bool {
         matches!(self, Self::ClifJit | Self::Interpreter)
     }

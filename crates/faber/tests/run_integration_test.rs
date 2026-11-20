@@ -1,7 +1,7 @@
 //! Subprocess checks for the interpreted-source command surface.
 //!
 //! These subprocess checks pin the interpreted-source command surface. Tests that exercise MIR
-//! semantics explicitly select `--device reference`; separate route tests below exercise the
+//! semantics explicitly select `--device interpreter`; separate route tests below exercise the
 //! default JIT/device behavior.
 
 use std::fs;
@@ -49,7 +49,7 @@ fn run_faber(args: &[&str]) -> (String, String, bool) {
         && !interpreter_args.contains(&"--device")
         && !interpreter_args.contains(&"--target")
     {
-        interpreter_args.splice(1..1, ["--device", "reference"]);
+        interpreter_args.splice(1..1, ["--device", "interpreter"]);
     }
     let (stdout, stderr, status) = run_faber_status(&interpreter_args);
     (stdout, stderr, status.success())
@@ -883,7 +883,7 @@ main {
     let (stdout, stderr, status) = run_faber_status(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         source.to_str().expect("utf8 source path"),
     ]);
 
@@ -1024,7 +1024,7 @@ fn reader_locale_accepts_direct_entry_file_input() {
     let (stdout, stderr, ok) = run_faber(&[
         "test",
         "--device",
-        "reference",
+        "interpreter",
         "--locale",
         "zh-Hans",
         source.to_str().expect("utf8 source path"),
@@ -1056,7 +1056,7 @@ fn reader_locale_accepts_manifest_file_input() {
     let (stdout, stderr, ok) = run_faber(&[
         "test",
         "--device",
-        "reference",
+        "interpreter",
         "--locale",
         "zh-Hans",
         manifest.to_str().expect("utf8 manifest path"),
@@ -1074,7 +1074,7 @@ fn reader_locale_missing_package_path_surfaces_missing_path_error() {
     let (stdout, stderr, ok) = run_faber(&[
         "test",
         "--device",
-        "reference",
+        "interpreter",
         "--locale",
         "th-TH",
         "missing-package",
@@ -1107,7 +1107,7 @@ fn reader_locale_rejects_existing_non_package_file() {
     let (stdout, stderr, ok) = run_faber(&[
         "test",
         "--device",
-        "reference",
+        "interpreter",
         "--locale",
         "th-TH",
         plain.to_str().expect("plain path"),
@@ -1130,7 +1130,7 @@ fn reader_locale_rejects_existing_non_package_file() {
 #[test]
 fn reader_locale_rejects_stdin_input() {
     let (stdout, stderr, ok) =
-        run_faber(&["test", "--device", "reference", "--locale", "zh-Hans", "-"]);
+        run_faber(&["test", "--device", "interpreter", "--locale", "zh-Hans", "-"]);
 
     assert!(!ok, "test should reject stdin reader-locale input");
     assert!(
@@ -1534,7 +1534,7 @@ main {
     let (stdout, stderr, ok) = run_faber(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         package.to_str().expect("utf8 package path"),
     ]);
 
@@ -2776,7 +2776,7 @@ fn run_faber_with_stdin(args: &[&str], stdin: &[u8]) -> (String, String, bool) {
         && !interpreter_args.contains(&"--device")
         && !interpreter_args.contains(&"--target")
     {
-        interpreter_args.splice(1..1, ["--device", "reference"]);
+        interpreter_args.splice(1..1, ["--device", "interpreter"]);
     }
     command
         .args(&interpreter_args)
@@ -3055,7 +3055,7 @@ incipit {
     let (stdout, stderr, status) = run_faber_status(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         file.to_str().expect("utf8 source path"),
     ]);
     assert!(
@@ -3078,7 +3078,7 @@ fn run_panic_prints_abort_reason_to_stderr_and_exits_seventy() {
     let (stdout, stderr, status) = run_faber_status(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         file.to_str().expect("utf8 source path"),
     ]);
 
@@ -3101,7 +3101,7 @@ fn run_negative_integer_exponent_trap_prints_reason_to_stderr() {
     let (stdout, stderr, status) = run_faber_status(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         file.to_str().expect("utf8 source path"),
     ]);
 
@@ -3122,7 +3122,7 @@ fn trap_exit(label: &str, source: &str) -> (Option<i32>, String) {
     let (_stdout, stderr, status) = run_faber_status(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         file.to_str().expect("utf8 source path"),
     ]);
     // This helper explicitly selects the reference interpreter; return the program's own first
@@ -3224,10 +3224,10 @@ fn run_kernel_file_default_route_matches_reference_or_refuses_and_runs_on_the_re
     assert_default_route_matches_cpu_or_refuses(&stdout, &stderr, status.code());
 
     // Reference route: the kernel runs with its sequential meaning.
-    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "reference", path]);
+    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "interpreter", path]);
     assert!(
         status.success(),
-        "`--device reference` must run the kernel:\n{stderr}"
+        "`--device interpreter` must run the kernel:\n{stderr}"
     );
     assert_eq!(stdout, "2.0\n");
 }
@@ -3241,20 +3241,20 @@ fn run_kernel_package_default_route_and_reference_route_by_flag_manifest_and_wit
     let (stdout, stderr, status) = run_faber_status(&["run", path]);
     assert_default_route_matches_cpu_or_refuses(&stdout, &stderr, status.code());
 
-    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "reference", path]);
+    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "interpreter", path]);
     assert!(
         status.success(),
-        "`--device reference` must run the package kernel:\n{stderr}"
+        "`--device interpreter` must run the package kernel:\n{stderr}"
     );
     assert_eq!(stdout, "2.0\n");
 
-    // `--device reference --stats` works like the default route: the program output
+    // `--device interpreter --stats` works like the default route: the program output
     // and the framed statistics artifact both arrive.
     let (stdout, stderr, status) =
-        run_faber_status(&["run", "--device", "reference", "--stats", path]);
+        run_faber_status(&["run", "--device", "interpreter", "--stats", path]);
     assert!(
         status.success(),
-        "`--device reference --stats` must run:\n{stderr}"
+        "`--device interpreter --stats` must run:\n{stderr}"
     );
     assert!(
         stdout.starts_with("2.0\n"),
@@ -3275,10 +3275,10 @@ fn run_kernel_package_default_route_and_reference_route_by_flag_manifest_and_wit
     let (stdout, stderr, status) = run_faber_status(&["run", path]);
     assert!(
         status.success(),
-        "a manifest `reference` device must run the kernel:\n{stderr}"
+        "a manifest `interpreter` device must run the kernel:\n{stderr}"
     );
     assert_eq!(stdout, "2.0\n");
-    // `--device auto` overrides the manifest's `reference`; like the default
+    // `--device auto` overrides the manifest's `interpreter`; like the default
     // route it either produces the reference result or refuses.
     let (stdout, stderr, status) = run_faber_status(&["run", "--device", "auto", path]);
     assert_default_route_matches_cpu_or_refuses(&stdout, &stderr, status.code());
@@ -3394,7 +3394,7 @@ fn run_cpu_device_keeps_kernel_free_source_on_the_interpreted_route() {
 fn run_cpu_device_a2_stencil_refuses_host_jit_declines() {
     let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
     let path = path.display().to_string();
-    let (reference, stderr, ok) = run_faber(&["run", "--device", "reference", &path]);
+    let (reference, stderr, ok) = run_faber(&["run", "--device", "interpreter", &path]);
     assert!(ok, "reference run failed:\n{stderr}");
     assert!(
         !reference.is_empty(),
@@ -3419,7 +3419,7 @@ fn run_cpu_device_a2_stencil_refuses_host_jit_declines() {
 fn run_cpu_device_a2_stencil_refuses_host_jit_declines_with_partitions() {
     let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
     let path = path.display().to_string();
-    let (reference, stderr, ok) = run_faber(&["run", "--device", "reference", &path]);
+    let (reference, stderr, ok) = run_faber(&["run", "--device", "interpreter", &path]);
     assert!(ok, "reference run failed:\n{stderr}");
     assert!(
         !reference.is_empty(),
@@ -3488,7 +3488,7 @@ fn run_metal_with_partition_memory(
 fn run_metal_device_a2_stencil_refuses_host_jit_decline() {
     let package = repo_root().join("corpus/acceptance/a2-flood-stencil");
     let path = package.display().to_string();
-    let (reference, stderr, ok) = run_faber(&["run", "--device", "reference", &path]);
+    let (reference, stderr, ok) = run_faber(&["run", "--device", "interpreter", &path]);
     assert!(ok, "reference run failed:\n{stderr}");
     assert!(
         !reference.is_empty(),
@@ -3589,7 +3589,7 @@ fn run_metal_device_grid_reduce_matches_plain_metal_over_partitions() {
 fn run_partitions_outside_the_cpu_device_fails_closed() {
     let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
     let path = path.display().to_string();
-    let (_, stderr, ok) = run_faber(&["run", "--device", "reference", "--partitions", "2", &path]);
+    let (_, stderr, ok) = run_faber(&["run", "--device", "interpreter", "--partitions", "2", &path]);
     assert!(!ok, "--partitions with the reference route must fail");
     assert!(
         stderr.contains("E_PARTITIONS_REQUIRES_CPU"),
@@ -3608,7 +3608,7 @@ fn run_cpu_device_grid_reductions_match_the_reference() {
         ("corpus/acceptance/c4-reduce-int", &["4096"][..]),
     ] {
         let path = repo_root().join(package).display().to_string();
-        let mut reference_args = vec!["run", "--device", "reference", &path, "--"];
+        let mut reference_args = vec!["run", "--device", "interpreter", &path, "--"];
         reference_args.extend_from_slice(args);
         let (reference, stderr, ok) = run_faber(&reference_args);
         assert!(ok, "{package}: reference run failed:\n{stderr}");
@@ -3657,12 +3657,12 @@ fn cpu_test_kernel_package_copy(label: &str, threads_line: &str) -> TempDir {
 
 /// `[device] threads` (gpu-reset rule 16.9): the manifest count drives `faber
 /// run --device cpu`, the `--threads` flag wins over it, the result is what
-/// the reference route prints, and `--device reference` ignores the key.
+/// the reference route prints, and `--device interpreter` ignores the key.
 #[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_manifest_threads_run_and_match_the_reference() {
     let path = cpu_test_kernel_package();
-    let (reference, stderr, ok) = run_faber(&["run", "--device", "reference", &path]);
+    let (reference, stderr, ok) = run_faber(&["run", "--device", "interpreter", &path]);
     assert!(
         ok,
         "the reference route ignores `[device] threads`:\n{stderr}"
@@ -3731,7 +3731,7 @@ fn without_case_times(report: &str) -> String {
 }
 
 /// `faber test` runs every test on the MIR interpreter, so it runs only when asked for by name:
-/// `--device reference` runs the package's kernels in host form on the runner (its statistics
+/// `--device interpreter` runs the package's kernels in host form on the runner (its statistics
 /// carry a `twice` row), and any other selection, `--device cpu` included, is refused with
 /// `ENGINE001` before a test runs (zero interpreter fallback, 2026-11-10).
 #[cfg(feature = "device-runtime")]
@@ -3739,7 +3739,7 @@ fn without_case_times(report: &str) -> String {
 fn faber_test_runs_only_on_an_explicit_reference_device() {
     let path = cpu_test_kernel_package();
     let (reference, stderr, ok) =
-        run_faber(&["test", "--device", "reference", "--nocapture", &path]);
+        run_faber(&["test", "--device", "interpreter", "--nocapture", &path]);
     assert!(ok, "reference proba run failed:\n{stderr}");
     assert!(
         reference.contains("3 passed; 0 failed"),
@@ -3758,13 +3758,13 @@ fn faber_test_runs_only_on_an_explicit_reference_device() {
         assert_eq!(status.code(), Some(69), "{flags:?}: {stdout}\n{stderr}");
         assert!(stdout.is_empty(), "{flags:?}: no test ran: {stdout}");
         assert!(
-            stderr.starts_with("error[ENGINE001:refused]") && stderr.contains("--device reference"),
+            stderr.starts_with("error[ENGINE001:refused]") && stderr.contains("--device interpreter"),
             "{flags:?}: {stderr}"
         );
     }
 
     let kernel_row = "\"module\":\"root\",\"name\":\"twice\"";
-    let (stdout, stderr, ok) = run_faber(&["test", "--device", "reference", "--stats", &path]);
+    let (stdout, stderr, ok) = run_faber(&["test", "--device", "interpreter", "--stats", &path]);
     assert!(ok, "reference stats run failed:\n{stderr}");
     assert!(
         stdout.contains(kernel_row),
@@ -3778,7 +3778,7 @@ fn faber_test_runs_only_on_an_explicit_reference_device() {
 fn test_threads_requires_the_cpu_device() {
     let path = cpu_test_kernel_package();
     let (stdout, stderr, status) =
-        run_faber_status(&["test", "--device", "reference", "--threads", "2", &path]);
+        run_faber_status(&["test", "--device", "interpreter", "--threads", "2", &path]);
     assert!(!status.success(), "must fail:\n{stdout}");
     assert!(
         stderr.contains("`--threads` is valid only with `--device cpu`"),
@@ -3786,12 +3786,12 @@ fn test_threads_requires_the_cpu_device() {
     );
 }
 
-/// Run `package` with `args` on `--device reference` and on `--device cpu` at
+/// Run `package` with `args` on `--device interpreter` and on `--device cpu` at
 /// one and eight workers. The CPU run either matches the oracle, or proves a
 /// host JIT decline is refused before interpreter execution.
 fn assert_cpu_device_matches_reference(package: &str, args: &[&str]) {
     let path = repo_root().join(package).display().to_string();
-    let mut reference_args = vec!["run", "--device", "reference", &path, "--"];
+    let mut reference_args = vec!["run", "--device", "interpreter", &path, "--"];
     reference_args.extend_from_slice(args);
     let (reference, stderr, ok) = run_faber(&reference_args);
     assert!(ok, "{package} {args:?}: reference run failed:\n{stderr}");
@@ -4014,7 +4014,7 @@ fn assert_single_lane_device_fault_classes_match_reference(
         let reference_args = [
             "run",
             "--device",
-            "reference",
+            "interpreter",
             &path,
             "--",
             read,
@@ -4256,7 +4256,7 @@ fn assert_reference_route_matches_reference_fixture(package: &str) {
         .join(package)
         .display()
         .to_string();
-    let (stdout, stderr, ok) = run_faber(&["run", "--device", "reference", &path]);
+    let (stdout, stderr, ok) = run_faber(&["run", "--device", "interpreter", &path]);
     assert!(ok, "{package}: reference run failed:\n{stderr}");
     assert_prints_reference_fixture(package, "reference route", &stdout);
 }
@@ -4406,7 +4406,7 @@ fn f32_fractional_power_uses_binary64_intermediates_on_reference_route() {
 "#,
     );
     let path = source.to_str().expect("utf8 source path");
-    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "reference", path]);
+    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "interpreter", path]);
     assert!(
         status.success(),
         "reference route failed:\n{stdout}\n{stderr}"

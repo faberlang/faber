@@ -1608,7 +1608,7 @@ fn exit_does_not_lower(
 pub struct DeviceAdviceRequest {
     /// Concrete device to advise for: CPU, Metal, or CUDA.
     ///
-    /// `Auto` and `Reference` are representable choices but are rejected with a usage error.
+    /// `Auto` and `Interpreter` are representable choices but are rejected with a usage error.
     pub device: super::DeviceChoice,
     /// Requested logical partition count; `None` means one unspanned partition.
     ///
@@ -1626,7 +1626,7 @@ pub struct DeviceAdviceRequest {
 
 /// Normalize an advice request to a concrete device and a default partition count of one.
 ///
-/// `Auto` and `Reference` cannot select a device for this static probe and terminate with a usage
+/// `Auto` and `Interpreter` cannot select a device for this static probe and terminate with a usage
 /// error. A supplied partition count is forwarded unchanged; positivity is the caller's contract.
 #[cfg(all(feature = "run", feature = "device-runtime"))]
 fn advice_target(request: DeviceAdviceRequest) -> (super::device::AdviceDevice, u32) {
@@ -1645,7 +1645,7 @@ fn advice_target(request: DeviceAdviceRequest) -> (super::device::AdviceDevice, 
             }
             AdviceDevice::Amd
         }
-        DeviceChoice::Auto | DeviceChoice::Reference => {
+        DeviceChoice::Auto | DeviceChoice::Interpreter => {
             eprintln!(
                 "error: `check --device` names the device to advise for: cpu, metal, cuda or amd"
             );

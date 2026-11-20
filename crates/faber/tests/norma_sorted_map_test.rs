@@ -96,7 +96,7 @@ fn sorted_map_basic_runs() {
     let (stdout, stderr, ok) = run_faber(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         probe.to_str().expect("utf8 probe path"),
     ]);
 

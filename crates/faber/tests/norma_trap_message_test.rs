@@ -72,7 +72,7 @@ fn run_probe(label: &str, source: &str) -> (String, String, bool) {
     run_faber(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         probe.to_str().expect("utf8 probe path"),
     ])
 }

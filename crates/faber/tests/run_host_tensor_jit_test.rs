@@ -43,7 +43,7 @@ fn host_tensor_create_get_set_and_sum_matches_reference() {
             .output()
             .expect("run strict JIT");
         let reference = faber()
-            .args(["run", "--device", "reference"])
+            .args(["run", "--device", "interpreter"])
             .arg(&path)
             .output()
             .expect("run reference");
@@ -93,7 +93,7 @@ fn vector_to_tensor_conversion_matches_reference() {
     )
     .expect("write vector-to-tensor program");
     let reference = faber()
-        .args(["run", "--device", "reference"])
+        .args(["run", "--device", "interpreter"])
         .arg(&path)
         .output()
         .expect("run reference");
@@ -162,7 +162,7 @@ fn bf16_host_tensor_stores_and_flat_lists_match_reference() {
         .output()
         .expect("run BF16 JIT");
     let reference = faber()
-        .args(["run", "--device", "reference"])
+        .args(["run", "--device", "interpreter"])
         .arg(&path)
         .output()
         .expect("run BF16 reference");
@@ -201,7 +201,7 @@ fn sparse_tensor_corpus_cases_execute_with_runner_parity() {
     ] {
         let path = root.join("corpus").join(case);
         let reference = faber()
-            .args(["run", "--device", "reference"])
+            .args(["run", "--device", "interpreter"])
             .arg(&path)
             .output()
             .expect("run sparse reference");
@@ -265,7 +265,7 @@ fn sparse_tensor_aliases_copies_and_zero_extents_match_reference() {
     )
     .expect("write sparse alias program");
     let reference = faber()
-        .args(["run", "--device", "reference"])
+        .args(["run", "--device", "interpreter"])
         .arg(&path)
         .output()
         .expect("run sparse reference");
@@ -299,7 +299,7 @@ fn extended_tensor_arithmetic_corpus_matches_reference() {
             .output()
             .expect("run JIT");
         let reference = faber()
-            .args(["run", "--device", "reference"])
+            .args(["run", "--device", "interpreter"])
             .arg(&path)
             .output()
             .expect("run reference");
@@ -338,7 +338,7 @@ fn tensor_quotients_keep_integer_zero_faults_and_ieee_float_behavior() {
             .output()
             .expect("run JIT quotient");
         let reference = faber()
-            .args(["run", "--device", "reference"])
+            .args(["run", "--device", "interpreter"])
             .arg(&path)
             .output()
             .expect("run reference quotient");
@@ -401,7 +401,7 @@ fn eager_tensor_lifts_match_reference_corpus() {
         for target in ["runner", "clif-jit"] {
             let mut command = faber();
             if target == "runner" {
-                command.args(["run", "--device", "reference"]);
+                command.args(["run", "--device", "interpreter"]);
             } else {
                 command.args(["run", "--target", target, "--device", "cpu"]);
             }

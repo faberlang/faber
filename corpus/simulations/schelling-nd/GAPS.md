@@ -24,7 +24,7 @@ class field instead.
 
 `wrapping-u32-lane-cpu-miscompile.fab`: a per-lane integer hash in
 `wrapping<u32>` locals writes different values on `--device cpu` than on
-`--device reference`/`--device metal` (unreduced 64-bit-ish values reach
+`--device interpreter`/`--device metal` (unreduced 64-bit-ish values reach
 the f32 output). This is why the simulation has **no device-side
 randomness at all**: per-round seeded cell orders are uploaded as tables
 and moves pick by `reduce via argmin` over table ranks.

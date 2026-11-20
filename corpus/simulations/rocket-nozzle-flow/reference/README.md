@@ -81,7 +81,7 @@ quantized unit.
 python3.13 bench_nozzle.py agreement-smoke
 
 # compare a saved worktree-compiler trace against the baseline (medium, N steps)
-#   target/release/faber run --device reference corpus/simulations/rocket-nozzle-flow \
+#   target/release/faber run --device interpreter corpus/simulations/rocket-nozzle-flow \
 #     -- corpus/simulations/rocket-nozzle-flow/fixtures/p89.json --segment-steps 1000 > /tmp/trace.out
 python3.13 bench_nozzle.py agreement-trace /tmp/trace.out --steps 1000 --cells 128
 

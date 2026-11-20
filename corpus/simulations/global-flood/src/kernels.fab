@@ -20,7 +20,7 @@
 #    point of f64 is the exact result; A2's f64 diagnostic twin is
 #    bit-exact against A2's independent f64 reference).
 #  * Routes: `--device cpu` (multi-threaded, the correctness route),
-#    `--device reference` (the interpreter, small grids), `--device cuda`
+#    `--device interpreter` (the interpreter, small grids), `--device cuda`
 #    (scale; f64 needs a datacenter GPU). Metal and WGSL have no f64.
 #  * Native CPU lanes need scalar kernel bodies (GAPS.md has each gap and
 #    its probe): no `vector` or class value constructed in a kernel (GF2), no

@@ -6535,7 +6535,7 @@ message = "tensor lockstep sources do not have proved equal shapes"
 help = "Use tensor sources with the same known rank and a proved equal extent on every axis; equal element counts are not enough."
 
 # Engine-route refusals (never a fault in the program): no program runs on an
-# interpreter unless the caller asked for it with `--device reference`. The
+# interpreter unless the caller asked for it with `--device interpreter`. The
 # cause is in `detail`. `ENGINE001` refuses the host half on the MIR
 # interpreter; `ENGINE002` refuses one device kernel on the interpreted CPU lane
 # engine (`kernel` is its name). Both are emitted with the `refused` issue.
@@ -6543,7 +6543,7 @@ help = "Use tensor sources with the same known rank and a proved equal extent on
 message = "refusing to run on the MIR interpreter: {detail}"
 
 [diagnostics.ENGINE001.issues.refused]
-message = "refusing to run on the MIR interpreter: {detail}; pass `--device reference` to run on the interpreter"
+message = "refusing to run on the MIR interpreter: {detail}; pass `--device interpreter` to run on the interpreter"
 
 [diagnostics.ENGINE002]
 message = "refusing to run kernel `{kernel}` on the interpreted lane engine: {detail}"
