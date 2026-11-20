@@ -1295,10 +1295,20 @@ impl FunctionLower<'_, '_> {
                     return Err(Decline::new("panic arity"));
                 };
                 let (value, rep) = self.scalar_wide(argument)?;
-                let message = self.render_text_operand(value, rep, argument, 0, false)?;
-                // The abort message is observable output: a pending device fault comes first.
-                self.device_barrier()?;
-                self.abort_with(message)?;
+                let is_conversation = self
+                    .operand_type(argument)
+                    .is_ok_and(|ty| self.state.is_sermo_handle(ty));
+                if rep == Rep::Record && !is_conversation {
+                    // A record keeps its identity to the runtime: a registered fault variant
+                    // aborts with its own class, not the program-logic one.
+                    self.device_barrier()?;
+                    self.abort_with_record(value)?;
+                } else {
+                    let message = self.render_text_operand(value, rep, argument, 0, false)?;
+                    // The abort message is observable output: a pending device fault comes first.
+                    self.device_barrier()?;
+                    self.abort_with(message)?;
+                }
                 // Continue in a dead block because MIR still supplies a terminator after panic.
                 let dead = self.builder.create_block();
                 self.builder.switch_to_block(dead);

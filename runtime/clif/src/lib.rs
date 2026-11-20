@@ -2781,6 +2781,38 @@ pub unsafe extern "C" fn __faber_clif_v1_abort_text(_arena: *const Arena, handle
     std::process::exit(abort_exit_status(&reason));
 }
 
+/// Abort with a record value, the runner's `abort: <display>` (D5).
+///
+/// A registered fault variant (`IoFault.NotFound { .. }`) leads with its stable
+/// code, exactly as the runner prefixes it, so the abort exits with the fault's
+/// sysexits class instead of the program-logic class.
+///
+/// # Safety
+///
+/// `record` is a live runtime record.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_abort_record(
+    _arena: *const Arena,
+    record: *const Record,
+) -> ! {
+    flush();
+    let record = unsafe { &*record };
+    let display = record_text(record);
+    let name = text_str(unsafe { text_bytes(record.name) });
+    let code = record
+        .variant
+        .then(|| name.split_once('.'))
+        .flatten()
+        .and_then(|(family, variant)| radix_runtime_contract::fault_codes::fault_code(family, variant));
+    let reason = match code {
+        Some(code) => format!("{code} {display}"),
+        None => display,
+    };
+    let mut stderr = std::io::stderr();
+    let _ = writeln!(stderr, "abort: {reason}");
+    std::process::exit(abort_exit_status(&reason));
+}
+
 /// Report a failed run and exit with the runner's code (D5).
 ///
 /// # Safety
