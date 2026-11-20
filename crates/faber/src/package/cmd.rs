@@ -49,7 +49,6 @@ use super::manifest_build_target_for_input;
 use super::package_host_selection_diagnostic;
 #[cfg(any(feature = "hir-rust", feature = "hir-ts"))]
 use super::read_manifest;
-#[cfg(feature = "mir-llvm")]
 use super::{MANIFEST_FILE, config_with_locale};
 
 /// Adapt compiler-discovered layouts to the command's output-directory policy.

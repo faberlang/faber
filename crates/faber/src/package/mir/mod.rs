@@ -186,14 +186,20 @@ fn device_section_builder(
     };
     let detected_arch = super::device::detected_ptx_target(false);
     // Each kernel's emitted body, by entry: KIR lowering reads them.
-    #[cfg(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm")))]
+    #[cfg(all(
+        feature = "device",
+        any(feature = "mir-metal", feature = "mir-llvm", feature = "kir-ptx")
+    ))]
     let emissions: std::collections::BTreeMap<String, radix_mir::KernelEmission> = program
         .kernels
         .iter()
         .map(|kernel| kernel.entry.clone())
         .zip(emissions)
         .collect();
-    #[cfg(not(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm"))))]
+    #[cfg(not(all(
+        feature = "device",
+        any(feature = "mir-metal", feature = "mir-llvm", feature = "kir-ptx")
+    )))]
     drop(emissions);
     #[allow(
         unused_mut,
@@ -216,7 +222,10 @@ fn device_section_builder(
     )?;
     // The class records of the kernels whose launch KIR owns, for every
     // target a printer is built for (launch ownership).
-    #[cfg(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm")))]
+    #[cfg(all(
+        feature = "device",
+        any(feature = "mir-metal", feature = "mir-llvm", feature = "kir-ptx")
+    ))]
     {
         section.device_program.kir = super::device::row_wire_records(
             &program.kernels,
@@ -1552,7 +1561,10 @@ on the CPU device",
     // Row kernels whose launch KIR owns: printed for the opened device's
     // target, one module per class (launch ownership, design unit 5). A row
     // kernel KIR cannot launch is refused by name; the session still opens.
-    #[cfg(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm")))]
+    #[cfg(all(
+        feature = "device",
+        any(feature = "mir-metal", feature = "mir-llvm", feature = "kir-ptx")
+    ))]
     let kir_units = if matches!(
         backend,
         super::device::DeviceImageBackend::Metal
@@ -1669,8 +1681,8 @@ on the CPU device",
             )
             .map_err(|message| vec![mir_diag(input, message)])?,
         );
-        // User lane kernels join them on Metal: lowered from their emitted
-        // body, with faults delivered through the fault record.
+        // User lane kernels join them on Metal and CUDA: lowered from their
+        // emitted body, with faults delivered through the fault record.
         kir_units.absorb(
             super::device::kir_lane_units(
                 &units,
@@ -1679,7 +1691,11 @@ on the CPU device",
                 &lowered.device_function_metadata,
                 determinism,
                 device,
-                matches!(backend, super::device::DeviceImageBackend::MetalSpanned),
+                matches!(
+                    backend,
+                    super::device::DeviceImageBackend::MetalSpanned
+                        | super::device::DeviceImageBackend::CudaSpanned
+                ),
                 gpu_library.as_deref(),
                 &mut sink,
             )
@@ -1690,7 +1706,10 @@ on the CPU device",
     } else {
         None
     };
-    #[cfg(not(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm"))))]
+    #[cfg(not(all(
+        feature = "device",
+        any(feature = "mir-metal", feature = "mir-llvm", feature = "kir-ptx")
+    )))]
     drop((device, emissions, gpu_library, deterministic_kernels));
     let image_kernel_count = u64::try_from(units.len()).unwrap_or(u64::MAX);
     let dispatcher_start = Instant::now();
@@ -1750,7 +1769,10 @@ on the CPU device",
         .borrow_mut()
         .set_partition_facts(read_maps, identity_sums);
     dispatcher.borrow_mut().set_reduce_fusions(fusions);
-    #[cfg(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm")))]
+    #[cfg(all(
+        feature = "device",
+        any(feature = "mir-metal", feature = "mir-llvm", feature = "kir-ptx")
+    ))]
     if let Some(kir_units) = kir_units {
         dispatcher.borrow_mut().set_kir_units(kir_units);
     }
