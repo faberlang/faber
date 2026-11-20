@@ -1408,6 +1408,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     ) -> Result<Scalar, String> {
         // Operand-origin policy does not change the kernel's arithmetic instructions.
         let op = op.without_word_route();
+        if let Some(compared) = self.d64_literal_compare(op, lhs, rhs)? {
+            return Ok(compared);
+        }
         let (a, a_carrier) = self.eval_operand(lhs)?;
         let (b, b_carrier) = self.eval_operand(rhs)?;
         match (a_carrier, b_carrier) {
@@ -1431,6 +1434,47 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 "kernel body mixed operands {op:?} {a_carrier:?} {b_carrier:?}"
             )),
         }
+    }
+
+    /// A comparison between a stored d64 and a numeric literal. MIR does not join a comparison
+    /// literal to the d64 carrier, so the literal scales to the scale-eight mantissa here and
+    /// the two compare as plain signed integers. `None` when this is not such a comparison.
+    fn d64_literal_compare(
+        &mut self,
+        op: MirBinOp,
+        lhs: &MirOperand,
+        rhs: &MirOperand,
+    ) -> Result<Option<Scalar>, String> {
+        let cc = match op {
+            MirBinOp::Eq => IntCC::Equal,
+            MirBinOp::NotEq => IntCC::NotEqual,
+            MirBinOp::Lt => IntCC::SignedLessThan,
+            MirBinOp::Gt => IntCC::SignedGreaterThan,
+            MirBinOp::LtEq => IntCC::SignedLessThanOrEqual,
+            MirBinOp::GtEq => IntCC::SignedGreaterThanOrEqual,
+            _ => return Ok(None),
+        };
+        let (left, right) = match (scaled_d64_literal(lhs), scaled_d64_literal(rhs)) {
+            (None, Some(scaled)) if self.operand_is_d64(lhs)? => {
+                let (a, carrier) = self.eval_operand(lhs)?;
+                if carrier != Carrier::Int {
+                    return Ok(None);
+                }
+                (a, self.builder.ins().iconst(types::I64, scaled))
+            }
+            (Some(scaled), None) if self.operand_is_d64(rhs)? => {
+                let (b, carrier) = self.eval_operand(rhs)?;
+                if carrier != Carrier::Int {
+                    return Ok(None);
+                }
+                (self.builder.ins().iconst(types::I64, scaled), b)
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some((
+            self.builder.ins().icmp(cc, left, right),
+            Carrier::Bool,
+        )))
     }
 
     /// d64 multiplication and division operate on scale-eight carriers. Form
@@ -2311,6 +2355,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let [operand] = conversion_args else {
             return Err("kernel conversion arity".to_owned());
         };
+        if is_d64(self.types, conversion.source_ty) || is_d64(self.types, conversion.target_ty) {
+            return self.lower_d64_convert(destination, conversion, operand);
+        }
         let (value, carrier) = self.eval_operand(operand)?;
         let destination = destination.ok_or("kernel conversion without destination")?;
         let (computed, computed_carrier) = match (source, target, carrier) {
@@ -2346,6 +2393,126 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             _ => return Err("kernel conversion family".to_owned()),
         };
         self.store_slot(destination, computed, computed_carrier)
+    }
+
+    /// A conversion with a d64 end. A stored d64 is its scale-eight mantissa, so an integer
+    /// enters by scaling up (a product outside the carrier is the arithmetic fault) and leaves
+    /// by rounding the mantissa to scale zero by the authored mode, range-checking the target
+    /// width, and taking the recovery or the checked fault. A d64 to d64 store is a copy. A
+    /// float end has no native form and declines by name rather than reading the mantissa.
+    fn lower_d64_convert(
+        &mut self,
+        destination: Option<&MirPlace>,
+        conversion: &MirConversion,
+        operand: &MirOperand,
+    ) -> Result<(), String> {
+        let source_d64 = is_d64(self.types, conversion.source_ty);
+        let target_d64 = is_d64(self.types, conversion.target_ty);
+        let destination = destination.ok_or("kernel conversion without destination")?;
+        let (value, carrier) = self.eval_operand(operand)?;
+        if carrier != Carrier::Int {
+            return Err("kernel d64 conversion with a non-integer end".to_owned());
+        }
+        if source_d64 && target_d64 {
+            return self.store_slot(destination, value, Carrier::Int);
+        }
+        if target_d64 {
+            if conversion.recovery.is_some() || !conversion.params.is_empty() {
+                return Err("kernel d64 conversion with a recovery or parameters".to_owned());
+            }
+            let scale = self.builder.ins().iconst(types::I64, 100_000_000);
+            let unsigned = type_is_unsigned(self.types, conversion.source_ty);
+            let (product, overflow) = if unsigned {
+                let (product, overflow) = self.builder.ins().umul_overflow(value, scale);
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let negative = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::SignedLessThan, product, zero);
+                let overflow = self.builder.ins().bor(overflow, negative);
+                (product, overflow)
+            } else {
+                self.builder.ins().smul_overflow(value, scale)
+            };
+            self.branch_if(overflow, self.fatal_arithmetic);
+            return self.store_slot(destination, product, Carrier::Int);
+        }
+        let width = match self.types.get(conversion.target_ty.semantic_id()) {
+            SemanticType::SizedNumeric(Primitive::Numerus, width)
+            | SemanticType::SaturatingWord(width) => Some(*width),
+            SemanticType::ModularWord(_) => None,
+            _ => return Err("kernel d64 conversion to a non-integer".to_owned()),
+        };
+        let mode = rounding_mode(self.interner, &conversion.params);
+        let scale = self.builder.ins().iconst(types::I64, 100_000_000);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let one = self.builder.ins().iconst(types::I64, 1);
+        let quotient = self.builder.ins().sdiv(value, scale);
+        let rest = self.builder.ins().srem(value, scale);
+        let rest_negative = self.builder.ins().icmp(IntCC::SignedLessThan, rest, zero);
+        let rest_positive = self
+            .builder
+            .ins()
+            .icmp(IntCC::SignedGreaterThan, rest, zero);
+        let negative_step = self.builder.ins().ineg(one);
+        let rounded = match mode {
+            Rounding::Trunc => quotient,
+            Rounding::Floor => {
+                let step = self
+                    .builder
+                    .ins()
+                    .select(rest_negative, negative_step, zero);
+                self.builder.ins().iadd(quotient, step)
+            }
+            Rounding::Ceil => {
+                let step = self.builder.ins().select(rest_positive, one, zero);
+                self.builder.ins().iadd(quotient, step)
+            }
+            Rounding::HalfEven => {
+                // |rest| < 10^8, so doubling it cannot overflow; a tie moves only an odd quotient.
+                let magnitude = self.builder.ins().iabs(rest);
+                let doubled = self.builder.ins().ishl_imm_u(magnitude, 1);
+                let above = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::SignedGreaterThan, doubled, scale);
+                let tie = self.builder.ins().icmp(IntCC::Equal, doubled, scale);
+                let low_bit = self.builder.ins().band(quotient, one);
+                let odd = self.builder.ins().icmp(IntCC::NotEqual, low_bit, zero);
+                let tie_odd = self.builder.ins().band(tie, odd);
+                let away = self.builder.ins().bor(above, tie_odd);
+                let direction = self.builder.ins().select(rest_negative, negative_step, one);
+                let step = self.builder.ins().select(away, direction, zero);
+                self.builder.ins().iadd(quotient, step)
+            }
+        };
+        let Some(width) = width else {
+            return self.store_slot(destination, rounded, Carrier::Int);
+        };
+        let (low, high) = int_bounds_i64(width);
+        let low = self.builder.ins().iconst(types::I64, low);
+        let high = self.builder.ins().iconst(types::I64, high);
+        let at_least = self
+            .builder
+            .ins()
+            .icmp(IntCC::SignedGreaterThanOrEqual, rounded, low);
+        let at_most = self
+            .builder
+            .ins()
+            .icmp(IntCC::SignedLessThanOrEqual, rounded, high);
+        let fits = self.builder.ins().band(at_least, at_most);
+        let Some(recovery) = conversion.recovery.as_ref() else {
+            let exit = self.checked_exit("kernel d64 to integer without recovery")?;
+            let failed = self.builder.ins().bxor_imm_u(fits, 1);
+            self.branch_if(failed, exit);
+            return self.store_slot(destination, rounded, Carrier::Int);
+        };
+        let (fallback, fallback_carrier) = self.eval_operand(recovery)?;
+        if fallback_carrier != Carrier::Int {
+            return Err("kernel d64 to integer recovery carrier".to_owned());
+        }
+        let selected = self.builder.ins().select(fits, rounded, fallback);
+        self.store_slot(destination, selected, Carrier::Int)
     }
 
     /// Guarded float-to-integer conversion with the mandatory recovery value.
@@ -4195,6 +4362,23 @@ fn type_is_unsigned(table: &TypeTable, ty: MirType) -> bool {
     }
 }
 
+/// A numeric literal as a scale-eight d64 mantissa, the way a stored d64 is read.
+fn scaled_d64_literal(operand: &MirOperand) -> Option<i64> {
+    const SCALE: i64 = 100_000_000;
+    match operand {
+        MirOperand::Constant(MirConstant::Int(value)) => value.checked_mul(SCALE),
+        MirOperand::Constant(MirConstant::UInt(value)) => {
+            i64::try_from(*value).ok()?.checked_mul(SCALE)
+        }
+        MirOperand::Constant(MirConstant::Float(value)) if value.is_finite() => {
+            let scaled = (*value * SCALE as f64).round();
+            (scaled >= -9_223_372_036_854_775_808.0 && scaled < 9_223_372_036_854_775_808.0)
+                .then_some(scaled as i64)
+        }
+        _ => None,
+    }
+}
+
 fn is_d64(table: &TypeTable, ty: MirType) -> bool {
     matches!(
         table.get(ty.semantic_id()),
@@ -4273,6 +4457,21 @@ fn int_bounds_f64(width: NumericWidth) -> (f64, f64) {
         NumericWidth::U32 => (0.0, 4_294_967_296.0),
         NumericWidth::I64 => (-9_223_372_036_854_775_808.0, 9_223_372_036_854_775_808.0),
         _ => (0.0, 18_446_744_073_709_551_616.0),
+    }
+}
+
+/// Inclusive bounds of an integer width in the i64 carrier. A d64 rounded to scale zero is
+/// below 10^11 in magnitude, so a 64-bit unsigned target needs only the sign check.
+fn int_bounds_i64(width: NumericWidth) -> (i64, i64) {
+    match width {
+        NumericWidth::I8 => (i64::from(i8::MIN), i64::from(i8::MAX)),
+        NumericWidth::U8 => (0, i64::from(u8::MAX)),
+        NumericWidth::I16 => (i64::from(i16::MIN), i64::from(i16::MAX)),
+        NumericWidth::U16 => (0, i64::from(u16::MAX)),
+        NumericWidth::I32 => (i64::from(i32::MIN), i64::from(i32::MAX)),
+        NumericWidth::U32 => (0, i64::from(u32::MAX)),
+        NumericWidth::I64 => (i64::MIN, i64::MAX),
+        _ => (0, i64::MAX),
     }
 }
 
