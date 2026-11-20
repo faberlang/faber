@@ -1814,6 +1814,11 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::SparseDensify
                         | MirCollectionOp::SparseNonzeroCount
                         | MirCollectionOp::TensorSliceNd
+                        | MirCollectionOp::TensorSlice
+                        | MirCollectionOp::TensorNorm
+                        | MirCollectionOp::TensorGather
+                        | MirCollectionOp::TensorRope
+                        | MirCollectionOp::TensorRopeHalf
                         | MirCollectionOp::TensorAdd
                         | MirCollectionOp::TensorSub
                         | MirCollectionOp::TensorMul

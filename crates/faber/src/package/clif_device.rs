@@ -1563,6 +1563,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_RANK.name, tensor_rank as *const u8),
         (device::TENSOR_SHAPE.name, tensor_shape as *const u8),
         (device::TENSOR_SLICE_ND.name, tensor_slice_nd as *const u8),
+        (device::TENSOR_SLICE.name, tensor_slice as *const u8),
         (
             device::TENSOR_SHAPE_CHECK.name,
             tensor_shape_check as *const u8,
@@ -2016,6 +2017,7 @@ unsafe extern "C" fn tensor_from_bytes(
 ) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
+    let small_kind = kind;
     let kind = kind_from_code(arena, kind);
     let shape = extents_from_list(arena, shape);
     // SAFETY: caller holds the byte list live for the call.
@@ -2027,7 +2029,15 @@ unsafe extern "C" fn tensor_from_bytes(
         .collect();
     with_bridge(arena, move |state| {
         collect_if_due(arena, state, &[]);
-        match decode_dense_tensor(image, kind, flags & 1 != 0, shape) {
+        // `i8`, `i16` and `u16` decode into the widened `i64` backing: their stored width is a
+        // checked-store property, not a storage one.
+        let decoded = match small_kind {
+            device::TENSOR_KIND_I8 | device::TENSOR_KIND_I16 | device::TENSOR_KIND_U16 => {
+                decode_small_tensor(image, small_kind, flags & 1 != 0, shape)
+            }
+            _ => decode_dense_tensor(image, kind, flags & 1 != 0, shape),
+        };
+        match decoded {
             Ok(tensor) => tensor_handle(state, &Rc::new(RefCell::new(tensor))),
             Err(DenseDecodeError::Length) => 0,
             Err(DenseDecodeError::Strides) => {
@@ -2035,6 +2045,47 @@ unsafe extern "C" fn tensor_from_bytes(
             }
         }
     })
+}
+
+/// Decode a byte image of `i8`, `i16` or `u16` elements into the widened `i64` backing.
+///
+/// A byte count that is not the shape's element count times the element width is a length error,
+/// the same as the dense decoder's.
+fn decode_small_tensor(
+    image: Vec<u8>,
+    code: i64,
+    big_endian: bool,
+    shape: Vec<i64>,
+) -> Result<TensorValue, DenseDecodeError> {
+    let width: usize = if code == device::TENSOR_KIND_I8 { 1 } else { 2 };
+    shape
+        .iter()
+        .try_fold(width, |acc, dim| {
+            usize::try_from(*dim).ok().and_then(|d| acc.checked_mul(d))
+        })
+        .filter(|expected| *expected == image.len())
+        .ok_or(DenseDecodeError::Length)?;
+    let values: Vec<i64> = image
+        .chunks_exact(width)
+        .map(|chunk| match code {
+            device::TENSOR_KIND_I8 => i64::from(i8::from_ne_bytes([chunk[0]])),
+            _ => {
+                let pair = [chunk[0], chunk[1]];
+                let bits = if big_endian {
+                    u16::from_be_bytes(pair)
+                } else {
+                    u16::from_le_bytes(pair)
+                };
+                if code == device::TENSOR_KIND_I16 {
+                    i64::from(bits.cast_signed())
+                } else {
+                    i64::from(bits)
+                }
+            }
+        })
+        .collect();
+    TensorValue::try_contiguous_typed(radix_mir_values::dense::DenseStorage::I64(values), shape)
+        .ok_or(DenseDecodeError::Strides)
 }
 
 /// Read a shape list as extents: every cell a nonnegative integer, or the run ends.
@@ -2731,6 +2782,61 @@ fn lift_operand(arena: &Arena, state: &mut BridgeState, tag: i32, bits: i64) -> 
     LiftOperand::Scalar(cell_value(arena, state, tag, bits))
 }
 
+/// Broadcast a tensor pair whose shapes differ by one leading axis (`[B, D]` with `[D]`).
+///
+/// The lower-rank operand repeats along the new axis, so the pair then has one shape. Equal shapes
+/// and scalar operands pass through; any other unequal pair is the shape mismatch the caller traps.
+fn rank_extend_pair(
+    arena: &Arena,
+    left: LiftOperand,
+    right: LiftOperand,
+) -> (LiftOperand, LiftOperand) {
+    let (
+        LiftOperand::Tensor {
+            shape: left_shape,
+            values: left_values,
+        },
+        LiftOperand::Tensor {
+            shape: right_shape,
+            values: right_values,
+        },
+    ) = (&left, &right)
+    else {
+        return (left, right);
+    };
+    if left_shape == right_shape {
+        return (left, right);
+    }
+    let left_higher = left_shape.len() >= right_shape.len();
+    let (higher_shape, lower_shape, lower_values) = if left_higher {
+        (left_shape, right_shape, right_values)
+    } else {
+        (right_shape, left_shape, left_values)
+    };
+    if higher_shape.len() != lower_shape.len() + 1 || lower_shape[..] != higher_shape[1..] {
+        trap(arena, "tensor method shape mismatch");
+    }
+    let count = if left_higher {
+        left_values.len()
+    } else {
+        right_values.len()
+    };
+    if lower_values.is_empty() && count != 0 {
+        trap(arena, "tensor method shape mismatch");
+    }
+    let expanded = LiftOperand::Tensor {
+        shape: higher_shape.clone(),
+        values: (0..count)
+            .map(|index| lower_values[index % lower_values.len()].clone())
+            .collect(),
+    };
+    if left_higher {
+        (left, expanded)
+    } else {
+        (expanded, right)
+    }
+}
+
 /// One operand's float series; an integer scalar or cell converts by value.
 fn lift_floats(arena: &Arena, operand: &LiftOperand, count: usize) -> Vec<f64> {
     match operand {
@@ -3124,6 +3230,7 @@ unsafe extern "C" fn tensor_method(
         } else {
             lift_operand(arena, state, right_tag, right_bits)
         };
+        let (left, right) = rank_extend_pair(arena, left, right);
         let shape = match (&left, &right) {
             (LiftOperand::Tensor { shape: left, .. }, LiftOperand::Tensor { shape: right, .. }) => {
                 if left != right {
@@ -3949,6 +4056,46 @@ unsafe extern "C" fn tensor_slice_nd(
             &inclusives,
         )
         .unwrap_or_else(|message| trap(arena, message));
+        tensor_handle(state, &Rc::new(RefCell::new(view)))
+    })
+}
+
+/// A storage-sharing window over axis zero: `[start, end)` stepped by `step`.
+///
+/// The generated caller has checked the bounds and the step; an empty window keeps the source
+/// offset, so a window at the end of the axis reads nothing past the backing.
+///
+/// # Safety
+/// `handle` is a bridge tensor and `arena` is the run's live root arena.
+unsafe extern "C" fn tensor_slice(
+    arena: *const Arena,
+    handle: i64,
+    start: i64,
+    end: i64,
+    step: i64,
+) -> i64 {
+    // SAFETY: the running image owns this arena throughout the call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        collect_if_due(arena, state, &[handle]);
+        let tensor = lookup_tensor(arena, state, handle);
+        let borrow = tensor.borrow();
+        let rank = borrow.shape.len();
+        if rank == 0 {
+            trap(arena, "tensor slice requires rank at least one");
+        }
+        let (start, end) = if start == end { (0, 0) } else { (start, end) };
+        let mut starts = vec![0; rank];
+        let mut ends = borrow.shape.clone();
+        let mut steps = vec![1; rank];
+        starts[0] = start;
+        ends[0] = end;
+        steps[0] = step;
+        let keeps = vec![true; rank];
+        let inclusives = vec![false; rank];
+        let view = slice_tensor_view(&borrow, &starts, &ends, &steps, &keeps, &inclusives)
+            .unwrap_or_else(|message| trap(arena, message));
+        drop(borrow);
         tensor_handle(state, &Rc::new(RefCell::new(view)))
     })
 }

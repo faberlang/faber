@@ -2148,6 +2148,31 @@ fn f16_to_f32(bits: u16) -> f32 {
     if negative { -magnitude } else { magnitude }
 }
 
+/// The `f64` carrier bits of a binary32 pattern. A NaN keeps its sign and its whole payload,
+/// quiet bit included, so a signaling NaN is not quieted on the way in; the hardware widening
+/// would set the quiet bit.
+fn f32_pattern_to_carrier_bits(pattern: u32) -> u64 {
+    let wide = f32::from_bits(pattern);
+    if wide.is_nan() {
+        let sign = u64::from(pattern >> 31) << 63;
+        return sign | (0x7ff_u64 << 52) | (u64::from(pattern & 0x007f_ffff) << 29);
+    }
+    f64::from(wide).to_bits()
+}
+
+/// The binary32 pattern of an `f64` carrier, the inverse of [`f32_pattern_to_carrier_bits`]: a NaN
+/// keeps its sign and payload bits instead of being quieted.
+#[allow(clippy::cast_possible_truncation)]
+fn carrier_bits_to_f32_pattern(bits: u64) -> u32 {
+    let value = f64::from_bits(bits);
+    if value.is_nan() {
+        let sign = ((bits >> 63) as u32) << 31;
+        let payload = ((bits >> 29) & 0x007f_ffff) as u32;
+        return sign | 0x7f80_0000 | if payload == 0 { 0x0040_0000 } else { payload };
+    }
+    (value as f32).to_bits()
+}
+
 /// The `b16` pattern of an `f16` value held as `f64`; a NaN keeps its sign
 /// and top payload bits and never collapses to infinity.
 #[unsafe(no_mangle)]
@@ -2803,7 +2828,9 @@ pub unsafe extern "C" fn __faber_clif_v1_abort_record(
         .variant
         .then(|| name.split_once('.'))
         .flatten()
-        .and_then(|(family, variant)| radix_runtime_contract::fault_codes::fault_code(family, variant));
+        .and_then(|(family, variant)| {
+            radix_runtime_contract::fault_codes::fault_code(family, variant)
+        });
     let reason = match code {
         Some(code) => format!("{code} {display}"),
         None => display,
@@ -3302,12 +3329,12 @@ pub unsafe extern "C" fn __faber_clif_v1_list_read_scalar(
         }
     }
     if flags & 4 != 0 {
-        let value = if width == 4 {
-            widen_f32_bits(pattern as u32)
+        let bits = if width == 4 {
+            f32_pattern_to_carrier_bits(pattern as u32)
         } else {
-            f64::from_bits(pattern)
+            pattern
         };
-        return value.to_bits() as i64;
+        return bits as i64;
     }
     if flags & 2 != 0 && width < 8 {
         let shift = 64 - 8 * width as u32;
@@ -3328,7 +3355,7 @@ pub extern "C" fn __faber_clif_v1_scalar_bytes(
 ) -> *mut List {
     let width = usize::try_from(width).unwrap_or(0).min(8);
     let pattern = if flags & 4 != 0 && width == 4 {
-        u64::from(narrow_f64_bits(bits as u64))
+        u64::from(carrier_bits_to_f32_pattern(bits as u64))
     } else {
         bits as u64
     };
@@ -3353,32 +3380,6 @@ fn round_shift_right_even(value: u64, shift: u32) -> u64 {
     let remainder = value & remainder_mask;
     let halfway = 1_u64 << (shift - 1);
     retained + u64::from(remainder > halfway || (remainder == halfway && retained & 1 != 0))
-}
-
-/// Convert an `f64` to its nearest-even binary32 representation without a narrowing cast.
-/// The `f64` carrying a binary32 pattern. A NaN keeps its sign and significand, so a signaling
-/// NaN stays signaling (hardware widening sets the quiet bit).
-fn widen_f32_bits(bits: u32) -> f64 {
-    let value = f32::from_bits(bits);
-    if !value.is_nan() {
-        return f64::from(value);
-    }
-    let sign = u64::from(bits >> 31) << 63;
-    let significand = u64::from(bits & 0x007f_ffff) << 29;
-    f64::from_bits(sign | 0x7ff0_0000_0000_0000 | significand)
-}
-
-/// The binary32 pattern of an `f64` carrier. A NaN moves its sign and significand fields, so a
-/// signaling NaN keeps its payload (hardware narrowing sets the quiet bit); a significand that
-/// would shift away keeps the quiet bit so the pattern stays a NaN.
-fn narrow_f64_bits(bits: u64) -> u32 {
-    let value = f64::from_bits(bits);
-    if !value.is_nan() {
-        return (value as f32).to_bits();
-    }
-    let sign = u32::try_from(bits >> 63).unwrap_or_default() << 31;
-    let significand = u32::try_from((bits >> 29) & 0x007f_ffff).unwrap_or_default();
-    sign | 0x7f80_0000 | if significand == 0 { 0x0040_0000 } else { significand }
 }
 
 fn f64_to_f32_bits(value: f64) -> u32 {
@@ -3463,7 +3464,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_encode_bytes(
     let mut out: Vec<(i32, i64)> = Vec::new();
     for &(_, bits) in &unsafe { list_ref(list) }.items {
         let pattern = if flags & 4 != 0 && width == 4 {
-            u64::from(f64_to_f32_bits(f64::from_bits(bits.cast_unsigned())))
+            u64::from(carrier_bits_to_f32_pattern(bits.cast_unsigned()))
         } else {
             bits.cast_unsigned()
         };
@@ -3764,7 +3765,13 @@ pub unsafe extern "C" fn __faber_clif_v1_list_rewidth(
             }
             let shift = 64 - 8 * u32::try_from(to).unwrap_or(8);
             match kind {
+                3 if to == 4 => (
+                    TAG_FLOAT32,
+                    f32_pattern_to_carrier_bits(pattern as u32) as i64,
+                ),
+                3 => (TAG_FLOAT, pattern as i64),
                 2 => (TAG_INT, ((pattern << shift) as i64) >> shift),
+                1 if to == 8 => (TAG_U64, pattern as i64),
                 1 => (TAG_INT, pattern as i64),
                 _ => (raw_tag, pattern as i64),
             }

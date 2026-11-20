@@ -851,16 +851,10 @@ impl Validator<'_, '_> {
             if types.index_equals(*expected_dim, *actual_dim) {
                 continue;
             }
-            let (parameter, formal_axis, element) = match types.get_index(*expected_dim) {
-                IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
-                    parameter,
-                    axis: formal_axis,
-                }) => (*parameter, *formal_axis, false),
-                IndexExpr::Runtime(RuntimeExtentId::FunctionParameterElementAxis {
-                    parameter,
-                    axis: formal_axis,
-                }) => (*parameter, *formal_axis, true),
-                _ => return false,
+            let Some((parameter, formal_axis, element, derived)) =
+                formal_axis_of(types, *expected_dim)
+            else {
+                return false;
             };
             // The formal names this argument's own axis only when both are the same kind of
             // carrier: a list's element axis for a list argument, a tensor axis for a tensor.
@@ -876,7 +870,7 @@ impl Validator<'_, '_> {
             else {
                 return false;
             };
-            if !types.index_equals(carrier, *actual_dim) {
+            if !derived && !types.index_equals(carrier, *actual_dim) {
                 return false;
             }
             wildcard = true;
@@ -1381,6 +1375,32 @@ fn shape_expr_uses_witness(expression: &MirShapeExpr, witness: &MirShapeExpr) ->
             }
             _ => false,
         }
+}
+
+/// The formal axis a callee's parameter dimension is built on, and whether it is derived.
+///
+/// A bare `FunctionParameterAxis` (or element axis) is the axis itself. An affine offset or exact
+/// division over one (`N + 2`, `D / 2`) is derived from it: the callee's entry check relates the
+/// argument's extent to the formal axis, so the call site holds no static extent to compare.
+/// Returns `(parameter, axis, element, derived)`; any other term has no formal axis.
+fn formal_axis_of(types: &TypeTable, index: IndexId) -> Option<(u32, u32, bool, bool)> {
+    match types.get_index(index) {
+        IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis { parameter, axis }) => {
+            Some((*parameter, *axis, false, false))
+        }
+        IndexExpr::Runtime(RuntimeExtentId::FunctionParameterElementAxis { parameter, axis }) => {
+            Some((*parameter, *axis, true, false))
+        }
+        IndexExpr::Affine { base, .. } => {
+            let (parameter, axis, element, _) = formal_axis_of(types, *base)?;
+            Some((parameter, axis, element, true))
+        }
+        IndexExpr::Divide { numerator, divisor } if *divisor != 0 => {
+            let (parameter, axis, element, _) = formal_axis_of(types, *numerator)?;
+            Some((parameter, axis, element, true))
+        }
+        _ => None,
+    }
 }
 
 /// Whether an index is transitively built on a runtime extent: affine offsets

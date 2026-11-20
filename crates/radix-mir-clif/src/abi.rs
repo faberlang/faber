@@ -1041,7 +1041,7 @@ pub const LIST_TO_SET: RuntimeSymbol = RuntimeSymbol {
 /// the byte string they spell: (list, from bits, to bits, flags) -> list, or
 /// null when the bytes do not divide into whole target elements. Flag 1 is
 /// big-endian; bits 1 and 2 give the target kind (0 raw bits, 1 unsigned, 2
-/// signed). Both widths must be one of 8, 16, 32 or 64; invalid widths can panic
+/// signed, 3 IEEE float at 32 or 64 bits). Both widths must be one of 8, 16, 32 or 64; invalid widths can panic
 /// inside the runtime rather than produce a conversion refusal.
 pub const LIST_REWIDTH: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_rewidth",
@@ -2054,7 +2054,10 @@ pub mod device {
     };
     /// Row operations: (handle, op, axis, epsilon, gamma/target handle, beta handle)
     /// -> tensor handle, or binary64 bits for cross entropy. Ops: 0 softmax, 1 causal
-    /// softmax, 2 RMS normalization, 3 layer normalization, 4 cross entropy.
+    /// softmax, 2 RMS normalization, 3 layer normalization, 4 cross entropy, 5 Euclidean
+    /// norm (binary64 bits), 6 row gather (`gamma` is the id tensor), 7 and 8 rotary
+    /// embedding of consecutive and half-split pairs (`axis` is the rotated width, `gamma`
+    /// the cosine/sine table).
     pub const TENSOR_ROWS: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_rows",
         params: &[I64, I64, I64, F64, I64, I64],
@@ -2081,6 +2084,14 @@ pub mod device {
     pub const TENSOR_EMPTY: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_empty",
         params: &[],
+        ret: Some(I64),
+    };
+    /// Embedder-only symbol (not part of the object runtime table).
+    /// Storage-sharing axis-zero window: (tensor, start, end, step) -> handle. The caller has
+    /// checked `0 <= start <= end <= extent` and a positive step.
+    pub const TENSOR_SLICE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_slice",
+        params: &[I64, I64, I64, I64],
         ret: Some(I64),
     };
     /// Embedder-only symbol (not part of the object runtime table).
@@ -2342,6 +2353,7 @@ pub mod device {
             TENSOR_TRANSPOSE.name,
             TENSOR_MATERIALIZE.name,
             TENSOR_SLICE_ND.name,
+            TENSOR_SLICE.name,
             DEVICE_CALL.name,
             DEVICE_TRY_CALL.name,
         ]

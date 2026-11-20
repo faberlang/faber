@@ -435,7 +435,7 @@ pub(crate) enum Seq {
     Retag { tag: i64, capacity: Option<u64> },
     /// A list regrouped at another element width through its bytes, in the
     /// byte order of the conversion's `via` hint; `kind` is the target
-    /// element kind (0 raw bits, 1 unsigned, 2 signed). `from` and `to` are widths in bits.
+    /// element kind (0 raw bits, 1 unsigned, 2 signed, 3 IEEE float). `from` and `to` are widths in bits.
     Rewidth { from: u32, to: u32, kind: i64 },
     /// A list of bytes read as one scalar in the byte order of the
     /// conversion's `via` hint; the list must hold exactly `bytes` bytes.
@@ -677,7 +677,7 @@ pub(crate) struct BytesTensor {
 /// Plan `list<b8> ↦ tensor<E, dims>`: the bytes of the list are the tensor's row-major elements.
 ///
 /// Only a dense element with a bridge carrier takes this route (`f32`, `f64`, `i32`, `i64`, `u8`,
-/// `u32`, `u64`); the small boxed integers, booleans and records stay declined by name. The source
+/// `u32`, `u64`, and the small `i8`, `i16`, `u16`); booleans and records stay declined by name. The source
 /// is any byte list: unbounded, bounded, or the opaque byte type.
 pub(crate) fn bytes_tensor_conversion(
     table: &TypeTable,
@@ -691,10 +691,20 @@ pub(crate) fn bytes_tensor_conversion(
     let Type::Tensor(element, _) = resolve(table, target) else {
         return None;
     };
-    let kind = super::dense_kind_code(table, *element)?;
+    // The small integer widths have no dense kind of their own: the bridge decodes them into
+    // the widened `i64` backing under their own codes.
+    let kind = match resolve(table, *element) {
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8) => abi::device::TENSOR_KIND_I8,
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I16) => abi::device::TENSOR_KIND_I16,
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16) => abi::device::TENSOR_KIND_U16,
+        _ => super::dense_kind_code(table, *element)?,
+    };
     (kind != abi::device::DENSE_KIND_BOOL).then_some(BytesTensor {
         kind,
-        wide: kind != abi::device::DENSE_KIND_U8,
+        wide: !matches!(
+            kind,
+            abi::device::DENSE_KIND_U8 | abi::device::TENSOR_KIND_I8
+        ),
     })
 }
 
@@ -888,10 +898,22 @@ fn bits_cell(table: &TypeTable, id: TypeId) -> Option<(u32, i64)> {
     })
 }
 
+/// A regrouped element's width in bits and kind: [`bits_cell`]'s kinds, plus a 64-bit unsigned
+/// (kind 1, tagged as a `u64` cell) and the IEEE floats (kind 3). Only a target element may be
+/// one of these extras: a read of their cells would not give back the byte pattern.
+fn bits_target_cell(table: &TypeTable, id: TypeId) -> Option<(u32, i64)> {
+    match resolve(table, id) {
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64) => Some((64, 1)),
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Some((32, 3)),
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => Some((64, 3)),
+        _ => bits_cell(table, id),
+    }
+}
+
 /// A width change between element kinds where one side is raw bits.
 fn rewidth(table: &TypeTable, source: TypeId, target_element: TypeId) -> Option<Seq> {
     let (from, from_kind) = bits_cell(table, list_element(table, source)?)?;
-    let (to, kind) = bits_cell(table, target_element)?;
+    let (to, kind) = bits_target_cell(table, target_element)?;
     (from != to && (from_kind == 0 || kind == 0)).then_some(Seq::Rewidth { from, to, kind })
 }
 
@@ -2376,6 +2398,13 @@ impl FunctionLower<'_, '_> {
                     rep @ (Rep::Int | Rep::Float | Rep::Bool | Rep::Text | Rep::Char) => {
                         let tag = Self::element_tag(rep)?;
                         (self.builder.ins().iconst(types::I32, tag), bits)
+                    }
+                    // An instant travels as its RFC 3339 wire text.
+                    Rep::Ins => {
+                        let text = self
+                            .call_runtime(&abi::INS_TEXT, &[bits])?
+                            .ok_or_else(|| Decline::new("struct json instant text result"))?;
+                        (self.builder.ins().iconst(types::I32, abi::TAG_TEXT), text)
                     }
                     _ => return Err(Decline::new("struct json field kind")),
                 },

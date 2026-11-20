@@ -1521,6 +1521,10 @@ pub(super) fn build_nominal_remap(
 /// Returns a message when a known home identity cannot resolve the parent enum or its named child.
 /// `lower` reports it as `package_mir_variant_identity_unknown`; success may still be a partial
 /// map.
+///
+/// The second map carries each resolved parent enum's source `DefId` to the entry's. An enum that
+/// the source analysis never interned as a type has no `nominal_map` entry, yet its variants'
+/// parent metadata still has to land on the entry's enum.
 pub(super) fn build_variant_remap(
     source_interner: &Interner,
     source_resolver: &Resolver,
@@ -1528,8 +1532,9 @@ pub(super) fn build_variant_remap(
     source_exports: &BTreeSet<String>,
     entry: &AnalyzedModule,
     shared_nominals: &HashMap<(InterfaceNominalKind, String), TypeId>,
-) -> Result<HashMap<DefId, DefId>, String> {
+) -> Result<(HashMap<DefId, DefId>, HashMap<DefId, DefId>), String> {
     let mut map = HashMap::new();
+    let mut enum_map = HashMap::new();
     let mut target_interner = entry.interner.clone();
     for (variant_def, enum_def) in source_resolver.variant_parents_all() {
         let Some(variant_symbol) = source_resolver.get_symbol(variant_def) else {
@@ -1588,6 +1593,7 @@ pub(super) fn build_variant_remap(
         if let Some(entry_variant_def) = entry.resolver.variant_child(entry_enum_def, variant_name)
         {
             map.insert(variant_def, entry_variant_def);
+            enum_map.insert(enum_def, entry_enum_def);
         } else if enum_home
             .as_ref()
             .is_some_and(|identity| entry.resolver.canonical_identity_known(identity))
@@ -1597,7 +1603,7 @@ pub(super) fn build_variant_remap(
             ));
         }
     }
-    Ok(map)
+    Ok((map, enum_map))
 }
 
 /// The struct, enum and interface definitions a module declares itself, read from its HIR.

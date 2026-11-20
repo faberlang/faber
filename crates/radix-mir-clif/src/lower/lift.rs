@@ -170,7 +170,7 @@ impl FunctionLower<'_, '_> {
             } else {
                 (rep, false)
             };
-            if !matches!(rep, Rep::Int | Rep::Float | Rep::Bool) {
+            if !matches!(rep, Rep::Int | Rep::Float | Rep::Bool | Rep::Dec) {
                 return Err(Decline::new(format!("list lift over {rep:?} elements")));
             }
             operands.push(Operand {
@@ -258,6 +258,30 @@ impl FunctionLower<'_, '_> {
             (Lift::Negate, [(value, Rep::Int)]) => {
                 let zero = self.builder.ins().iconst(types::I64, 0);
                 Ok((self.checked_sub(zero, *value)?, Rep::Int))
+            }
+            (Lift::Negate, [(value, Rep::Dec)]) => {
+                let negated = self
+                    .call_runtime(&abi::DEC_NEG, &[*value])?
+                    .ok_or_else(|| Decline::new("decimal negation result"))?;
+                Ok((negated, Rep::Dec))
+            }
+            (Lift::Binary(op), [(a, Rep::Dec), (b, Rep::Dec)])
+                if matches!(
+                    op,
+                    MirBinOp::Add
+                        | MirBinOp::Sub
+                        | MirBinOp::Mul
+                        | MirBinOp::Div
+                        | MirBinOp::Mod
+                        | MirBinOp::Eq
+                        | MirBinOp::NotEq
+                        | MirBinOp::Lt
+                        | MirBinOp::Gt
+                        | MirBinOp::LtEq
+                        | MirBinOp::GtEq
+                ) =>
+            {
+                self.dec_binary(op, (*a, Rep::Dec), (*b, Rep::Dec))
             }
             (Lift::Negate, [(value, Rep::Float)]) => {
                 Ok((self.builder.ins().fneg(*value), Rep::Float))
@@ -371,6 +395,15 @@ impl FunctionLower<'_, '_> {
                 } else {
                     Ok(value)
                 }
+            }
+            Rep::Dec => {
+                let site = radix_hir::HirStoreSite {
+                    kind: radix_hir::HirStoreKind::Element,
+                    slot: None,
+                    inferred_from: None,
+                    inferred_text: None,
+                };
+                self.decimal_store(&site, value)
             }
             _ => Ok(value),
         }

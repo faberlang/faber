@@ -1098,7 +1098,7 @@ pub(super) fn lower_package_units<'a>(
             }
         };
         // Variants need their own canonical destinations alongside nominal types.
-        let variant_remap = match build_variant_remap(
+        let (variant_remap, enum_def_remap) = match build_variant_remap(
             &unit.analysis.interner,
             &unit.analysis.resolver,
             unit.file_interface.identity.as_ref(),
@@ -1106,7 +1106,7 @@ pub(super) fn lower_package_units<'a>(
             &entry.analysis,
             &shared_nominals,
         ) {
-            Ok(remap) => remap,
+            Ok(remaps) => remaps,
             Err(message) => {
                 return Err(vec![mir_issue_diag(
                     &unit_path,
@@ -1178,6 +1178,9 @@ pub(super) fn lower_package_units<'a>(
         // def, so leftover unions ride the same (kind, name) remap instead of
         // intern-colliding on source-local DefIds.
         let mut nominal_def_remap = build_nominal_def_remap(&nominal_map, &entry.analysis.types);
+        for (source_enum, entry_enum) in &enum_def_remap {
+            nominal_def_remap.entry(*source_enum).or_insert(*entry_enum);
+        }
         let (program_structs, program_variants) = lowered_aggregate_defs(&lowered);
         complete_def_remap(
             &mut nominal_def_remap,
@@ -1378,7 +1381,7 @@ pub(super) fn lower_package_units<'a>(
                     }
                 };
                 // Variants need their own canonical destinations alongside nominal types.
-                let variant_remap = match build_variant_remap(
+                let (variant_remap, enum_def_remap) = match build_variant_remap(
                     &analysis.interner,
                     &analysis.resolver,
                     source_identity.as_ref(),
@@ -1386,7 +1389,7 @@ pub(super) fn lower_package_units<'a>(
                     &entry.analysis,
                     &shared_nominals,
                 ) {
-                    Ok(remap) => remap,
+                    Ok(remaps) => remaps,
                     Err(message) => {
                         diagnostics.push(mir_issue_diag(
                             &library.path,
@@ -1469,6 +1472,9 @@ pub(super) fn lower_package_units<'a>(
                 let source_interner = lowered.interner.clone();
                 let mut nominal_def_remap =
                     build_nominal_def_remap(&nominal_map, &entry.analysis.types);
+                for (source_enum, entry_enum) in &enum_def_remap {
+                    nominal_def_remap.entry(*source_enum).or_insert(*entry_enum);
+                }
                 let (program_structs, program_variants) = lowered_aggregate_defs(&lowered);
                 complete_def_remap(
                     &mut nominal_def_remap,

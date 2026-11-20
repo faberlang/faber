@@ -2872,6 +2872,9 @@ pub struct FunctionBuilder<'a> {
     /// fields lands in that copy and the store of the whole element back into the tensor finishes
     /// the write. `None` outside an assignment target.
     element_writebacks: Option<Vec<ElementWriteback>>,
+    /// Class constants whose initializers are being lowered inline, innermost last. A constant
+    /// that reaches itself through its own initializer is refused instead of recursing forever.
+    static_field_stack: Vec<(DefId, Symbol)>,
     /// `var` locals of this body that closures capture and that are rebound somewhere: their
     /// storage is a shared cell because unmarked closures share the enclosing scope.
     shared_bindings: FxHashSet<DefId>,
@@ -2966,6 +2969,7 @@ impl<'a> FunctionBuilder<'a> {
             captured_bindings: FxHashMap::default(),
             captured_binding_metadata: FxHashMap::default(),
             element_writebacks: None,
+            static_field_stack: Vec::new(),
             shared_bindings: FxHashSet::default(),
             shared_cells: FxHashMap::default(),
             size_params: FxHashMap::default(),
