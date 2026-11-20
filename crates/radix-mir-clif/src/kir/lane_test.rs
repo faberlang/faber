@@ -14,7 +14,8 @@ use super::{ClifPrinter, compile_lane_stage};
 use crate::kernel::abi::{self, PackedArgRepr};
 use radix_kir::build::expr::{
     self, add, bit_and, bit_not, bit_or, bit_xor, convert, convert_with, div, fma, ge, gt, lit_f32,
-    lit_f64, lit_i32, lit_int, lit_u32, lt, math1, mul, neg, rem, select, shl, shr, sub, thread_x,
+    lit_f64, lit_i32, lit_int, lit_u32, lt, math1, math2, mul, neg, rem, select, shl, shr, sub,
+    thread_x,
 };
 use radix_kir::build::{KernelBuilder, ProgramBuilder};
 use radix_kir::ir::{MathFn, Rounding, StorePolicy};
@@ -267,6 +268,40 @@ fn float_arithmetic_comparison_and_math_match_the_oracle() {
         .with_buffer("x", f32_buffer(&f32_ramp(8)))
         .with_buffer("out", Buffer::zeroed(ScalarType::F32, 8))
         .with_buffer("flags", Buffer::zeroed(ScalarType::U32, 8));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+#[test]
+fn fmod_keeps_the_dividend_sign_and_matches_the_oracle() {
+    let mut k = KernelBuilder::new("fmod");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::F32, Access::Read);
+    let y = k.buffer("y", ScalarType::F32, Access::Read);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let wide = k.buffer("wide", ScalarType::F64, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let a = x.load(i.clone());
+    let b = y.load(i.clone());
+    k.store(out.at(i.clone()), math2(MathFn::Fmod, a.clone(), b.clone()));
+    let widen = |e| radix_kir::Expr::Convert {
+        value: Box::new(e),
+        to: ScalarType::F64,
+        policy: StorePolicy::Plain,
+        rounding: Rounding::NearestEven,
+    };
+    k.store(wide.at(i), math2(MathFn::Fmod, widen(a), widen(b)));
+    let program = one_stage(k.finish(), grid(8));
+    let memory = Memory::new()
+        .with_buffer(
+            "x",
+            f32_buffer(&[5.5, -5.5, 5.5, -5.5, 0.0, 7.0, -0.0, 9.0]),
+        )
+        .with_buffer(
+            "y",
+            f32_buffer(&[2.0, 2.0, -2.0, -2.0, 3.0, f32::INFINITY, 4.0, 4.0]),
+        )
+        .with_buffer("out", Buffer::zeroed(ScalarType::F32, 8))
+        .with_buffer("wide", Buffer::zeroed(ScalarType::F64, 8));
     assert_matches_oracle(&program, &memory, &whole(&program));
 }
 
