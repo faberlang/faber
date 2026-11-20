@@ -92,7 +92,9 @@ pub(super) fn native(program: &Program, memory: &Memory, chunks: &[(u32, u32)]) 
                 bytes.extend(end.to_le_bytes());
                 (bytes, false, None)
             }
-            BindingSource::FaultRecord => panic!("a CPU stage binds no device fault record"),
+            // A stage that reports a fault site binds the record; the body never touches it
+            // (the native boundary writes it from the status).
+            BindingSource::FaultRecord => (vec![0u8; 16], false, None),
             BindingSource::Scratch(name) => (
                 memory.buffers[name].bytes().to_vec(),
                 true,
@@ -559,6 +561,85 @@ fn raw_bits_act_at_their_width() {
         .with_buffer("moved", Buffer::zeroed(ScalarType::B8, 8))
         .with_buffer("order", Buffer::zeroed(ScalarType::U32, 8));
     assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+#[test]
+fn bitcast_moves_a_float_and_its_pattern_and_a_shift_at_the_width_gives_zeros() {
+    use radix_kir::ir::{ArithOp, Expr};
+    let mut k = KernelBuilder::new("pattern");
+    k.lane_domain();
+    let f = k.buffer("f", ScalarType::F32, Access::Read);
+    let w = k.buffer("w", ScalarType::U32, Access::Read);
+    let c = k.buffer("c", ScalarType::I64, Access::Read);
+    let pattern = k.buffer("pattern", ScalarType::U32, Access::Write);
+    let back = k.buffer("back", ScalarType::F32, Access::Write);
+    let shl_out = k.buffer("shl", ScalarType::U32, Access::Write);
+    let shr_out = k.buffer("shr", ScalarType::U32, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let bits = k.bind(convert(
+        expr::bitcast(f.load(i.clone()), ScalarType::U32),
+        ScalarType::U64,
+    ));
+    k.store(pattern.at(i.clone()), convert(bits.clone(), ScalarType::U32));
+    k.store(
+        back.at(i.clone()),
+        expr::bitcast(w.load(i.clone()), ScalarType::F32),
+    );
+    let x = k.bind(convert(w.load(i.clone()), ScalarType::U64));
+    let count = k.bind(convert(c.load(i.clone()), ScalarType::U64));
+    let moved = bit_and(
+        Expr::arith(ArithOp::WrapShl, x.clone(), count.clone()),
+        expr::lit_u64(0xffff_ffff),
+    );
+    k.store(shl_out.at(i.clone()), convert(moved, ScalarType::U32));
+    k.store(
+        shr_out.at(i),
+        convert(Expr::arith(ArithOp::Shr, x, count), ScalarType::U32),
+    );
+    let program = one_stage(k.finish(), grid(8));
+    let words: Vec<u8> = [0u32, 1, 0x8000_0000, 0xffff_ffff, 0x1234_5678, 0x7fc0_0000, 0xdead_beef, 0xffff]
+        .iter()
+        .flat_map(|w| w.to_le_bytes())
+        .collect();
+    let floats: Vec<u8> = [0.0f32, -0.0, 1.0, -2.5, f32::INFINITY, f32::NEG_INFINITY, f32::MIN_POSITIVE, 1.0e-40]
+        .iter()
+        .flat_map(|f| f.to_le_bytes())
+        .collect();
+    let counts: Vec<u8> = [0i64, 1, 31, 32, 33, 63, 64, 65]
+        .iter()
+        .flat_map(|c| c.to_le_bytes())
+        .collect();
+    let memory = Memory::new()
+        .with_buffer("f", Buffer::from_bytes(ScalarType::F32, floats))
+        .with_buffer("w", Buffer::from_bytes(ScalarType::U32, words))
+        .with_buffer("c", Buffer::from_bytes(ScalarType::I64, counts))
+        .with_buffer("pattern", Buffer::zeroed(ScalarType::U32, 8))
+        .with_buffer("back", Buffer::zeroed(ScalarType::F32, 8))
+        .with_buffer("shl", Buffer::zeroed(ScalarType::U32, 8))
+        .with_buffer("shr", Buffer::zeroed(ScalarType::U32, 8));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+#[test]
+fn a_stage_that_reports_a_site_binds_the_fault_record_last_and_a_fatal_class_does_not() {
+    let target = Target::cranelift();
+    let binds = |code: u32| {
+        let mut k = KernelBuilder::new("record");
+        k.lane_domain();
+        let x = k.buffer("x", ScalarType::I32, Access::Read);
+        let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+        k.if_then(lt(x.load(i), lit_i32(0)), |k| k.fault(code, None));
+        let program = one_stage(k.finish(), grid(4));
+        let stage = compile_lane_stage(&program, &target, 0).unwrap();
+        stage
+            .stage
+            .bindings
+            .last()
+            .is_some_and(|binding| binding.source == BindingSource::FaultRecord)
+    };
+    assert!(binds(7));
+    assert!(!binds(radix_kir::FAULT_FATAL_ARITHMETIC));
+    assert!(!binds(radix_kir::FAULT_FATAL_BOUNDS));
 }
 
 // ---- control flow, wide access and the window ----------------------------------
