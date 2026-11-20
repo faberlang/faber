@@ -48,7 +48,7 @@ MIR_TARGETS = [
     "wgsl-text",
     "sexp-struct",
     "sexp",
-    "runner",
+    "interpreter",
 ]
 
 CONV_HIR_TARGETS = ["rust", "ts", "go", "faber"]
