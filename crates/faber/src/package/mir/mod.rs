@@ -1545,6 +1545,20 @@ on the CPU device",
             )
             .map_err(|message| vec![mir_diag(input, message)])?,
         );
+        // Scan kernels join the row kernels: their launch is KIR's too.
+        let scans = super::device::kir_scan_units(
+            &units,
+            &emissions,
+            &validated.program().functions,
+            validated.validation().types.as_table(),
+            &lowered.device_function_metadata,
+            determinism,
+            device,
+        )
+        .map_err(|message| vec![mir_diag(input, message)])?;
+        kir_units.units.extend(scans.units);
+        kir_units.refused.extend(scans.refused);
+        kir_units.not_yet.extend(scans.not_yet);
         Some(kir_units)
     } else {
         None
