@@ -1,0 +1,110 @@
+//! Lane kernels on the CPU device run through KIR when KIR takes them, and the run stats name
+//! the path each kernel took (design unit 9b).
+//!
+//! The package has two lane kernels. `fill` is plain: it lowers to KIR, so its calls appear in
+//! `device.kir.launches`. `floor_all` declares an error channel, so it has a fault record, which
+//! a KIR stage on the CPU does not write: it stays on the MIR-to-Cranelift path and is named in
+//! `device.kir.not_yet`. Both give the program's own output.
+
+#![cfg(all(feature = "device-runtime", feature = "run", feature = "mir-clif"))]
+
+use std::fs;
+use std::process::{Command, Stdio};
+
+const SOURCE: &str = r#"@ kernel
+@ public
+fn fill(mut tensor<f32, [8]> f, f32 value) → void {
+    for from f at [i] thread lane let old {
+        f[[i]] ← value
+    }
+}
+
+@ kernel
+@ public
+fn floor_all(tensor<f32, [8]> x, mut tensor<i32, [8]> oi) → void ⇥ string {
+    for from x at [i] thread lane let v {
+        oi[[i]] ← v ↦ i32 via Floor
+    }
+}
+
+@ cli "cpu-lane-kir"
+@ operand int rounds
+main args args {
+    mut tensor<f32, [8]> x ← tf32[8] {}
+    mut tensor<i32, [8]> oi ← ti32[8] {}
+    for range 0 ‥ args.rounds let r {
+        fill(mut x, 2.75)
+    }
+    floor_all(x, mut oi)
+    print oi[[3]]
+    fill(mut x, 3.0e10)
+    do {
+        floor_all(x, mut oi)
+        print "converted"
+    }
+    catch err {
+        print err
+    }
+}
+"#;
+
+#[test]
+fn a_plain_lane_kernel_launches_through_kir_and_a_faulting_one_stays_native() {
+    let directory = tempfile::tempdir().expect("create package");
+    let source = directory.path().join("src");
+    fs::create_dir_all(&source).expect("create source directory");
+    fs::write(source.join("main.fab"), SOURCE).expect("write source");
+    fs::write(
+        directory.path().join("faber.toml"),
+        r#"[package]
+name = "cpu-lane-kir"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write manifest");
+    let stats = directory.path().join("stats.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "cpu", "--stats-file"])
+        .arg(&stats)
+        .arg(directory.path())
+        .args(["--", "3"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout={stdout:?} stderr={stderr:?}"
+    );
+    // The stats receipt lines come first; the program's own lines are the rest.
+    assert!(
+        stdout.ends_with("2\nfractus to numerus conversion out of range\n"),
+        "stdout={stdout:?}"
+    );
+
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
+    let kir = &artifact["device"]["kir"];
+    let launches = kir["launches"].as_array().expect("KIR launches");
+    assert_eq!(launches.len(), 1, "{kir}");
+    assert_eq!(launches[0]["target"], "cranelift", "{kir}");
+    // `fill` ran three rounds and once more for the out-of-range value.
+    assert_eq!(launches[0]["calls"], 4, "{kir}");
+    let not_yet = kir["not_yet"].as_array().expect("not-yet kernels");
+    assert_eq!(not_yet.len(), 1, "{kir}");
+    let form = not_yet[0]["form"].as_str().expect("form");
+    assert!(
+        form.contains("native_clif") && form.contains("fault record"),
+        "{kir}"
+    );
+    assert_ne!(not_yet[0]["entry"], launches[0]["entry"], "{kir}");
+}

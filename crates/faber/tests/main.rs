@@ -15,6 +15,7 @@ mod compile_time_local_run_test;
 mod complexity_budget_test;
 mod corpus_cli;
 mod corpus_sexp_traps_test;
+mod cpu_lane_kir_test;
 mod cuda_descriptor_test;
 mod debug_cli_test;
 mod device_buffer_reuse;
