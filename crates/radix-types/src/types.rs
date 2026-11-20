@@ -988,12 +988,11 @@ impl TypeTable {
     /// well but are decided by each consumer (the Rust emitter carves out
     /// `dyn Trait` carriers), and scalars and text are not containers here.
     ///
-    /// Register-class `vector`/`matrix` values carry lanes of their own, so
-    /// they are containers here, but an unmarked bind of one COPIES rather
-    /// than aliases (`b ← a` copies; `ref` is refused as for scalars).
-    /// Consumers asking the bind question use [`Self::binds_by_sharing`],
-    /// not this predicate. An optional container aliases through the option
-    /// ([`Self::is_aliasing_container_through_option`]).
+    /// Register-class `vector`/`matrix` values are not containers here: they
+    /// are values, like scalars (see [`Self::is_register_class_value`]), and
+    /// every store of one copies (`b ← a`, `row ← v`, `list.push(v)`; `ref` is
+    /// refused as for scalars). An optional container aliases through the
+    /// option ([`Self::is_aliasing_container_through_option`]).
     #[must_use]
     pub fn is_aliasing_container(&self, ty: TypeId) -> bool {
         match self.get(ty) {
@@ -1010,8 +1009,6 @@ impl TypeTable {
             | Type::Set(_)
             | Type::Tensor(..)
             | Type::Sparsa(..)
-            | Type::Vector(..)
-            | Type::Matrix(..)
             | Type::BoundedOcteti { .. } => true,
             _ => false,
         }
@@ -1045,19 +1042,14 @@ impl TypeTable {
     /// taking a value of its own.
     ///
     /// This is the predicate the bind rules consume — the semantic borrow
-    /// pass, the shared-payload check and the Rust alias-bind emitter — so
-    /// they cannot disagree about which types alias on `b ← a`. It is
-    /// [`Self::is_aliasing_container`] without the register-class silent
-    /// values: `b ← a` on a `vector`/`matrix` copies, exactly as it does for
-    /// a scalar, and only a `ref`-marked bind would name the same storage —
-    /// which the marker rules refuse outright.
+    /// pass, the shared-payload check and the Rust alias-bind emitter. It is
+    /// [`Self::is_aliasing_container`]: a `vector`/`matrix` is a register
+    /// value, so `b ← a` copies exactly as it does for a scalar, and only a
+    /// `ref`-marked bind would name the same storage — which the marker rules
+    /// refuse outright.
     #[must_use]
     pub fn binds_by_sharing(&self, ty: TypeId) -> bool {
-        match self.get(ty) {
-            Type::Alias(_, inner) => self.binds_by_sharing(*inner),
-            _ if self.is_register_class_value(ty) => false,
-            _ => self.is_aliasing_container(ty),
-        }
+        self.is_aliasing_container(ty)
     }
 
     /// [`Self::binds_by_sharing`] peeled through `T ∪ nihil`: an unmarked bind

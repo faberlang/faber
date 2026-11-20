@@ -61,7 +61,9 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     let mut ledger = LedgerValue::new();
                     for entry in entries {
                         let key = self.eval_operand(&entry.key, span)?.to_key(span)?;
-                        let value = self.eval_operand(&entry.value, span)?;
+                        let value = self
+                            .eval_operand(&entry.value, span)?
+                            .copied_register_class();
                         ledger.insert(key, value);
                     }
                     return Ok(Value::Ledger(Rc::new(RefCell::new(ledger))));
@@ -69,7 +71,9 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 let mut map = FxHashMap::default();
                 for entry in entries {
                     let key = self.eval_operand(&entry.key, span)?.to_key(span)?;
-                    let value = self.eval_operand(&entry.value, span)?;
+                    let value = self
+                        .eval_operand(&entry.value, span)?
+                        .copied_register_class();
                     map.insert(key, value);
                 }
                 Ok(Value::Map(Rc::new(RefCell::new(map))))
@@ -120,7 +124,13 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 let shape = literal_sparse_shape(self.types, *shape, span)?;
                 let zero = sparse_zero_value(self.types, *element, span)?;
                 let count = tensor_element_count(&shape, span)?;
-                tensor_value_typed(self.types, vec![zero; count], Some(*element), shape, span)
+                tensor_value_typed(
+                    self.types,
+                    zero.repeated_stores(count),
+                    Some(*element),
+                    shape,
+                    span,
+                )
             }
             MirAggregateKind::Interval { inclusive } => {
                 let mut bounds = self.eval_ordered_fields(&aggregate.fields, span)?;
@@ -309,11 +319,17 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         let mut out = Vec::new();
         for item in items {
             match item {
-                MirAggregateItem::Operand(operand) => out.push(self.eval_operand(operand, span)?),
+                MirAggregateItem::Operand(operand) => {
+                    out.push(self.eval_operand(operand, span)?.copied_register_class());
+                }
                 MirAggregateItem::Spread(operand) => {
                     let spread = self.eval_operand(operand, span)?;
                     match spread {
-                        Value::Array(cell) => out.extend(cell.borrow().clone()),
+                        Value::Array(cell) => out.extend(
+                            cell.borrow()
+                                .iter()
+                                .map(|item| item.clone().copied_register_class()),
+                        ),
                         _ => {
                             return Err(RunnerError::internal(span, "spread operand is not array"));
                         }
@@ -336,7 +352,11 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         };
         let mut map = FxHashMap::default();
         for field in fields {
-            map.insert(field.name, self.eval_operand(&field.value, span)?);
+            map.insert(
+                field.name,
+                self.eval_operand(&field.value, span)?
+                    .copied_register_class(),
+            );
         }
         Ok(map)
     }
@@ -364,7 +384,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 let mut out = FxHashMap::default();
                 for item in items {
                     let value = match self.eval_operand(&item.value, span) {
-                        Ok(value) => value,
+                        Ok(value) => value.copied_register_class(),
                         Err(err) if err.issue == "runner_variant_field_projection_mismatch" => {
                             Value::Nil
                         }

@@ -580,7 +580,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     return Err(RunnerError::internal(span, "collection append arity"));
                 };
                 let receiver = self.eval_operand(receiver_operand, span)?;
-                let item = self.eval_operand(item, span)?;
+                let item = self.eval_operand(item, span)?.copied_register_class();
                 match receiver {
                     Value::Array(cell) => {
                         if let Some(capacity) = self.collection_capacity(receiver_operand, span)?
@@ -640,7 +640,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     ));
                 };
                 let receiver = self.eval_operand(receiver, span)?;
-                let item = self.eval_operand(item, span)?;
+                let item = self.eval_operand(item, span)?.copied_register_class();
                 match receiver {
                     Value::Array(cell) => {
                         let mut next = cell.borrow().clone();
@@ -1059,7 +1059,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 };
                 let receiver = self.eval_operand(receiver, span)?;
                 let key = self.eval_operand(key, span)?;
-                let value = self.eval_operand(value, span)?;
+                let value = self.eval_operand(value, span)?.copied_register_class();
                 match receiver {
                     Value::Map(cell) => {
                         cell.borrow_mut().insert(key.to_key(span)?, value);

@@ -789,7 +789,8 @@ impl FunctionBuilder<'_> {
     /// Classify inherited fields that need `Duplicate` on copy-with-changes.
     ///
     /// Peel aliases and options, then accept bare structs, records, tuples, or
-    /// the containers recognized by `TypeTable::is_aliasing_container`. Other
+    /// the containers recognized by `TypeTable::is_aliasing_container` and the
+    /// register-class vectors and matrices. Other
     /// wrappers, including applied nominal types and unions, are not traversed.
     /// This predicate selects a runtime copy; it does not emit one or recursively
     /// inspect a struct's field definitions.
@@ -799,7 +800,10 @@ impl FunctionBuilder<'_> {
             match self.types.get(ty) {
                 Type::Alias(_, inner) | Type::Option(inner) => ty = *inner,
                 Type::Struct(_) | Type::Record(_) | Type::Tuple(_) => return true,
-                _ => return self.types.is_aliasing_container(ty),
+                _ => {
+                    return self.types.is_aliasing_container(ty)
+                        || self.types.is_register_class_value(ty);
+                }
             }
         }
     }
