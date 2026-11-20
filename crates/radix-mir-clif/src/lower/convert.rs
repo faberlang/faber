@@ -677,7 +677,7 @@ pub(crate) struct BytesTensor {
 /// Plan `list<b8> ↦ tensor<E, dims>`: the bytes of the list are the tensor's row-major elements.
 ///
 /// Only a dense element with a bridge carrier takes this route (`f32`, `f64`, `i32`, `i64`, `u8`,
-/// `u32`, `u64`); the small boxed integers, booleans and records stay declined by name. The source
+/// `u32`, `u64`, and the small `i8`, `i16`, `u16`); booleans and records stay declined by name. The source
 /// is any byte list: unbounded, bounded, or the opaque byte type.
 pub(crate) fn bytes_tensor_conversion(
     table: &TypeTable,
@@ -691,10 +691,20 @@ pub(crate) fn bytes_tensor_conversion(
     let Type::Tensor(element, _) = resolve(table, target) else {
         return None;
     };
-    let kind = super::dense_kind_code(table, *element)?;
+    // The small integer widths have no dense kind of their own: the bridge decodes them into
+    // the widened `i64` backing under their own codes.
+    let kind = match resolve(table, *element) {
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8) => abi::device::TENSOR_KIND_I8,
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I16) => abi::device::TENSOR_KIND_I16,
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16) => abi::device::TENSOR_KIND_U16,
+        _ => super::dense_kind_code(table, *element)?,
+    };
     (kind != abi::device::DENSE_KIND_BOOL).then_some(BytesTensor {
         kind,
-        wide: kind != abi::device::DENSE_KIND_U8,
+        wide: !matches!(
+            kind,
+            abi::device::DENSE_KIND_U8 | abi::device::TENSOR_KIND_I8
+        ),
     })
 }
 

@@ -2016,6 +2016,7 @@ unsafe extern "C" fn tensor_from_bytes(
 ) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
+    let small_kind = kind;
     let kind = kind_from_code(arena, kind);
     let shape = extents_from_list(arena, shape);
     // SAFETY: caller holds the byte list live for the call.
@@ -2027,7 +2028,15 @@ unsafe extern "C" fn tensor_from_bytes(
         .collect();
     with_bridge(arena, move |state| {
         collect_if_due(arena, state, &[]);
-        match decode_dense_tensor(image, kind, flags & 1 != 0, shape) {
+        // `i8`, `i16` and `u16` decode into the widened `i64` backing: their stored width is a
+        // checked-store property, not a storage one.
+        let decoded = match small_kind {
+            device::TENSOR_KIND_I8 | device::TENSOR_KIND_I16 | device::TENSOR_KIND_U16 => {
+                decode_small_tensor(image, small_kind, flags & 1 != 0, shape)
+            }
+            _ => decode_dense_tensor(image, kind, flags & 1 != 0, shape),
+        };
+        match decoded {
             Ok(tensor) => tensor_handle(state, &Rc::new(RefCell::new(tensor))),
             Err(DenseDecodeError::Length) => 0,
             Err(DenseDecodeError::Strides) => {
@@ -2035,6 +2044,47 @@ unsafe extern "C" fn tensor_from_bytes(
             }
         }
     })
+}
+
+/// Decode a byte image of `i8`, `i16` or `u16` elements into the widened `i64` backing.
+///
+/// A byte count that is not the shape's element count times the element width is a length error,
+/// the same as the dense decoder's.
+fn decode_small_tensor(
+    image: Vec<u8>,
+    code: i64,
+    big_endian: bool,
+    shape: Vec<i64>,
+) -> Result<TensorValue, DenseDecodeError> {
+    let width: usize = if code == device::TENSOR_KIND_I8 { 1 } else { 2 };
+    shape
+        .iter()
+        .try_fold(width, |acc, dim| {
+            usize::try_from(*dim).ok().and_then(|d| acc.checked_mul(d))
+        })
+        .filter(|expected| *expected == image.len())
+        .ok_or(DenseDecodeError::Length)?;
+    let values: Vec<i64> = image
+        .chunks_exact(width)
+        .map(|chunk| match code {
+            device::TENSOR_KIND_I8 => i64::from(i8::from_ne_bytes([chunk[0]])),
+            _ => {
+                let pair = [chunk[0], chunk[1]];
+                let bits = if big_endian {
+                    u16::from_be_bytes(pair)
+                } else {
+                    u16::from_le_bytes(pair)
+                };
+                if code == device::TENSOR_KIND_I16 {
+                    i64::from(bits.cast_signed())
+                } else {
+                    i64::from(bits)
+                }
+            }
+        })
+        .collect();
+    TensorValue::try_contiguous_typed(radix_mir_values::dense::DenseStorage::I64(values), shape)
+        .ok_or(DenseDecodeError::Strides)
 }
 
 /// Read a shape list as extents: every cell a nonnegative integer, or the run ends.
