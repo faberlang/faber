@@ -1669,7 +1669,7 @@ on the CPU device",
             )
             .map_err(|message| vec![mir_diag(input, message)])?,
         );
-        kir_units.modules = sink.finish();
+        (kir_units.modules, kir_units.isolated) = sink.finish();
         Some(kir_units)
     } else {
         None
