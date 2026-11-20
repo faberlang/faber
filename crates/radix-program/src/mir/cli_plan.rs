@@ -66,6 +66,25 @@ pub(super) fn exported_nominal_names(interface: &FileInterface) -> BTreeSet<Stri
         .collect()
 }
 
+/// The help text the arguments ask of the entry's `@ cli` program, or `None` when they ask for none.
+///
+/// The request rule and the text come from the shared help renderer, so every route prints what
+/// the generated Rust parser prints. A package with no entry, no CLI surface, or no help request
+/// yields `None`; analysis is not rechecked here and nothing is planned, parsed or lowered.
+pub(super) fn cli_help_request(package: &AnalyzedProgram, argumenta: &[String]) -> Option<String> {
+    let entry_id = program_entry_id(package)?;
+    let cli_program = package
+        .nodes
+        .get(&entry_id)?
+        .analysis
+        .cli_program
+        .as_ref()?;
+    radix_codegen_shared::cli_help::requested_help_text(
+        &radix_module::codegen::cli_ir::to_cli_ir(cli_program),
+        argumenta,
+    )
+}
+
 /// Select the declared package entry, or the first node marked as an entry.
 ///
 /// Returns `None` when neither exists. A declared ID is not checked for node membership here;
@@ -113,6 +132,7 @@ pub(super) fn plan_cli_package(
         return Ok(plan);
     };
     plan.uses_cli_runtime = true;
+    plan.native_help = radix_module::codegen::cli_ir::native_entry_help(&cli_program);
 
     match cli_program.mode {
         CliMode::SingleCommand => {

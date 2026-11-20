@@ -26,6 +26,8 @@
 pub mod bits_gate;
 /// Breakable scope frames and pass-through continue bookkeeping.
 pub mod breakable;
+/// The single renderer and request rule for a program's generated `--help` text.
+pub mod cli_help;
 /// Target-neutral CLI metadata copied from analysis for leaf emitters.
 pub mod cli_ir;
 /// Thread-local conversion-arm observations for measurement consumers.

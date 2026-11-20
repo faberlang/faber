@@ -44,6 +44,12 @@ pub(super) fn define_entry_shims(
     mode: EntryMode,
 ) -> Lowered<FuncId> {
     let tokens = state.input.tokens.clone();
+    // Only a process entry honors a help request; an in-process host owns its own arguments.
+    let help = state
+        .input
+        .cli_help
+        .clone()
+        .filter(|_| mode == EntryMode::Process);
     let token_data: Vec<DataId> = tokens
         .iter()
         .map(|token| state.string_data(token.as_bytes()))
@@ -81,6 +87,29 @@ pub(super) fn define_entry_shims(
         // Request the vocabulary before any entry output; the runtime owns its one-time policy.
         let set_ref = state.module.declare_func_in_func(set_tokens, builder.func);
         builder.ins().call(set_ref, &args);
+        // Every path reaches `done` with its status, so a help request and an ordinary run share
+        // the device finish and the return below.
+        let done = builder.create_block();
+        builder.append_block_param(done, types::I32);
+        let run = builder.create_block();
+        if let Some(help) = &help {
+            // A help request prints the program's usage and returns zero before the entry runs.
+            let help_data = state.string_data(help.as_bytes())?;
+            let global = state.module.declare_data_in_func(help_data, builder.func);
+            let pointer = builder.ins().symbol_value(state.pointer, global);
+            let length = builder
+                .ins()
+                .iconst(types::I64, i64::try_from(help.len()).unwrap_or(0));
+            let cli_help = state.runtime_id(&abi::CLI_HELP)?;
+            let help_ref = state.module.declare_func_in_func(cli_help, builder.func);
+            let call = builder.ins().call(help_ref, &[arena, pointer, length]);
+            let printed = builder.inst_results(call)[0];
+            let zero = builder.ins().iconst(types::I32, 0);
+            builder.ins().brif(printed, done, &[zero.into()], run, &[]);
+        } else {
+            builder.ins().jump(run, &[]);
+        }
+        builder.switch_to_block(run);
         let mut status = builder.ins().iconst(types::I32, 0);
         if let Some(entry) = entry {
             let returns_status = state
@@ -122,6 +151,9 @@ pub(super) fn define_entry_shims(
                 status = builder.ins().ireduce(types::I32, code);
             }
         }
+        builder.ins().jump(done, &[status.into()]);
+        builder.switch_to_block(done);
+        let status = builder.block_params(done)[0];
         // A device-session route finishes before the status leaves: flush launched work,
         // surface an unhandled recoverable fault, and release the session. The bridge
         // symbol belongs to the embedder's table; a device-free program never declares it.

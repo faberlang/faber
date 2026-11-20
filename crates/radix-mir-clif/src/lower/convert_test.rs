@@ -314,6 +314,7 @@ fn saturating_policy_f16_arithmetic_rounds_before_its_store() {
         interner: &interner,
         entry: Some(MirFunctionId(0)),
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
         device: None,
     };
     let runtime = [
@@ -361,6 +362,7 @@ fn trapping_policy_float_conversion_uses_recovery_after_non_finite_rounding() {
             interner: &interner,
             entry: Some(MirFunctionId(0)),
             tokens,
+            cli_help: None,
             device: None,
         };
         let runtime = [
@@ -877,6 +879,7 @@ fn explicit_inf_to_text_runs_the_exact_runtime_conversion_on_jit() {
         interner: &interner,
         entry: Some(MirFunctionId(0)),
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
         device: None,
     };
     let runtime = [

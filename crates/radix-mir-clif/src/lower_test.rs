@@ -576,6 +576,7 @@ fn vector_tensor_element_reads_decline_on_host() {
             interner: &interner,
             entry: Some(MirFunctionId(0)),
             tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
             device: Some(&route),
         };
         let error = lower_program(&input).expect_err("host vector-cell reads must decline");
@@ -640,6 +641,7 @@ fn interval_materialization_builds_a_tensor_through_the_jit_device_bridge() {
         interner: &interner,
         entry: Some(MirFunctionId(0)),
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
         device: Some(&route),
     };
 
@@ -660,6 +662,7 @@ fn interval_materialization_builds_a_tensor_through_the_jit_device_bridge() {
         interner: &interner,
         entry: Some(MirFunctionId(0)),
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
         device: None,
     };
     let refusal = lower_program(&object_input).expect_err("object route has no tensor bridge");
@@ -768,6 +771,7 @@ fn dense_tensor_bridge_shapes_lower_to_their_runtime_symbols() {
         interner: &interner,
         entry: Some(MirFunctionId(0)),
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
         device: Some(&route),
     };
     let bytes = lower_program(&input).expect("host tensor operations lower");
@@ -867,6 +871,7 @@ fn tensor_index_projection_uses_the_device_bridge_without_coordinate_lists() {
             interner: &interner,
             entry: Some(MirFunctionId(0)),
             tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
             device: Some(&route),
         };
         let object = lower_program(&input).expect("scalar tensor index projection lowers");
@@ -937,6 +942,7 @@ fn stepped_list_window_lowers_through_checked_list_range() {
         interner: &interner,
         entry: Some(MirFunctionId(0)),
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
         device: None,
     };
     let object = lower_program(&input).expect("stepped list window lowers");
@@ -959,6 +965,7 @@ fn vector_tensor_index_projection_declines_before_using_a_scalar_carrier() {
         interner: &interner,
         entry: Some(MirFunctionId(0)),
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
         device: Some(&route),
     };
     let error = lower_program(&input).expect_err("vector elements need a non-scalar bridge");
@@ -2185,6 +2192,7 @@ fn decimal_tensor_cells_lower_through_the_raw_carrier() {
         interner: &interner,
         entry: Some(MirFunctionId(0)),
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
         device: Some(&route),
     };
     let bytes = lower_program(&input).expect("decimal tensor operations lower");
@@ -2259,6 +2267,7 @@ fn decimal_tensor_sum_stays_declined_by_name() {
         interner: &interner,
         entry: Some(MirFunctionId(0)),
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
         device: Some(&route),
     };
     let error = lower_program(&input).expect_err("a decimal tensor sum declines");
@@ -2315,6 +2324,7 @@ fn only_tensor_bearing_tuples_open_aggregate_root_frames() {
             interner: &interner,
             entry: Some(MirFunctionId(0)),
             tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
             device: Some(&route),
         };
         let bytes = lower_program(&input).expect("tuple-only function lowers");
@@ -2424,6 +2434,7 @@ fn tuple_roots_update_on_assignment_not_collecting_calls() {
             interner: &interner,
             entry: Some(MirFunctionId(0)),
             tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
             device: Some(&route),
         };
         CAPTURED_IR.with_borrow_mut(|captured| *captured = Some(Vec::new()));
@@ -2531,6 +2542,7 @@ fn decimal_switch_promotes_exact_literals_to_the_decimal_carrier() {
         interner: &interner,
         entry: Some(MirFunctionId(0)),
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
         device: None,
     };
 
@@ -2601,6 +2613,7 @@ fn tuple_print_uses_element_typed_rendering() {
         interner: &interner,
         entry: Some(MirFunctionId(0)),
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
         device: None,
     };
 
@@ -2686,6 +2699,7 @@ fn applied_enum_variant_field_uses_the_concrete_carrier() {
         interner: &interner,
         entry: Some(MirFunctionId(0)),
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
         device: None,
     };
 
@@ -3059,6 +3073,7 @@ fn extended_tensor_arithmetic_uses_a_distinct_collecting_bridge() {
             interner: &interner,
             entry: Some(MirFunctionId(0)),
             tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
             device: Some(&route),
         };
         let bytes = lower_program(&input).expect("extended tensor arithmetic lowers");
@@ -3310,6 +3325,7 @@ fn tensor_extremum_reductions_lower_through_the_optional_result_bridge() {
         interner: &interner,
         entry: Some(MirFunctionId(0)),
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
         device: Some(&route),
     };
     let bytes = lower_program(&input).expect("tensor extrema lower to the host bridge");
@@ -3499,6 +3515,7 @@ fn tensor_conversion_preserves_the_handle_without_runtime_work() {
             interner: &interner,
             entry: Some(MirFunctionId(1)),
             tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
             device: Some(&route),
         };
         CAPTURED_IR.with_borrow_mut(|captured| *captured = Some(Vec::new()));
@@ -3600,6 +3617,7 @@ fn vector_tensor_conversion_emits_the_existing_flat_list_path() {
             interner: &interner,
             entry: Some(MirFunctionId(0)),
             tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
             device: Some(&route),
         };
         CAPTURED_IR.with_borrow_mut(|captured| *captured = Some(Vec::new()));

@@ -349,6 +349,10 @@ pub struct PreparedPackageMir<'a> {
     /// Runtime operand-binding metadata for image-style CLI planning; `None` on other plans or
     /// when no such CLI entry exists. Parsed source arguments may already be embedded in MIR.
     pub fmir_text_cli: Option<FmirTextCliSection>,
+    /// The entry's generated `--help` text for a native process entry; `None` when the entry is
+    /// not a single-command CLI. A native executable only recognizes a help request and prints
+    /// this text, since its arguments are not parsed at build time.
+    pub native_help: Option<String>,
     /// Named manifest inputs converted by the product to `f32` vectors; empty declares none.
     pub device_inputs: BTreeMap<String, Vec<f32>>,
     /// Declared device request, if any; `None` leaves selection to the consuming route's default.
@@ -518,6 +522,9 @@ struct CliPackagePlan {
     uses_cli_runtime: bool,
     /// Deferred operand schema for image-style planning, absent for parsed/check-only plans.
     fmir_text_cli: Option<FmirTextCliSection>,
+    /// The entry's generated `--help` text for a native process entry, rendered by the shared
+    /// help renderer; absent when the entry is not a single-command CLI.
+    native_help: Option<String>,
 }
 
 /// Select when CLI values become concrete, without conflating checking with empty runtime argv.
@@ -759,10 +766,14 @@ pub use image::{load_fmir_image, load_fmir_text_image};
 /// Metadata escaping/path display policy, implemented in `manifest`.
 pub use manifest::{escape_toml_basic_string, relative_or_display};
 
+/// The help text a command line asks of the entry's `@ cli` program, implemented in `driver`.
+pub use driver::cli_help_request;
 /// CLI-checking interpreted probe used by `faber check --lower`.
 pub use driver::with_check_lowered_package_mir;
 /// Interpreted-consumer probe with linked library bodies, implemented in `driver`.
 pub use driver::with_interpreted_lowered_package_mir;
+/// [`with_interpreted_lowered_package_mir`] that also lends the entry's native `--help` text.
+pub use driver::with_interpreted_lowered_package_mir_and_native_help;
 /// [`with_linked_test_package_mir`] with the whole lowered unit (device
 /// session test routes).
 pub use driver::with_linked_test_package_lowered_mir;
