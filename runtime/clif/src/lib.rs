@@ -166,6 +166,28 @@ pub type Incipit = unsafe extern "C" fn(*const std::ffi::c_void) -> i32;
 /// program: an `(arena) -> i32` function in the C calling convention that stays
 /// callable for the duration of the call.
 pub unsafe fn run_program(arguments: Vec<String>, incipit: Incipit) -> i32 {
+    // The entry hands back the process exit status (`main exit <expr>`), 0
+    // when it returns nothing.
+    unsafe { with_run_arena(arguments, |arena| incipit(arena)) }
+}
+
+/// Run `body` under the run setup and teardown `run_program` gives a program: record the
+/// arguments, reset conversation and leaf execution state, install a fresh root arena for `body`,
+/// then release everything and flush stdout once `body` hands back its result.
+///
+/// This is the entry for an embedder that reads a result out of the arena before it is released
+/// (build-time evaluation reads a value shim's cell with the `*_cells` readers below); anything
+/// `body` returns must not borrow from the arena. A trap or an uncaught failure inside `body`
+/// never returns, exactly as in [`run_program`].
+///
+/// # Safety
+///
+/// `body` receives the root arena pointer and must pass it only to emitted code of the matching
+/// runtime ABI, which must stay callable for the duration of the call.
+pub unsafe fn with_run_arena<R>(
+    arguments: Vec<String>,
+    body: impl FnOnce(*const std::ffi::c_void) -> R,
+) -> R {
     let _ = CONTEXT.set(Context {
         arguments: arguments.clone(),
     });
@@ -181,9 +203,7 @@ pub unsafe fn run_program(arguments: Vec<String>, incipit: Incipit) -> i32 {
     faber_leaf::process::install_argv(arguments);
     let arena = Arena::new();
     let arena_pointer = std::ptr::from_ref(&arena).cast::<std::ffi::c_void>();
-    // The entry hands back the process exit status (`main exit <expr>`), 0
-    // when it returns nothing.
-    let status = unsafe { incipit(arena_pointer) };
+    let result = body(arena_pointer);
     // The incipit may have installed handles whose slots live in the root
     // arena. Remove every process-global reference before releasing it, and
     // close stateful leaves at this same run boundary.
@@ -191,7 +211,7 @@ pub unsafe fn run_program(arguments: Vec<String>, incipit: Incipit) -> i32 {
     faber_leaf::reset_execution_state();
     drop(arena);
     flush();
-    status
+    result
 }
 
 /// The runtime entry the emitted `main` shim calls.
@@ -509,6 +529,43 @@ pub struct Present {
 pub unsafe fn optional_cell(handle: *const Present) -> Option<(i32, i64)> {
     // SAFETY: the caller supplies a live optional handle or null.
     unsafe { handle.as_ref() }.map(|present| (present.tag, present.bits))
+}
+
+/// The text a runtime text handle holds, lossily decoded.
+///
+/// # Safety
+/// `handle` is a live text handle.
+pub unsafe fn text_string(handle: *const u8) -> String {
+    text_str(unsafe { text_bytes(handle) }).into_owned()
+}
+
+/// The tagged cells of a runtime list or tuple, in order.
+///
+/// # Safety
+/// `handle` is a live list handle (a `TAG_LIST` or `TAG_TUPLE` payload).
+pub unsafe fn list_cells(handle: *const List) -> Vec<(i32, i64)> {
+    unsafe { list_ref(handle) }.items.as_slice().to_vec()
+}
+
+/// The named, tagged fields of a runtime record, in declaration order.
+///
+/// # Safety
+/// `handle` is a live record handle (a `TAG_STRUCT` payload).
+pub unsafe fn record_cells(handle: *const Record) -> Vec<(String, i32, i64)> {
+    unsafe { &*handle }
+        .fields
+        .as_slice()
+        .iter()
+        .map(|&(name, tag, bits)| (unsafe { text_string(name) }, tag, bits))
+        .collect()
+}
+
+/// The `(key tag, key bits, value tag, value bits)` entries of a runtime map, in insertion order.
+///
+/// # Safety
+/// `handle` is a live map handle (a `TAG_MAP` or `TAG_LEDGER` payload).
+pub unsafe fn map_cells(handle: *const Map) -> Vec<(i32, i64, i32, i64)> {
+    unsafe { &*handle }.entries.as_slice().to_vec()
 }
 
 /// A runtime `genus` instance: its display name and named, tagged fields in

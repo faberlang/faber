@@ -270,27 +270,6 @@ fn prefix_link_imported_callee_that_prints_is_forbidden() {
 }
 
 #[test]
-fn prefix_link_endless_imported_callee_hits_the_step_limit() {
-    let dir = test_temp_dir("praefixum-link-step");
-    let dir = dir.as_ref();
-    write(
-        dir,
-        "consts.fab",
-        "@ public\nfn spin() → int {\n    mut int i ← 0\n    while true {\n        i ← i + 1\n    }\n    return i\n}\n",
-    );
-    write(
-        dir,
-        "main.fab",
-        "import from \"./consts\" consts\n\n\
-         const int G = comptime {\n    return consts.spin()\n}\n\n\
-         main {\n    print G\n}\n",
-    );
-    let diagnostics = analyze_err(dir);
-    let diagnostic = sem064(&diagnostics, "praefixum_step_limit");
-    assert_eq!(arg(diagnostic, "name"), "G");
-}
-
-#[test]
 fn prefix_link_library_import_is_unavailable() {
     let dir = test_temp_dir("praefixum-link-library");
     let dir = dir.as_ref();

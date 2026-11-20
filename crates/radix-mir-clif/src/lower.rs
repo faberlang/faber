@@ -81,7 +81,7 @@ pub(crate) use convert::{
 /// Entry-surface selection implemented in `lower/jit.rs`.
 pub(crate) use jit::EntryMode;
 /// Host assembly and finalized-image APIs implemented in `lower/jit.rs`.
-pub use jit::{JitProgram, lower_program, lower_program_jit};
+pub use jit::{JitProgram, lower_program, lower_program_jit, lower_program_jit_value};
 
 /// First lowering/dependency refusal; partial output must be discarded.
 #[derive(Debug, Clone, PartialEq, Eq)]

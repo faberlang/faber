@@ -30,7 +30,9 @@ use radix_types::{Type, TypeTable};
 use crate::capability::{
     DeviceRoute, SLUG_CLIF_SUBSET, classify_clif_reachable, classify_clif_reachable_for_object,
 };
-use crate::lower::{JitProgram, ProgramInput, StructMeta, lower_program, lower_program_jit};
+use crate::lower::{
+    JitProgram, ProgramInput, StructMeta, lower_program, lower_program_jit, lower_program_jit_value,
+};
 
 /// Owned relocatable object for the compiler process's host triple, not a linked executable.
 ///
@@ -137,14 +139,17 @@ fn prepare(
     interner: &Interner,
     device: Option<&DeviceRoute>,
     object_runtime: bool,
+    explicit_entry: Option<radix_mir::MirFunctionId>,
 ) -> Result<Prepared, ClifError> {
     let program = validated.program();
     let types = validated.validation().types.as_table();
     // Use explicit-entry selection, not the naming API's fallback to an arbitrary unit function:
     // a library with no synthetic entry must not execute one of its ordinary functions.
-    let entry = MirNames::new(program, types, interner)
-        .explicit_entry_function()
-        .map(|function| function.id);
+    let entry = explicit_entry.or_else(|| {
+        MirNames::new(program, types, interner)
+            .explicit_entry_function()
+            .map(|function| function.id)
+    });
     let lowerability = if object_runtime {
         classify_clif_reachable_for_object(validated, entry, interner, device)
     } else {
@@ -274,7 +279,7 @@ pub fn emit_object(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
 ) -> Result<ClifObject, ClifError> {
-    let prepared = prepare(validated, interner, None, true)?;
+    let prepared = prepare(validated, interner, None, true, None)?;
     emit_program(
         validated.program(),
         &prepared.table,
@@ -306,7 +311,7 @@ pub fn emit_object_with_device(
     interner: &Interner,
     device: &crate::capability::DeviceRoute,
 ) -> Result<ClifObject, ClifError> {
-    let prepared = prepare(validated, interner, Some(device), true)?;
+    let prepared = prepare(validated, interner, Some(device), true, None)?;
     emit_program_with_device(
         validated.program(),
         &prepared.table,
@@ -388,7 +393,7 @@ fn emit_jit_inner(
     runtime: &[(&str, *const u8)],
     device: Option<&DeviceRoute>,
 ) -> Result<JitProgram, ClifError> {
-    let prepared = prepare(validated, interner, device, false)?;
+    let prepared = prepare(validated, interner, device, false, None)?;
     // Lowering consumes borrowed metadata synchronously; the finished image owns its emitted
     // code and data, so these preparation-owned types and strings need not escape this call.
     let input = ProgramInput {
@@ -401,6 +406,46 @@ fn emit_jit_inner(
         device,
     };
     lower_program_jit(&input, runtime).map_err(|decline| ClifError::late_decline(&decline.shape))
+}
+
+/// The late-decline shape of a value entry that returns no value (a unit result).
+pub const NO_VALUE_SHAPE: &str = "value entry returns no value";
+
+/// Emit an in-process image whose entry is the zero-parameter function `function`, exported as a
+/// value shim ([`JitProgram::value_entry`]) that hands back the function's result as a tagged
+/// runtime cell instead of a process status.
+///
+/// This is the build-time evaluation route: the function is an ordinary MIR function, not a
+/// program entry, and need not be unreferenced or unit-returning. Capability classification
+/// starts from `function`, so a shape the JIT does not support declines by name exactly as for
+/// [`emit_jit`]. The image never runs here; the caller owns runtime setup, the root arena and
+/// reading the result before the arena is released. Everything else about [`emit_jit`] applies.
+///
+/// # Errors
+///
+/// As [`emit_jit`]; additionally a function that returns no value or can fail declines.
+///
+/// # Panics
+///
+/// As [`emit_jit`].
+pub fn emit_jit_value(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    runtime: &[(&str, *const u8)],
+    function: radix_mir::MirFunctionId,
+) -> Result<JitProgram, ClifError> {
+    let prepared = prepare(validated, interner, None, false, Some(function))?;
+    let input = ProgramInput {
+        structs: &prepared.structs,
+        program: validated.program(),
+        types: &prepared.table,
+        interner,
+        entry: prepared.entry,
+        tokens: prepared.tokens.clone(),
+        device: None,
+    };
+    lower_program_jit_value(&input, runtime)
+        .map_err(|decline| ClifError::late_decline(&decline.shape))
 }
 
 /// Give `ty` an optional representation in the lowering-owned table when needed.

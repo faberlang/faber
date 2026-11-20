@@ -1,12 +1,11 @@
 //! A block-level `fixum T x = praefixum { … }` is evaluated at build time
 //! (st1 R6/R7).
 //!
-//! Contract: the body runs on the MIR runner, the literal replaces the local's
+//! Contract: the body runs on the Cranelift JIT, the literal replaces the local's
 //! initializer wherever the local sits (function, method, entry, inside a
-//! callee reached by another constant), nested sites run innermost first, a
-//! failing body is SEM064 `praefixum_failed` naming the local, and Faber
-//! re-emission keeps the authored body.
-#![cfg(feature = "interpreter")]
+//! callee reached by another constant), nested sites run innermost first, and
+//! Faber re-emission keeps the authored body.
+#![cfg(feature = "mir-clif")]
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source};
@@ -139,23 +138,6 @@ fn compile_time_local_may_read_an_evaluated_local_through_a_plain_constant() {
         "incipit {\n    fixum numerus a = praefixum {\n        redde 2\n    }\n    fixum numerus b = a + 1\n    nota b\n}\n",
     );
     assert_eq!(local_int(&unit, "a"), 2);
-}
-
-#[test]
-fn panic_in_a_local_body_is_a_build_error_naming_the_local() {
-    let diagnostic = rejection(
-        "incipit {\n    fixum numerus z = praefixum {\n        mori \"limes excessus\"\n    }\n    nota z\n}\n",
-        "praefixum_failed",
-    );
-    let arg = |name: &str| {
-        diagnostic
-            .args
-            .iter()
-            .find(|arg| arg.name == name)
-            .map(|arg| arg.value.as_str())
-    };
-    assert_eq!(arg("message"), Some("limes excessus"));
-    assert_eq!(arg("name"), Some("z"));
 }
 
 #[test]

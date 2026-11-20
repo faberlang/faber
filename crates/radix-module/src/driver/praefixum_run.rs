@@ -1,4 +1,4 @@
-//! Bounded MIR execution for one analyzed `praefixum` initializer.
+//! MIR execution on the Cranelift JIT for one analyzed `praefixum` initializer.
 //!
 //! `praefixum` supplies a semantically admitted site in dependency order. This adapter builds a
 //! synthetic zero-argument function, filters unrelated functions and pending initializers from
@@ -9,17 +9,19 @@
 //! value still uses the linked program's identity namespaces; translating it for installation
 //! is the package caller's responsibility.
 //!
-//! Execution uses a buffered host and a fixed basic-block visit budget, not a wall-clock limit
-//! or a purity sandbox. The adapter itself launches no toolchain; unchecked code can still
-//! reach native host effects through the runner. The adapter temporarily replaces
-//! the process-wide panic hook to suppress abort output and catches unwinding from execution;
-//! callers must coordinate hook changes if other threads use the process concurrently.
-//! Lowering, missing results, traps, raised values, and budget exhaustion become site-local
-//! semantic errors. Structural MIR validation is not proof that an arbitrary supplied root is
-//! a pure, host-evaluable initializer. Value-to-HIR conversion and initializer replacement live
-//! in `praefixum_literal` and `praefixum`, not in this execution layer.
+//! Execution compiles the root function to an in-process Cranelift image, runs it on the linked
+//! CLIF runtime under a fresh root arena, and decodes the returned runtime cell into a MIR
+//! value (`praefixum_value`) before the arena is released. There is no step budget, wall-clock
+//! limit or purity sandbox: an endless body does not return, and a runtime trap (`mori`, an
+//! out-of-range store, a failed bound) ends the process with the runtime's trap line and status,
+//! exactly as the same code does under `faber run`. Whatever the JIT does not support (a
+//! capability gap in the root or anything it reaches, a result shape with no literal form) is
+//! refused by name as a site-local semantic error, never run elsewhere. Structural MIR
+//! validation is not proof that an arbitrary supplied root is a pure, host-evaluable
+//! initializer. Value-to-HIR conversion and initializer replacement live in `praefixum_literal`
+//! and `praefixum`, not in this execution layer.
 
-use super::evaluation::{PRAEFIXUM_STEP_BUDGET, invalid, with_initializer_mut};
+use super::evaluation::{invalid, with_initializer_mut};
 use crate::driver::AnalyzedModule;
 use crate::mir::{MirFunctionId, MirLoweringOptions, ValidatedMir, lower_analyzed_unit};
 use crate::semantic::{self, SemanticError};
@@ -27,9 +29,9 @@ use handroll::FxHashSet;
 use radix_hir::visit::{HirVisitor, walk_local};
 use radix_hir::{DefId, HirExpressionKind, HirFunction, HirItem, HirItemKind, HirLocal};
 use radix_lexer::Span;
-use radix_mir_interpreter::{BufferHost, EvaluationFailure, RunnerError, Value, evaluate_function};
+use radix_mir_values::Value;
 use radix_syntax::CallablePosture;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Mutex;
 
 /// Temporary definition identity reserved for the synthetic evaluation function.
 ///
@@ -203,93 +205,68 @@ fn lower_and_run(unit: &AnalyzedModule, span: Span) -> Result<Value, SemanticErr
     run_linked_function(&lowered.validated, function_id, span)
 }
 
-/// Run the lowered function `function_id` of `validated` under the step
-/// budget and map execution failures to a `praefixum` issue. A `mori` unwind is trapped quietly.
-/// This is the shared execution tail of local and package-linked evaluation.
+/// Run the lowered function `function_id` of `validated` on the Cranelift JIT and decode its
+/// result as a MIR value. This is the shared execution tail of local and package-linked
+/// evaluation.
 ///
-/// `function_id` belongs to the validated program and should name a zero-argument initializer;
-/// the runner starts at block zero without arguments and requires interner context in the
-/// token. This adapter does not check the root's shader stage or signature. The returned value
-/// retains that context's symbols and definition identities; it is not yet a HIR literal.
-/// Unit results are rejected. Raised values use the carried display context, falling back to
-/// `"error"` if display is unavailable. Buffered output is not forwarded to the caller.
+/// `function_id` belongs to the validated program and must name a zero-argument, non-failable
+/// initializer; the validation token must carry the interner. The returned value retains that
+/// context's symbols and definition identities; it is not yet a HIR literal. A unit result is
+/// rejected. Buffered output is flushed to the process's stdout when the run ends.
 ///
-/// Each call has a fresh budget of 10,000,000 basic-block visits, shared with nested calls.
-/// Completion on the final visit succeeds. There is no wall-clock or allocation bound; a
-/// long-running operation within one block is not interrupted by this budget.
-///
-/// The process-wide panic hook is suppressed during execution and restored before classifying
-/// its result. Coordinate calls and other hook users externally: no hook lock is held here.
-/// Execution unwinds are converted to errors, including unexpected panics; aborting panics
-/// cannot be caught. Purity is an upstream obligation, not something this adapter checks.
+/// Runs are serialized process-wide: the CLIF runtime keeps process-global execution state.
 ///
 /// # Panics
 ///
-/// Changing the panic hook from an already panicking thread panics. Panics outside the
-/// `evaluate_function` call, such as during raised-value rendering, are not trapped here.
+/// Panics if the evaluation lock was poisoned by a panicking evaluation on another thread.
 ///
 /// # Errors
 ///
-/// Returns `praefixum_failed` for raised values or trapped unwinds, `praefixum_step_limit`
-/// for budget exhaustion, `praefixum_no_result` for absent/unit results, or
-/// `praefixum_unsupported` for runner diagnostics such as missing context/function or an
-/// unsupported operation. Each error uses `span`; only the first runner diagnostic is detail.
+/// Returns `praefixum_no_result` for a unit result, and `praefixum_unsupported` (with the
+/// compiler's or decoder's reason as `detail`) for anything the JIT or the value decoder does
+/// not support: a missing interner or function, a capability gap, an emission failure, or a
+/// result shape without a runtime cell form. Each error uses `span`.
 pub fn run_linked_function(
     validated: &ValidatedMir<'_>,
     function_id: MirFunctionId,
     span: Span,
 ) -> Result<Value, SemanticError> {
-    // `mori` reaches `BufferHost::abort`, which panics; trap it quietly.
-    let mut host = BufferHost::default();
-    // Keep the hook suppressed only across execution, not subsequent diagnostic rendering.
-    // There is no lock: concurrent hook users must be excluded by the caller.
-    let previous_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let trapped = catch_unwind(AssertUnwindSafe(|| {
-        evaluate_function(validated, function_id, &mut host, PRAEFIXUM_STEP_BUDGET)
-    }));
-    std::panic::set_hook(previous_hook);
-
-    match trapped {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(EvaluationFailure::Errors(errors))) => Err(runner_failure(&errors, span)),
-        Ok(Err(EvaluationFailure::Raised(value))) => {
-            let context = validated.validation();
-            let message = context
-                .interner
-                .as_interner()
-                .and_then(|interner| {
-                    value
-                        .display(
-                            interner,
-                            radix_mir_interpreter::FieldOrder::new(
-                                &context.struct_field_order,
-                                &context.variant_field_order,
-                            )
-                            .with_names(&context.display_names),
-                            span,
-                        )
-                        .ok()
-                })
-                .unwrap_or_else(|| "error".to_owned());
-            Err(invalid("praefixum_failed", span).with_arg("message", message))
-        }
-        Ok(Err(EvaluationFailure::NoValue)) => Err(invalid("praefixum_no_result", span)),
-        Ok(Err(EvaluationFailure::StepLimit)) => {
-            Err(invalid("praefixum_step_limit", span).with_arg("limit", PRAEFIXUM_STEP_BUDGET.to_string()))
-        }
-        Err(_) => {
-            let message = host.last_abort.unwrap_or_default();
-            Err(invalid("praefixum_failed", span).with_arg("message", message))
-        }
-    }
-}
-
-/// Retain the first runtime diagnostic as unsupported-operation detail.
-/// An empty error list still fails closed, but has no detail argument.
-fn runner_failure(errors: &[RunnerError], span: Span) -> SemanticError {
-    let Some(error) = errors.first() else {
-        return invalid("praefixum_unsupported", span);
+    let unsupported = |detail: String| invalid("praefixum_unsupported", span).with_arg("detail", detail);
+    let context = validated.validation();
+    let Some(interner) = context.interner.as_interner() else {
+        return Err(unsupported("no interner".to_owned()));
     };
-    invalid("praefixum_unsupported", span).with_arg("detail", error.message.clone())
+    let Some(function) = validated
+        .program()
+        .functions
+        .iter()
+        .find(|function| function.id == function_id)
+    else {
+        return Err(unsupported("no lowered body".to_owned()));
+    };
+    let result_ty = function.return_ty;
+    let runtime = faber_rt_clif::runtime_symbols();
+    let image = radix_mir_clif::emit_jit_value(validated, interner, &runtime, function_id).map_err(|error| {
+        if error.shape == radix_mir_clif::NO_VALUE_SHAPE {
+            invalid("praefixum_no_result", span)
+        } else {
+            unsupported(error.message)
+        }
+    })?;
+    // The runtime's execution state is process-global, so concurrent evaluations queue here.
+    static EVALUATION: Mutex<()> = Mutex::new(());
+    let _serial = EVALUATION.lock().expect("evaluation lock");
+    let entry = image.value_entry();
+    // SAFETY: `entry` is the value shim of `image`, which stays alive for the whole call; its
+    // runtime symbols are the table of the runtime linked into this process. `with_run_arena`
+    // installs the root arena the shim requires, and the cell is decoded before that arena is
+    // released.
+    unsafe {
+        faber_rt_clif::with_run_arena(Vec::new(), |arena| {
+            let mut cell = [0_i64; 2];
+            let _status = entry(arena, cell.as_mut_ptr());
+            super::value::decode(validated, result_ty, cell[0], cell[1])
+        })
+    }
+    .map_err(unsupported)
 }

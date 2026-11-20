@@ -19,8 +19,9 @@
 //! root-arena lifetime, and flushing; `jit.rs` owns the finished object bytes or in-memory image.
 
 use super::{
-    AbiParam, DataId, EntryMode, FuncId, FunctionBuilder, FunctionBuilderContext, InstBuilder,
-    IntCC, Linkage, Lowered, ModuleState, TrapCode, abi, cranelift_error, types,
+    AbiParam, DataId, Decline, EntryMode, FuncId, FunctionBuilder, FunctionBuilderContext,
+    FunctionLower, InstBuilder, IntCC, Linkage, Lowered, MemFlagsData, ModuleState, Rep, TrapCode,
+    abi, cranelift_error, rep_of, types,
 };
 
 /// Define the incipit and, in process mode, C `main`; return the incipit's module-local ID.
@@ -48,6 +49,9 @@ pub(super) fn define_entry_shims(
         .map(|token| state.string_data(token.as_bytes()))
         .collect::<Lowered<_>>()?;
     let set_tokens = state.runtime_id(&abi::SET_DISPLAY_TOKENS)?;
+    if mode == EntryMode::InProcessValue {
+        return define_value_shim(state, entry, &token_data, set_tokens);
+    }
 
     // The incipit accepts an existing arena, so JIT hosts need not enter through process startup.
     let mut incipit_signature = state.module.make_signature();
@@ -177,4 +181,88 @@ pub(super) fn define_entry_shims(
         .define_function(main_id, &mut context)
         .map_err(cranelift_error)?;
     Ok(incipit_id)
+}
+
+/// Define the exported `faber_clif_incipit(arena, out) -> i32` value shim of
+/// [`EntryMode::InProcessValue`]: install the display tokens, call the entry and store its result
+/// as an `i64` runtime cell tag then the `i64` payload bits at `out`.
+///
+/// The entry must return one value of a carrier that has a runtime cell tag; a unit entry or a
+/// failable entry (whose status and error would also cross) declines. Object payloads stay in the
+/// arena; the host reads them before releasing it.
+fn define_value_shim(
+    state: &mut ModuleState<'_>,
+    entry: Option<FuncId>,
+    token_data: &[DataId],
+    set_tokens: FuncId,
+) -> Lowered<FuncId> {
+    let entry = entry.ok_or_else(|| Decline::new("value image without an entry"))?;
+    let function = state
+        .input
+        .entry
+        .and_then(|id| state.input.program.functions.iter().find(|f| f.id == id))
+        .ok_or_else(|| Decline::new("value image without an entry"))?;
+    if function.error_ty.is_some() || function.is_generator {
+        return Err(Decline::new("value entry with an alternate exit"));
+    }
+    let rep = rep_of(state.input.types, function.return_ty)?;
+    if rep.cl_type().is_none() {
+        return Err(Decline::new(crate::NO_VALUE_SHAPE));
+    }
+    let tag = FunctionLower::cell_tag(state.input.types, rep, function.return_ty)?;
+    let tokens = state.input.tokens.clone();
+
+    let mut signature = state.module.make_signature();
+    signature.params.push(AbiParam::new(state.pointer));
+    signature.params.push(AbiParam::new(state.pointer));
+    signature.returns.push(AbiParam::new(types::I32));
+    let id = state
+        .module
+        .declare_function(abi::PROGRAM_INCIPIT, Linkage::Export, &signature)
+        .map_err(cranelift_error)?;
+    let mut context = state.module.make_context();
+    context.func.signature = signature;
+    let mut builder_context = FunctionBuilderContext::new();
+    {
+        let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let block = builder.create_block();
+        builder.append_block_params_for_function_params(block);
+        builder.switch_to_block(block);
+        let arena = builder.block_params(block)[0];
+        let out = builder.block_params(block)[1];
+        let mut args = vec![arena];
+        for (data, token) in token_data.iter().zip(&tokens) {
+            let global = state.module.declare_data_in_func(*data, builder.func);
+            args.push(builder.ins().symbol_value(state.pointer, global));
+            args.push(
+                builder
+                    .ins()
+                    .iconst(types::I64, i64::try_from(token.len()).unwrap_or(0)),
+            );
+        }
+        let set_ref = state.module.declare_func_in_func(set_tokens, builder.func);
+        builder.ins().call(set_ref, &args);
+        let entry_ref = state.module.declare_func_in_func(entry, builder.func);
+        let call = builder.ins().call(entry_ref, &[arena]);
+        let value = builder.inst_results(call)[0];
+        let bits = match rep {
+            Rep::Float => builder
+                .ins()
+                .bitcast(types::I64, MemFlagsData::new(), value),
+            Rep::Bool => builder.ins().uextend(types::I64, value),
+            _ => value,
+        };
+        let tag = builder.ins().iconst(types::I64, tag);
+        builder.ins().store(MemFlagsData::new(), tag, out, 0);
+        builder.ins().store(MemFlagsData::new(), bits, out, 8);
+        let status = builder.ins().iconst(types::I32, 0);
+        builder.ins().return_(&[status]);
+        builder.seal_all_blocks();
+        builder.finalize(state.module.isa().frontend_config());
+    }
+    state
+        .module
+        .define_function(id, &mut context)
+        .map_err(cranelift_error)?;
+    Ok(id)
 }

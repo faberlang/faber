@@ -5,7 +5,7 @@
 //! static reads. `lower/insere.rs` owns legal placement and construction of `Praefixum(Block)`;
 //! typechecking owns the result type. Execution and literal substitution live in
 //! `crates/radix-module/src/driver/praefixum.rs`; its `praefixum_run.rs` companion invokes
-//! HIR-to-MIR lowering, validation and the runner.
+//! HIR-to-MIR lowering, validation and the Cranelift JIT.
 //!
 //! The semantic coordinator calls [`check`] after typechecking and ordinary constant folding in
 //! [`crate::passes::statica`]. Queries borrow resolved HIR and its matching `TypeTable`;

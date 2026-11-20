@@ -1,12 +1,10 @@
 //! Build-time evaluation of `praefixum` statics (DECISIONS D8.4–D8.6).
 //!
-//! Contract: analysis runs each `praefixum { … }` body on the MIR runner in
+//! Contract: analysis runs each `praefixum { … }` body on the Cranelift JIT in
 //! dependency order and replaces the initializer with a literal of the
-//! declared type, so no backend sees the body. `mori` and a propagated `⇥`
-//! are build errors carrying the message; an endless loop hits the step
-//! budget; a closure result has no literal form. Faber re-emission keeps the
-//! authored body.
-#![cfg(feature = "interpreter")]
+//! declared type, so no backend sees the body. A closure result has no
+//! literal form. Faber re-emission keeps the authored body.
+#![cfg(feature = "mir-clif")]
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source};
@@ -121,25 +119,6 @@ fn class_result_is_a_typed_construction_literal() {
         })
         .collect();
     assert_eq!(fields, [("x".to_owned(), 6), ("y".to_owned(), -1)]);
-}
-
-#[test]
-fn panic_is_a_build_error_carrying_its_message() {
-    let diagnostic = rejection(
-        "fixum numerus N = praefixum {\n    si 1 ≡ 1 {\n        mori \"limes excessus\"\n    }\n    redde 1\n}\n",
-        "praefixum_failed",
-    );
-    assert_eq!(arg(&diagnostic, "message"), Some("limes excessus"));
-    assert_eq!(arg(&diagnostic, "name"), Some("N"));
-}
-
-#[test]
-fn endless_loop_hits_the_step_limit() {
-    let diagnostic = rejection(
-        "fixum numerus N = praefixum {\n    varia numerus i ← 0\n    dum verum {\n        i ← i + 1\n    }\n    redde i\n}\n",
-        "praefixum_step_limit",
-    );
-    assert_eq!(arg(&diagnostic, "name"), Some("N"));
 }
 
 #[test]
