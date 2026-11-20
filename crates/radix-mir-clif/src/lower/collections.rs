@@ -2345,7 +2345,7 @@ impl FunctionLower<'_, '_> {
                 .ok_or_else(|| Decline::new("tensor flatten result"))?;
             return self.define_result(destination, Some(list), Rep::List);
         }
-        let list = self.dense_tensor_list(handle, element)?;
+        let list = self.element_tensor_list(handle, element)?;
         self.define_result(destination, Some(list), Rep::List)
     }
 
@@ -2353,6 +2353,24 @@ impl FunctionLower<'_, '_> {
     /// tag (notably binary32 and bool). Unsupported cell exchanges decline before execution.
     pub(super) fn dense_tensor_list(&mut self, handle: Value, element: TypeId) -> Lowered<Value> {
         self.flat_kind(element, "tensor flatten")?;
+        self.tensor_cell_list(handle, element)
+    }
+
+    /// Like [`Self::dense_tensor_list`], but a `d64` tensor's raw carriers come back as decimal
+    /// handles, the elements of a `list<d64>`; used where the list is the element-typed
+    /// flatten or its display.
+    pub(super) fn element_tensor_list(
+        &mut self,
+        handle: Value,
+        element: TypeId,
+    ) -> Lowered<Value> {
+        if !Self::element_is_decimal(self.state.input.types, element) {
+            self.flat_kind(element, "tensor flatten")?;
+        }
+        self.tensor_cell_list(handle, element)
+    }
+
+    fn tensor_cell_list(&mut self, handle: Value, element: TypeId) -> Lowered<Value> {
         let element_ty = MirType::semantic(element);
         let rep = rep_of(self.state.input.types, element_ty)?;
         let tag = self.cell_tag_value(rep, element_ty)?;
@@ -2445,7 +2463,12 @@ impl FunctionLower<'_, '_> {
                 else {
                     return Err(Decline::new("index of a non-tensor"));
                 };
-                if tensor_kind_code(self.state.input.types, *element).is_none() {
+                // A vector element of dense scalar lanes reads as a fresh list of its lane cells,
+                // the register-vector representation; any other element without a dense
+                // carrier has no host read.
+                if tensor_kind_code(self.state.input.types, *element).is_none()
+                    && dense_vector_lanes(self.state.input.types, *element).is_none()
+                {
                     return Err(Decline::new("tensor index element representation"));
                 }
                 let (index, index_rep) = self.scalar(index)?;
@@ -2803,9 +2826,12 @@ impl FunctionLower<'_, '_> {
                     return Err(Decline::new("tensor get index operand"));
                 }
                 let element = self.tensor_element_type(receiver)?;
-                if matches!(resolve(self.state.input.types, element), Type::Vector(..)) {
-                    // The bridge returns scalar/tagged carriers, while its vector cells remain
-                    // boxed Value::Vector instances that value_cell cannot transport.
+                // A vector element reads as a fresh list of its lane cells; only lanes the
+                // bridge can carry as dense scalars qualify, and an optional read stays
+                // declined.
+                if matches!(resolve(self.state.input.types, element), Type::Vector(..))
+                    && (optional || dense_vector_lanes(self.state.input.types, element).is_none())
+                {
                     return Err(Decline::new("vector tensor element read"));
                 }
                 if optional {
@@ -2942,7 +2968,14 @@ impl FunctionLower<'_, '_> {
                     )?;
                     return self.define_result(destination, Some(handle), Rep::Tensor);
                 }
-                let kind = self.flat_kind(*element, "tensor from flat")?;
+                // A `d64` list element is a decimal handle; the bridge applies the store policy
+                // and stores the raw carrier, so the tensor kind is the carrier's `i64`.
+                let kind = if Self::element_is_decimal(self.state.input.types, *element) {
+                    tensor_kind_code(self.state.input.types, *element)
+                        .ok_or_else(|| Decline::new("decimal tensor from flat element"))?
+                } else {
+                    self.flat_kind(*element, "tensor from flat")?
+                };
                 let (fill_tag, fill_bits, flags) = match fill {
                     Some(fill) => {
                         let (value, rep) = self.element_operand(fill, element_ty)?;
@@ -3346,6 +3379,10 @@ impl FunctionLower<'_, '_> {
             MirLiftOp::Min => 8,
             MirLiftOp::Eq => 11,
             MirLiftOp::NotEq => 12,
+            MirLiftOp::Lt => 13,
+            MirLiftOp::Gt => 14,
+            MirLiftOp::LtEq => 15,
+            MirLiftOp::GtEq => 16,
             _ => return Err(Decline::new("tensor lift operator")),
         };
         // Only legacy arithmetic methods preserve unrounded intermediates.

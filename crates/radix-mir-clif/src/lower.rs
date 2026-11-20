@@ -776,6 +776,8 @@ struct FunctionLower<'f, 'a> {
     block_tensors: Vec<Value>,
     /// Error text returned by the latest shape obligation; consumed by an adjacent `TryCall`.
     pending_shape_error: Option<Value>,
+    /// Handled-block routing state of a function that opens an omnia device block.
+    device_blocks: Option<device::DeviceBlocks>,
 }
 
 /// The shadow-stack frame through which generated code publishes the tensors it holds and the
@@ -887,6 +889,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             roots: None,
             block_tensors: Vec::new(),
             pending_shape_error: None,
+            device_blocks: None,
         };
         lower.run(function)?;
         lower.builder.seal_all_blocks();
@@ -922,6 +925,7 @@ impl FunctionLower<'_, '_> {
         self.builder.switch_to_block(entry);
         self.arena = Some(self.builder.block_params(entry)[0]);
         self.call_runtime(&abi::CALL_ENTER, &[])?;
+        self.begin_device_blocks(function)?;
 
         let environment = self.state.closure_environment(function.id);
         self.declare_function_slots(function, environment.as_ref())?;

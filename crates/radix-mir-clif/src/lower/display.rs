@@ -518,7 +518,7 @@ impl FunctionLower<'_, '_> {
                 // above delivers pending device faults before this readback or any output.
                 let value = if rep == Rep::Tensor {
                     let element = self.tensor_element_type(argument)?;
-                    self.dense_tensor_list(value, element)?
+                    self.element_tensor_list(value, element)?
                 } else if let Ok(ty) = self.operand_type(argument)
                     && matches!(
                         resolve(self.state.input.types, ty.semantic_id()),

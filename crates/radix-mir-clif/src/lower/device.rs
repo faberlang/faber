@@ -1,8 +1,19 @@
 use super::{
-    Block, Decline, FunctionLower, InstBuilder, Lowered, MemFlagsData, MirAggregate,
+    Block, Decline, IntCC, MirBlockId, MirDeviceBlockOp, MirIntrinsic, MirStatementKind, TrapCode, FunctionLower, InstBuilder, Lowered, MemFlagsData, MirAggregate,
     MirAggregateFields, MirFunction, MirFunctionId, MirPlace, ModuleState, Rep, Slot, TensorRoots,
     Type, TypeId, TypeTable, Value, Variable, abi, resolve, types,
 };
+
+/// The handled-block routing state of a function that opens an omnia device block.
+///
+/// Such a function reads the bridge's block-stack depth once at entry (`base`); every block
+/// marker and every device call then names that base, so the bridge sees only this function's
+/// own blocks. `sites` lists each block this function opens, handler first, so a routed fault
+/// can write its text into the error place and jump to that block's `cape` entry.
+pub(super) struct DeviceBlocks {
+    base: Variable,
+    sites: Vec<(MirBlockId, MirPlace)>,
+}
 
 impl ModuleState<'_> {
     /// Whether `function` is a device dispatch target: never emitted, always routed
@@ -243,6 +254,140 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::device::TENSOR_CREATE, &[tag, zero, shape, kind])?
             .ok_or_else(|| Decline::new("sparse tensor result"))?;
         self.define_result(destination, Some(handle), Rep::Tensor)
+    }
+
+    /// Prepare handled-block routing when this function opens an omnia device block on a
+    /// device route: read the bridge's block-stack depth as the function's base and collect
+    /// every block site. Other functions keep their markers as bookkeeping.
+    pub(super) fn begin_device_blocks(&mut self, function: &MirFunction) -> Lowered<()> {
+        if self.state.input.device.is_none() {
+            return Ok(());
+        }
+        let mut sites = Vec::new();
+        let mut omnia = false;
+        for block in &function.blocks {
+            for statement in &block.statements {
+                let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                    continue;
+                };
+                let MirIntrinsic::DeviceBlock(MirDeviceBlockOp::Enter {
+                    omnia: opens_omnia,
+                    handler,
+                }) = &call.intrinsic
+                else {
+                    continue;
+                };
+                let Some(radix_mir::MirOperand::Place(error_place)) = call.args.first() else {
+                    return Err(Decline::new("device block without an error place"));
+                };
+                omnia |= opens_omnia;
+                sites.push((*handler, error_place.clone()));
+            }
+        }
+        if !omnia {
+            return Ok(());
+        }
+        let depth = self
+            .call_unrooted(&abi::device::DEVICE_BLOCK_DEPTH, &[])?
+            .ok_or_else(|| Decline::new("device block depth"))?;
+        let base = self.builder.declare_var(types::I64);
+        self.builder.def_var(base, depth);
+        self.device_blocks = Some(DeviceBlocks { base, sites });
+        Ok(())
+    }
+
+    /// Tag the next device launch with this function's innermost open block.
+    pub(super) fn tag_launch_owner(&mut self) -> Lowered<()> {
+        if let Some(blocks) = &self.device_blocks {
+            let base = self.builder.use_var(blocks.base);
+            self.call_unrooted(&abi::device::DEVICE_BLOCK_OWNER, &[base])?;
+        }
+        Ok(())
+    }
+
+    /// Lower one device fault-delivery marker.
+    ///
+    /// Outside a function that opens an omnia block, a plain block's failable device call waits
+    /// at the call and takes its fault there ([`Self::try_device_call`]), so the enter/exit
+    /// markers carry no execution state and lower to nothing; a synchronizing delivery point
+    /// completes queued work first (the `while` back edge inside a `do device` region), and a
+    /// fault recorded there is fatal. In a function that opens an omnia block, every marker
+    /// drives the bridge's block stack instead: launches queue under their block, and the
+    /// delivery points route a queued fault to its owner's `cape` entry.
+    pub(super) fn device_block_marker(&mut self, op: MirDeviceBlockOp) -> Lowered<()> {
+        let Some(base) = self.device_blocks.as_ref().map(|blocks| blocks.base) else {
+            return match op {
+                MirDeviceBlockOp::Enter { omnia: true, .. } => {
+                    Err(Decline::new("omnia device block"))
+                }
+                MirDeviceBlockOp::Enter { omnia: false, .. }
+                | MirDeviceBlockOp::Exit { .. }
+                | MirDeviceBlockOp::Deliver { sync: false } => Ok(()),
+                MirDeviceBlockOp::Deliver { sync: true } => {
+                    self.call_runtime(&abi::device::DEVICE_FLUSH, &[])?;
+                    Ok(())
+                }
+            };
+        };
+        let base = self.builder.use_var(base);
+        let routed = match op {
+            MirDeviceBlockOp::Enter { omnia, handler } => {
+                let omnia = self.builder.ins().iconst(types::I32, i64::from(omnia));
+                let handler = self.builder.ins().iconst(types::I64, i64::from(handler.0));
+                self.call_unrooted(&abi::device::DEVICE_BLOCK_ENTER, &[omnia, handler])?;
+                return Ok(());
+            }
+            MirDeviceBlockOp::Exit { error_edge } => {
+                let flag = self.builder.ins().iconst(types::I32, i64::from(error_edge));
+                self.call_unrooted(&abi::device::DEVICE_BLOCK_EXIT, &[base, flag])?
+            }
+            MirDeviceBlockOp::Deliver { sync } => {
+                let flag = self.builder.ins().iconst(types::I32, i64::from(sync));
+                self.call_unrooted(&abi::device::DEVICE_BLOCK_DELIVER, &[base, flag])?
+            }
+        }
+        .ok_or_else(|| Decline::new("device block routing result"))?;
+        self.route_device_fault(routed)
+    }
+
+    /// Continue when `routed` is zero; otherwise store the routed fault text into the chosen
+    /// block's error place and jump to that block's `cape` entry.
+    fn route_device_fault(&mut self, routed: Value) -> Lowered<()> {
+        let sites = self
+            .device_blocks
+            .as_ref()
+            .map(|blocks| blocks.sites.clone())
+            .ok_or_else(|| Decline::new("device block routing state"))?;
+        let route = self.builder.create_block();
+        let resume = self.builder.create_block();
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let none = self.builder.ins().icmp(IntCC::Equal, routed, zero);
+        self.builder.ins().brif(none, resume, &[], route, &[]);
+        self.builder.switch_to_block(route);
+        let bits = self
+            .call_unrooted(&abi::device::DEVICE_BLOCK_ERROR, &[])?
+            .ok_or_else(|| Decline::new("device block error text"))?;
+        for (handler, error_place) in sites {
+            let hit = self.builder.create_block();
+            let next = self.builder.create_block();
+            let wanted = self
+                .builder
+                .ins()
+                .iconst(types::I64, i64::from(handler.0) + 1);
+            let is_site = self.builder.ins().icmp(IntCC::Equal, routed, wanted);
+            self.builder.ins().brif(is_site, hit, &[], next, &[]);
+            self.builder.switch_to_block(hit);
+            let error = self.element_value(bits, Rep::Text);
+            let (variable, slot_rep) = self.place_slot(&error_place)?;
+            let error = self.coerce(error, Rep::Text, slot_rep)?;
+            self.define_slot(variable, error);
+            let target = self.block(handler)?;
+            self.builder.ins().jump(target, &[]);
+            self.builder.switch_to_block(next);
+        }
+        self.builder.ins().trap(TrapCode::unwrap_user(1));
+        self.builder.switch_to_block(resume);
+        Ok(())
     }
 
     /// Deliver pending device faults before a host effect, as the interpreter's delivery points
