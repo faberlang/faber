@@ -50,7 +50,8 @@ Common flows:
 
   Check or build current directory:
     faber check .
-    faber build . -t rust -o dist/
+    faber build . -o dist/        # native executable via Cranelift (default)
+    faber build . -t rust -o dist/   # Rust target (needs cargo)
     faber build . --release
 
   Run with arguments forwarded after `--`:
