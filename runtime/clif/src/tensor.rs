@@ -55,6 +55,8 @@ const TAG_TENSOR: i32 = 19;
 /// Cell tag of an integer carrier (see `abi::TAG_INT`).
 const TAG_INT: i32 = 0;
 const TAG_U64: i32 = crate::TAG_U64;
+/// Cell tag of a list carrier (a register vector crosses as one list of lane cells).
+const TAG_LIST: i32 = crate::TAG_LIST;
 /// Cell tag of a binary64 carrier (see `abi::TAG_FLOAT`).
 const TAG_FLOAT: i32 = 1;
 /// Cell tag of a boolean carrier (see `abi::TAG_BOOL`).
@@ -659,6 +661,14 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_set(
 ) {
     // SAFETY: live index list handle and arena for the call.
     let index = unsafe { index_list(index) };
+    // A lane tensor stores one whole lane vector per element, by copy: the value
+    // is a list of lane cells, and the stored cells never share its buffer.
+    // SAFETY: live arena; the handle names a registry tensor.
+    if unsafe { host(arena) }.get(handle).lanes.is_some() {
+        // SAFETY: a list-tagged value cell carries a live list handle.
+        unsafe { store_lane_vector(arena, handle, &index, value_tag, value_bits) };
+        return;
+    }
     // SAFETY: live arena; the handle names a registry tensor.
     let (cell, offset, length) = {
         let tensor = unsafe { host(arena) }.get(handle);
@@ -676,6 +686,35 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_set(
     }
 }
 
+/// Store one lane vector into a lane tensor's element, copying its cells.
+///
+/// The value must be a list of exactly the element's lane count; a scalar or a
+/// list of another width is a kind mismatch, never a partial write.
+unsafe fn store_lane_vector(
+    arena: *const Arena,
+    handle: i64,
+    index: &[i64],
+    value_tag: i32,
+    value_bits: i64,
+) {
+    if value_tag != TAG_LIST {
+        exit_trap("tensor store element kind", TrapKind::ProgramLogic);
+    }
+    // SAFETY: a list-tagged cell carries a live list handle for the call.
+    let incoming = unsafe { cells_of(value_bits as *mut List) };
+    // SAFETY: live arena; the handle names a registry tensor.
+    let tensor = unsafe { host(arena) }.get_mut(handle);
+    let offset = tensor_flat_offset(&tensor.shape, index)
+        .filter(|&offset| offset < tensor.logical_len())
+        .unwrap_or_else(|| exit_trap(ERR_PONDE_INVALID_INDEX, TrapKind::ProgramLogic));
+    let lanes = tensor.lanes.as_mut().expect("lane tensor storage");
+    let slot = &mut lanes[offset];
+    if slot.len() != incoming.len() {
+        exit_trap("tensor store element kind", TrapKind::ProgramLogic);
+    }
+    slot.copy_from_slice(&incoming);
+}
+
 /// Copy a tensor's cells into another's existing storage.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_tensor_copy_into(
@@ -683,11 +722,18 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_copy_into(
     destination: i64,
     source: i64,
 ) {
-    let (source_shape, source_cells) = {
+    let (source_shape, source_cells, source_lanes) = {
         // SAFETY: live arena; both handles name registry tensors.
         let host = unsafe { host(arena) };
         let source = host.get(source);
-        (clone_copy(&source.shape), clone_copy(&source.cells))
+        (
+            clone_copy(&source.shape),
+            clone_copy(&source.cells),
+            source
+                .lanes
+                .as_ref()
+                .map(|lanes| lanes.iter().map(|lane| lane.to_vec()).collect::<Vec<_>>()),
+        )
     };
     // SAFETY: live arena; destination names a registry tensor.
     let destination_shape = clone_copy(&unsafe { host(arena) }.get(destination).shape);
@@ -695,10 +741,19 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_copy_into(
         exit_trap(ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH, TrapKind::ProgramLogic);
     }
     // SAFETY: live arena; destination names the same registry tensor.
-    unsafe { host(arena) }
-        .get_mut(destination)
-        .cells
-        .copy_from_slice(&source_cells);
+    let destination = unsafe { host(arena) }.get_mut(destination);
+    match (destination.lanes.as_mut(), source_lanes) {
+        (Some(slots), Some(source)) => {
+            for (slot, lane) in slots.iter_mut().zip(&source) {
+                if slot.len() != lane.len() {
+                    exit_trap("tensor copy into lane count", TrapKind::ProgramLogic);
+                }
+                slot.copy_from_slice(lane);
+            }
+        }
+        (None, None) => destination.cells.copy_from_slice(&source_cells),
+        _ => exit_trap("tensor copy into element kind", TrapKind::ProgramLogic),
+    }
 }
 
 /// Read one axis extent.
@@ -878,6 +933,14 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_flatten(
 ) -> *mut List {
     // SAFETY: live arena; the handle names a registry tensor.
     let tensor = unsafe { host(arena) }.get(handle);
+    // A lane tensor flattens into one fresh list per element, each a list cell.
+    if let Some(lanes) = tensor.lanes.as_ref() {
+        let cells: Vec<(i32, i64)> = lanes
+            .iter()
+            .map(|lane| (TAG_LIST, list_new_from(arena, lane) as i64))
+            .collect();
+        return list_new_from(arena, &cells);
+    }
     let cells: Vec<(i32, i64)> = (0..tensor.cells.len())
         .map(|offset| (tag, tensor.load_cell(offset)))
         .collect();

@@ -3,8 +3,8 @@
 use super::{
     __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_duplicate, __faber_clif_v1_tensor_get,
     __faber_clif_v1_tensor_lift, __faber_clif_v1_tensor_matmul, __faber_clif_v1_tensor_mean,
-    __faber_clif_v1_tensor_set, __faber_clif_v1_tensor_sum, DenseKind, TAG_FLOAT, TAG_INT, Tensor,
-    TensorHost, host,
+    __faber_clif_v1_tensor_set, __faber_clif_v1_tensor_sum, DenseKind, TAG_FLOAT, TAG_INT, TAG_LIST,
+    Tensor, TensorHost, host,
 };
 use crate::arena_region::{RegionAllocator, collect};
 use crate::{Arena, List, list_new_from, test_arena_ptr};
@@ -564,5 +564,154 @@ fn floating_lift_throughput() {
             "LIFT_TIMING op={op} cells=65536 median_ns={}",
             samples[samples.len() / 2]
         );
+    }
+}
+
+/// A float lane cell as the list carries it.
+fn float_cell(value: f64) -> (i32, i64) {
+    (TAG_FLOAT, value.to_bits() as i64)
+}
+
+/// A lane tensor of `count` copies of one four-lane float vector.
+fn lane_tensor(arena: *const Arena, count: i64) -> i64 {
+    let fill = list_new_from(arena, &[1.0, 2.0, 3.0, 4.0].map(float_cell));
+    // SAFETY: live arena; the fill and shape lists are live handles.
+    unsafe {
+        super::__faber_clif_v1_tensor_create_lanes(arena, fill, shape_list(arena, &[count]), 1, 4)
+    }
+}
+
+/// One lane of one lane-tensor element, read back through the linear projection.
+fn lane_of(arena: *const Arena, handle: i64, element: i64, lane: usize) -> f64 {
+    // SAFETY: live arena and tensor; the projection returns a fresh list handle.
+    let list = unsafe { super::__faber_clif_v1_tensor_index(arena, handle, element) } as *mut List;
+    // SAFETY: the list was just allocated in the test arena.
+    f64::from_bits(unsafe { crate::list_ref(list).items.as_slice() }[lane].1 as u64)
+}
+
+/// Storing a vector into a lane tensor element copies it: a later change to the
+/// source list reaches neither the tensor nor the sibling element.
+#[test]
+fn lane_tensor_set_copies_the_stored_vector() {
+    let arena = arena();
+    let handle = lane_tensor(arena, 2);
+    let value = list_new_from(arena, &[5.0, 6.0, 7.0, 8.0].map(float_cell));
+    // SAFETY: live arena, tensor and lists.
+    unsafe {
+        __faber_clif_v1_tensor_set(
+            arena,
+            handle,
+            shape_list(arena, &[0]),
+            TAG_LIST,
+            value as i64,
+        );
+        crate::list_mut(value).items.as_mut_slice()[3] = float_cell(-1.0);
+    }
+    assert_eq!(lane_of(arena, handle, 0, 3), 8.0, "the store is a copy");
+    assert_eq!(lane_of(arena, handle, 0, 0), 5.0);
+    assert_eq!(lane_of(arena, handle, 1, 0), 1.0, "the sibling is untouched");
+}
+
+/// The write-back of a component store: read a row, change one lane, store the
+/// row back. The row read is a copy until stored.
+#[test]
+fn lane_tensor_component_store_writes_back_one_row() {
+    let arena = arena();
+    let handle = lane_tensor(arena, 2);
+    // SAFETY: live arena, tensor and lists.
+    unsafe {
+        let row = super::__faber_clif_v1_tensor_index(arena, handle, 0) as *mut List;
+        crate::list_mut(row).items.as_mut_slice()[3] = float_cell(9.0);
+        assert_eq!(lane_of(arena, handle, 0, 3), 4.0, "the read row is a copy");
+        __faber_clif_v1_tensor_set(
+            arena,
+            handle,
+            shape_list(arena, &[0]),
+            TAG_LIST,
+            row as i64,
+        );
+    }
+    assert_eq!(lane_of(arena, handle, 0, 3), 9.0);
+    assert_eq!(lane_of(arena, handle, 1, 3), 4.0);
+}
+
+/// A lane tensor copied into another keeps its own storage.
+#[test]
+fn lane_tensor_copy_into_copies_every_row() {
+    let arena = arena();
+    let source = lane_tensor(arena, 2);
+    let destination = lane_tensor(arena, 2);
+    let value = list_new_from(arena, &[5.0, 6.0, 7.0, 8.0].map(float_cell));
+    // SAFETY: live arena, tensors and lists.
+    unsafe {
+        __faber_clif_v1_tensor_set(
+            arena,
+            source,
+            shape_list(arena, &[1]),
+            TAG_LIST,
+            value as i64,
+        );
+        super::__faber_clif_v1_tensor_copy_into(arena, destination, source);
+        __faber_clif_v1_tensor_set(
+            arena,
+            source,
+            shape_list(arena, &[1]),
+            TAG_LIST,
+            list_new_from(arena, &[0.0; 4].map(float_cell)) as i64,
+        );
+    }
+    assert_eq!(lane_of(arena, destination, 1, 2), 7.0);
+    assert_eq!(lane_of(arena, destination, 0, 2), 3.0);
+}
+
+/// Flattening a lane tensor yields one list cell per element.
+#[test]
+fn lane_tensor_flatten_yields_one_list_per_element() {
+    let arena = arena();
+    let handle = lane_tensor(arena, 3);
+    // SAFETY: live arena and tensor.
+    let flat = unsafe { super::__faber_clif_v1_tensor_flatten(arena, handle, TAG_LIST) };
+    // SAFETY: the list was just allocated in the test arena.
+    let cells = unsafe { crate::list_ref(flat).items.as_slice() }.to_vec();
+    assert_eq!(cells.len(), 3);
+    for (tag, bits) in cells {
+        assert_eq!(tag, TAG_LIST);
+        // SAFETY: each cell is a fresh list handle.
+        let lanes = unsafe { crate::list_ref(bits as *mut List).items.as_slice() }.to_vec();
+        assert_eq!(lanes.len(), 4);
+        assert_eq!(f64::from_bits(lanes[3].1 as u64), 4.0);
+    }
+}
+
+/// A scalar, a list of the wrong width, or an out-of-range index stored into a
+/// lane tensor ends the run by name instead of writing.
+#[test]
+fn lane_tensor_set_rejects_mismatched_stores() {
+    const CHILD: &str = "FABER_TEST_LANE_TENSOR_SET";
+    if let Ok(case) = std::env::var(CHILD) {
+        let arena = arena();
+        let handle = lane_tensor(arena, 2);
+        let short = list_new_from(arena, &[1.0, 2.0].map(float_cell));
+        let (index, tag, bits) = match case.as_str() {
+            "scalar" => (0, TAG_FLOAT, 9.0_f64.to_bits() as i64),
+            "width" => (0, TAG_LIST, short as i64),
+            _ => (2, TAG_LIST, short as i64),
+        };
+        // SAFETY: live arena, tensor and lists; the checked ABI rejects the store.
+        unsafe {
+            __faber_clif_v1_tensor_set(arena, handle, shape_list(arena, &[index]), tag, bits);
+        }
+        panic!("mismatched lane store returned");
+    }
+    for case in ["scalar", "width", "index"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tensor::tests::lane_tensor_set_rejects_mismatched_stores",
+            ])
+            .env(CHILD, case)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(70), "mismatched store {case}");
     }
 }
