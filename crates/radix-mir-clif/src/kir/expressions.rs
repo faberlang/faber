@@ -6,7 +6,7 @@ use super::numeric::mask_bits;
 use super::unsupported;
 use super::values::{Val, bits_mask, is_bits, is_integer, is_u64, scalar_carrier};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
-use cranelift_codegen::ir::{InstBuilder, Value, types};
+use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value, types};
 use radix_kir::Size;
 use radix_kir::ir::{ArithOp, Axis, CompareOp, Constant, DotOrder, Expr, UnaryOp};
 use radix_kir::printer::PrintError;
@@ -109,6 +109,10 @@ impl Lane<'_, '_> {
             Expr::PackedLoad { .. } => Err(unsupported("packed loads")),
             Expr::IntDot { .. } => Err(unsupported("integer dot")),
             Expr::FloatFromBits { .. } => Err(unsupported("float from bits")),
+            Expr::Bitcast { value, to } => {
+                let value = self.expr(value)?;
+                self.bitcast(&value, *to)
+            }
             Expr::MulHi(a, b) => {
                 let (a, b) = (self.expr(a)?, self.expr(b)?);
                 let Some(ty) = a.scalar_type() else {
@@ -176,6 +180,31 @@ impl Lane<'_, '_> {
                 Ok(Val::scalar(*ty, value))
             }
         }
+    }
+
+    /// The bits of `value` as `to`: an `f32` is its 32-bit pattern as a `u32`
+    /// (zero-extended in the integer carrier), an `f64` its 64-bit pattern.
+    fn bitcast(&mut self, value: &Val, to: ScalarType) -> Result<Val, PrintError> {
+        let flags = MemFlagsData::new();
+        let x = value.one();
+        let bits = match (value.scalar_type(), to) {
+            (Some(ScalarType::F32), ScalarType::U32) => {
+                let word = self.b.ins().bitcast(types::I32, flags, x);
+                self.b.ins().uextend(types::I64, word)
+            }
+            (Some(ScalarType::F64), ScalarType::U64) => {
+                self.b.ins().bitcast(types::I64, flags, x)
+            }
+            (Some(ScalarType::U32), ScalarType::F32) => {
+                let word = self.b.ins().ireduce(types::I32, x);
+                self.b.ins().bitcast(types::F32, flags, word)
+            }
+            (Some(ScalarType::U64), ScalarType::F64) => {
+                self.b.ins().bitcast(types::F64, flags, x)
+            }
+            _ => return Err(unsupported("a bitcast between these types")),
+        };
+        Ok(Val::scalar(to, bits))
     }
 
     fn unary(&mut self, op: UnaryOp, a: &Val) -> Result<Val, PrintError> {
