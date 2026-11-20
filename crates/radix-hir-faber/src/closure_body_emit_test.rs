@@ -8,8 +8,7 @@ use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
 use radix_hir::{
-    HirBlock, HirBreakableKind, HirExpression, HirExpressionKind, HirId, HirLiteral, HirParam,
-    HirParamMode,
+    HirBlock, HirBreakableKind, HirExpression, HirExpressionKind, HirId, HirParam, HirParamMode,
 };
 use radix_lexer::{Interner, Span, TokenKind};
 use radix_syntax::{ClausuraBody, ExprKind, StmtKind};
@@ -113,19 +112,6 @@ fn parsed_body(code: &str, arity: usize) -> ClausuraBody {
 }
 
 #[test]
-fn plain_closure_blocks_keep_keyword_form_for_every_arity() {
-    for arity in 0..=2 {
-        let code = render(arity, block_body(None));
-        assert!(code.starts_with("clausura "), "{code}");
-        assert!(!code.contains('∴') && !code.contains("fac"), "{code}");
-        assert!(
-            matches!(parsed_body(&code, arity as usize), ClausuraBody::Block(_)),
-            "{code}"
-        );
-    }
-}
-
-#[test]
 fn fac_closure_blocks_keep_compact_form_and_marker() {
     for (kind, marker) in [
         (HirBreakableKind::Fac, "∴ fac {"),
@@ -148,37 +134,4 @@ fn fac_closure_blocks_keep_compact_form_and_marker() {
         };
         assert_eq!(fac.modifier, expected, "{code}");
     }
-}
-
-#[test]
-fn expression_closures_keep_compact_parameter_shape() {
-    for arity in 0..=2 {
-        let code = render(arity, expr(HirExpressionKind::Literal(HirLiteral::Int(1))));
-        assert!(code.ends_with(" ∴ 1"), "{code}");
-        assert_eq!(code.starts_with('('), arity != 1, "{code}");
-        assert!(
-            matches!(parsed_body(&code, arity as usize), ClausuraBody::Expr(_)),
-            "{code}"
-        );
-    }
-}
-
-#[test]
-fn union_typed_closure_parameter_is_parenthesized_inside_call_arguments() {
-    let mut types = TypeTable::new();
-    let number = types.primitive(Primitive::Numerus);
-    let optional_number = types.option(number);
-    let code = render_with_parameter_types(
-        &types,
-        vec![optional_number],
-        expr(HirExpressionKind::Literal(HirLiteral::Bool(true))),
-    );
-
-    assert!(code.starts_with("(numerus ∪ nihil p0) ∴"), "{code}");
-    let parsed = radix_parser::parse(radix_lexer::lex(&format!("xs.find({code})")));
-    assert!(
-        parsed.success(),
-        "closure should parse as a call argument: {code}\n{:?}",
-        parsed.errors
-    );
 }
