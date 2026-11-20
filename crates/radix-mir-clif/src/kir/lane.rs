@@ -299,7 +299,7 @@ impl<'a, 'm> Lane<'a, 'm> {
                     self.buffers.insert(name.clone(), row);
                 }
                 Param::Extent { buffer, axis } => {
-                    self.require_len(row.len, 4);
+                    self.require_len(row.read, row.len, 4);
                     let word = self
                         .b
                         .ins()
@@ -312,7 +312,7 @@ impl<'a, 'm> Lane<'a, 'm> {
                     self.scalars.insert(name.clone(), value);
                 }
                 Param::Range { name } => {
-                    self.require_len(row.len, 8);
+                    self.require_len(row.read, row.len, 8);
                     let first = self
                         .b
                         .ins()
@@ -418,10 +418,16 @@ impl<'a, 'm> Lane<'a, 'm> {
         });
     }
 
-    fn require_len(&mut self, len: Value, need: i64) {
-        let need = self.b.ins().iconst(types::I64, need);
-        let short = self.b.ins().icmp(IntCC::UnsignedLessThan, len, need);
-        self.flag_bad(short);
+    /// A row `read` pointer is dereferenced only after this check: a short row, or a null one
+    /// where bytes are needed, leaves with a fatal status before any load.
+    fn require_len(&mut self, read: Value, len: Value, need: i64) {
+        let need_value = self.b.ins().iconst(types::I64, need);
+        let mut short = self.b.ins().icmp(IntCC::UnsignedLessThan, len, need_value);
+        if need > 0 {
+            let null = self.b.ins().icmp_imm(IntCC::Equal, read, 0);
+            short = self.b.ins().bor(short, null);
+        }
+        self.fatal_if(short, self.fatal_prologue);
     }
 
     /// A scalar parameter's value from its inline bytes.
@@ -429,11 +435,11 @@ impl<'a, 'm> Lane<'a, 'm> {
         match ty {
             Type::Scalar(scalar) => {
                 scalar_carrier(*scalar)?;
-                self.require_len(len, i64::from(scalar.size_bytes()));
+                self.require_len(read, len, i64::from(scalar.size_bytes()));
                 Ok(self.load_scalar(*scalar, read))
             }
             Type::Record(_) | Type::Decimal128 => {
-                self.require_len(len, i64::from(ty.size_bytes()));
+                self.require_len(read, len, i64::from(ty.size_bytes()));
                 Ok(Val {
                     ty: ty.clone(),
                     parts: vec![read],

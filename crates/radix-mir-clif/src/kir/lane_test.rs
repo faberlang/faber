@@ -938,6 +938,76 @@ fn a_short_argument_array_is_fatal_before_anything_is_read() {
     );
 }
 
+/// A row whose declared length is short, with a null read pointer, is a fatal status before the
+/// prologue loads from it. (Before the fix the load ran first and a null row crashed the process.)
+fn short_row_status(kernel: radix_kir::Kernel) -> [u32; 3] {
+    let program = one_stage(kernel, grid(4));
+    let stage = compile_lane_stage(&program, &Target::cranelift(), 0).unwrap();
+    let mut out = vec![0u8; 16];
+    let mut rows = vec![
+        PackedArgRepr {
+            read: out.as_ptr(),
+            scratch: out.as_mut_ptr(),
+            len: out.len(),
+            element: 1,
+        },
+        PackedArgRepr {
+            read: std::ptr::null(),
+            scratch: std::ptr::null_mut(),
+            len: 0,
+            element: 0,
+        },
+    ];
+    // The `out` row is complete; the second row is short and null.
+    rows.push(rows[1]);
+    let mut status = [0u32; 3];
+    // SAFETY: the buffer row is live; the short rows must be rejected before they are read.
+    unsafe { (stage.entry())(0, 4, rows.as_ptr(), rows.len(), status.as_mut_ptr()) };
+    status
+}
+
+#[test]
+fn a_short_extent_row_is_fatal_before_it_is_read() {
+    let mut k = KernelBuilder::new("short_extent");
+    k.lane_domain();
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let n = k.extent(&out, 0);
+        let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    k.store(out.at(i), convert(n, ScalarType::F32));
+    assert_eq!(
+        short_row_status(k.finish()),
+        [abi::STATUS_FATAL, abi::LANE_NONE, abi::FATAL_BOUNDS]
+    );
+}
+
+#[test]
+fn a_short_range_row_is_fatal_before_it_is_read() {
+    let mut k = KernelBuilder::new("short_range");
+    k.lane_domain();
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let _window = k.range("window");
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    k.store(out.at(i), lit_f32(1.0));
+    assert_eq!(
+        short_row_status(k.finish()),
+        [abi::STATUS_FATAL, abi::LANE_NONE, abi::FATAL_BOUNDS]
+    );
+}
+
+#[test]
+fn a_short_scalar_row_is_fatal_before_it_is_read() {
+    let mut k = KernelBuilder::new("short_scalar");
+    k.lane_domain();
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let a = k.scalar("a", ScalarType::F32);
+        let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    k.store(out.at(i), a);
+    assert_eq!(
+        short_row_status(k.finish()),
+        [abi::STATUS_FATAL, abi::LANE_NONE, abi::FATAL_BOUNDS]
+    );
+}
+
 // ---- the printer seam ------------------------------------------------------------
 
 #[test]
