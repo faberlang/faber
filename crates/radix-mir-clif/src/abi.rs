@@ -686,6 +686,14 @@ pub const ABORT_TEXT: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: None,
 };
+/// Abort with a record value (`abort: <display>` on stderr). A registered
+/// fault variant leads with its stable code and exits with its class. Never
+/// returns.
+pub const ABORT_RECORD: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_abort_record",
+    params: &[Ptr],
+    ret: None,
+};
 /// Trap with a message: (pointer, length). Never returns.
 pub const TRAP: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_trap",
@@ -2563,6 +2571,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     TEXT_PARSE_BOOL,
     TEXT_INDEX,
     ABORT_TEXT,
+    ABORT_RECORD,
     TRAP,
     TRAP_CONVERSION,
     TRAP_STORE,

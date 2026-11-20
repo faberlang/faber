@@ -742,6 +742,7 @@ fn warning_only_single_file_emit_succeeds_on_rust_and_go() {
             !stdout.is_empty(),
             "faber emit -t {target} produced no output"
         );
+        // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
         assert!(
             stderr.contains("WARN003"),
             "warning should remain visible: {stderr}"

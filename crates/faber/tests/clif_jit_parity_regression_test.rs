@@ -314,22 +314,29 @@ fn small_optional_parameter_omissions_match_the_runner() {
 #[test]
 fn small_unsupported_programs_decline_before_even_the_first_print() {
     let dir = tempfile::tempdir().expect("scratch");
-    for (name, source, shape) in [
-        (
-            "handler",
-            "@ call 'm:fail'\nfn fail(int n) → int ⇥ string {\n    throw \"bad §\"(n)\n}\nmain {\n    print \"before\"\n    do {\n        let int n ← call 'm:fail' (4) ↦ int\n        print n\n    } catch e {\n        print e\n    }\n}\n",
-            "call handler conversation",
-        ),
-        (
-            "mut_union",
-            "class Circ { mut int r = 1 }\nclass Sq { mut int s = 10 }\ntype Figura = Circ ∪ Sq\nfn bump(mut Figura u) → void {}\nmain {\n    print \"before\"\n    mut Circ c ← Circ {}\n    bump(mut c)\n}\n",
-            "mutable union parameter",
-        ),
-    ] {
+    for (name, source, shape) in [(
+        "mut_union",
+        "class Circ { mut int r = 1 }\nclass Sq { mut int s = 10 }\ntype Figura = Circ ∪ Sq\nfn bump(mut Figura u) → void {}\nmain {\n    print \"before\"\n    mut Circ c ← Circ {}\n    bump(mut c)\n}\n",
+        "mutable union parameter",
+    )] {
         let path = dir.path().join(format!("{name}.fab"));
         fs::write(&path, source).expect("fixture");
         assert_refused(&path, shape);
     }
+}
+
+#[test]
+fn a_local_call_handler_conversation_runs_natively() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let path = dir.path().join("handler.fab");
+    fs::write(
+        &path,
+        "@ call 'm:fail'\nfn fail(int n) → int ⇥ string {\n    throw \"bad §\"(n)\n}\nmain {\n    print \"before\"\n    do {\n        let int n ← call 'm:fail' (4) ↦ int\n        print n\n    } catch e {\n        print e\n    }\n}\n",
+    )
+    .expect("fixture");
+    let jit = run(&path, "clif-jit");
+    assert_eq!(jit.status.code(), Some(0), "{jit:?}");
+    assert_eq!(jit.stdout, b"before\nbad 4\n");
 }
 
 #[cfg(feature = "interpreter")]

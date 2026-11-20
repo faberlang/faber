@@ -33,7 +33,7 @@ fn reemit(source: &str, to: &str) -> String {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), &d.message, d.args.clone()))
+            .map(|d| (d.code, d.issue(), d.args.clone()))
             .collect::<Vec<_>>()
     );
     result
@@ -55,7 +55,7 @@ fn reemit_default_reader(source: &str, to: &str) -> String {
         result
             .diagnostics
             .iter()
-            .map(|d| (d.code, d.issue(), &d.message, d.args.clone()))
+            .map(|d| (d.code, d.issue(), d.args.clone()))
             .collect::<Vec<_>>()
     );
     result

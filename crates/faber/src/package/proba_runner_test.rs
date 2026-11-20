@@ -183,7 +183,7 @@ fn run_proba_source(
         .map_err(|diagnostics| {
             diagnostics
                 .iter()
-                .map(|diagnostic| diagnostic.message.clone())
+                .map(|diagnostic| format!("{:?} {:?} {:?}", diagnostic.code, diagnostic.issue(), diagnostic.args))
                 .collect::<Vec<_>>()
                 .join("; ")
         })?;

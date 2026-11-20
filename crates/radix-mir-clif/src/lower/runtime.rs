@@ -121,6 +121,13 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    /// Emit a record abort followed by a terminal trap if the runtime unexpectedly returns.
+    pub(super) fn abort_with_record(&mut self, record: Value) -> Lowered<()> {
+        self.call_runtime(&abi::ABORT_RECORD, &[record])?;
+        self.builder.ins().trap(TrapCode::unwrap_user(1));
+        Ok(())
+    }
+
     /// Whole matching-carrier destination required; `None` leaves storage unchanged.
     pub(super) fn define_result(
         &mut self,

@@ -196,7 +196,7 @@ fn fake_faber(dir: &Path, behavior: &str) -> PathBuf {
             "#!/bin/sh\necho 'error[ENGINE001:refused] refusing to run on the MIR interpreter: clif-jit declined: unsupported runtime call' >&2\nexit 69\n"
         }
         "jit-refuse-reference-run" => {
-            "#!/bin/sh\nif [ \"$3\" = reference ]; then echo hello; exit 0; fi\necho 'compilation failed' >&2\nexit 65\n"
+            "#!/bin/sh\nif [ \"$3\" = interpreter ]; then echo hello; exit 0; fi\necho 'compilation failed' >&2\nexit 65\n"
         }
         "run" => "#!/bin/sh\necho hello\nexit 0\n",
         // `faber test` answers with a JSON report (one passed, one blocked); `run` prints hello.
@@ -354,7 +354,7 @@ fn clif_jit_expectations_fall_back_to_the_runner_pins() {
     let dir = tempfile::tempdir().expect("suite");
     fs::write(dir.path().join("main.fab"), "main {}\n").expect("input");
     let manifest = dir.path().join("case.toml");
-    let source = "version = 1\ninput = 'main.fab'\n[expect]\ncheck_only = true\n[targets.interpreter]\ntimeout_secs = 7\nargs = ['runner']\n";
+    let source = "version = 1\ninput = 'main.fab'\n[expect]\ncheck_only = true\n[targets.interpreter]\ntimeout_secs = 7\nargs = ['interpreter']\n";
     let load = |source: &str| {
         super::super::parse_case(
             source,
@@ -467,7 +467,7 @@ fn check_only_libraries_require_no_entry_and_valid_mir() {
         let dir = tempfile::tempdir().expect("tempdir");
         let faber = dir.path().join("faber");
         let script = format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$PWD/commands\"\nif [ \"$1\" = check ]; then exit {lower_exit}; fi\nif [ \"$3\" = reference ]; then echo '{no_entry}' >&2; exit 70; fi\necho 'compilation failed' >&2\nexit 65\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$PWD/commands\"\nif [ \"$1\" = check ]; then exit {lower_exit}; fi\nif [ \"$3\" = interpreter ]; then echo '{no_entry}' >&2; exit 70; fi\necho 'compilation failed' >&2\nexit 65\n",
             no_entry = radix_mir::names::NO_ENTRY_FUNCTION,
         );
         fs::write(&faber, script).expect("write fake faber");

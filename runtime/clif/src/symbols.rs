@@ -21,6 +21,7 @@ macro_rules! sym {
 pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
     vec![
         sym!(root, __faber_clif_v1_abort_text),
+        sym!(root, __faber_clif_v1_abort_record),
         sym!(root, __faber_clif_v1_call_enter),
         sym!(root, __faber_clif_v1_call_leave),
         sym!(root, __faber_clif_v1_approx_int),
