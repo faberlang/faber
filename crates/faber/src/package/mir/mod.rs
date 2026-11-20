@@ -1819,6 +1819,18 @@ on the CPU device",
     if let Some(units) = cpu_kir_units {
         dispatcher.borrow_mut().set_kir_units(units);
     }
+    // Metal launches only through KIR: a reachable kernel it cannot launch refuses the run here,
+    // before any launch, rather than at its first call.
+    if matches!(
+        backend,
+        super::device::DeviceImageBackend::Metal | super::device::DeviceImageBackend::MetalSpanned
+    ) {
+        let refused = dispatcher.borrow().refused_kernels().clone();
+        let diagnostics = metal_kernel_refusals(input, lowered, validated, interner, &refused);
+        if !diagnostics.is_empty() {
+            return Err(diagnostics);
+        }
+    }
     if matches!(
         backend,
         super::device::DeviceImageBackend::MetalSpanned
@@ -1854,6 +1866,75 @@ on the CPU device",
         metal_pipeline_compile_ns,
         module_compile_ns,
     })
+}
+
+/// The admission refusal of every reachable kernel a Metal session cannot launch, each naming
+/// the kernel and carrying the reason its call would fail with (exit 69, unavailable).
+///
+/// A kernel the entry cannot reach does not refuse the run: reachability follows the host call
+/// graph from the explicit entry, and a source function whose inferred variant is the refused
+/// kernel counts as reaching it. Without the `mir-clif` call-graph walk every refused kernel
+/// counts.
+#[cfg(all(feature = "run", feature = "device-runtime"))]
+fn metal_kernel_refusals(
+    input: &Path,
+    lowered: &radix::module::mir::LoweredMirUnit<'_>,
+    validated: &radix::module::mir::ValidatedMir<'_>,
+    interner: &radix::module::lexer::Interner,
+    refused: &std::collections::BTreeMap<radix_mir::MirFunctionId, String>,
+) -> Vec<Diagnostic> {
+    if refused.is_empty() {
+        return Vec::new();
+    }
+    #[cfg(feature = "mir-clif")]
+    let reachable: Option<std::collections::HashSet<radix_mir::MirFunctionId>> = {
+        let names = radix_mir::names::MirNames::new(
+            validated.program(),
+            validated.validation().types.as_table(),
+            interner,
+        );
+        names.explicit_entry_function().map(|entry| {
+            let reached = radix_mir_clif::capability::reachable_from(
+                validated.program(),
+                Some(entry.id),
+            );
+            let mut reached: std::collections::HashSet<_> = reached.into_iter().collect();
+            // A call to the source function dispatches its inferred variant.
+            for (variant, row) in &lowered.device_function_metadata {
+                if row.origin == radix_mir::MirFunctionOrigin::InferredKernelEntry
+                    && reached.contains(&row.identity.parent)
+                {
+                    reached.insert(*variant);
+                }
+            }
+            reached
+        })
+    };
+    #[cfg(not(feature = "mir-clif"))]
+    let reachable: Option<std::collections::HashSet<radix_mir::MirFunctionId>> = None;
+    refused
+        .iter()
+        .filter(|(id, _)| reachable.as_ref().is_none_or(|reached| reached.contains(id)))
+        .map(|(id, reason)| {
+            let name = validated
+                .program()
+                .functions
+                .iter()
+                .find(|function| function.id == *id)
+                .and_then(|function| function.name)
+                .map_or_else(|| id.0.to_string(), |s| interner.resolve(s).to_owned());
+            // The reason names the device entry; the source function is named beside it.
+            let message = format!("{reason} (source function `{name}`)");
+            mir_issue_diag(input, "E_DEVICE_UNSUPPORTED", message.clone())
+                .with_arg("code", "E_DEVICE_UNSUPPORTED".to_owned())
+                .with_arg("kernel", name)
+                .with_arg("detail", message)
+                .with_arg(
+                    crate::exit_status::CLASS_ARG,
+                    crate::exit_status::CLASS_UNAVAILABLE,
+                )
+        })
+        .collect()
 }
 
 #[cfg(all(feature = "interpreter", feature = "device-runtime"))]
