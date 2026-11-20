@@ -27,7 +27,7 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Linkage, Module, default_libcall_names};
-use handroll::{FxHashMap, FxHashSet};
+use handroll::FxHashMap;
 use radix_lexer::Interner;
 use radix_lexer::Symbol;
 use radix_mir::{
@@ -74,10 +74,10 @@ enum Carrier {
     F32,
     /// Boolean flag in an i8 value.
     Bool,
-    /// An exact d64 intermediate: a signed 128-bit decimal mantissa at scale 10^-16, the scale
-    /// of a product of two stored scale-eight values. Only a store rounds it back to scale
-    /// eight; sums, differences and comparisons stay exact.
-    Wide,
+    /// An exact d64 intermediate: a signed 128-bit decimal mantissa at the carried scale 10^-n,
+    /// the sum of the scales of the stored scale-eight values it was multiplied from. Only a
+    /// store rounds it back to scale eight; sums, differences and comparisons stay exact.
+    Wide(u8),
 }
 
 impl Carrier {
@@ -88,7 +88,7 @@ impl Carrier {
             Self::Float => types::F64,
             Self::F32 => types::F32,
             Self::Bool => types::I8,
-            Self::Wide => types::I128,
+            Self::Wide(_) => types::I128,
         }
     }
 
@@ -809,9 +809,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 return Ok(());
             };
             if let SlotKey::Temp(temp) = key
-                && wide_temps.contains(&temp)
+                && let Some(scale) = wide_temps.get(&temp)
             {
-                carrier = Carrier::Wide;
+                carrier = Carrier::Wide(*scale);
             }
             let variable = builder.declare_var(carrier.clif_type());
             slots.insert(key, (variable, carrier));
@@ -1233,7 +1233,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         } = &value.kind
             && is_d64(self.types, value.ty)
             && place.projections.is_empty()
-            && self.operand_is_wide(&MirOperand::Place(place.clone()))
+            && self.wide_scale(&MirOperand::Place(place.clone())).is_some()
         {
             let computed = self.wide_mul_div(*op, lhs, rhs)?;
             return self.store_slot(place, computed.0, computed.1);
@@ -1343,7 +1343,9 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 let zero = self.builder.ins().iconst(types::I64, 0);
                 Ok((self.builder.ins().isub(zero, value), Carrier::Int))
             }
-            (MirUnOp::Neg, Carrier::Wide) => Ok((self.builder.ins().ineg(value), Carrier::Wide)),
+            (MirUnOp::Neg, Carrier::Wide(scale)) => {
+                Ok((self.builder.ins().ineg(value), Carrier::Wide(scale)))
+            }
             (MirUnOp::Neg, Carrier::Float | Carrier::F32) => {
                 if carrier == Carrier::F32 && rounds_f32(self.types, ty) {
                     return Ok((self.builder.ins().fneg(value), Carrier::F32));
@@ -1459,7 +1461,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     ) -> Result<Scalar, String> {
         // Operand-origin policy does not change the kernel's arithmetic instructions.
         let op = op.without_word_route();
-        if self.operand_is_wide(lhs) || self.operand_is_wide(rhs) {
+        if self.wide_scale(lhs).is_some() || self.wide_scale(rhs).is_some() {
             return self.wide_binary(op, lhs, rhs);
         }
         if let Some(compared) = self.d64_literal_compare(op, lhs, rhs)? {
@@ -1491,27 +1493,68 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         }
     }
 
-    /// A stored scale-eight mantissa as an exact scale-sixteen intermediate.
-    fn widen_stored_d64(&mut self, mantissa: Value) -> Value {
-        let wide = self.builder.ins().sextend(types::I128, mantissa);
-        self.scale_wide(wide)
+    /// Multiply an intermediate by a power of ten, 10^k with k at most 19 (a 64-bit word). The
+    /// carrier overflow is the arithmetic fault.
+    fn rescale_wide(&mut self, wide: Value, from: u8, to: u8) -> Result<Value, String> {
+        if to == from {
+            return Ok(wide);
+        }
+        let digits = u32::from(to - from);
+        let Some(factor) = 10_u64.checked_pow(digits) else {
+            return Err("d64 intermediate scale beyond 64 bits".to_owned());
+        };
+        let factor = self
+            .builder
+            .ins()
+            .iconst(types::I64, i64::from_ne_bytes(factor.to_ne_bytes()));
+        let positive = self.builder.ins().iconst(types::I8, 0);
+        Ok(self.wide_times_word(wide, factor, positive))
     }
 
-    /// Multiply an intermediate by 10^8.
-    fn scale_wide(&mut self, wide: Value) -> Value {
-        let scale = self.builder.ins().iconst(types::I64, 100_000_000);
-        let scale = self.builder.ins().uextend(types::I128, scale);
-        self.builder.ins().imul(wide, scale)
+    /// An exact intermediate times a 64-bit magnitude (`negative` flips the sign): the product
+    /// of the magnitudes in 128-bit limbs, and the arithmetic fault if it leaves the carrier.
+    fn wide_times_word(&mut self, wide: Value, magnitude: Value, negative: Value) -> Value {
+        let (low, high) = self.builder.ins().isplit(wide);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let wide_negative = self.builder.ins().icmp(IntCC::SignedLessThan, high, zero);
+        let (high, low) = self.unsigned_magnitude_128(high, low);
+        let low_product = self.builder.ins().imul(low, magnitude);
+        let low_carry = self.builder.ins().umulhi(low, magnitude);
+        let high_product = self.builder.ins().imul(high, magnitude);
+        let high_carry = self.builder.ins().umulhi(high, magnitude);
+        let (middle, middle_carry) = self.builder.ins().uadd_overflow(low_carry, high_product);
+        let zero8 = self.builder.ins().iconst(types::I8, 0);
+        let middle_carry = self
+            .builder
+            .ins()
+            .icmp(IntCC::NotEqual, middle_carry, zero8);
+        let top = self.builder.ins().icmp(IntCC::NotEqual, high_carry, zero);
+        let sign_bit = self.builder.ins().icmp(IntCC::SignedLessThan, middle, zero);
+        let overflow = self.builder.ins().bor(middle_carry, top);
+        let overflow = self.builder.ins().bor(overflow, sign_bit);
+        self.branch_if(overflow, self.fatal_arithmetic);
+        let magnitude_product = self.builder.ins().iconcat(low_product, middle);
+        let negated = self.builder.ins().ineg(magnitude_product);
+        let result_negative = self.builder.ins().bxor(wide_negative, negative);
+        self.builder
+            .ins()
+            .select(result_negative, negated, magnitude_product)
     }
 
-    /// Round an exact scale-sixteen intermediate half-even to the stored scale-eight carrier;
-    /// a value outside the carrier is the arithmetic fault.
-    fn round_wide_to_stored(&mut self, wide: Value) -> Value {
+    /// Round an exact intermediate half-even to the stored scale-eight carrier; a value
+    /// outside the carrier is the arithmetic fault.
+    fn round_wide_to_stored(&mut self, wide: Value, scale: u8) -> Result<Value, String> {
+        let Some(denominator) = 10_u64
+            .checked_pow(u32::from(scale.saturating_sub(8)))
+            .and_then(|denominator| i64::try_from(denominator).ok())
+        else {
+            return Err("d64 intermediate scale beyond a 64-bit store divisor".to_owned());
+        };
         let (low, high) = self.builder.ins().isplit(wide);
         let zero = self.builder.ins().iconst(types::I64, 0);
         let negative = self.builder.ins().icmp(IntCC::SignedLessThan, high, zero);
-        let denominator = self.builder.ins().iconst(types::I64, 100_000_000);
-        self.store_wide_words(high, low, denominator, negative)
+        let denominator = self.builder.ins().iconst(types::I64, denominator);
+        Ok(self.store_wide_words(high, low, denominator, negative))
     }
 
     /// The scale-eight mantissa of a d64 arithmetic operand: a stored d64, or a literal MIR has
@@ -1538,44 +1581,50 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         Ok((carrier == Carrier::Int).then_some(value))
     }
 
-    /// Whether an operand reads a d64 intermediate slot.
-    fn operand_is_wide(&self, operand: &MirOperand) -> bool {
+    /// The scale of the d64 intermediate an operand reads, `None` for any other operand.
+    fn wide_scale(&self, operand: &MirOperand) -> Option<u8> {
         let key = match operand {
             MirOperand::Temp(temp) => SlotKey::Temp(*temp),
             MirOperand::Place(place) if place.projections.is_empty() => Self::slot_key(place),
-            _ => return false,
+            _ => return None,
         };
-        self.slots
-            .get(&key)
-            .is_some_and(|(_, carrier)| *carrier == Carrier::Wide)
+        match self.slots.get(&key) {
+            Some((_, Carrier::Wide(scale))) => Some(*scale),
+            _ => None,
+        }
     }
 
-    /// An operand of wide arithmetic as an exact scale-sixteen intermediate.
-    fn wide_operand(&mut self, operand: &MirOperand, joined: bool) -> Result<Value, String> {
-        if self.operand_is_wide(operand) {
-            return Ok(self.eval_operand(operand)?.0);
+    /// An operand of wide arithmetic as an exact intermediate, with its scale.
+    fn wide_operand(&mut self, operand: &MirOperand, joined: bool) -> Result<(Value, u8), String> {
+        if let Some(scale) = self.wide_scale(operand) {
+            return Ok((self.eval_operand(operand)?.0, scale));
         }
         let mantissa = self
             .d64_mantissa(operand, joined)?
             .ok_or("d64 operand scale normalization")?;
-        Ok(self.widen_stored_d64(mantissa))
+        Ok((self.builder.ins().sextend(types::I128, mantissa), 8))
     }
 
-    /// `+`, `-` and comparisons over d64 intermediates. Sums are exact in 128 bits; a carrier
-    /// overflow is the arithmetic fault, as at the host's store.
+    /// `+`, `-`, `*` and comparisons over d64 intermediates. Sums are exact in 128 bits at the
+    /// larger operand scale; a carrier overflow is the arithmetic fault, as at the host's store.
     fn wide_binary(
         &mut self,
         op: MirBinOp,
         lhs: &MirOperand,
         rhs: &MirOperand,
     ) -> Result<Scalar, String> {
+        if matches!(op, MirBinOp::Mul | MirBinOp::Div) {
+            return self.wide_mul_div(op, lhs, rhs);
+        }
         let joined = matches!(op, MirBinOp::Add | MirBinOp::Sub);
-        let a = self.wide_operand(lhs, joined)?;
-        let b = self.wide_operand(rhs, joined)?;
+        let (a, a_scale) = self.wide_operand(lhs, joined)?;
+        let (b, b_scale) = self.wide_operand(rhs, joined)?;
+        let scale = a_scale.max(b_scale);
+        let a = self.rescale_wide(a, a_scale, scale)?;
+        let b = self.rescale_wide(b, b_scale, scale)?;
         let zero = self.builder.ins().iconst(types::I64, 0);
         let zero = self.builder.ins().uextend(types::I128, zero);
-        let compare = |cc| (cc, Carrier::Bool);
-        let (cc, carrier) = match op {
+        let cc = match op {
             MirBinOp::Add => {
                 let sum = self.builder.ins().iadd(a, b);
                 let left = self.builder.ins().bxor(a, sum);
@@ -1583,7 +1632,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 let both = self.builder.ins().band(left, right);
                 let overflow = self.builder.ins().icmp(IntCC::SignedLessThan, both, zero);
                 self.branch_if(overflow, self.fatal_arithmetic);
-                return Ok((sum, Carrier::Wide));
+                return Ok((sum, Carrier::Wide(scale)));
             }
             MirBinOp::Sub => {
                 let difference = self.builder.ins().isub(a, b);
@@ -1592,29 +1641,55 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 let both = self.builder.ins().band(operands, result);
                 let overflow = self.builder.ins().icmp(IntCC::SignedLessThan, both, zero);
                 self.branch_if(overflow, self.fatal_arithmetic);
-                return Ok((difference, Carrier::Wide));
+                return Ok((difference, Carrier::Wide(scale)));
             }
-            MirBinOp::Eq => compare(IntCC::Equal),
-            MirBinOp::NotEq => compare(IntCC::NotEqual),
-            MirBinOp::Lt => compare(IntCC::SignedLessThan),
-            MirBinOp::Gt => compare(IntCC::SignedGreaterThan),
-            MirBinOp::LtEq => compare(IntCC::SignedLessThanOrEqual),
-            MirBinOp::GtEq => compare(IntCC::SignedGreaterThanOrEqual),
+            MirBinOp::Eq => IntCC::Equal,
+            MirBinOp::NotEq => IntCC::NotEqual,
+            MirBinOp::Lt => IntCC::SignedLessThan,
+            MirBinOp::Gt => IntCC::SignedGreaterThan,
+            MirBinOp::LtEq => IntCC::SignedLessThanOrEqual,
+            MirBinOp::GtEq => IntCC::SignedGreaterThanOrEqual,
             _ => return Err(format!("kernel d64 intermediate operation {op:?}")),
         };
-        Ok((self.builder.ins().icmp(cc, a, b), carrier))
+        Ok((self.builder.ins().icmp(cc, a, b), Carrier::Bool))
     }
 
-    /// A d64 product or quotient of two stored values, kept exact for later arithmetic. A
-    /// product is the 128-bit mantissa at scale sixteen. A quotient rounds half-even at scale
-    /// eight, as the host divides, and enters the scale-sixteen intermediate; a zero divisor
-    /// or a quotient beyond 64 bits is the arithmetic fault.
+    /// A d64 product or quotient of stored values, kept exact for later arithmetic. A product
+    /// of two stored values is the 128-bit mantissa at scale sixteen; an intermediate times a
+    /// stored value adds eight to its scale. A quotient of stored values rounds half-even at
+    /// scale eight, as the host divides, and enters at scale sixteen; a zero divisor or a
+    /// quotient beyond 64 bits is the arithmetic fault. A quotient's operand that is itself an
+    /// intermediate has a scale the host sets from its digits, so it is refused by name.
     fn wide_mul_div(
         &mut self,
         op: MirBinOp,
         lhs: &MirOperand,
         rhs: &MirOperand,
     ) -> Result<Scalar, String> {
+        let (wide_side, stored_side) = match (self.wide_scale(lhs), self.wide_scale(rhs)) {
+            (None, None) => (None, None),
+            (Some(_), Some(_)) => return Err("d64 product of two intermediates".to_owned()),
+            (Some(scale), None) => (Some((lhs, scale)), Some(rhs)),
+            (None, Some(scale)) => (Some((rhs, scale)), Some(lhs)),
+        };
+        if let (Some((wide, scale)), Some(stored)) = (wide_side, stored_side) {
+            if op != MirBinOp::Mul {
+                return Err("d64 quotient of an intermediate".to_owned());
+            }
+            let mantissa = self
+                .d64_mantissa(stored, true)?
+                .ok_or("d64 operand scale normalization")?;
+            let (wide, _) = self.wide_operand(wide, true)?;
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let negative = self
+                .builder
+                .ins()
+                .icmp(IntCC::SignedLessThan, mantissa, zero);
+            let negated = self.builder.ins().ineg(mantissa);
+            let magnitude = self.builder.ins().select(negative, negated, mantissa);
+            let product = self.wide_times_word(wide, magnitude, negative);
+            return Ok((product, Carrier::Wide(scale + 8)));
+        }
         let a = self
             .d64_mantissa(lhs, true)?
             .ok_or("d64 operand scale normalization")?;
@@ -1625,7 +1700,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             MirBinOp::Mul => {
                 let a = self.builder.ins().sextend(types::I128, a);
                 let b = self.builder.ins().sextend(types::I128, b);
-                Ok((self.builder.ins().imul(a, b), Carrier::Wide))
+                Ok((self.builder.ins().imul(a, b), Carrier::Wide(16)))
             }
             MirBinOp::Div => {
                 let scale = self.builder.ins().iconst(types::I64, 100_000_000);
@@ -1657,7 +1732,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 let magnitude = self.builder.ins().uextend(types::I128, rounded);
                 let negated = self.builder.ins().ineg(magnitude);
                 let signed = self.builder.ins().select(negative, negated, magnitude);
-                Ok((self.scale_wide(signed), Carrier::Wide))
+                Ok((self.rescale_wide(signed, 8, 16)?, Carrier::Wide(16)))
             }
             _ => Err(format!("kernel d64 arithmetic operation {op:?}")),
         }
@@ -2506,7 +2581,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                         self.store_slot(destination, computed, Carrier::Int)
                     }
                     Carrier::Bool => Err("kernel absolute boolean".to_owned()),
-                    Carrier::Wide => Err("kernel absolute d64 intermediate".to_owned()),
+                    Carrier::Wide(_) => Err("kernel absolute d64 intermediate".to_owned()),
                 }
             }
             MirIntrinsic::Collection(
@@ -2725,7 +2800,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let destination = destination.ok_or("kernel conversion without destination")?;
         let (value, carrier) = self.eval_operand(operand)?;
         // An exact intermediate is a d64 source only; a store rounds it to the cell scale.
-        if carrier != Carrier::Int && !(carrier == Carrier::Wide && source_d64) {
+        if carrier != Carrier::Int && !(matches!(carrier, Carrier::Wide(_)) && source_d64) {
             return Err("kernel d64 conversion with a non-integer end".to_owned());
         }
         if source_d64 && target_d64 {
@@ -2759,8 +2834,8 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             _ => return Err("kernel d64 conversion to a non-integer".to_owned()),
         };
         let mode = rounding_mode(self.interner, &conversion.params);
-        let (rounded, in_carrier) = if carrier == Carrier::Wide {
-            let (rounded, fits) = self.round_wide_to_int(value, mode);
+        let (rounded, in_carrier) = if let Carrier::Wide(scale) = carrier {
+            let (rounded, fits) = self.round_wide_to_int(value, mode, scale)?;
             (rounded, Some(fits))
         } else {
             (self.round_stored_to_int(value, mode), None)
@@ -2851,15 +2926,23 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
 
     /// An exact scale-sixteen intermediate rounded to an integer by `mode`: the i64 result and
     /// whether the rounded magnitude fits that carrier (otherwise the result is meaningless).
-    fn round_wide_to_int(&mut self, wide: Value, mode: Rounding) -> (Value, Value) {
+    fn round_wide_to_int(
+        &mut self,
+        wide: Value,
+        mode: Rounding,
+        scale: u8,
+    ) -> Result<(Value, Value), String> {
+        let Some(denominator) = 10_u64
+            .checked_pow(u32::from(scale))
+            .and_then(|denominator| i64::try_from(denominator).ok())
+        else {
+            return Err("d64 intermediate scale beyond a 64-bit rounding divisor".to_owned());
+        };
         let (low, high) = self.builder.ins().isplit(wide);
         let zero = self.builder.ins().iconst(types::I64, 0);
         let negative = self.builder.ins().icmp(IntCC::SignedLessThan, high, zero);
         let (magnitude_high, magnitude_low) = self.unsigned_magnitude_128(high, low);
-        let denominator = self
-            .builder
-            .ins()
-            .iconst(types::I64, 10_000_000_000_000_000);
+        let denominator = self.builder.ins().iconst(types::I64, denominator);
         let (quotient_high, quotient, remainder) =
             self.divide_unsigned_128_by_64(magnitude_high, magnitude_low, denominator);
         let inexact = self.builder.ins().icmp(IntCC::NotEqual, remainder, zero);
@@ -2875,7 +2958,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                 self.builder.ins().uextend(types::I64, away)
             }
             Rounding::HalfEven => {
-                // remainder < 10^16, so doubling it cannot overflow the unsigned word.
+                // remainder < 10^18, so doubling it cannot overflow the unsigned word.
                 let one = self.builder.ins().iconst(types::I64, 1);
                 let low_bit = self.builder.ins().band(quotient, one);
                 let odd = self.builder.ins().icmp(IntCC::NotEqual, low_bit, zero);
@@ -2913,7 +2996,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let fits = self.builder.ins().bxor_imm_u(failed, 1);
         let negated = self.builder.ins().ineg(magnitude);
         let rounded = self.builder.ins().select(negative, negated, magnitude);
-        (rounded, fits)
+        Ok((rounded, fits))
     }
 
     /// Guarded float-to-integer conversion with the mandatory recovery value.
@@ -3961,10 +4044,16 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             _ if from == to => value,
             (Carrier::Float, Carrier::F32) => self.builder.ins().fdemote(types::F32, value),
             (Carrier::F32, Carrier::Float) => self.builder.ins().fpromote(types::F64, value),
-            // A stored d64 mantissa into the exact intermediate: scale eight to scale sixteen.
-            (Carrier::Int, Carrier::Wide) => self.widen_stored_d64(value),
+            // A stored d64 mantissa into the exact intermediate: scale eight up to its scale.
+            (Carrier::Int, Carrier::Wide(scale)) => {
+                let wide = self.builder.ins().sextend(types::I128, value);
+                self.rescale_wide(wide, 8, scale)?
+            }
+            (Carrier::Wide(from), Carrier::Wide(to)) if from < to => {
+                self.rescale_wide(value, from, to)?
+            }
             // The d64 store boundary: round the exact intermediate half-even to scale eight.
-            (Carrier::Wide, Carrier::Int) => self.round_wide_to_stored(value),
+            (Carrier::Wide(scale), Carrier::Int) => self.round_wide_to_stored(value, scale)?,
             _ => return Err(format!("kernel carrier mismatch {from:?} to {to:?}")),
         })
     }
@@ -4519,10 +4608,12 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     }
 }
 
-/// The temps that hold exact d64 intermediates: every temp a d64 product or quotient lands
-/// in, and every temp a d64 sum, difference, negation or copy of one of those lands in. Their
-/// value stays exact until a d64 store rounds it.
-fn wide_d64_temps(function: &MirFunction, types: &TypeTable) -> FxHashSet<MirTempId> {
+/// The temps that hold exact d64 intermediates, each with the scale it carries: every temp a
+/// d64 product or quotient lands in, and every temp a d64 sum, difference, negation or copy of
+/// one of those lands in. A product of stored values is at scale sixteen, an intermediate times
+/// a stored value adds eight, a sum takes the larger scale. Their value stays exact until a d64
+/// store rounds it.
+fn wide_d64_temps(function: &MirFunction, types: &TypeTable) -> FxHashMap<MirTempId, u8> {
     let temp_of = |operand: &MirOperand| match operand {
         MirOperand::Temp(temp) => Some(*temp),
         MirOperand::Place(place) if place.projections.is_empty() => match place.base {
@@ -4531,9 +4622,9 @@ fn wide_d64_temps(function: &MirFunction, types: &TypeTable) -> FxHashSet<MirTem
         },
         _ => None,
     };
-    let mut wide = FxHashSet::default();
+    let mut wide: FxHashMap<MirTempId, u8> = FxHashMap::default();
     loop {
-        let before = wide.len();
+        let before = wide.clone();
         for statement in function.blocks.iter().flat_map(|block| &block.statements) {
             let MirStatementKind::Assign { place, value } = &statement.kind else {
                 continue;
@@ -4544,29 +4635,42 @@ fn wide_d64_temps(function: &MirFunction, types: &TypeTable) -> FxHashSet<MirTem
             if !place.projections.is_empty() || !is_d64(types, value.ty) {
                 continue;
             }
-            let feeds = |operand: &MirOperand| temp_of(operand).is_some_and(|t| wide.contains(&t));
-            let joins = match &value.kind {
+            let scale_of =
+                |operand: &MirOperand| temp_of(operand).and_then(|t| wide.get(&t).copied());
+            let scale = match &value.kind {
                 MirValueKind::Binary {
-                    op: MirBinOp::Mul | MirBinOp::Div,
-                    ..
-                } => true,
+                    op: MirBinOp::Mul,
+                    lhs,
+                    rhs,
+                } => Some(match (scale_of(lhs), scale_of(rhs)) {
+                    (Some(scale), None) | (None, Some(scale)) => scale.saturating_add(8),
+                    (Some(a), Some(b)) => a.saturating_add(b),
+                    (None, None) => 16,
+                }),
+                MirValueKind::Binary {
+                    op: MirBinOp::Div, ..
+                } => Some(16),
                 MirValueKind::Binary {
                     op: MirBinOp::Add | MirBinOp::Sub,
                     lhs,
                     rhs,
-                } => feeds(lhs) || feeds(rhs),
+                } => match (scale_of(lhs), scale_of(rhs)) {
+                    (None, None) => None,
+                    (a, b) => Some(a.unwrap_or(8).max(b.unwrap_or(8))),
+                },
                 MirValueKind::Unary {
                     op: MirUnOp::Neg,
                     operand,
                 }
-                | MirValueKind::Operand(operand) => feeds(operand),
-                _ => false,
+                | MirValueKind::Operand(operand) => scale_of(operand),
+                _ => None,
             };
-            if joins {
-                wide.insert(destination);
+            if let Some(scale) = scale {
+                let entry = wide.entry(destination).or_insert(scale);
+                *entry = (*entry).max(scale).min(64);
             }
         }
-        if wide.len() == before {
+        if wide == before {
             return wide;
         }
     }
