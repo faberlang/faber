@@ -90,6 +90,7 @@ use std::collections::BTreeSet;
 
 use crate::kernel::{ChunkEntry, LaneKernelJit, define_error, host_isa};
 
+mod decimal;
 mod expressions;
 mod fold;
 mod lane;
@@ -102,6 +103,9 @@ mod values;
 #[cfg(test)]
 #[path = "kir/aggregate_test.rs"]
 mod aggregate_tests;
+#[cfg(test)]
+#[path = "kir/decimal_test.rs"]
+mod decimal_tests;
 #[cfg(test)]
 #[path = "kir/fold_test.rs"]
 mod fold_tests;
@@ -225,6 +229,7 @@ fn new_module() -> Result<JITModule, PrintError> {
     let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
     builder.symbols(crate::lower::jit_libcall_symbols());
     builder.symbols(math::libm_symbols());
+    builder.symbols(decimal::symbols());
     Ok(JITModule::new(builder))
 }
 
