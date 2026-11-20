@@ -99,7 +99,7 @@ radix-semantic = { path = "../radix-semantic" }
 radix-hygiene = { path = "../radix-hygiene" }
 
 [features]
-default = ["full-targets", "hir-c"]
+default = ["full-targets", "hir-c", "prebuilt-clif-runtime"]
 prebuilt-llvm-runtime = []
 prebuilt-clif-runtime = []
 full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "runner"]
