@@ -1537,48 +1537,63 @@ on the CPU device",
             | super::device::DeviceImageBackend::CudaSpanned
             | super::device::DeviceImageBackend::Amd
     ) {
-        Some(
-            super::device::kir_row_units(
+        let determinism = if deterministic_kernels {
+            radix_kir::Determinism::Deterministic
+        } else {
+            radix_kir::Determinism::Bounded
+        };
+        let mut kir_units = super::device::kir_row_units(
+            &units,
+            &emissions,
+            validated.validation().types.as_table(),
+            &lowered.device_function_metadata,
+            determinism,
+            device,
+            gpu_library.as_deref(),
+        )
+        .map_err(|message| vec![mir_diag(input, message)])?;
+        kir_units.absorb(
+            super::device::kir_gemv_units(
                 &units,
                 &emissions,
                 validated.validation().types.as_table(),
                 &lowered.device_function_metadata,
-                if deterministic_kernels {
-                    radix_kir::Determinism::Deterministic
-                } else {
-                    radix_kir::Determinism::Bounded
-                },
+                determinism,
                 device,
                 gpu_library.as_deref(),
             )
             .map_err(|message| vec![mir_diag(input, message)])?,
+        );
+        // Scan kernels join the row kernels: their launch is KIR's too.
+        let scans = super::device::kir_scan_units(
+            &units,
+            &emissions,
+            &validated.program().functions,
+            validated.validation().types.as_table(),
+            &lowered.device_function_metadata,
+            determinism,
+            device,
         )
+        .map_err(|message| vec![mir_diag(input, message)])?;
+        kir_units.units.extend(scans.units);
+        kir_units.refused.extend(scans.refused);
+        kir_units.not_yet.extend(scans.not_yet);
+        // Fused attention kernels join them.
+        kir_units.absorb(
+            super::device::kir_attention_units(
+                &units,
+                &emissions,
+                validated.validation().types.as_table(),
+                &lowered.device_function_metadata,
+                determinism,
+                device,
+                gpu_library.as_deref(),
+            )
+            .map_err(|message| vec![mir_diag(input, message)])?,
+        );
+        Some(kir_units)
     } else {
         None
-    };
-    // Fused attention kernels print through KIR the same way.
-    #[cfg(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm")))]
-    let kir_units = match kir_units {
-        Some(mut row_units) => {
-            row_units.absorb(
-                super::device::kir_attention_units(
-                    &units,
-                    &emissions,
-                    validated.validation().types.as_table(),
-                    &lowered.device_function_metadata,
-                    if deterministic_kernels {
-                        radix_kir::Determinism::Deterministic
-                    } else {
-                        radix_kir::Determinism::Bounded
-                    },
-                    device,
-                    gpu_library.as_deref(),
-                )
-                .map_err(|message| vec![mir_diag(input, message)])?,
-            );
-            Some(row_units)
-        }
-        None => None,
     };
     #[cfg(not(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm"))))]
     drop((device, emissions, gpu_library, deterministic_kernels));

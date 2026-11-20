@@ -427,7 +427,7 @@ pub(crate) fn build_installs_embedded_library_fallback(args: &BuildArgs) -> bool
 /// to the embedded home itself.
 ///
 /// The target is what `cmd_build` resolves: the explicit `--target` flag,
-/// else the manifest `[build] target`, else the Rust default. A manifest
+/// else the manifest's declared `[build] target`, else the Cranelift (`clif`) default. A manifest
 /// that cannot be read here is resolved again (and reported) by the command
 /// itself; this predicate only decides the fallback, so it treats the error
 /// as "no manifest target".
@@ -436,11 +436,11 @@ fn build_runs_a_single_file_lane(args: &BuildArgs) -> bool {
     let path = std::path::Path::new(&args.input);
     let target = match args.target {
         Some(target) => target.to_radix(),
-        None => faber_cli::package::manifest_build_target_for_input(path)
+        None => faber_cli::package::manifest_declared_build_target(path)
             .ok()
             .flatten()
             // The same default `faber build` applies when no target is named.
-            .unwrap_or_else(|| FaberCliTarget::HirRust.to_radix()),
+            .unwrap_or_else(|| FaberCliTarget::MirClif.to_radix()),
     };
     !faber_cli::package::use_package_compiler(target, path, args.package)
 }
@@ -681,7 +681,7 @@ pub struct FieldModifierCodemodArgs {
 
 /// File/package build policy and output destination.
 ///
-/// The handler resolves the effective target from the flag, manifest, or Rust default, checks
+/// The handler resolves the effective target from the flag, manifest, or Cranelift default, checks
 /// compiled-in support, and selects a package or single-file route. Artifact writing, optional
 /// formatter/linter calls, and any target toolchain processes belong to that route. None occurs
 /// during parsing; `package` requests routing rather than certifying a valid package.
@@ -695,7 +695,7 @@ pub struct BuildArgs {
     #[arg(long)]
     pub no_diagnostics: bool,
 
-    /// Output target; `None` uses the manifest's target when declared, otherwise `rust`.
+    /// Output target; `None` uses the manifest's target when declared, otherwise `clif` (a native executable, no Rust toolchain).
     /// This selection does not establish backend availability.
     #[arg(short = 't', long = "target", value_enum)]
     pub target: Option<FaberCliTarget>,
