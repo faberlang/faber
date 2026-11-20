@@ -2731,6 +2731,61 @@ fn lift_operand(arena: &Arena, state: &mut BridgeState, tag: i32, bits: i64) -> 
     LiftOperand::Scalar(cell_value(arena, state, tag, bits))
 }
 
+/// Broadcast a tensor pair whose shapes differ by one leading axis (`[B, D]` with `[D]`).
+///
+/// The lower-rank operand repeats along the new axis, so the pair then has one shape. Equal shapes
+/// and scalar operands pass through; any other unequal pair is the shape mismatch the caller traps.
+fn rank_extend_pair(
+    arena: &Arena,
+    left: LiftOperand,
+    right: LiftOperand,
+) -> (LiftOperand, LiftOperand) {
+    let (
+        LiftOperand::Tensor {
+            shape: left_shape,
+            values: left_values,
+        },
+        LiftOperand::Tensor {
+            shape: right_shape,
+            values: right_values,
+        },
+    ) = (&left, &right)
+    else {
+        return (left, right);
+    };
+    if left_shape == right_shape {
+        return (left, right);
+    }
+    let left_higher = left_shape.len() >= right_shape.len();
+    let (higher_shape, lower_shape, lower_values) = if left_higher {
+        (left_shape, right_shape, right_values)
+    } else {
+        (right_shape, left_shape, left_values)
+    };
+    if higher_shape.len() != lower_shape.len() + 1 || lower_shape[..] != higher_shape[1..] {
+        trap(arena, "tensor method shape mismatch");
+    }
+    let count = if left_higher {
+        left_values.len()
+    } else {
+        right_values.len()
+    };
+    if lower_values.is_empty() && count != 0 {
+        trap(arena, "tensor method shape mismatch");
+    }
+    let expanded = LiftOperand::Tensor {
+        shape: higher_shape.clone(),
+        values: (0..count)
+            .map(|index| lower_values[index % lower_values.len()].clone())
+            .collect(),
+    };
+    if left_higher {
+        (left, expanded)
+    } else {
+        (expanded, right)
+    }
+}
+
 /// One operand's float series; an integer scalar or cell converts by value.
 fn lift_floats(arena: &Arena, operand: &LiftOperand, count: usize) -> Vec<f64> {
     match operand {
@@ -3124,6 +3179,7 @@ unsafe extern "C" fn tensor_method(
         } else {
             lift_operand(arena, state, right_tag, right_bits)
         };
+        let (left, right) = rank_extend_pair(arena, left, right);
         let shape = match (&left, &right) {
             (LiftOperand::Tensor { shape: left, .. }, LiftOperand::Tensor { shape: right, .. }) => {
                 if left != right {
