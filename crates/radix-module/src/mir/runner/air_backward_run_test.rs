@@ -97,4 +97,3 @@ fn mixed_primal_companion_call_forwards_the_scalar_param() {
         "the companion call must forward the scalar param between the tensor param and the residual bundle"
     );
 }
-

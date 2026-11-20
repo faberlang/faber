@@ -6,9 +6,10 @@
 //! its consumer; `fini` on an unread stream cancels it; the opener crosses as
 //! a deep copy (D6.14); a failed handler sends an `error` terminal.
 
-use super::{BufferHost, RunSourceError, RunnerError, run_source};
+use super::{RunSourceError, RunnerError, run_source};
 use crate::codegen::Target;
 use crate::driver::{Config, Session};
+use radix_mir_values::BufferHost;
 
 fn run(name: &str, source: &str) -> Result<Vec<String>, Vec<RunnerError>> {
     let mut host = BufferHost::default();

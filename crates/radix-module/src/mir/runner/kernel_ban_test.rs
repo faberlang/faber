@@ -2,10 +2,11 @@
 //! refuses them, the CPU route (host kernel lowering plus the `Execute`
 //! runner policy) runs them. Both directions are pinned.
 
-use super::{BufferHost, RunSourceError, run_source};
+use super::{RunSourceError, run_source};
 use crate::codegen::Target;
 use crate::driver::{Config, Session};
 use radix_mir_interpreter::RUNNER_KERNEL_REFUSED_ISSUE;
+use radix_mir_values::BufferHost;
 
 const MARKED_KERNEL_CALLED_FROM_MAIN: &str = r#"+++
 locale = "en"
@@ -39,4 +40,3 @@ fn kernel_function_called_from_main_is_refused_by_runner() {
     assert_eq!(errors[0].issue, RUNNER_KERNEL_REFUSED_ISSUE);
     assert!(host.stdout_lines.is_empty(), "refused code must not execute");
 }
-
