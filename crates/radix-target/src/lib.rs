@@ -96,10 +96,6 @@ pub enum Target {
     /// Emission alone neither links nor executes the program.
     MirLlvm,
 
-    /// Native host product route (`llvm-host`), sharing module LLVM text generation with
-    /// the `llvm-text` target. Product build/run orchestration supplies the executable.
-    MirLlvmHost,
-
     /// Cranelift host-native output (`clif`), including object and JIT driver paths.
     /// Object output is relocatable; the product links it against the `runtime/clif` archive.
     MirClif,
@@ -206,7 +202,6 @@ impl Target {
             Target::HirFhir => "fhir",
             Target::MirWasm => "wasm-text",
             Target::MirLlvm => "llvm-text",
-            Target::MirLlvmHost => "llvm-host",
             Target::MirClif => "clif",
             Target::MirAmd => "amd",
             Target::MirMetal => "metal-text",
@@ -340,7 +335,7 @@ impl Target {
             Target::HirC => &["c"],
             Target::HirFhir => &["fhir"],
             Target::MirWasm => &["wasm", "wasm-text", "wat"],
-            Target::MirLlvm | Target::MirLlvmHost => &["llvm", "llvm-host", "llvm-text"],
+            Target::MirLlvm => &["llvm", "llvm-text"],
             Target::MirClif => &["clif", "cranelift"],
             Target::MirMetal => &["metal", "metal-text"],
             Target::MirAmd => &["amd"],
@@ -378,7 +373,6 @@ impl Target {
         Target::HirFhir,
         Target::MirWasm,
         Target::MirLlvm,
-        Target::MirLlvmHost,
         Target::MirClif,
         Target::MirAmd,
         Target::MirMetal,
@@ -534,7 +528,7 @@ impl Target {
             Target::MirAmd => Some("mir-amd"),
             Target::MirWasm => Some("mir-wasm"),
             Target::MirWgsl => Some("mir-wgsl"),
-            Target::MirLlvm | Target::MirLlvmHost => Some("mir-llvm"),
+            Target::MirLlvm => Some("mir-llvm"),
             Target::MirClif => Some("mir-clif"),
             // Ungated variants, named (no `_`) so a future variant without
             // arms here is a compile error, never a silent `None`.
@@ -572,7 +566,7 @@ impl Target {
             Target::MirAmd => cfg!(feature = "mir-amd"),
             Target::MirWasm => cfg!(feature = "mir-wasm"),
             Target::MirWgsl => cfg!(feature = "mir-wgsl"),
-            Target::MirLlvm | Target::MirLlvmHost => cfg!(feature = "mir-llvm"),
+            Target::MirLlvm => cfg!(feature = "mir-llvm"),
             Target::MirClif => cfg!(feature = "mir-clif"),
             // Ungated variants, named (no `_`) so a future variant without
             // arms here is a compile error, never a silent `true`.
@@ -607,7 +601,6 @@ impl Target {
             | Target::HirFaber
             | Target::HirFhir
             | Target::MirLlvm
-            | Target::MirLlvmHost
             | Target::MirAmd
             | Target::MirMetal
             | Target::MirWgsl
@@ -630,7 +623,7 @@ impl Target {
         self.lowers_cli_entry()
             || matches!(
                 self,
-                Target::HirFaber | Target::MirStepper | Target::MirLlvm | Target::MirLlvmHost
+                Target::HirFaber | Target::MirStepper | Target::MirLlvm
             )
     }
 
@@ -680,7 +673,6 @@ impl Target {
             | Target::HirOdin
             | Target::HirC
             | Target::MirLlvm
-            | Target::MirLlvmHost
             | Target::MirAmd
             | Target::MirMetal
             | Target::MirWgsl

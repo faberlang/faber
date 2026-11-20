@@ -1208,7 +1208,6 @@ fn external_target(target: &str) -> Option<radix::module::Target> {
         "ts" => Target::HirTypeScript,
         "swift" => Target::HirSwift,
         "wasm" => Target::MirWasm,
-        "llvm" => Target::MirLlvm,
         "clif" => Target::MirClif,
         "c" => Target::HirC,
         "sexp" => Target::MirSexp,

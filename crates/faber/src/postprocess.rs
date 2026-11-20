@@ -375,7 +375,6 @@ pub fn format_generated_code(target: Target, code: &str) -> Result<String, Strin
         | Target::MirStepper
         | Target::MirWasm
         | Target::MirLlvm
-        | Target::MirLlvmHost
         | Target::MirClif
         | Target::MirMetal
         | Target::MirWgsl
@@ -421,7 +420,6 @@ pub fn lint_generated_code(target: Target, code: &str) -> Result<String, String>
         | Target::MirStepper
         | Target::MirWasm
         | Target::MirLlvm
-        | Target::MirLlvmHost
         | Target::MirClif
         | Target::MirMetal
         | Target::MirWgsl

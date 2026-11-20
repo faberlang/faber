@@ -22,7 +22,6 @@ fn universe_spelling(target: Target) -> &'static str {
         Target::HirFhir => "fhir",
         Target::MirWasm => "wasm-text",
         Target::MirLlvm => "llvm-text",
-        Target::MirLlvmHost => "llvm-host",
         Target::MirClif => "clif",
         Target::MirAmd => "amd",
         Target::MirMetal => "metal-text",
@@ -60,7 +59,6 @@ fn all_is_exactly_the_variant_set() {
         "fhir",
         "wasm-text",
         "llvm-text",
-        "llvm-host",
         "clif",
         "amd",
         "metal-text",
@@ -122,10 +120,8 @@ fn from_spelling_rejects_non_canonical_input() {
     }
 }
 
-/// Every target declares availability spellings, and the only spelling
-/// shared across targets is the deliberate LLVM family sharing between
-/// `MirLlvm` and `MirLlvmHost`. A duplicate inside one slice also fails:
-/// sharing is only legal between the two LLVM variants.
+/// Every target declares availability spellings, and no spelling is shared
+/// across targets.
 #[test]
 fn availability_spellings_cover_every_target() {
     let mut seen: Vec<(&'static str, Target)> = Vec::new();
@@ -137,14 +133,8 @@ fn availability_spellings_cover_every_target() {
         );
         for &spelling in spellings {
             for (existing, owner) in &seen {
-                if *existing != spelling {
-                    continue;
-                }
-                let llvm_share = *owner != *target
-                    && matches!(owner, Target::MirLlvm | Target::MirLlvmHost)
-                    && matches!(target, Target::MirLlvm | Target::MirLlvmHost);
                 assert!(
-                    llvm_share,
+                    *existing != spelling,
                     "spelling '{spelling}' is shared by {owner} and {target}"
                 );
             }
@@ -285,7 +275,6 @@ fn list_window_support_matches_the_declared_target_routes() {
             Target::HirFaber,
             Target::MirWasm,
             Target::MirLlvm,
-            Target::MirLlvmHost,
             Target::MirClif,
             Target::MirSexp,
         ]

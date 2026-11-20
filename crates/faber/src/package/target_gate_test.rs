@@ -44,7 +44,6 @@ fn diagnostic_carries_issue_code_and_target_identity() {
         Target::HirTypeScript,
         Target::HirGo,
         Target::MirWasm,
-        Target::MirLlvmHost,
         Target::MirMetal,
     ] {
         let diag = target_not_in_this_build(target);

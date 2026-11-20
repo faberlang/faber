@@ -43,7 +43,7 @@ fn import_semantic_type_preserves_nested_compound_shape() {
 
 // ── `--` ends option parsing (A-169) ───────────────────────────────────────
 //
-// The generated Rust parser and `runtime/llvm/src/cli.rs` both treat a bare
+// The generated Rust parser and the retired LLVM host runtime both treated a bare
 // `--` as end-of-options: it is dropped and everything after it is a
 // positional. `faber run . -- ...` strips the first `--` itself, so the
 // planner sees the second one.

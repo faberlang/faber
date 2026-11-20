@@ -109,10 +109,9 @@ fn list_window_is_admitted_by_the_llvm_emitters() {
     let list = types.array(int);
     let range = types.intervallum(int);
     let module = index_module(list, range);
-    for target in [Target::MirLlvm, Target::MirLlvmHost] {
-        reject_list_window(&module, &types, target)
-            .unwrap_or_else(|error| panic!("{target:?} carries the list window: {error:?}"));
-    }
+    let target = Target::MirLlvm;
+    reject_list_window(&module, &types, target)
+        .unwrap_or_else(|error| panic!("{target:?} carries the list window: {error:?}"));
 }
 
 #[test]

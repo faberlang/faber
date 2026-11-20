@@ -990,15 +990,14 @@ fn generate_output(
         #[cfg(not(feature = "mir-wasm"))]
         Target::MirWasm => Err(unavailable_target_spanned(Target::MirWasm)),
         #[cfg(feature = "mir-llvm")]
-        Target::MirLlvm | Target::MirLlvmHost => {
-            // llvm-host-parity emit boundary: the LLVM text target now lowers
-            // the modular-word family (modulus<u8|u16|u32|u64>) as unsigned
-            // integral scalars. All other unsupported targets keep the gate.
-            // `llvm-host` is the product routing name for the SAME emitter.
+        Target::MirLlvm => {
+            // The LLVM text target lowers the modular-word family
+            // (modulus<u8|u16|u32|u64>) as unsigned integral scalars. All
+            // other unsupported targets keep the gate.
             generate_llvm_text_output(analysis, no_fuse, device_mode, emit_nvvm_device_module)
         }
         #[cfg(not(feature = "mir-llvm"))]
-        Target::MirLlvm | Target::MirLlvmHost => Err(unavailable_target_spanned(Target::MirLlvm)),
+        Target::MirLlvm => Err(unavailable_target_spanned(Target::MirLlvm)),
         #[cfg(feature = "mir-clif")]
         Target::MirClif => generate_clif_output(analysis, no_fuse, device_mode, clif_engine),
         #[cfg(not(feature = "mir-clif"))]
@@ -3495,7 +3494,6 @@ fn collect_target_policy_diagnostics(target: Target, program: &Program, name: &s
         | Target::MirFmirBinary
         | Target::MirFmir
         | Target::MirLlvm
-        | Target::MirLlvmHost
         | Target::MirClif
         | Target::MirAmd
         | Target::MirMetal

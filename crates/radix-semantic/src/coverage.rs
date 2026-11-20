@@ -96,7 +96,6 @@ pub fn from_target(target: Target) -> Option<HirCoverageTarget> {
         | Target::HirC
         | Target::MirWasm
         | Target::MirLlvm
-        | Target::MirLlvmHost
         | Target::MirClif
         | Target::MirAmd
         | Target::MirMetal

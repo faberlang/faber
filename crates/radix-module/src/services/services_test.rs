@@ -259,48 +259,21 @@ fn faber_surface_fhir_row_is_package_capable_and_not_run() {
 
 #[cfg(feature = "mir-llvm")]
 #[test]
-fn cmd_targets_llvm_host_and_llvm_text_keep_separate_rows() {
-    // The emit-only llvm-text row keeps run/package off the radix surface;
-    // llvm-host is the product target whose Faber row builds and packages;
-    // `faber run` takes no target, so no row here claims `run`.
+fn cmd_targets_llvm_text_is_emit_only_and_llvm_host_is_not_a_target() {
     let text_radix = target_capabilities(crate::codegen::Target::MirLlvm);
     assert!(text_radix.check);
     assert!(text_radix.build);
     assert!(!text_radix.run);
     assert!(!text_radix.package);
 
-    let host_radix = target_capabilities(crate::codegen::Target::MirLlvmHost);
-    assert!(host_radix.check);
-    assert!(!host_radix.build);
-    assert!(!host_radix.run);
-    assert!(!host_radix.package);
-
-    let host_faber = target_capabilities_for_surface(TargetCommandSurface::Faber, crate::codegen::Target::MirLlvmHost);
-    assert!(host_faber.build);
-    assert!(!host_faber.run);
-    assert!(host_faber.package);
-    assert!(
-        !host_faber.note.contains("build/run --target"),
-        "llvm-host note must not advertise a `faber run` target: {}",
-        host_faber.note
-    );
-}
-
-#[test]
-fn cmd_targets_discovery_includes_llvm_host() {
     let names = discoverable_targets()
         .iter()
         .copied()
         .map(target_name)
         .collect::<Vec<_>>();
     assert!(
-        names.contains(&"llvm-host"),
-        "llvm-host must appear in discoverable targets: {names:?}"
-    );
-    assert_eq!(
-        names.iter().filter(|name| **name == "llvm-host").count(),
-        1,
-        "llvm-host must appear exactly once (no alias spelling): {names:?}"
+        !names.contains(&"llvm-host"),
+        "llvm-host is removed and must not be discoverable: {names:?}"
     );
 }
 

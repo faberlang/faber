@@ -81,7 +81,6 @@ pub fn target_compiled_in(target: Target) -> bool {
         | Target::HirFhir
         | Target::MirWasm
         | Target::MirLlvm
-        | Target::MirLlvmHost
         | Target::MirAmd
         | Target::MirMetal
         | Target::MirWgsl

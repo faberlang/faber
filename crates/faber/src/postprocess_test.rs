@@ -206,10 +206,9 @@ fn en_pack() -> radix::module::locale::LocalePack {
     radix::module::locale::LocalePack::from_toml_path(path).expect("load en pack")
 }
 
-fn llvm_host_link_failure(detail: &str) -> radix::module::diagnostics::Diagnostic {
-    crate::package_diagnostic_error("clang link failed")
-        .with_arg("issue", "llvm_host_link_failed")
-        .with_arg("path", "out/bin")
+fn cluster_refusal(detail: &str) -> radix::module::diagnostics::Diagnostic {
+    crate::package_diagnostic_error("cluster configuration invalid")
+        .with_arg("issue", "cluster_configuration_invalid")
         .with_arg("detail", detail)
 }
 
@@ -218,7 +217,7 @@ fn llvm_host_link_failure(detail: &str) -> radix::module::diagnostics::Diagnosti
 #[test]
 fn normal_mode_renders_the_pack_row_of_a_package_refusal() {
     let pack = en_pack();
-    let diag = llvm_host_link_failure("ld: library not found");
+    let diag = cluster_refusal("a worker is missing");
 
     let rendered = render_normal(&diag, Some(&pack));
 
@@ -226,7 +225,7 @@ fn normal_mode_renders_the_pack_row_of_a_package_refusal() {
     assert_ne!(
         rendered,
         render_normal(
-            &llvm_host_link_failure("a different linker output"),
+            &cluster_refusal("a different detail"),
             Some(&pack)
         )
     );
@@ -239,7 +238,7 @@ fn normal_mode_keeps_rowless_and_non_package_diagnostics_compact() {
         crate::package_diagnostic_error("raw prose").with_arg("issue", "no_such_issue_row");
     let other = radix::module::diagnostics::Diagnostic::error("raw prose")
         .with_code("SEM001")
-        .with_arg("issue", "llvm_host_link_failed");
+        .with_arg("issue", "cluster_configuration_invalid");
 
     for diag in [&rowless, &other] {
         assert_eq!(
@@ -248,7 +247,7 @@ fn normal_mode_keeps_rowless_and_non_package_diagnostics_compact() {
         );
     }
     // Without a pack the package refusal also stays compact.
-    let diag = llvm_host_link_failure("x");
+    let diag = cluster_refusal("x");
     assert_eq!(
         render_normal(&diag, None),
         radix::module::diagnostics::render_plain(&diag)

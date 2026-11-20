@@ -6,7 +6,7 @@ description = "Public host runtime for Faber CLIF executables (goal radix-mir-cl
 license = "MIT OR Apache-2.0"
 publish = false
 
-# Unlike runtime/rust and runtime/llvm (standalone workspace roots), this
+# Unlike runtime/rust (a standalone workspace root), this
 # crate is a radix workspace member per the goal's recommendation part 1:
 # it is public and must build from public source with the compiler tree.
 [lib]

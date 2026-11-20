@@ -81,7 +81,7 @@ fn embedded_root_materializes_once_and_matches_in_tree_sources() {
 /// A materialized runtime root is not the radix workspace, so an embedded
 /// crate that inherits workspace keys (`lints.workspace = true`, `version.workspace`)
 /// fails to load there: cargo cannot find the workspace root. That broke every
-/// released llvm-host build (radix-abi). Only a crate that is its own
+/// released native build (radix-abi). Only a crate that is its own
 /// workspace root (`[workspace]`) may inherit.
 #[test]
 fn embedded_manifests_inherit_nothing_from_the_radix_workspace() {

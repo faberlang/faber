@@ -84,7 +84,6 @@ fn manifest_backed_package_keeps_its_own_target_tree() {
 fn target_not_in_this_build_uses_canonical_spelling_for_every_gated_target() {
     for target in [
         Target::HirFhir,
-        Target::MirLlvmHost,
         Target::MirWasm,
         Target::MirMetal,
         Target::HirGo,
@@ -120,7 +119,6 @@ fn emit_single_file_targets_keep_the_direct_compiler_route() {
         Target::HirFhir,
         Target::MirMetal,
         Target::MirWasm,
-        Target::MirLlvmHost,
     ] {
         assert!(
             !super::use_package_compiler_for_emit_from_args(target, &input, false),

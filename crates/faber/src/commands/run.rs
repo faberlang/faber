@@ -121,7 +121,6 @@ pub(super) fn cmd_run(args: &RunArgs) {
         Some(crate::cli::RunTarget::Swift) => eprintln!("engine: compiled (swift)"),
         Some(crate::cli::RunTarget::Go) => eprintln!("engine: compiled (go)"),
         Some(crate::cli::RunTarget::Ts) => eprintln!("engine: compiled (typescript)"),
-        Some(crate::cli::RunTarget::LlvmHost) => eprintln!("engine: compiled (llvm)"),
         Some(crate::cli::RunTarget::ClifJit) => eprintln!("engine: clif-jit"),
         _ => {}
     }
@@ -234,23 +233,6 @@ pub(super) fn cmd_run(args: &RunArgs) {
         #[cfg(not(feature = "hir-go"))]
         Some(crate::cli::RunTarget::Go) => {
             eprintln!("error: this faber build has no Go target; rebuild with feature `hir-go`");
-            exit_status::exit_usage();
-        }
-        #[cfg(feature = "mir-llvm")]
-        Some(crate::cli::RunTarget::LlvmHost) => package::cmd_run_llvm_host(
-            &input_path,
-            args.locale.as_deref(),
-            args.diagnostics_locale.as_deref(),
-            args.device_mode.to_compiler(),
-            args.safe,
-            &args.args,
-            diagnostic_mode,
-        ),
-        #[cfg(not(feature = "mir-llvm"))]
-        Some(crate::cli::RunTarget::LlvmHost) => {
-            eprintln!(
-                "error: this faber build has no LLVM target; rebuild with feature `mir-llvm`"
-            );
             exit_status::exit_usage();
         }
         #[cfg(feature = "mir-clif")]

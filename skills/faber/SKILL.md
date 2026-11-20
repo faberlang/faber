@@ -212,7 +212,7 @@ runs. The retracted `finally` form is not accepted by the parser.
 Run routes beyond the runner (all take program arguments after `--`, and pass standard streams and the program's own exit status through):
 
 ```bash
-faber run <package> --target go|ts|llvm-host   # build the project, then run it (needs go; tsc and node; LLVM tools)
+faber run <package> --target go|ts            # build the project, then run it (needs go; tsc and node)
 faber run <package> --target clif-jit          # compile and run in memory; same language limits as `clif`; build/emit refuse it
 faber run <package> --device cpu --threads 4   # package kernels on CPU workers (`[device] threads`); `--device interpreter` is sequential
 faber check <package> --device cpu|metal|cuda  # build the device image without running; INFO001 placement advice, not an error

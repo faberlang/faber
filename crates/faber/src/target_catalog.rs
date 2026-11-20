@@ -101,10 +101,6 @@ pub enum FaberCliTarget {
     #[value(name = "fhir")]
     HirFhir,
 
-    /// Native host executable product target.
-    #[value(name = "llvm-host")]
-    MirLlvmHost,
-
     /// Public Cranelift native object (host triple); `faber build --target clif` links it.
     #[value(name = "clif", alias = "cranelift")]
     MirClif,
@@ -179,7 +175,6 @@ impl FaberCliTarget {
             FaberCliTarget::MirEvm => Target::MirEvm,
             FaberCliTarget::HirSwift => Target::HirSwift,
             FaberCliTarget::HirFhir => Target::HirFhir,
-            FaberCliTarget::MirLlvmHost => Target::MirLlvmHost,
             FaberCliTarget::MirClif | FaberCliTarget::ClifJit => Target::MirClif,
             // Artifact commands reject engine spellings before this total mapping. Keep the
             // interpreter identity distinct from the compiled Cranelift target above.

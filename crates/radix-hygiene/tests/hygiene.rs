@@ -584,12 +584,6 @@ fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
         || rel == "crates/faber/src/diagnostic_explain_test.rs"
         || rel == "crates/faber/src/reference_test.rs"
         || rel == "crates/faber/src/reference_parse_test.rs"
-        // exempla LLVM e2e classifier: `classify_builder_failure` buckets an
-        // `llvm_emission_failed` diagnostic as unsupported by searching its
-        // message for the category slug. Missing field: the capability
-        // category as a diagnostic arg on the llvm_emission_failed diagnostic
-        // (radix-program/src/llvm.rs).
-        || rel == "crates/corpus-matrix/src/exempla_e2e/llvm.rs"
         // radix-air reverse-AD call graph: `CallGraphCycleError` carries
         // `functions` and `message` only. Missing field: a kind/issue
         // distinguishing cross-package call, mutual-recursion cycle and

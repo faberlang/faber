@@ -105,7 +105,7 @@ functio wordAdd(modulus<u32> value) → modulus<u32> {
 fn go_wasm_and_llvm_accept_every_modular_width() {
     const WIDTHS: [&str; 4] = ["u8", "u16", "u32", "u64"];
     // Go lifted its gate in U6g (0d498f28c); Wasm text and LLVM text lower the
-    // whole modular-word family (Stage 3B B1 / llvm-host-parity emit boundary)
+    // whole modular-word family (Stage 3B B1 / llvm-text emit boundary)
     // as unsigned integral scalars.
     for target in [Target::HirGo, Target::MirWasm, Target::MirLlvm] {
         for width in WIDTHS {

@@ -72,7 +72,6 @@ fn wasm_admits_the_list_window_before_emission() {
 #[test]
 fn llvm_admits_the_list_window_before_emission() {
     assert!(issues(Target::MirLlvm).is_empty());
-    assert!(issues(Target::MirLlvmHost).is_empty());
 }
 
 #[cfg(feature = "hir-faber")]

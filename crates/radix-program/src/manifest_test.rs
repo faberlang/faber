@@ -221,10 +221,7 @@ fn build_target_maps_supported_spellings() {
         manifest_build_target(Some("fmir"), Path::new("faber.toml")).expect("fmir"),
         Target::MirFmirBinary
     );
-    assert_eq!(
-        manifest_build_target(Some("llvm-host"), Path::new("faber.toml")).expect("llvm-host"),
-        Target::MirLlvmHost
-    );
+    assert!(manifest_build_target(Some("llvm-host"), Path::new("faber.toml")).is_err());
 }
 
 #[test]
