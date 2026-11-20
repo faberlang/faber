@@ -4972,7 +4972,7 @@ message = "`{praefixum}` initializer of `{name}` failed at build time: {message}
 help = "fix the computation or the condition it asserts"
 
 [diagnostics.SEM064.issues.praefixum_step_limit]
-message = "`{praefixum}` initializer of `{name}` did not finish within {limit} steps"
+message = "`{praefixum}` initializer of `{name}` did not finish within {limit}"
 help = "check for an endless loop or runaway recursion"
 
 [diagnostics.SEM064.issues.praefixum_no_result]

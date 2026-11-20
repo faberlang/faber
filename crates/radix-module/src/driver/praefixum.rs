@@ -516,6 +516,10 @@ mod literal;
 #[path = "praefixum_value.rs"]
 mod value;
 
+#[cfg(feature = "mir-clif")]
+#[path = "praefixum_isolate.rs"]
+mod isolate;
+
 #[cfg(test)]
 #[path = "praefixum_test.rs"]
 mod tests;

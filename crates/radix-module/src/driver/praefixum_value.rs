@@ -155,3 +155,156 @@ impl Reader<'_, '_> {
         }
     }
 }
+
+/// Marker byte of a wire message carrying an encoded value.
+pub(super) const WIRE_VALUE: u8 = 0;
+/// Marker byte of a wire message carrying the decoder's refusal text.
+pub(super) const WIRE_REFUSED: u8 = 1;
+
+/// Encode `value` for the pipe from the isolated evaluation child. Only the shapes `decode`
+/// produces are representable; anything else is a programming error in the decoder.
+pub(super) fn encode(value: &Value, out: &mut Vec<u8>) {
+    fn length(out: &mut Vec<u8>, len: usize) {
+        out.extend_from_slice(
+            &u32::try_from(len)
+                .expect("wire length fits u32")
+                .to_le_bytes(),
+        );
+    }
+    match value {
+        Value::Nil => out.push(0),
+        Value::Int(v) => {
+            out.push(1);
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        Value::UInt(v) => {
+            out.push(2);
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        Value::Float(v) => {
+            out.push(3);
+            out.extend_from_slice(&v.to_bits().to_le_bytes());
+        }
+        Value::Bool(v) => {
+            out.push(4);
+            out.push(u8::from(*v));
+        }
+        Value::Str(text) => {
+            out.push(5);
+            length(out, text.as_str().len());
+            out.extend_from_slice(text.as_str().as_bytes());
+        }
+        Value::Array(cells) => {
+            out.push(6);
+            let cells = cells.borrow();
+            length(out, cells.len());
+            cells.iter().for_each(|cell| encode(cell, out));
+        }
+        Value::Tuple(cells) => {
+            out.push(7);
+            length(out, cells.len());
+            cells.iter().for_each(|cell| encode(cell, out));
+        }
+        Value::Map(entries) => {
+            out.push(8);
+            let entries = entries.borrow();
+            length(out, entries.len());
+            for (key, value) in entries.iter() {
+                encode(&key.to_value(), out);
+                encode(value, out);
+            }
+        }
+        Value::Struct(def, fields) => {
+            out.push(9);
+            out.extend_from_slice(&def.0.to_le_bytes());
+            let fields = fields.borrow();
+            length(out, fields.len());
+            for (symbol, value) in fields.iter() {
+                out.extend_from_slice(&symbol.0.to_le_bytes());
+                encode(value, out);
+            }
+        }
+        other => unreachable!("decode never produces {other:?}"),
+    }
+}
+
+/// Decode a value written by [`encode`].
+///
+/// # Errors
+///
+/// Returns a description of a truncated or unknown message.
+pub(super) fn decode_wire(bytes: &[u8]) -> Result<Value, String> {
+    let mut cursor = bytes;
+    let value = read_wire(&mut cursor)?;
+    if cursor.is_empty() {
+        Ok(value)
+    } else {
+        Err("trailing bytes in the evaluation result".to_owned())
+    }
+}
+
+fn take<'a>(cursor: &mut &'a [u8], count: usize) -> Result<&'a [u8], String> {
+    if cursor.len() < count {
+        return Err("truncated evaluation result".to_owned());
+    }
+    let (head, tail) = cursor.split_at(count);
+    *cursor = tail;
+    Ok(head)
+}
+
+fn take_u32(cursor: &mut &[u8]) -> Result<u32, String> {
+    Ok(u32::from_le_bytes(take(cursor, 4)?.try_into().expect("four bytes")))
+}
+
+fn take_u64(cursor: &mut &[u8]) -> Result<u64, String> {
+    Ok(u64::from_le_bytes(take(cursor, 8)?.try_into().expect("eight bytes")))
+}
+
+fn read_wire(cursor: &mut &[u8]) -> Result<Value, String> {
+    let tag = take(cursor, 1)?[0];
+    Ok(match tag {
+        0 => Value::Nil,
+        1 => Value::Int(i64::from_le_bytes(take(cursor, 8)?.try_into().expect("eight bytes"))),
+        2 => Value::UInt(take_u64(cursor)?),
+        3 => Value::Float(f64::from_bits(take_u64(cursor)?)),
+        4 => Value::Bool(take(cursor, 1)?[0] != 0),
+        5 => {
+            let len = take_u32(cursor)? as usize;
+            let text = String::from_utf8(take(cursor, len)?.to_vec()).map_err(|error| error.to_string())?;
+            Value::Str(Text::new(text))
+        }
+        6 | 7 => {
+            let len = take_u32(cursor)? as usize;
+            let cells = (0..len)
+                .map(|_| read_wire(cursor))
+                .collect::<Result<Vec<_>, _>>()?;
+            if tag == 6 {
+                Value::Array(Rc::new(RefCell::new(cells)))
+            } else {
+                Value::Tuple(cells)
+            }
+        }
+        8 => {
+            let len = take_u32(cursor)? as usize;
+            let mut map: FxHashMap<MapKey, Value> = FxHashMap::default();
+            for _ in 0..len {
+                let key = read_wire(cursor)?
+                    .to_key(radix_lexer::Span::default())
+                    .map_err(|error| error.message.clone())?;
+                map.insert(key, read_wire(cursor)?);
+            }
+            Value::Map(Rc::new(RefCell::new(map)))
+        }
+        9 => {
+            let def = radix_types::DefId(take_u32(cursor)?);
+            let len = take_u32(cursor)? as usize;
+            let mut fields: FxHashMap<Symbol, Value> = FxHashMap::default();
+            for _ in 0..len {
+                let symbol = Symbol(take_u32(cursor)?);
+                fields.insert(symbol, read_wire(cursor)?);
+            }
+            Value::Struct(def, Rc::new(RefCell::new(fields)))
+        }
+        other => return Err(format!("unknown evaluation result tag {other}")),
+    })
+}

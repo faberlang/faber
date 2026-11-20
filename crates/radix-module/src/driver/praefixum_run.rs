@@ -11,10 +11,11 @@
 //!
 //! Execution compiles the root function to an in-process Cranelift image, runs it on the linked
 //! CLIF runtime under a fresh root arena, and decodes the returned runtime cell into a MIR
-//! value (`praefixum_value`) before the arena is released. There is no step budget, wall-clock
-//! limit or purity sandbox: an endless body does not return, and a runtime trap (`mori`, an
-//! out-of-range store, a failed bound) ends the process with the runtime's trap line and status,
-//! exactly as the same code does under `faber run`. Whatever the JIT does not support (a
+//! value (`praefixum_value`) before the arena is released. The run happens in a forked child
+//! (`praefixum_isolate`) under a wall-clock budget: a runtime trap (`mori`, an out-of-range
+//! store, a failed bound) becomes `praefixum_failed` carrying the trap text, and a body that has
+//! not returned in time becomes `praefixum_step_limit` naming the budget. There is no purity
+//! sandbox. Whatever the JIT does not support (a
 //! capability gap in the root or anything it reaches, a result shape with no literal form) is
 //! refused by name as a site-local semantic error, never run elsewhere. Structural MIR
 //! validation is not proof that an arbitrary supplied root is a pure, host-evaluable
@@ -22,6 +23,7 @@
 //! and `praefixum`, not in this execution layer.
 
 use super::evaluation::{invalid, with_initializer_mut};
+use super::isolate::Outcome;
 use crate::driver::AnalyzedModule;
 use crate::mir::{MirFunctionId, MirLoweringOptions, ValidatedMir, lower_analyzed_unit};
 use crate::semantic::{self, SemanticError};
@@ -32,6 +34,11 @@ use radix_lexer::Span;
 use radix_mir_values::Value;
 use radix_syntax::CallablePosture;
 use std::sync::Mutex;
+use std::time::Duration;
+
+/// Wall-clock budget of one evaluation. The JIT has no instruction counter, so an initializer
+/// that has not returned within this time is killed and refused as `praefixum_step_limit`.
+pub(super) const PRAEFIXUM_TIME_BUDGET: Duration = Duration::from_secs(5);
 
 /// Temporary definition identity reserved for the synthetic evaluation function.
 ///
@@ -214,7 +221,8 @@ fn lower_and_run(unit: &AnalyzedModule, span: Span) -> Result<Value, SemanticErr
 /// context's symbols and definition identities; it is not yet a HIR literal. A unit result is
 /// rejected. Buffered output is flushed to the process's stdout when the run ends.
 ///
-/// Runs are serialized process-wide: the CLIF runtime keeps process-global execution state.
+/// Runs are serialized process-wide: the CLIF runtime keeps process-global execution state. Each
+/// runs in a forked child, so a trap or an endless body cannot take the compiler down.
 ///
 /// # Panics
 ///
@@ -222,7 +230,9 @@ fn lower_and_run(unit: &AnalyzedModule, span: Span) -> Result<Value, SemanticErr
 ///
 /// # Errors
 ///
-/// Returns `praefixum_no_result` for a unit result, and `praefixum_unsupported` (with the
+/// Returns `praefixum_failed` (with the trap or abort text as `message`) when the child ends in a
+/// runtime trap, `praefixum_step_limit` when it outlives the wall-clock budget,
+/// `praefixum_no_result` for a unit result, and `praefixum_unsupported` (with the
 /// compiler's or decoder's reason as `detail`) for anything the JIT or the value decoder does
 /// not support: a missing interner or function, a capability gap, an emission failure, or a
 /// result shape without a runtime cell form. Each error uses `span`.
@@ -257,16 +267,42 @@ pub fn run_linked_function(
     static EVALUATION: Mutex<()> = Mutex::new(());
     let _serial = EVALUATION.lock().expect("evaluation lock");
     let entry = image.value_entry();
-    // SAFETY: `entry` is the value shim of `image`, which stays alive for the whole call; its
-    // runtime symbols are the table of the runtime linked into this process. `with_run_arena`
-    // installs the root arena the shim requires, and the cell is decoded before that arena is
-    // released.
-    unsafe {
-        faber_rt_clif::with_run_arena(Vec::new(), |arena| {
-            let mut cell = [0_i64; 2];
-            let _status = entry(arena, cell.as_mut_ptr());
-            super::value::decode(validated, result_ty, cell[0], cell[1])
-        })
+    // The run is isolated: a runtime trap exits the process and nothing else interrupts an endless
+    // body, so the child runs the image and the parent classifies how it ended.
+    let outcome = super::isolate::run_isolated(PRAEFIXUM_TIME_BUDGET, || {
+        // SAFETY: `entry` is the value shim of `image`, which the forked child inherits whole; its
+        // runtime symbols are the table of the runtime linked into this process. `with_run_arena`
+        // installs the root arena the shim requires, and the cell is decoded before that arena is
+        // released.
+        let decoded = unsafe {
+            faber_rt_clif::with_run_arena(Vec::new(), |arena| {
+                let mut cell = [0_i64; 2];
+                let _status = entry(arena, cell.as_mut_ptr());
+                super::value::decode(validated, result_ty, cell[0], cell[1])
+            })
+        };
+        let mut wire = Vec::new();
+        match decoded {
+            Ok(value) => {
+                wire.push(super::value::WIRE_VALUE);
+                super::value::encode(&value, &mut wire);
+            }
+            Err(reason) => {
+                wire.push(super::value::WIRE_REFUSED);
+                wire.extend_from_slice(reason.as_bytes());
+            }
+        }
+        wire
+    });
+    match outcome {
+        Outcome::Bytes(wire) => match wire.split_first() {
+            Some((&super::value::WIRE_VALUE, bytes)) => super::value::decode_wire(bytes).map_err(unsupported),
+            Some((_, reason)) => Err(unsupported(String::from_utf8_lossy(reason).into_owned())),
+            None => Err(unsupported("empty evaluation result".to_owned())),
+        },
+        Outcome::Failed(message) => Err(invalid("praefixum_failed", span).with_arg("message", message)),
+        Outcome::TimedOut => Err(invalid("praefixum_step_limit", span)
+            .with_arg("limit", format!("{} seconds", PRAEFIXUM_TIME_BUDGET.as_secs()))),
+        Outcome::Unavailable(reason) => Err(unsupported(reason)),
     }
-    .map_err(unsupported)
 }
