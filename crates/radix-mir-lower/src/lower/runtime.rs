@@ -682,6 +682,12 @@ impl FunctionBuilder<'_> {
                 .checked_read_result_type(op, receiver.ty, expr_ty)
                 .or_else(|| self.index_read_result_type(receiver.ty, expr_ty))
                 .unwrap_or(expr_ty),
+            // The bound form binds the fresh tensor into an optional slot; the call itself
+            // still yields the tensor.
+            MirCollectionOp::TensorFill => self
+                .types
+                .nullable_inner(expr_ty.semantic_id())
+                .map_or(expr_ty, MirType::semantic),
             _ => expr_ty,
         };
         if op == MirCollectionOp::TensorSlice && self.is_checked_tensor_method(receiver, &method_name, args) {
