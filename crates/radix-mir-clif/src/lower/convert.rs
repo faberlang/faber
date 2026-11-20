@@ -1389,6 +1389,12 @@ impl FunctionLower<'_, '_> {
             Some(Plan {
                 target: Num::Inf, ..
             }) => Ok(value),
+            // An exact `u64` above 2^63 converts to a float as an unsigned pattern: keep the low
+            // 64 bits and let `convert_int_float` read them unsigned, rather than trapping.
+            Some(Plan {
+                source: Num::Int(from),
+                target: Num::Float(_) | Num::PolicyFloat(..),
+            }) if from.width == NumericWidth::U64 => Ok(self.builder.ins().ireduce(types::I64, value)),
             _ => self.narrow(value),
         }
     }
@@ -3332,7 +3338,7 @@ impl FunctionLower<'_, '_> {
         let target = plan.target.bare_float();
         let (mut converted, mut failed) = match (source, target) {
             (Num::Int(from), Num::Float(width)) => {
-                self.convert_int_float(value, width, pattern_word(from))
+                self.convert_int_float(value, width, from.width == NumericWidth::U64)
             }
             (Num::Bool, Num::Float(_)) => {
                 let wide = self.builder.ins().uextend(types::I64, value);
