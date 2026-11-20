@@ -26,9 +26,10 @@ impl KernelLowerer<'_, '_> {
         args: &[MirOperand],
     ) -> Result<(), String> {
         // The CPU chunk reads launch snapshots, not prior scratch writes.
-        // Admit a bare product and its tensor forwards only; a fused tail
-        // reading the copied output needs a separate scratch-read proof.
-        let mut products = 0;
+        // Admit bare products and their tensor forwards only; a fused tail
+        // reading the copied output needs a separate scratch-read proof. Several
+        // products are independent when none reads a binding another writes.
+        let mut products: Vec<(&MirOperand, &MirOperand, Option<&MirPlace>)> = Vec::new();
         for statement in self
             .function
             .blocks
@@ -36,11 +37,19 @@ impl KernelLowerer<'_, '_> {
             .flat_map(|block| &block.statements)
         {
             match &statement.kind {
-                MirStatementKind::RuntimeCall { call, .. }
-                    if call.intrinsic
-                        == MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) =>
-                {
-                    products += 1;
+                MirStatementKind::RuntimeCall {
+                    destination,
+                    call:
+                        radix_mir::MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorMatMul),
+                            args,
+                            ..
+                        },
+                } => {
+                    let [left, right] = args.as_slice() else {
+                        return Err("native CPU matmul operands must be dense bindings".to_owned());
+                    };
+                    products.push((left, right, destination.as_ref()));
                 }
                 MirStatementKind::Assign { place, value }
                     if place.projections.is_empty()
@@ -51,8 +60,34 @@ impl KernelLowerer<'_, '_> {
                 _ => return Err("native CPU matmul requires a bare product body".to_owned()),
             }
         }
-        if products != 1 {
+        if products.is_empty() {
             return Err("native CPU matmul requires a bare product body".to_owned());
+        }
+        if products.len() > 1 {
+            let mut written = Vec::with_capacity(products.len());
+            for (_, _, destination) in &products {
+                let target = destination
+                    .filter(|place| place.projections.is_empty())
+                    .and_then(|place| match place.base {
+                        MirPlaceBase::Temp(temp) => self.bulk_targets.get(&temp),
+                        MirPlaceBase::Local(_) => None,
+                    })
+                    .ok_or("native CPU matmul result must be returned or copied into a binding")?;
+                written.push(target.binding);
+            }
+            for (left, right, _) in &products {
+                for operand in [left, right] {
+                    let MirOperand::Place(place) = operand else {
+                        return Err("native CPU matmul operands must be dense bindings".to_owned());
+                    };
+                    let binding = self
+                        .tensor_binding_of(place)
+                        .ok_or("native CPU matmul operand binding")?;
+                    if written.contains(&binding.binding) {
+                        return Err("native CPU matmul reads a product result".to_owned());
+                    }
+                }
+            }
         }
         let [MirOperand::Place(left), MirOperand::Place(right)] = args else {
             return Err("native CPU matmul operands must be dense bindings".to_owned());
