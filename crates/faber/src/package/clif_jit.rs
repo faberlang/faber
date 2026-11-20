@@ -107,6 +107,44 @@ fn compile_jit(
     }
 }
 
+/// Print the program's generated `--help` and exit zero when `program_args` ask for it.
+///
+/// The MIR routes never parse `--help`: the request is recognized from the entry's CLI plan,
+/// which applies the same rule as the generated Rust parser, and the text comes from the one
+/// shared help renderer, so it matches what the source targets print. It goes to stdout and the
+/// process exits with status zero before anything compiles or runs. Any other outcome returns:
+/// no request, no `@ cli` entry, or a program that does not analyze (the normal run reports
+/// that). `config` is the interpreter-shaped configuration the package routes prepare with;
+/// without one nothing is checked. Reads sources and libraries only when an argument spells a
+/// help option.
+fn exit_with_cli_help_if_requested(
+    config: Option<&radix::module::driver::Config>,
+    input: &Path,
+    program_args: &[String],
+) {
+    use std::io::Write;
+    let Some(config) = config else { return };
+    if !program_args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return;
+    }
+    let input_path = crate::package::absolutize_path(input);
+    let Ok(Some(text)) = radix::program::mir::cli_help_request(
+        config,
+        &input_path,
+        program_args,
+        &crate::package::mir::faber_mir_seams(),
+    ) else {
+        return;
+    };
+    let mut stdout = std::io::stdout().lock();
+    let _ = writeln!(stdout, "{text}");
+    let _ = stdout.flush();
+    std::process::exit(0);
+}
+
 /// `faber run --target clif-jit`: compile `input` in memory, run it with
 /// `program_args` and exit with the program's own status.
 ///
@@ -150,6 +188,11 @@ pub fn cmd_run_clif_jit(
     program_args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
 ) {
+    exit_with_cli_help_if_requested(
+        analysis.as_ref().map(|(config, _)| config),
+        input,
+        program_args,
+    );
     // Kernel packages use the device-session bridge route. Kernel-free tensor programs use the
     // host tensor bridge without device admission; prepared CLI-only units use the same package
     // binding path, while other kernel-free inputs fall through to generic JIT compilation.
@@ -290,6 +333,7 @@ pub fn run_default_engine_or_decline(
     note: bool,
     kernels: Option<&KernelRouting<'_>>,
 ) -> DefaultDecline {
+    exit_with_cli_help_if_requested(kernels.map(|routing| routing.config), input, program_args);
     if let Some(routing) = kernels
         && let Err(decline) =
             try_kernel_route(KernelEntry::Default { routing, note }, input, program_args)

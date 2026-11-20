@@ -312,8 +312,28 @@ pub fn emit_object_with_device(
     interner: &Interner,
     device: &crate::capability::DeviceRoute,
 ) -> Result<ClifObject, ClifError> {
+    emit_object_with_cli_help(validated, interner, device, None)
+}
+
+/// [`emit_object_with_device`] for a program that has a generated `--help` text.
+///
+/// With `Some(text)` the object's `faber_clif_incipit` first asks the runtime to print `text`
+/// (no trailing newline) when the process arguments request help, and then returns status zero
+/// without running the entry or touching a device session. The caller renders the text from the
+/// program's CLI declaration; nothing here parses or checks it. `None` is exactly
+/// [`emit_object_with_device`].
+///
+/// # Errors
+///
+/// As [`emit_object_with_device`].
+pub fn emit_object_with_cli_help(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    device: &crate::capability::DeviceRoute,
+    cli_help: Option<String>,
+) -> Result<ClifObject, ClifError> {
     let prepared = prepare(validated, interner, Some(device), true, None)?;
-    emit_program_with_device(
+    emit_program_with_cli_help(
         validated.program(),
         &prepared.table,
         interner,
@@ -321,6 +341,7 @@ pub fn emit_object_with_device(
         prepared.tokens,
         &prepared.structs,
         Some(device),
+        cli_help,
     )
 }
 
@@ -426,6 +447,7 @@ fn emit_jit_inner(
         interner,
         entry: prepared.entry,
         tokens: prepared.tokens.clone(),
+        cli_help: None,
         device,
     };
     lower_program_jit(&input, runtime).map_err(|decline| ClifError::late_decline(&decline.shape))
@@ -465,6 +487,7 @@ pub fn emit_jit_value(
         interner,
         entry: prepared.entry,
         tokens: prepared.tokens.clone(),
+        cli_help: None,
         device: None,
     };
     lower_program_jit_value(&input, runtime)
@@ -715,6 +738,28 @@ pub fn emit_program_with_device(
     structs: &StructMeta,
     device: Option<&crate::capability::DeviceRoute>,
 ) -> Result<ClifObject, ClifError> {
+    emit_program_with_cli_help(
+        program, types, interner, entry, tokens, structs, device, None,
+    )
+}
+
+/// [`emit_program_with_device`] with the program's generated `--help` text; see
+/// [`emit_object_with_cli_help`].
+///
+/// # Errors
+///
+/// As [`emit_program_with_device`].
+#[allow(clippy::too_many_arguments)]
+pub fn emit_program_with_cli_help(
+    program: &MirProgram,
+    types: &TypeTable,
+    interner: &Interner,
+    entry: Option<radix_mir::MirFunctionId>,
+    tokens: [String; 4],
+    structs: &StructMeta,
+    device: Option<&crate::capability::DeviceRoute>,
+    cli_help: Option<String>,
+) -> Result<ClifObject, ClifError> {
     let input = ProgramInput {
         structs,
         program,
@@ -722,6 +767,7 @@ pub fn emit_program_with_device(
         interner,
         entry,
         tokens,
+        cli_help,
         device,
     };
     lower_program(&input)

@@ -1,12 +1,12 @@
 //! Measure the public columns of the grammar × target compatibility matrices.
 //!//!
 //! ```text
-//! cargo run -q -p radix --example compat_measure -- faber runner
+//! cargo run -q -p radix --example compat_measure -- faber interpreter
 //! ```
 //!
 //! Each argument names one column: `faber` (the HIR application lane, round-trip
-//! health of the Faber source emitter) or `runner` (the MIR lane, the in-process
-//! runner's run tier). Every `.fab` file under `corpus/` is measured, and one
+//! health of the Faber source emitter) or `interpreter` (the MIR lane, the in-process
+//! interpreter's run tier). Every `.fab` file under `corpus/` is measured, and one
 //! tab-separated line per file and column goes to stdout:
 //!
 //! ```text
@@ -14,7 +14,7 @@
 //! ```
 //!
 //! The verdict is `capable`, `gap:<why>`, or not analyzable (`no-hir` for the
-//! `faber` lane, `n/a` for the `runner` lane): the exemplum does not get as far
+//! `faber` lane, `n/a` for the `interpreter` lane): the exemplum does not get as far
 //! as the lane's classifier, so it counts toward neither side of the matrix.
 //! `scripta/emit-compat-json.py` turns the lines into
 //! `corpus/reference/measurement/compat/<column>.json`.
@@ -32,7 +32,7 @@ use radix::module::mir::{MirCoverageTarget, classify_mir_coverage};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const COLUMNS: [&str; 2] = ["faber", "runner"];
+const COLUMNS: [&str; 2] = ["faber", "interpreter"];
 
 fn main() -> ExitCode {
     let columns: Vec<String> = std::env::args().skip(1).collect();
@@ -74,7 +74,7 @@ fn main() -> ExitCode {
                 _ => match runner_cell(&session, file) {
                     Ok(cell) => cell,
                     Err(crash) => {
-                        eprintln!("compat_measure: {key} [runner]: {crash}");
+                        eprintln!("compat_measure: {key} [interpreter]: {crash}");
                         return ExitCode::FAILURE;
                     }
                 },
@@ -142,7 +142,7 @@ fn runner_cell(session: &Session, file: &Path) -> Result<String, String> {
     let mut device = MirDeviceContext::from_hir_roles(device_roles);
     device.attach_program(lowered.validated.program());
     match classify_mir_coverage(
-        MirCoverageTarget::Runner,
+        MirCoverageTarget::Interpreter,
         &lowered.validated,
         &device,
         &lowered.interner,

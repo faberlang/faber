@@ -1376,6 +1376,11 @@ fn generate_clif_output(
     engine: &crate::ClifEngine,
 ) -> Result<crate::Output, SpannedCodegenError> {
     prepare_mir_lowering_interner(analysis);
+    // A native entry carries the program's help text; the lowering borrows the analysis mutably.
+    let cli_help = analysis
+        .cli_program
+        .as_ref()
+        .and_then(codegen::cli_ir::native_entry_help);
     let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
     let codegen_error = |error: radix_mir_clif::ClifError| codegen::CodegenError {
         message: error.message,
@@ -1392,7 +1397,7 @@ fn generate_clif_output(
             // (dense tensor values, the tensor collection and arithmetic
             // operations); kernel dispatch stays refused by name.
             let route = radix_mir_clif::capability::DeviceRoute::default();
-            let object = radix_mir_clif::emit_object_with_device(&mir.validated, &mir.interner, &route)
+            let object = radix_mir_clif::emit_object_with_cli_help(&mir.validated, &mir.interner, &route, cli_help)
                 .map_err(codegen_error)?;
             Ok(crate::Output::ClifObject(crate::ClifObjectOutput { bytes: object.bytes }))
         }

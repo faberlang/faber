@@ -662,8 +662,11 @@ pub fn compile_package_clif(
     input: &Path,
     mir_seams: &crate::mir::MirSeams,
 ) -> CompileResult {
-    let emitted =
-        crate::mir::with_interpreted_lowered_package_mir(config, input, mir_seams, |lowered| {
+    let emitted = crate::mir::with_interpreted_lowered_package_mir_and_native_help(
+        config,
+        input,
+        mir_seams,
+        |lowered, native_help| {
             if let Some(diagnostic) = clif_leaf_gate(lowered, input) {
                 return Err(vec![diagnostic]);
             }
@@ -682,10 +685,11 @@ pub fn compile_package_clif(
                     // arithmetic operations link against `runtime/clif`, while
                     // every kernel dispatch stays refused by name.
                     let route = radix_mir_clif::capability::DeviceRoute::default();
-                    radix_mir_clif::emit_object_with_device(
+                    radix_mir_clif::emit_object_with_cli_help(
                         &lowered.validated,
                         &lowered.interner,
                         &route,
+                        native_help.map(str::to_owned),
                     )
                     .map(|object| {
                         radix_module::Output::ClifObject(radix_module::ClifObjectOutput {
@@ -704,7 +708,8 @@ pub fn compile_package_clif(
                 })
                 .map_err(declined),
             }
-        });
+        },
+    );
     match emitted {
         Ok(Ok(output)) => CompileResult {
             output: Some(output),

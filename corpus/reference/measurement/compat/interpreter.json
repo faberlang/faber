@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "artifact": "faber-compat-measurement",
-  "target": "runner",
+  "target": "interpreter",
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {

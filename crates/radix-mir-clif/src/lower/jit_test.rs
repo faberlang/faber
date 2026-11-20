@@ -138,6 +138,7 @@ fn failable_mir_multi_return_lowers_through_the_production_path() {
         interner: &interner,
         entry: Some(MirFunctionId(0)),
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
         device: None,
     };
 
@@ -381,6 +382,7 @@ fn entryless_jit_image_marks_its_non_executable_shim() {
         interner: &interner,
         entry: None,
         tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
         device: None,
     };
     let symbols = [(
@@ -452,6 +454,7 @@ fn value_image_stores_the_entry_result_as_a_tagged_cell() {
             interner: &interner,
             entry: Some(MirFunctionId(0)),
             tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
             device: None,
         };
         lower_program_jit_value(&input, &symbols)

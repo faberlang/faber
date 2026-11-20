@@ -43,8 +43,8 @@ mod lower;
 /// Prefer `emit_object` or `emit_jit` for compiler output; `emit_program` requires prepared facts.
 pub use emit::{
     ClifError, ClifObject, NO_VALUE_SHAPE, emit_jit, emit_jit_function, emit_jit_value,
-    emit_jit_with_device, emit_object, emit_object_with_device, emit_program,
-    emit_program_with_device,
+    emit_jit_with_device, emit_object, emit_object_with_cli_help, emit_object_with_device,
+    emit_program, emit_program_with_cli_help, emit_program_with_device,
 };
 /// Lowering-owned JIT image and aggregate metadata used at the emission boundary.
 ///

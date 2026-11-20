@@ -10,7 +10,7 @@
 # Format:  "term"."target" = "short reason"
 # Keys must match corpus/index.toml `term` spellings and the target column names
 # (rust, go, ts, faber, llvm-text, wasm-text, wasm, metal-text, wgsl-text,
-#  sexp-struct, sexp, runner).
+#  sexp-struct, sexp, interpreter).
 #
 # Add an entry only for a stated deferral; do not guess planned items.
 

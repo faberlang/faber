@@ -153,6 +153,10 @@ pub struct ProgramInput<'a> {
     pub entry: Option<MirFunctionId>,
     /// True/false/none/tuple display words, installed by the entry shim.
     pub tokens: [String; 4],
+    /// The program's generated `--help` text, without a trailing newline. When present the
+    /// process-mode entry shim asks the runtime to print it for a help request and returns
+    /// status zero without running the entry. `None` leaves the entry unconditional.
+    pub cli_help: Option<String>,
     /// Device-session route: dispatch targets lower to the bridge's device-call symbol
     /// and are never emitted as host functions. `None` lowers the program device-free;
     /// the embedder must then have installed the [`crate::abi::device`] symbols for any

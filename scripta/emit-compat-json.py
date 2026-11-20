@@ -13,12 +13,12 @@ markdown is emitted here.
 Which columns it can emit depends on the checkout. A column is measurable
 where its backend is built:
 
-  faber, runner    ship in this repository; measured by
-                   crates/radix/examples/compat_measure.rs (compat_measure.py)
-  the other ten    need backends this repository does not ship. A checkout
-                   that builds them adds scripta/compat_extra.py, which
-                   measures the requested lanes; without it this script reports
-                   them as not measured here and leaves their committed JSON alone
+  faber, interpreter  ship in this repository; measured by
+                      crates/radix/examples/compat_measure.rs (compat_measure.py)
+  the other ten       need backends this repository does not ship. A checkout
+                      that builds them adds scripta/compat_extra.py, which
+                      measures the requested lanes; without it this script reports
+                      them as not measured here and leaves their committed JSON alone
 
 Usage:
   ./scripta/emit-compat-json.py                    # every column measurable here

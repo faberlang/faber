@@ -151,6 +151,64 @@ pub fn with_interpreted_lowered_package_mir<R>(
     )
 }
 
+/// [`with_interpreted_lowered_package_mir`] that also lends the entry's native `--help` text.
+///
+/// The text is the single-command root help a native process entry carries; see
+/// `PreparedPackageMir::native_help`. It is `None` for any other entry.
+///
+/// # Errors
+/// As [`with_interpreted_lowered_package_mir`].
+///
+/// # Panics
+/// Panics from the callback or product callbacks propagate without being caught.
+pub fn with_interpreted_lowered_package_mir_and_native_help<R>(
+    config: &Config,
+    input: &Path,
+    seams: &MirSeams,
+    run: impl for<'a> FnOnce(&LoweredMirUnit<'a>, Option<&str>) -> R,
+) -> Result<R, Vec<Diagnostic>> {
+    with_prepared_package_mir_with_cli_mode_and_consumer(
+        config,
+        input,
+        &[],
+        CliPlanningMode::Parsed,
+        PackageMirConsumer::Interpreted,
+        seams,
+        |prepared, lowered| Ok(run(lowered, prepared.native_help.as_deref())),
+    )
+}
+
+/// The help text `argumenta` ask of the entry's `@ cli` program, without planning or lowering.
+///
+/// Analyzes the package under the interpreted consumer's target policy, exactly as an interpreted
+/// run does, then asks the CLI plan's help rule whether the arguments request help: `--help` or
+/// `-h` before `--`, outside option values. `Some(text)` is the help to print on stdout with a
+/// line terminator before exiting zero, the same text the source targets print; `None` means the
+/// run proceeds normally. Source and library reads can occur; nothing runs.
+///
+/// # Errors
+/// Returns target-resolution or analysis diagnostics. A caller that only wants to know whether to
+/// print help may treat them as no request: the normal run reports the same failures.
+pub fn cli_help_request(
+    config: &Config,
+    input: &Path,
+    argumenta: &[String],
+    seams: &MirSeams,
+) -> Result<Option<String>, Vec<Diagnostic>> {
+    let target = (seams.executed_lane_target)(config, input).map_err(|diag| vec![*diag])?;
+    let config = config.clone().with_target(target);
+    let (package, _) =
+        crate::analyze::analyze_package_retaining_library_cache(&config, input, &seams.analysis)?;
+    if package
+        .diagnostics
+        .iter()
+        .any(radix_module::Diagnostic::is_error)
+    {
+        return Err(package.diagnostics);
+    }
+    Ok(super::cli_plan::cli_help_request(&package, argumenta))
+}
+
 /// Probe package lowering without requiring runtime CLI argument values.
 ///
 /// Uses interpreted library linking and effective-target resolution, but asks CLI planning for
@@ -606,6 +664,7 @@ fn prepare_package_mir<R>(
         runtime_requirements,
         cli_exit_code: cli_plan.exit_code,
         fmir_text_cli: cli_plan.fmir_text_cli.clone(),
+        native_help: cli_plan.native_help.clone(),
         device_inputs: device_config.inputs,
         device_selection: device_config.selection,
         device_steps: device_config.steps,

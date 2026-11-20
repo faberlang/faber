@@ -934,6 +934,18 @@ pub const SET_DISPLAY_TOKENS: RuntimeSymbol = RuntimeSymbol {
     ret: None,
 };
 
+/// Print the program's generated `--help` text when the captured arguments ask for it:
+/// (pointer, byte length) -> 1 when help was printed, else 0.
+///
+/// The text is raw UTF-8 without a trailing newline. A request is `--help` or `-h` before a
+/// `--` argument. The runtime prints the text followed by one newline to stdout and the entry
+/// shim then returns status zero without running the program.
+pub const CLI_HELP: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_cli_help",
+    params: &[Ptr, I64],
+    ret: Some(I32),
+};
+
 /// Parse a text as an integer in a radix from 2 through 36 and range-check it against
 /// `[low, high]`: (text, radix, low, high) -> value. The outcome is read
 /// from [`PARSE_STATUS`] (0 ok, 1 malformed, 2 out of range); failure returns a zero placeholder.
@@ -2619,6 +2631,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     UNION_IS_STRUCT,
     RECORD_IS_NAMED,
     SET_DISPLAY_TOKENS,
+    CLI_HELP,
     DEC_STORED,
     DEC_INT,
     DEC_BINARY,

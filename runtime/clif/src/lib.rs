@@ -277,6 +277,33 @@ pub unsafe extern "C" fn __faber_clif_v1_set_display_tokens(
     });
 }
 
+/// Print the program's generated `--help` text when its arguments ask for it.
+///
+/// A request is `--help` or `-h` before a `--` argument. The text is printed to stdout with one
+/// trailing newline and the call returns 1; otherwise nothing is printed and it returns 0.
+///
+/// # Safety
+///
+/// `text_pointer` addresses `text_length` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_cli_help(
+    _arena: *const Arena,
+    text_pointer: *const u8,
+    text_length: i64,
+) -> i32 {
+    let asked = arguments()
+        .iter()
+        .take_while(|argument| argument.as_str() != "--")
+        .any(|argument| argument == "--help" || argument == "-h");
+    if !asked {
+        return 0;
+    }
+    let length = usize::try_from(text_length).unwrap_or(0);
+    let bytes = unsafe { std::slice::from_raw_parts(text_pointer, length) };
+    emit(0, &String::from_utf8_lossy(bytes));
+    1
+}
+
 /// Print one signed integer line (stream 0 stdout, 1 stderr).
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_print_i64(_arena: *const Arena, stream: i32, value: i64) {
