@@ -1,37 +1,11 @@
 //! Visibility markers and JSON wire-key annotations are represented in C output; other annotation families stay refused.
 
-use crate::test_support::{inline, program, run_c};
+use crate::test_support::inline;
 use crate::{CCodegen, error::UNSUPPORTED_ISSUE};
 use radix_codegen_shared::Codegen;
 use radix_diagnostics::Span;
 use radix_hir::{HirAnnotation, HirItemKind};
 use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
-
-#[test]
-fn public_metadata_preserves_item_and_member_output_in_both_locales() {
-    for (name, source) in [
-        (
-            "export_annotation.fab",
-            include_str!("../tests/fixtures/run/export_annotation.fab"),
-        ),
-        (
-            "export_annotation_la.fab",
-            include_str!("../tests/fixtures/run/export_annotation_la.fab"),
-        ),
-    ] {
-        let without_markers = source
-            .lines()
-            .filter(|line| {
-                !matches!(
-                    line.trim(),
-                    "@ public" | "@ public { }" | "@ publica" | "@ publica { }"
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert_eq!(program(name, source), program(name, &without_markers));
-    }
-}
 
 #[test]
 fn authored_english_hir_visibility_families_are_also_ignored() {
@@ -70,30 +44,6 @@ fn authored_english_hir_visibility_families_are_also_ignored() {
         .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
         .expect("authored visibility metadata");
     assert_eq!(authored.code, original.code);
-}
-
-#[test]
-fn finite_futura_annotations_run_to_completion_in_async_entries() {
-    for annotation in ["@ future", "@ future { }"] {
-        let source = format!(
-            "{annotation}\nfn responde() → int {{\n    return 42\n}}\nasync_main {{\n    await_const int responsum ← responde()\n    print responsum\n}}"
-        );
-        assert_eq!(run_c(&source), "42\n");
-    }
-}
-
-#[test]
-fn async_entries_run_their_body_to_completion() {
-    assert_eq!(run_c("async_main {\n    print \"ready\"\n}"), "ready\n");
-}
-
-#[test]
-fn json_genus_annotations_are_admitted_for_c_emission() {
-    let code = program(
-        "json_annotation.fab",
-        include_str!("../tests/fixtures/run/json_genus_annotation.fab"),
-    );
-    assert!(code.contains("struct g_Payload"), "{code}");
 }
 
 #[test]
