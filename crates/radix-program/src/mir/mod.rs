@@ -859,14 +859,14 @@ mod tests;
 #[path = "nominal_test.rs"]
 mod nominal_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "reachability_test.rs"]
 mod reachability_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "transitive_generic_reach_test.rs"]
 mod transitive_generic_reach_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "lane_test.rs"]
 mod lane_tests;
 
@@ -910,7 +910,7 @@ mod kernel_import_calls_tests;
 #[path = "consumer_device_composition_test.rs"]
 mod consumer_device_composition_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "method_call_mir_test.rs"]
 mod method_call_mir_tests;
 
@@ -925,11 +925,11 @@ mod namespace_type_arg_link_tests;
 #[path = "imported_failable_call_test.rs"]
 mod imported_failable_call_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "imported_function_value_test.rs"]
 mod imported_function_value_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "imported_optional_default_test.rs"]
 mod imported_optional_default_tests;
 
@@ -937,23 +937,23 @@ mod imported_optional_default_tests;
 #[path = "generic_size_forwarding_test.rs"]
 mod generic_size_forwarding_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "generic_pin_link_test.rs"]
 mod generic_pin_link_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "mut_param_link_test.rs"]
 mod mut_param_link_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "tensor_edge_policy_link_test.rs"]
 mod tensor_edge_policy_link_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "const_member_lane_test.rs"]
 mod const_member_lane_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "closure_env_link_test.rs"]
 mod closure_env_link_tests;
 
@@ -964,11 +964,11 @@ mod display_tokens_link_tests;
 #[path = "private_helper_link_test.rs"]
 mod private_helper_link_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "stats_route_test.rs"]
 mod stats_route_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "routes_test.rs"]
 mod routes_tests;
 
@@ -980,11 +980,11 @@ mod device_matrix_tests;
 #[path = "lowering_symbol_remap_test.rs"]
 mod lowering_symbol_remap_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "praefixum_clone_link_test.rs"]
 mod praefixum_clone_link_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "const_index_link_test.rs"]
 mod const_index_link_tests;
 

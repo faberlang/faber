@@ -42,7 +42,7 @@ use radix_module::file_interface::{FileExportKind, FileInterface};
 use radix_module::hir::HirModule;
 use std::collections::HashSet;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "cli_plan_test.rs"]
 mod tests;
 
