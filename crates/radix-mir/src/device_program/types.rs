@@ -481,6 +481,22 @@ pub struct KernelUnit {
     pub launch: KernelLaunchPlan,
 }
 
+/// What the constructor emitted for one kernel declaration, derived once:
+/// the body (the whole function, or a decomposition subchain's synthetic
+/// body), its kernel signature (whose resources carry their source locals),
+/// and, for a subchain, the type table its synthetic signatures were interned
+/// in. Index `i` describes `DeviceProgram::kernels[i]`. Device lowerings read
+/// this instead of re-deriving the decomposition.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KernelEmission {
+    /// The emitted body.
+    pub function: crate::MirFunction,
+    /// The emission signature.
+    pub signature: crate::MirKernelSignature,
+    /// The subchain type table; `None` when the program's own types apply.
+    pub types: Option<radix_types::TypeTableSnapshot>,
+}
+
 /// Identity key for one launch in a device program, not a kernel index or vector position.
 ///
 /// The public `.0` field holds the numeric key. Construction starts at 1 and preserves IDs when

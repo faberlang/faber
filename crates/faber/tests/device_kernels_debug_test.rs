@@ -83,3 +83,39 @@ main {
     );
     assert!(diff.contains("+KIR refused"), "{diff}");
 }
+
+/// Row kernels lower through the constructor's own emitted body and
+/// signature to KIR class programs that print for every GPU target: no row
+/// kernel is refused on Metal, NVPTX or AMDGCN, and each names its buffers by
+/// MIR binding.
+#[test]
+fn row_kernels_lower_to_kir_classes_that_print_on_every_gpu_target() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../corpus/behavior/row-norm-literal-shape/rms-layer-softmax-at-literal-shapes/main.fab",
+    );
+    let result = inspect(&path, false);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let text = String::from_utf8(result.stdout).unwrap();
+    for target in ["metal", "nvptx-sm80", "amdgcn-gfx942"] {
+        let section = text
+            .split("target ")
+            .find(|s| s.starts_with(&format!("{target}\n")))
+            .unwrap_or_else(|| panic!("no {target} section"));
+        let narrow = section.matches(".narrow target=").count();
+        let standard = section.matches(".standard target=").count();
+        assert!(
+            narrow >= 10 && narrow == standard,
+            "{target}: {narrow} narrow, {standard} standard"
+        );
+        assert!(
+            !section.contains(&format!("printer refused {target}")),
+            "{section}"
+        );
+        assert!(section.contains("param buffer b0: f32 read"), "{target}");
+        assert!(section.contains("param range rows"), "{target}");
+    }
+}

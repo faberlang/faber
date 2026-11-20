@@ -412,7 +412,7 @@ fn run_clif_jit_on_device_with(
                     open_selected_device_session(&input_path, selection, shape)
                 }
             };
-            let admitted = match admitted {
+            let mut admitted = match admitted {
                 Ok(admitted) => admitted,
                 Err(diagnostics) => {
                     return Ok(DeviceJitOutcome::Failed(clif_jit_refusal_diagnostics(
@@ -422,6 +422,7 @@ fn run_clif_jit_on_device_with(
                     )));
                 }
             };
+            admitted.deterministic_kernels = config.deterministic_kernels;
             match run_bound_clif_jit_on_device(
                 &input_path,
                 admitted,
@@ -4425,6 +4426,8 @@ fn emit_jit_device_stats(
         host_fresh_output_bytes: receipt.host_fresh_output_bytes,
         gpu_timing,
         span_avoidable: Vec::new(),
+        kir_launches: crate::package::mir::kir_launches(&receipt),
+        kir_not_yet: crate::package::mir::kir_not_yet(&receipt),
     };
     reporter(device_receipt, None, exit);
 }

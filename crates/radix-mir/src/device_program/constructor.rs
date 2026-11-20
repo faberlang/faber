@@ -275,6 +275,8 @@ struct KernelBuild {
     launch: KernelLaunchPlan,
     /// Storage slots in binding/group order; builtin and extent resources are omitted.
     resources: Vec<ResourceBuild>,
+    /// The body, signature and subchain types this kernel was emitted from.
+    emission: super::types::KernelEmission,
 }
 
 /// The aggregate identity and independent resource-axis facts for one buffer.
@@ -578,7 +580,7 @@ pub fn build_device_program_with_options(
     device_function_metadata: &MirDeviceFunctionMetadataMap,
     options: &DeviceProgramBuildOptions,
 ) -> Result<(DeviceProgram, DeviceSemantics, u32), DeviceProgramBuildError> {
-    build_device_program_with_options_and_observer(
+    build_device_program_with_emissions(
         validated,
         interner,
         companions,
@@ -589,6 +591,7 @@ pub fn build_device_program_with_options(
         options,
         None,
     )
+    .map(|(program, semantics, steps, _)| (program, semantics, steps))
 }
 
 /// Construct the same image while observing each source kernel's construction window.
@@ -613,8 +616,52 @@ pub fn build_device_program_with_options_and_observer(
     declared_steps: u32,
     device_function_metadata: &MirDeviceFunctionMetadataMap,
     options: &DeviceProgramBuildOptions,
-    mut observer: Option<&mut dyn FnMut(MirFunctionId, std::time::Duration)>,
+    observer: Option<&mut dyn FnMut(MirFunctionId, std::time::Duration)>,
 ) -> Result<(DeviceProgram, DeviceSemantics, u32), DeviceProgramBuildError> {
+    build_device_program_with_emissions(
+        validated,
+        interner,
+        companions,
+        training,
+        lifetime,
+        declared_steps,
+        device_function_metadata,
+        options,
+        observer,
+    )
+    .map(|(program, semantics, steps, _)| (program, semantics, steps))
+}
+
+/// As [`build_device_program_with_options_and_observer`], also returning each kernel's
+/// [`KernelEmission`](super::types::KernelEmission): index `i` is the body,
+/// signature and subchain types `kernels[i]` was emitted from, so a device
+/// lowering reads them instead of re-deriving the decomposition.
+///
+/// # Errors
+/// As [`build_device_program`].
+///
+/// # Panics
+/// As [`build_device_program`]; an observer may itself panic.
+#[allow(clippy::too_many_arguments)]
+pub fn build_device_program_with_emissions(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    companions: &MirCompanionMap,
+    training: Option<&DeviceTrainingFacts>,
+    lifetime: DeviceProgramLifetime,
+    declared_steps: u32,
+    device_function_metadata: &MirDeviceFunctionMetadataMap,
+    options: &DeviceProgramBuildOptions,
+    mut observer: Option<&mut dyn FnMut(MirFunctionId, std::time::Duration)>,
+) -> Result<
+    (
+        DeviceProgram,
+        DeviceSemantics,
+        u32,
+        Vec<super::types::KernelEmission>,
+    ),
+    DeviceProgramBuildError,
+> {
     let program = validated.program();
     // Host-launched synthetic closures: the physical launch fact is a
     // remaining direct call edge from a host-side (non-device-stage) caller.
@@ -701,6 +748,7 @@ pub fn build_device_program_with_options_and_observer(
             DeviceProgram::new(lifetime),
             DeviceSemantics::default(),
             effective_steps,
+            Vec::new(),
         ));
     }
 
@@ -1009,7 +1057,12 @@ pub fn build_device_program_with_options_and_observer(
             other => DeviceProgramBuildError::Program(other),
         })?;
 
-    Ok((device_program, semantics, effective_steps))
+    let emissions = builder
+        .builds
+        .iter()
+        .map(|build| build.emission.clone())
+        .collect();
+    Ok((device_program, semantics, effective_steps, emissions))
 }
 
 // ---------------------------------------------------------------------------
@@ -1048,6 +1101,9 @@ struct KernelBuilder<'a> {
     next_buffer_id: u32,
     /// Whole-function/child rows in build order; the final launch vector may use another order.
     builds: Vec<KernelBuild>,
+    /// The type table of the decomposition being emitted, recorded in each
+    /// subchain's emission; `None` on the whole-function path.
+    subchain_types: Option<radix_types::TypeTableSnapshot>,
     /// Enable legacy cross-kernel name/type/shape joins when training facts or device-resident
     /// companions are present. Such joins lack host-value evidence and can conflate unrelated
     /// same-named values. Otherwise names join only within a source function, and cross-kernel
@@ -1110,6 +1166,7 @@ impl<'a> KernelBuilder<'a> {
             buffers: Vec::new(),
             next_buffer_id: 1,
             builds: Vec::new(),
+            subchain_types: None,
             cross_kernel_name_join: training.is_some()
                 || companions.iter().any(|entry| entry.device_resident),
             wiring,
@@ -1248,6 +1305,7 @@ impl<'a> KernelBuilder<'a> {
         let mut subchain_types = TypeTable::from_snapshot(self.validation.types.snapshot())
             .map_err(|error| DeviceProgramBuildError::SubchainTypes { detail: error })?;
         decomposition.intern_output_tuple_types(function, &mut subchain_types);
+        self.subchain_types = Some(subchain_types.snapshot());
         let subchain_validation = self.validation.with_types(&subchain_types);
 
         // The decomposed path records each subchain output slot's buffer id
@@ -1255,14 +1313,16 @@ impl<'a> KernelBuilder<'a> {
         // so companion gradient registration can resolve the original full-result field
         // producers after all subchains are emitted.
         let mut subchain_output_buffer_ids: BTreeMap<(usize, u32), BufferId> = BTreeMap::new();
-        self.emit_decomposition_subchains(
+        let emitted = self.emit_decomposition_subchains(
             function,
             &decomposition,
             &subchain_validation,
             &base_entry,
             &return_tuple_locals,
             &mut subchain_output_buffer_ids,
-        )?;
+        );
+        self.subchain_types = None;
+        emitted?;
 
         self.record_subchain_gradient_buffers(
             function,
@@ -1780,6 +1840,11 @@ impl<'a> KernelBuilder<'a> {
             plan,
             launch,
             resources,
+            emission: super::types::KernelEmission {
+                function: synthetic.clone(),
+                signature: signature.clone(),
+                types: self.subchain_types.clone(),
+            },
         });
         Ok(())
     }

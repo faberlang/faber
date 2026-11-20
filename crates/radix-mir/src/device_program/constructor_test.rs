@@ -730,6 +730,86 @@ fn constructor_decomposes_multi_recipe_body_into_subchain_kernels() {
         .expect("the decomposed program passes the shared semantic gate");
 }
 
+/// Each kernel's emission is the body, signature and subchain types it was
+/// emitted from: for a decomposed function, the subchain's own synthetic body
+/// (one recipe statement) and a signature whose resources are the kernel's
+/// own bindings, in kernel order.
+#[test]
+fn constructor_returns_each_kernels_emission_in_kernel_order() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let x8 = rank2_tensor_ty(&mut types, [2, 8]);
+    let w8 = rank2_tensor_ty(&mut types, [8, 2]);
+    let m2 = rank2_tensor_ty(&mut types, [2, 2]);
+    let function = device_function(
+        1,
+        &mut interner,
+        "mixio",
+        &[(0, "x", x8), (1, "w", w8), (2, "m", m2), (3, "s", m2)],
+        &[0, 1],
+        vec![
+            collection_statement(MirCollectionOp::TensorMatMul, &[0, 1], 2, m2),
+            collection_statement(MirCollectionOp::TensorSoftmax, &[2], 3, m2),
+        ],
+        Some(MirOperand::Place(MirPlace::local(MirLocalId(3)))),
+        Vec::new(),
+        m2,
+        true,
+    );
+    let validated = validated(&types, vec![function]);
+    let (program, _, _, emissions) = crate::device_program::build_device_program_with_emissions(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+        &crate::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(emissions.len(), program.kernels.len());
+    for (kernel, emission) in program.kernels.iter().zip(&emissions) {
+        // A subchain carries the decomposition's types.
+        assert!(emission.types.is_some(), "{}", kernel.entry);
+        // The signature's storage bindings are the kernel's resources.
+        let mut bindings: Vec<u32> = std::iter::once(&emission.signature.input)
+            .chain(&emission.signature.extra_inputs)
+            .chain(std::iter::once(&emission.signature.output))
+            .chain(&emission.signature.extra_outputs)
+            .filter(|r| r.kind == crate::abi::MirKernelResourceKind::StorageBuffer)
+            .map(|r| r.binding)
+            .collect();
+        bindings.sort_unstable();
+        let mut resources: Vec<u32> = kernel.resources.iter().map(|r| r.binding.binding).collect();
+        resources.sort_unstable();
+        assert_eq!(bindings, resources, "{}", kernel.entry);
+    }
+    let softmax = program
+        .kernels
+        .iter()
+        .position(|kernel| kernel.entry == "k1__1")
+        .unwrap();
+    let body = &emissions[softmax].function;
+    let collections: Vec<_> = body
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| match &statement.kind {
+            MirStatementKind::RuntimeCall { call, .. } => Some(call.intrinsic.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        collections,
+        vec![crate::MirIntrinsic::Collection(
+            MirCollectionOp::TensorSoftmax
+        )],
+        "the softmax subchain's own body"
+    );
+}
+
 /// A runtime-shaped elementwise tail: two matmuls (`m = a · b`, `n = a · c`)
 /// write run-time-shaped locals, and the elementwise join `out = m + n`
 /// writes the run-time-shaped mut out param. The whole-function ABI refuses

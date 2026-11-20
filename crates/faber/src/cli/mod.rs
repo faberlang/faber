@@ -1257,6 +1257,14 @@ pub struct RunArgs {
     #[arg(long)]
     pub safe: bool,
 
+    /// Make every kernel deterministic: bit-reproducible on one target, with
+    /// no floating-point contraction and each reduction in its defined
+    /// order. Without it a kernel is checked within the tolerance bound.
+    /// `[device] deterministic = true` in `faber.toml` sets it for the
+    /// package; no environment variable does.
+    #[arg(long)]
+    pub deterministic: bool,
+
     /// Emit diagnostic runner statistics after a package run.
     #[arg(long)]
     pub stats: bool,

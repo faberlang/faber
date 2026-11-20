@@ -271,6 +271,7 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
 
     artifact.device = Some(run_stats::DeviceMetadata {
         cluster: None,
+        kir: None,
         admit_ns: 11,
         prepare_ns: 12,
         host_compile_ns: Some(23),
@@ -1003,6 +1004,7 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
     let mut artifact = fixture_artifact();
     artifact.device = Some(run_stats::DeviceMetadata {
         cluster: None,
+        kir: None,
         admit_ns: 1,
         prepare_ns: 1,
         host_compile_ns: Some(1),
@@ -1477,4 +1479,23 @@ fn cluster_stats_projection_keeps_process_identity_and_completed_ranges() {
     assert_eq!(value["worker_image_sha256"], "09".repeat(32));
     let decoded: run_stats::DeviceClusterMetadata = serde_json::from_value(value).unwrap();
     assert_eq!(decoded, projected);
+}
+
+/// The `device.kir` block round-trips, names every launched class program,
+/// and omits an empty not-yet list.
+#[test]
+fn the_kir_launch_block_round_trips() {
+    let kir = run_stats::DeviceKirMetadata {
+        launches: vec![run_stats::DeviceKirLaunchMetadata {
+            entry: "k3".into(),
+            class: "k3.narrow".into(),
+            target: "nvptx-sm80".into(),
+            calls: 2,
+        }],
+        not_yet: Vec::new(),
+    };
+    let text = serde_json::to_string(&kir).unwrap();
+    assert!(!text.contains("not_yet"), "{text}");
+    let back: run_stats::DeviceKirMetadata = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, kir);
 }

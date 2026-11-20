@@ -567,6 +567,33 @@ pub struct DeviceRunReceipt {
     /// Empty means no audit rows were recorded, including unspanned runs; counters live in
     /// `runtime.span`.
     pub span_avoidable: Vec<SpanAvoidable>,
+    /// The calls KIR launched, by entry and class program: the evidence a
+    /// kernel ran from its KIR program, not an older body.
+    pub kir_launches: Vec<KirLaunch>,
+    /// The row kernels KIR does not lower yet, which ran their existing body.
+    pub kir_not_yet: Vec<KirNotYet>,
+}
+
+/// Calls of one kernel that KIR launched through one class program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KirLaunch {
+    /// The kernel's entry.
+    pub entry: String,
+    /// The class program the calls selected.
+    pub class: String,
+    /// The KIR target the program was printed for.
+    pub target: String,
+    /// How many calls launched it.
+    pub calls: u64,
+}
+
+/// A row kernel in a form KIR does not lower yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KirNotYet {
+    /// The kernel's entry.
+    pub entry: String,
+    /// The form, by name.
+    pub form: String,
 }
 
 /// One audit explanation of avoidable synchronization for an emitted kernel entry.
@@ -725,6 +752,7 @@ pub(crate) fn run_package_on_opened_cluster<H: radix_mir_runner::Host + ?Sized>(
     host: &mut H,
     collect_stats: bool,
 ) -> Result<DeviceSessionRun, DeviceSessionFailure> {
+    let device = (opened.device.class(), *opened.device.capabilities());
     let session = radix_device_core::session::DeviceSession::from_opened(opened)
         .map_err(|error| vec![super::host_factory::host_error_diagnostic(&error)])?;
     let admit_ns = elapsed_nanoseconds(admission_started.elapsed())
@@ -736,6 +764,8 @@ pub(crate) fn run_package_on_opened_cluster<H: radix_mir_runner::Host + ?Sized>(
         receipt,
         admit_ns,
         trace_kernels: false,
+        device,
+        deterministic_kernels: false,
     };
     run_package_with_admitted_session(config, input, admitted, host, collect_stats)
 }
@@ -748,10 +778,11 @@ pub(crate) fn run_package_on_opened_cluster<H: radix_mir_runner::Host + ?Sized>(
 fn run_package_with_admitted_session<H: radix_mir_runner::Host + ?Sized>(
     config: &Config,
     input: &Path,
-    admitted: AdmittedDeviceSession,
+    mut admitted: AdmittedDeviceSession,
     host: &mut H,
     collect_stats: bool,
 ) -> Result<DeviceSessionRun, DeviceSessionFailure> {
+    admitted.deterministic_kernels = config.deterministic_kernels;
     let receipt = admitted.receipt.clone();
     // WHY: taken here, before the preparation call, so the closure can read
     // the analysis/lowering time before any device work starts.
@@ -957,6 +988,16 @@ pub(crate) struct AdmittedDeviceSession {
     pub(crate) admit_ns: u64,
     /// Whether to capture kernel calls instead of applying successful entry exit handling.
     pub(crate) trace_kernels: bool,
+    /// The opened device's class and capabilities, which select the KIR
+    /// target its kernels are printed for.
+    pub(crate) device: (
+        radix_device_core::backend::DeviceClass,
+        radix_device_core::discovery::DeviceCapabilities,
+    ),
+    /// Whether the program's kernels are deterministic (`--deterministic`
+    /// or `[device] deterministic = true`): bit-reproducible on this target.
+    /// Off, they are checked within the tolerance bound.
+    pub(crate) deterministic_kernels: bool,
 }
 
 #[cfg(all(feature = "runner", feature = "device-runtime"))]
@@ -1031,6 +1072,7 @@ pub(crate) fn open_device_session(
         DeviceClass::Backend(DeviceBackend::Amd) => DeviceImageBackend::Amd,
         DeviceClass::Cpu => DeviceImageBackend::Cpu,
     };
+    let device = (opened.device.class(), *opened.device.capabilities());
     let session =
         DeviceSession::from_opened(opened).map_err(|error| vec![host_error_diagnostic(&error)])?;
     let admit_ns = elapsed_nanoseconds(admit_start.elapsed())
@@ -1041,6 +1083,8 @@ pub(crate) fn open_device_session(
         receipt: receipt.render(),
         admit_ns,
         trace_kernels: false,
+        device,
+        deterministic_kernels: false,
     })
 }
 
@@ -1145,8 +1189,38 @@ impl DeviceRunPhases {
                     detail: Some(class.detail()),
                 })
                 .collect(),
+            kir_launches: kir_launches(&self.dispatcher),
+            kir_not_yet: kir_not_yet(&self.dispatcher),
         }
     }
+}
+
+/// The KIR launch rows of a dispatcher receipt.
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+pub(crate) fn kir_launches(receipt: &super::device::DispatcherReceipt) -> Vec<KirLaunch> {
+    receipt
+        .kir_launches
+        .iter()
+        .map(|(entry, class, target, calls)| KirLaunch {
+            entry: entry.clone(),
+            class: class.clone(),
+            target: target.clone(),
+            calls: *calls,
+        })
+        .collect()
+}
+
+/// The not-yet-lowered row kernels of a dispatcher receipt.
+#[cfg(all(feature = "runner", feature = "device-runtime"))]
+pub(crate) fn kir_not_yet(receipt: &super::device::DispatcherReceipt) -> Vec<KirNotYet> {
+    receipt
+        .kir_not_yet
+        .iter()
+        .map(|(entry, form)| KirNotYet {
+            entry: entry.clone(),
+            form: form.clone(),
+        })
+        .collect()
 }
 
 /// Shared live dispatcher plus setup clocks for exactly one coherent lowered unit.
@@ -1213,7 +1287,11 @@ pub(crate) fn session_dispatcher(
     }
 
     let AdmittedDeviceSession {
-        session, backend, ..
+        session,
+        backend,
+        device,
+        deterministic_kernels,
+        ..
     } = admitted;
     let image_start = Instant::now();
     let cuda = matches!(
@@ -1391,8 +1469,42 @@ on the CPU device",
     let read_maps = std::mem::take(&mut image.read_maps);
     let identity_sums = std::mem::take(&mut image.identity_sums);
     let fusions = std::mem::take(&mut image.fusions);
+    let emissions = std::mem::take(&mut image.emissions);
     let units: Vec<radix_mir::KernelUnit> =
         image.kernels.into_iter().map(|(_, unit)| unit).collect();
+    // Row kernels whose launch KIR owns: printed for the opened device's
+    // target, one module per class (launch ownership, design unit 5). A row
+    // kernel KIR cannot launch is refused by name; the session still opens.
+    #[cfg(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm")))]
+    let kir_units = if matches!(
+        backend,
+        super::device::DeviceImageBackend::Metal
+            | super::device::DeviceImageBackend::MetalSpanned
+            | super::device::DeviceImageBackend::Cuda
+            | super::device::DeviceImageBackend::CudaSpanned
+            | super::device::DeviceImageBackend::Amd
+    ) {
+        Some(
+            super::device::kir_row_units(
+                &units,
+                &emissions,
+                validated.validation().types.as_table(),
+                &lowered.device_function_metadata,
+                if deterministic_kernels {
+                    radix_kir::Determinism::Deterministic
+                } else {
+                    radix_kir::Determinism::Bounded
+                },
+                device,
+                gpu_library.as_deref(),
+            )
+            .map_err(|message| vec![mir_diag(input, message)])?,
+        )
+    } else {
+        None
+    };
+    #[cfg(not(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm"))))]
+    drop((device, emissions, gpu_library, deterministic_kernels));
     let image_kernel_count = u64::try_from(units.len()).unwrap_or(u64::MAX);
     let dispatcher_start = Instant::now();
     let fused_entries = fusions
@@ -1450,6 +1562,10 @@ on the CPU device",
         .borrow_mut()
         .set_partition_facts(read_maps, identity_sums);
     dispatcher.borrow_mut().set_reduce_fusions(fusions);
+    #[cfg(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm")))]
+    if let Some(kir_units) = kir_units {
+        dispatcher.borrow_mut().set_kir_units(kir_units);
+    }
     if matches!(
         backend,
         super::device::DeviceImageBackend::MetalSpanned
