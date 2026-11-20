@@ -84,6 +84,7 @@ impl Lane<'_, '_> {
             MathFn::Tanh => self.libm_call("tanh", single, &[x]),
             MathFn::Pow => self.libm_call("pow", single, &[x, args[1].one()]),
             MathFn::Fmod => self.libm_call("fmod", single, &[x, args[1].one()]),
+            MathFn::Atan2 => self.libm_call("atan2", single, &[x, args[1].one()]),
             MathFn::Erf => return Err(unsupported("math erf")),
         };
         Ok(Val::scalar(ty, value))
