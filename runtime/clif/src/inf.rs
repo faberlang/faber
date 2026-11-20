@@ -371,19 +371,10 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_dec_compare(
     decimal: *const u8,
 ) -> i32 {
     let integer = unsafe { big(integer) };
-    let (carrier, scale) = unsafe { crate::dec::raw(decimal) };
-    let divisor = 10_i128.checked_pow(scale);
-    let (whole, remainder) = divisor.map_or((0, carrier), |divisor| {
-        (carrier / divisor, carrier % divisor)
-    });
-    match integer.cmp(&Magnus::from_i128(whole)) {
+    match unsafe { crate::dec::compare_integer(integer, decimal) } {
         Ordering::Less => -1,
+        Ordering::Equal => 0,
         Ordering::Greater => 1,
-        Ordering::Equal => match remainder.cmp(&0) {
-            Ordering::Less => 1,
-            Ordering::Equal => 0,
-            Ordering::Greater => -1,
-        },
     }
 }
 
