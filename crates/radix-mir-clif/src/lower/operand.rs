@@ -176,6 +176,23 @@ impl FunctionLower<'_, '_> {
         self.builder.ins().fpromote(types::F64, narrow)
     }
 
+    /// Round to binary32 at a store or conversion, keeping a NaN that binary32 already holds.
+    ///
+    /// Hardware narrowing sets the quiet bit of a signaling NaN, so a NaN whose low 29 significand
+    /// bits are clear (an `f32` NaN carried as `f64`) passes through unchanged.
+    pub(super) fn round_f32_keeping_nan(&mut self, value: Value) -> Value {
+        let rounded = self.round_f32(value);
+        let bits = self
+            .builder
+            .ins()
+            .bitcast(types::I64, MemFlagsData::new(), value);
+        let low = self.builder.ins().band_imm(bits, 0x1fff_ffff);
+        let low_clear = self.builder.ins().icmp_imm(IntCC::Equal, low, 0);
+        let nan = self.builder.ins().fcmp(FloatCC::Unordered, value, value);
+        let keep = self.builder.ins().band(nan, low_clear);
+        self.builder.ins().select(keep, value, rounded)
+    }
+
     /// Round only narrow semantic float cells.
     pub(super) fn round_float_cell(&mut self, value: Value, ty: MirType) -> Lowered<Value> {
         match resolve(self.state.input.types, ty.semantic_id()) {
@@ -183,7 +200,7 @@ impl FunctionLower<'_, '_> {
             | Type::PolicyFloat(_, NumericWidth::F16) => self.round_f16(value),
             Type::SizedNumeric(Primitive::Fractus, NumericWidth::BF16)
             | Type::PolicyFloat(_, NumericWidth::BF16) => Ok(self.round_bf16(value)),
-            _ if rounds_f32(self.state.input.types, ty) => Ok(self.round_f32(value)),
+            _ if rounds_f32(self.state.input.types, ty) => Ok(self.round_f32_keeping_nan(value)),
             _ => Ok(value),
         }
     }
@@ -237,7 +254,7 @@ impl FunctionLower<'_, '_> {
         } else if width == NumericWidth::BF16 {
             Ok(self.round_bf16(value))
         } else {
-            Ok(self.round_f32(value))
+            Ok(self.round_f32_keeping_nan(value))
         }
     }
 

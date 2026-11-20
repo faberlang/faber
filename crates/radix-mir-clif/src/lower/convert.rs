@@ -4088,6 +4088,9 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Reinterpret IEEE bits after narrowing `F32`; the plan pairs `F32/B32` or `F64/B64`.
+    ///
+    /// An `f32` NaN carried as `f64` keeps its sign and significand: hardware narrowing would set
+    /// the quiet bit of a signaling NaN, so a NaN narrows by moving its fields.
     fn convert_float_bits(
         &mut self,
         value: Value,
@@ -4099,7 +4102,23 @@ impl FunctionLower<'_, '_> {
                 .builder
                 .ins()
                 .bitcast(types::I32, MemFlagsData::new(), narrow);
-            self.builder.ins().uextend(types::I64, bits)
+            let rounded = self.builder.ins().uextend(types::I64, bits);
+            let wide = self
+                .builder
+                .ins()
+                .bitcast(types::I64, MemFlagsData::new(), value);
+            let sign = self.builder.ins().ushr_imm(wide, 32);
+            let sign = self.builder.ins().band_imm(sign, 0x8000_0000);
+            let significand = self.builder.ins().ushr_imm(wide, 29);
+            let significand = self.builder.ins().band_imm(significand, 0x007f_ffff);
+            // A significand that shifts to zero would read as infinity; keep the quiet bit.
+            let empty = self.builder.ins().icmp_imm(IntCC::Equal, significand, 0);
+            let quiet = self.builder.ins().iconst(types::I64, 0x0040_0000);
+            let significand = self.builder.ins().select(empty, quiet, significand);
+            let fields = self.builder.ins().bor(sign, significand);
+            let moved = self.builder.ins().bor_imm(fields, 0x7f80_0000);
+            let nan = self.builder.ins().fcmp(FloatCC::Unordered, value, value);
+            self.builder.ins().select(nan, moved, rounded)
         } else {
             self.builder
                 .ins()
@@ -4109,6 +4128,8 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Reinterpret a matching IEEE pattern and promote a decoded `F32` value to its `f64` carrier.
+    ///
+    /// A binary32 NaN widens by moving its fields, so a signaling NaN keeps its payload.
     fn convert_bits_float(
         &mut self,
         value: Value,
@@ -4120,7 +4141,20 @@ impl FunctionLower<'_, '_> {
                 .builder
                 .ins()
                 .bitcast(types::F32, MemFlagsData::new(), bits);
-            self.builder.ins().fpromote(types::F64, narrow)
+            let promoted = self.builder.ins().fpromote(types::F64, narrow);
+            let low = self.builder.ins().band_imm(value, 0xffff_ffff);
+            let sign = self.builder.ins().band_imm(low, 0x8000_0000);
+            let sign = self.builder.ins().ishl_imm(sign, 32);
+            let significand = self.builder.ins().band_imm(low, 0x007f_ffff);
+            let significand = self.builder.ins().ishl_imm(significand, 29);
+            let fields = self.builder.ins().bor(sign, significand);
+            let moved = self.builder.ins().bor_imm(fields, 0x7ff0_0000_0000_0000);
+            let moved = self
+                .builder
+                .ins()
+                .bitcast(types::F64, MemFlagsData::new(), moved);
+            let nan = self.builder.ins().fcmp(FloatCC::Unordered, promoted, promoted);
+            self.builder.ins().select(nan, moved, promoted)
         } else {
             self.builder
                 .ins()

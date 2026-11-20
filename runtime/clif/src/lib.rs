@@ -3271,7 +3271,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_read_scalar(
     }
     if flags & 4 != 0 {
         let value = if width == 4 {
-            f64::from(f32::from_bits(pattern as u32))
+            widen_f32_bits(pattern as u32)
         } else {
             f64::from_bits(pattern)
         };
@@ -3296,7 +3296,7 @@ pub extern "C" fn __faber_clif_v1_scalar_bytes(
 ) -> *mut List {
     let width = usize::try_from(width).unwrap_or(0).min(8);
     let pattern = if flags & 4 != 0 && width == 4 {
-        u64::from((f64::from_bits(bits as u64) as f32).to_bits())
+        u64::from(narrow_f64_bits(bits as u64))
     } else {
         bits as u64
     };
@@ -3324,6 +3324,31 @@ fn round_shift_right_even(value: u64, shift: u32) -> u64 {
 }
 
 /// Convert an `f64` to its nearest-even binary32 representation without a narrowing cast.
+/// The `f64` carrying a binary32 pattern. A NaN keeps its sign and significand, so a signaling
+/// NaN stays signaling (hardware widening sets the quiet bit).
+fn widen_f32_bits(bits: u32) -> f64 {
+    let value = f32::from_bits(bits);
+    if !value.is_nan() {
+        return f64::from(value);
+    }
+    let sign = u64::from(bits >> 31) << 63;
+    let significand = u64::from(bits & 0x007f_ffff) << 29;
+    f64::from_bits(sign | 0x7ff0_0000_0000_0000 | significand)
+}
+
+/// The binary32 pattern of an `f64` carrier. A NaN moves its sign and significand fields, so a
+/// signaling NaN keeps its payload (hardware narrowing sets the quiet bit); a significand that
+/// would shift away keeps the quiet bit so the pattern stays a NaN.
+fn narrow_f64_bits(bits: u64) -> u32 {
+    let value = f64::from_bits(bits);
+    if !value.is_nan() {
+        return (value as f32).to_bits();
+    }
+    let sign = u32::try_from(bits >> 63).unwrap_or_default() << 31;
+    let significand = u32::try_from((bits >> 29) & 0x007f_ffff).unwrap_or_default();
+    sign | 0x7f80_0000 | if significand == 0 { 0x0040_0000 } else { significand }
+}
+
 fn f64_to_f32_bits(value: f64) -> u32 {
     let bits = value.to_bits();
     let sign = if bits >> 63 == 0 { 0 } else { 0x8000_0000 };
