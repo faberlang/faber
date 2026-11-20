@@ -895,6 +895,19 @@ impl FunctionBuilder<'_> {
                     let operand = self.lower_expr_value(expr)?;
                     return Some(self.materialize_operand_place(operand, ty, expr.span));
                 }
+                // A const member read through its type name (`Tab.D`) is the folded initializer,
+                // not instance storage: materialize it before any further projection.
+                if let HirExpressionKind::Path(type_def) = &object.kind
+                    && (self.context.static_fields.contains_key(&(*type_def, *name))
+                        || self
+                            .context
+                            .imported_static_fields
+                            .contains_key(&(*type_def, *name)))
+                {
+                    let ty = self.expr_ty(expr)?;
+                    let operand = self.lower_expr_value(expr)?;
+                    return Some(self.materialize_operand_place(operand, ty, expr.span));
+                }
                 if let Some(result) = self.lower_union_field_read(object, *name, expr) {
                     let ty = self.expr_ty(expr)?;
                     let operand = result.ok()?;
