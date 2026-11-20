@@ -116,6 +116,7 @@ impl Lane<'_, '_> {
                 };
                 Ok(Val::scalar(ty, self.b.ins().smulhi(a.one(), b.one())))
             }
+            Expr::Decimal { op, args } => self.decimal(*op, args),
             Expr::ThreadId(axis) => Ok(self.lane_id(*axis, LaneId::Thread)),
             Expr::GroupId(axis) => Ok(self.lane_id(*axis, LaneId::Group)),
             Expr::GroupSize(axis) => Ok(self.lane_id(*axis, LaneId::Size)),
