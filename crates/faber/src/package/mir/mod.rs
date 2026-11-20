@@ -1654,6 +1654,21 @@ on the CPU device",
             )
             .map_err(|message| vec![mir_diag(input, message)])?,
         );
+        // Grid reductions join them too: two stages over a partials scratch.
+        kir_units.absorb(
+            super::device::kir_grid_units(
+                &units,
+                &emissions,
+                &validated.program().functions,
+                validated.validation().types.as_table(),
+                &lowered.device_function_metadata,
+                determinism,
+                device,
+                gpu_library.as_deref(),
+                &mut sink,
+            )
+            .map_err(|message| vec![mir_diag(input, message)])?,
+        );
         kir_units.modules = sink.finish();
         Some(kir_units)
     } else {
