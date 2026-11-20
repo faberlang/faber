@@ -632,6 +632,25 @@ pub struct DeviceRunReceipt {
     pub kir_launches: Vec<KirLaunch>,
     /// The row kernels KIR does not lower yet, which ran their existing body.
     pub kir_not_yet: Vec<KirNotYet>,
+    /// Session launches the stages of KIR calls made (a call launches one per stage).
+    pub kir_stage_launches: u64,
+    /// The kernel calls whose launch was not KIR's, by entry and reason.
+    pub old_path: Vec<OldPathLaunch>,
+}
+
+/// Kernel calls that ran an older body instead of a KIR class program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OldPathLaunch {
+    /// The kernel's entry.
+    pub entry: String,
+    /// The device class the calls ran on.
+    pub target: String,
+    /// Why the launch was not KIR's.
+    pub reason: String,
+    /// How many calls launched an older body.
+    pub calls: u64,
+    /// The session launches those calls made (a call can launch several stages or none).
+    pub launches: u64,
 }
 
 /// Calls of one kernel that KIR launched through one class program.
@@ -1251,6 +1270,8 @@ impl DeviceRunPhases {
                 .collect(),
             kir_launches: kir_launches(&self.dispatcher),
             kir_not_yet: kir_not_yet(&self.dispatcher),
+            kir_stage_launches: self.dispatcher.kir_stage_launches,
+            old_path: old_path(&self.dispatcher),
         }
     }
 }
@@ -1266,6 +1287,22 @@ pub(crate) fn kir_launches(receipt: &super::device::DispatcherReceipt) -> Vec<Ki
             class: class.clone(),
             target: target.clone(),
             calls: *calls,
+        })
+        .collect()
+}
+
+/// The old-path launch rows of a dispatcher receipt.
+#[cfg(all(feature = "run", feature = "device-runtime"))]
+pub(crate) fn old_path(receipt: &super::device::DispatcherReceipt) -> Vec<OldPathLaunch> {
+    receipt
+        .old_path
+        .iter()
+        .map(|(entry, target, reason, calls, launches)| OldPathLaunch {
+            entry: entry.clone(),
+            target: target.clone(),
+            reason: reason.clone(),
+            calls: *calls,
+            launches: *launches,
         })
         .collect()
 }
