@@ -33,7 +33,7 @@ use radix::program::manifest::{
     ManifestBuild, ManifestLibrary, ManifestPackage, ManifestPaths, ManifestReader, ManifestTarget,
     manifest_build_target, validate_target_tables,
 };
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 use radix::program::mir::DeviceSelection;
 
 /// Strict product projection of a package manifest, including compiler configuration.
@@ -105,7 +105,7 @@ pub struct FaberManifest {
 /// The `faber run --device` / `[device] device` value set.
 ///
 /// This is a request, not evidence of backend availability. The command layer resolves
-/// CLI, manifest, and default precedence before admission. `reference` requests sequential
+/// CLI, manifest, and default precedence before admission. `interpreter` requests sequential
 /// interpretation; the product CPU route uses a device session and a shared worker budget.
 /// Neither is a silent fallback for an unavailable explicit GPU request.
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,7 +115,7 @@ pub enum DeviceChoice {
     Auto,
     /// Select the reference route explicitly: plain sequential code on the
     /// MIR runner; the oracle device results are checked against.
-    Reference,
+    Interpreter,
     /// Select CPU kernel dispatch through a device session. Logical partitions share
     /// the total worker budget; this choice does not imply CPU affinity or disjoint cores.
     Cpu,
@@ -134,7 +134,7 @@ impl DeviceChoice {
     pub fn from_spelling(spelling: &str) -> Option<Self> {
         match spelling {
             "auto" => Some(Self::Auto),
-            "reference" => Some(Self::Reference),
+            "interpreter" => Some(Self::Interpreter),
             "cpu" => Some(Self::Cpu),
             "metal" => Some(Self::Metal),
             "cuda" => Some(Self::Cuda),
@@ -145,14 +145,14 @@ impl DeviceChoice {
 
     /// Emit-target spelling associated with an explicit GPU run route.
     ///
-    /// `None` for `auto`, `reference`, and `cpu` means there is no single named emit target
+    /// `None` for `auto`, `interpreter`, and `cpu` means there is no single named emit target
     /// associated with that choice; `auto` can still admit a GPU. Capability reporting uses
     /// this mapping to relate run choices to targets. It neither checks feature availability
     /// nor promises that every program accepted by the emitter can execute on that route.
     #[must_use]
     pub const fn run_target_spelling(self) -> Option<&'static str> {
         match self {
-            Self::Auto | Self::Reference | Self::Cpu => None,
+            Self::Auto | Self::Interpreter | Self::Cpu => None,
             Self::Metal => Some("metal-text"),
             Self::Cuda => Some("llvm-text"),
             Self::Amd => Some("llvm-text"),
@@ -164,7 +164,7 @@ impl DeviceChoice {
     pub const fn spelling(self) -> &'static str {
         match self {
             Self::Auto => "auto",
-            Self::Reference => "reference",
+            Self::Interpreter => "interpreter",
             Self::Cpu => "cpu",
             Self::Metal => "metal",
             Self::Cuda => "cuda",
@@ -175,11 +175,11 @@ impl DeviceChoice {
     /// Convert this product spelling to the shared package route request.
     /// No capability probe, manifest read, or fallback occurs here.
     #[must_use]
-    #[cfg(feature = "runner")]
+    #[cfg(feature = "run")]
     pub const fn selection(self) -> DeviceSelection {
         match self {
             Self::Auto => DeviceSelection::Auto,
-            Self::Reference => DeviceSelection::Reference,
+            Self::Interpreter => DeviceSelection::Interpreter,
             Self::Cpu => DeviceSelection::Cpu,
             Self::Metal => DeviceSelection::Metal,
             Self::Cuda => DeviceSelection::Cuda,
@@ -196,7 +196,7 @@ impl DeviceChoice {
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestDevice {
-    /// Device selection default: `"auto"` | `"reference"` | `"cpu"` | `"metal"` | `"cuda"` | `"amd"`.
+    /// Device selection default: `"auto"` | `"interpreter"` | `"cpu"` | `"metal"` | `"cuda"` | `"amd"`.
     /// `None` selects the portable default `auto`.
     #[serde(default)]
     pub device: Option<String>,
@@ -562,8 +562,8 @@ pub fn resolve_format_width(
 /// # Errors
 ///
 /// Fails when the manifest names a device spelling outside the supported set
-/// (`auto`, `reference`, `cpu`, `metal`, `cuda`).
-#[cfg(feature = "runner")]
+/// (`auto`, `interpreter`, `cpu`, `metal`, `cuda`).
+#[cfg(feature = "run")]
 pub fn manifest_device_choice(
     device: Option<&str>,
     path: &Path,
@@ -596,7 +596,7 @@ pub fn manifest_device_choice(
 ///
 /// Without a CLI override, propagates product-read failures after successful discovery, or an
 /// unsupported `[device] device` diagnostic. Other validation belongs to package loading.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 pub fn resolve_device_selection(
     cli: Option<DeviceChoice>,
     input_path: &Path,
@@ -627,7 +627,7 @@ pub fn resolve_device_selection(
 /// Fails when the count is zero, negative, not an integer or above `u32::MAX`,
 /// when `[device] device` is unsupported, or when it names a device other
 /// than `cpu`.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 pub fn manifest_device_threads(
     device: &ManifestDevice,
     path: &Path,
@@ -807,7 +807,7 @@ pub fn resolve_amd_device_libs(
 /// a flag, propagates product-read failures after successful discovery and invalid worker
 /// defaults from `manifest_device_threads`. Discovery failure (including its compiler-view
 /// read/parse errors) or an absent manifest returns `None`, not proof of a valid default.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 pub fn resolve_cpu_threads(
     cli: Option<u32>,
     selection: DeviceSelection,
@@ -996,10 +996,10 @@ pub(crate) fn validate_manifest(
 
     // Validate defaults at load time as well as in resolvers, so a supported CLI override
     // does not make an invalid package configuration valid.
-    #[cfg(feature = "runner")]
+    #[cfg(feature = "run")]
     manifest_device_choice(manifest.device.device.as_deref(), path)?;
     // Worker defaults must be well formed even when the selected route will not use them.
-    #[cfg(feature = "runner")]
+    #[cfg(feature = "run")]
     manifest_device_threads(&manifest.device, path)?;
 
     // A repeating program must drive at least one step. Reject zero here before the

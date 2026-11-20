@@ -1,5 +1,5 @@
 //! The inspection command compiles only; it must not run the program's main.
-#![cfg(all(feature = "runner", feature = "device", feature = "device-runtime"))]
+#![cfg(all(feature = "run", feature = "device", feature = "device-runtime"))]
 use std::process::Command;
 
 fn inspect(path: &std::path::Path, diff: bool) -> std::process::Output {

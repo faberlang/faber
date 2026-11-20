@@ -12,7 +12,7 @@ class InterpreterTimingPolicy(unittest.TestCase):
         result = bench.subprocess.CompletedProcess(
             ["faber"], 0, stdout=b"== time\n", stderr=b""
         )
-        argv = ["faber", "run", "--device", "reference", "package"]
+        argv = ["faber", "run", "--device", "interpreter", "package"]
         with patch.object(bench.subprocess, "run", return_value=result) as run:
             row, kernel = bench.faber_seconds("faber", argv, reps=1, warmup=0, cwd=".")
         self.assertEqual(row["n"], 1)

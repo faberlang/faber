@@ -5,7 +5,7 @@
 //! Identity assertions target the rendered label (`INFO001:<issue>`) and the
 //! back-quoted kernel and entry names, never prose. The rows are read from the
 //! compact form (`--no-diagnostics`), one line per advice row.
-#![cfg(all(feature = "runner", feature = "device-runtime"))]
+#![cfg(all(feature = "run", feature = "device-runtime"))]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

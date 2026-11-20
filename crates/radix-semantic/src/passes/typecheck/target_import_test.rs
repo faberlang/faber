@@ -110,5 +110,5 @@ fn the_runner_is_refused_by_name() {
         .iter()
         .find(|arg| arg.name == "build")
         .map(|arg| arg.value.as_str());
-    assert_eq!(build, Some("runner"));
+    assert_eq!(build, Some("interpreter"));
 }

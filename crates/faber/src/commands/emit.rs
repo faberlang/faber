@@ -522,9 +522,9 @@ pub fn cmd_emit_with_locale(command: EmitCommand, format: bool, linter: bool) {
     }
 
     if command.reflection {
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(feature = "run"))]
         super::exit_runner_feature_unavailable("emit --reflection");
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "run")]
         {
             let reflection_json = match radix::services::output_reflection_json(&output) {
                 Ok(Some(json)) => json,

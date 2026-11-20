@@ -70,7 +70,7 @@ test "parked" skip "not a unit fixture" {
 
 fn run_faber_test(package: &Path, flags: &[&str]) -> Output {
     // `faber test` always uses the interpreter, so request the reference route explicitly.
-    let mut route_flags = vec!["--device", "reference"];
+    let mut route_flags = vec!["--device", "interpreter"];
     route_flags.extend_from_slice(flags);
     Command::new(faber_binary())
         .arg("test")

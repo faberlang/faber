@@ -6,7 +6,7 @@
 //! are build errors carrying the message; an endless loop hits the step
 //! budget; a closure result has no literal form. Faber re-emission keeps the
 //! authored body.
-#![cfg(feature = "runner")]
+#![cfg(feature = "interpreter")]
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source};

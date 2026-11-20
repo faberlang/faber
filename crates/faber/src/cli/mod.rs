@@ -200,7 +200,7 @@ pub struct Cli {
     pub eval_source: Option<String>,
 
     /// Device for command-string evaluation. Command strings run only on the MIR interpreter,
-    /// so `reference` is required; anything else is refused (`ENGINE001`).
+    /// so `interpreter` is required; anything else is refused (`ENGINE001`).
     #[arg(long, value_enum, value_name = "DEVICE", requires = "eval_source")]
     pub device: Option<DeviceChoice>,
 
@@ -278,10 +278,10 @@ pub enum Command {
     /// Execute prepared device entries as a worker using an explicit membership configuration
     Worker(WorkerArgs),
 
-    /// Interactive runner REPL (accumulating cells, re-lowers each line); requires `--device reference`
+    /// Interactive runner REPL (accumulating cells, re-lowers each line); requires `--device interpreter`
     Repl(ReplArgs),
 
-    /// Run test cases on the MIR runner (no Cargo / rustc on the package); requires `--device reference`
+    /// Run test cases on the MIR runner (no Cargo / rustc on the package); requires `--device interpreter`
     Test(TestArgs),
 
     /// Internal FMIR image runner used by generated executable bundles
@@ -804,8 +804,8 @@ pub struct CorpusArgs {
     /// expected output is read from the input's own sections (`+++ text stdout`, ...)
     pub input: PathBuf,
 
-    /// Target to verify (runner, rust, or a target named in corpus.toml)
-    #[arg(long, default_value = "runner")]
+    /// Target to verify (clif-jit, interpreter, rust, or a target named in corpus.toml)
+    #[arg(long, default_value = "clif-jit")]
     pub target: String,
 
     /// Only run suite cases whose id contains this substring. Selectors
@@ -1099,7 +1099,7 @@ pub struct ExplainArgs {
 /// The handler accumulates source cells and re-lowers them for evaluation after each input line.
 #[derive(clap::Args, Debug)]
 pub struct ReplArgs {
-    /// Device for the REPL. The REPL runs only on the MIR interpreter, so `reference` is
+    /// Device for the REPL. The REPL runs only on the MIR interpreter, so `interpreter` is
     /// required; anything else is refused (`ENGINE001`).
     #[arg(long, value_enum, value_name = "DEVICE")]
     pub device: Option<DeviceChoice>,
@@ -1115,8 +1115,8 @@ pub struct ReplArgs {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
 pub enum RunTarget {
     /// Retired spelling retained only to provide a clear migration error.
-    #[value(name = "runner", hide = true)]
-    Runner,
+    #[value(name = "interpreter", hide = true)]
+    Interpreter,
     /// Build and run the package as a Python program.
     #[value(name = "python")]
     Python,
@@ -1149,7 +1149,7 @@ pub enum RunTarget {
 /// program execution; traps or nonzero exits after execution starts are never retried.
 ///
 /// An explicit `clif-jit` target requires the JIT rather than falling back. Other targets build
-/// and launch their package product. `--device reference` selects the MIR runner; other device
+/// and launch their package product. `--device interpreter` selects the MIR runner; other device
 /// selections apply to kernel programs, while kernel-free programs use the ordinary host route.
 /// Parseable engine names do not establish compiled-in support. `commands/run.rs` owns source
 /// discovery, locale/device policy, program arguments and streams, statistics writes, and process
@@ -1178,7 +1178,7 @@ pub struct RunArgs {
     pub library: LibraryHomeArgs,
 
     /// Explicit execution engine; `None` runs on the Cranelift JIT, refusing (never interpreting) a
-    /// program it declines. Only `--device reference` runs a program on the MIR interpreter.
+    /// program it declines. Only `--device interpreter` runs a program on the MIR interpreter.
     #[arg(long = "target", short = 't', value_enum, value_name = "TARGET")]
     pub target: Option<RunTarget>,
 
@@ -1190,23 +1190,23 @@ pub struct RunArgs {
     #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
     pub diagnostics_locale: Option<String>,
 
-    /// Device selection for programs with kernels: `auto`, `reference`,
+    /// Device selection for programs with kernels: `auto`, `interpreter`,
     /// `cpu`, `metal`, `cuda`, or `amd`. When omitted, the manifest `[device] device`
     /// wins; otherwise the default `auto` applies. Precedence: CLI > manifest
     /// > `auto`. An explicit device request for a kernel program never
     /// silently falls back: it fails closed before launch
     /// (`E_DEVICE_UNAVAILABLE` when this machine has no runtime for it,
     /// `E_DEVICE_NONE_ADMITTED` when the runtime finds no usable device).
-    /// Kernel-free programs do not open a device: `reference` uses the MIR
+    /// Kernel-free programs do not open a device: `interpreter` uses the MIR
     /// runner; explicit `cpu`, `metal`, `cuda`, or `amd` selections use the ordinary
     /// default host engine. `auto` retains its automatic device policy.
-    /// `reference` on a program with kernels is plain sequential code on the
+    /// `interpreter` on a program with kernels is plain sequential code on the
     /// MIR runner, the oracle device results are checked against: it lowers
     /// `@ kernel` functions as ordinary functions and runs them single-threaded.
     /// `cpu` runs kernels through the same device session as `metal` and
     /// `cuda`, using `--threads` workers shared across `--partitions` logical
     /// partitions. `auto` never picks `cpu`, and without an explicit
-    /// `reference` or `cpu` a program that calls a kernel on a machine with no
+    /// `interpreter` or `cpu` a program that calls a kernel on a machine with no
     /// GPU is refused. `metal`, `cuda` and `amd` run kernels in process: Metal on
     /// Apple GPUs, CUDA through the NVIDIA driver with a PTX image built at
     /// run time (`clang` with the NVPTX target on `PATH`), AMD through the HIP
@@ -1275,7 +1275,7 @@ pub struct RunArgs {
 
     /// Seed for the runner's map/set iteration-order shuffle; 0 turns it off;
     /// default is a random seed per run. The shuffle exists only on the MIR
-    /// interpreter, so it needs `--device reference` (refused otherwise)
+    /// interpreter, so it needs `--device interpreter` (refused otherwise)
     #[arg(long = "shuffle-seed", value_name = "N")]
     pub shuffle_seed: Option<u64>,
 
@@ -1370,7 +1370,7 @@ pub struct TestArgs {
     pub diagnostics_locale: Option<String>,
 
     /// Device selection. Every test runs on the MIR interpreter, so executing
-    /// tests requires `--device reference` on the command line: kernels then
+    /// tests requires `--device interpreter` on the command line: kernels then
     /// run in host form, in sequence, on the MIR runner (the oracle). Without
     /// it, or with any other device, the run is refused (`ENGINE001`) before a
     /// test runs; `--list` executes nothing and needs no device.

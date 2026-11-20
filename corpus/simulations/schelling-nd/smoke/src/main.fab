@@ -9,7 +9,7 @@ category = "simulation"
 # independent Python oracle. All three routes (reference, cpu, metal) print
 # this transcript byte-identically.
 #
-#   faber run --device reference corpus/simulations/schelling-nd/smoke
+#   faber run --device interpreter corpus/simulations/schelling-nd/smoke
 #   faber run --device cpu --threads 4 corpus/simulations/schelling-nd/smoke
 #   faber run --device metal corpus/simulations/schelling-nd/smoke
 

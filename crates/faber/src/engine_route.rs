@@ -5,7 +5,7 @@
 //! fallback). A route that cannot run natively is refused before any program code runs:
 //! `ENGINE001` for the host half (a JIT decline, or an option or input only the MIR interpreter
 //! serves) and `ENGINE002` for one device kernel the native lane compiler declines. Both exit
-//! with the unavailable status. `--device reference` is the only way to run a program on the
+//! with the unavailable status. `--device interpreter` is the only way to run a program on the
 //! MIR interpreter; it never reports here.
 //!
 //! As a backstop, the command layer closes the MIR runner's program-execution gate for every
@@ -67,7 +67,7 @@ pub enum HostFallback {
     JitDeclined(String),
     /// The JIT declined the host half of a kernel program; carries its decline text.
     KernelHostDeclined(String),
-    /// A route reached the MIR interpreter without `--device reference` (the execution gate).
+    /// A route reached the MIR interpreter without `--device interpreter` (the execution gate).
     Unrequested,
     /// `faber test` runs every test on the MIR interpreter.
     Tests,
@@ -150,7 +150,7 @@ pub fn host_interpreter_diagnostic(reason: &HostFallback) -> Diagnostic {
         Diagnostic::new(
             Severity::Error,
             format!(
-                "refusing to run on the MIR interpreter: {detail}; pass `--device reference` to run on the interpreter"
+                "refusing to run on the MIR interpreter: {detail}; pass `--device interpreter` to run on the interpreter"
             ),
         )
         .with_code(HOST_INTERPRETER_CODE),

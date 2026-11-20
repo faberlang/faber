@@ -48,11 +48,11 @@ const EXPERIMENTAL_DEFAULT_OFF: [&str; 7] = [
 ];
 
 /// Feature name reported for targets whose package path is gated on `runner`.
-const RUNNER_FEATURE: &str = "runner";
+const RUNNER_FEATURE: &str = "run";
 
 /// Report this binary's product feature gate for `target`, without probing external tools.
 ///
-/// The stepper is always admitted; Scena and both FMIR encodings use `runner`. Other variants
+/// The stepper needs the `interpreter` feature; Scena and both FMIR encodings use `run`. Other variants
 /// use their required feature, with missing or unknown feature names refused. `true` is not a
 /// promise of command-route support or acceptance of a particular program. This query is
 /// independent of the feature-name bucket used to select diagnostic help; that bucket is not
@@ -62,9 +62,9 @@ const RUNNER_FEATURE: &str = "runner";
 #[must_use]
 pub fn target_compiled_in(target: Target) -> bool {
     match target {
-        Target::MirStepper => true,
+        Target::MirStepper => cfg!(feature = "interpreter"),
         Target::MirScena | Target::MirFmir | Target::MirFmirBinary => {
-            cfg!(feature = "runner")
+            cfg!(feature = "run")
         }
         Target::HirRust
         | Target::HirTypeScript

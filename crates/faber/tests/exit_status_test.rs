@@ -84,6 +84,7 @@ fn success_and_warnings_alone_exit_zero() {
     assert_eq!(code, Some(0), "a warning alone is success:\n{stderr}");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn source_with_error_diagnostics_exits_65_on_every_source_command() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -92,7 +93,7 @@ fn source_with_error_diagnostics_exits_65_on_every_source_command() {
         vec!["check", &bad],
         vec!["run", &bad],
         // Tests run on the MIR interpreter, which `faber test` must be asked for by name.
-        vec!["test", "--device", "reference", &bad],
+        vec!["test", "--device", "interpreter", &bad],
         vec!["format", &bad],
         vec!["verify", &bad],
     ];
@@ -114,6 +115,7 @@ fn source_with_error_diagnostics_exits_65_on_every_source_command() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn package_source_errors_exit_65() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -123,7 +125,7 @@ fn package_source_errors_exit_65() {
         &["check"][..],
         &["build"][..],
         &["run"][..],
-        &["test", "--device", "reference"][..],
+        &["test", "--device", "interpreter"][..],
     ] {
         let mut args = command.to_vec();
         args.push(root);
@@ -176,6 +178,7 @@ fn help_and_version_still_exit_zero() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn bad_manifest_key_exits_78() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -190,7 +193,7 @@ fn bad_manifest_key_exits_78() {
         &["check"][..],
         &["build"][..],
         &["run"][..],
-        &["test", "--device", "reference"][..],
+        &["test", "--device", "interpreter"][..],
     ] {
         let mut args = command.to_vec();
         args.push(root);
@@ -424,7 +427,8 @@ fn successful_output_file_is_unchanged() {
     assert!(out.exists());
 }
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
+#[cfg(feature = "run")]
 #[test]
 fn run_statistics_write_failure_exits_73() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -435,7 +439,7 @@ fn run_statistics_write_failure_exits_73() {
     let (code, stderr) = faber(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         "--stats-file",
         &stats,
         root.to_str().expect("utf8"),
@@ -467,7 +471,7 @@ fn format_write_failure_exits_73_and_drift_exits_1() {
     assert_eq!(code, Some(CANT_CREATE), "{stderr}");
 }
 
-#[cfg(not(feature = "runner"))]
+#[cfg(not(feature = "run"))]
 #[test]
 fn runner_commands_without_the_runner_exit_69() {
     let dir = tempfile::tempdir().expect("scratch");

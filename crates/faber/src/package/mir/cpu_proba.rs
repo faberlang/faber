@@ -21,7 +21,7 @@ use super::{
 use radix::module::diagnostics::Diagnostic;
 use radix::module::mir::LoweredMirUnit;
 use radix::program::mir::DeviceSelection;
-use radix_mir_runner::kernel_dispatch::ResidencyHook;
+use radix_mir_values::kernel_dispatch::ResidencyHook;
 use std::num::NonZeroU32;
 use std::path::Path;
 

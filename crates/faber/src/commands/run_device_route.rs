@@ -19,7 +19,7 @@ use std::path::Path;
 use std::time::Instant;
 
 /// Probe device-session eligibility without executing: GPUs select a session only when host-form
-/// package preparation finds kernels; `reference` never does; `auto`/`cpu` likewise require kernels.
+/// package preparation finds kernels; `interpreter` never does; `auto`/`cpu` likewise require kernels.
 ///
 /// Preparation errors leave automatic/CPU ownership to their existing fallback. For explicit
 /// GPUs, an error retains the device route so it can report its diagnostics; a confirmed absence
@@ -36,7 +36,7 @@ pub(super) fn device_session_selected(
         DeviceSelection::Metal | DeviceSelection::Cuda | DeviceSelection::Amd => {
             package::mir::package_declares_kernels(config, input).unwrap_or(true)
         }
-        DeviceSelection::Reference => false,
+        DeviceSelection::Interpreter => false,
         DeviceSelection::Auto | DeviceSelection::Cpu => {
             package::mir::package_declares_kernels(config, input).unwrap_or(false)
         }
@@ -47,7 +47,7 @@ pub(super) fn device_session_selected(
 ///
 /// `None` permits host interpretation because nothing ran. `Some(Ok(()))` means execution and
 /// requested reporting finished; `Some(Err(diagnostics))` is final and must not be retried.
-/// `reference` declines immediately; a GPU session is opened only if a kernel probe claims the
+/// `interpreter` declines immediately; a GPU session is opened only if a kernel probe claims the
 /// program. Normal `auto`/`cpu` preparation uses the same lowered unit for kernel detection and
 /// execution; preparation-error fallback is owned by the package service. The `cpu` shape supplies
 /// CPU workers and CPU/GPU partitions; GPU helpers clear the worker count, while automatic GPU
@@ -66,7 +66,7 @@ pub(super) fn try_device_session(
     stats_file: Option<&std::path::PathBuf>,
 ) -> Option<Result<(), Vec<Diagnostic>>> {
     match selection {
-        DeviceSelection::Reference => None,
+        DeviceSelection::Interpreter => None,
         DeviceSelection::Cpu => run_cpu_on_device_session_with(
             config,
             input,
@@ -105,7 +105,7 @@ pub(super) fn try_device_session(
 /// Admission can mutate the registry. `out` receives human device notes; artifact destinations
 /// still come from `stats` and `stats_file`, so it is not a capture of all command output.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn run_auto_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
+pub(super) fn run_auto_on_device_session_with<H: radix_mir_values::Host + ?Sized>(
     config: &radix::module::driver::Config,
     input: &Path,
     registry: &mut impl package::mir::RegistrySource,
@@ -178,7 +178,7 @@ fn run_gpu_on_device_session(
 /// metadata is read before the run; a metadata failure is claimed only when the kernel probe
 /// selects a session for `selection`. Artifact destinations come from `stats` and `stats_file`.
 #[allow(clippy::too_many_arguments)]
-fn run_gpu_on_device_session_if_kernels_with<H: radix_mir_runner::Host + ?Sized>(
+fn run_gpu_on_device_session_if_kernels_with<H: radix_mir_values::Host + ?Sized>(
     config: &radix::module::driver::Config,
     input: &Path,
     selection: DeviceSelection,
@@ -249,7 +249,7 @@ fn run_gpu_on_device_session_if_kernels_with<H: radix_mir_runner::Host + ?Sized>
 /// Package services select the default worker count when absent and run kernels through the device
 /// session, not the sequential reference path. Metadata ownership and artifact effects match the
 /// automatic GPU helper; `out` captures human notes, not JSON artifact or program output.
-fn run_cpu_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
+fn run_cpu_on_device_session_with<H: radix_mir_values::Host + ?Sized>(
     config: &radix::module::driver::Config,
     input: &Path,
     cpu: package::mir::CpuDeviceShape,
@@ -299,7 +299,7 @@ pub(super) const DEVICE_STATS_MARKER: &str = "device: dispatched (measured)";
 /// before launch and failures carrying partial measurements after launch.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) fn run_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
+pub(super) fn run_on_device_session_with<H: radix_mir_values::Host + ?Sized>(
     config: &radix::module::driver::Config,
     input: &Path,
     selection: DeviceSelection,
@@ -335,7 +335,7 @@ pub(super) fn run_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
 /// Returns metadata or package-service diagnostics. A post-launch failure can emit a statistics
 /// artifact first; it is not a signal to retry on another engine.
 #[allow(clippy::too_many_arguments)]
-fn run_on_device_session_shaped_with<H: radix_mir_runner::Host + ?Sized>(
+fn run_on_device_session_shaped_with<H: radix_mir_values::Host + ?Sized>(
     config: &radix::module::driver::Config,
     input: &Path,
     selection: DeviceSelection,
@@ -489,7 +489,7 @@ pub(super) fn finish_device_run(
         }
         let mut artifact =
             RunStatsArtifact::new(metadata, runner_stats, elapsed_wall_ms(started), exit)
-                .with_engine("runner", None, kernel_engine)
+                .with_engine("interpreter", None, kernel_engine)
                 .with_cold_start(run_stats::ColdStartMetadata {
                     host_compile_ns: 0,
                     package_analysis_ns: phases.package_analysis_ns,

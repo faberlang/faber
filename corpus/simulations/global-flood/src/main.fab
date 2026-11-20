@@ -2,7 +2,7 @@
 #
 #   faber run corpus/simulations/global-flood                  (cpu, threaded)
 #   faber run --device cpu --threads 4 corpus/simulations/global-flood
-#   faber run --device reference corpus/simulations/global-flood
+#   faber run --device interpreter corpus/simulations/global-flood
 #
 # The full launch graph (PLAN.md): the grid, tables and aquaplanet are
 # built on the device, the state starts at rest, and the solve loop runs

@@ -11,7 +11,7 @@ Modes (see reference/README.md for the full recipe):
                     rows, per-step dt history, terminal observables, stock
                     totals) produced by the worktree compiler, e.g.
 
-                      ./target/debug/faber run --device reference \\
+                      ./target/debug/faber run --device interpreter \\
                         corpus/simulations/rocket-nozzle-flow -- \\
                         corpus/simulations/rocket-nozzle-flow/fixtures/p89.json \\
                         --segment-steps 1000 > /tmp/trace.out

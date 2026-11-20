@@ -20,6 +20,7 @@
 #![allow(dead_code)] // Binary build/run and lib tests exercise different surfaces.
 
 use radix::module::diagnostics::Diagnostic;
+#[cfg(feature = "interpreter")]
 use radix::module::driver::Config;
 use radix::module::hir::package::{LoadedHirModule, LoadedHirPackage, load_package};
 use radix::module::lexer::Span;
@@ -313,6 +314,7 @@ fn namespace_exports_for_loaded(
     exports
 }
 
+#[cfg(feature = "interpreter")]
 /// Adapt and execute a loaded analyzed-HIR package through the package MIR runner route.
 ///
 /// `loaded` must satisfy the adapter's validated-loader preconditions. Use the same
@@ -363,6 +365,6 @@ fn fhir_issue_diag(path: &Path, issue: &'static str, message: impl Into<String>)
 // Tests
 // ---------------------------------------------------------------------------
 
-#[cfg(test)]
+#[cfg(all(feature = "interpreter", test))]
 #[path = "fhir_test.rs"]
 mod tests;

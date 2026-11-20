@@ -44,7 +44,7 @@ target/debug/faber run --device metal corpus/simulations/rocket-nozzle-flow -- \
 The existing initial-state gas controls remain available explicitly:
 
 ```sh
-target/debug/faber run --device reference corpus/simulations/rocket-nozzle-flow -- \
+target/debug/faber run --device interpreter corpus/simulations/rocket-nozzle-flow -- \
   --mode gas corpus/simulations/rocket-nozzle-flow/fixtures/p89.json
 ```
 
@@ -92,7 +92,7 @@ oracle is the real reference-route output, quantized to integers; the
 reference and multicore CPU routes print the same bytes:
 
 ```sh
-target/debug/faber run --device reference corpus/simulations/rocket-nozzle-flow/smoke
+target/debug/faber run --device interpreter corpus/simulations/rocket-nozzle-flow/smoke
 target/debug/faber run --device cpu --threads 2 corpus/simulations/rocket-nozzle-flow/smoke
 ```
 

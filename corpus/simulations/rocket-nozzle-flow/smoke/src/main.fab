@@ -14,7 +14,7 @@ category = "simulation"
 # noise between routes; the full-format q1D trace remains the main entry's
 # output (`faber run corpus/simulations/rocket-nozzle-flow -- fixtures/p89.json`).
 #
-#   faber run --device reference corpus/simulations/rocket-nozzle-flow/smoke
+#   faber run --device interpreter corpus/simulations/rocket-nozzle-flow/smoke
 #   faber run --device cpu --threads 2 corpus/simulations/rocket-nozzle-flow/smoke
 #
 # The suite runs this package with the smoke directory as the working

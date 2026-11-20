@@ -1,6 +1,6 @@
 //! Focused tests for `faber test` selection and report parity.
 
-#![cfg(feature = "runner")]
+#![cfg(feature = "run")]
 
 use super::*;
 use clap::Parser;
@@ -288,8 +288,8 @@ fn cli_parses_device_choice_and_defaults_to_none() {
     };
     assert_eq!(parse(&["--device", "cpu"]), Some(DeviceChoice::Cpu));
     assert_eq!(
-        parse(&["--device", "reference"]),
-        Some(DeviceChoice::Reference)
+        parse(&["--device", "interpreter"]),
+        Some(DeviceChoice::Interpreter)
     );
     assert_eq!(parse(&["--device", "metal"]), Some(DeviceChoice::Metal));
     assert_eq!(parse(&[]), None);
@@ -300,7 +300,7 @@ fn gpu_selection_refusal_covers_only_device_selections() {
     assert!(gpu_selection_refusal(DeviceSelection::Metal).is_some());
     assert!(gpu_selection_refusal(DeviceSelection::Cuda).is_some());
     assert!(gpu_selection_refusal(DeviceSelection::Cpu).is_none());
-    assert!(gpu_selection_refusal(DeviceSelection::Reference).is_none());
+    assert!(gpu_selection_refusal(DeviceSelection::Interpreter).is_none());
     assert!(gpu_selection_refusal(DeviceSelection::Auto).is_none());
 }
 
@@ -311,7 +311,7 @@ fn only_the_cpu_and_reference_selections_execute_kernels() {
         RunnerKernelPolicy::Execute
     );
     assert_eq!(
-        DeviceSelection::Reference.kernel_policy(),
+        DeviceSelection::Interpreter.kernel_policy(),
         RunnerKernelPolicy::Execute
     );
     assert_eq!(

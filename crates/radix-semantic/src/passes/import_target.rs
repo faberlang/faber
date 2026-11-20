@@ -27,7 +27,7 @@ use radix_target::Target;
 /// an unrecognized word retained in manually constructed or loaded HIR.
 ///
 /// The returned error owns `target`, `specifier`, and `build` arguments; the
-/// MIR stepper is spelled `"runner"` in `build` to match its user-facing name.
+/// MIR stepper is spelled `"interpreter"` in `build` to match its user-facing name.
 /// No target feature availability or module existence is inferred from a match.
 ///
 /// # Panics
@@ -53,7 +53,7 @@ pub fn mismatch(
             .with_arg(
                 "build",
                 if build == Target::MirStepper {
-                    "runner".to_owned()
+                    "interpreter".to_owned()
                 } else {
                     build.as_str().to_owned()
                 },

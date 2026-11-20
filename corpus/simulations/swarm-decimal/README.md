@@ -23,13 +23,13 @@ simulation. Run the small route smoke first for a fast output check:
 ```sh
 faber check corpus/simulations/swarm-decimal
 faber check corpus/simulations/swarm-decimal/device
-faber run --device reference corpus/simulations/swarm-decimal/smoke
+faber run --device interpreter corpus/simulations/swarm-decimal/smoke
 faber run --device cpu --threads 2 corpus/simulations/swarm-decimal/smoke
 ```
 
 | Route | Command |
 | --- | --- |
-| Reference | `faber run --device reference corpus/simulations/swarm-decimal/device` |
+| Reference | `faber run --device interpreter corpus/simulations/swarm-decimal/device` |
 | CPU (8 workers) | `faber run --device cpu --threads 8 corpus/simulations/swarm-decimal/device` |
 | Metal | `faber run --device metal corpus/simulations/swarm-decimal/device` |
 

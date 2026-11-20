@@ -382,7 +382,7 @@ One front end and two intermediate representations (a typed HIR and a MIR)
 feed about two dozen code generators. HIR targets emit readable source in
 another language; MIR targets lower further, to IR, kernels or native code.
 Every target is held to the same reference: the MIR runner
-(`faber run --device reference`). A generated program is correct when its output
+(`faber run --device interpreter`). A generated program is correct when its output
 and exit status match the runner's; a construct a target cannot express yet is
 rejected by name (`unsupported on target <t>: <construct>`), never approximated.
 
@@ -396,7 +396,7 @@ How mature each target is, measured on the corpus (906 programs the suite runs, 
 | Target | `-t` | Output | Evidence | Source |
 | --- | --- | --- | --- | --- |
 | **Reference** | | | | |
-| MIR runner | (`faber run --device reference`) | executes the program; the oracle | suite 901 / 906 (the rest are pinned expected failures); 53 of the passes are library files with no entry function, which count when they check and lower to valid MIR | public |
+| MIR runner | (`faber run --device interpreter`) | executes the program; the oracle | suite 901 / 906 (the rest are pinned expected failures); 53 of the passes are library files with no entry function, which count when they check and lower to valid MIR | public |
 | Faber | `faber` | canonical Faber in the source's locale (`format`, `convert`) | round-trip 872 / 876 | public |
 | FMIR / FHIR | `fmir`, `fhir` | serialized MIR and analyzed HIR artifacts | no corpus lane (exercised by the package build and run tests) | public |
 | **Application languages** | | | | |
@@ -550,7 +550,7 @@ cargo build --release -p faber
 target/release/faber run program.fab
 target/release/faber check program.fab
 target/release/faber format program.fab
-target/release/faber corpus corpus/reference --target runner
+target/release/faber corpus corpus/reference --target interpreter
 ```
 
 ## Status

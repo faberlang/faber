@@ -44,7 +44,7 @@ fn selectable_cli_targets() -> Vec<Target> {
         .filter(|variant| {
             !matches!(
                 variant,
-                FaberCliTarget::MirScena | FaberCliTarget::ClifJit | FaberCliTarget::Runner
+                FaberCliTarget::MirScena | FaberCliTarget::ClifJit | FaberCliTarget::Interpreter
             )
         })
         .map(|variant| variant.to_radix())
@@ -60,7 +60,7 @@ fn selectable_cli_names() -> BTreeSet<String> {
         .filter(|variant| {
             !matches!(
                 variant,
-                FaberCliTarget::MirScena | FaberCliTarget::ClifJit | FaberCliTarget::Runner
+                FaberCliTarget::MirScena | FaberCliTarget::ClifJit | FaberCliTarget::Interpreter
             )
         })
         .map(|variant| {

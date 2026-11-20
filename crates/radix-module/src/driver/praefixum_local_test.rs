@@ -6,7 +6,7 @@
 //! callee reached by another constant), nested sites run innermost first, a
 //! failing body is SEM064 `praefixum_failed` naming the local, and Faber
 //! re-emission keeps the authored body.
-#![cfg(feature = "runner")]
+#![cfg(feature = "interpreter")]
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source};

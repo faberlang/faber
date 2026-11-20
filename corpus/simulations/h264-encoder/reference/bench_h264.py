@@ -104,7 +104,7 @@ def time_numba(clip_np, width, height, frames, reps):
 
 
 def run_faber_runner(width, height, frames):
-    argv = [FABER, "run", "--device", "reference", BENCH_PKG,
+    argv = [FABER, "run", "--device", "interpreter", BENCH_PKG,
             "--", str(width), str(height), str(frames), str(QP)]
     t0 = time.perf_counter()
     proc = subprocess.run(argv, capture_output=True, text=True, cwd=ROOT)

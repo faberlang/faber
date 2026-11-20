@@ -25,7 +25,7 @@ locale = "en"
 #     host after the launch
 #
 # Verify on the devices:
-#   faber run --device reference corpus/reference/kernel/float-to-int-floor/float-to-int-floor.fab
+#   faber run --device interpreter corpus/reference/kernel/float-to-int-floor/float-to-int-floor.fab
 #   faber run --device cpu --threads 4 corpus/reference/kernel/float-to-int-floor/float-to-int-floor.fab
 #   faber run --device metal corpus/reference/kernel/float-to-int-floor/float-to-int-floor.fab
 #

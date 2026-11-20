@@ -120,7 +120,7 @@ struct SuiteManifest {
     #[serde(default)]
     embedded_only: bool,
     /// The `[targets.<name>]` recipe table. Only the selected target's recipe
-    /// is loaded; the built-in executors (`runner`, `clif-jit`) need none, and
+    /// is loaded; the built-in executors (`interpreter`, `clif-jit`) need none, and
     /// a standard target the table does not name falls back to the harness
     /// default recipe (`standard_targets.rs`), so this table is overrides only.
     #[serde(default)]
@@ -139,7 +139,7 @@ struct SuiteManifest {
 }
 
 /// One `[targets.<name>]` recipe: how the `external` lane turns a case's
-/// emitted source into a runnable artifact. The built-in executors (`runner`,
+/// emitted source into a runnable artifact. The built-in executors (`interpreter`,
 /// `clif-jit`) use none of this; `rust` reads only `runtime` and `release`,
 /// `canonical` only `runtime`;
 /// `gpu` reads only `mode`. Command lists are templates whose `{suite}`,
@@ -213,7 +213,7 @@ struct SuiteTarget {
 struct LoadedSuite {
     /// Case records sorted by manifest path; selection retains their relative order.
     cases: Vec<Case>,
-    /// Selected recipe with resolved runtime context; `None` for `runner` and `clif-jit`.
+    /// Selected recipe with resolved runtime context; `None` for `interpreter` and `clif-jit`.
     recipe: Option<SuiteTarget>,
     /// Validated category partition, or `None` when the suite declares no domains.
     domains: Option<selection::DomainTable>,
@@ -248,7 +248,7 @@ struct CaseManifest {
     args: Vec<String>,
     /// Case-owned output and exit oracle, shared by every target.
     expect: Option<RawExpected>,
-    /// Per-target invocation options (with the `clif-jit` fallback to `runner`).
+    /// Per-target invocation options (with the `clif-jit` fallback to `interpreter`).
     #[serde(default)]
     targets: BTreeMap<String, TargetOptions>,
 }
@@ -519,7 +519,7 @@ fn summary_status(passed: usize, refused: usize, failed: usize) -> &'static str 
 
 /// Load and select cases, dispatch the selected executor, or execute the runner lane here.
 ///
-/// `args.input` is made absolute. Bare source/package inputs support only `runner` and `clif-jit`
+/// `args.input` is made absolute. Bare source/package inputs support only `interpreter` and `clif-jit`
 /// and cannot use suite selectors. Suite loading validates every discovered case before applying
 /// the union of selectors. Runtime/recipe requirements are checked independently of compiled-in
 /// target gates.
@@ -570,10 +570,10 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         if let Some((flag, _)) = named.iter().find(|(_, given)| *given) {
             fail_usage(&format!("{flag} applies only to a suite"));
         }
-        // The built-in executors (`runner`, `clif-jit`) run the input through
+        // The built-in executors (`interpreter`, `clif-jit`) run the input through
         // this faber binary itself; every other target is recipe-driven.
-        if !matches!(args.target.as_str(), "runner" | "clif-jit") {
-            fail_usage("non-runner targets require a suite with a target recipe");
+        if !matches!(args.target.as_str(), "interpreter" | "clif-jit") {
+            fail_usage("non-interpreter targets require a suite with a target recipe");
         }
         LoadedSuite {
             cases: vec![single_case(&input, &args.target).unwrap_or_else(|error| error.exit())],
@@ -657,7 +657,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
             return;
         }
     }
-    if args.target != "runner" {
+    if args.target != "interpreter" {
         external::execute(
             &suite.cases,
             &input,
@@ -673,7 +673,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         return;
     }
 
-    // The default `runner` target is the one lane executed in this module
+    // The default `interpreter` target is the one lane executed in this module
     // rather than dispatched to a submodule.
     let mut passed = 0;
     let mut refused = 0;
@@ -765,7 +765,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
 ///
 /// `input` must be absolute (the command absolutizes it first). A package whose entry cannot be
 /// discovered returns a classified diagnostic, and so does an input that does not exist; a file
-/// with no parent is a configuration error. Only `runner` and `clif-jit` reach here, so the
+/// with no parent is a configuration error. Only `interpreter` and `clif-jit` reach here, so the
 /// header's `[case.targets]` is read for `target` with the usual `clif-jit` fallback.
 fn single_case(input: &Path, target: &str) -> Result<Case, SuiteError> {
     let unit = if input.exists() {
@@ -944,11 +944,11 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
     }
     // A target neither the suite nor the harness's standard set can serve is a
     // bad invocation of a valid suite, found before any case is read. The
-    // built-in executors (`runner`, `clif-jit`) need no recipe; a standard
+    // built-in executors (`interpreter`, `clif-jit`) need no recipe; a standard
     // target the suite declares no table for resolves to a harness default
     // recipe later in this load (targets are invocation-scoped, not
     // suite-scoped, so a suite need not pin the target list it runs on).
-    if !matches!(target, "runner" | "clif-jit")
+    if !matches!(target, "interpreter" | "clif-jit")
         && !suite.targets.contains_key(target)
         && !standard_targets::has_default(target)
     {
@@ -1027,12 +1027,12 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
     selection::DomainTable::tag_cases(domains.as_ref(), &mut cases)?;
     // A suite table overrides the harness default whole (no field merge); the
     // default exists so a suite need not duplicate recipes for standard
-    // targets. `runner` and `clif-jit` stay recipe-less built-in executors.
+    // targets. `interpreter` and `clif-jit` stay recipe-less built-in executors.
     let suite_recipe = suite.targets.get(target);
     // A recipe from the harness defaults is not a suite configuration: an
     // embedded_only suite may still substitute the embedded runtime for it.
-    let from_default = !matches!(target, "runner" | "clif-jit") && suite_recipe.is_none();
-    let recipe = if matches!(target, "runner" | "clif-jit") {
+    let from_default = !matches!(target, "interpreter" | "clif-jit") && suite_recipe.is_none();
+    let recipe = if matches!(target, "interpreter" | "clif-jit") {
         None
     } else {
         match suite_recipe {
@@ -1537,7 +1537,7 @@ fn resolve_case(
         .remove(target)
         .or_else(|| {
             (target == "clif-jit")
-                .then(|| targets.remove("runner"))
+                .then(|| targets.remove("interpreter"))
                 .flatten()
         })
         .unwrap_or_else(TargetExpectation::pass);
@@ -1594,7 +1594,7 @@ fn resolve_case(
         ));
     }
     let mut expectation = expectation;
-    if sections.test_only && target != "runner" && expectation.outcome.judged().is_some() {
+    if sections.test_only && target != "interpreter" && expectation.outcome.judged().is_some() {
         expectation.outcome = Outcome::NotApplicable;
         expectation.reason = Some("test-only case: its tests run on the runner target".to_owned());
     }
@@ -1627,11 +1627,11 @@ fn resolve_case(
 }
 
 /// Targets whose corpus lane runs the case's program in memory through this
-/// faber binary: the interpreter (`runner`) and the Cranelift JIT
+/// faber binary: the interpreter (`interpreter`) and the Cranelift JIT
 /// (`clif-jit`), which judges the runner's own expectations. Both take
 /// runner-shaped pins: a run-phase outcome judged from the run itself.
 fn runs_program_in_memory(target: &str) -> bool {
-    matches!(target, "runner" | "clif-jit")
+    matches!(target, "interpreter" | "clif-jit")
 }
 
 /// Validate SHA-256 file expectations and their relative output paths.
@@ -1730,7 +1730,7 @@ fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, String> {
 
 /// Arguments after the `faber` executable for one runner-target case.
 ///
-/// The runner forwards a case's optional `[targets.runner].device_mode` to compiler invocations;
+/// The runner forwards a case's optional `[targets.interpreter].device_mode` to compiler invocations;
 /// absent that setting, the CLI's explicit-mode default is left intact.
 fn runner_run_args(case: &Case) -> Vec<String> {
     runner_run_args_with_output_dir(case, None)
@@ -1740,7 +1740,7 @@ fn runner_run_args_with_output_dir(case: &Case, output_dir: Option<&Path>) -> Ve
     let mut args = vec![
         "run".to_owned(),
         "--device".to_owned(),
-        "reference".to_owned(),
+        "interpreter".to_owned(),
     ];
     append_device_mode_args(&mut args, case);
     args.push(case.input.display().to_string());
@@ -1845,7 +1845,7 @@ fn append_device_mode_args(args: &mut Vec<String>, case: &Case) {
     }
 }
 
-/// Execute one case through a `faber run --device reference` child and judge it.
+/// Execute one case through a `faber run --device interpreter` child and judge it.
 ///
 /// Opens stdin before launching the child with `Case::dir` as cwd and the run bound; an unreadable
 /// stdin fixture produces a `fail` row, not a suite-load error. Not-applicable pins skip
@@ -1858,7 +1858,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     let started = Instant::now();
     let Some(outcome) = case.target.outcome.judged() else {
         return json!({
-            "schema": 1, "type": "case", "case": case.id, "target": "runner",
+            "schema": 1, "type": "case", "case": case.id, "target": "interpreter",
             "status": "not-applicable", "reason": case.target.reason,
             "timing_ms": {"read": 0.0, "run": 0.0, "compare": 0.0, "total": ms(started)}
         });
@@ -1869,7 +1869,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     if case.test_only && run_tests {
         // A test-only case has no program to run: its tests are the whole case.
         let mut row = json!({
-            "schema": 1, "type": "case", "case": case.id, "target": "runner",
+            "schema": 1, "type": "case", "case": case.id, "target": "interpreter",
             "status": "pass", "reason": null, "phase": "test",
         });
         test_section::fold(&mut row, test_section::run(case, faber));
@@ -1911,14 +1911,14 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     let output = match run_bounded(&mut command, stdin, case.timeout) {
         Ok(output) => output,
         Err(error) if error.is_timeout() => {
-            let (status, reason) = judge_run_timeout(case, error.describe("runner"));
+            let (status, reason) = judge_run_timeout(case, error.describe("interpreter"));
             return json!({
-                "schema": 1, "type": "case", "case": case.id, "target": "runner",
+                "schema": 1, "type": "case", "case": case.id, "target": "interpreter",
                 "status": status, "phase": "run", "reason": reason,
                 "timing_ms": {"read": read_ms, "run": ms(running), "compare": 0.0, "total": ms(started)}
             });
         }
-        Err(error) => return case_error(case, &error.describe("runner"), started),
+        Err(error) => return case_error(case, &error.describe("interpreter"), started),
     };
     let run_ms = ms(running);
     let comparing = Instant::now();
@@ -1931,7 +1931,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         lower.args(&lower_args).current_dir(&case.dir);
         Some(match run_bounded(&mut lower, Stdio::null(), case.timeout) {
             Ok(lowered) => (lower_args, lowered),
-            Err(error) => return case_error(case, &error.describe("runner"), started),
+            Err(error) => return case_error(case, &error.describe("interpreter"), started),
         })
     } else {
         None
@@ -1959,7 +1959,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         "schema": 1,
         "type": "case",
         "case": case.id,
-        "target": "runner",
+        "target": "interpreter",
         "status": status,
         "reason": reason,
         "command": {"argv": argv, "cwd": case.dir},
@@ -1987,7 +1987,7 @@ fn runner_lower_args(case: &Case) -> Vec<String> {
         "check".to_owned(),
         "--lower".to_owned(),
         "--target".to_owned(),
-        "runner".to_owned(),
+        "interpreter".to_owned(),
     ];
     append_device_mode_args(&mut args, case);
     args.push(case.input.display().to_string());
@@ -2330,7 +2330,7 @@ fn exit_matches(expected: &Expected, status: &std::process::ExitStatus) -> bool 
 /// the run: ignoring it would let a broken fixture pass as green.
 fn case_error(case: &Case, reason: &str, started: Instant) -> Value {
     json!({
-        "schema": 1, "type": "case", "case": case.id, "target": "runner",
+        "schema": 1, "type": "case", "case": case.id, "target": "interpreter",
         "status": "fail", "reason": reason,
         "timing_ms": {"total": ms(started)}
     })

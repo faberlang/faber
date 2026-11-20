@@ -12,7 +12,7 @@ in-process timer around the kernel).
 Routes (labels are load-bearing; the runner route is an interpreter):
   faber-metal      release faber run magna.fab --device metal
   faber-cpu        release faber run magna.fab --device cpu --threads N
-  faber-reference  release faber run magna.fab --device reference
+  faber-reference  release faber run magna.fab --device interpreter
                    (the MIR interpreter, sequential — never quote as
                    compiled Faber speed)
   numba-par        orbit_baseline.py numba --threads N   (prange)

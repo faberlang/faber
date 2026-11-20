@@ -49,6 +49,7 @@ fn hello_with_stdout(stdout: &str) -> String {
     with_stdout(HELLO, stdout)
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_judges_a_bare_input_by_its_own_sections() {
     let temp = tempfile::tempdir().expect("temporary input directory");
@@ -57,6 +58,7 @@ fn corpus_judges_a_bare_input_by_its_own_sections() {
         fs::write(&input, source).expect("write input");
         Command::new(env!("CARGO_BIN_EXE_faber"))
             .arg("corpus")
+            .args(["--target", "interpreter"])
             .arg(&input)
             .output()
             .expect("run corpus file")
@@ -120,6 +122,7 @@ fn corpus_refuses_the_removed_expected_flag() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_judges_a_package_directory_by_its_entry_sections() {
     let temp = tempfile::tempdir().expect("temporary package directory");
@@ -135,6 +138,7 @@ fn corpus_judges_a_package_directory_by_its_entry_sections() {
 
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
         .arg("corpus")
+        .args(["--target", "interpreter"])
         .arg(temp.path())
         .output()
         .expect("run corpus package");
@@ -147,6 +151,7 @@ fn corpus_judges_a_package_directory_by_its_entry_sections() {
     fs::write(src.join("main.fab"), hello_with_stdout("wrong output\n")).expect("break golden");
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
         .arg("corpus")
+        .args(["--target", "interpreter"])
         .arg(temp.path())
         .output()
         .expect("run corpus package with a wrong section");
@@ -154,6 +159,7 @@ fn corpus_judges_a_package_directory_by_its_entry_sections() {
     assert_eq!(records(&output.stdout)[0]["reason"], "stdout mismatch");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_rooted_input_uses_its_own_sections_and_original_working_directory() {
     let temp = tempfile::tempdir().expect("temporary rooted suite");
@@ -180,17 +186,17 @@ fn corpus_suite_rooted_input_uses_its_own_sections_and_original_working_director
     .expect("write suite manifest");
     fs::write(
         case.join("case.toml"),
-        "version = 1\nid = \"rooted/hello\"\ninput_root = \"input\"\ninput = \"main.fab\"\n\n[targets.runner]\n",
+        "version = 1\nid = \"rooted/hello\"\ninput_root = \"input\"\ninput = \"main.fab\"\n\n[targets.interpreter]\n",
     )
     .expect("write case manifest");
     fs::write(
         package_case.join("case.toml"),
-        "version = 1\nid = \"product/regio\"\ninput_root = \"product\"\ninput = \"regio\"\n\n[expect]\ncheck_only = true\n\n[targets.runner]\n",
+        "version = 1\nid = \"product/regio\"\ninput_root = \"product\"\ninput = \"regio\"\n\n[expect]\ncheck_only = true\n\n[targets.interpreter]\n",
     )
     .expect("write package case manifest");
 
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["corpus", "--target", "runner"])
+        .args(["corpus", "--target", "interpreter"])
         .arg(&suite)
         .output()
         .expect("run rooted suite");
@@ -213,10 +219,11 @@ fn corpus_suite_rooted_input_uses_its_own_sections_and_original_working_director
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_allows_check_only_cases_and_target_expectation_overrides() {
     let suite = probe_suite("", "[expect]\nstdout_contains = 'Salve'\n");
-    let output = run_corpus(suite.path(), "runner");
+    let output = run_corpus(suite.path(), "interpreter");
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(records(&output.stdout)[0]["status"], "pass");
     fs::write(
@@ -225,19 +232,20 @@ fn corpus_suite_allows_check_only_cases_and_target_expectation_overrides() {
     )
     .expect("check-only oracle");
     assert_eq!(
-        records(&run_corpus(suite.path(), "runner").stdout)[0]["status"],
+        records(&run_corpus(suite.path(), "interpreter").stdout)[0]["status"],
         "pass"
     );
     fs::write(
         suite.path().join("cases/probe/case.toml"),
-        "version = 1\ninput = 'main.fab'\n[targets.runner.expect]\nstdout_contains = 'Salve'\n",
+        "version = 1\ninput = 'main.fab'\n[targets.interpreter.expect]\nstdout_contains = 'Salve'\n",
     )
     .expect("obsolete target oracle");
-    let error = run_corpus(suite.path(), "runner");
+    let error = run_corpus(suite.path(), "interpreter");
     assert_eq!(error.status.code(), Some(78));
     assert!(corpus_error_message(&error).contains("expect"));
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_matches_intentional_nonzero_exit_and_stderr_fragment() {
     let temp = tempfile::tempdir().expect("temporary suite");
@@ -258,7 +266,7 @@ fn corpus_suite_matches_intentional_nonzero_exit_and_stderr_fragment() {
     .expect("write case manifest");
 
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["corpus", "--target", "runner"])
+        .args(["corpus", "--target", "interpreter"])
         .arg(temp.path())
         .output()
         .expect("run runtime-trap suite");
@@ -270,12 +278,13 @@ fn corpus_suite_matches_intentional_nonzero_exit_and_stderr_fragment() {
     assert_eq!(records(&output.stdout)[0]["status"], "pass");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_reports_mismatched_output_and_accepts_a_matching_oracle() {
     let suite = probe_suite("", "");
     let source = suite.path().join("cases/probe/main.fab");
     fs::write(&source, hello_with_stdout("different output\n")).expect("wrong oracle");
-    let output = run_corpus(suite.path(), "runner");
+    let output = run_corpus(suite.path(), "interpreter");
     assert_eq!(
         output.status.code(),
         Some(0),
@@ -284,7 +293,7 @@ fn corpus_suite_reports_mismatched_output_and_accepts_a_matching_oracle() {
     assert_eq!(records(&output.stdout)[0]["status"], "fail");
     assert_eq!(records(&output.stdout)[0]["reason"], "stdout mismatch");
     fs::write(&source, hello_with_stdout("Salve, Munde!\n")).expect("matching oracle");
-    let output = run_corpus(suite.path(), "runner");
+    let output = run_corpus(suite.path(), "interpreter");
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(records(&output.stdout)[0]["status"], "pass");
 }
@@ -372,6 +381,7 @@ fn corpus_external_target_forwards_case_specific_arguments() {
     assert_eq!(rows[0]["command"]["argv"][4], "right");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_rejects_rooted_input_path_traversal() {
     let temp = tempfile::tempdir().expect("temporary suite");
@@ -386,12 +396,12 @@ fn corpus_suite_rejects_rooted_input_path_traversal() {
     .expect("write suite manifest");
     fs::write(
         case.join("case.toml"),
-        "version = 1\ninput_root = \"input\"\ninput = \"../outside.fab\"\n\n[targets.runner]\n",
+        "version = 1\ninput_root = \"input\"\ninput = \"../outside.fab\"\n\n[targets.interpreter]\n",
     )
     .expect("write case manifest");
 
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["corpus", "--target", "runner"])
+        .args(["corpus", "--target", "interpreter"])
         .arg(temp.path())
         .output()
         .expect("run invalid suite");
@@ -705,9 +715,10 @@ fn corpus_roundtrip_reports_a_rejection_as_its_own_outcome() {
     assert_eq!(records(&output.stdout)[0]["status"], "pass");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_known_failure_becoming_green_requires_reclassification() {
-    for target in ["runner"] {
+    for target in ["interpreter"] {
         let recipe = match target {
             "rust" | "canonical" => runtime_recipe(target),
             "gpu" => "[targets.gpu]\nmode = 'gpu'\n".to_owned(),
@@ -732,6 +743,7 @@ fn corpus_known_failure_becoming_green_requires_reclassification() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_runner_reports_a_rejection_as_its_own_outcome() {
     let suite = probe_suite("", "[expect]\ncheck_only = true\n");
@@ -739,7 +751,7 @@ fn corpus_runner_reports_a_rejection_as_its_own_outcome() {
         format!("+++ toml\ndiagnostics = [\"SEM002:unknown_type\"]\n+++ faber\n{REJECTED}");
     fs::write(suite.path().join("cases/probe/main.fab"), source)
         .expect("case-owned rejection oracle");
-    let output = run_corpus(suite.path(), "runner");
+    let output = run_corpus(suite.path(), "interpreter");
     assert_eq!(
         output.status.code(),
         Some(0),
@@ -758,15 +770,16 @@ fn corpus_runner_reports_a_rejection_as_its_own_outcome() {
         hello_with_stdout("Salve, Munde!\n"),
     )
     .expect("valid program");
-    let output = run_corpus(suite.path(), "runner");
+    let output = run_corpus(suite.path(), "interpreter");
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(records(&output.stdout)[0]["status"], "pass");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_cases_need_no_target_classification() {
     let suite = probe_suite("", "[expect]\ncheck_only = true\n");
-    let output = run_corpus(suite.path(), "runner");
+    let output = run_corpus(suite.path(), "interpreter");
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(records(&output.stdout)[0]["status"], "pass");
 }
@@ -987,6 +1000,7 @@ fn canonical_nullable_list_type_test_executes_formatted_rust_and_checks_stdout()
     assert_eq!(records(&again.stdout)[0]["phase"], "run");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_loader_rejects_all_retired_target_outcome_fields() {
     for field in [
@@ -1001,8 +1015,8 @@ fn corpus_loader_rejects_all_retired_target_outcome_fields() {
         "known_fail_why = ''",
         "observed_exit = 1",
     ] {
-        let suite = probe_suite("", &format!("[targets.runner]\n{field}\n"));
-        let output = run_corpus(suite.path(), "runner");
+        let suite = probe_suite("", &format!("[targets.interpreter]\n{field}\n"));
+        let output = run_corpus(suite.path(), "interpreter");
         assert_eq!(output.status.code(), Some(78), "{field}");
         assert!(
             corpus_error_message(&output).contains(field.split(' ').next().expect("field name")),
@@ -1073,10 +1087,11 @@ fn corpus_external_target_pins_a_wrong_exit_status() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_rejects_pins_the_target_cannot_judge_instead_of_panicking() {
     for target in [
-        "runner",
+        "interpreter",
         "clif-jit",
         "rust",
         "canonical",
@@ -1216,10 +1231,11 @@ fn corpus_times_out_a_hanging_case_and_kills_its_descendants() {
     assert!(!alive(), "the timed-out case's descendant must be killed");
 }
 
+#[cfg(feature = "interpreter")]
 #[cfg(feature = "hir-rust")]
 #[test]
 fn corpus_does_not_report_an_all_inapplicable_run_as_green() {
-    for target in ["runner"] {
+    for target in ["interpreter"] {
         let recipe = match target {
             "rust" | "canonical" => runtime_recipe(target),
             "gpu" => "[targets.gpu]\nmode = 'gpu'\n".to_owned(),
@@ -1264,7 +1280,7 @@ fn check_only_case(suite: &std::path::Path, name: &str) {
     fs::write(
         case.join("case.toml"),
         format!(
-            "version = 1\nid = \"{name}\"\ninput = \"main.fab\"\n\n[expect]\ncheck_only = true\n\n[targets.runner]\n"
+            "version = 1\nid = \"{name}\"\ninput = \"main.fab\"\n\n[expect]\ncheck_only = true\n\n[targets.interpreter]\n"
         ),
     )
     .expect("write case manifest");
@@ -1277,6 +1293,7 @@ fn corpus_error_message(output: &std::process::Output) -> String {
         .to_owned()
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_filter_selects_matching_cases() {
     let temp = tempfile::tempdir().expect("temporary suite");
@@ -1289,7 +1306,7 @@ fn corpus_filter_selects_matching_cases() {
     .expect("write suite manifest");
 
     let filtered = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["corpus", "--target", "runner", "--filter", "alpha"])
+        .args(["corpus", "--target", "interpreter", "--filter", "alpha"])
         .arg(temp.path())
         .output()
         .expect("run filtered suite");
@@ -1308,7 +1325,7 @@ fn corpus_filter_selects_matching_cases() {
         .args([
             "corpus",
             "--target",
-            "runner",
+            "interpreter",
             "--filter",
             "zzz-no-such-case",
         ])
@@ -1330,6 +1347,7 @@ fn corpus_filter_selects_matching_cases() {
     assert!(corpus_error_message(&single).contains("--filter applies only to a suite"));
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_embedded_only_ignores_library_home_env() {
     let temp = tempfile::tempdir().expect("temporary suite");
@@ -1341,7 +1359,7 @@ fn corpus_embedded_only_ignores_library_home_env() {
     .expect("write suite manifest");
 
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["corpus", "--target", "runner"])
+        .args(["corpus", "--target", "interpreter"])
         .arg(temp.path())
         .env("FABER_LIBRARY_HOME", "/nonexistent-faber-library-home")
         .output()
@@ -1401,7 +1419,7 @@ fn exit_class_suite() -> tempfile::TempDir {
     check_only_case(temp.path(), "alpha");
     fs::write(
         temp.path().join("cases/alpha/case.toml"),
-        "version = 1\nid = \"alpha\"\ninput = \"main.fab\"\n\n[expect]\ncheck_only = true\n\n[targets.runner]\n\n[targets.go]\n\n[targets.fab]\n",
+        "version = 1\nid = \"alpha\"\ninput = \"main.fab\"\n\n[expect]\ncheck_only = true\n\n[targets.interpreter]\n\n[targets.go]\n\n[targets.fab]\n",
     )
     .expect("write case manifest");
     fs::write(
@@ -1455,6 +1473,7 @@ const NO_INPUT: i32 = 66;
 const CANT_CREATE: i32 = 73;
 const CONFIG: i32 = 78;
 
+#[cfg(feature = "interpreter")]
 #[test]
 #[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
 fn corpus_invocation_and_config_exit_classes() {
@@ -1465,7 +1484,7 @@ fn corpus_invocation_and_config_exit_classes() {
     assert_eq!(code, Some(USAGE), "{rows:?}");
     assert_eq!(rows[0]["type"], "error");
     // A non-matching filter, and a suite-only option on a single input.
-    let (code, _) = corpus_exit(&["--target", "runner", "--filter", "zzz"], suite.path());
+    let (code, _) = corpus_exit(&["--target", "interpreter", "--filter", "zzz"], suite.path());
     assert_eq!(code, Some(USAGE));
     let (code, _) = corpus_exit(&["--filter", "alpha"], &smoke_case());
     assert_eq!(code, Some(USAGE));
@@ -1485,7 +1504,7 @@ fn corpus_invocation_and_config_exit_classes() {
     check_only_case(failing.path(), "alpha");
     fs::write(
         failing.path().join("cases/alpha/case.toml"),
-        "version = 1\nid = \"alpha\"\ninput = \"main.fab\"\n\n[expect]\nstdout_contains = \"no-such-text\"\n\n[targets.runner]\n",
+        "version = 1\nid = \"alpha\"\ninput = \"main.fab\"\n\n[expect]\nstdout_contains = \"no-such-text\"\n\n[targets.interpreter]\n",
     )
     .expect("rewrite case manifest");
     fs::write(
@@ -1493,14 +1512,14 @@ fn corpus_invocation_and_config_exit_classes() {
         "version = 1\ncases_dir = \"cases\"\n",
     )
     .expect("write suite manifest");
-    let (code, rows) = corpus_exit(&["--target", "runner"], failing.path());
+    let (code, rows) = corpus_exit(&["--target", "interpreter"], failing.path());
     assert_eq!(code, Some(0), "{rows:?}");
     assert_eq!(rows.last().expect("summary")["status"], "fail");
 
     // A bad corpus.toml or case.toml, or a version it does not support.
     let bad = exit_class_suite();
     fs::write(bad.path().join("corpus.toml"), "version = [\n").expect("break toml");
-    let (code, rows) = corpus_exit(&["--target", "runner"], bad.path());
+    let (code, rows) = corpus_exit(&["--target", "interpreter"], bad.path());
     // Not a suite (no readable corpus.toml table), so it is judged as a single
     // input only when corpus.toml is absent; a present-but-invalid one is 78.
     assert_eq!(code, Some(CONFIG), "{rows:?}");
@@ -1509,14 +1528,14 @@ fn corpus_invocation_and_config_exit_classes() {
         "version = 9\ncases_dir = \"cases\"\n",
     )
     .expect("break version");
-    let (code, _) = corpus_exit(&["--target", "runner"], bad.path());
+    let (code, _) = corpus_exit(&["--target", "interpreter"], bad.path());
     assert_eq!(code, Some(CONFIG));
     fs::write(
         bad.path().join("corpus.toml"),
         "version = 1\ncases_dir = \"no-such-cases\"\n",
     )
     .expect("break cases dir");
-    let (code, _) = corpus_exit(&["--target", "runner"], bad.path());
+    let (code, _) = corpus_exit(&["--target", "interpreter"], bad.path());
     assert_eq!(code, Some(CONFIG));
     fs::write(
         bad.path().join("corpus.toml"),
@@ -1524,7 +1543,7 @@ fn corpus_invocation_and_config_exit_classes() {
     )
     .expect("restore suite");
     fs::write(bad.path().join("cases/alpha/case.toml"), "version = [\n").expect("break case");
-    let (code, _) = corpus_exit(&["--target", "runner"], bad.path());
+    let (code, _) = corpus_exit(&["--target", "interpreter"], bad.path());
     assert_eq!(code, Some(CONFIG));
 
     // A declared external recipe with a missing required field.
@@ -1539,7 +1558,7 @@ fn corpus_invocation_and_config_exit_classes() {
 
     // A missing input.
     let missing = suite.path().join("no-such-input.fab");
-    let (code, rows) = corpus_exit(&["--target", "runner"], &missing);
+    let (code, rows) = corpus_exit(&["--target", "interpreter"], &missing);
     assert_eq!(code, Some(NO_INPUT), "{rows:?}");
 }
 
@@ -1560,6 +1579,7 @@ fn corpus_target_missing_from_the_build_exits_69() {
     assert_eq!(output.status.code(), Some(69));
 }
 
+#[cfg(feature = "interpreter")]
 #[cfg(feature = "hir-go")]
 #[test]
 fn corpus_write_failures_exit_73() {
@@ -1572,7 +1592,7 @@ fn corpus_write_failures_exit_73() {
     assert_eq!(rows.last().expect("error row")["type"], "error");
 
     // The runner target stages nothing, so the same suite still runs.
-    let (code, rows) = corpus_exit(&["--target", "runner"], suite.path());
+    let (code, rows) = corpus_exit(&["--target", "interpreter"], suite.path());
     assert_eq!(code, Some(0), "{rows:?}");
 }
 
@@ -1627,7 +1647,7 @@ fn tagged_selection_suite() -> tempfile::TempDir {
 /// Run the suite with selector arguments; the status and the ids of the cases it ran.
 fn selected(suite: &std::path::Path, selectors: &[&str]) -> (Option<i32>, Vec<String>) {
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["corpus", "--target", "runner"])
+        .args(["corpus", "--target", "interpreter"])
         .args(selectors)
         .arg(suite)
         .output()
@@ -1741,6 +1761,7 @@ fn file_suite(suite_extra: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
 /// A single-file case body that the checker refuses with `SEM002:unknown_type`.
 const REJECTED: &str = "main {\n    let linf prefixed ← 1\n    print prefixed\n}\n";
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_runs_single_file_cases_beside_directory_cases() {
     let suite = file_suite(
@@ -1753,11 +1774,11 @@ fn corpus_suite_runs_single_file_cases_beside_directory_cases() {
             ("dir/main.fab", HELLO),
             (
                 "dir/case.toml",
-                "version = 1\ninput = \"main.fab\"\n\n[expect]\ncheck_only = true\n\n[targets.runner]\n",
+                "version = 1\ninput = \"main.fab\"\n\n[expect]\ncheck_only = true\n\n[targets.interpreter]\n",
             ),
         ],
     );
-    let output = run_corpus(suite.path(), "runner");
+    let output = run_corpus(suite.path(), "interpreter");
     assert!(
         output.status.success(),
         "{}{}",
@@ -1786,6 +1807,7 @@ fn corpus_suite_runs_single_file_cases_beside_directory_cases() {
     assert_eq!(selected, (Some(0), strings(&["nested/b.fab"])));
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_single_file_case_fails_on_its_own_wrong_section() {
     let suite = file_suite(
@@ -1795,7 +1817,7 @@ fn corpus_suite_single_file_case_fails_on_its_own_wrong_section() {
             ("wrong.fab", &hello_with_stdout("Vale, Munde!\n")),
         ],
     );
-    let output = run_corpus(suite.path(), "runner");
+    let output = run_corpus(suite.path(), "interpreter");
     assert!(output.status.success());
     let rows = records(&output.stdout);
     assert_eq!(rows[0]["status"], "pass");
@@ -1803,12 +1825,13 @@ fn corpus_suite_single_file_case_fails_on_its_own_wrong_section() {
     assert_eq!(rows[1]["reason"], "stdout mismatch");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_single_file_header_pins_a_rejection_and_a_default() {
     let source =
         format!("+++ toml\ndiagnostics = [\"SEM002:unknown_type\"]\n+++ faber\n{REJECTED}");
     let suite = file_suite("", &[("rejected.fab", &source)]);
-    for target in ["runner", "clif-jit"] {
+    for target in ["interpreter", "clif-jit"] {
         let output = run_corpus(suite.path(), target);
         assert_eq!(output.status.code(), Some(0));
         let rows = records(&output.stdout);
@@ -1820,16 +1843,17 @@ fn corpus_suite_single_file_header_pins_a_rejection_and_a_default() {
         format!("+++ toml\n[case.default]\noutcome = 'not-applicable'\n+++ faber\n{REJECTED}"),
     )
     .expect("obsolete default");
-    let output = run_corpus(suite.path(), "runner");
+    let output = run_corpus(suite.path(), "interpreter");
     assert_eq!(output.status.code(), Some(78));
     assert!(corpus_error_message(&output).contains("default"));
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_refuses_an_unknown_case_key_and_ignores_other_header_keys() {
     let typo = "+++ toml\n[case]\ncatagory = \"x\"\n+++ faber\nmain {\n}\n";
     let suite = file_suite("", &[("typo.fab", typo)]);
-    let output = run_corpus(suite.path(), "runner");
+    let output = run_corpus(suite.path(), "interpreter");
     assert_eq!(output.status.code(), Some(CONFIG));
     let message = corpus_error_message(&output);
     assert!(
@@ -1839,7 +1863,7 @@ fn corpus_suite_refuses_an_unknown_case_key_and_ignores_other_header_keys() {
 
     let corpus_keys = "+++ toml\ncategory = \"list\"\nkind = \"keyword\"\nexplains = [\"x\"]\nlocale = \"en\"\n+++ faber\nmain {\n}\n";
     let suite = file_suite("", &[("keys.fab", corpus_keys)]);
-    let output = run_corpus(suite.path(), "runner");
+    let output = run_corpus(suite.path(), "interpreter");
     assert!(
         output.status.success(),
         "{}",
@@ -1847,26 +1871,28 @@ fn corpus_suite_refuses_an_unknown_case_key_and_ignores_other_header_keys() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_refuses_a_stray_golden_beside_a_single_file_case() {
     let suite = file_suite("", &[("a.fab", HELLO), ("a.expected", "Salve, Munde!\n")]);
-    let output = run_corpus(suite.path(), "runner");
+    let output = run_corpus(suite.path(), "interpreter");
     assert_eq!(output.status.code(), Some(CONFIG));
     assert!(corpus_error_message(&output).contains("a.expected"));
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_manifest_refuses_the_removed_file_path_keys_naming_them() {
     let shapes = [
-        ("stdin = \"in.txt\"\n", "[targets.runner]\n", "stdin"),
+        ("stdin = \"in.txt\"\n", "[targets.interpreter]\n", "stdin"),
         (
             "",
-            "[expect]\nstdout = \"out.expected\"\n\n[targets.runner]\n",
+            "[expect]\nstdout = \"out.expected\"\n\n[targets.interpreter]\n",
             "stdout",
         ),
         (
             "",
-            "[targets.runner]\n\n[targets.runner.expect]\nstderr = \"err.expected\"\n",
+            "[targets.interpreter]\n\n[targets.interpreter.expect]\nstderr = \"err.expected\"\n",
             "stderr",
         ),
     ];
@@ -1881,7 +1907,7 @@ fn corpus_manifest_refuses_the_removed_file_path_keys_naming_them() {
                 ),
             ],
         );
-        let output = run_corpus(suite.path(), "runner");
+        let output = run_corpus(suite.path(), "interpreter");
         assert_eq!(output.status.code(), Some(CONFIG), "{key}");
         let message = corpus_error_message(&output);
         assert!(message.contains(&format!("`{key}`")), "{key}: {message}");
@@ -1901,6 +1927,11 @@ fn corpus_on(input: &std::path::Path, source: &str, extra: &[&str]) -> std::proc
     fs::write(input, source).expect("write input");
     Command::new(env!("CARGO_BIN_EXE_faber"))
         .arg("corpus")
+        .args(if extra.contains(&"--target") {
+            &[][..]
+        } else {
+            &["--target", "interpreter"][..]
+        })
         .arg(input)
         .args(extra)
         .output()

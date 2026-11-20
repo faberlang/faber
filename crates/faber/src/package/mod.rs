@@ -43,11 +43,11 @@ mod cargo;
 /// Native object/runtime linking for the Cranelift build route.
 pub(crate) mod clif_build;
 
-#[cfg(all(feature = "mir-clif", feature = "runner", feature = "device-runtime"))]
+#[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
 mod clif_device;
-#[cfg(all(feature = "mir-clif", feature = "runner"))]
+#[cfg(all(feature = "mir-clif", feature = "run"))]
 mod clif_jit;
-#[cfg(all(feature = "mir-clif", feature = "runner", feature = "device-runtime"))]
+#[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
 mod clif_registry;
 #[cfg(feature = "device-runtime")]
 /// Explicit cluster configuration, worker service, and package execution over opened workers.
@@ -58,7 +58,7 @@ pub(crate) mod composite_plan;
 #[cfg(feature = "device-runtime")]
 mod device;
 mod device_eligibility_report;
-#[cfg(all(feature = "runner", feature = "device", feature = "device-runtime"))]
+#[cfg(all(feature = "run", feature = "device", feature = "device-runtime"))]
 /// Stable device KIR, target text and migration diffs (compile-time only).
 pub mod device_kernels;
 mod dispatch;
@@ -73,7 +73,7 @@ mod go_build;
 mod go_recipe;
 #[cfg(feature = "device-runtime")]
 mod host_factory;
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 mod host_run;
 #[cfg(feature = "hir-rust")]
 mod library_link;
@@ -157,7 +157,7 @@ pub(crate) use cargo::{
 #[cfg(test)]
 /// Test access to default generated-crate emission owned by `cargo`.
 pub use cargo::emit_generated_crate;
-#[cfg(all(feature = "mir-clif", feature = "runner"))]
+#[cfg(all(feature = "mir-clif", feature = "run"))]
 /// JIT execution and pre-execution fallback policy owned by `clif_jit`.
 pub use clif_jit::{
     DefaultDecline, FailureRendering, KernelRouting, cmd_run_clif_jit,
@@ -184,7 +184,7 @@ pub use go_build::go_program::cmd_run_go;
 #[cfg(test)]
 /// Test access to Go layout, source materialization, and builds owned by `go_build`.
 pub(crate) use go_build::{GoBuildLayout, emit_go_module, invoke_go_build_default};
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 pub use host_run::{run_c as cmd_run_c, run_python as cmd_run_python, run_swift as cmd_run_swift};
 #[cfg(feature = "mir-llvm")]
 /// LLVM host toolchain discovery, runtime archives, building, and execution owned by `llvm_host`.
@@ -208,13 +208,13 @@ pub use manifest::{
     manifest_package_build_target as manifest_build_target_for_input, read_manifest,
     resolve_deterministic_kernels, resolve_format_width, resolve_safe_kernels,
 };
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 /// Runner device/provider configuration resolution owned by `manifest`.
 pub use manifest::{
     manifest_device_choice, resolve_amd_device_libs, resolve_cpu_threads, resolve_cuda_libdevice,
     resolve_device_selection,
 };
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 /// Validated package MIR consumer boundary owned by the public `mir` module.
 pub use mir::with_lowered_package_mir;
 #[cfg(feature = "hir-ts")]
@@ -936,14 +936,14 @@ mod frontmatter_integration_test;
 #[cfg(test)]
 mod proba_integration_test;
 
-#[cfg(test)]
+#[cfg(all(feature = "interpreter", test))]
 mod proba_runner_test;
 
-#[cfg(test)]
+#[cfg(all(feature = "interpreter", test))]
 #[path = "imported_conversation_recv_test.rs"]
 mod imported_conversation_recv_test;
 
-#[cfg(test)]
+#[cfg(all(feature = "interpreter", test))]
 #[path = "../package_test.rs"]
 mod tests;
 

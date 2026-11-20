@@ -95,7 +95,7 @@ the root, and clippy pedantic is denied workspace-wide.
 | `radix-semantic` | collect, resolve, AST to HIR lowering, typecheck, post-typecheck analyses, the diagnostic catalog, reader-locale loading |
 | `radix-hir` | HIR nodes and visitors |
 | `radix-mir`, `radix-mir-lower` | MIR model and validation; HIR to MIR lowering |
-| `radix-mir-runner` | the in-process MIR interpreter behind `faber run --device reference` and `faber test --device reference`; its program-execution gate is closed for every other command |
+| `radix-mir-runner` | the in-process MIR interpreter behind `faber run --device interpreter` and `faber test --device interpreter`; its program-execution gate is closed for every other command |
 | `radix-mir-fmir` | the portable MIR package image (FMIR) |
 | `radix-hir-fhir` | the portable analyzed-HIR artifact (FHIR) |
 | `radix-hir-faber` | the HIR-backed Faber source emitter used by `format` and `convert` |
@@ -245,9 +245,9 @@ English fragments of the message and never add a shim.
   cases live in `corpus/known-results.json`, keyed by path under `corpus/`.
 
 ```bash
-target/debug/faber corpus corpus/reference --target runner
+target/debug/faber corpus corpus/reference --target interpreter
 target/debug/faber corpus corpus/reference --target roundtrip
-target/debug/faber corpus corpus/reference --target runner --filter <substring>
+target/debug/faber corpus corpus/reference --target interpreter --filter <substring>
 target/debug/faber corpus corpus/<term>/<name>.fab      # one file against its stdout section
 ```
 

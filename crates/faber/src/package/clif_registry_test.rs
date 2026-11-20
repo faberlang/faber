@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use radix_mir_runner::value::TensorValue;
+use radix_mir_values::value::TensorValue;
 
 use super::*;
 

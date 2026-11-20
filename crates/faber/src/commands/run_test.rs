@@ -263,9 +263,9 @@ fn route_selection_reference_flag_selects_the_reference_route() {
     let dir = temp_dir("device-reference-cli");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
-    let args = run_args(dir.to_path_buf(), Some(DeviceChoice::Reference));
+    let args = run_args(dir.to_path_buf(), Some(DeviceChoice::Interpreter));
     let selection = resolve_route_selection(&args, &dir).expect("reference resolves");
-    assert_eq!(selection, DeviceSelection::Reference);
+    assert_eq!(selection, DeviceSelection::Interpreter);
     // Same route semantics as `cpu` today.
     assert_eq!(
         selection.kernel_lowering(),
@@ -278,11 +278,11 @@ fn route_selection_reference_flag_selects_the_reference_route() {
 
     let manifest_dir = temp_dir("device-reference-manifest");
     std::fs::write(manifest_dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
-    write_manifest(&manifest_dir, Some("reference"));
+    write_manifest(&manifest_dir, Some("interpreter"));
     let manifest_args = run_args(manifest_dir.to_path_buf(), None);
     assert_eq!(
         resolve_route_selection(&manifest_args, &manifest_dir).expect("manifest reference"),
-        DeviceSelection::Reference
+        DeviceSelection::Interpreter
     );
 }
 
@@ -390,13 +390,13 @@ fn route_selection_allows_stats_with_auto_or_absent_device() {
         DeviceSelection::Cpu
     );
 
-    // `reference` is the same interpreted route.
-    let mut reference_args = run_args(dir.to_path_buf(), Some(DeviceChoice::Reference));
+    // `interpreter` is the same interpreted route.
+    let mut reference_args = run_args(dir.to_path_buf(), Some(DeviceChoice::Interpreter));
     reference_args.stats = true;
     assert_eq!(
         resolve_route_selection(&reference_args, &dir)
             .expect("reference keeps the interpreted route"),
-        DeviceSelection::Reference
+        DeviceSelection::Interpreter
     );
 }
 
@@ -407,14 +407,14 @@ fn run_threads_requires_the_cpu_route() {
     let dir = temp_dir("threads-requires-cpu");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
-    let mut args = run_args(dir.to_path_buf(), Some(DeviceChoice::Reference));
+    let mut args = run_args(dir.to_path_buf(), Some(DeviceChoice::Interpreter));
     args.threads = Some(2);
     let err =
         resolve_route_selection(&args, &dir).expect_err("threads with reference must fail closed");
     assert_eq!(err.issue(), Some("E_THREADS_REQUIRES_CPU"));
     assert!(
         err.args
-            .contains(&DiagnosticArg::new("device", "reference"))
+            .contains(&DiagnosticArg::new("device", "interpreter"))
     );
 }
 
@@ -438,14 +438,14 @@ fn run_partitions_requires_the_cpu_route() {
     let dir = temp_dir("partitions-requires-cpu");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
-    let mut args = run_args(dir.to_path_buf(), Some(DeviceChoice::Reference));
+    let mut args = run_args(dir.to_path_buf(), Some(DeviceChoice::Interpreter));
     args.partitions = Some(2);
     let err = resolve_route_selection(&args, &dir)
         .expect_err("partitions with reference must fail closed");
     assert_eq!(err.issue(), Some("E_PARTITIONS_REQUIRES_CPU"));
     assert!(
         err.args
-            .contains(&DiagnosticArg::new("device", "reference"))
+            .contains(&DiagnosticArg::new("device", "interpreter"))
     );
 }
 
@@ -560,7 +560,7 @@ fn emitted_target_reference_device_refuses_threads_by_issue_name() {
     std::fs::write(&source, "main { print 1 }\n").expect("write entry");
     let output = run_faber_binary(
         &dir,
-        &["--target", "ts", "--device", "reference", "--threads", "2"],
+        &["--target", "ts", "--device", "interpreter", "--threads", "2"],
     );
     assert!(!output.status.success(), "reference plus threads must fail");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -676,7 +676,7 @@ main {
         serde_json::from_slice(&std::fs::read(&file).expect("read stats file"))
             .expect("stats-file JSON");
 
-    // `--shuffle-seed` is an interpreter-only option: without `--device reference` the run is
+    // `--shuffle-seed` is an interpreter-only option: without `--device interpreter` the run is
     // refused before any kernel launches, never measured on the interpreter.
     let interpreted = run_faber_binary(
         dir.path(),
@@ -777,7 +777,7 @@ fn run_reports_engine_for_explicit_clif_and_reference_routes() {
         String::from_utf8_lossy(&default_jit.stderr)
     );
 
-    let runner = run_faber_binary(&entry, &["--device", "reference"]);
+    let runner = run_faber_binary(&entry, &["--device", "interpreter"]);
     assert!(
         runner.status.success(),
         "{}",
@@ -786,7 +786,7 @@ fn run_reports_engine_for_explicit_clif_and_reference_routes() {
     assert!(
         String::from_utf8_lossy(&runner.stderr)
             .lines()
-            .any(|line| line == "engine: runner (explicit reference)"),
+            .any(|line| line == "engine: interpreter"),
         "reference route line is explicit: {}",
         String::from_utf8_lossy(&runner.stderr)
     );
@@ -1398,7 +1398,7 @@ main {
     )
     .expect("write record-tensor fixture");
 
-    let (result, stdout) = run_single_file_under(&entry, DeviceSelection::Reference, Vec::new());
+    let (result, stdout) = run_single_file_under(&entry, DeviceSelection::Interpreter, Vec::new());
     assert!(result.is_ok(), "reference run failed: {result:?}");
     assert_eq!(stdout, vec!["4.5".to_owned(), "7.5".to_owned()]);
 }
@@ -1463,7 +1463,7 @@ fn device_mode_source_commands_reject_required_helpers_before_execution() {
                 ]);
             }
             if command == "run" {
-                argv.push("--device=reference".to_owned());
+                argv.push("--device=interpreter".to_owned());
             }
             let output = Command::new(std::env::current_exe().expect("test executable"))
                 .args([
@@ -1553,7 +1553,7 @@ mod default_engine_fallback_tests {
     #[test]
     fn the_reference_device_is_the_oracle_and_names_no_fallback() {
         let (_dir, path) = plain_file("oracle", "main { print 1 }\n");
-        let mut args = run_args(path.clone(), Some(DeviceChoice::Reference));
+        let mut args = run_args(path.clone(), Some(DeviceChoice::Interpreter));
         assert_eq!(interpreter_reason(&args, &path), None);
         // The oracle stays quiet even when other interpreter-only options ride along.
         args.stats = true;
@@ -1607,7 +1607,7 @@ mod default_engine_fallback_tests {
         // Reference guidance is the renderer's contract; code, issue and detail identify
         // this refusal independently of the diagnostic wording.
 
-        let reference = run_faber_binary(&path, &["--device", "reference"]);
+        let reference = run_faber_binary(&path, &["--device", "interpreter"]);
         assert_eq!(reference.status.code(), Some(0), "{reference:?}");
         assert_eq!(reference.stdout, b"salve\n1\nvale\n");
     }
@@ -1643,7 +1643,7 @@ mod default_engine_fallback_tests {
     fn package_runner_traps_print_their_shared_one_line_text() {
         let package = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../corpus/norma/trap-messages/math-shift-overflow");
-        let output = run_faber_binary(&package, &["--device", "reference"]);
+        let output = run_faber_binary(&package, &["--device", "interpreter"]);
         assert_eq!(output.status.code(), Some(70));
         let trap_lines = String::from_utf8_lossy(&output.stderr)
             .lines()

@@ -62,7 +62,7 @@ fast everywhere else. From the repository root:
 ```sh
 cargo build -p faber
 target/debug/faber check corpus/simulations/a2-flood
-target/debug/faber run --device reference corpus/simulations/a2-flood
+target/debug/faber run --device interpreter corpus/simulations/a2-flood
 target/debug/faber run --device cpu --threads 2 corpus/simulations/a2-flood
 target/debug/faber corpus corpus/simulations --target runner --case a2-flood/smoke
 ```

@@ -101,7 +101,7 @@ identical on all three routes.
 
 ## Routes and shape
 
-One source runs on `--device reference` (sequential oracle), `--device
+One source runs on `--device interpreter` (sequential oracle), `--device
 cpu --threads N` and `--device metal`. The device ABI at this compiler
 state admits only lane kernels writing their own coordinate (sequential
 kernels: one mut buffer, no scatters — see GAPS.md), so a move is a

@@ -1,7 +1,7 @@
 use super::run_stats::{
     self, FunctionMetadata, IntrinsicMetadata, PackageMetadata, RunStatsArtifact,
 };
-use radix_mir_runner::{FunctionStats, IntrinsicStats, RunnerStats};
+use radix_mir_values::{FunctionStats, IntrinsicStats, RunnerStats};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -116,7 +116,7 @@ fn run_faber_with_route(package: &Path, flags: &[&str]) -> Output {
     Command::new(faber_binary())
         .arg("run")
         // Host-only statistics fixtures intentionally exercise the reference route.
-        .args(["--device", "reference"])
+        .args(["--device", "interpreter"])
         .args(flags)
         .arg(package)
         .output()
@@ -165,7 +165,7 @@ fn framed_artifact(stdout: &[u8]) -> (Vec<u8>, RunStatsArtifact) {
 #[test]
 fn engine_route_fields_round_trip_host_decline_and_kernel_shape() {
     let artifact = fixture_artifact().with_engine(
-        "runner",
+        "interpreter",
         Some("clif-jit declined: @ cli entry".to_owned()),
         Some(super::run_stats::KernelEngineMetadata {
             engine: "cpu".to_owned(),
@@ -175,7 +175,7 @@ fn engine_route_fields_round_trip_host_decline_and_kernel_shape() {
     );
     let encoded = run_stats::encode(&artifact).expect("encode engine metadata");
     let value: Value = serde_json::from_str(&encoded).expect("engine metadata JSON");
-    assert_eq!(value["host_engine"], "runner");
+    assert_eq!(value["host_engine"], "interpreter");
     assert_eq!(value["decline_reason"], "clif-jit declined: @ cli entry");
     assert_eq!(value["kernel_engine"], "cpu");
     assert_eq!(value["workers"], 4);
@@ -1142,7 +1142,7 @@ fn device_span_stats_appear_only_for_a_spanned_device() {
 /// `span.syncs` and per entry, and one `span.avoidable[]` row per classified
 /// (entry, kind) the run synced. Every field name is pinned, and an artifact
 /// written before the audit (no `syncs`, no `avoidable`) still decodes.
-#[cfg(all(feature = "device-runtime", feature = "runner"))]
+#[cfg(all(feature = "device-runtime", feature = "run"))]
 #[test]
 fn device_span_stats_carry_the_sync_audit_schema() {
     use faber_cli::package::mir::SpanAvoidable;

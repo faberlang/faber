@@ -3,7 +3,7 @@
 //! This is a focused runtime proof, not an emitted-text assertion. Node and
 //! strict tsc are required; unavailable tools must fail rather than skip it.
 
-#![cfg(all(feature = "hir-ts", feature = "runner"))]
+#![cfg(all(feature = "hir-ts", feature = "run"))]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -41,19 +41,20 @@ fn output(command: &mut Command) -> Output {
         .expect("spawn list-search proof subprocess")
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 #[ignore = "toolchain test: spawns node, tsc; run with scripta/toolchain-tests"]
 fn ts_list_search_matches_runner_and_full_suite_stdout() {
     let root = repository();
     let runner = output(
         Command::new(env!("CARGO_BIN_EXE_faber"))
-            .args(["run", "--device", "reference"])
+            .args(["run", "--device", "interpreter"])
             .arg(root.join("corpus").join("reference").join(CASE))
             .current_dir(&root),
     );
     assert!(runner.status.success(), "runner failed: {runner:?}");
     assert_eq!(
-        runner.stderr, b"engine: runner (explicit reference)\n",
+        runner.stderr, b"engine: interpreter\n",
         "the explicit route receipt is separate from program diagnostics"
     );
 

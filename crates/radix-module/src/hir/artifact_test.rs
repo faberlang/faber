@@ -2293,7 +2293,7 @@ fn hir_artifact_round_trip_acceptance() {
     }
 }
 
-#[cfg(all(feature = "runner", feature = "hir-rust"))]
+#[cfg(all(feature = "interpreter", feature = "hir-rust"))]
 #[test]
 fn runtime_tensor_shape_boundary_survives_fhir_round_trip_and_recovers() {
     use crate::codegen::{Target, generate_from_analyzed};

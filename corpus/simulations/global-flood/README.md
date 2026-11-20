@@ -119,7 +119,7 @@ From the repository root:
 cargo build -p faber
 target/debug/faber run corpus/simulations/global-flood
 target/debug/faber run --device cpu --threads 4 corpus/simulations/global-flood
-target/debug/faber run --device reference corpus/simulations/global-flood
+target/debug/faber run --device interpreter corpus/simulations/global-flood
 target/debug/faber corpus corpus/simulations --target runner --case global-flood/smoke
 python3 corpus/simulations/global-flood/reference/global_reference.py
 ```
@@ -128,7 +128,7 @@ The default device is the multi-threaded CPU (`[device]` in `faber.toml`;
 half the cores unless `--threads N`). Metal and WGSL have no f64.
 
 The 20-step cell-by-cell check against the independent Python solver (the
-unit-5 oracle; `--device reference` gives the same dump bit for bit):
+unit-5 oracle; `--device interpreter` gives the same dump bit for bit):
 
 ```sh
 target/debug/faber run corpus/simulations/global-flood/refcheck > /tmp/refcheck.txt
@@ -153,7 +153,7 @@ target/debug/faber run corpus/simulations/global-flood/w2probe > /tmp/w2.txt
 python3 corpus/simulations/global-flood/reference/w2_probe.py /tmp/w2.txt
 ```
 
-For the `--device reference` leg set `W2_NMAX` to 16 in
+For the `--device interpreter` leg set `W2_NMAX` to 16 in
 `w2probe/src/main.fab` first (the interpreter needs about five minutes for
 C16 and would take hours for C32/C64); its C16 dump is bit-identical to
 the cpu device's.

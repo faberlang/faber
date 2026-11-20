@@ -243,7 +243,7 @@ the perf work, not a decision for the build.
 | --- | --- |
 | `cargo build -p faber` (cold, fresh worktree) | 52 s |
 | C8 rung 0, `--device cpu` | 3.4 s |
-| C8 rung 0, `--device reference` | 1.2 s |
+| C8 rung 0, `--device interpreter` | 1.2 s |
 | C64 rung 0, `--device cpu` | 3.6 s |
 | C256 rung 0, `--device cpu` | 4.9 s |
 | `faber corpus corpus/simulations --target runner --case global-flood/smoke` | 1.2 s |

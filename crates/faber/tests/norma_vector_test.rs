@@ -79,6 +79,7 @@ fn run_faber(args: &[&str]) -> (String, String, bool) {
     (stdout, stderr, status.success())
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn vector_ops_run() {
     let dir = temp_dir("vector-all");
@@ -88,7 +89,7 @@ fn vector_ops_run() {
     let (stdout, stderr, ok) = run_faber(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         probe.to_str().expect("utf8 probe path"),
     ]);
 

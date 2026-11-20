@@ -31,19 +31,19 @@ jobs:
         run: |
           set +e
           code=0
-          : > corpus-runner.jsonl
+          : > corpus-clif-jit.jsonl
           for suite in corpus/reference corpus/product corpus/simulations; do
-            target/release/faber corpus "$suite" --target runner > corpus-runner-part.jsonl || code=1
-            jq -c 'select(.type=="summary" or (.type=="case" and .status!="pass")) | if .type=="summary" then . else {case,status,reason} end' corpus-runner-part.jsonl
-            cat corpus-runner-part.jsonl >> corpus-runner.jsonl
+            target/release/faber corpus "$suite" --target clif-jit > corpus-clif-jit-part.jsonl || code=1
+            jq -c 'select(.type=="summary" or (.type=="case" and .status!="pass")) | if .type=="summary" then . else {case,status,reason} end' corpus-clif-jit-part.jsonl
+            cat corpus-clif-jit-part.jsonl >> corpus-clif-jit.jsonl
           done
           exit $code
       - name: Upload runner corpus results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: corpus-runner-${{ matrix.os }}
-          path: corpus-runner.jsonl
+          name: corpus-clif-jit-${{ matrix.os }}
+          path: corpus-clif-jit.jsonl
           if-no-files-found: warn
       - name: Faber round trip
         if: always()

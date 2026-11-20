@@ -2,7 +2,7 @@
 //! the runner; unsupported shapes decline before any program output or effects.
 //! Corpus exempla and smaller fixtures prove the same boundary independently.
 
-#![cfg(all(feature = "runner", feature = "mir-clif"))]
+#![cfg(all(feature = "run", feature = "mir-clif"))]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,8 +23,8 @@ fn with_empty_entry(source: &Path) -> (tempfile::TempDir, PathBuf) {
 
 fn run(source: &Path, engine: &str) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
-    command.args(["run", "--device", "reference"]);
-    if engine != "runner" {
+    command.args(["run", "--device", "interpreter"]);
+    if engine != "interpreter" {
         command.args(["--target", engine]);
     }
     command
@@ -102,6 +102,7 @@ fn assert_refused(source: &Path, shape: &str) {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_tensor_matmul_matches_the_runner_on_the_jit() {
     let case = "method/tensor/arithmetic-matmul";
@@ -109,7 +110,7 @@ fn corpus_tensor_matmul_matches_the_runner_on_the_jit() {
         .join("corpus")
         .join("reference")
         .join(format!("{case}.fab"));
-    let runner = run(&source, "runner");
+    let runner = run(&source, "interpreter");
     assert_eq!(runner.status.code(), Some(0), "{case}: runner succeeds");
     assert_eq!(runner.stdout, golden(case), "{case}: runner oracle");
     let jit = Command::new(env!("CARGO_BIN_EXE_faber"))
@@ -122,6 +123,7 @@ fn corpus_tensor_matmul_matches_the_runner_on_the_jit() {
     assert_eq!(jit.stdout, runner.stdout, "{case}: jit matches the runner");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_tensor_methods_match_the_runner_on_clif_jit() {
     for case in [
@@ -138,7 +140,7 @@ fn corpus_tensor_methods_match_the_runner_on_clif_jit() {
         "method/tensor/store-exact-intermediate",
     ] {
         let source = root().join("corpus/reference").join(format!("{case}.fab"));
-        let runner = run(&source, "runner");
+        let runner = run(&source, "interpreter");
         assert_eq!(
             runner.status.code(),
             Some(0),
@@ -151,6 +153,7 @@ fn corpus_tensor_methods_match_the_runner_on_clif_jit() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_optional_parameter_omissions_match_the_runner() {
     for (case, stdout) in [
@@ -164,7 +167,7 @@ fn corpus_optional_parameter_omissions_match_the_runner() {
             .join("corpus")
             .join("reference")
             .join(format!("{case}.fab"));
-        let runner = run(&source, "runner");
+        let runner = run(&source, "interpreter");
         let jit = run(&source, "clif-jit");
         assert_eq!(runner.status.code(), Some(0), "{case}: runner succeeds");
         assert_eq!(jit.status.code(), Some(0), "{case}: clif-jit succeeds");
@@ -176,6 +179,7 @@ fn corpus_optional_parameter_omissions_match_the_runner() {
 
 // The device routes run through the device runtime; a build without it (the public export)
 // sends `--device` to the runner and refuses kernel programs, so there is no route to compare.
+#[cfg(feature = "interpreter")]
 #[cfg(feature = "device-runtime")]
 #[test]
 fn wrapping_u64_host_arithmetic_matches_every_available_device_route() {
@@ -185,7 +189,7 @@ fn wrapping_u64_host_arithmetic_matches_every_available_device_route() {
         .join("reference")
         .join(format!("{case}.fab"));
     let expected = golden(case);
-    let reference = run(&source, "runner");
+    let reference = run(&source, "interpreter");
     assert_eq!(reference.status.code(), Some(0), "reference: {reference:?}");
     assert_eq!(reference.stdout, expected, "reference oracle");
 
@@ -200,6 +204,7 @@ fn wrapping_u64_host_arithmetic_matches_every_available_device_route() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_b64_to_u64_conversion_matches_runner_above_signed_range() {
     let case = "conversio/bits/bits-scalar-conversion";
@@ -207,7 +212,7 @@ fn corpus_b64_to_u64_conversion_matches_runner_above_signed_range() {
         .join("corpus")
         .join("reference")
         .join(format!("{case}.fab"));
-    let runner = run(&source, "runner");
+    let runner = run(&source, "interpreter");
     let jit = run(&source, "clif-jit");
     let expected = golden(case);
     assert_eq!(runner.status.code(), Some(0), "{case}: runner succeeds");
@@ -216,6 +221,7 @@ fn corpus_b64_to_u64_conversion_matches_runner_above_signed_range() {
     assert_eq!(jit.stdout, runner.stdout, "{case}: CLIF JIT matches runner");
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
     for (case, shape, status, stdout) in [
@@ -236,7 +242,7 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
             .join("corpus")
             .join("reference")
             .join(format!("{case}.fab"));
-        let runner = run(&source, "runner");
+        let runner = run(&source, "interpreter");
         assert_eq!(runner.status.code(), Some(status), "{case}: {runner:?}");
         let expected = if stdout.is_empty() {
             golden(case)
@@ -247,7 +253,7 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
         assert_refused(&source, shape);
     }
     let source = root().join("corpus/reference/type/itera-ex-air-rank1/itera-ex-air-rank1.fab");
-    let runner = run(&source, "runner");
+    let runner = run(&source, "interpreter");
     // Some runner builds now accept this AIR-only exemplar. The remaining listed lowering gaps
     // above still prove the refusal boundary; this case applies only where the runner declines it.
     if runner.status.success() {
@@ -278,6 +284,7 @@ fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_unwrap_and_inf_boxing_match_the_runner() {
     for (case, status) in [
@@ -291,7 +298,7 @@ fn corpus_unwrap_and_inf_boxing_match_the_runner() {
             .join("corpus")
             .join("reference")
             .join(format!("{case}.fab"));
-        let runner = run(&source, "runner");
+        let runner = run(&source, "interpreter");
         let jit = run(&source, "clif-jit");
         assert_eq!(runner.status.code(), Some(status), "{case}: {runner:?}");
         assert_eq!(jit.status.code(), Some(status), "{case}: {jit:?}");
@@ -301,6 +308,7 @@ fn corpus_unwrap_and_inf_boxing_match_the_runner() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn modular_division_traps_match_the_runner_diagnostic() {
     for case in [
@@ -311,7 +319,7 @@ fn modular_division_traps_match_the_runner_diagnostic() {
             .join("corpus/behavior/modular-word")
             .join(case)
             .join("main.fab");
-        let runner = run(&source, "runner");
+        let runner = run(&source, "interpreter");
         let jit = run(&source, "clif-jit");
         assert_eq!(runner.status.code(), Some(70), "{case}: {runner:?}");
         assert_eq!(jit.status.code(), runner.status.code(), "{case}: {jit:?}");
@@ -329,13 +337,14 @@ fn modular_division_traps_match_the_runner_diagnostic() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn entryless_programs_are_rejected_like_the_runner() {
     for source in [
         root().join("corpus/behavior/omitte/runner-rejects-omitte-without-incipit/main.fab"),
         root().join("corpus/reference/annotation/cape/receptio-air.fab"),
     ] {
-        let runner = run(&source, "runner");
+        let runner = run(&source, "interpreter");
         let jit = run(&source, "clif-jit");
         assert_eq!(runner.status.code(), Some(70), "{source:?}: {runner:?}");
         assert_eq!(
@@ -358,6 +367,7 @@ fn entryless_programs_are_rejected_like_the_runner() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn jit_specific_pins_preserve_correct_display_and_air_support() {
     for case in [
@@ -392,7 +402,7 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
         } else {
             assert!(jit.stdout.is_empty(), "{case}: declaration-only");
         }
-        let runner = run(&source, "runner");
+        let runner = run(&source, "interpreter");
         if case == "operator-group/conversion/conversio-lista-to-octeti" {
             assert_eq!(runner.status.code(), Some(0));
             assert_eq!(
@@ -406,6 +416,7 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn small_i64_edge_range_loop_matches_the_runner() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -415,7 +426,7 @@ fn small_i64_edge_range_loop_matches_the_runner() {
         "main {\n    print \"before\"\n    mut int n ← 0\n    for range 9223372036854775800…9223372036854775807 let i {\n        n ← n + 1\n    }\n    print n\n}\n",
     )
     .expect("fixture");
-    let runner = run(&path, "runner");
+    let runner = run(&path, "interpreter");
     let jit = run(&path, "clif-jit");
     assert_eq!(runner.status.code(), Some(0), "{runner:?}");
     assert_eq!(jit.status.code(), Some(0), "{jit:?}");
@@ -426,6 +437,7 @@ fn small_i64_edge_range_loop_matches_the_runner() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn small_optional_parameter_omissions_match_the_runner() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -443,7 +455,7 @@ fn small_optional_parameter_omissions_match_the_runner() {
     ] {
         let path = dir.path().join(format!("{name}.fab"));
         fs::write(&path, source).expect("fixture");
-        let runner = run(&path, "runner");
+        let runner = run(&path, "interpreter");
         let jit = run(&path, "clif-jit");
         assert_eq!(runner.status.code(), Some(0), "{name}: runner succeeds");
         assert_eq!(jit.status.code(), Some(0), "{name}: clif-jit succeeds");
@@ -473,6 +485,7 @@ fn small_unsupported_programs_decline_before_even_the_first_print() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn small_unwrap_and_open_integer_programs_preserve_output_and_abort() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -492,7 +505,7 @@ fn small_unwrap_and_open_integer_programs_preserve_output_and_abort() {
     ] {
         let path = dir.path().join(format!("{name}.fab"));
         fs::write(&path, source).expect("fixture");
-        let runner = run(&path, "runner");
+        let runner = run(&path, "interpreter");
         let jit = run(&path, "clif-jit");
         assert_eq!(runner.status.code(), Some(status), "{name}: {runner:?}");
         assert_eq!(jit.status.code(), Some(status), "{name}: {jit:?}");
@@ -561,6 +574,7 @@ fn cursor_conversation_shape_and_numeric_corpus_rows_execute_natively() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn literal_cursor_and_tensor_view_behaviors_match_reference_execution() {
     for (case, expected) in [
@@ -584,7 +598,7 @@ fn literal_cursor_and_tensor_view_behaviors_match_reference_execution() {
         let source = root().join("corpus/behavior").join(case).join("main.fab");
         // The borrow-region cases are check-only semantic fixtures. Run their
         // bodies here as well, so admission cannot stand in for runtime proof.
-        let runner = run(&source, "runner");
+        let runner = run(&source, "interpreter");
         let jit = run(&source, "clif-jit");
         assert_eq!(runner.status.code(), Some(0), "{case}: {runner:?}");
         assert_eq!(jit.status.code(), Some(0), "{case}: {jit:?}");
@@ -608,6 +622,7 @@ fn effectful_and_infinite_cursors_still_decline_before_execution() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn projected_decimals_compare_with_floats_without_rounding_them_to_d64() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -617,7 +632,7 @@ fn projected_decimals_compare_with_floats_without_rounding_them_to_d64() {
         "main {\n    let list<d64> xs ← [0.1, -0.1, 0.0]\n    let f64 positive ← 0.1\n    let f64 negative ← -0.1\n    let f64 tiny ← 0.000000000001\n    let f64 huge ← 1e100\n    print xs[0] ≺ positive\n    print positive ≻ xs[0]\n    print xs[0] ≅ positive\n    print positive ≅ xs[0]\n    print xs[1] ≻ negative\n    print negative ≺ xs[1]\n    print xs[2] ≺ tiny\n    print tiny ≻ xs[2]\n    print xs[0] ≺ huge\n    print huge ≻ xs[0]\n    print xs[0] ≤ positive\n    print positive ≥ xs[0]\n    print xs[0] ≥ positive\n    print positive ≤ xs[0]\n}\n",
     )
     .expect("fixture");
-    let runner = run(&path, "runner");
+    let runner = run(&path, "interpreter");
     let jit = run(&path, "clif-jit");
     assert_eq!(runner.status.code(), Some(0), "{runner:?}");
     assert_eq!(jit.status.code(), Some(0), "{jit:?}");
@@ -628,11 +643,12 @@ fn projected_decimals_compare_with_floats_without_rounding_them_to_d64() {
     assert_eq!(jit.stdout, runner.stdout);
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn exact_decimal_float_order_matches_the_behavior_oracle() {
     let source =
         root().join("corpus/behavior/exact-integer/decimal-float-comparison-is-exact/main.fab");
-    let runner = run(&source, "runner");
+    let runner = run(&source, "interpreter");
     let jit = run(&source, "clif-jit");
     assert_eq!(runner.status.code(), Some(0), "{runner:?}");
     assert_eq!(jit.status.code(), Some(0), "{jit:?}");
@@ -640,6 +656,7 @@ fn exact_decimal_float_order_matches_the_behavior_oracle() {
     assert_eq!(jit.stdout, b"verum\nfalsum\nfalsum\nverum\n");
 }
 
+#[cfg(feature = "interpreter")]
 /// Exercise the actual programs, including cases whose corpus metadata is check-only.
 #[test]
 fn tensor_behavior_programs_match_the_reference_runner() {
@@ -667,7 +684,7 @@ fn tensor_behavior_programs_match_the_reference_runner() {
         "corpus/behavior/tensor/tensor-store-narrowing-traps-at-the-store/main.fab",
     ] {
         let source = root().join(case);
-        let runner = run(&source, "runner");
+        let runner = run(&source, "interpreter");
         let jit = run(&source, "clif-jit");
         assert_eq!(jit.status.code(), runner.status.code(), "{case}: {jit:?}");
         assert_eq!(jit.stdout, runner.stdout, "{case}: native output parity");

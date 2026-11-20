@@ -4,7 +4,7 @@
 //! The words come from `radix_runtime_contract::trap::text`, shared by both
 //! lanes. Programs cover collection checks, arithmetic, checked stores,
 //! runtime shape checks and a package-raised trap. The test runs each on the
-//! runner (`faber run --device reference`) and as a clif native binary
+//! runner (`faber run --device interpreter`) and as a clif native binary
 //! (`faber build -t clif`, which builds the `runtime/clif` archive on first use).
 //! It compares all program stderr bytes, removing only the runner's route receipt.
 //!
@@ -15,7 +15,7 @@
 //! appended to a progress log under `CARGO_TARGET_TMPDIR` that survives even
 //! an external kill of the whole process group.
 
-#![cfg(all(feature = "runner", feature = "mir-clif", feature = "device-runtime"))]
+#![cfg(all(feature = "run", feature = "mir-clif", feature = "device-runtime"))]
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
@@ -376,14 +376,14 @@ fn spawn_in_own_group(_command: &mut Command) {}
 fn run_on_runner(source: &Path, case: &str, budget: &Budget) -> (Option<i32>, Vec<u8>) {
     let output = run_bounded(
         Command::new(env!("CARGO_BIN_EXE_faber"))
-            .args(["run", "--device", "reference"])
+            .args(["run", "--device", "interpreter"])
             .arg(source),
         case,
         "runner run",
         budget,
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let receipt = "engine: runner (explicit reference)\n";
+    let receipt = "engine: interpreter\n";
     assert!(
         stderr.starts_with(receipt),
         "{case}: explicit reference route receipt missing: {stderr}"

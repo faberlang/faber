@@ -31,7 +31,7 @@
 //! layer. See `faber`'s test command for product orchestration and `radix_mir_runner::Host`
 //! for the execution-effect boundary.
 
-#![cfg(feature = "runner")]
+#![cfg(feature = "interpreter")]
 
 #[cfg(test)]
 #[path = "mod_test.rs"]

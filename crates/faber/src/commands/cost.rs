@@ -178,7 +178,7 @@ pub(crate) struct CostSpanJson {
 ///
 /// Writes pretty JSON or human text to stdout. Configuration/lowering diagnostics determine the
 /// failure status; JSON serialization failure exits with `SOFTWARE`. Extra inputs are not visited.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 pub(super) fn cmd_cost(args: &CostArgs) {
     if args.input.is_empty() || args.input[0] == "-" {
         eprintln!("error: package cost requires a path input");
@@ -219,7 +219,7 @@ pub(super) fn cmd_cost(args: &CostArgs) {
 }
 
 /// Refuse cost reporting with `UNAVAILABLE` when package MIR support is not compiled in.
-#[cfg(not(feature = "runner"))]
+#[cfg(not(feature = "run"))]
 pub(super) fn cmd_cost(_args: &CostArgs) {
     super::exit_runner_feature_unavailable("cost");
 }
@@ -239,7 +239,7 @@ pub(super) fn cmd_cost(_args: &CostArgs) {
 /// Returns diagnostics for package/locale discovery, analysis, qualification, CLI planning,
 /// linking, specialization, device configuration, or MIR lowering/validation. Reads package
 /// sources and may evaluate compile-time expressions, but does not print or execute the entry.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 pub(crate) fn cost_report_for_input(
     input: &Path,
     locale: Option<&str>,

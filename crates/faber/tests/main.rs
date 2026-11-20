@@ -47,21 +47,27 @@ mod norma_examples_check_test;
 mod norma_integration_check_test;
 mod norma_module_check_test;
 mod norma_sorted_map_test;
+#[cfg(feature = "interpreter")]
 mod norma_trap_message_test;
+#[cfg(feature = "interpreter")]
 mod norma_value_missing_key_test;
 mod norma_vector_test;
 mod public_cut_target_gate_test;
 mod reduction_jit_test;
+#[cfg(feature = "interpreter")]
 mod run_default_engine_test;
 mod run_host_tensor_jit_test;
+#[cfg(feature = "interpreter")]
 mod run_integration_test;
 mod run_target_test;
 mod runtime_rowops_source;
+#[cfg(feature = "interpreter")]
 mod runtime_size_witness_test;
 mod rust_self_output_lane_test;
 mod target_gate_message_test;
 #[cfg(feature = "mir-wgsl")]
 mod target_matrix_table_test;
 mod tensor_lift_jit_test;
+#[cfg(feature = "interpreter")]
 mod trap_text_parity_test;
 mod ts_list_search_parity_test;

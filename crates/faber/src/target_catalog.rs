@@ -116,9 +116,9 @@ pub enum FaberCliTarget {
     ClifJit,
 
     /// The MIR interpreter's legacy artifact spelling, retained so `build` and `emit` can refuse it
-    /// by name. Source `run` selects interpretation with `--device reference` instead.
-    #[value(name = "runner", hide = true)]
-    Runner,
+    /// by name. Source `run` selects interpretation with `--device interpreter` instead.
+    #[value(name = "interpreter", hide = true)]
+    Interpreter,
 
     /// Legacy source-backed MIR package artifact runtime.
     #[value(name = "scena", hide = true)]
@@ -143,18 +143,18 @@ impl FaberCliTarget {
     }
 
     /// Whether this spelling names an engine that runs in memory and has no build or emit output:
-    /// `clif-jit` (Cranelift, in this process) and the legacy `runner` spelling (the MIR
+    /// `clif-jit` (Cranelift, in this process) and the `interpreter` spelling (the MIR
     /// interpreter). `build` and `emit` refuse both by name; source `run` selects the interpreter
-    /// with `--device reference`.
+    /// with `--device interpreter`.
     pub fn is_in_memory_engine(self) -> bool {
-        matches!(self, Self::ClifJit | Self::Runner)
+        matches!(self, Self::ClifJit | Self::Interpreter)
     }
 
     /// Map this spelling to compiler identity without checking availability or input policy.
     ///
     /// Every spelling maps, including the engine-only ones: `clif-jit`
     /// lowers exactly as `clif` does (the difference is the execution
-    /// route), and `runner` maps onto the MIR interpreter target. Callers
+    /// route), and `interpreter` maps onto the MIR interpreter target. Callers
     /// that produce artifacts must refuse those two spellings first
     /// (`is_in_memory_engine`); the mapping itself does not guard them.
     pub fn to_radix(self) -> Target {
@@ -183,7 +183,7 @@ impl FaberCliTarget {
             FaberCliTarget::MirClif | FaberCliTarget::ClifJit => Target::MirClif,
             // Artifact commands reject engine spellings before this total mapping. Keep the
             // interpreter identity distinct from the compiled Cranelift target above.
-            FaberCliTarget::Runner => Target::MirStepper,
+            FaberCliTarget::Interpreter => Target::MirStepper,
             FaberCliTarget::MirScena => Target::MirScena,
             FaberCliTarget::MirFmir => Target::MirFmir,
             FaberCliTarget::MirFmirBinary => Target::MirFmirBinary,
@@ -220,7 +220,7 @@ pub fn faber_target_row_specs() -> Result<Vec<FaberTargetRowSpec>, String> {
     for variant in FaberCliTarget::value_variants() {
         if matches!(
             variant,
-            FaberCliTarget::MirScena | FaberCliTarget::ClifJit | FaberCliTarget::Runner
+            FaberCliTarget::MirScena | FaberCliTarget::ClifJit | FaberCliTarget::Interpreter
         ) {
             // Execution engines are not additional emit products. A plain run can try JIT and
             // fall back to interpretation before execution; neither deserves a separate emit row.

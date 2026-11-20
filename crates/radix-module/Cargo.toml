@@ -86,13 +86,13 @@ metal = "0.33"
 
 [features]
 default = ["full-targets"]
-full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "runner"]
+full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "interpreter"]
 hir-faber = ["dep:radix-hir-faber", "radix-target/hir-faber"]
 hir-fhir = ["mir-core", "dep:radix-hir-fhir", "radix-target/hir-fhir", "radix-semantic/hir-fhir"]
 mir-fmir = ["mir-core"]
 mir-clif = ["mir-core", "dep:radix-mir-clif", "radix-target/mir-clif"]
 mir-core = ["dep:radix-mir", "dep:radix-mir-lower"]
-runner = ["mir-core"]
+interpreter = ["mir-core"]
 test-support = ["dep:tempfile"]
 hir-c = ["dep:radix-hir-c", "radix-target/hir-c"]
 

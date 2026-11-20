@@ -3,7 +3,7 @@
 //! The LLVM host toolchain is required: a successful source build alone cannot
 //! prove that a handler sees mutations made by a failing sibling function.
 
-#![cfg(all(feature = "mir-llvm", feature = "runner"))]
+#![cfg(all(feature = "mir-llvm", feature = "run"))]
 
 use std::fs;
 use std::process::{Command, Output, Stdio};
@@ -15,6 +15,7 @@ fn output(command: &mut Command) -> Output {
         .expect("spawn parity subprocess")
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 #[ignore = "toolchain test: spawns clang, llvm-as; run with scripta/toolchain-tests"]
 fn llvm_host_failable_mut_state_matches_runner() {
@@ -45,14 +46,14 @@ fn llvm_host_failable_mut_state_matches_runner() {
     .into_bytes();
     let runner = output(
         Command::new(env!("CARGO_BIN_EXE_faber"))
-            .args(["run", "--device", "reference"])
+            .args(["run", "--device", "interpreter"])
             .arg(&package)
             .current_dir(dir.path()),
     );
     assert!(runner.status.success(), "runner failed: {runner:?}");
     assert_eq!(runner.stdout, expected, "runner stdout");
     assert_eq!(
-        runner.stderr, b"engine: runner (explicit reference)\n",
+        runner.stderr, b"engine: interpreter\n",
         "the explicit route receipt is separate from the program's empty stderr"
     );
 

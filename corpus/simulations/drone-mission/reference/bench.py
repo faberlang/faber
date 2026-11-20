@@ -225,7 +225,7 @@ def main():
         sim_root = HERE.parent
         print("== faber routes: golden process (interpreter + release Rust)")
         runner_row, _ = faber_seconds(
-            faber, [faber, "run", "--device", "reference", str(sim_root)],
+            faber, [faber, "run", "--device", "interpreter", str(sim_root)],
             a.reps, a.warmup, str(sim_root))
         print_row("runner route (interpreter, whole process)", runner_row)
 
@@ -301,7 +301,7 @@ def main():
             reference_reps = max(3, a.reps // 5)
             for mode, label in modes:
                 row, kernel = faber_seconds(
-                    faber, [faber, "run", "--device", "reference", sweep,
+                    faber, [faber, "run", "--device", "interpreter", sweep,
                             "--", str(mode), "1"],
                     reference_reps, 1, str(sim_root))
                 note = f"  kernel median {kernel['median']:.2f} ms" if kernel else ""

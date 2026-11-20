@@ -5,7 +5,7 @@
 //! or a normalized diagnostic, and pin outcomes so two broken routes cannot
 //! pass merely by agreeing.
 
-#![cfg(all(feature = "mir-llvm", feature = "runner"))]
+#![cfg(all(feature = "mir-llvm", feature = "run"))]
 
 use std::fs;
 use std::process::{Command, Output, Stdio};
@@ -24,6 +24,7 @@ fn output(command: &mut Command) -> Output {
         .expect("spawn parity subprocess")
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 #[ignore = "toolchain test: spawns clang, llvm-as; run with scripta/toolchain-tests"]
 fn llvm_host_traps_and_exits_match_the_runner() {
@@ -101,7 +102,7 @@ fn llvm_host_traps_and_exits_match_the_runner() {
         .expect("write parity source");
         let runner = output(
             Command::new(env!("CARGO_BIN_EXE_faber"))
-                .args(["run", "--device", "reference"])
+                .args(["run", "--device", "interpreter"])
                 .arg(&source)
                 .current_dir(dir.path()),
         );
@@ -123,7 +124,7 @@ fn llvm_host_traps_and_exits_match_the_runner() {
         );
         let runner_stderr = runner
             .stderr
-            .strip_prefix(b"engine: runner (explicit reference)\n")
+            .strip_prefix(b"engine: interpreter\n")
             .unwrap_or_else(|| panic!("runner route receipt missing: {runner:?}"));
         assert_eq!(
             runner_stderr,
