@@ -264,17 +264,14 @@ incipit {
 }
 "#,
     );
-    let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
     let expected = "[222, 173]\n[]\n[0xde, 0xad]\n0xde\n";
-    assert_eq!(runner.status, Some(0), "runner stderr: {}", runner.stderr);
-    assert_eq!(runner.stdout, expected, "runner output");
+    assert_eq!(jit.status, Some(0), "clif-jit stderr: {}", jit.stderr);
     assert_eq!(
         jit.stdout, expected,
         "clif-jit output; stderr: {}",
         jit.stderr
     );
-    assert_eq!(jit.status, runner.status, "exit status");
 }
 
 #[test]
@@ -297,12 +294,9 @@ main {
 }
 "#,
     );
-    let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
-    assert_eq!(runner.status, Some(0), "runner: {runner:?}");
-    assert_eq!(runner.stdout, "32\n", "runner oracle");
-    assert_eq!(jit.status, runner.status, "clif-jit: {jit:?}");
-    assert_eq!(jit.stdout, runner.stdout, "digest and catch output");
+    assert_eq!(jit.status, Some(0), "clif-jit: {jit:?}");
+    assert_eq!(jit.stdout, "32\n", "digest and catch output");
 }
 
 #[test]
@@ -453,13 +447,10 @@ fn describe(IoFault fault) → string {
 }
 "#,
     );
-    let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
     let expected = "proof-ok\nproof-ok\ntrue\ncaught: io exit 3\ncaught run: io exit 3\nproof-ok\nproof-ok\ncaught: wire io exit 3\ncaught local: wire io exit 3\n";
-    assert_eq!(runner.status, Some(0), "runner: {runner:?}");
-    assert_eq!(runner.stdout, expected, "runner output is the oracle");
-    assert_eq!(jit.status, runner.status, "clif-jit: {jit:?}");
-    assert_eq!(jit.stdout, runner.stdout, "imported error payload output");
+    assert_eq!(jit.status, Some(0), "clif-jit: {jit:?}");
+    assert_eq!(jit.stdout, expected, "imported error payload output");
 }
 
 #[cfg(feature = "interpreter")]

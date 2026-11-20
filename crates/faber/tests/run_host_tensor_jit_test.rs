@@ -80,7 +80,7 @@ fn host_tensor_create_get_set_and_sum_matches_reference() {
 }
 
 #[test]
-fn vector_to_tensor_conversion_matches_reference() {
+fn vector_to_tensor_conversion_prints_its_values() {
     let dir = tempfile::tempdir().expect("scratch");
     let path = dir.path().join("vector-tensor.fab");
     fs::write(
@@ -93,35 +93,24 @@ fn vector_to_tensor_conversion_matches_reference() {
 "#,
     )
     .expect("write vector-to-tensor program");
-    let reference = faber()
-        .args(["run", "--device", "interpreter"])
-        .arg(&path)
-        .output()
-        .expect("run reference");
     let jit = faber()
         .args(["run", "--target", "clif-jit", "--device", "cpu"])
         .arg(&path)
         .output()
         .expect("run CLIF JIT");
     assert!(
-        reference.status.success(),
-        "reference: {}",
-        String::from_utf8_lossy(&reference.stderr)
-    );
-    assert!(
         jit.status.success(),
         "CLIF JIT: {}",
         String::from_utf8_lossy(&jit.stderr)
     );
-    assert_eq!(reference.stdout, b"[1.0, 2.0, 3.0]\n");
-    assert_eq!(jit.stdout, reference.stdout);
+    assert_eq!(jit.stdout, b"[1.0, 2.0, 3.0]\n");
 }
 
 /// BF16 cells must be rounded before the shared transport sees them. These values include
 /// both tie directions, values needing rounding, a signed value and an arithmetic store;
 /// exact dyadics alone (as in the GEMV proof) would hide an F32-only carrier bug.
 #[test]
-fn bf16_host_tensor_stores_and_flat_lists_match_reference() {
+fn bf16_host_tensor_stores_and_flat_lists_round_at_the_store() {
     let dir = tempfile::tempdir().expect("scratch");
     let path = dir.path().join("bf16.fab");
     fs::write(
@@ -162,22 +151,11 @@ fn bf16_host_tensor_stores_and_flat_lists_match_reference() {
         .arg(&path)
         .output()
         .expect("run BF16 JIT");
-    let reference = faber()
-        .args(["run", "--device", "interpreter"])
-        .arg(&path)
-        .output()
-        .expect("run BF16 reference");
     assert!(
         jit.status.success(),
         "JIT: {}",
         String::from_utf8_lossy(&jit.stderr)
     );
-    assert!(
-        reference.status.success(),
-        "reference: {}",
-        String::from_utf8_lossy(&reference.stderr)
-    );
-    assert_eq!(jit.stdout, reference.stdout, "BF16 store rounding");
     assert_eq!(
         jit.stdout,
         b"[0.100097656, 256.0, 1.0, 1.015625, -0.100097656, 0.30078125, 0.0, 0.0, inf, -inf, NaN, -0.0]\n[0.100097656, 1.0, 1.015625]\n2.1157227\n[0.100097656, 0.100097656, 0.100097656]\n[0.100097656, 1.0, 1.015625]\n[256.0, 256.0, 256.0]\n"
@@ -185,7 +163,7 @@ fn bf16_host_tensor_stores_and_flat_lists_match_reference() {
 }
 
 #[test]
-fn sparse_tensor_aliases_copies_and_zero_extents_match_reference() {
+fn sparse_tensor_aliases_copies_and_zero_extents_print_their_values() {
     let dir = tempfile::tempdir().expect("scratch");
     let path = dir.path().join("sparse.fab");
     fs::write(
@@ -215,19 +193,12 @@ fn sparse_tensor_aliases_copies_and_zero_extents_match_reference() {
 "#,
     )
     .expect("write sparse alias program");
-    let reference = faber()
-        .args(["run", "--device", "interpreter"])
-        .arg(&path)
-        .output()
-        .expect("run sparse reference");
     let jit = faber()
         .args(["run", "--target", "clif-jit", "--device", "cpu"])
         .arg(&path)
         .output()
         .expect("run sparse JIT");
-    assert!(reference.status.success(), "reference: {reference:?}");
     assert!(jit.status.success(), "JIT: {jit:?}");
-    assert_eq!(jit.stdout, reference.stdout);
     assert_eq!(
         jit.stdout,
         b"[0.0, 4.0, 0.0] [0.0, 4.0, 0.0] 7.0 4.0\n0 1\n-9 1\n[2, 0, 3] 0 3 0\n[] 1 0 0\n"

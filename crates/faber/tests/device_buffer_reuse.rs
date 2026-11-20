@@ -167,17 +167,8 @@ fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-fn assert_cpu_matches_reference(label: &str, source: &str, expected: &str) {
+fn assert_cpu_matches_expected(label: &str, source: &str, expected: &str) {
     let (_directory, source_path) = source_file(label, source);
-    let reference = run_faber(&source_path, "interpreter", &[]);
-    assert!(
-        reference.status.success(),
-        "{label}: reference run failed:\n{}",
-        String::from_utf8_lossy(&reference.stderr)
-    );
-    let reference_stdout = stdout(&reference);
-    assert_eq!(reference_stdout, expected, "{label}: reference result");
-
     for (threads, partitions) in [("1", "1"), ("4", "3")] {
         let cpu = run_faber(
             &source_path,
@@ -190,17 +181,13 @@ fn assert_cpu_matches_reference(label: &str, source: &str, expected: &str) {
             String::from_utf8_lossy(&cpu.stderr)
         );
         let cpu_stdout = stdout(&cpu);
-        assert_eq!(
-            cpu_stdout, reference_stdout,
-            "{label}: CPU/reference result"
-        );
         assert_eq!(cpu_stdout, expected, "{label}: CPU result");
     }
 }
 
 #[test]
 fn cpu_device_u64_tensor_readback_and_literal_format_as_unsigned() {
-    assert_cpu_matches_reference(
+    assert_cpu_matches_expected(
         "u64-unsigned-format",
         U64_UNSIGNED_FORMAT,
         "draw1,16294208416658607535\n11400714819323198485\nstate1,11400714819323198485\ndraw2,7960286522194355700\nstate2,4354685564936845354\n11400714819323198485\nliteral,11400714819323198485\n11400714819323198485\n",
@@ -209,7 +196,7 @@ fn cpu_device_u64_tensor_readback_and_literal_format_as_unsigned() {
 
 #[test]
 fn cpu_device_reuse_preserves_initialized_input_and_source_call_order() {
-    assert_cpu_matches_reference(
+    assert_cpu_matches_expected(
         "ordered-two-kernel-cycle",
         INITIALIZE_AND_REUSE,
         ONE_STEP_EXPECTED,
@@ -218,12 +205,12 @@ fn cpu_device_reuse_preserves_initialized_input_and_source_call_order() {
 
 #[test]
 fn cpu_device_reuse_survives_three_repeated_loop_steps() {
-    assert_cpu_matches_reference("three-loop-steps", THREE_REUSED_STEPS, THREE_STEP_EXPECTED);
+    assert_cpu_matches_expected("three-loop-steps", THREE_REUSED_STEPS, THREE_STEP_EXPECTED);
 }
 
 #[test]
 fn cpu_device_reuse_preserves_call_order_between_independent_roots() {
-    assert_cpu_matches_reference(
+    assert_cpu_matches_expected(
         "independent-roots-call-order",
         INDEPENDENT_KERNEL_ROOTS,
         INDEPENDENT_ROOTS_EXPECTED,

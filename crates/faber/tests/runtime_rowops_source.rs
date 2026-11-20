@@ -60,7 +60,10 @@ fn run(package: &Path, device: &str, directory: &Path) -> String {
     let stats_path = directory.join(format!("{device}.json"));
     let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
     command.args(["run", "--device", device]);
-    if device != "interpreter" {
+    // The sequential references (the CPU device and the interpreter) print only the program's
+    // output; the GPU devices also write the receipt this proof checks.
+    let reference_run = matches!(device, "interpreter" | "cpu");
+    if !reference_run {
         command.arg("--stats-file").arg(&stats_path);
     }
     let mut child = command
@@ -92,7 +95,7 @@ fn run(package: &Path, device: &str, directory: &Path) -> String {
         status.success(),
         "{device}: faber run failed ({status}):\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
-    if device == "interpreter" {
+    if reference_run {
         return stdout;
     }
 
@@ -219,7 +222,7 @@ fn matches_reference(have: f64, want: f64) -> bool {
 fn compare(device: &str) {
     let directory = TempDir::new("faber-runtime-rowops", device);
     write_package(&directory);
-    let reference = observations(&run(&directory, "interpreter", &directory));
+    let reference = observations(&run(&directory, "cpu", &directory));
     let actual = observations(&run(&directory, device, &directory));
     assert_eq!(actual.len(), reference.len());
     let mut worst = std::collections::BTreeMap::<(&str, &str), f64>::new();
