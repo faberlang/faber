@@ -1054,8 +1054,7 @@ impl FunctionLower<'_, '_> {
             }
             StorePolicy::Saturating => {
                 let low_bound = self.bound_const(low, wide);
-                let raised = self.builder.ins().smax(value, low_bound);
-                let clamped = self.builder.ins().smin(raised, high_bound);
+                let clamped = self.clamp_signed(value, low_bound, high_bound);
                 if keep_wide && wide {
                     Ok(clamped)
                 } else {

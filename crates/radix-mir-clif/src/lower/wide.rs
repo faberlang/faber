@@ -889,6 +889,31 @@ impl FunctionLower<'_, '_> {
         self.builder.func.dfg.value_type(value) == types::I128
     }
 
+    /// Clamp a signed integer into `[low, high]`, the `smax`-then-`smin` of a
+    /// saturating store. Narrower carriers keep the native instructions; a wide
+    /// value goes through [`Self::wide_pick`].
+    pub(super) fn clamp_signed(&mut self, value: Value, low: Value, high: Value) -> Value {
+        if !self.is_wide(value) {
+            let raised = self.builder.ins().smax(value, low);
+            return self.builder.ins().smin(raised, high);
+        }
+        let raised = self.wide_pick(IntCC::SignedLessThan, value, low);
+        self.wide_pick(IntCC::SignedGreaterThan, raised, high)
+    }
+
+    /// `b` when `value cc b` holds, else `value`, on `I128`: with `SignedLessThan`
+    /// it is `smax`, with `SignedGreaterThan` `smin`.
+    ///
+    /// Cranelift 0.136's x86-64 backend cannot lower `smin`/`smax` on `I128`,
+    /// and its mid-end rewrites `select(icmp(cc, x, y), y, x)` back into them
+    /// for every type (`opts/selects.isle`). `select_spectre_guard` is not
+    /// subject to those rewrites and lowers for `I128`, so it keeps the clamp
+    /// compilable; its semantics are those of `select`.
+    pub(super) fn wide_pick(&mut self, cc: IntCC, value: Value, b: Value) -> Value {
+        let take = self.builder.ins().icmp(cc, value, b);
+        self.builder.ins().select_spectre_guard(take, b, value)
+    }
+
     /// Sign-extend an `I64` integer to `I128`, or preserve an already-wide value.
     ///
     /// The caller supplies an integer from this function with one of those carriers. New extensions
@@ -1174,11 +1199,7 @@ impl FunctionLower<'_, '_> {
         let negative = self.builder.ins().icmp(IntCC::SignedLessThan, count, zero);
         self.trap_if(negative, trap_text::NEGATIVE_SHIFT_COUNT)?;
         let limit = self.wide_const(127);
-        let large = self
-            .builder
-            .ins()
-            .icmp(IntCC::SignedGreaterThan, count, limit);
-        let bounded = self.builder.ins().select(large, limit, count);
+        let bounded = self.wide_pick(IntCC::SignedGreaterThan, count, limit);
         let amount = self.builder.ins().ireduce(types::I64, bounded);
         Ok(self.builder.ins().sshr(a, amount))
     }

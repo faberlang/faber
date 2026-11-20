@@ -889,6 +889,15 @@ impl FunctionLower<'_, '_> {
             }
             let smallest = op == MirCollectionOp::Minimum;
             let picked = match (rep, smallest) {
+                // No `smin`/`smax` on `I128` in Cranelift's x86-64 backend.
+                (Rep::Int, _) if self.is_wide(handle) => {
+                    let cc = if smallest {
+                        IntCC::SignedGreaterThan
+                    } else {
+                        IntCC::SignedLessThan
+                    };
+                    self.wide_pick(cc, handle, other)
+                }
                 (Rep::Int, true) => self.builder.ins().smin(handle, other),
                 (Rep::Int, false) => self.builder.ins().smax(handle, other),
                 (_, true) => self.builder.ins().fmin(handle, other),

@@ -1047,8 +1047,7 @@ impl FunctionLower<'_, '_> {
                 } else if saturating_u64 {
                     let low = self.wide_const(0);
                     let high = self.wide_const(i128::from(u64::MAX));
-                    let raised = self.builder.ins().smax(computed, low);
-                    let clamped = self.builder.ins().smin(raised, high);
+                    let clamped = self.clamp_signed(computed, low, high);
                     Some(self.builder.ins().ireduce(types::I64, clamped))
                 } else if unsigned_u64 {
                     let low = self.wide_const(0);
