@@ -1123,6 +1123,12 @@ fn emit_test_case(
             && candidate.shader_stage == Some(radix_mir::MirKernelShaderStage::Compute)
     });
     let tensors = has_host_tensors_in(validated, Some(&reachable));
+    // A native effect leaf the JIT's runtime does not serve is a target-capability refusal, named
+    // as `faber run` names it, not a failure when the body reaches the leaf.
+    let routes =
+        radix_mir_clif::capability::sermo_opened_routes_in(validated, interner, Some(&reachable));
+    radix_codegen_shared::reject_unsupported_leaf(&routes, radix::module::codegen::Target::MirClif)
+        .map_err(|error| error.message)?;
     let mut symbols = faber_rt_clif::runtime_symbols();
     let refusal = |error: radix_mir_clif::ClifError| error.message;
     if !has_kernels && !tensors {
@@ -1134,12 +1140,19 @@ fn emit_test_case(
         mode: radix::services::DiagnosticMode::Diagnostics,
         pack: None,
     };
-    let CaseDeviceSession::Cpu {
-        input,
-        lowered,
-        workers,
-    } = session
-    else {
+    // A session is for authored kernels. Elementwise tensor operations also lower to compute
+    // functions, but the bridge serves them on the host with no session, as `faber run` does.
+    let session_kernels = match session {
+        CaseDeviceSession::Cpu {
+            input,
+            lowered,
+            workers,
+        } if has_kernels && crate::package::mir::lowered_declares_kernels(lowered) => {
+            Some((input, lowered, workers))
+        }
+        _ => None,
+    };
+    let Some((input, lowered, workers)) = session_kernels else {
         // Host tensors over the bridge with no session; a kernel call stays a named refusal.
         install_host_tensors(Vec::new(), PathBuf::new(), rendering);
         return radix_mir_clif::emit_jit_function(

@@ -532,3 +532,73 @@ fn empty_selection_json_is_not_success_without_changing_exit_policy() {
     assert_eq!(super::empty_run_exit_code(false), 1);
     assert_eq!(super::empty_run_exit_code(true), 0);
 }
+
+fn run_english(source: &str, options: &super::TestRunOptions) -> proba::ProbaReport {
+    // A named file gives the analysis its import contract, so library imports resolve.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let path = scratch_dir().join(format!(
+        "jit-case-{}.fab",
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    fs::write(&path, source).expect("write fixture");
+    super::run_source_with_options(
+        &Session::new(Config::default()),
+        &path.to_string_lossy(),
+        source,
+        options,
+        false,
+        false,
+    )
+    .expect("fixture analyzes and lowers")
+    .0
+}
+
+#[test]
+fn a_failed_case_reports_its_message_and_keeps_the_output_it_printed() {
+    let report = run_english(
+        "test \"prints then fails\" {\n    print \"before\"\n    assert 1 ≡ 2\n}\n",
+        &super::TestRunOptions::default(),
+    );
+    assert_eq!(report.failed(), 1, "{report:?}");
+    let row = &report.results[0];
+    assert_eq!(row.stdout, ["before"], "{row:?}");
+    assert!(
+        matches!(&row.outcome, proba::CaseOutcome::Failed { message } if !message.is_empty()),
+        "{row:?}"
+    );
+}
+
+#[test]
+fn an_overrunning_case_is_killed_and_fails_without_ending_the_run() {
+    let report = run_english(
+        "test \"spins\" timeout 1 {\n    mut int i ← 0\n    while true { i ← i + 1 }\n}\n\ntest \"after\" {\n    assert 1 ≡ 1\n}\n",
+        &super::TestRunOptions::default(),
+    );
+    assert_eq!(report.failed(), 1, "{report:?}");
+    assert_eq!(report.passed(), 1, "the run continues past the killed case: {report:?}");
+    assert!(
+        matches!(&report.results[0].outcome, proba::CaseOutcome::Failed { message } if message.contains("timeout")),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn a_call_the_jit_does_not_serve_blocks_only_the_case_that_reaches_it() {
+    crate::commands::configure_embedded_library_fallback_if_needed(true);
+    let report = run_english(
+        "import from \"norma:random\" random\n\ntest \"draws\" {\n    random.seed(7)\n    let int drawn ← random.random_int(1, 9)\n    assert drawn ≥ 1\n}\n\ntest \"plain\" {\n    assert 1 ≡ 1\n}\n",
+        &super::TestRunOptions::default(),
+    );
+    assert_eq!(report.passed(), 1, "{report:?}");
+    assert_eq!(report.blocked(), 1, "{report:?}");
+    assert_eq!(report.failed(), 0, "{report:?}");
+    let blocked = report
+        .results
+        .iter()
+        .find(|row| row.name == "draws")
+        .expect("draws case");
+    assert!(
+        matches!(&blocked.outcome, proba::CaseOutcome::Blocked { reason } if reason.contains("random")),
+        "{blocked:?}"
+    );
+}

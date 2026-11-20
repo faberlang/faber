@@ -95,7 +95,7 @@ the root, and clippy pedantic is denied workspace-wide.
 | `radix-semantic` | collect, resolve, AST to HIR lowering, typecheck, post-typecheck analyses, the diagnostic catalog, reader-locale loading |
 | `radix-hir` | HIR nodes and visitors |
 | `radix-mir`, `radix-mir-lower` | MIR model and validation; HIR to MIR lowering |
-| `radix-mir-interpreter` | the in-process MIR interpreter behind `faber run --device interpreter` and `faber test --device interpreter`; its program-execution gate is closed for every other command |
+| `radix-mir-interpreter` | the in-process MIR interpreter behind `faber run --device interpreter` (`faber test` runs on the Cranelift JIT, one process per case); its program-execution gate is closed for every other command |
 | `radix-mir-fmir` | the portable MIR package image (FMIR) |
 | `radix-hir-fhir` | the portable analyzed-HIR artifact (FHIR) |
 | `radix-hir-faber` | the HIR-backed Faber source emitter used by `format` and `convert` |

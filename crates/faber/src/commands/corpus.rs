@@ -1585,18 +1585,22 @@ fn resolve_case(
             "{id}: execution pass without output assertions must set expect.check_only = true"
         ));
     }
-    // A case's `+++ faber test` section runs on the reference runner only (`faber test`); the
-    // other lanes prove the program's output. A refused case can never reach its tests, so a
-    // reject oracle beside a test section is a malformed case, not a silent skip.
+    // A case's `+++ faber test` section runs with `faber test` on the Cranelift JIT, after the
+    // lane's own judgement of the program's output. A refused case can never reach its tests, so
+    // a reject oracle beside a test section is a malformed case, not a silent skip.
     if sections.has_tests && (expectation.rejects || !diagnostics.is_empty()) {
         return Err(format!(
             "{id}: a case refused by its reject oracle cannot carry a +++ faber test section: its tests could never run"
         ));
     }
     let mut expectation = expectation;
-    if sections.test_only && target != "interpreter" && expectation.outcome.judged().is_some() {
+    if sections.test_only
+        && !matches!(target, "interpreter" | "clif-jit")
+        && expectation.outcome.judged().is_some()
+    {
         expectation.outcome = Outcome::NotApplicable;
-        expectation.reason = Some("test-only case: its tests run on the runner target".to_owned());
+        expectation.reason =
+            Some("test-only case: its tests run on the clif-jit and interpreter targets".to_owned());
     }
     let timeout = match expectation.timeout_secs {
         Some(0) => {

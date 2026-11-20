@@ -199,6 +199,10 @@ fn fake_faber(dir: &Path, behavior: &str) -> PathBuf {
             "#!/bin/sh\nif [ \"$3\" = reference ]; then echo hello; exit 0; fi\necho 'compilation failed' >&2\nexit 65\n"
         }
         "run" => "#!/bin/sh\necho hello\nexit 0\n",
+        // `faber test` answers with a JSON report (one passed, one blocked); `run` prints hello.
+        "run-and-test" => {
+            "#!/bin/sh\nif [ \"$1\" = test ]; then printf '%s\\n' \"$*\" > \"$PWD/test-argv\"; echo '{\"passed\":1,\"failed\":0,\"skipped\":0,\"blocked\":1,\"cases\":[{\"name\":\"draws\",\"status\":\"blocked\",\"reason\":\"refused by name\"}]}'; exit 1; fi\necho hello\nexit 0\n"
+        }
         "entryless" => {
             "#!/bin/sh\ncase \"$1\" in\n  run) echo 'error: no entry function in MIR program' >&2; exit 70 ;;\n  check) exit 0 ;;\n  *) exit 64 ;;\nesac\n"
         }
@@ -496,4 +500,39 @@ fn successful_reference_execution_never_replaces_a_jit_refusal() {
     assert_eq!(row["status"], "fail");
     assert!(row.get("lower_command").is_none());
     assert_eq!(row["exit"], 65);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_case_with_a_test_section_runs_it_on_the_jit_and_a_blocked_test_fails_the_case() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let faber = fake_faber(dir.path(), "run-and-test");
+    let mut case = running_case(dir.path());
+    case.has_tests = true;
+    let row = run_case(&case, &faber);
+    assert_eq!(row["status"], "fail", "{row}");
+    assert_eq!(row["tests"]["passed"], 1);
+    assert_eq!(row["tests"]["blocked"], 1);
+    let reason = row["reason"].as_str().expect("reason");
+    assert!(reason.contains("draws") && reason.contains("refused by name"), "{reason}");
+    let argv = fs::read_to_string(dir.path().join("test-argv")).expect("test command was run");
+    assert!(
+        !argv.contains("interpreter"),
+        "tests never run on the interpreter: {argv}"
+    );
+    assert!(argv.contains("--device cpu") && argv.contains("--only-in clif-jit"), "{argv}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_test_only_case_runs_only_its_tests() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let faber = fake_faber(dir.path(), "run-and-test");
+    let mut case = running_case(dir.path());
+    case.has_tests = true;
+    case.test_only = true;
+    let row = run_case(&case, &faber);
+    assert_eq!(row["phase"], "test", "{row}");
+    assert_eq!(row["tests"]["passed"], 1);
+    assert!(row.get("command").is_none(), "no program ran: {row}");
 }
