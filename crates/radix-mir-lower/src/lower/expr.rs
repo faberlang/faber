@@ -843,7 +843,15 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
                     .push(MirError::unsupported(expr.span, "static field read without an initializer"));
                 return None;
             };
-            return self.lower_expr_value(init);
+            if self.static_field_stack.contains(&(*def_id, name)) {
+                self.errors
+                    .push(MirError::unsupported(expr.span, "class constant that depends on itself"));
+                return None;
+            }
+            self.static_field_stack.push((*def_id, name));
+            let value = self.lower_expr_value(init);
+            self.static_field_stack.pop();
+            return value;
         }
         // The same read through an imported genus (`module.Tab.Z`): the field's
         // initializer comes from the file interface.
