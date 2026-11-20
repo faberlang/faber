@@ -233,6 +233,25 @@ fn device_section_builder(
                 message,
             )]
         })?;
+        section.device_program.kir.extend(
+            super::device::attention_wire_records(
+                &program.kernels,
+                &emissions,
+                lowered.validated.validation().types.as_table(),
+                &lowered.device_function_metadata,
+            )
+            .map_err(|message| {
+                vec![mir_issue_diag(
+                    diagnostic_path,
+                    "device_kir_records",
+                    message,
+                )]
+            })?,
+        );
+        section
+            .device_program
+            .kir
+            .sort_by(|a, b| a.entry.cmp(&b.entry));
     }
     Ok(Some(section))
 }
@@ -1536,6 +1555,30 @@ on the CPU device",
         )
     } else {
         None
+    };
+    // Fused attention kernels print through KIR the same way.
+    #[cfg(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm")))]
+    let kir_units = match kir_units {
+        Some(mut row_units) => {
+            row_units.absorb(
+                super::device::kir_attention_units(
+                    &units,
+                    &emissions,
+                    validated.validation().types.as_table(),
+                    &lowered.device_function_metadata,
+                    if deterministic_kernels {
+                        radix_kir::Determinism::Deterministic
+                    } else {
+                        radix_kir::Determinism::Bounded
+                    },
+                    device,
+                    gpu_library.as_deref(),
+                )
+                .map_err(|message| vec![mir_diag(input, message)])?,
+            );
+            Some(row_units)
+        }
+        None => None,
     };
     #[cfg(not(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm"))))]
     drop((device, emissions, gpu_library, deterministic_kernels));
