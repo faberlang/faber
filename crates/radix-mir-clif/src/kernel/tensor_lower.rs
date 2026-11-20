@@ -24,6 +24,12 @@ pub(super) enum TensorExpression {
         rows: Value,
         cols: Value,
     },
+    /// Rows of a rank-2 table picked by a rank-1 id vector. An id at or past the table's row
+    /// count reads an all-zero row, as on the Metal device.
+    Gather {
+        table: TensorBinding,
+        ids: TensorBinding,
+    },
     Operation {
         intrinsic: MirIntrinsic,
         args: Vec<Rc<TensorExpression>>,
@@ -37,7 +43,8 @@ impl TensorExpression {
             Self::Source(binding)
             | Self::Transpose {
                 source: binding, ..
-            } => Some(binding),
+            }
+            | Self::Gather { table: binding, .. } => Some(binding),
             Self::Exp(input) => input.source(),
             Self::Scalar(_) => None,
             Self::Operation { args, .. } => args.iter().find_map(|arg| arg.source()),
@@ -53,6 +60,7 @@ impl TensorExpression {
             Self::Transpose { source, .. } => {
                 Some(source.extent_args.iter().rev().copied().collect())
             }
+            Self::Gather { table, ids } => Some(vec![ids.extent_args[0], table.extent_args[1]]),
             Self::Scalar(_) => None,
             Self::Exp(input) => input.extent_args(),
             Self::Operation { args, .. } => args.iter().find_map(|arg| arg.extent_args()),
@@ -168,6 +176,9 @@ impl KernelLowerer<'_, '_> {
         if !destination.projections.is_empty() {
             return Err("kernel tensor expression destination projection".to_owned());
         }
+        if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorGather) {
+            return self.lower_tensor_gather(destination, call);
+        }
         let SemanticType::Tensor(element, _) = self.types.get(call.return_ty.semantic_id()) else {
             return Err("kernel tensor expression result type".to_owned());
         };
@@ -229,6 +240,44 @@ impl KernelLowerer<'_, '_> {
         Ok(())
     }
 
+    /// `table.gather(ids)`: a dense rank-2 table binding and a dense rank-1 id binding. The
+    /// packed-layout form (a third argument) has no native form and declines.
+    fn lower_tensor_gather(
+        &mut self,
+        destination: &MirPlace,
+        call: &MirRuntimeCall,
+    ) -> Result<(), String> {
+        let [MirOperand::Place(table), MirOperand::Place(ids)] = call.args.as_slice() else {
+            return Err("kernel gather requires a table and an id vector".to_owned());
+        };
+        if !table.projections.is_empty() || !ids.projections.is_empty() {
+            return Err("kernel gather operands must be whole dense bindings".to_owned());
+        }
+        let table = self
+            .tensor_binding_of(table)
+            .filter(|binding| binding.extent_args.len() == 2)
+            .map(owned_binding)
+            .ok_or("kernel gather table must be a rank-2 dense binding")?;
+        let ids = self
+            .tensor_binding_of(ids)
+            .filter(|binding| binding.extent_args.len() == 1)
+            .map(owned_binding)
+            .ok_or("kernel gather ids must be a rank-1 dense binding")?;
+        if cell_carrier(ids.codec) != super::Carrier::Int {
+            return Err("kernel gather ids must be integers".to_owned());
+        }
+        if cell_carrier(table.codec) == super::Carrier::Bool {
+            return Err("kernel gather table must be numeric".to_owned());
+        }
+        self.require_unchanged_snapshot(&table)?;
+        self.require_unchanged_snapshot(&ids)?;
+        self.tensor_values.insert(
+            Self::slot_key(destination),
+            Rc::new(TensorExpression::Gather { table, ids }),
+        );
+        Ok(())
+    }
+
     fn check_expression_shapes(
         &mut self,
         expression: &TensorExpression,
@@ -239,6 +288,19 @@ impl KernelLowerer<'_, '_> {
             TensorExpression::Exp(input) => self.check_expression_shapes(input, domain),
             TensorExpression::Source(source) | TensorExpression::Transpose { source, .. } => {
                 self.require_unchanged_snapshot(source)?;
+                let axes = expression.extent_args().ok_or("kernel tensor axes")?;
+                if axes.len() != domain.len() {
+                    return Err("kernel tensor operand rank mismatch".to_owned());
+                }
+                for (a, b) in axes.iter().zip(domain) {
+                    let a = self.load_u32_binding(*a);
+                    let b = self.load_u32_binding(*b);
+                    let mismatch = self.builder.ins().icmp(IntCC::NotEqual, a, b);
+                    self.branch_if(mismatch, self.fatal_bounds);
+                }
+                Ok(())
+            }
+            TensorExpression::Gather { .. } => {
                 let axes = expression.extent_args().ok_or("kernel tensor axes")?;
                 if axes.len() != domain.len() {
                     return Err("kernel tensor operand rank mismatch".to_owned());
@@ -268,7 +330,15 @@ impl KernelLowerer<'_, '_> {
         let source = expression.source().ok_or("kernel tensor copy source")?;
         let axes = expression.extent_args().ok_or("kernel tensor copy axes")?;
         self.check_expression_shapes(expression, &axes)?;
-        let count = self.total_elements(source);
+        let count = if let TensorExpression::Gather { table, ids } = expression {
+            // One output row per id, each as wide as the table.
+            let tokens = self.total_elements(ids);
+            let cols = self.load_u32_binding(table.extent_args[1]);
+            let cols = self.builder.ins().uextend(types::I64, cols);
+            self.builder.ins().imul(tokens, cols)
+        } else {
+            self.total_elements(source)
+        };
         let output_count = self.total_elements(target);
         let mismatch = self
             .builder
@@ -341,6 +411,41 @@ impl KernelLowerer<'_, '_> {
                 let offset = self.builder.ins().imul(row, *cols);
                 let offset = self.builder.ins().iadd(offset, col);
                 Ok(self.load_tensor_cell(source, offset))
+            }
+            TensorExpression::Gather { table, ids } => {
+                // The enclosing loop excludes empty tensors, so cols is nonzero here.
+                let rows = self.load_u32_binding(table.extent_args[0]);
+                let rows = self.builder.ins().uextend(types::I64, rows);
+                let cols = self.load_u32_binding(table.extent_args[1]);
+                let cols = self.builder.ins().uextend(types::I64, cols);
+                let token = self.builder.ins().udiv(index, cols);
+                let col = self.builder.ins().urem(index, cols);
+                let (id, _) = self.load_tensor_cell(ids, token);
+                // A negative id reads as a huge unsigned one: out of range like any other.
+                let in_range = self.builder.ins().icmp(IntCC::UnsignedLessThan, id, rows);
+                let present = self.builder.create_block();
+                let absent = self.builder.create_block();
+                let merge = self.builder.create_block();
+                self.builder.ins().brif(in_range, present, &[], absent, &[]);
+                self.builder.switch_to_block(present);
+                self.builder.seal_block(present);
+                let offset = self.builder.ins().imul(id, cols);
+                let at = self.builder.ins().iadd(offset, col);
+                let (value, carrier) = self.load_tensor_cell(table, at);
+                let value_type = self.builder.func.dfg.value_type(value);
+                self.builder.append_block_param(merge, value_type);
+                self.builder.ins().jump(merge, &[value.into()]);
+                self.builder.switch_to_block(absent);
+                self.builder.seal_block(absent);
+                let zero = match carrier {
+                    super::Carrier::F32 => self.builder.ins().f32const(0.0),
+                    super::Carrier::Float => self.builder.ins().f64const(0.0),
+                    _ => self.builder.ins().iconst(value_type, 0),
+                };
+                self.builder.ins().jump(merge, &[zero.into()]);
+                self.builder.switch_to_block(merge);
+                self.builder.seal_block(merge);
+                Ok((self.builder.block_params(merge)[0], carrier))
             }
             TensorExpression::Exp(input) => {
                 let (value, carrier) = self.tensor_element(input, index)?;
