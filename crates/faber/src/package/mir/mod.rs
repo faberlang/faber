@@ -233,6 +233,25 @@ fn device_section_builder(
                 message,
             )]
         })?;
+        section.device_program.kir.extend(
+            super::device::attention_wire_records(
+                &program.kernels,
+                &emissions,
+                lowered.validated.validation().types.as_table(),
+                &lowered.device_function_metadata,
+            )
+            .map_err(|message| {
+                vec![mir_issue_diag(
+                    diagnostic_path,
+                    "device_kir_records",
+                    message,
+                )]
+            })?,
+        );
+        section
+            .device_program
+            .kir
+            .sort_by(|a, b| a.entry.cmp(&b.entry));
     }
     Ok(Some(section))
 }
@@ -1559,6 +1578,19 @@ on the CPU device",
         kir_units.units.extend(scans.units);
         kir_units.refused.extend(scans.refused);
         kir_units.not_yet.extend(scans.not_yet);
+        // Fused attention kernels join them.
+        kir_units.absorb(
+            super::device::kir_attention_units(
+                &units,
+                &emissions,
+                validated.validation().types.as_table(),
+                &lowered.device_function_metadata,
+                determinism,
+                device,
+                gpu_library.as_deref(),
+            )
+            .map_err(|message| vec![mir_diag(input, message)])?,
+        );
         Some(kir_units)
     } else {
         None

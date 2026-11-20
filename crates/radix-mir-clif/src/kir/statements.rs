@@ -91,6 +91,7 @@ impl Lane<'_, '_> {
                 to,
                 step,
                 body,
+                ..
             } => {
                 let from = self.expr(from)?;
                 let to = self.expr(to)?;
