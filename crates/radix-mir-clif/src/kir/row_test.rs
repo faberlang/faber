@@ -92,6 +92,18 @@ fn case(kind: &str, rows: u64, width: u64, runtime: bool) -> Case {
                 beta: true,
             }
         }
+        "layer-gamma-dynamic" => {
+            memory = memory
+                .with_buffer("gamma", Buffer::from_f32(&data(3, w, 2.0)))
+                .with_scalar("eps", Value::F32(1e-5));
+            params.push(RowParam::Epsilon("eps".into(), ScalarType::F32));
+            params.push(RowParam::Gamma("gamma".into(), ScalarType::F32));
+            epsilon = Some(Epsilon::Dynamic);
+            RowKind::LayerNorm {
+                gamma: true,
+                beta: false,
+            }
+        }
         "layer-plain" => {
             epsilon = Some(Epsilon::Literal(1e-5));
             RowKind::LayerNorm {
@@ -143,6 +155,7 @@ fn cases() -> Vec<Case> {
             "rms",
             "rms-dynamic",
             "layer",
+            "layer-gamma-dynamic",
             "layer-plain",
         ] {
             for (rows, width) in [(3, 520), (4, 64), (2, 130), (3, 1)] {
