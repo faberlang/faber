@@ -1460,7 +1460,7 @@ on the CPU device",
                 super::device::cpu_row_units(
                     &units,
                     &image.emissions,
-                    validated.validation().types.as_table(),
+                    lowered.validated.validation(),
                     &lowered.device_function_metadata,
                     if deterministic_kernels {
                         radix_kir::Determinism::Deterministic
