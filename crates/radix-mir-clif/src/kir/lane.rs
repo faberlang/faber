@@ -347,6 +347,16 @@ impl<'a, 'm> Lane<'a, 'm> {
             let row = self.row(row, cell);
             self.scratch.insert(name, row);
         }
+        // A stage that reports a fault site binds the device fault record last. The body never
+        // reads it: a status names the site, and the native boundary writes the record.
+        if self.stage.kernel.reports_site() {
+            let slot = u32::try_from(self.bindings.len())
+                .map_err(|_| unsupported("more than 2^32 parameters"))?;
+            self.bindings.push(Binding {
+                slot,
+                source: BindingSource::FaultRecord,
+            });
+        }
 
         // The launch's workgroup size, which maps the chunk's lane position to
         // thread and group ids. Zero cannot divide.
