@@ -1445,7 +1445,10 @@ fn reshape_and_strided_slice_share_storage_and_check_descriptors() {
 #[test]
 fn view_bridge_symbols_are_installed_once() {
     let symbols = bridge_symbols();
-    for symbol in [device::TENSOR_RESHAPE, device::TENSOR_SLICE_ND] {
+    for symbol in [
+        device::TENSOR_RESHAPE,
+        device::TENSOR_SLICE_ND,
+    ] {
         let entries: Vec<_> = symbols
             .iter()
             .filter(|(name, _)| *name == symbol.name)

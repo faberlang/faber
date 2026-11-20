@@ -4370,13 +4370,7 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
                 .map(|dispatcher| dispatcher.receipt())
                 .unwrap_or_else(|_| trap(arena, "kernel dispatcher is busy"));
             let exit = if leftover.is_some() { 70 } else { 0 };
-            emit_jit_device_stats(
-                &reporter,
-                &receipt,
-                state.timing.as_ref(),
-                exit,
-                &state.build_phases,
-            );
+            emit_jit_device_stats(&reporter, &receipt, state.timing.as_ref(), exit, &state.build_phases);
         }
         if let Some(fault) = leftover {
             trap(arena, &format!("unhandled kernel fault: {}", fault.text));
@@ -4415,8 +4409,7 @@ fn emit_jit_device_stats(
         image_ptx_compile_ns: phases.image_ptx_compile_ns,
         metal_library_compile_ns: phases.metal_library_compile_ns,
         metal_pipeline_compile_ns: phases.metal_pipeline_compile_ns,
-        module_compile_ns: timing
-            .map_or(phases.module_compile_ns, |timing| timing.module_compile_ns),
+        module_compile_ns: timing.map_or(phases.module_compile_ns, |timing| timing.module_compile_ns),
         execution_ns: timing.map_or(0, |timing| wall_nanoseconds(timing.execution_started)),
         runtime,
         uploads: receipt.transfers.uploads,
