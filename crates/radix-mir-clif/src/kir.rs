@@ -53,11 +53,19 @@
 //!
 //! `u64` values and cells (the carrier is a signed 64-bit word), vector
 //! buffer elements and vector scalar parameters, packed elements, shared and
-//! private arrays, barriers, atomics, fences, folds, scans, matrix
-//! fragments, subgroup operations, `Erf`, `toward_zero` conversions to a
+//! private arrays, barriers, atomics, fences, folds other than the serial
+//! float ones below, scans, matrix fragments, subgroup operations, `Erf`, `toward_zero` conversions to a
 //! float, conversions to `bf16` as a value (a store narrows it), a store of
 //! `f64` into a `bf16` cell, a fault `detail`, raw-bits conversions, an
 //! integer `Dot`, and launches with more than one dimension.
+//!
+//! # Folds
+//!
+//! A serial fold (scope `Serial`, a defined order, `f32` or `f64`) of `Sum`,
+//! `Product`, `Max` or `Min` lowers in place: a lane that reaches it reduces
+//! the whole domain, in the order the node defines (module `fold`). A row
+//! statistic one lane per row is the use. A wider scope, a grid stage, a
+//! hardware order and every other operation are refused by name.
 //!
 //! # Records and `d64`
 //!
@@ -79,6 +87,7 @@ use std::collections::BTreeSet;
 use crate::kernel::{ChunkEntry, LaneKernelJit, define_error, host_isa};
 
 mod expressions;
+mod fold;
 mod lane;
 mod math;
 mod memory;
@@ -89,6 +98,9 @@ mod values;
 #[cfg(test)]
 #[path = "kir/aggregate_test.rs"]
 mod aggregate_tests;
+#[cfg(test)]
+#[path = "kir/fold_test.rs"]
+mod fold_tests;
 #[cfg(test)]
 #[path = "kir/lane_test.rs"]
 mod lane_tests;
