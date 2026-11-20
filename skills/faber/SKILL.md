@@ -183,7 +183,7 @@ The stable core:
 ```bash
 faber check <file-or-package>        # full check; prints ok or diagnostics; exit 65 on error
 cat file.fab | faber check -         # stdin, import-free sources only; reads en unless frontmatter says otherwise
-faber run <file-or-package>          # MIR runner by default (`faber run -` is not supported; see the run routes below)
+faber run <file-or-package>          # Cranelift JIT by default (`faber run -` is not supported; see the run routes below). The MIR interpreter exists only in a build with cargo feature `interpreter`; without it `--device interpreter` is refused by name
 faber -c '+++ toml
 locale = "en"
 
