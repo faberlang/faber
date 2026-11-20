@@ -1997,9 +1997,12 @@ and an unbounded integer has no word to wrap or clamp at, so `โมดูลั
 fraction digits and a range of ±92,233,720,368.54775807, so `4.2 + 0.1` is
 exactly `4.3`. Arithmetic is exact until the store, the same model as integers:
 `+` and `-` are exact, `*` is exact and its scale grows (scale 8 × scale 8 is
-exact at scale 16), and `/` rounds half-even to the larger operand scale, all
-in a wide intermediate bounded by a 128-bit carrier at its scale (past it the
-operation traps). The `d64` slot applies its policy where the value lands: it
+exact at scale 16), and `/` rounds half-even to the larger operand scale. A
+decimal intermediate has no carrier bound: it stays exact however large it
+grows, and no operation traps except division by zero. **Shipped** on
+clif-jit, Cranelift, Go, Python, TypeScript and Racket (`sexp`); Rust, C and
+Swift still trap past a 128-bit carrier, a defect, and device kernels keep that
+bound. The `d64` slot applies its policy where the value lands: it
 rounds **half-even to scale 8** and traps when the value leaves the range, so
 `amount * rate * (1 + tax)` rounds once, at the store; per-step rounding is
 written as separate stores. `d64` takes only the trapping policy
