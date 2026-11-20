@@ -1173,7 +1173,8 @@ fn another_target_kind_is_not_implemented_and_an_invalid_program_is_invalid() {
 // ---- one lane ------------------------------------------------------------------
 
 /// A one-lane stage is one sequential call: a read after a write of the same cell sees the
-/// write, as it does in the oracle and on a device. (A grid of lanes keeps the launch snapshot.)
+/// write, as it does in the oracle and on a device. (A grid of lanes reads the launch snapshot, except
+/// for a cell it stores to itself.)
 #[test]
 fn a_read_after_a_write_in_a_one_lane_stage_sees_the_write() {
     let mut k = KernelBuilder::new("chain");
@@ -1191,4 +1192,46 @@ fn a_read_after_a_write_in_a_one_lane_stage_sees_the_write() {
         .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
         .collect();
     assert_eq!(t, [5.0, 6.0, 12.0, 12.5]);
+}
+
+/// A lane of a grid reads back what it wrote itself: its own earlier store to its cell, as in the
+/// oracle and on a device. (Other lanes' stores stay invisible within the launch.)
+#[test]
+fn a_lane_of_a_grid_reads_its_own_earlier_write() {
+    let mut k = KernelBuilder::new("own");
+    k.lane_domain();
+    let t = k.buffer("t", ScalarType::F32, Access::ReadWrite);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    k.store(t.at(i.clone()), add(t.load(i.clone()), lit_f32(1.0)));
+    k.store(t.at(i.clone()), mul(t.load(i.clone()), lit_f32(2.0)));
+    let program = one_stage(k.finish(), grid(4));
+    let memory = Memory::new().with_buffer("t", f32_buffer(&[1.0, 2.0, 3.0, 4.0]));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+    let got = native(&program, &memory, &whole(&program));
+    let t: Vec<f32> = got.buffers["t"]
+        .chunks(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    assert_eq!(t, [4.0, 6.0, 8.0, 10.0]);
+}
+
+/// A lane's read of another lane's cell still sees the launch snapshot, however the lanes are
+/// chunked: only a lane's own stores are read back.
+#[test]
+fn a_lane_reads_the_snapshot_of_a_cell_it_does_not_store_to() {
+    let mut k = KernelBuilder::new("shift");
+    k.lane_domain();
+    let t = k.buffer("t", ScalarType::F32, Access::ReadWrite);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    k.store(t.at(i.clone()), t.load(add(i, lit_u32(1))));
+    let program = one_stage(k.finish(), grid(4));
+    let memory = Memory::new().with_buffer("t", f32_buffer(&[1.0, 2.0, 3.0, 4.0, 5.0]));
+    for chunks in [vec![(0, 4)], vec![(0, 2), (2, 4)], vec![(0, 1), (1, 4)]] {
+        let got = native(&program, &memory, &chunks);
+        let t: Vec<f32> = got.buffers["t"]
+            .chunks(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        assert_eq!(t, [2.0, 3.0, 4.0, 5.0, 5.0], "{chunks:?}");
+    }
 }

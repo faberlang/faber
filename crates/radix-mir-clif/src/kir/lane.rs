@@ -10,7 +10,7 @@ use cranelift_codegen::ir::{AbiParam, Block, FuncRef, InstBuilder, MemFlagsData,
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::JITModule;
 use cranelift_module::{Linkage, Module};
-use radix_kir::ir::VarId;
+use radix_kir::ir::{Place, VarId};
 use radix_kir::param::Param;
 use radix_kir::printer::{Binding, BindingSource, PrintError, PrintedStage};
 use radix_kir::types::{ElemType, ScalarType, Type, VectorWidth};
@@ -78,8 +78,14 @@ pub(super) struct Lane<'a, 'm> {
     pub workgroup: Value,
     /// Whether the launch is one lane (a one-thread, one-group grid): the stage is a
     /// single sequential call, so a read of a write target sees the call's own earlier
-    /// writes (see `cell_address`). A grid of lanes reads the launch snapshot.
+    /// writes (see `cell_address`). A grid of lanes reads the launch snapshot, except for a cell
+    /// the lane itself stores to (see `own_cells`).
     pub sequential: bool,
+    /// The places the stage stores to. A grid lane's load of exactly such a place (the same
+    /// array and index expression) reads the write target's scratch, which the runtime seeds
+    /// whole from the snapshot, so the lane sees its own earlier writes as it does on a device
+    /// and in the oracle. Any other load still reads the launch snapshot.
+    pub own_cells: Vec<Place>,
     pub locals: HashMap<VarId, Local>,
     pub breaks: Vec<Block>,
     pub bindings: Vec<Binding>,
@@ -131,6 +137,32 @@ pub(super) fn lower_stage(
             bindings,
         },
     })
+}
+
+/// Every place a store in `block` (or a block nested in it) writes.
+fn stored_places(block: &radix_kir::ir::Block) -> Vec<Place> {
+    use radix_kir::ir::Stmt;
+    let mut places = Vec::new();
+    for stmt in block {
+        match stmt {
+            Stmt::Store { target, .. } => {
+                if !places.contains(target) {
+                    places.push(target.clone());
+                }
+            }
+            Stmt::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                places.extend(stored_places(then_block));
+                places.extend(stored_places(else_block));
+            }
+            Stmt::For { body, .. } | Stmt::Loop { body } => places.extend(stored_places(body)),
+            _ => {}
+        }
+    }
+    places
 }
 
 /// The structural limits of the subset: one-dimensional launches and no
@@ -213,6 +245,7 @@ impl<'a, 'm> Lane<'a, 'm> {
             workgroup: zero,
             sequential: matches!(stage.launch.workgroup[0], Size::Literal(1))
                 && matches!(stage.launch.grid[0], Size::Literal(1)),
+            own_cells: stored_places(&stage.kernel.body),
             locals: HashMap::new(),
             breaks: Vec::new(),
             bindings: Vec::new(),
