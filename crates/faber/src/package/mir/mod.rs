@@ -1559,6 +1559,20 @@ on the CPU device",
         kir_units.units.extend(scans.units);
         kir_units.refused.extend(scans.refused);
         kir_units.not_yet.extend(scans.not_yet);
+        // Grid reductions join them too: two stages over a partials scratch.
+        kir_units.absorb(
+            super::device::kir_grid_units(
+                &units,
+                &emissions,
+                &validated.program().functions,
+                validated.validation().types.as_table(),
+                &lowered.device_function_metadata,
+                determinism,
+                device,
+                gpu_library.as_deref(),
+            )
+            .map_err(|message| vec![mir_diag(input, message)])?,
+        );
         Some(kir_units)
     } else {
         None
