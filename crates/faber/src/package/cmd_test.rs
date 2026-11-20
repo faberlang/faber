@@ -171,3 +171,64 @@ fn rust_emit_routes_single_file_imports_through_package_discovery() {
         );
     }
 }
+
+#[cfg(feature = "hir-rust")]
+fn build_command_for(
+    input: &std::path::Path,
+    explicit: Option<Target>,
+) -> radix::services::BuildCommand {
+    radix::services::BuildCommand {
+        device_mode: radix::module::driver::DeviceMode::Explicit,
+        input: input.display().to_string(),
+        out_dir: std::path::PathBuf::new(),
+        out_dir_explicit: false,
+        package: false,
+        release: false,
+        threads: None,
+        target: explicit.unwrap_or(Target::MirClif),
+        target_explicit: explicit.is_some(),
+        deny_warnings: false,
+        deny_codes: Vec::new(),
+        locale: None,
+        diagnostics_locale: None,
+        diagnostic_mode: radix::services::DiagnosticMode::Normal,
+    }
+}
+
+#[cfg(feature = "hir-rust")]
+#[test]
+fn build_without_a_declared_target_keeps_the_default_target() {
+    let dir = test_temp_dir("build-default-target");
+    fs::create_dir_all(dir.join("src")).expect("src");
+    fs::write(dir.join("src/main.fab"), "main {}\n").expect("source");
+    let manifest = dir.join("faber.toml");
+    let body = "[package]\nname = \"p\"\n[paths]\nentry = \"main.fab\"\n";
+    fs::write(&manifest, body).expect("manifest");
+    assert_eq!(
+        super::resolve_build_target(&build_command_for(dir.path(), None), dir.path()),
+        Target::MirClif,
+        "an omitted manifest target does not become the FHIR identity for a build"
+    );
+
+    fs::write(&manifest, format!("{body}[build]\ntarget = \"rust\"\n")).expect("manifest");
+    assert_eq!(
+        super::resolve_build_target(&build_command_for(dir.path(), None), dir.path()),
+        Target::HirRust,
+        "a declared manifest target wins over the default"
+    );
+    assert_eq!(
+        super::resolve_build_target(
+            &build_command_for(dir.path(), Some(Target::HirGo)),
+            dir.path()
+        ),
+        Target::HirGo,
+        "an explicit flag wins over the manifest"
+    );
+
+    fs::write(&manifest, format!("{body}[build]\nkind = \"lib\"\n")).expect("manifest");
+    assert_eq!(
+        super::resolve_build_target(&build_command_for(dir.path(), None), dir.path()),
+        Target::HirFhir,
+        "a library keeps its package image"
+    );
+}

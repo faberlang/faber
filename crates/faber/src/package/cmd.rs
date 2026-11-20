@@ -1051,16 +1051,24 @@ fn emitted_host_target(target: Target) -> bool {
 }
 
 fn resolve_build_target(command: &radix::services::BuildCommand, input_path: &Path) -> Target {
-    let manifest_target = match manifest_build_target_for_input(input_path) {
+    // A declared `[build] target` wins over the default. An omitted one does not fall back to the
+    // portable FHIR identity that checking uses: a binary package builds a native executable
+    // through the default target. A library keeps its FHIR package image, because it has no
+    // entry for an executable.
+    let declared = match super::manifest_declared_build_target(input_path) {
         Ok(target) => target,
+        Err(diag) => fail_with_diagnostic(&diag),
+    };
+    let is_library = match super::manifest_declares_library(input_path) {
+        Ok(is_library) => is_library,
         Err(diag) => fail_with_diagnostic(&diag),
     };
     if command.target_explicit {
         return command.target;
     }
-
-    match manifest_target {
+    match declared {
         Some(target) => target,
+        None if is_library => Target::HirFhir,
         None => command.target,
     }
 }
