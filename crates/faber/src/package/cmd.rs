@@ -1342,7 +1342,7 @@ pub fn cmd_check_package(
     // An explicit target still asks for the full refusal surface, even for a library.
     let refusal_target =
         if lower && check_target == Some(radix::module::codegen::Target::MirStepper) {
-            // `check --lower --target runner` asks for the runner's MIR admission and validation, not
+            // `check --lower --target interpreter` asks for the runner's MIR admission and validation, not
             // an emitted artifact: the stepper is an execution target and has no codegen artifact.
             None
         } else if let Some(target) = check_target {

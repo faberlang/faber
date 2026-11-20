@@ -120,7 +120,7 @@ struct SuiteManifest {
     #[serde(default)]
     embedded_only: bool,
     /// The `[targets.<name>]` recipe table. Only the selected target's recipe
-    /// is loaded; the built-in executors (`runner`, `clif-jit`) need none, and
+    /// is loaded; the built-in executors (`interpreter`, `clif-jit`) need none, and
     /// a standard target the table does not name falls back to the harness
     /// default recipe (`standard_targets.rs`), so this table is overrides only.
     #[serde(default)]
@@ -139,7 +139,7 @@ struct SuiteManifest {
 }
 
 /// One `[targets.<name>]` recipe: how the `external` lane turns a case's
-/// emitted source into a runnable artifact. The built-in executors (`runner`,
+/// emitted source into a runnable artifact. The built-in executors (`interpreter`,
 /// `clif-jit`) use none of this; `rust` reads only `runtime` and `release`,
 /// `canonical` only `runtime`;
 /// `gpu` reads only `mode`. Command lists are templates whose `{suite}`,
@@ -213,7 +213,7 @@ struct SuiteTarget {
 struct LoadedSuite {
     /// Case records sorted by manifest path; selection retains their relative order.
     cases: Vec<Case>,
-    /// Selected recipe with resolved runtime context; `None` for `runner` and `clif-jit`.
+    /// Selected recipe with resolved runtime context; `None` for `interpreter` and `clif-jit`.
     recipe: Option<SuiteTarget>,
     /// Validated category partition, or `None` when the suite declares no domains.
     domains: Option<selection::DomainTable>,
@@ -248,7 +248,7 @@ struct CaseManifest {
     args: Vec<String>,
     /// Case-owned output and exit oracle, shared by every target.
     expect: Option<RawExpected>,
-    /// Per-target invocation options (with the `clif-jit` fallback to `runner`).
+    /// Per-target invocation options (with the `clif-jit` fallback to `interpreter`).
     #[serde(default)]
     targets: BTreeMap<String, TargetOptions>,
 }
@@ -519,7 +519,7 @@ fn summary_status(passed: usize, refused: usize, failed: usize) -> &'static str 
 
 /// Load and select cases, dispatch the selected executor, or execute the runner lane here.
 ///
-/// `args.input` is made absolute. Bare source/package inputs support only `runner` and `clif-jit`
+/// `args.input` is made absolute. Bare source/package inputs support only `interpreter` and `clif-jit`
 /// and cannot use suite selectors. Suite loading validates every discovered case before applying
 /// the union of selectors. Runtime/recipe requirements are checked independently of compiled-in
 /// target gates.
@@ -570,10 +570,10 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         if let Some((flag, _)) = named.iter().find(|(_, given)| *given) {
             fail_usage(&format!("{flag} applies only to a suite"));
         }
-        // The built-in executors (`runner`, `clif-jit`) run the input through
+        // The built-in executors (`interpreter`, `clif-jit`) run the input through
         // this faber binary itself; every other target is recipe-driven.
         if !matches!(args.target.as_str(), "interpreter" | "clif-jit") {
-            fail_usage("non-runner targets require a suite with a target recipe");
+            fail_usage("non-interpreter targets require a suite with a target recipe");
         }
         LoadedSuite {
             cases: vec![single_case(&input, &args.target).unwrap_or_else(|error| error.exit())],
@@ -673,7 +673,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         return;
     }
 
-    // The default `runner` target is the one lane executed in this module
+    // The default `interpreter` target is the one lane executed in this module
     // rather than dispatched to a submodule.
     let mut passed = 0;
     let mut refused = 0;
@@ -765,7 +765,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
 ///
 /// `input` must be absolute (the command absolutizes it first). A package whose entry cannot be
 /// discovered returns a classified diagnostic, and so does an input that does not exist; a file
-/// with no parent is a configuration error. Only `runner` and `clif-jit` reach here, so the
+/// with no parent is a configuration error. Only `interpreter` and `clif-jit` reach here, so the
 /// header's `[case.targets]` is read for `target` with the usual `clif-jit` fallback.
 fn single_case(input: &Path, target: &str) -> Result<Case, SuiteError> {
     let unit = if input.exists() {
@@ -944,7 +944,7 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
     }
     // A target neither the suite nor the harness's standard set can serve is a
     // bad invocation of a valid suite, found before any case is read. The
-    // built-in executors (`runner`, `clif-jit`) need no recipe; a standard
+    // built-in executors (`interpreter`, `clif-jit`) need no recipe; a standard
     // target the suite declares no table for resolves to a harness default
     // recipe later in this load (targets are invocation-scoped, not
     // suite-scoped, so a suite need not pin the target list it runs on).
@@ -1027,7 +1027,7 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
     selection::DomainTable::tag_cases(domains.as_ref(), &mut cases)?;
     // A suite table overrides the harness default whole (no field merge); the
     // default exists so a suite need not duplicate recipes for standard
-    // targets. `runner` and `clif-jit` stay recipe-less built-in executors.
+    // targets. `interpreter` and `clif-jit` stay recipe-less built-in executors.
     let suite_recipe = suite.targets.get(target);
     // A recipe from the harness defaults is not a suite configuration: an
     // embedded_only suite may still substitute the embedded runtime for it.
@@ -1627,7 +1627,7 @@ fn resolve_case(
 }
 
 /// Targets whose corpus lane runs the case's program in memory through this
-/// faber binary: the interpreter (`runner`) and the Cranelift JIT
+/// faber binary: the interpreter (`interpreter`) and the Cranelift JIT
 /// (`clif-jit`), which judges the runner's own expectations. Both take
 /// runner-shaped pins: a run-phase outcome judged from the run itself.
 fn runs_program_in_memory(target: &str) -> bool {
@@ -1730,7 +1730,7 @@ fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, String> {
 
 /// Arguments after the `faber` executable for one runner-target case.
 ///
-/// The runner forwards a case's optional `[targets.runner].device_mode` to compiler invocations;
+/// The runner forwards a case's optional `[targets.interpreter].device_mode` to compiler invocations;
 /// absent that setting, the CLI's explicit-mode default is left intact.
 fn runner_run_args(case: &Case) -> Vec<String> {
     runner_run_args_with_output_dir(case, None)

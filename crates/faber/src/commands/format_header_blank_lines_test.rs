@@ -172,7 +172,7 @@ fn section_marker_after_the_header_gets_its_blank_line() {
 origin = \"crates/x.rs::probe\"
 locale = \"la\"
 
-[case.targets.runner]
+[case.targets.interpreter]
 outcome = \"rejects\"
 diagnostic_contains = \"immutable_second_assignment\"
 +++ text stdout
@@ -187,7 +187,7 @@ incipit {
 origin = \"crates/x.rs::probe\"
 locale = \"la\"
 
-[case.targets.runner]
+[case.targets.interpreter]
 outcome = \"rejects\"
 diagnostic_contains = \"immutable_second_assignment\"
 
@@ -249,7 +249,7 @@ origin = \"crates/x.rs::reject_probe\"
 locale = \"en\"
 
 
-[case.targets.runner]
+[case.targets.interpreter]
 outcome = \"rejects\"
 diagnostic_contains = \"immutable_second_assignment\"
 +++ text stdout
@@ -267,7 +267,7 @@ const REJECT_CASE_HEADER_CANONICAL: &str = "+++ toml
 origin = \"crates/x.rs::reject_probe\"
 locale = \"en\"
 
-[case.targets.runner]
+[case.targets.interpreter]
 outcome = \"rejects\"
 diagnostic_contains = \"immutable_second_assignment\"
 

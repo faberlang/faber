@@ -40,7 +40,7 @@ fn write(dir: &std::path::Path, name: &str, text: &str) -> PathBuf {
 fn retired_runner_target_suggests_reference_device() {
     let dir = tempfile::tempdir().expect("scratch");
     let source = write(dir.path(), "hello", "main {\n    print \"hello\"\n}\n");
-    let result = outcome(faber().args(["run", "--target", "runner"]).arg(&source));
+    let result = outcome(faber().args(["run", "--target", "interpreter"]).arg(&source));
     assert_eq!(result.status, Some(64), "usage status");
     assert!(
         result.stderr.contains("--device interpreter"),
@@ -64,7 +64,7 @@ fn runner_is_not_a_run_target_help_value() {
         .copied()
         .collect::<Vec<_>>()
         .join("\\n");
-    assert!(!target_help.contains("runner"), "{target_help}");
+    assert!(!target_help.contains("- interpreter"), "{target_help}");
 }
 
 #[test]
@@ -74,14 +74,14 @@ fn build_and_emit_refuse_the_runner_by_name() {
     for subcommand in ["build", "emit"] {
         let result = outcome(
             faber()
-                .args([subcommand, "--target", "runner"])
+                .args([subcommand, "--target", "interpreter"])
                 .arg(&source),
         );
         assert_eq!(result.status, Some(64), "{subcommand}: usage status");
         assert!(
             result
                 .stderr
-                .contains("runner is the in-memory interpreter"),
+                .contains("interpreter is the in-memory interpreter"),
             "{subcommand}: {}",
             result.stderr
         );

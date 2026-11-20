@@ -398,9 +398,9 @@ fn eager_tensor_lifts_match_reference_corpus() {
             radix::module::driver::SectionStream::Stdout,
         )
         .unwrap_or_default();
-        for target in ["runner", "clif-jit"] {
+        for target in ["interpreter", "clif-jit"] {
             let mut command = faber();
-            if target == "runner" {
+            if target == "interpreter" {
                 command.args(["run", "--device", "interpreter"]);
             } else {
                 command.args(["run", "--target", target, "--device", "cpu"]);

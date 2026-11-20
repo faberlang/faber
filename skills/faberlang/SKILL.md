@@ -245,9 +245,9 @@ English fragments of the message and never add a shim.
   cases live in `corpus/known-results.json`, keyed by path under `corpus/`.
 
 ```bash
-target/debug/faber corpus corpus/reference --target runner
+target/debug/faber corpus corpus/reference --target interpreter
 target/debug/faber corpus corpus/reference --target roundtrip
-target/debug/faber corpus corpus/reference --target runner --filter <substring>
+target/debug/faber corpus corpus/reference --target interpreter --filter <substring>
 target/debug/faber corpus corpus/<term>/<name>.fab      # one file against its stdout section
 ```
 

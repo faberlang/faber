@@ -354,7 +354,7 @@ pub(super) fn cmd_run(args: &RunArgs) {
             args.stats,
             args.stats_file.as_ref(),
             diagnostic_mode,
-            "runner",
+            "interpreter",
         );
     }
     #[cfg(not(feature = "interpreter"))]

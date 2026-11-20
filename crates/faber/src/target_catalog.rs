@@ -143,7 +143,7 @@ impl FaberCliTarget {
     }
 
     /// Whether this spelling names an engine that runs in memory and has no build or emit output:
-    /// `clif-jit` (Cranelift, in this process) and the legacy `runner` spelling (the MIR
+    /// `clif-jit` (Cranelift, in this process) and the `interpreter` spelling (the MIR
     /// interpreter). `build` and `emit` refuse both by name; source `run` selects the interpreter
     /// with `--device interpreter`.
     pub fn is_in_memory_engine(self) -> bool {
@@ -154,7 +154,7 @@ impl FaberCliTarget {
     ///
     /// Every spelling maps, including the engine-only ones: `clif-jit`
     /// lowers exactly as `clif` does (the difference is the execution
-    /// route), and `runner` maps onto the MIR interpreter target. Callers
+    /// route), and `interpreter` maps onto the MIR interpreter target. Callers
     /// that produce artifacts must refuse those two spellings first
     /// (`is_in_memory_engine`); the mapping itself does not guard them.
     pub fn to_radix(self) -> Target {

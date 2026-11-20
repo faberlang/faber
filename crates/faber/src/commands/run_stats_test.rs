@@ -165,7 +165,7 @@ fn framed_artifact(stdout: &[u8]) -> (Vec<u8>, RunStatsArtifact) {
 #[test]
 fn engine_route_fields_round_trip_host_decline_and_kernel_shape() {
     let artifact = fixture_artifact().with_engine(
-        "runner",
+        "interpreter",
         Some("clif-jit declined: @ cli entry".to_owned()),
         Some(super::run_stats::KernelEngineMetadata {
             engine: "cpu".to_owned(),
@@ -175,7 +175,7 @@ fn engine_route_fields_round_trip_host_decline_and_kernel_shape() {
     );
     let encoded = run_stats::encode(&artifact).expect("encode engine metadata");
     let value: Value = serde_json::from_str(&encoded).expect("engine metadata JSON");
-    assert_eq!(value["host_engine"], "runner");
+    assert_eq!(value["host_engine"], "interpreter");
     assert_eq!(value["decline_reason"], "clif-jit declined: @ cli entry");
     assert_eq!(value["kernel_engine"], "cpu");
     assert_eq!(value["workers"], 4);

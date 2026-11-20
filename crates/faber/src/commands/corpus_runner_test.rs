@@ -166,7 +166,7 @@ fn runner_passes_output_paths_from_fresh_file_oracle_directory_as_case_args() {
 fn runner_target_passes_explicit_device_mode_only_when_configured() {
     let source = "main { print 1 }\n+++ text stdout\n1\n";
     let manifest =
-        "version = 1\ninput = \"main.fab\"\n[targets.runner]\ndevice_mode = \"eligible\"\n";
+        "version = 1\ninput = \"main.fab\"\n[targets.interpreter]\ndevice_mode = \"eligible\"\n";
     let configured = load(source, manifest).expect("runner device mode is valid");
     assert_eq!(
         configured.target.device_mode,
@@ -437,7 +437,7 @@ fn only_a_check_only_case_with_no_entry_takes_the_lower_standard() {
     assert_eq!(lower_calls(other_dir.path()), 0);
 }
 
-const PASS_PIN: &str = "\n[targets.runner]\n";
+const PASS_PIN: &str = "\n[targets.interpreter]\n";
 
 /// A suite-shaped temp tree: `<root>/cases/c/case.toml` beside `main.fab`, returning the pieces
 /// `parse_case` takes.
@@ -540,7 +540,7 @@ fn a_file_path_key_in_a_manifest_is_refused_naming_the_key() {
     }
 
     // A per-target pin's expect table refuses the key too.
-    let pinned = "version = 1\ninput = \"main.fab\"\n[targets.runner]\n[targets.runner.expect]\nstdout = \"t.expected\"\n";
+    let pinned = "version = 1\ninput = \"main.fab\"\n[targets.interpreter]\n[targets.interpreter.expect]\nstdout = \"t.expected\"\n";
     let error = load(SECTIONED, pinned).err().expect("target pin refused");
     assert!(error.contains("`expect`"), "{error}");
 }
@@ -786,7 +786,7 @@ fn selected_gradient_exemplar_resolves_the_shared_rejection_for_every_target() {
 
 #[test]
 fn an_explicit_pin_overrides_the_header_diagnostics_oracle() {
-    let source = "+++ toml\ndiagnostics = [\"SEM005:x\"]\n[case.targets.runner]\ntimeout_secs = 7\n+++ faber\nmain {}\n";
+    let source = "+++ toml\ndiagnostics = [\"SEM005:x\"]\n[case.targets.interpreter]\ntimeout_secs = 7\n+++ faber\nmain {}\n";
     let case = load_source(source, "interpreter").expect("execution options coexist with oracle");
     assert_eq!(case.target.reject_tokens, ["SEM005:x"]);
     assert_eq!(case.timeout, Duration::from_secs(7));
@@ -832,7 +832,7 @@ fn the_legacy_header_pair_carries_a_case_table_too() {
 fn a_single_file_target_pin_is_honoured_and_rejects_keeps_its_label() {
     for outcome in ["pass", "known-fail", "rejects", "not-applicable"] {
         let source = format!(
-            "+++ toml\n[case.targets.runner]\noutcome = {outcome:?}\n+++ faber\nmain {{}}\n"
+            "+++ toml\n[case.targets.interpreter]\noutcome = {outcome:?}\n+++ faber\nmain {{}}\n"
         );
         for target in ["interpreter", "clif-jit", "go"] {
             let error = load_source(&source, target)
@@ -876,7 +876,7 @@ fn a_single_file_group_pin_applies_when_the_case_names_no_pin() {
 
 #[test]
 fn timeout_known_fail_pins_require_run_bound_and_no_diagnostic_or_output_oracles() {
-    let source = "+++ toml\n[case.targets.runner]\ntimeout_secs = 1\n+++ faber\nmain {}\n";
+    let source = "+++ toml\n[case.targets.interpreter]\ntimeout_secs = 1\n+++ faber\nmain {}\n";
     assert_eq!(
         load_source(source, "interpreter")
             .expect("positive bound")
@@ -911,7 +911,7 @@ fn timeout_known_fail_pins_require_run_bound_and_no_diagnostic_or_output_oracles
 #[test]
 fn a_single_file_pin_still_goes_through_the_shared_validation() {
     let source =
-        "+++ toml\n[case.targets.runner]\noutcome = \"known-fail\"\n+++ faber\nmain {\n}\n";
+        "+++ toml\n[case.targets.interpreter]\noutcome = \"known-fail\"\n+++ faber\nmain {\n}\n";
     let error = load_source(source, "interpreter")
         .err()
         .expect("known-fail needs an oracle");

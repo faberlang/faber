@@ -489,7 +489,7 @@ pub(super) fn finish_device_run(
         }
         let mut artifact =
             RunStatsArtifact::new(metadata, runner_stats, elapsed_wall_ms(started), exit)
-                .with_engine("runner", None, kernel_engine)
+                .with_engine("interpreter", None, kernel_engine)
                 .with_cold_start(run_stats::ColdStartMetadata {
                     host_compile_ns: 0,
                     package_analysis_ns: phases.package_analysis_ns,

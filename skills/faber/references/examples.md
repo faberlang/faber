@@ -167,7 +167,7 @@ Exempla carry their expected stdout in a `+++ text stdout` section of the `.fab`
 
 A single corpus file checks and runs through the product binary (`faber check <file>`, `faber run <file>`; probe: `keyword/numerus/sized-numerus.fab` output equals its stdout section). Package fixtures run through `faber`.
 
-To validate the corpus, run `faber corpus corpus/reference --target runner` from the repo root.
+To validate the corpus, run `faber corpus corpus/reference --target interpreter` from the repo root.
 
 Narrow corpus work with `--domain`, `--category`, `--case` or `--filter`; the selectors add together (a case runs if any selector names it). Domain and category selection need a suite that declares domains, and an unknown exact case ID is an error. Ordered scans are described by `scan_expr` in `grammar/EBNF.md`; there is no `corpus/reference/scan/` path.
 

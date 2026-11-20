@@ -550,7 +550,7 @@ cargo build --release -p faber
 target/release/faber run program.fab
 target/release/faber check program.fab
 target/release/faber format program.fab
-target/release/faber corpus corpus/reference --target runner
+target/release/faber corpus corpus/reference --target interpreter
 ```
 
 ## Status

@@ -3506,7 +3506,7 @@ fn rocket_nozzle_cold_start_stats_cover_reference_cpu_and_metal() {
         assert!(ns("package_analysis_ns") > 0);
         assert!(ns("mir_lowering_ns") > 0);
         if device == "interpreter" {
-            assert_eq!(stats["host_engine"], "runner");
+            assert_eq!(stats["host_engine"], "interpreter");
             assert_eq!(ns("host_compile_ns"), 0);
             for field in [
                 "image_build_ns",

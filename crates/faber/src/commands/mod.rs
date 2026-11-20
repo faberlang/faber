@@ -439,7 +439,7 @@ fn reject_in_memory_engine(target: Option<crate::cli::FaberCliTarget>) {
         }
         crate::cli::FaberCliTarget::Interpreter => {
             eprintln!(
-                "error: runner is the in-memory interpreter; build needs a compiled target (see `faber targets`)"
+                "error: interpreter is the in-memory interpreter; build needs a compiled target (see `faber targets`)"
             );
         }
         _ => {}

@@ -350,7 +350,7 @@ fn clif_jit_expectations_fall_back_to_the_runner_pins() {
     let dir = tempfile::tempdir().expect("suite");
     fs::write(dir.path().join("main.fab"), "main {}\n").expect("input");
     let manifest = dir.path().join("case.toml");
-    let source = "version = 1\ninput = 'main.fab'\n[expect]\ncheck_only = true\n[targets.runner]\ntimeout_secs = 7\nargs = ['runner']\n";
+    let source = "version = 1\ninput = 'main.fab'\n[expect]\ncheck_only = true\n[targets.interpreter]\ntimeout_secs = 7\nargs = ['runner']\n";
     let load = |source: &str| {
         super::super::parse_case(
             source,
@@ -383,7 +383,7 @@ fn file_oracle_case(dir: &Path, digest_of: &[u8]) -> Case {
     let manifest = format!(
         "version = 1\ninput = \"main.fab\"\nargs = [\"{{file:out/result.bin}}\"]\n\n\
          [expect]\nfiles = [{{ path = \"out/result.bin\", sha256 = \"{}\" }}]\n\n\
-         [targets.runner]\n",
+         [targets.interpreter]\n",
         handroll::sha256_hex(digest_of)
     );
     super::super::parse_case(
@@ -481,7 +481,7 @@ fn check_only_libraries_require_no_entry_and_valid_mir() {
         assert_eq!(commands.len(), 3);
         assert!(commands[0].starts_with("run --target clif-jit --device cpu "));
         assert!(commands[1].starts_with("run --device interpreter "));
-        assert!(commands[2].starts_with("check --lower --target runner "));
+        assert!(commands[2].starts_with("check --lower --target interpreter "));
     }
 }
 
