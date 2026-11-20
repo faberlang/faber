@@ -486,7 +486,7 @@ fn dispatch(command: Command) {
                     threads: args.threads,
                     target: args
                         .target
-                        .unwrap_or(crate::cli::FaberCliTarget::HirRust)
+                        .unwrap_or(crate::cli::FaberCliTarget::MirClif)
                         .to_radix(),
                     target_explicit,
                     deny_warnings: args.deny_warnings,

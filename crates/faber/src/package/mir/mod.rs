@@ -1519,22 +1519,53 @@ on the CPU device",
             | super::device::DeviceImageBackend::CudaSpanned
             | super::device::DeviceImageBackend::Amd
     ) {
-        Some(
-            super::device::kir_row_units(
+        let determinism = if deterministic_kernels {
+            radix_kir::Determinism::Deterministic
+        } else {
+            radix_kir::Determinism::Bounded
+        };
+        // Every KIR kernel of the session (rows, GEMVs, scans) prints into
+        // one sink: all Metal kernels are one library.
+        let mut sink = super::device::ModuleSink::default();
+        let mut kir_units = super::device::kir_row_units(
+            &units,
+            &emissions,
+            validated.validation().types.as_table(),
+            &lowered.device_function_metadata,
+            determinism,
+            device,
+            gpu_library.as_deref(),
+            &mut sink,
+        )
+        .map_err(|message| vec![mir_diag(input, message)])?;
+        kir_units.absorb(
+            super::device::kir_gemv_units(
                 &units,
                 &emissions,
                 validated.validation().types.as_table(),
                 &lowered.device_function_metadata,
-                if deterministic_kernels {
-                    radix_kir::Determinism::Deterministic
-                } else {
-                    radix_kir::Determinism::Bounded
-                },
+                determinism,
                 device,
                 gpu_library.as_deref(),
+                &mut sink,
             )
             .map_err(|message| vec![mir_diag(input, message)])?,
+        );
+        // Scan kernels join the row kernels: their launch is KIR's too.
+        let scans = super::device::kir_scan_units(
+            &units,
+            &emissions,
+            &validated.program().functions,
+            validated.validation().types.as_table(),
+            &lowered.device_function_metadata,
+            determinism,
+            device,
+            &mut sink,
         )
+        .map_err(|message| vec![mir_diag(input, message)])?;
+        kir_units.absorb(scans);
+        kir_units.modules = sink.finish();
+        Some(kir_units)
     } else {
         None
     };
