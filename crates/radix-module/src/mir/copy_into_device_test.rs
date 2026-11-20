@@ -1,35 +1,12 @@
-//! `output ⇇ value` on a Metal kernel against the MIR runner (the oracle for
-//! the operator): the device lowers the copy to the output-buffer store the
-//! recipes already write, and the values equal the host copy-into result.
+//! `output ⇇ value` on a Metal kernel against closed-form expectations: the device lowers the
+//! copy to the output-buffer store the recipes already write, and the values equal the copy of
+//! the source cells.
 //! Requires a Metal device (macOS).
 
 #![cfg(target_os = "macos")]
 
-use crate::codegen::Target;
-use crate::driver::{Config, Session};
 use crate::mir::test_support::compile_metal_text_output;
-use crate::mir::{BufferHost, run_source};
 use metal::{CompileOptions, Device, MTLResourceOptions, MTLSize};
-
-/// Run a host `incipit` through the MIR runner and parse its one printed
-/// tensor line (`[1.0, 2.0, ...]`).
-fn runner_values(source: &str) -> Vec<f32> {
-    let session = Session::new(
-        Config::default()
-            .with_latin_locale()
-            .with_target(Target::HirTypeScript),
-    );
-    let mut host = BufferHost::default();
-    run_source(&session, "copy-into-device.fab", source, &mut host)
-        .unwrap_or_else(|error| panic!("{source}: {error:?}"));
-    let [line] = host.stdout_lines.as_slice() else {
-        panic!("expected one printed line, got {:?}", host.stdout_lines);
-    };
-    line.trim_matches(|c| c == '[' || c == ']')
-        .split(", ")
-        .map(|value| value.parse::<f32>().expect("runner value parses"))
-        .collect()
-}
 
 /// Compile the kernel to Metal, bind `inputs` then a zeroed output of
 /// `output_len` floats, dispatch one thread per output element, and read the
@@ -88,52 +65,34 @@ fn kernel(signature_and_body: &str) -> String {
 const A: [f32; 12] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0];
 const B: [f32; 12] = [0.5, -1.0, 2.5, -3.0, 4.5, -5.0, 6.5, -7.0, 8.5, -9.0, 10.5, -11.0];
 
-fn host_tensor(name: &str, values: &[f32], shape: &str) -> String {
-    let literal = values
-        .iter()
-        .map(|value| format!("{value:?}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "sit lista<f32> {name}_data ← [{literal}]\nsit tensor<f32, {shape}> {name} ← {name}_data ↦ tensor<f32, {shape}>\n"
-    )
-}
-
 /// A view source (`input.transpose()`) written through into the output buffer.
 #[test]
-fn a_transpose_view_copied_into_the_output_matches_the_runner() {
+fn a_transpose_view_copied_into_the_output_writes_the_transposed_cells() {
     let device = device_values(
         &kernel("fn k(tf32[3, 4] input, mut tf32[4, 3] output, u32 id) → void {\n    output ⇇ input.transpose()\n}"),
         &[&A],
         12,
     );
-    let runner = runner_values(&format!(
-        "incipit {{\n{}varia tensor<f32, [4, 3]> t ← tf32[4, 3] {{}}\nt ⇇ a.transpone()\nnota t.planata()\n}}",
-        host_tensor("a", &A, "[3, 4]")
-    ));
-    assert_eq!(device, runner);
+    // Output cell (row, column) of the 4 x 3 result is input cell (column, row) of the 3 x 4 source.
+    let expected: Vec<f32> = (0..12).map(|cell| A[(cell % 3) * 4 + cell / 3]).collect();
+    assert_eq!(device, expected);
     assert_eq!(device[1], 5.0, "the transpose actually moved values");
 }
 
 /// A plain buffer source becomes an elementwise copy body.
 #[test]
-fn a_plain_buffer_copied_into_the_output_matches_the_runner() {
+fn a_plain_buffer_copied_into_the_output_writes_the_source_cells() {
     let device = device_values(
         &kernel("fn k(tf32[3, 4] input, mut tf32[3, 4] output, u32 id) → void {\n    output ⇇ input\n}"),
         &[&A],
         12,
     );
-    let runner = runner_values(&format!(
-        "incipit {{\n{}varia tensor<f32, [3, 4]> b ← tf32[3, 4] {{}}\nb ⇇ a\nnota b.planata()\n}}",
-        host_tensor("a", &A, "[3, 4]")
-    ));
-    assert_eq!(device, runner);
     assert_eq!(device, A.to_vec());
 }
 
 /// An elementwise result fuses into the output store.
 #[test]
-fn an_elementwise_result_copied_into_the_output_matches_the_runner() {
+fn an_elementwise_result_copied_into_the_output_writes_the_sum() {
     let device = device_values(
         &kernel(
             "fn k(tf32[3, 4] input, tf32[3, 4] right, mut tf32[3, 4] output, u32 id) → void {\n    output ⇇ input + right\n}",
@@ -141,10 +100,6 @@ fn an_elementwise_result_copied_into_the_output_matches_the_runner() {
         &[&A, &B],
         12,
     );
-    let runner = runner_values(&format!(
-        "incipit {{\n{}{}varia tensor<f32, [3, 4]> c ← tf32[3, 4] {{}}\nc ⇇ a + b\nnota c.planata()\n}}",
-        host_tensor("a", &A, "[3, 4]"),
-        host_tensor("b", &B, "[3, 4]")
-    ));
-    assert_eq!(device, runner);
+    let expected: Vec<f32> = A.iter().zip(&B).map(|(left, right)| left + right).collect();
+    assert_eq!(device, expected);
 }

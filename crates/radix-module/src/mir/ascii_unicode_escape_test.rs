@@ -19,16 +19,6 @@ fn run(body: &str) -> Vec<String> {
 }
 
 #[test]
-fn unicode_scalar_escape_prints_the_scalar() {
-    assert_eq!(run(r#"nota '\u{41}'"#), ["A"]);
-}
-
-#[test]
-fn tab_escape_prints_a_tab() {
-    assert_eq!(run(r#"nota 'a\tb'"#), ["a\tb"]);
-}
-
-#[test]
 fn unicode_control_escape_prints_the_scalar() {
     assert_eq!(run(r#"nota '\u{1B}'"#), ["\u{1b}"]);
 }

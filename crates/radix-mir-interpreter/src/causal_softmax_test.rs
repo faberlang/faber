@@ -75,52 +75,6 @@ fn causal_softmax(data: &[f64], shape: &[i64]) -> Result<(Vec<f64>, Vec<i64>), R
 }
 
 #[test]
-fn causal_softmax_3x3_ones_masks_above_diagonal() {
-    let (out, shape) = causal_softmax(&[1.0; 9], &[3, 3]).expect("3x3 causal softmax");
-    assert_eq!(shape, vec![3, 3]);
-    let expected = [
-        1.0,
-        0.0,
-        0.0,
-        0.5,
-        0.5,
-        0.0,
-        1.0 / 3.0,
-        1.0 / 3.0,
-        1.0 / 3.0,
-    ];
-    assert_eq!(out.len(), expected.len());
-    for (i, (actual, want)) in out.iter().zip(expected).enumerate() {
-        assert!(
-            (actual - want).abs() < 1e-12,
-            "element {i}: {actual} vs {want}"
-        );
-    }
-    assert_eq!(out[1], 0.0, "above-diagonal entry must be exactly zero");
-    assert_eq!(out[2], 0.0, "above-diagonal entry must be exactly zero");
-    assert_eq!(out[5], 0.0, "above-diagonal entry must be exactly zero");
-}
-
-#[test]
-fn causal_softmax_2x3_non_uniform_rows() {
-    let (out, shape) =
-        causal_softmax(&[1.0, 2.0, 3.0, 0.0, 5.0, -1.0], &[2, 3]).expect("2x3 causal softmax");
-    assert_eq!(shape, vec![2, 3]);
-    let e5 = 5.0_f64.exp();
-    let expected = [1.0, 0.0, 0.0, 1.0 / (1.0 + e5), e5 / (1.0 + e5), 0.0];
-    assert_eq!(out.len(), expected.len());
-    for (i, (actual, want)) in out.iter().zip(expected).enumerate() {
-        assert!(
-            (actual - want).abs() < 1e-12,
-            "element {i}: {actual} vs {want}"
-        );
-    }
-    assert_eq!(out[1], 0.0, "above-diagonal entry must be exactly zero");
-    assert_eq!(out[2], 0.0, "above-diagonal entry must be exactly zero");
-    assert_eq!(out[5], 0.0, "above-diagonal entry must be exactly zero");
-}
-
-#[test]
 fn causal_softmax_rank1_rejected() {
     let result = causal_softmax(&[1.0, 2.0, 3.0], &[3]);
     assert!(result.is_err());

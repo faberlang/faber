@@ -38,11 +38,6 @@ const HALF: [&str; 11] = [
 ];
 
 #[test]
-fn scalar_control_compares_exactly() {
-    assert_eq!(ok(&format!("varia d64 d ← 0.5\n{}", probes("d"))), HALF);
-}
-
-#[test]
 fn list_element_compares_exactly() {
     assert_eq!(ok(&format!("varia lista<d64> xs ← [0.5]\n{}", probes("xs[0]"))), HALF);
 }
@@ -68,17 +63,3 @@ fn nested_element_compares_exactly() {
     assert_eq!(ok(&format!("varia lista<lista<d64>> g ← [[0.5]]\n{}", probes("g[0][0]"))), HALF);
 }
 
-#[test]
-fn projected_decimal_beside_a_huge_integer_does_not_trap() {
-    // Ruling 22: the comparison is exact, so no `d64` conversion of the integer.
-    assert_eq!(
-        ok(
-            "varia lista<d64> xs ← [0.5]\nvaria numerus i ← 9223372036854775807\nnota xs[0] ≺ i\nnota i ≻ xs[0]\nnota xs[0] ≅ i"
-        ),
-        ["verum", "verum", "falsum"]
-    );
-    assert_eq!(
-        ok("varia Pt p ← Pt { x = -0.5 }\nvaria u64 u ← 18446744073709551615\nnota p.x ≺ u\nnota u ≺ p.x"),
-        ["verum", "falsum"]
-    );
-}

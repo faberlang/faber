@@ -7,9 +7,10 @@
 //! The `norma:http/server` import itself is proved end to end by running
 //! `faber run` on a package (library linking lives in the faber crate).
 
-use super::{BufferHost, RunSourceError, RunnerError, run_source};
+use super::{RunSourceError, RunnerError, run_source};
 use crate::codegen::Target;
 use crate::driver::{Config, Session};
+use radix_mir_values::BufferHost;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread::{self, JoinHandle};

@@ -8,12 +8,13 @@
 //! conversations released while their handles were still held, and `live`
 //! (read after every frame closed) shows what the last-reference net missed.
 
-use super::{BufferHost, RunnerError};
+use super::RunnerError;
 use crate::codegen::Target;
 use crate::driver::{Config, Session};
 use crate::mir::lower_analyzed_unit;
 use crate::program::analyze_prepared_program_name;
 use radix_mir_interpreter::sermo::ConversationLedger;
+use radix_mir_values::BufferHost;
 
 fn run(name: &str, source: &str) -> (Vec<String>, ConversationLedger) {
     let session = Session::new(Config::default().with_target(Target::HirRust));

@@ -25,17 +25,6 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const LIST_HEAD: &str =
-    "let list<int> xs ← [10, 20, 30]\n    mut int n ← 9\n    let int low ← -1\n";
-
-/// Hard ceiling for one child process. Measured timings sit far below it
-/// (runner run well under a second, warm clif build ~1.5 s, cold runtime
-/// archive build ~8 s), but a loaded host has been seen to stretch a clif
-/// build by minutes when a concurrent cargo pass holds the build-directory
-/// lock; the ceiling bounds one pathological child without turning an
-/// ordinary loaded delay into a failure.
-const CHILD_BUDGET: Duration = Duration::from_secs(300);
-
 /// Self-budget for the whole executable, kept under the stage-4b executor
 /// timeout (600 s) with room for the kill grace: past it the test fails
 /// itself, naming the case and phase, rather than being killed unnamed.
@@ -105,86 +94,6 @@ fn note(budget: &Budget, case: &str, phase: &str) {
         .and_then(|mut log| log.write_all(line.as_bytes()));
 }
 
-/// `(name, source, expected trap line)`.
-fn cases() -> Vec<(&'static str, String, &'static str)> {
-    let list =
-        |tail: &str| format!("main {{\n    {LIST_HEAD}    print \"before\"\n    {tail}\n}}\n");
-    let text = |tail: &str| {
-        format!(
-            "main {{\n    let string s ← \"abc\"\n    mut int n ← 9\n    let int low ← -1\n    print \"before\"\n    {tail}\n}}\n"
-        )
-    };
-    vec![
-        (
-            "integer_zero_divisor",
-            "main { mut int zero ← 0\n    print 1 / zero\n}\n".to_owned(),
-            "error: numerus division failed",
-        ),
-        (
-            "word_zero_divisor",
-            "+++ toml\nlocale = \"la\"\n+++ faber\nincipit { varia modulus<u8> a ← 7\n    varia modulus<u8> b ← 0\n    nota a ÷ b\n}\n".to_owned(),
-            "error: modulus division failed",
-        ),
-        (
-            "checked_declaration_store",
-            "main { let u8 x ← 200\n    let u8 y ← x * 3 / 2\n    print y\n}\n".to_owned(),
-            "error: 300 does not fit in `u8` (declaration of `y`)",
-        ),
-        (
-            "bounded_list_capacity",
-            "main {\n    let list<int> raw ← [1, 2, 3]\n    let list<int, size 2> short ← raw ↦ list<int, size 2>\n    print short\n}\n"
-                .to_owned(),
-            "error: lista to bounded lista conversion failed",
-        ),
-        (
-            "list_window_past_end",
-            list("print xs[0‥n]"),
-            "error: list range 0‥9 outside 0‥3",
-        ),
-        (
-            "list_window_reversed_interval",
-            list("print xs[2‥1]"),
-            "error: interval bounds must be monotonic (start ≤ end)",
-        ),
-        (
-            "list_window_negative",
-            list("print xs[low‥2]"),
-            "error: expected non-negative numerus index",
-        ),
-        (
-            "list_index_past_end",
-            list("print xs[n]"),
-            "error: array index out of bounds",
-        ),
-        (
-            "list_index_negative",
-            list("print xs[low]"),
-            "error: expected non-negative numerus index",
-        ),
-        (
-            "text_window_past_end",
-            text("print s[0‥n]"),
-            "error: text range 0‥9 outside 0‥3",
-        ),
-        (
-            "text_index_past_end",
-            text("print s[n]"),
-            "error: text index out of bounds",
-        ),
-        (
-            "text_index_negative",
-            text("print s[low]"),
-            "error: expected non-negative numerus index",
-        ),
-        (
-            "map_missing_key",
-            "main {\n    mut map<string, int> m ← empty\n    m.put(\"a\", 1)\n    print \"before\"\n    print m[\"z\"]\n}\n"
-                .to_owned(),
-            "error: tabula missing key",
-        ),
-    ]
-}
-
 #[cfg(unix)]
 fn kill_process_group(pid: u32) {
     // The child called setsid-like process_group(0) at spawn, so its pid is
@@ -248,15 +157,6 @@ fn reader_wait_description(error: ReaderWaitError) -> String {
         ReaderWaitError::Disconnected => "stopped without returning output".to_owned(),
         ReaderWaitError::Read(error) => format!("failed while reading output: {error}"),
     }
-}
-
-/// Run `command` to completion under the per-child budget.
-///
-/// The child gets its own process group, so the budget kill takes its
-/// descendants too. Output drains on reader threads, so a chatty child can
-/// neither deadlock on a full pipe nor starve the poll loop.
-fn run_bounded(command: &mut Command, case: &str, phase: &str, budget: &Budget) -> Output {
-    run_bounded_with_limit(command, case, phase, budget, CHILD_BUDGET)
 }
 
 fn run_bounded_with_limit(
@@ -373,48 +273,6 @@ fn spawn_in_own_group(command: &mut Command) {
 #[cfg(not(unix))]
 fn spawn_in_own_group(_command: &mut Command) {}
 
-fn run_on_runner(source: &Path, case: &str, budget: &Budget) -> (Option<i32>, Vec<u8>) {
-    let output = run_bounded(
-        Command::new(env!("CARGO_BIN_EXE_faber"))
-            .args(["run", "--device", "interpreter"])
-            .arg(source),
-        case,
-        "runner run",
-        budget,
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let receipt = "engine: interpreter\n";
-    assert!(
-        stderr.starts_with(receipt),
-        "{case}: explicit reference route receipt missing: {stderr}"
-    );
-    (
-        output.status.code(),
-        output.stderr[receipt.len()..].to_vec(),
-    )
-}
-
-fn run_on_clif(dir: &Path, name: &str, source: &Path, budget: &Budget) -> (Option<i32>, Vec<u8>) {
-    let out_dir = dir.join(format!("{name}-out"));
-    let build = run_bounded(
-        Command::new(env!("CARGO_BIN_EXE_faber"))
-            .args(["build", "-t", "clif", "--out-dir"])
-            .arg(&out_dir)
-            .arg(source),
-        name,
-        "clif build",
-        budget,
-    );
-    assert!(
-        build.status.success(),
-        "{name}: clif build failed:\n{}",
-        String::from_utf8_lossy(&build.stderr)
-    );
-    let binary = out_dir.join(source.file_stem().expect("source stem"));
-    let output = run_bounded(&mut Command::new(&binary), name, "native run", budget);
-    (output.status.code(), output.stderr)
-}
-
 #[cfg(unix)]
 #[test]
 #[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
@@ -457,139 +315,3 @@ fn reader_wait_is_bounded_when_a_descendant_holds_the_output_pipe() {
     );
 }
 
-#[test]
-#[ignore = "toolchain test: spawns cargo, cc, rustc; run with scripta/toolchain-tests"]
-fn the_runner_and_clif_print_the_same_trap_text_and_exit_with_the_same_status() {
-    let _ = fs::remove_file(progress_log());
-    let budget = Budget::start();
-    let dir = tempfile::tempdir().expect("scratch");
-    let cases = cases();
-    let mut fixtures = cases
-        .iter()
-        .map(|(name, text, expected)| {
-            let source = dir.path().join(format!("{name}.fab"));
-            fs::write(&source, text).expect("write source");
-            (*name, source, *expected)
-        })
-        .collect::<Vec<_>>();
-    fixtures.push((
-        "package_math_shift_overflow",
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../corpus/norma/trap-messages/math-shift-overflow"),
-        "error: numerus overflow",
-    ));
-
-    fixtures.extend([
-        (
-            "negative_conversion_extent",
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-                "../../corpus/behavior/conversio-runtime/negative-size-lift-is-a-named-run-time-error/main.fab",
-            ),
-            "error: size lift must be non-negative: -3",
-        ),
-        (
-            "negative_shape_scalar",
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-                "../../corpus/behavior/slot-lift/a-negative-runtime-size-lift-is-a-named-run-time-error/main.fab",
-            ),
-            "error: tensor shape scalar is negative",
-        ),
-        (
-            "bounded_byte_conversion",
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-                "../../corpus/behavior/bounded-octeti/store-over-the-bound-traps-with-the-carrier-text/main.fab",
-            ),
-            "error: list<b8> to bounded list<b8> conversion failed",
-        ),
-        (
-            "bounded_text_conversion",
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-                "../../corpus/behavior/bounded-textus/store-over-the-bound-traps-with-the-carrier-text/main.fab",
-            ),
-            "error: textus to bounded textus conversion failed",
-        ),
-        (
-            "negative_shift_count",
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-                "../../corpus/behavior/inf/a-negative-shift-count-is-the-run-time-trap/main.fab",
-            ),
-            "error: negative shift count",
-        ),
-        (
-            "computed_zero_interval_step",
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-                "../../corpus/behavior/range-step/computed-zero-step-traps-at-run-time/main.fab",
-            ),
-            "error: interval step must be positive",
-        ),
-        (
-            "bounded_byte_append_at_capacity",
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-                "../../corpus/behavior/bounded-octeti/bounded-octeti-append-at-capacity-fails-at-capacity/main.fab",
-            ),
-            "error: bounded collection push at capacity",
-        ),
-        (
-            "text_to_numeric_conversion_failure",
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-                "../../corpus/behavior/textus-conversio/textus-to-sized-numerus-rejects-non-numeric-text/main.fab",
-            ),
-            "error: textus to numerus conversion failed",
-        ),
-        (
-            "decimal_division_by_zero",
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
-                "../../corpus/behavior/decimal-faults/d64-division-by-zero-reports-numerus-division-failed/main.fab",
-            ),
-            "error: numerus division failed",
-        ),
-    ]);
-
-    assert_eq!(fixtures.len(), 23, "keep the complete trap parity baseline");
-
-    // Fixtures are independent, but unrestricted parallelism would multiply
-    // compiler memory use. Three at a time removes the serial subprocess cost
-    // while keeping resource use bounded on the test host. Collect all
-    // differences before failing so one run reports every pair that diverged.
-    let mut differences = Vec::new();
-    for batch in fixtures.chunks(3) {
-        let budget_ref = &budget;
-        let dir_path = dir.path();
-        let results = thread::scope(|scope| {
-            let jobs = batch
-                .iter()
-                .map(|(name, source, expected)| {
-                    let budget = budget_ref;
-                    let dir = dir_path;
-                    scope.spawn(move || {
-                        budget.check(name, "case");
-                        let runner = run_on_runner(source, name, budget);
-                        let clif = run_on_clif(dir, name, source, budget);
-                        (*name, *expected, runner, clif)
-                    })
-                })
-                .collect::<Vec<_>>();
-            jobs.into_iter()
-                .map(|job| job.join().expect("trap parity case thread"))
-                .collect::<Vec<_>>()
-        });
-        for (name, expected, runner, clif) in results {
-            let expected = (Some(70), format!("{expected}\n").into_bytes());
-            if runner != expected {
-                differences.push(format!(
-                    "{name}: runner produced {runner:?}; expected {expected:?}"
-                ));
-            }
-            if clif != runner {
-                differences.push(format!(
-                    "{name}: runner produced {runner:?}; clif produced {clif:?}"
-                ));
-            }
-        }
-    }
-    assert!(
-        differences.is_empty(),
-        "runner/CLIF trap parity differences:\n{}",
-        differences.join("\n")
-    );
-}

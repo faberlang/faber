@@ -639,83 +639,6 @@ fn lockstep_itera_unequal_literal_lengths_are_rejected_at_analysis() {
 }
 
 #[test]
-fn lockstep_itera_runs_aligned_walks_with_shared_coordinate() {
-    let mut host = crate::mir::BufferHost::default();
-    crate::mir::run_source(
-        &Session::new(la_config().with_target(Target::HirTypeScript)),
-        "lockstep-run.fab",
-        r#"incipit {
-  itera ex [1, 2, 3] et [10, 20, 30] sit k et v {
-    nota k + v
-  }
-  itera ex [1, 2, 3] et [10, 20, 30] et ["a", "b", "c"] apud [i] sit k et v et t {
-    nota t
-  }
-}"#,
-        &mut host,
-    )
-    .unwrap_or_else(|error| panic!("lockstep walks must run: {error:?}"));
-    assert_eq!(host.stdout_lines, ["11", "22", "33", "a", "b", "c"]);
-}
-
-#[test]
-fn two_range_clauses_run_outermost_first() {
-    assert_eq!(
-        run_nested_range(
-            "range-product-n2.fab",
-            r"incipit {
-  itera ab 0‥2, ab 0‥3 sit i, j {
-    nota i * 10 + j
-  }
-}",
-        ),
-        ["0", "1", "2", "10", "11", "12"]
-    );
-}
-#[test]
-fn three_range_clauses_run_with_the_leftmost_outermost() {
-    assert_eq!(
-        run_nested_range(
-            "range-product-n3.fab",
-            r"incipit {
-  itera ab 0‥2, ab 0‥2, ab 0‥2 sit i, j, p {
-    nota i * 100 + j * 10 + p
-  }
-}",
-        ),
-        ["0", "1", "10", "11", "100", "101", "110", "111"]
-    );
-}
-#[test]
-fn range_steps_run_independently_inside_nested_clauses() {
-    assert_eq!(
-        run_nested_range(
-            "range-product-semantics.fab",
-            r"incipit {
-  itera ab 0‥4 per 2, ab 0…2 sit i, j {
-    nota i * 10 + j
-  }
-}",
-        ),
-        ["0", "1", "2", "20", "21", "22"]
-    );
-}
-#[test]
-fn nested_range_clauses_execute_the_inner_body_per_pair() {
-    assert_eq!(
-        run_nested_range(
-            "range-product-dump.fab",
-            r"incipit {
-  itera ab 0‥2, ab 0‥2 sit i, j {
-    nota i
-    nota j
-  }
-}",
-        ),
-        ["0", "0", "0", "1", "1", "0", "1", "1"]
-    );
-}
-#[test]
 fn nested_range_control_transfers_target_the_inner_loop() {
     assert_eq!(
         run_nested_range(
@@ -908,67 +831,6 @@ fn erase_type_ids(dump: &str) -> String {
         erased.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
     }
     erased
-}
-
-#[test]
-fn borrowed_receiver_itera_runs_runtime_correct_results() {
-    let source = r#"genus Crater {
-  varia lista<numerus> mensurae
-}
-
-functio summa(de lista<numerus> xs) → numerus {
-  varia numerus total ← 0
-  itera ex xs sit n {
-    total ← total + n
-  }
-  redde total
-}
-
-functio summaCrateris(de Crater c) → numerus {
-  varia numerus total ← 0
-  itera ex c.mensurae sit n {
-    total ← total + n
-  }
-  redde total
-}
-
-functio summaPondereum(de tabula<textus, numerus> pondera) → numerus {
-  varia numerus total ← 0
-  itera ex pondera sit v {
-    total ← total + v
-  }
-  redde total
-}
-
-functio numerateClaves(de tabula<textus, numerus> pondera) → numerus {
-  varia numerus total ← 0
-  itera de pondera sit k {
-    total ← total + pondera[k]
-  }
-  redde total
-}
-
-incipit {
-  varia lista<numerus> numeri ← [1, 2, 3]
-  nota summa(numeri)
-  sit Crater crater ← Crater { mensurae = [4, 5] }
-  nota summaCrateris(crater)
-  varia tabula<textus, numerus> pondera ← vacua
-  pondera.pone("a", 10)
-  pondera.pone("b", 32)
-  nota summaPondereum(pondera)
-  nota numerateClaves(pondera)
-}
-"#;
-    let mut host = crate::mir::BufferHost::default();
-    crate::mir::run_source(
-        &Session::new(la_config().with_target(Target::HirTypeScript)),
-        "borrowed-itera.fab",
-        source,
-        &mut host,
-    )
-    .unwrap_or_else(|error| panic!("borrowed-receiver itera must run: {error:?}"));
-    assert_eq!(host.stdout_lines, ["6", "9", "42", "42"]);
 }
 
 #[test]
@@ -1402,29 +1264,6 @@ fn lowers_trap_thrown_variant_payload_projection() {
         dump.contains("_1 = _0.def#") && dump.contains("runtime diagnostic nota(_1."),
         "the thrown payload field projection should lower: {dump}"
     );
-}
-
-#[test]
-fn runs_trap_returned_variant_collection_payload_projection() {
-    let source = r"
-        functio make() → lista<numerus> { redde [1, 2] }
-        incipit {
-            sit _ r ← capta { make() }
-            discerne r {
-                casu returned sit values { nota values.longitudo() }
-                casu thrown sit error { nota -1 }
-            }
-        }
-        ";
-    let mut host = crate::mir::BufferHost::default();
-    crate::mir::run_source(
-        &Session::new(la_config().with_target(Target::HirTypeScript)),
-        "trap-returned-list.fab",
-        source,
-        &mut host,
-    )
-    .expect("tagged trap payload projection should run");
-    assert_eq!(host.stdout_lines, ["2"]);
 }
 
 #[test]

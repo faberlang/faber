@@ -9,7 +9,6 @@
 //! agreed signature at a real lowered call site and pin the executed
 //! gradients through the product run path.
 
-use super::{BufferHost, run_source};
 use crate::codegen::Target;
 use crate::driver::{
     AnalyzeRequest, Config, Session, analyze_source, apply_air_backward_bundle, prepare_air_backward_bundle,
@@ -96,20 +95,5 @@ fn mixed_primal_companion_call_forwards_the_scalar_param() {
         call_args,
         Some(4),
         "the companion call must forward the scalar param between the tensor param and the residual bundle"
-    );
-}
-
-/// The executed companion returns the pinned gradients: `gx_i = up_i · k`,
-/// so upstream `[1, 2, 3, 4]` at `k = 2.0` gives `[2, 4, 6, 8]`.
-#[test]
-fn mixed_primal_companion_runs_with_pinned_gradients() {
-    let session = Session::new(Config::default().with_target(Target::MirStepper));
-    let mut host = BufferHost::default();
-    run_source(&session, "mixed-run.fab", MIXED_SCALED, &mut host)
-        .expect("the mixed-primal companion program should run");
-    assert_eq!(
-        host.stdout_lines,
-        ["2.0", "8.0"],
-        "gx must be the pinned upstream·scalar gradient"
     );
 }

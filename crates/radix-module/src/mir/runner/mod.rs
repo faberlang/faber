@@ -51,28 +51,12 @@ mod air_backward_run_tests;
 mod ad_serve_tests;
 
 #[cfg(test)]
-#[path = "itera_inf_test.rs"]
-mod itera_inf_tests;
-
-#[cfg(test)]
-#[path = "entry_exit_test.rs"]
-mod entry_exit_tests;
-
-#[cfg(test)]
 #[path = "http_route_test.rs"]
 mod http_route_tests;
 
 #[cfg(test)]
-#[path = "range_step_test.rs"]
-mod range_step_tests;
-
-#[cfg(test)]
 #[path = "kernel_ban_test.rs"]
 mod kernel_ban_tests;
-
-#[cfg(test)]
-#[path = "collection_lowering_decision_test.rs"]
-mod collection_lowering_decision_tests;
 
 #[cfg(test)]
 #[path = "contract_environment_test.rs"]

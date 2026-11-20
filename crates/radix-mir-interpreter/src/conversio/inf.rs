@@ -213,7 +213,3 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "inf_test.rs"]
-mod inf_test;

@@ -1569,11 +1569,3 @@ fn lista_to_tensor_shape(target_ty: TypeId, types: &TypeTable, flat_len: usize) 
         Some(ListToTensorShape::InferOneD) | None => vec![flat_len as i64],
     }
 }
-
-#[cfg(test)]
-#[path = "aggregate_test.rs"]
-mod aggregate_test;
-
-#[cfg(test)]
-#[path = "bounded_list_test.rs"]
-mod bounded_list_test;

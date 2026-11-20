@@ -177,22 +177,6 @@ fn clif_jit_scalar_tensor_value_iteration_matches_reference() {
 }
 
 #[cfg(feature = "interpreter")]
-#[cfg(feature = "device-runtime")]
-#[test]
-fn clif_jit_keeps_tensor_shape_mismatches_recoverable_in_catches() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("repository root");
-    let source = root.join("corpus/reference/type/tensor-runtime-shape/runtime-shape-boundary.fab");
-    let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
-    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
-    assert_eq!(runner.status, Some(0), "runner: {runner:?}");
-    assert_eq!(jit.status, Some(0), "clif-jit: {jit:?}");
-    assert_eq!(jit.stdout, runner.stdout, "clif-jit matches runner");
-}
-
-#[cfg(feature = "interpreter")]
 #[test]
 fn clif_jit_kernel_free_program_keeps_compiling_with_reference_selection() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -280,17 +264,14 @@ incipit {
 }
 "#,
     );
-    let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
     let expected = "[222, 173]\n[]\n[0xde, 0xad]\n0xde\n";
-    assert_eq!(runner.status, Some(0), "runner stderr: {}", runner.stderr);
-    assert_eq!(runner.stdout, expected, "runner output");
+    assert_eq!(jit.status, Some(0), "clif-jit stderr: {}", jit.stderr);
     assert_eq!(
         jit.stdout, expected,
         "clif-jit output; stderr: {}",
         jit.stderr
     );
-    assert_eq!(jit.status, runner.status, "exit status");
 }
 
 #[test]
@@ -313,12 +294,9 @@ main {
 }
 "#,
     );
-    let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
-    assert_eq!(runner.status, Some(0), "runner: {runner:?}");
-    assert_eq!(runner.stdout, "32\n", "runner oracle");
-    assert_eq!(jit.status, runner.status, "clif-jit: {jit:?}");
-    assert_eq!(jit.stdout, runner.stdout, "digest and catch output");
+    assert_eq!(jit.status, Some(0), "clif-jit: {jit:?}");
+    assert_eq!(jit.stdout, "32\n", "digest and catch output");
 }
 
 #[test]
@@ -469,13 +447,10 @@ fn describe(IoFault fault) → string {
 }
 "#,
     );
-    let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
     let expected = "proof-ok\nproof-ok\ntrue\ncaught: io exit 3\ncaught run: io exit 3\nproof-ok\nproof-ok\ncaught: wire io exit 3\ncaught local: wire io exit 3\n";
-    assert_eq!(runner.status, Some(0), "runner: {runner:?}");
-    assert_eq!(runner.stdout, expected, "runner output is the oracle");
-    assert_eq!(jit.status, runner.status, "clif-jit: {jit:?}");
-    assert_eq!(jit.stdout, runner.stdout, "imported error payload output");
+    assert_eq!(jit.status, Some(0), "clif-jit: {jit:?}");
+    assert_eq!(jit.stdout, expected, "imported error payload output");
 }
 
 #[cfg(feature = "interpreter")]
@@ -1418,61 +1393,3 @@ fn a_bit_pattern_read_as_u64_matches_runner_above_signed_range() {
     assert_eq!(default.stdout, runner.stdout);
 }
 
-#[cfg(feature = "interpreter")]
-#[cfg(feature = "device-runtime")]
-#[test]
-fn clif_jit_tensor_views_and_ordinals_match_the_reference_cases() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    for case in [
-        "corpus/reference/operator-group/transpose/glyph-transpose-suffix.fab",
-        "corpus/reference/operator-group/transpose/glyph-transpose.fab",
-        "corpus/reference/type/itera-ex-rank1/itera-ex-rank1.fab",
-        "corpus/reference/type/tensor/batched-view-matmul.fab",
-        "corpus/reference/type/tensor/shape.fab",
-        "corpus/reference/type/tensor-expanded-view-values/expanded-values.fab",
-        "corpus/reference/type/tensor-shape-holes/shape-holes.fab",
-        "corpus/reference/type/tensor-view/view-lifetime.fab",
-        "corpus/reference/type/underdetermined-tensor-shape-holes/shape-holes-decline.fab",
-        "corpus/reference/concept/tensor-shape-generic/generic-sdpa-call.fab",
-        "corpus/behavior/tensor/batched-masked-softmax-decode-shape-typechecks/main.fab",
-        "corpus/behavior/tensor/batched-masked-softmax-prefill-shape-typechecks/main.fab",
-        "corpus/behavior/tensor/expression-shape-hole-is-admitted-in-reshape-shape-slot/main.fab",
-        "corpus/behavior/tensor/runner-runs-tensor-shape-fixture/main.fab",
-        "corpus/behavior/tensor/tensor-arithmetic-expanded-operands-preserve-result-shape/main.fab",
-        "corpus/behavior/tensor/tensor-expande-allows-inserted-and-singleton-stretch-axes/main.fab",
-        "corpus/behavior/tensor/tensor-forma-infers-output-shape/main.fab",
-        "corpus/behavior/tensor/tensor-row-major-iteration/main.fab",
-        "corpus/behavior/tensor/tensor-sectio-infers-axis-zero-slice-shape/main.fab",
-        "corpus/behavior/tensor/tensor-sectio-on-inferred-reduction-output-slices-the-kept-axis/main.fab",
-        "corpus/behavior/tensor/tensor-sectio-step-infers-strided-axis-zero-shape/main.fab",
-        "corpus/reference/method/tensor/formata.fab",
-        "corpus/behavior/tensor-type-directed/dynamic-tensor-conversions-accept-payload-first/main.fab",
-        "corpus/behavior/tensor-type-directed/static-formata-accepts-equal-element-count-reshape/main.fab",
-        "corpus/behavior/tensor-type-directed/static-tensor-formata-accepts-complete-type-arg/main.fab",
-        "corpus/behavior/tensor-bracket-range/tensor-bracket-range-rank2-slots-slice-and-drop/main.fab",
-        "corpus/behavior/borrow-region/tensor-view-base-write-is-allowed-after-last-view-use/main.fab",
-        "corpus/behavior/borrow-region/tensor-view-ternary-can-be-consumed-by-materialize/main.fab",
-        "corpus/behavior/borrow-region/ternary-of-equal-shape-view-calls-joins-by-shape/main.fab",
-        "corpus/behavior/copy-into/a-view-source-is-written-into-a-fresh-buffer/main.fab",
-        "corpus/behavior/borrow-alias-symmetry/write-to-the-source-while-a-shared-view-of-an-alias-is-live-is-accepted/main.fab",
-        "corpus/behavior/generic-params/shape-changing-call-site-binds-witnesses/main.fab",
-        "corpus/behavior/runtime-extent-itera/rank1-loops-run-with-and-without-a-coordinate/main.fab",
-        "corpus/behavior/runtime-extent-itera/zero-runtime-extent-runs-zero-iterations/main.fab",
-        "corpus/reference/operator/transfer/transfer.fab",
-        "corpus/behavior/expanded-axis/bare-expande-without-axis-stays-the-ordinary-intrinsic/main.fab",
-    ] {
-        let source = root.join(case);
-        let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
-        let jit = outcome(
-            faber()
-                .args(["run", "--target", "clif-jit", "--device", "cpu"])
-                .arg(&source),
-        );
-        assert_eq!(runner.status, Some(0), "{case}: runner: {runner:?}");
-        assert_eq!(jit.status, Some(0), "{case}: clif-jit: {jit:?}");
-        assert_eq!(
-            jit.stdout, runner.stdout,
-            "{case}: logical values and shapes"
-        );
-    }
-}

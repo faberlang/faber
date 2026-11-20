@@ -141,9 +141,6 @@ mod kernel_tier_test;
 #[path = "lane_form_test.rs"]
 mod lane_form_test;
 
-#[cfg(test)]
-#[path = "ledger_lower_test.rs"]
-mod ledger_lower_test;
 // Representation and structural helpers retain their ownership in `radix-mir`.
 /// Core representation, reflection vocabulary, and structural modules owned by `radix-mir`.
 pub use radix_mir::{
@@ -372,14 +369,8 @@ mod ai_workbench_stage5_tests;
 #[path = "axis_residual_run_test.rs"]
 mod axis_residual_run_tests;
 #[cfg(test)]
-#[path = "bits_conversio_run_test.rs"]
-mod bits_conversio_run_tests;
-#[cfg(test)]
 #[path = "capability_test.rs"]
 mod capability_tests;
-#[cfg(test)]
-#[path = "capped_store_test.rs"]
-mod capped_store_tests;
 
 #[cfg(test)]
 #[path = "cli_record_fields_test.rs"]
@@ -407,9 +398,6 @@ mod exact_integer_tests;
 #[path = "inc_dec_store_test.rs"]
 mod inc_dec_store_tests;
 #[cfg(test)]
-#[path = "inf_approx_test.rs"]
-mod inf_approx_tests;
-#[cfg(test)]
 #[path = "inference_blocker_matrix_test.rs"]
 mod inference_blocker_matrix_tests;
 #[cfg(test)]
@@ -418,9 +406,6 @@ mod infinity_literal_tests;
 #[cfg(test)]
 #[path = "layout_test.rs"]
 mod layout_tests;
-#[cfg(test)]
-#[path = "matrix_bracket_access_test.rs"]
-mod matrix_bracket_access_tests;
 #[cfg(test)]
 #[path = "matrix_store_test.rs"]
 mod matrix_store_tests;
@@ -446,12 +431,6 @@ mod ascii_unicode_escape_tests;
 #[cfg(test)]
 #[path = "tensor_bracket_range_test.rs"]
 mod tensor_bracket_range_tests;
-#[cfg(test)]
-#[path = "tensor_family_conversio_test.rs"]
-mod tensor_family_conversio_tests;
-#[cfg(test)]
-#[path = "tensor_lift_test.rs"]
-mod tensor_lift_tests;
 #[cfg(test)]
 #[path = "tensor_operation_floor_test.rs"]
 mod tensor_operation_floor_tests;

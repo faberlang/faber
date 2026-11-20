@@ -460,7 +460,24 @@ incipit {
             MirStatementKind::Assign { place, .. } if *place == MirPlace::local(function.params[0].local)
         )
     }));
+}
 
+#[cfg(feature = "interpreter")]
+#[test]
+fn scalar_mut_param_write_is_visible_to_the_caller() {
+    let source = r#"
+functio duplica(varia numerus value) → vacuum {
+    value ← value * 2
+}
+
+incipit {
+    nota "mutabile"
+    varia numerus value ← 3
+    duplica(varia value)
+    nota value
+    nota "salve"
+}
+"#;
     let mut host = crate::mir::BufferHost::default();
     crate::mir::run_source(
         &Session::new(la_config().with_target(Target::HirTypeScript)),

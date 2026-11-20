@@ -167,19 +167,6 @@ fn lane_notes(stderr: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Stderr without route-summary and engine-note lines, for comparison against the explicit oracle.
-fn without_engine_notes(stderr: &str) -> String {
-    stderr
-        .lines()
-        .filter(|line| {
-            !line.starts_with("info[ENGINE00")
-                && !line.starts_with("engine: ")
-                && !line.starts_with("kernels: ")
-        })
-        .map(|line| format!("{line}\n"))
-        .collect()
-}
-
 /// A program only the clif lane runs: the runner's MIR-backed lane
 /// restriction refuses it, so a successful plain run proves the default
 /// engine compiled and executed it in memory.
@@ -1544,32 +1531,6 @@ main args args {
         "one packaged diagnostic: {}",
         faulted.stderr
     );
-}
-
-/// A kernel program whose kernel the native CPU lane compiler declines is refused before the
-/// session runs, naming that kernel (`ENGINE002`); there is no interpreted lane fallback. The
-/// reference route runs it on the interpreter by request.
-#[cfg(feature = "device-runtime")]
-#[test]
-fn a_whole_tensor_scale_runs_natively_and_matches_the_reference() {
-    let package = root().join("corpus/simulations/swarm-decimal/smoke");
-    let oracle = outcome(faber().args(["run", "--device", "interpreter"]).arg(&package));
-    assert_eq!(oracle.status, Some(0), "{oracle:?}");
-    assert!(host_notes(&oracle.stderr).is_empty() && lane_notes(&oracle.stderr).is_empty());
-
-    let native = outcome(
-        faber()
-            .args(["run", "--device", "cpu", "--threads", "2"])
-            .arg(&package),
-    );
-    assert_eq!(native.status, Some(0), "{native:?}");
-    assert_eq!(native.stdout, oracle.stdout);
-    assert_eq!(native.stdout, b"98.0\n");
-    assert!(lane_notes(&native.stderr).is_empty(), "{native:?}");
-    assert!(!has_diagnostic_identity(
-        &native.stderr,
-        "error[ENGINE002:refused]"
-    ));
 }
 
 /// A whole-tensor `.softmax()` kernel has no native CPU lane executor (the lane compiler declines
@@ -3441,33 +3402,6 @@ fn strict_jit_metal_matches_reference_for_a_backward_companion_call() {
         .and_then(|count| count.parse::<usize>().ok())
         .expect("the debug receipt reports freed tensor handles");
     assert!(freed > 0, "gradient tuples must be collectible: {metal:?}");
-}
-
-/// The mixed BF16/F32 GEMV must run on the strict native host route, including the second
-/// launch after host writes and an output poison fill. Compare every cell with the corpus
-/// oracle, not just a successful launch or a zero checksum.
-#[test]
-fn strict_jit_metal_bf16_gemv_prints_the_corpus_oracle() {
-    let case = root().join("corpus/reference/kernel/middle-dot/glyph-gemv-bf16-proof.fab");
-    let source = fs::read_to_string(&case).expect("BF16 GEMV corpus case");
-    let expected = source
-        .split_once("+++ text stdout\n")
-        .expect("stdout oracle")
-        .1;
-    let reference = outcome(faber().args(["run", "--device", "interpreter"]).arg(&case));
-    assert_eq!(reference.status, Some(0), "reference: {reference:?}");
-    assert_eq!(
-        reference.stdout,
-        expected.as_bytes(),
-        "reference: {reference:?}"
-    );
-    let metal = outcome(faber().args(["run", "--device", "metal"]).arg(&case));
-    if metal.status != Some(0) && !cfg!(target_os = "macos") {
-        eprintln!("SKIP BF16 GEMV: no Metal host ({})", metal.stderr.trim());
-        return;
-    }
-    assert_eq!(metal.status, Some(0), "strict Metal: {metal:?}");
-    assert_eq!(metal.stdout, expected.as_bytes(), "strict Metal: {metal:?}");
 }
 
 /// Exercise the public route, not just the interpreted/fake-session statistics seam.

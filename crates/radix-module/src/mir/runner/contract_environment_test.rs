@@ -1,9 +1,10 @@
 //! The single-source runner must honor compiler-owned contract environments.
 
-use super::{BufferHost, RunSourceError, run_analyzed_with_kernel_lowering, run_source};
+use super::{RunSourceError, run_analyzed_with_kernel_lowering, run_source};
 use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use crate::mir::KernelLowering;
+use radix_mir_values::BufferHost;
 
 const CONTRACT: &str = r#"+++
 locale = "en"

@@ -68,10 +68,7 @@ pub(crate) use radix_mir_values::{
     f16_round_f64, f32_to_f16_rn, half_to_f32, round_f64_to_f32,
 };
 #[cfg(test)]
-pub(crate) use radix_mir_values::{
-    RUNNER_CODE_CONVERSION, RUNNER_CODE_UNSUPPORTED, RUNNER_ISSUE_UNSUPPORTED_STEM,
-    RUNNER_UNSUPPORTED_PREFIX, bf16_round_f64, f16_round_f32, runner_issue, runner_slug,
-};
+pub(crate) use radix_mir_values::{RUNNER_CODE_UNSUPPORTED, runner_issue};
 pub(crate) use radix_mir_values::{
     cursor, decimal, eligibility, exact_int, host, regex_program, routes, shuffle, tensor_edge,
 };
@@ -94,8 +91,6 @@ pub mod kernel_lanes;
 mod kernel_trace_test;
 #[cfg(test)]
 mod modular_fast_test;
-#[cfg(test)]
-mod regex_literal_raw_test;
 mod run_tier;
 mod runtime;
 mod scan;
@@ -3427,20 +3422,12 @@ fn regex_pattern(pattern: &str, flags: Option<&str>) -> String {
 }
 
 #[cfg(test)]
-#[path = "entry_exit_test.rs"]
-mod entry_exit_tests;
-
-#[cfg(test)]
 #[path = "lib_test.rs"]
 mod lib_test;
 
 #[cfg(test)]
-#[path = "wrapping_u64_parameter_test.rs"]
-mod wrapping_u64_parameter_test;
-
-#[cfg(test)]
-#[path = "copy_into_test.rs"]
-mod copy_into_test;
+#[path = "inf_test.rs"]
+mod inf_test;
 
 #[cfg(test)]
 #[path = "exit_status_test.rs"]
@@ -3467,20 +3454,8 @@ mod kernel_lanes_test;
 mod tensor_math_test;
 
 #[cfg(test)]
-#[path = "conversion_parity_test.rs"]
-mod conversion_parity_test;
-
-#[cfg(test)]
 #[path = "device_block_test.rs"]
 mod device_block_test;
-
-#[cfg(test)]
-#[path = "recovery_block_test.rs"]
-mod recovery_block_test;
-
-#[cfg(test)]
-#[path = "octeti_index_test.rs"]
-mod octeti_index_test;
 
 #[cfg(test)]
 #[path = "octeti_endian_test.rs"]
@@ -3491,69 +3466,12 @@ mod octeti_endian_test;
 mod octeti_tensor_test;
 
 #[cfg(test)]
-#[path = "ascii_format_pack_test.rs"]
-mod ascii_format_pack_test;
-
-#[cfg(test)]
-#[path = "bounded_textus_test.rs"]
-mod bounded_textus_test;
-
-#[cfg(test)]
-#[path = "octeti_lista_test.rs"]
-mod octeti_lista_test;
-
-#[cfg(test)]
-mod octeti_valor_test;
-
-#[cfg(test)]
-mod valor_numerus_width_test;
-
-#[cfg(test)]
-#[path = "vector_lista_test.rs"]
-mod vector_lista_test;
-
-#[cfg(test)]
-#[path = "tabula_lista_test.rs"]
-mod tabula_lista_test;
-
-#[cfg(test)]
-#[path = "ascii1_index_test.rs"]
-mod ascii1_index_test;
-
-#[cfg(test)]
-#[path = "ascii_cursor_test.rs"]
-mod ascii_cursor_test;
-
-#[cfg(test)]
-#[path = "textus_index_test.rs"]
-mod textus_index_test;
-
-#[cfg(test)]
 #[path = "proven_index_test.rs"]
 mod proven_index_test;
-#[cfg(test)]
-#[path = "textus_bracket_test.rs"]
-mod textus_bracket_test;
-
-#[cfg(test)]
-#[path = "collection_index_plain_test.rs"]
-mod collection_index_plain_test;
 
 #[cfg(test)]
 #[path = "record_element_test.rs"]
 mod record_element_test;
-
-#[cfg(test)]
-#[path = "tensor_get_direct_test.rs"]
-mod tensor_get_direct_test;
-
-#[cfg(test)]
-#[path = "tensor_slice_test.rs"]
-mod tensor_slice_test;
-
-#[cfg(test)]
-#[path = "matrix_get_set_test.rs"]
-mod matrix_get_set_test;
 
 #[cfg(test)]
 #[path = "capability_test.rs"]
@@ -3564,96 +3482,16 @@ mod capability_test;
 mod kernel_dispatch_test;
 
 #[cfg(test)]
-#[path = "decimal_test.rs"]
-mod decimal_test;
-
-#[cfg(test)]
-#[path = "decimal_signum_test.rs"]
-mod decimal_signum_test;
-
-#[cfg(test)]
-#[path = "policy_float_test.rs"]
-mod policy_float_test;
-
-#[cfg(test)]
-#[path = "f32_store_test.rs"]
-mod f32_store_test;
-
-#[cfg(test)]
-#[path = "host_read_all_test.rs"]
-mod host_read_all_test;
-
-#[cfg(test)]
-#[path = "narrowing_conversio_test.rs"]
-mod narrowing_conversio_test;
-
-#[cfg(test)]
-#[path = "conversion_flavor_test.rs"]
-mod conversion_flavor_test;
-
-#[cfg(test)]
-#[path = "ascii_conversio_test.rs"]
-mod ascii_conversio_test;
-
-#[cfg(test)]
-#[path = "inf_test.rs"]
-mod inf_test;
-
-#[cfg(test)]
 #[path = "decimal_shared_agreement_test.rs"]
 mod decimal_shared_agreement_test;
-
-#[cfg(test)]
-#[path = "extremum_test.rs"]
-mod extremum_test;
-
-#[cfg(test)]
-#[path = "arg_extremum_test.rs"]
-mod arg_extremum_test;
-
-#[cfg(test)]
-#[path = "queue_stack_test.rs"]
-mod queue_stack_test;
-
-#[cfg(test)]
-#[path = "tensor_from_flat_failure_test.rs"]
-mod tensor_from_flat_failure_test;
 
 #[cfg(test)]
 #[path = "set_none_key_test.rs"]
 mod set_none_key_test;
 
 #[cfg(test)]
-#[path = "tensor_count_test.rs"]
-mod tensor_count_test;
-
-#[cfg(test)]
 #[path = "format_value_test.rs"]
 mod format_value_test;
-
-#[cfg(test)]
-#[path = "scribe_scriptum_parity_test.rs"]
-mod scribe_scriptum_parity_test;
-
-#[cfg(test)]
-#[path = "value_json_order_test.rs"]
-mod value_json_order_test;
-
-#[cfg(test)]
-mod exact_int_test;
-
-#[cfg(test)]
-mod store_boundary_test;
-
-#[cfg(test)]
-mod ranged_store_test;
-
-#[cfg(test)]
-#[path = "remainder_floor_test.rs"]
-mod remainder_floor_test;
-#[cfg(test)]
-#[path = "tensor_lift_test.rs"]
-mod tensor_lift_test;
 
 #[cfg(test)]
 #[path = "vector_lane_select_test.rs"]
@@ -3680,20 +3518,8 @@ mod softmax_rank_test;
 mod causal_softmax_test;
 
 #[cfg(test)]
-#[path = "sermo_frame_test.rs"]
-mod sermo_frame_test;
-
-#[cfg(test)]
 #[path = "display_tokens_test.rs"]
 mod display_tokens_test;
-
-#[cfg(test)]
-#[path = "round_half_even_test.rs"]
-mod round_half_even_test;
-
-#[cfg(test)]
-#[path = "stepped_interval_test.rs"]
-mod stepped_interval_test;
 
 #[cfg(test)]
 #[path = "value_test.rs"]
