@@ -1,8 +1,9 @@
 //! Values of the KIR lowering: a KIR type and the Cranelift values that carry it.
 //!
-//! * integers and raw bits: one `i64` (the exact value, or the masked bit
-//!   pattern); a `u64` value is exact in it up to `2^63 - 1`, and a result
-//!   above that is a fatal arithmetic status;
+//! * integers and raw bits: one `i64`. An integer is its exact value, except
+//!   that a `u64`-typed value is the unsigned 64-bit pattern (exact up to
+//!   `2^64 - 1`); a result that leaves its type's carrier range is a fatal
+//!   arithmetic status. Raw bits are the masked bit pattern;
 //! * `f32` and `f64`: one native float;
 //! * `bool`: one `i8` holding 0 or 1;
 //! * a vector: one carrier per lane;
@@ -58,6 +59,11 @@ impl Val {
 
 pub(super) fn is_integer(ty: ScalarType) -> bool {
     integer_range(ty).is_some()
+}
+
+/// Whether values of `ty` are unsigned 64-bit patterns rather than exact signed words.
+pub(super) fn is_u64(ty: ScalarType) -> bool {
+    ty == ScalarType::U64
 }
 
 pub(super) fn is_bits(ty: ScalarType) -> bool {

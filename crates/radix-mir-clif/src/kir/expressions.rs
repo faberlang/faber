@@ -4,7 +4,7 @@
 use super::lane::{Lane, Local};
 use super::numeric::mask_bits;
 use super::unsupported;
-use super::values::{Val, bits_mask, is_bits, is_integer, scalar_carrier};
+use super::values::{Val, bits_mask, is_bits, is_integer, is_u64, scalar_carrier};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{InstBuilder, Value, types};
 use radix_kir::Size;
@@ -146,8 +146,14 @@ impl Lane<'_, '_> {
             }
             Constant::Int { ty, value } => {
                 scalar_carrier(*ty)?;
-                let value = i64::try_from(*value)
-                    .map_err(|_| unsupported("an integer constant beyond 64 bits"))?;
+                let value = if *ty == ScalarType::U64 {
+                    u64::try_from(*value)
+                        .map(u64::cast_signed)
+                        .map_err(|_| unsupported("an integer constant beyond 64 bits"))?
+                } else {
+                    i64::try_from(*value)
+                        .map_err(|_| unsupported("an integer constant beyond 64 bits"))?
+                };
                 let value = if is_bits(*ty) {
                     value & bits_mask(*ty)
                 } else {
@@ -180,9 +186,21 @@ impl Lane<'_, '_> {
         let x = a.one();
         let value = match op {
             UnaryOp::Neg if ty.is_float() => self.b.ins().fneg(x),
+            UnaryOp::Neg if is_u64(ty) => {
+                // Only zero has a non-negative negation.
+                let zero = self.b.ins().iconst(types::I64, 0);
+                let nonzero = self.b.ins().icmp(IntCC::NotEqual, x, zero);
+                self.fatal_if(nonzero, self.fatal_arith);
+                x
+            }
             UnaryOp::Neg => {
                 let zero = self.b.ins().iconst(types::I64, 0);
                 self.checked(Overflow::Sub, zero, x)
+            }
+            UnaryOp::BitNot if is_u64(ty) => {
+                return Err(unsupported(
+                    "the complement of a u64 (a negative number has no u64 value)",
+                ));
             }
             UnaryOp::Not => self.b.ins().bxor_imm_s(x, 1),
             UnaryOp::BitNot if is_bits(ty) => {
@@ -221,6 +239,13 @@ impl Lane<'_, '_> {
             }
         } else if is_bits(ty) {
             self.bits_arith(op, ty, x, y, is_bits(rhs))?
+        } else if is_u64(ty) || is_u64(rhs) {
+            if !(is_u64(ty) && is_u64(rhs)) && !wrapping_op(op) {
+                return Err(unsupported(
+                    "arithmetic between a u64 and another integer type",
+                ));
+            }
+            self.unsigned_arith(op, x, y)?
         } else if is_integer(ty) {
             self.integer_arith(op, x, y)?
         } else {
@@ -234,6 +259,22 @@ impl Lane<'_, '_> {
             ArithOp::Add => self.checked(Overflow::Add, x, y),
             ArithOp::Sub => self.checked(Overflow::Sub, x, y),
             ArithOp::Mul => self.checked(Overflow::Mul, x, y),
+            ArithOp::WrapAdd => self.b.ins().iadd(x, y),
+            ArithOp::WrapSub => self.b.ins().isub(x, y),
+            ArithOp::WrapMul => self.b.ins().imul(x, y),
+            ArithOp::WrapShl => {
+                let zero = self.b.ins().iconst(types::I64, 0);
+                let negative = self.b.ins().icmp(IntCC::SignedLessThan, y, zero);
+                self.fatal_if(negative, self.fatal_arith);
+                let sixty_four = self.b.ins().iconst(types::I64, 64);
+                let beyond = self
+                    .b
+                    .ins()
+                    .icmp(IntCC::UnsignedGreaterThanOrEqual, y, sixty_four);
+                let amount = self.b.ins().select(beyond, zero, y);
+                let shifted = self.b.ins().ishl(x, amount);
+                self.b.ins().select(beyond, zero, shifted)
+            }
             ArithOp::BitAnd => self.b.ins().band(x, y),
             ArithOp::BitOr => self.b.ins().bor(x, y),
             ArithOp::BitXor => self.b.ins().bxor(x, y),
@@ -266,6 +307,71 @@ impl Lane<'_, '_> {
         })
     }
 
+    /// Arithmetic on `u64` values, which are unsigned 64-bit patterns: the exact
+    /// result must be a `u64` (a carry, a borrow or a lost bit is a fatal
+    /// status); the ring operations reduce at 64 bits instead.
+    fn unsigned_arith(&mut self, op: ArithOp, x: Value, y: Value) -> Result<Value, PrintError> {
+        let zero = self.b.ins().iconst(types::I64, 0);
+        Ok(match op {
+            ArithOp::Add => {
+                let (value, carry) = self.b.ins().uadd_overflow(x, y);
+                self.fatal_if(carry, self.fatal_arith);
+                value
+            }
+            ArithOp::Sub => {
+                let (value, borrow) = self.b.ins().usub_overflow(x, y);
+                self.fatal_if(borrow, self.fatal_arith);
+                value
+            }
+            ArithOp::Mul => {
+                let (value, carry) = self.b.ins().umul_overflow(x, y);
+                self.fatal_if(carry, self.fatal_arith);
+                value
+            }
+            ArithOp::Div | ArithOp::Rem => {
+                let by_zero = self.b.ins().icmp(IntCC::Equal, y, zero);
+                self.fatal_if(by_zero, self.fatal_arith);
+                if op == ArithOp::Div {
+                    self.b.ins().udiv(x, y)
+                } else {
+                    self.b.ins().urem(x, y)
+                }
+            }
+            ArithOp::Shl => {
+                let sixty_four = self.b.ins().iconst(types::I64, 64);
+                let wide = self
+                    .b
+                    .ins()
+                    .icmp(IntCC::UnsignedGreaterThanOrEqual, y, sixty_four);
+                self.fatal_if(wide, self.fatal_arith);
+                let shifted = self.b.ins().ishl(x, y);
+                let back = self.b.ins().ushr(shifted, y);
+                let lost = self.b.ins().icmp(IntCC::NotEqual, back, x);
+                self.fatal_if(lost, self.fatal_arith);
+                shifted
+            }
+            ArithOp::Shr => {
+                let sixty_four = self.b.ins().iconst(types::I64, 64);
+                let beyond = self
+                    .b
+                    .ins()
+                    .icmp(IntCC::UnsignedGreaterThanOrEqual, y, sixty_four);
+                let amount = self.b.ins().select(beyond, zero, y);
+                let shifted = self.b.ins().ushr(x, amount);
+                self.b.ins().select(beyond, zero, shifted)
+            }
+            ArithOp::WrapAdd | ArithOp::WrapSub | ArithOp::WrapMul | ArithOp::WrapShl => {
+                self.integer_arith(op, x, y)?
+            }
+            ArithOp::BitAnd => self.b.ins().band(x, y),
+            ArithOp::BitOr => self.b.ins().bor(x, y),
+            ArithOp::BitXor => self.b.ins().bxor(x, y),
+            ArithOp::And | ArithOp::Or => {
+                return Err(unsupported("a boolean operation on integers"));
+            }
+        })
+    }
+
     /// Floor division and the matching remainder (the divisor's sign); a zero
     /// divisor is a fatal status.
     fn floor_divide(&mut self, quotient: bool, x: Value, y: Value) -> Value {
@@ -285,7 +391,11 @@ impl Lane<'_, '_> {
         if quotient {
             let lowered = self.b.ins().isub(truncated, one);
             let floored = self.b.ins().select(adjust, lowered, truncated);
-            let negated = self.checked(Overflow::Sub, zero, x);
+            // `x / -1` is `-x`, which leaves 64 bits only for the lowest word; any
+            // other divisor never reads the negation.
+            let (negated, overflow) = self.b.ins().ssub_overflow(zero, x);
+            let lost = self.b.ins().band(is_minus_one, overflow);
+            self.fatal_if(lost, self.fatal_arith);
             self.b.ins().select(is_minus_one, negated, floored)
         } else {
             let raised = self.b.ins().iadd(rest, safe);
@@ -412,7 +522,11 @@ impl Lane<'_, '_> {
             };
             self.b.ins().fcmp(cc, x, y)
         } else {
-            let unsigned = is_bits(ty);
+            let other = b.scalar_type().unwrap_or(ty);
+            if is_u64(ty) != is_u64(other) && is_integer(ty) && is_integer(other) {
+                return Ok(Val::boolean(self.mixed_compare(op, a, b)));
+            }
+            let unsigned = is_bits(ty) || is_u64(ty);
             let cc = match (op, unsigned) {
                 (CompareOp::Eq, _) => IntCC::Equal,
                 (CompareOp::Ne, _) => IntCC::NotEqual,
@@ -428,6 +542,28 @@ impl Lane<'_, '_> {
             self.b.ins().icmp(cc, x, y)
         };
         Ok(Val::boolean(value))
+    }
+
+    /// A comparison of a `u64` with another integer type: both are widened to
+    /// 128 bits by their own signedness, so the comparison is exact.
+    fn mixed_compare(&mut self, op: CompareOp, a: &Val, b: &Val) -> Value {
+        let widen = |this: &mut Self, value: &Val| {
+            if value.scalar_type().is_some_and(is_u64) {
+                this.b.ins().uextend(types::I128, value.one())
+            } else {
+                this.b.ins().sextend(types::I128, value.one())
+            }
+        };
+        let (x, y) = (widen(self, a), widen(self, b));
+        let cc = match op {
+            CompareOp::Eq => IntCC::Equal,
+            CompareOp::Ne => IntCC::NotEqual,
+            CompareOp::Lt => IntCC::SignedLessThan,
+            CompareOp::Le => IntCC::SignedLessThanOrEqual,
+            CompareOp::Gt => IntCC::SignedGreaterThan,
+            CompareOp::Ge => IntCC::SignedGreaterThanOrEqual,
+        };
+        self.b.ins().icmp(cc, x, y)
     }
 
     /// `ThreadId`, `GroupId` and `GroupSize`: the chunk's lane position split
@@ -513,7 +649,16 @@ impl Lane<'_, '_> {
             (Type::Scalar(from), Type::Scalar(target))
                 if is_integer(*from) && is_integer(*target) =>
             {
-                Ok(Val::int(*target, value.one()))
+                // A `u64` pattern and a signed word share bits only below 2^63.
+                let landed = if is_u64(*from) != is_u64(*target) {
+                    let zero = self.b.ins().iconst(types::I64, 0);
+                    let negative = self.b.ins().icmp(IntCC::SignedLessThan, value.one(), zero);
+                    self.fatal_if(negative, self.fatal_arith);
+                    value.one()
+                } else {
+                    value.one()
+                };
+                Ok(Val::int(*target, landed))
             }
             (Type::Scalar(from), Type::Scalar(target)) if from.is_float() && target.is_float() => {
                 let landed = self.float_as(value.one(), *from, *target);
@@ -553,6 +698,14 @@ enum LaneId {
     Thread,
     Group,
     Size,
+}
+
+/// Whether `op` is a ring operation (reduced at 64 bits, never faulting).
+fn wrapping_op(op: ArithOp) -> bool {
+    matches!(
+        op,
+        ArithOp::WrapAdd | ArithOp::WrapSub | ArithOp::WrapMul | ArithOp::WrapShl
+    )
 }
 
 /// The exact operations that report a 64-bit overflow.

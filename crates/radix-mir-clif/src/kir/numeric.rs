@@ -5,7 +5,7 @@
 
 use super::lane::Lane;
 use super::unsupported;
-use super::values::{Val, bits_mask, is_bits, is_integer, scalar_carrier};
+use super::values::{Val, bits_mask, is_bits, is_integer, is_u64, scalar_carrier};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value, types};
 use radix_kir::ir::{Rounding, StorePolicy};
@@ -18,14 +18,50 @@ impl Lane<'_, '_> {
     /// range, or clamped (saturating), reduced (wrapping), or a fatal status
     /// (trapping, and a plain store that does not fit).
     pub fn fit_integer(&mut self, x: Value, to: ScalarType, policy: StorePolicy) -> Value {
+        self.fit_from(x, ScalarType::I64, to, policy)
+    }
+
+    /// As [`Self::fit_integer`] for an exact integer of type `from`: a `u64`
+    /// is the unsigned pattern, so a pattern with its top bit set is a value
+    /// above every signed range.
+    pub fn fit_from(
+        &mut self,
+        x: Value,
+        from: ScalarType,
+        to: ScalarType,
+        policy: StorePolicy,
+    ) -> Value {
         let Some((low, high)) = integer_range(to) else {
             return x;
         };
+        if is_u64(from) && to != ScalarType::U64 {
+            // A top-bit pattern is at least 2^63: out of every other range.
+            let zero = self.b.ins().iconst(types::I64, 0);
+            let huge = self.b.ins().icmp(IntCC::SignedLessThan, x, zero);
+            return match policy {
+                // The low bits are the residue, whatever the width.
+                StorePolicy::Wrapping => self.fit_from(x, ScalarType::I64, to, policy),
+                StorePolicy::Saturating => {
+                    let clamped = self.fit_from(x, ScalarType::I64, to, policy);
+                    let top = i64::try_from(high).unwrap_or(i64::MAX);
+                    let top = self.b.ins().iconst(types::I64, top);
+                    self.b.ins().select(huge, top, clamped)
+                }
+                StorePolicy::Plain | StorePolicy::Trapping => {
+                    self.fatal_if(huge, self.fatal_arith);
+                    self.fit_from(x, ScalarType::I64, to, policy)
+                }
+            };
+        }
         if to == ScalarType::I64 {
             return x;
         }
         if to == ScalarType::U64 {
-            return self.fit_u64(x, policy);
+            return if is_u64(from) {
+                x
+            } else {
+                self.fit_u64(x, policy)
+            };
         }
         let (Ok(low), Ok(high)) = (i64::try_from(low), i64::try_from(high)) else {
             return x;
@@ -62,14 +98,15 @@ impl Lane<'_, '_> {
         }
     }
 
-    /// The exact integer `x` as a `u64`. The carrier is a signed word, so a
-    /// `u64` above `2^63 - 1` has no value here: every value that fits is
-    /// non-negative, and a negative one is clamped (saturating) or a fatal
-    /// status (every other policy, wrapping included).
+    /// The exact signed integer `x` as a `u64`: a negative value is clamped
+    /// (saturating), reduced to its residue (wrapping) or a fatal status.
     fn fit_u64(&mut self, x: Value, policy: StorePolicy) -> Value {
         let zero = self.b.ins().iconst(types::I64, 0);
         if policy == StorePolicy::Saturating {
             return self.b.ins().smax(x, zero);
+        }
+        if policy == StorePolicy::Wrapping {
+            return x;
         }
         let negative = self.b.ins().icmp(IntCC::SignedLessThan, x, zero);
         self.fatal_if(negative, self.fatal_arith);
@@ -145,7 +182,7 @@ impl Lane<'_, '_> {
         }
         if is_integer(to) {
             return if is_integer(from) {
-                Ok(Val::int(to, self.fit_integer(x, to, policy)))
+                Ok(Val::int(to, self.fit_from(x, from, to, policy)))
             } else if from.is_float() {
                 self.float_to_integer(x, from, to, policy)
             } else {
@@ -156,7 +193,9 @@ impl Lane<'_, '_> {
         if rounding == Rounding::TowardZero {
             return Err(unsupported("a toward_zero conversion to a float"));
         }
-        let landed = if is_integer(from) {
+        let landed = if is_u64(from) {
+            self.b.ins().fcvt_from_uint(float_carrier(to), x)
+        } else if is_integer(from) {
             self.b.ins().fcvt_from_sint(float_carrier(to), x)
         } else if from.is_float() {
             self.float_as(x, from, to)
@@ -180,6 +219,9 @@ impl Lane<'_, '_> {
         let wide = self.float_as(x, from, ScalarType::F64);
         if policy == StorePolicy::Saturating {
             // NaN converts to zero and an infinity to the bound.
+            if is_u64(to) {
+                return Ok(Val::int(to, self.b.ins().fcvt_to_uint_sat(types::I64, wide)));
+            }
             let saturated = self.b.ins().fcvt_to_sint_sat(types::I64, wide);
             return Ok(Val::int(to, self.fit_integer(saturated, to, policy)));
         }
@@ -199,7 +241,11 @@ impl Lane<'_, '_> {
         let fits = self.b.ins().band(at_least, below);
         let out = self.b.ins().bxor_imm_s(fits, 1);
         self.fatal_if(out, self.fatal_arith);
-        let exact = self.b.ins().fcvt_to_sint_sat(types::I64, truncated);
+        let exact = if is_u64(to) && policy != StorePolicy::Wrapping {
+            self.b.ins().fcvt_to_uint_sat(types::I64, truncated)
+        } else {
+            self.b.ins().fcvt_to_sint_sat(types::I64, truncated)
+        };
         let landed = if policy == StorePolicy::Wrapping {
             self.fit_integer(exact, to, policy)
         } else {
@@ -225,8 +271,7 @@ fn float_range(to: ScalarType, carrier: bool) -> Option<(f64, f64)> {
         ScalarType::U8 => (0.0, 256.0),
         ScalarType::U16 => (0.0, 65_536.0),
         ScalarType::U32 => (0.0, 4_294_967_296.0),
-        // The carrier holds a `u64` only up to `2^63 - 1`.
-        ScalarType::U64 => (0.0, TWO_63),
+        ScalarType::U64 => (0.0, 2.0 * TWO_63),
         _ => return None,
     })
 }

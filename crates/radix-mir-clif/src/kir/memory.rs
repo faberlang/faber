@@ -224,7 +224,7 @@ impl Lane<'_, '_> {
         scalar_carrier(source)?;
         let flags = MemFlagsData::new();
         let raw = if is_integer(cell) {
-            let fitted = self.fit_integer(value.one(), cell, policy);
+            let fitted = self.fit_from(value.one(), source, cell, policy);
             narrow(self, fitted, cell)
         } else if is_bits(cell) {
             narrow(self, value.one(), cell)
