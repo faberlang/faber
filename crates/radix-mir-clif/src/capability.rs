@@ -671,8 +671,15 @@ impl<'a> ClifCapability<'a> {
                 Type::Primitive(Primitive::Numerus)
             ))
             .then(|| Gap::Subset("interval value".to_owned())),
-            Type::Vector(element, _) | Type::Matrix(element, _) => {
-                self.type_gap(MirType::semantic(*element))
+            Type::Vector(element, _) => self.type_gap(MirType::semantic(*element)),
+            // Register matrices are row-major lists addressed by literal cells; a shape that is
+            // not two literal axes has no list extent to lower.
+            Type::Matrix(element, shape) => {
+                if radix_mir::matrix_shape::literal_matrix_shape(*shape, self.types).is_none() {
+                    Some(Gap::Subset("matrix non-literal shape".to_owned()))
+                } else {
+                    self.type_gap(MirType::semantic(*element))
+                }
             }
             // Dense tensor handles also use the host bridge for flattening and open-data boxing,
             // independently of a device session. Device operations are still checked separately.
