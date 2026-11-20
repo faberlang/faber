@@ -938,6 +938,76 @@ fn a_short_argument_array_is_fatal_before_anything_is_read() {
     );
 }
 
+/// A row whose declared length is short, with a null read pointer, is a fatal status before the
+/// prologue loads from it. (Before the fix the load ran first and a null row crashed the process.)
+fn short_row_status(kernel: radix_kir::Kernel) -> [u32; 3] {
+    let program = one_stage(kernel, grid(4));
+    let stage = compile_lane_stage(&program, &Target::cranelift(), 0).unwrap();
+    let mut out = vec![0u8; 16];
+    let mut rows = vec![
+        PackedArgRepr {
+            read: out.as_ptr(),
+            scratch: out.as_mut_ptr(),
+            len: out.len(),
+            element: 1,
+        },
+        PackedArgRepr {
+            read: std::ptr::null(),
+            scratch: std::ptr::null_mut(),
+            len: 0,
+            element: 0,
+        },
+    ];
+    // The `out` row is complete; the second row is short and null.
+    rows.push(rows[1]);
+    let mut status = [0u32; 3];
+    // SAFETY: the buffer row is live; the short rows must be rejected before they are read.
+    unsafe { (stage.entry())(0, 4, rows.as_ptr(), rows.len(), status.as_mut_ptr()) };
+    status
+}
+
+#[test]
+fn a_short_extent_row_is_fatal_before_it_is_read() {
+    let mut k = KernelBuilder::new("short_extent");
+    k.lane_domain();
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let n = k.extent(&out, 0);
+        let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    k.store(out.at(i), convert(n, ScalarType::F32));
+    assert_eq!(
+        short_row_status(k.finish()),
+        [abi::STATUS_FATAL, abi::LANE_NONE, abi::FATAL_BOUNDS]
+    );
+}
+
+#[test]
+fn a_short_range_row_is_fatal_before_it_is_read() {
+    let mut k = KernelBuilder::new("short_range");
+    k.lane_domain();
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let _window = k.range("window");
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    k.store(out.at(i), lit_f32(1.0));
+    assert_eq!(
+        short_row_status(k.finish()),
+        [abi::STATUS_FATAL, abi::LANE_NONE, abi::FATAL_BOUNDS]
+    );
+}
+
+#[test]
+fn a_short_scalar_row_is_fatal_before_it_is_read() {
+    let mut k = KernelBuilder::new("short_scalar");
+    k.lane_domain();
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let a = k.scalar("a", ScalarType::F32);
+        let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    k.store(out.at(i), a);
+    assert_eq!(
+        short_row_status(k.finish()),
+        [abi::STATUS_FATAL, abi::LANE_NONE, abi::FATAL_BOUNDS]
+    );
+}
+
 // ---- the printer seam ------------------------------------------------------------
 
 #[test]
@@ -1103,7 +1173,8 @@ fn another_target_kind_is_not_implemented_and_an_invalid_program_is_invalid() {
 // ---- one lane ------------------------------------------------------------------
 
 /// A one-lane stage is one sequential call: a read after a write of the same cell sees the
-/// write, as it does in the oracle and on a device. (A grid of lanes keeps the launch snapshot.)
+/// write, as it does in the oracle and on a device. (A grid of lanes reads the launch snapshot, except
+/// for a cell it stores to itself.)
 #[test]
 fn a_read_after_a_write_in_a_one_lane_stage_sees_the_write() {
     let mut k = KernelBuilder::new("chain");
@@ -1121,4 +1192,46 @@ fn a_read_after_a_write_in_a_one_lane_stage_sees_the_write() {
         .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
         .collect();
     assert_eq!(t, [5.0, 6.0, 12.0, 12.5]);
+}
+
+/// A lane of a grid reads back what it wrote itself: its own earlier store to its cell, as in the
+/// oracle and on a device. (Other lanes' stores stay invisible within the launch.)
+#[test]
+fn a_lane_of_a_grid_reads_its_own_earlier_write() {
+    let mut k = KernelBuilder::new("own");
+    k.lane_domain();
+    let t = k.buffer("t", ScalarType::F32, Access::ReadWrite);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    k.store(t.at(i.clone()), add(t.load(i.clone()), lit_f32(1.0)));
+    k.store(t.at(i.clone()), mul(t.load(i.clone()), lit_f32(2.0)));
+    let program = one_stage(k.finish(), grid(4));
+    let memory = Memory::new().with_buffer("t", f32_buffer(&[1.0, 2.0, 3.0, 4.0]));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+    let got = native(&program, &memory, &whole(&program));
+    let t: Vec<f32> = got.buffers["t"]
+        .chunks(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    assert_eq!(t, [4.0, 6.0, 8.0, 10.0]);
+}
+
+/// A lane's read of another lane's cell still sees the launch snapshot, however the lanes are
+/// chunked: only a lane's own stores are read back.
+#[test]
+fn a_lane_reads_the_snapshot_of_a_cell_it_does_not_store_to() {
+    let mut k = KernelBuilder::new("shift");
+    k.lane_domain();
+    let t = k.buffer("t", ScalarType::F32, Access::ReadWrite);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    k.store(t.at(i.clone()), t.load(add(i, lit_u32(1))));
+    let program = one_stage(k.finish(), grid(4));
+    let memory = Memory::new().with_buffer("t", f32_buffer(&[1.0, 2.0, 3.0, 4.0, 5.0]));
+    for chunks in [vec![(0, 4)], vec![(0, 2), (2, 4)], vec![(0, 1), (1, 4)]] {
+        let got = native(&program, &memory, &chunks);
+        let t: Vec<f32> = got.buffers["t"]
+            .chunks(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        assert_eq!(t, [2.0, 3.0, 4.0, 5.0, 5.0], "{chunks:?}");
+    }
 }
