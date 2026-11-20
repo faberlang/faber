@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::ptr;
 use std::rc::Rc;
 
-use radix_mir_runner::value::TensorValue;
+use radix_mir_values::value::TensorValue;
 
 /// A host tensor shared with the runner's own value cells.
 pub(super) type Tensor = Rc<RefCell<TensorValue>>;

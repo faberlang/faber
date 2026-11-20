@@ -211,12 +211,9 @@ pub enum DefaultDecline {
     /// The JIT, or its kernel-package route, declined. The caller refuses the run with `ENGINE001`
     /// naming the reason.
     Announce(crate::engine_route::HostFallback),
-    /// There is nothing to announce: the input does not compile or configure, or its device cannot
-    /// be admitted, and the interpreter route reports that failure itself without running anything
-    /// (its execution gate stays closed).
-    Silent,
-    /// The kernel-package route refused the run over its own preparation (the JIT declined the host
-    /// half of a kernel program). The caller reports these diagnostics and exits.
+    /// The run failed before any program code ran: the input does not compile or configure, a
+    /// package operand does not bind, a device cannot be admitted, or the kernel-package route
+    /// refused its preparation. The caller reports these diagnostics and exits.
     Refused(Vec<Diagnostic>),
 }
 
@@ -257,7 +254,7 @@ pub struct KernelRouting<'a> {
         std::rc::Rc<
             dyn Fn(
                 crate::package::mir::DeviceRunReceipt,
-                Option<radix_mir_runner::RunnerStats>,
+                Option<radix_mir_values::RunnerStats>,
                 i32,
             ),
         >,
@@ -310,7 +307,9 @@ pub fn run_default_engine_or_decline(
                 // default route must not add engine-dependent diagnostics to program stderr.
                 run_image(&image, program_args);
             }
-            JitCompile::ConfigFailed(_) => return DefaultDecline::Silent,
+            JitCompile::ConfigFailed(diagnostic) => {
+                return DefaultDecline::Refused(vec![*diagnostic]);
+            }
             JitCompile::Declined {
                 diagnostics,
                 locale_pack,
@@ -347,7 +346,7 @@ fn decline_for(diagnostics: &[Diagnostic]) -> DefaultDecline {
             )
     };
     if source_failure(first) && errors.all(source_failure) {
-        return DefaultDecline::Silent;
+        return DefaultDecline::Refused(diagnostics.to_vec());
     }
     DefaultDecline::Announce(crate::engine_route::HostFallback::JitDeclined(
         first.message.clone(),
@@ -393,7 +392,7 @@ fn try_kernel_route(
     input: &Path,
     program_args: &[String],
 ) -> Result<(), DefaultDecline> {
-    #[cfg(all(feature = "mir-clif", feature = "runner", feature = "device-runtime"))]
+    #[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
     {
         use super::clif_device::{
             DefaultKernelRoute, run_default_kernel_package, run_if_kernel_package,
@@ -406,7 +405,7 @@ fn try_kernel_route(
                 shape,
                 package_prep,
             } => {
-                if run_if_kernel_package(
+                run_if_kernel_package(
                     analysis,
                     input,
                     program_args,
@@ -414,9 +413,7 @@ fn try_kernel_route(
                     shape,
                     diagnostic_mode,
                     package_prep,
-                ) {
-                    return Err(DefaultDecline::Silent);
-                }
+                );
                 Ok(())
             }
             KernelEntry::Default { routing, note } => match run_default_kernel_package(
@@ -434,7 +431,9 @@ fn try_kernel_route(
                     crate::engine_route::HostFallback::Stats,
                 )),
                 DefaultKernelRoute::NotClaimed => Ok(()),
-                DefaultKernelRoute::Deferred => Err(DefaultDecline::Silent),
+                DefaultKernelRoute::Deferred(diagnostics) => {
+                    Err(DefaultDecline::Refused(diagnostics))
+                }
                 DefaultKernelRoute::Refused(diagnostics) => {
                     Err(DefaultDecline::Refused(diagnostics))
                 }

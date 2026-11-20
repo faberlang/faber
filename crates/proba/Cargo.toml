@@ -14,7 +14,7 @@ radix = { path = "../radix", default-features = false }
 
 [features]
 default = []
-runner = ["radix/runner"]
+interpreter = ["radix/interpreter"]
 
 [lints]
 workspace = true

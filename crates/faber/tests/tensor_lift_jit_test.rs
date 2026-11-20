@@ -1,5 +1,5 @@
 //! Pin the eager tensor bridge against the unmodified corpus oracles.
-#![cfg(all(feature = "runner", feature = "mir-clif"))]
+#![cfg(all(feature = "run", feature = "mir-clif"))]
 
 use std::path::Path;
 use std::process::{Command, Stdio};

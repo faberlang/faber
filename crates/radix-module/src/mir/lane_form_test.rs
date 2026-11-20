@@ -597,7 +597,7 @@ main {}
 }
 
 /// The host form (the sequential oracle) prints one tensor line per call.
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 fn host_form_lines(source: &str) -> Vec<String> {
     let session = Session::new(
         Config::default()
@@ -610,7 +610,7 @@ fn host_form_lines(source: &str) -> Vec<String> {
     host.stdout_lines
 }
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 fn device_form_lanes(source: &str, args: Vec<radix_mir_runner::Value>, grid: u32) -> Vec<radix_mir_runner::Value> {
     use radix_mir_runner::kernel_lanes::run_device_form_lanes;
     let unit = analyze(source);
@@ -637,7 +637,7 @@ fn device_form_lanes(source: &str, args: Vec<radix_mir_runner::Value>, grid: u32
     args
 }
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 fn tensor_argument(values: &[f32], shape: &[i64]) -> radix_mir_runner::Value {
     use radix_mir_runner::value::TensorValue;
     let data = values
@@ -649,7 +649,7 @@ fn tensor_argument(values: &[f32], shape: &[i64]) -> radix_mir_runner::Value {
     )))
 }
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 fn tensor_contents(argument: &radix_mir_runner::Value) -> Vec<f32> {
     let radix_mir_runner::Value::Tensor(tensor) = argument else {
         panic!("not a tensor");
@@ -667,14 +667,14 @@ fn tensor_contents(argument: &radix_mir_runner::Value) -> Vec<f32> {
 }
 
 /// Row `s` of the expected output: `(s + 1) * [1, 2, 3, 4]`.
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 fn row_major_rows() -> Vec<f32> {
     (1..=6)
         .flat_map(|row| [1, 2, 3, 4].map(|column| row as f32 * column as f32))
         .collect()
 }
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 #[test]
 fn row_write_device_form_matches_the_host_form_lane_by_lane() {
     let source = ROW_LOOPED.replace(
@@ -714,7 +714,7 @@ main {
     assert_eq!(tensor_contents(&args[2]), printed, "device form equals the host form");
 }
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 #[test]
 fn tail_range_loop_device_form_matches_the_host_form_lane_by_lane() {
     let source = SUM_INSIDE.replace(

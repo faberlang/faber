@@ -102,13 +102,14 @@ radix-hygiene = { path = "../radix-hygiene" }
 default = ["full-targets", "hir-c"]
 prebuilt-llvm-runtime = []
 prebuilt-clif-runtime = []
-full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "runner"]
+full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "run"]
 hir-faber = ["radix/hir-faber", "dep:radix-hir-faber"]
-hir-c = ["radix/hir-c", "runner"]
+hir-c = ["radix/hir-c"]
 hir-fhir = ["radix/hir-fhir"]
 mir-fmir = ["radix/mir-fmir"]
 mir-clif = ["radix/mir-clif", "dep:faber-host-clif", "dep:radix-mir-clif"]
-runner = ["radix/runner", "dep:proba", "proba/runner"]
+run = ["mir-clif"]
+interpreter = ["run", "radix/interpreter", "dep:proba", "proba/interpreter"]
 
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }

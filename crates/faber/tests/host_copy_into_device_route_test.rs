@@ -1,6 +1,6 @@
 //! The product JIT/device route must preserve host copy-into before a later device launch.
 
-#![cfg(all(feature = "device-runtime", feature = "runner", feature = "mir-clif"))]
+#![cfg(all(feature = "device-runtime", feature = "run", feature = "mir-clif"))]
 
 use std::fs;
 use std::path::Path;

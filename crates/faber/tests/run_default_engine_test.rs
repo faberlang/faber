@@ -19,7 +19,7 @@
 //! * a program that declares kernels runs its host half on the JIT against the device session
 //!   `--device`, `--threads` and `--partitions` select, byte-identical to the interpreter host;
 
-#![cfg(all(feature = "runner", feature = "mir-clif"))]
+#![cfg(all(feature = "run", feature = "mir-clif"))]
 
 use std::fs;
 use std::path::{Path, PathBuf};

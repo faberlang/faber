@@ -424,7 +424,7 @@ fn successful_output_file_is_unchanged() {
     assert!(out.exists());
 }
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 #[test]
 fn run_statistics_write_failure_exits_73() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -467,7 +467,7 @@ fn format_write_failure_exits_73_and_drift_exits_1() {
     assert_eq!(code, Some(CANT_CREATE), "{stderr}");
 }
 
-#[cfg(not(feature = "runner"))]
+#[cfg(not(feature = "run"))]
 #[test]
 fn runner_commands_without_the_runner_exit_69() {
     let dir = tempfile::tempdir().expect("scratch");

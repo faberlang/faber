@@ -31,13 +31,11 @@
 /// is distinct from `classify_run_tier`, which performs a bounded behavioral probe. State-reset
 /// and shuffle-configuration helpers retain their original scope and effects.
 pub use radix_mir_runner::{
-    BufferHost, Host, RUNNER_KERNEL_REFUSED_ISSUE, RunnerDispatchStatus, RunnerError, RunnerKernelPolicy,
-    RunnerRunOutcome, RunnerStats, StdioHost, Value, classify_run_tier, classify_runner_lowerability,
-    configure_shuffle_seed, reset_execution_state, run_entry, run_entry_with_kernel_policy,
-    run_entry_with_process_exit, run_entry_with_stats, run_entry_with_stats_and_kernel_policy, run_function,
-    run_function_with_kernel_policy, run_function_with_limits, run_function_with_limits_and_kernel_policy,
-    run_function_with_stats_and_limits, run_function_with_stats_and_limits_and_kernel_policy,
-    run_function_with_step_budget, runner_dispatch_status, serve_route,
+    RunnerDispatchStatus, RunnerKernelPolicy, RunnerRunOutcome, classify_run_tier, classify_runner_lowerability,
+    run_entry, run_entry_with_kernel_policy, run_entry_with_process_exit, run_entry_with_stats,
+    run_entry_with_stats_and_kernel_policy, run_function, run_function_with_kernel_policy, run_function_with_limits,
+    run_function_with_limits_and_kernel_policy, run_function_with_stats_and_limits,
+    run_function_with_stats_and_limits_and_kernel_policy, run_function_with_step_budget, runner_dispatch_status,
 };
 
 #[cfg(test)]
@@ -84,6 +82,9 @@ use crate::diagnostics::Diagnostic;
 use crate::driver::{AnalyzedModule, Session};
 use crate::mir::{KernelLowering, lower_analyzed_unit};
 use crate::program::analyze_prepared_program_name;
+#[cfg(test)]
+use radix_mir_values::Value;
+use radix_mir_values::{Host, RunnerError};
 
 /// Failure transport for source execution, before caller-owned diagnostic rendering.
 ///

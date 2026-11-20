@@ -5,7 +5,7 @@
 //! or a normalized diagnostic, and pin outcomes so two broken routes cannot
 //! pass merely by agreeing.
 
-#![cfg(all(feature = "mir-llvm", feature = "runner"))]
+#![cfg(all(feature = "mir-llvm", feature = "run"))]
 
 use std::fs;
 use std::process::{Command, Output, Stdio};

@@ -2,7 +2,7 @@
 //! the runner; unsupported shapes decline before any program output or effects.
 //! Corpus exempla and smaller fixtures prove the same boundary independently.
 
-#![cfg(all(feature = "runner", feature = "mir-clif"))]
+#![cfg(all(feature = "run", feature = "mir-clif"))]
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -3,7 +3,7 @@
 //! The LLVM host toolchain is required: a successful source build alone cannot
 //! prove that a handler sees mutations made by a failing sibling function.
 
-#![cfg(all(feature = "mir-llvm", feature = "runner"))]
+#![cfg(all(feature = "mir-llvm", feature = "run"))]
 
 use std::fs;
 use std::process::{Command, Output, Stdio};

@@ -8,7 +8,7 @@
 use std::cell::Cell;
 
 use radix::module::driver::Config;
-use radix_mir_runner::BufferHost;
+use radix_mir_values::BufferHost;
 
 use super::*;
 use crate::package::LIBRARY_CACHE_BUILDS;
@@ -224,12 +224,12 @@ fn entry_for(source: &str) -> (tempfile::TempDir, std::path::PathBuf) {
 fn tensor_duplicate_propagates_residency_download_failures() {
     use radix::module::lexer::Span;
     use radix_mir::MirFunctionId;
-    use radix_mir_runner::dense::DenseStorage;
-    use radix_mir_runner::kernel_dispatch::{
+    use radix_mir_values::dense::DenseStorage;
+    use radix_mir_values::kernel_dispatch::{
         DeviceToken, ElementRange, KernelDispatcher, ResidencyHook,
     };
-    use radix_mir_runner::value::TensorValue;
-    use radix_mir_runner::{RunnerError, Value};
+    use radix_mir_values::value::TensorValue;
+    use radix_mir_values::{RunnerError, Value};
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -673,7 +673,7 @@ fn extended_tensor_arithmetic_keeps_floor_signs_broadcasts_and_exact_extrema() {
             assert_eq!(f64::from_bits(cells[1].1 as u64), 3.5);
             let unsigned = Rc::new(RefCell::new(
                 TensorValue::try_contiguous_typed(
-                    radix_mir_runner::dense::DenseStorage::U64(vec![u64::MAX]),
+                    radix_mir_values::dense::DenseStorage::U64(vec![u64::MAX]),
                     vec![1],
                 )
                 .expect("typed unsigned tensor"),
@@ -725,7 +725,7 @@ fn integer_true_division_rounds_signed_and_unsigned_cells_to_nearest_even() {
                 pack: None,
             },
         );
-        let signed = radix_mir_runner::dense::DenseStorage::I64(vec![
+        let signed = radix_mir_values::dense::DenseStorage::I64(vec![
             i64::MIN,
             i64::MAX,
             -9_007_199_254_740_993,
@@ -733,7 +733,7 @@ fn integer_true_division_rounds_signed_and_unsigned_cells_to_nearest_even() {
             9_007_199_254_740_993,
             9_007_199_254_740_995,
         ]);
-        let unsigned = radix_mir_runner::dense::DenseStorage::U64(vec![
+        let unsigned = radix_mir_values::dense::DenseStorage::U64(vec![
             u64::MAX,
             9_223_372_036_854_776_831,
             9_223_372_036_854_776_832,
@@ -837,7 +837,7 @@ fn transpose_shares_storage_and_materialize_copies_logical_order() {
         );
         let source = Rc::new(RefCell::new(
             TensorValue::try_contiguous_typed(
-                radix_mir_runner::dense::DenseStorage::F32(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+                radix_mir_values::dense::DenseStorage::F32(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
                 vec![2, 3],
             )
             .expect("typed tensor"),
@@ -991,7 +991,7 @@ fn reshape_shares_storage_and_materialize_owns_a_logical_copy() {
         );
         let source = Rc::new(RefCell::new(
             TensorValue::try_contiguous_typed(
-                radix_mir_runner::dense::DenseStorage::F32(vec![1.0, 2.0, 3.0, 4.0]),
+                radix_mir_values::dense::DenseStorage::F32(vec![1.0, 2.0, 3.0, 4.0]),
                 vec![2, 2],
             )
             .expect("typed tensor"),
@@ -1308,8 +1308,8 @@ fn tensor_index_reads_logical_views_and_makes_device_storage_host_current() {
 }
 
 unsafe extern "C" fn tensor_index_view_entry(arena: *const std::ffi::c_void) -> i32 {
-    use radix_mir_runner::dense::DenseStorage;
-    use radix_mir_runner::kernel_dispatch::{DeviceToken, ElementRange, ResidencyHook};
+    use radix_mir_values::dense::DenseStorage;
+    use radix_mir_values::kernel_dispatch::{DeviceToken, ElementRange, ResidencyHook};
 
     struct DownloadCount(Rc<Cell<usize>>);
 
@@ -1319,7 +1319,7 @@ unsafe extern "C" fn tensor_index_view_entry(arena: *const std::ffi::c_void) -> 
             _function: radix_mir::MirFunctionId,
             _args: &mut [Value],
             _span: Span,
-        ) -> Result<Option<Value>, radix_mir_runner::RunnerError> {
+        ) -> Result<Option<Value>, radix_mir_values::RunnerError> {
             Ok(None)
         }
 
@@ -1327,7 +1327,7 @@ unsafe extern "C" fn tensor_index_view_entry(arena: *const std::ffi::c_void) -> 
             &mut self,
             _token: DeviceToken,
             _range: ElementRange,
-        ) -> Result<(), radix_mir_runner::RunnerError> {
+        ) -> Result<(), radix_mir_values::RunnerError> {
             self.0.set(self.0.get() + 1);
             Ok(())
         }
@@ -1394,9 +1394,9 @@ mod reduction_timing_tests;
 
 #[test]
 fn reshape_and_strided_slice_share_storage_and_check_descriptors() {
-    use radix_mir_runner::Value;
-    use radix_mir_runner::dense::DenseStorage;
-    use radix_mir_runner::value::TensorValue;
+    use radix_mir_values::Value;
+    use radix_mir_values::dense::DenseStorage;
+    use radix_mir_values::value::TensorValue;
 
     let source =
         TensorValue::try_contiguous_typed(DenseStorage::I64(vec![0, 1, 2, 3, 4, 5]), vec![2, 3])
@@ -1445,10 +1445,7 @@ fn reshape_and_strided_slice_share_storage_and_check_descriptors() {
 #[test]
 fn view_bridge_symbols_are_installed_once() {
     let symbols = bridge_symbols();
-    for symbol in [
-        device::TENSOR_RESHAPE,
-        device::TENSOR_SLICE_ND,
-    ] {
+    for symbol in [device::TENSOR_RESHAPE, device::TENSOR_SLICE_ND] {
         let entries: Vec<_> = symbols
             .iter()
             .filter(|(name, _)| *name == symbol.name)

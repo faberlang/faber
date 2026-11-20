@@ -328,6 +328,6 @@ fn forward_compiler_warnings(stderr: &str) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(feature = "interpreter", test))]
 #[path = "c_build_test.rs"]
 mod tests;

@@ -1,6 +1,6 @@
 //! Focused tests for `faber test` selection and report parity.
 
-#![cfg(feature = "runner")]
+#![cfg(feature = "run")]
 
 use super::*;
 use clap::Parser;

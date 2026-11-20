@@ -3189,7 +3189,7 @@ main {
 /// The default route for a kernel program is host- and build-dependent: when
 /// it runs, it must print exactly the reference result; when it refuses, it
 /// must print no kernel result. It never produces a different result.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 fn assert_default_route_matches_cpu_or_refuses(stdout: &str, stderr: &str, code: Option<i32>) {
     match code {
         Some(0) => {
@@ -3210,7 +3210,7 @@ fn assert_default_route_matches_cpu_or_refuses(stdout: &str, stderr: &str, code:
     }
 }
 
-#[cfg(all(feature = "runner", feature = "device-runtime"))]
+#[cfg(all(feature = "run", feature = "device-runtime"))]
 #[test]
 fn run_kernel_file_default_route_matches_reference_or_refuses_and_runs_on_the_reference_route() {
     let file = write_single_file("run-kernel-cpu-device", KERNEL_SOURCE);
@@ -3232,7 +3232,7 @@ fn run_kernel_file_default_route_matches_reference_or_refuses_and_runs_on_the_re
     assert_eq!(stdout, "2.0\n");
 }
 
-#[cfg(all(feature = "runner", feature = "device-runtime"))]
+#[cfg(all(feature = "run", feature = "device-runtime"))]
 #[test]
 fn run_kernel_package_default_route_and_reference_route_by_flag_manifest_and_with_stats() {
     let package = write_basic_package("run-kernel-package-cpu-device", KERNEL_SOURCE);
@@ -3456,7 +3456,7 @@ fn run_metal_with_partition_memory(
     use radix::program::mir::DeviceSelection;
 
     let mut registry = system_device_registry_spanning(metal_span, 1);
-    let mut host = radix_mir_runner::BufferHost::with_argumenta(
+    let mut host = radix_mir_values::BufferHost::with_argumenta(
         args.iter().map(|arg| (*arg).to_owned()).collect(),
     );
     let shape = CpuDeviceShape {

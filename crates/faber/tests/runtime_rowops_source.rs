@@ -4,7 +4,7 @@
 //! each GPU host. Hardware absence is a named skip, never an execution proof.
 //! Explicit device selection fails closed rather than falling back to the oracle.
 
-#![cfg(all(feature = "device-runtime", feature = "runner"))]
+#![cfg(all(feature = "device-runtime", feature = "run"))]
 
 use std::fs::{self, File};
 use std::path::Path;

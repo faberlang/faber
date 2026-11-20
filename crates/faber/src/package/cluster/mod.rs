@@ -12,6 +12,11 @@
 //! Depending on topology, opening can create TLS connections, private native stores, or
 //! worker subprocesses. The opened runtime owns their cleanup.
 
+// The interpreted lane path of the CPU engine is retired (the native executor is the only
+// launch path), and the cluster client ran the host program on the interpreter; their scaffolding
+// is unreachable until it is deleted.
+#![allow(dead_code)]
+
 /// Coordinator topology loading, process guards, and authenticated protocol clients.
 pub(crate) mod client;
 /// Per-worker membership, credential paths, and admission budgets.
@@ -40,6 +45,7 @@ pub fn run_worker_file(path: &std::path::Path) -> Result<(), String> {
     worker::run_worker(&config::ClusterWorkerConfig::read(path)?)
 }
 
+#[cfg(all(feature = "interpreter", feature = "device-runtime"))]
 /// Run a package with explicit private CPU worker placement, without device-class fallback.
 ///
 /// `compiler` supplies package analysis/execution policy, `input` locates the package source,
@@ -56,7 +62,7 @@ pub fn run_worker_file(path: &std::path::Path) -> Result<(), String> {
 /// Returns configuration diagnostics for invalid topology or shape disagreement, host
 /// diagnostics for admission failure, and package analysis/lowering/execution diagnostics
 /// thereafter. Execution failures may carry measurements from the portion that ran.
-pub fn run_package<H: radix_mir_runner::Host + ?Sized>(
+pub fn run_package<H: radix_mir_values::Host + ?Sized>(
     compiler: &radix::module::driver::Config,
     input: &std::path::Path,
     path: &std::path::Path,

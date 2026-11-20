@@ -33,7 +33,7 @@ use radix::program::manifest::{
     ManifestBuild, ManifestLibrary, ManifestPackage, ManifestPaths, ManifestReader, ManifestTarget,
     manifest_build_target, validate_target_tables,
 };
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 use radix::program::mir::DeviceSelection;
 
 /// Strict product projection of a package manifest, including compiler configuration.
@@ -175,7 +175,7 @@ impl DeviceChoice {
     /// Convert this product spelling to the shared package route request.
     /// No capability probe, manifest read, or fallback occurs here.
     #[must_use]
-    #[cfg(feature = "runner")]
+    #[cfg(feature = "run")]
     pub const fn selection(self) -> DeviceSelection {
         match self {
             Self::Auto => DeviceSelection::Auto,
@@ -563,7 +563,7 @@ pub fn resolve_format_width(
 ///
 /// Fails when the manifest names a device spelling outside the supported set
 /// (`auto`, `reference`, `cpu`, `metal`, `cuda`).
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 pub fn manifest_device_choice(
     device: Option<&str>,
     path: &Path,
@@ -596,7 +596,7 @@ pub fn manifest_device_choice(
 ///
 /// Without a CLI override, propagates product-read failures after successful discovery, or an
 /// unsupported `[device] device` diagnostic. Other validation belongs to package loading.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 pub fn resolve_device_selection(
     cli: Option<DeviceChoice>,
     input_path: &Path,
@@ -627,7 +627,7 @@ pub fn resolve_device_selection(
 /// Fails when the count is zero, negative, not an integer or above `u32::MAX`,
 /// when `[device] device` is unsupported, or when it names a device other
 /// than `cpu`.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 pub fn manifest_device_threads(
     device: &ManifestDevice,
     path: &Path,
@@ -807,7 +807,7 @@ pub fn resolve_amd_device_libs(
 /// a flag, propagates product-read failures after successful discovery and invalid worker
 /// defaults from `manifest_device_threads`. Discovery failure (including its compiler-view
 /// read/parse errors) or an absent manifest returns `None`, not proof of a valid default.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 pub fn resolve_cpu_threads(
     cli: Option<u32>,
     selection: DeviceSelection,
@@ -996,10 +996,10 @@ pub(crate) fn validate_manifest(
 
     // Validate defaults at load time as well as in resolvers, so a supported CLI override
     // does not make an invalid package configuration valid.
-    #[cfg(feature = "runner")]
+    #[cfg(feature = "run")]
     manifest_device_choice(manifest.device.device.as_deref(), path)?;
     // Worker defaults must be well formed even when the selected route will not use them.
-    #[cfg(feature = "runner")]
+    #[cfg(feature = "run")]
     manifest_device_threads(&manifest.device, path)?;
 
     // A repeating program must drive at least one step. Reject zero here before the

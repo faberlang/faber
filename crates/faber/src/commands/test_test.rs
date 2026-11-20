@@ -3,7 +3,7 @@
 //! WHY: the hygiene ratchet bans inline `#[cfg(test)] mod tests` in production
 //! sources; tests live in dedicated `*_test.rs` files.
 
-#![cfg(feature = "runner")]
+#![cfg(feature = "run")]
 
 use proba::{TestSelection, run_proba_source};
 use radix::module::driver::{Config, Session};

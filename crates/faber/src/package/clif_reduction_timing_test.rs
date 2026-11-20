@@ -25,7 +25,7 @@ fn reduction_phase_timings() {
         mode: radix::services::DiagnosticMode::default(),
         pack,
     };
-    let mut host = radix_mir_runner::BufferHost::default();
+    let mut host = radix_mir_values::BufferHost::default();
     let prepare = Instant::now();
     radix::program::mir::with_interpreted_bound_package_mir(
         &config,

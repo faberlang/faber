@@ -105,7 +105,7 @@ pub(super) fn try_device_session(
 /// Admission can mutate the registry. `out` receives human device notes; artifact destinations
 /// still come from `stats` and `stats_file`, so it is not a capture of all command output.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn run_auto_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
+pub(super) fn run_auto_on_device_session_with<H: radix_mir_values::Host + ?Sized>(
     config: &radix::module::driver::Config,
     input: &Path,
     registry: &mut impl package::mir::RegistrySource,
@@ -178,7 +178,7 @@ fn run_gpu_on_device_session(
 /// metadata is read before the run; a metadata failure is claimed only when the kernel probe
 /// selects a session for `selection`. Artifact destinations come from `stats` and `stats_file`.
 #[allow(clippy::too_many_arguments)]
-fn run_gpu_on_device_session_if_kernels_with<H: radix_mir_runner::Host + ?Sized>(
+fn run_gpu_on_device_session_if_kernels_with<H: radix_mir_values::Host + ?Sized>(
     config: &radix::module::driver::Config,
     input: &Path,
     selection: DeviceSelection,
@@ -249,7 +249,7 @@ fn run_gpu_on_device_session_if_kernels_with<H: radix_mir_runner::Host + ?Sized>
 /// Package services select the default worker count when absent and run kernels through the device
 /// session, not the sequential reference path. Metadata ownership and artifact effects match the
 /// automatic GPU helper; `out` captures human notes, not JSON artifact or program output.
-fn run_cpu_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
+fn run_cpu_on_device_session_with<H: radix_mir_values::Host + ?Sized>(
     config: &radix::module::driver::Config,
     input: &Path,
     cpu: package::mir::CpuDeviceShape,
@@ -299,7 +299,7 @@ pub(super) const DEVICE_STATS_MARKER: &str = "device: dispatched (measured)";
 /// before launch and failures carrying partial measurements after launch.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) fn run_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
+pub(super) fn run_on_device_session_with<H: radix_mir_values::Host + ?Sized>(
     config: &radix::module::driver::Config,
     input: &Path,
     selection: DeviceSelection,
@@ -335,7 +335,7 @@ pub(super) fn run_on_device_session_with<H: radix_mir_runner::Host + ?Sized>(
 /// Returns metadata or package-service diagnostics. A post-launch failure can emit a statistics
 /// artifact first; it is not a signal to retry on another engine.
 #[allow(clippy::too_many_arguments)]
-fn run_on_device_session_shaped_with<H: radix_mir_runner::Host + ?Sized>(
+fn run_on_device_session_shaped_with<H: radix_mir_values::Host + ?Sized>(
     config: &radix::module::driver::Config,
     input: &Path,
     selection: DeviceSelection,

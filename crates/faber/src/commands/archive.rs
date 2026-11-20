@@ -17,6 +17,9 @@
 //! dispose of a live guard themselves. Before cleanup, diagnostics can be remapped from temp
 //! paths to `archive.zip!/member` labels; this does not preserve the extracted source files.
 
+// Only the interpreter route extracts archives; the JIT refuses them by name.
+#![cfg_attr(not(feature = "interpreter"), allow(dead_code))]
+
 use radix::module::diagnostics::Diagnostic;
 use std::fs;
 use std::io;

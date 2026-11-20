@@ -2,7 +2,7 @@
 //!
 //! Proves `faber test` definition: MIR interpretation, not Cargo/Rust harness.
 
-#![cfg(feature = "runner")]
+#![cfg(feature = "run")]
 
 use super::test_support::test_temp_dir;
 use super::{

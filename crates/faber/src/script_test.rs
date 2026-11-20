@@ -1,8 +1,7 @@
-use crate::script::source_declares_cli_entry;
-use crate::script::source_declares_non_kernel_import;
 use crate::script::{
     BufferHost, RunSourceError, interpret_source, print_run_source_error, run_named, run_source,
 };
+use crate::source_probe::{source_declares_cli_entry, source_declares_non_kernel_import};
 use std::process::ExitCode;
 
 #[test]

@@ -150,7 +150,7 @@ fn exit_target_feature_unavailable(target: Target) -> ! {
 /// Refuse a MIR package operation when this binary has no runner integration.
 ///
 /// Prints rebuild guidance to stderr and terminates with the unavailable exit class.
-#[cfg(not(feature = "runner"))]
+#[cfg(not(feature = "run"))]
 fn exit_runner_feature_unavailable() -> ! {
     eprintln!(
         "error: MIR package commands are not available in this faber build; rebuild with feature `runner`"
@@ -366,9 +366,9 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
     };
 
     if is_package && target == Target::MirScena {
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(feature = "run"))]
         exit_runner_feature_unavailable();
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "run")]
         {
             let artifact = match radix::program::mir::build_package_mir_artifact(
                 &config,
@@ -390,9 +390,9 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
     }
 
     if is_package && target == Target::MirFmir {
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(feature = "run"))]
         exit_runner_feature_unavailable();
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "run")]
         {
             let image = match radix::program::mir::build_package_fmir_text_image(
                 &config,
@@ -414,9 +414,9 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
     }
 
     if is_package && target == Target::MirFmirBinary {
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(feature = "run"))]
         exit_runner_feature_unavailable();
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "run")]
         {
             let image = match radix::program::mir::build_package_fmir_image(
                 &config,
@@ -1473,9 +1473,9 @@ pub fn cmd_check_package(
     // Backend probes come after the fatal-error decision: a recovered or permissively
     // accepted analysis is not itself a MIR validation token or a target capability proof.
     if fatal_errors == 0 && lower {
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(feature = "run"))]
         exit_runner_feature_unavailable();
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "run")]
         lower_checked_package(
             &config,
             &input_path,
@@ -1541,7 +1541,7 @@ pub const CHECKS_BUT_DOES_NOT_LOWER: &str = "checks but does not lower";
 /// Collects failures across all selected units before printing diagnostics and the
 /// `CHECKS_BUT_DOES_NOT_LOWER` summary, then exits with the classified compile-failure status.
 /// Successful lowering produces no artifact and no report here; `cmd_check_package` owns `ok`.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 fn lower_checked_package(
     config: &radix::module::Config,
     input_path: &Path,
@@ -1566,7 +1566,7 @@ fn lower_checked_package(
 /// Expanded mode uses `locale_pack` when present and prints an explain footer; `None` selects
 /// built-in messages. Normal mode uses plain diagnostics. Rendering failure exits as a software
 /// error; otherwise the diagnostic batch determines the compile-failure exit class.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 fn exit_does_not_lower(
     diagnostics: &[radix::module::diagnostics::Diagnostic],
     input_path: &Path,
@@ -1628,7 +1628,7 @@ pub struct DeviceAdviceRequest {
 ///
 /// `Auto` and `Reference` cannot select a device for this static probe and terminate with a usage
 /// error. A supplied partition count is forwarded unchanged; positivity is the caller's contract.
-#[cfg(all(feature = "runner", feature = "device-runtime"))]
+#[cfg(all(feature = "run", feature = "device-runtime"))]
 fn advice_target(request: DeviceAdviceRequest) -> (super::device::AdviceDevice, u32) {
     use super::DeviceChoice;
     use super::device::AdviceDevice;
@@ -1659,7 +1659,7 @@ fn advice_target(request: DeviceAdviceRequest) -> (super::device::AdviceDevice, 
 ///
 /// The placeholder device type keeps the feature-disabled command path type-correct; no value
 /// is returned because the request terminates with the unavailable exit class.
-#[cfg(not(all(feature = "runner", feature = "device-runtime")))]
+#[cfg(not(all(feature = "run", feature = "device-runtime")))]
 fn advice_target(_: DeviceAdviceRequest) -> ((), u32) {
     eprintln!("error: `check --device` needs a faber built with the device runtime");
     crate::exit_status::exit_unavailable();
@@ -1679,7 +1679,7 @@ fn advice_target(_: DeviceAdviceRequest) -> ((), u32) {
 /// a `placement_text` payload only for nonempty placement. Otherwise `mode` chooses plain or
 /// expanded diagnostics on stderr, with `locale_pack` used only by expanded rendering. Advice
 /// rows do not fail checking, but an expanded-render error terminates as a software error.
-#[cfg(all(feature = "runner", feature = "device-runtime"))]
+#[cfg(all(feature = "run", feature = "device-runtime"))]
 fn print_device_advice(
     config: &radix::module::Config,
     input_path: &Path,
@@ -1927,7 +1927,7 @@ fn print_region_report(
 }
 
 /// Type-compatible no-op for feature-disabled builds; `advice_target` rejects requests first.
-#[cfg(not(all(feature = "runner", feature = "device-runtime")))]
+#[cfg(not(all(feature = "run", feature = "device-runtime")))]
 fn print_device_advice(
     _: &radix::module::Config,
     _: &Path,
@@ -1943,7 +1943,7 @@ fn print_device_advice(
 ///
 /// These paths can differ: a manifest selects the package graph, but cycle spans refer to the
 /// package entry's source file. They are paths, not identities into a lowered MIR arena.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 struct LoweringUnit {
     /// Input passed to the package-MIR driver: source file, directory, or manifest.
     path: PathBuf,
@@ -1962,7 +1962,7 @@ struct LoweringUnit {
 /// as both paths so the lowering driver can diagnose the failed input. Thus `entry` is verified
 /// source text only after successful selection, not in that fallback. No output files or advice
 /// are produced by selection itself.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 fn lowering_units(config: &radix::module::Config, input_path: &Path) -> Vec<LoweringUnit> {
     let input_unit = || LoweringUnit {
         path: input_path.to_path_buf(),
@@ -2106,9 +2106,9 @@ pub fn cmd_emit_package(command: radix::services::EmitCommand, format: bool, lin
     };
 
     if command.reflection {
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(feature = "run"))]
         exit_runner_feature_unavailable();
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "run")]
         {
             let reflection_json = match radix::services::output_reflection_json(&output) {
                 Ok(Some(json)) => json,

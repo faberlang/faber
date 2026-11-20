@@ -36,7 +36,7 @@ use crate::driver::AnalyzedModule;
 /// Without the MIR runner, this entry point succeeds without inspecting or changing the unit.
 /// Analysis and Faber re-emission can retain bodies; executable emission must still reject an
 /// unevaluated `praefixum` rather than treating successful qualification as an evaluated value.
-#[cfg(not(feature = "runner"))]
+#[cfg(not(feature = "interpreter"))]
 pub(crate) fn evaluate(
     _unit: &mut AnalyzedModule,
     _name: &str,
@@ -47,16 +47,16 @@ pub(crate) fn evaluate(
 }
 
 /// Local evaluation coordinator; semantic analysis owns admission and site ordering.
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 pub(crate) use evaluation::evaluate;
 /// Package-facing evaluator with explicit import-effect and linked-run callbacks.
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 pub use evaluation::evaluate_deferred;
 /// Shared bounded MIR execution adapter for local and package-linked evaluation.
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 pub use run::run_linked_function;
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 mod evaluation {
     use super::{AnalyzedModule, Diagnostic};
     use crate::diagnostics::DiagnosticConvert;
@@ -510,11 +510,11 @@ mod evaluation {
     }
 }
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 #[path = "praefixum_run.rs"]
 mod run;
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 #[path = "praefixum_literal.rs"]
 mod literal;
 
@@ -522,7 +522,7 @@ mod literal;
 #[path = "praefixum_test.rs"]
 mod tests;
 
-#[cfg(all(test, feature = "runner"))]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "praefixum_deferred_test.rs"]
 mod deferred;
 

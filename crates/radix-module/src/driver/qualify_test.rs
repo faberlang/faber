@@ -2,7 +2,7 @@
 //! folded, not evaluated and not bound to a build target. A consumer
 //! qualifies the loaded unit for its target ([`qualify_for_target`]) and gets
 //! what direct compilation for that target produces.
-#![cfg(all(feature = "runner", feature = "hir-fhir"))]
+#![cfg(all(feature = "interpreter", feature = "hir-fhir"))]
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source, qualify_for_target};

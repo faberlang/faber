@@ -1,6 +1,6 @@
 //! Native fault exits, scalar arguments and storage-sharing tensor views use the corpus oracle.
 
-#![cfg(all(feature = "runner", feature = "mir-clif", feature = "device"))]
+#![cfg(all(feature = "run", feature = "mir-clif", feature = "device"))]
 
 use std::path::Path;
 use std::process::Command;

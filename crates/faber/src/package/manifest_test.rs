@@ -371,7 +371,7 @@ fn format_width_unknown_format_key_fails_closed() {
 
 // ── `--device amd` and `[device] amd_device_libs` ─────────────────────────
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 #[test]
 fn amd_choice_converts_to_the_amd_route_selection() {
     use radix::program::mir::DeviceSelection;

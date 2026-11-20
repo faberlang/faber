@@ -53,14 +53,14 @@ tempfile = "3"
 
 [features]
 default = ["full-targets"]
-full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "runner"]
-package-mir = ["radix-module/mir-core", "radix-module/runner", "dep:radix-mir-fmir", "dep:radix-mir", "dep:radix-mir-lower"]
+full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "interpreter"]
+package-mir = ["radix-module/mir-core", "dep:radix-mir-fmir", "dep:radix-mir", "dep:radix-mir-lower"]
 hir-faber = ["radix-module/hir-faber"]
 hir-c = ["radix-module/hir-c"]
 hir-fhir = ["radix-module/hir-fhir", "dep:radix-mir-lower"]
 mir-fmir = ["package-mir", "radix-module/mir-fmir"]
 mir-clif = ["package-mir", "radix-module/mir-clif", "dep:radix-mir-clif"]
-runner = ["package-mir", "radix-module/runner"]
+interpreter = ["package-mir", "radix-module/interpreter"]
 
 [lints]
 workspace = true

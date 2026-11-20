@@ -15,7 +15,7 @@
 //! appended to a progress log under `CARGO_TARGET_TMPDIR` that survives even
 //! an external kill of the whole process group.
 
-#![cfg(all(feature = "runner", feature = "mir-clif", feature = "device-runtime"))]
+#![cfg(all(feature = "run", feature = "mir-clif", feature = "device-runtime"))]
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};

@@ -22,7 +22,7 @@ use faber_cli::package::mir::{CpuDeviceShape, run_package_on_device_session_shap
 use radix::module::driver::Config;
 use radix::program::mir::DeviceSelection;
 use radix_device_core::registry::DeviceRegistry;
-use radix_mir_runner::BufferHost;
+use radix_mir_values::BufferHost;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 

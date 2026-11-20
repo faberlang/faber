@@ -1,7 +1,7 @@
 use super::run_stats::{
     self, FunctionMetadata, IntrinsicMetadata, PackageMetadata, RunStatsArtifact,
 };
-use radix_mir_runner::{FunctionStats, IntrinsicStats, RunnerStats};
+use radix_mir_values::{FunctionStats, IntrinsicStats, RunnerStats};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1142,7 +1142,7 @@ fn device_span_stats_appear_only_for_a_spanned_device() {
 /// `span.syncs` and per entry, and one `span.avoidable[]` row per classified
 /// (entry, kind) the run synced. Every field name is pinned, and an artifact
 /// written before the audit (no `syncs`, no `avoidable`) still decodes.
-#[cfg(all(feature = "device-runtime", feature = "runner"))]
+#[cfg(all(feature = "device-runtime", feature = "run"))]
 #[test]
 fn device_span_stats_carry_the_sync_audit_schema() {
     use faber_cli::package::mir::SpanAvoidable;

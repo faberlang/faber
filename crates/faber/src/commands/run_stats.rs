@@ -63,7 +63,7 @@
 //! predates the split, and its `host_encode_ns` includes the blocked waits
 //! (GPU time counted a second time), so it must not be read as a host cost.
 
-use radix_mir_runner::{FunctionStats, IntrinsicStats, RunnerStats};
+use radix_mir_values::{FunctionStats, IntrinsicStats, RunnerStats};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{self, Write};

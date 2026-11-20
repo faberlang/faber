@@ -3,7 +3,7 @@
 //! This is a focused runtime proof, not an emitted-text assertion. Node and
 //! strict tsc are required; unavailable tools must fail rather than skip it.
 
-#![cfg(all(feature = "hir-ts", feature = "runner"))]
+#![cfg(all(feature = "hir-ts", feature = "run"))]
 
 use std::fs;
 use std::path::{Path, PathBuf};

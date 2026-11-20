@@ -45,7 +45,7 @@ mod coverage;
 mod llvm_text;
 #[cfg(feature = "mir-metal")]
 mod metal_text;
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 mod runner;
 #[cfg(feature = "mir-sexp")]
 mod sexp_text;
@@ -78,11 +78,11 @@ mod bounded_cord_methods_test;
 #[path = "runtime_extent_itera_test.rs"]
 mod runtime_extent_itera_test;
 
-#[cfg(all(test, feature = "runner"))]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "reducta_filum_test.rs"]
 mod reducta_filum_test;
 
-#[cfg(all(test, feature = "runner"))]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "kernel_host_lowering_test.rs"]
 mod kernel_host_lowering_test;
 
@@ -310,22 +310,26 @@ pub use radix_mir::{
     TensorSystemsTarget, TensorSystemsTargetLayout, TensorSystemsTargetRank, TensorSystemsTargetRow,
     TensorSystemsTargetStatus, selected_tensor_systems_family, tensor_systems_target_rows,
 };
+/// Runtime value model and host contract owned by `radix-mir-values`; no execution engine.
+#[cfg(feature = "mir-core")]
+pub use radix_mir_values::{
+    BufferHost, Host, RUNNER_KERNEL_REFUSED_ISSUE, RunnerError, RunnerStats, StdioHost, Value, configure_shuffle_seed,
+    reset_execution_state, serve_route,
+};
 /// Execution APIs: local source/analyzed orchestration plus the `radix-mir-runner` surface.
 ///
 /// `run_source` and analyzed-unit wrappers honor normal signed-integer entry returns via host
 /// exit; raw `run_entry` discards the result. Both can expose effects before a runtime error.
 /// Structural lowerability and bounded behavioral classification are separate observations,
 /// not guarantees that all paths of a program will complete.
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 pub use runner::{
-    BufferHost, Host, RUNNER_KERNEL_REFUSED_ISSUE, RunSourceError, RunnerDispatchStatus, RunnerError,
-    RunnerKernelPolicy, RunnerRunOutcome, RunnerStats, StdioHost, Value, classify_run_tier,
-    classify_runner_lowerability, configure_shuffle_seed, reset_execution_state, run_analyzed,
-    run_analyzed_with_kernel_lowering, run_entry, run_entry_with_kernel_policy, run_entry_with_stats,
-    run_entry_with_stats_and_kernel_policy, run_function, run_function_with_kernel_policy, run_function_with_limits,
-    run_function_with_limits_and_kernel_policy, run_function_with_stats_and_limits,
-    run_function_with_stats_and_limits_and_kernel_policy, run_function_with_step_budget, run_source,
-    runner_dispatch_status, serve_route,
+    RunSourceError, RunnerDispatchStatus, RunnerKernelPolicy, RunnerRunOutcome, classify_run_tier,
+    classify_runner_lowerability, run_analyzed, run_analyzed_with_kernel_lowering, run_entry,
+    run_entry_with_kernel_policy, run_entry_with_stats, run_entry_with_stats_and_kernel_policy, run_function,
+    run_function_with_kernel_policy, run_function_with_limits, run_function_with_limits_and_kernel_policy,
+    run_function_with_stats_and_limits, run_function_with_stats_and_limits_and_kernel_policy,
+    run_function_with_step_budget, run_source, runner_dispatch_status,
 };
 /// Racket text classification/emission exposed by the feature-gated adapter.
 #[cfg(feature = "mir-sexp")]
@@ -500,6 +504,6 @@ mod visit_unit;
 #[path = "fmir_target_delegation_test.rs"]
 mod fmir_target_delegation_tests;
 
-#[cfg(all(test, feature = "runner"))]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "eligible_scope_test.rs"]
 mod eligible_scope_tests;

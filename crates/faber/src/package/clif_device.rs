@@ -38,10 +38,10 @@ use radix_mir::{
     MirFunctionId, MirShapeBinding, MirShapeCheck, MirShapeExpr, MirShapeRelation, MirType,
 };
 use radix_mir_clif::abi::{self, device};
-use radix_mir_runner::dense::DenseKind;
-use radix_mir_runner::kernel_dispatch::KernelDispatcher;
-use radix_mir_runner::value::TensorValue;
-use radix_mir_runner::{
+use radix_mir_values::dense::DenseKind;
+use radix_mir_values::kernel_dispatch::KernelDispatcher;
+use radix_mir_values::value::TensorValue;
+use radix_mir_values::{
     DenseDecodeError, Value, decode_dense_tensor, recoverable_shape_expression_value,
     tensor_value_filled, tensor_value_kind,
 };
@@ -88,8 +88,7 @@ fn clif_jit_reference_kernel_device_unavailable() -> Diagnostic {
 ///
 /// A unit that needs package preparation (`package_prep`) and fails to prepare would otherwise
 /// reach the generic compile, which binds no `@ cli` operands, so nothing has run and this returns
-/// `true`: the caller leaves the failure to the interpreter route, whose report (text and exit
-/// status) is the oracle's for a bad operand.
+/// reported here like any other preparation failure.
 pub(super) fn run_if_kernel_package(
     analysis: Option<(
         radix::module::driver::Config,
@@ -101,9 +100,10 @@ pub(super) fn run_if_kernel_package(
     shape: CpuDeviceShape,
     diagnostic_mode: radix::services::DiagnosticMode,
     package_prep: bool,
-) -> bool {
+) {
     let Some((config, pack)) = analysis else {
-        return package_prep;
+        // The generic compile reports the configuration failure.
+        return;
     };
     let rendering = FailureRendering {
         mode: diagnostic_mode,
@@ -121,8 +121,7 @@ pub(super) fn run_if_kernel_package(
         package_prep,
     );
     match outcome {
-        DeviceJitOutcome::KernelFree => false,
-        DeviceJitOutcome::PrepareFailed(_) if package_prep => true,
+        DeviceJitOutcome::KernelFree => {}
         DeviceJitOutcome::PrepareFailed(diagnostics)
         | DeviceJitOutcome::Failed(diagnostics)
         | DeviceJitOutcome::HostDeclined(diagnostics)
@@ -141,10 +140,9 @@ pub(super) enum DefaultKernelRoute {
     /// be prepared in the interpreter's shape. The generic JIT compile follows and reports any
     /// source failure itself; nothing has executed.
     NotClaimed,
-    /// The attempt failed before any program code ran for a reason the interpreted route reports
-    /// itself, identically: preparation, device admission or image construction. Nothing is
-    /// announced, because the interpreter route fails the same way without running the program.
-    Deferred,
+    /// The attempt failed before any program code ran: preparation, device admission or image
+    /// construction. The caller reports these diagnostics and exits.
+    Deferred(Vec<Diagnostic>),
     /// The JIT refused the host half of a kernel program: the `ENGINE001` refusal, which the
     /// caller reports. Nothing has run.
     Refused(Vec<Diagnostic>),
@@ -190,7 +188,9 @@ pub(super) fn run_default_kernel_package(
     ) {
         // A package-prepared program that failed to prepare (a bad operand, say) must not fall
         // through to the generic compile, which binds no options: the interpreter reports it.
-        DeviceJitOutcome::PrepareFailed(_) if package_prep => DefaultKernelRoute::Deferred,
+        DeviceJitOutcome::PrepareFailed(diagnostics) if package_prep => {
+            DefaultKernelRoute::Deferred(diagnostics)
+        }
         DeviceJitOutcome::KernelFree | DeviceJitOutcome::PrepareFailed(_) => {
             DefaultKernelRoute::NotClaimed
         }
@@ -199,13 +199,13 @@ pub(super) fn run_default_kernel_package(
         }
         // Admission and image failures are reported by the interpreter route's own preparation,
         // identically, before anything runs; its execution gate stays closed.
-        DeviceJitOutcome::Failed(_) => DefaultKernelRoute::Deferred,
+        DeviceJitOutcome::Failed(diagnostics) => DefaultKernelRoute::Deferred(diagnostics),
         DeviceJitOutcome::Refused(diagnostics) => DefaultKernelRoute::Refused(diagnostics),
         DeviceJitOutcome::Ran(never) => match never {},
     }
 }
 
-type JitStatsReporter = Rc<dyn Fn(DeviceRunReceipt, Option<radix_mir_runner::RunnerStats>, i32)>;
+type JitStatsReporter = Rc<dyn Fn(DeviceRunReceipt, Option<radix_mir_values::RunnerStats>, i32)>;
 
 /// Preparation and image-build clocks retained by the JIT bridge until device completion.
 #[derive(Debug, Clone, Default)]
@@ -352,7 +352,7 @@ fn run_clif_jit_on_device_with(
 ) -> DeviceJitOutcome {
     let input_path = crate::package::absolutize_path(input);
     let prepare_started = Instant::now();
-    let mut host = radix_mir_runner::StdioHost::with_argumenta(program_args.to_vec());
+    let mut host = radix_mir_values::StdioHost::with_argumenta(program_args.to_vec());
     let args = program_args.to_vec();
     let outcome = radix::program::mir::with_interpreted_bound_package_mir_with_timing(
         config,
@@ -1458,7 +1458,7 @@ fn trap(arena: &Arena, message: &str) -> ! {
 /// A device error (`E_DEVICE_*`) prints the packaged diagnostic the interpreted device route
 /// prints, then exits with the error's own status class. Any other error ends the run through
 /// the runtime's trap with its message, as before.
-fn fail_run(arena: &Arena, state: &BridgeState, error: &radix_mir_runner::RunnerError) -> ! {
+fn fail_run(arena: &Arena, state: &BridgeState, error: &radix_mir_values::RunnerError) -> ! {
     if !error.issue.starts_with("E_DEVICE_") {
         trap(arena, &error.message);
     }
@@ -1582,7 +1582,7 @@ fn genus_struct_value(arena: &Arena, spec: &GenusCellSpec, record_bits: i64) -> 
             }
             t if t == abi::TAG_BOOL as i32 => Value::Bool(bits != 0),
             t if t == abi::TAG_TEXT as i32 => {
-                Value::Str(radix_mir_runner::value::Text::new(read_text_cell(bits)))
+                Value::Str(radix_mir_values::value::Text::new(read_text_cell(bits)))
             }
             _ => trap(arena, "device bridge genus field tag"),
         };
@@ -1626,7 +1626,7 @@ fn cell_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64) -> Value 
         }
         t if t == abi::TAG_BOOL as i32 => Value::Bool(bits != 0),
         t if t == abi::TAG_TEXT as i32 => {
-            Value::Str(radix_mir_runner::value::Text::new(read_text_cell(bits)))
+            Value::Str(radix_mir_values::value::Text::new(read_text_cell(bits)))
         }
         t if t == abi::TAG_TENSOR as i32 => Value::Tensor(lookup_tensor(arena, state, bits)),
         t if t == abi::TAG_UNIT as i32 => Value::Unit,
@@ -2428,7 +2428,7 @@ unsafe extern "C" fn tensor_sum(arena: *const Arena, handle: i64, kind: i64) -> 
         };
         match kind {
             DenseKind::F32 | DenseKind::F64 => {
-                let total = radix_mir_runner::exact_float_sum(values)
+                let total = radix_mir_values::exact_float_sum(values)
                     .unwrap_or_else(|error| trap(arena, &error.message));
                 i64::from_ne_bytes(total.to_bits().to_ne_bytes())
             }
@@ -2846,7 +2846,7 @@ fn lift_result_tensor(arena: &Arena, data: Vec<Value>, kind: DenseKind, shape: V
             })
             .collect();
         let tensor = TensorValue::try_contiguous_typed(
-            radix_mir_runner::dense::DenseStorage::F32(values),
+            radix_mir_values::dense::DenseStorage::F32(values),
             shape,
         )
         .unwrap_or_else(|| trap(arena, "tensor shape has unrepresentable strides"));
@@ -3550,7 +3550,7 @@ unsafe extern "C" fn tensor_matmul(arena: *const Arena, left: i64, right: i64, k
 }
 
 /// Deep-copy a bridge tensor through the value API and preserve any failed residency read.
-fn duplicate_tensor_value(source: &Tensor) -> Result<Value, radix_mir_runner::RunnerError> {
+fn duplicate_tensor_value(source: &Tensor) -> Result<Value, radix_mir_values::RunnerError> {
     let copied = Value::Tensor(Rc::clone(source)).deep_copy();
     if let Some(error) = source.borrow().take_residency_error() {
         return Err(error);
@@ -4167,7 +4167,7 @@ unsafe extern "C" fn device_call(
         let dispatched = dispatcher
             .try_borrow_mut()
             .map_err(|_| {
-                radix_mir_runner::RunnerError::internal(
+                radix_mir_values::RunnerError::internal(
                     Span::default(),
                     "kernel dispatcher is busy",
                 )
@@ -4239,7 +4239,7 @@ unsafe extern "C" fn device_try_call(
         let dispatched = dispatcher
             .try_borrow_mut()
             .map_err(|_| {
-                radix_mir_runner::RunnerError::internal(
+                radix_mir_values::RunnerError::internal(
                     Span::default(),
                     "kernel dispatcher is busy",
                 )
@@ -4269,7 +4269,7 @@ unsafe extern "C" fn device_try_call(
         let flushed = dispatcher
             .try_borrow_mut()
             .map_err(|_| {
-                radix_mir_runner::RunnerError::internal(
+                radix_mir_values::RunnerError::internal(
                     Span::default(),
                     "kernel dispatcher is busy",
                 )
@@ -4281,7 +4281,7 @@ unsafe extern "C" fn device_try_call(
         let fault = dispatcher
             .try_borrow_mut()
             .map_err(|_| {
-                radix_mir_runner::RunnerError::internal(
+                radix_mir_values::RunnerError::internal(
                     Span::default(),
                     "kernel dispatcher is busy",
                 )
@@ -4319,7 +4319,7 @@ unsafe extern "C" fn device_flush(arena: *const Arena) {
         let flushed = dispatcher
             .try_borrow_mut()
             .map_err(|_| {
-                radix_mir_runner::RunnerError::internal(
+                radix_mir_values::RunnerError::internal(
                     Span::default(),
                     "kernel dispatcher is busy",
                 )
@@ -4350,7 +4350,7 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
         let finished = dispatcher
             .try_borrow_mut()
             .map_err(|_| {
-                radix_mir_runner::RunnerError::internal(
+                radix_mir_values::RunnerError::internal(
                     Span::default(),
                     "kernel dispatcher is busy",
                 )
@@ -4370,7 +4370,13 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
                 .map(|dispatcher| dispatcher.receipt())
                 .unwrap_or_else(|_| trap(arena, "kernel dispatcher is busy"));
             let exit = if leftover.is_some() { 70 } else { 0 };
-            emit_jit_device_stats(&reporter, &receipt, state.timing.as_ref(), exit, &state.build_phases);
+            emit_jit_device_stats(
+                &reporter,
+                &receipt,
+                state.timing.as_ref(),
+                exit,
+                &state.build_phases,
+            );
         }
         if let Some(fault) = leftover {
             trap(arena, &format!("unhandled kernel fault: {}", fault.text));
@@ -4409,7 +4415,8 @@ fn emit_jit_device_stats(
         image_ptx_compile_ns: phases.image_ptx_compile_ns,
         metal_library_compile_ns: phases.metal_library_compile_ns,
         metal_pipeline_compile_ns: phases.metal_pipeline_compile_ns,
-        module_compile_ns: timing.map_or(phases.module_compile_ns, |timing| timing.module_compile_ns),
+        module_compile_ns: timing
+            .map_or(phases.module_compile_ns, |timing| timing.module_compile_ns),
         execution_ns: timing.map_or(0, |timing| wall_nanoseconds(timing.execution_started)),
         runtime,
         uploads: receipt.transfers.uploads,
@@ -4449,6 +4456,6 @@ unsafe extern "C" fn entry_args(arena: *const Arena) -> *mut List {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(feature = "interpreter", test))]
 #[path = "clif_device_test.rs"]
 mod tests;
