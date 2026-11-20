@@ -127,7 +127,7 @@ pub fn serialized_by_backend_spec() -> DiagnosticSpec {
 /// Return `ENGINE001` for a run refused because its host half would execute on the MIR interpreter,
 /// with no generic help.
 ///
-/// The run engine is the Cranelift JIT; only an explicit `--device reference` runs a program on
+/// The run engine is the Cranelift JIT; only an explicit `--device interpreter` runs a program on
 /// the MIR interpreter. Every other route to it (a JIT decline, an interpreter-only option or
 /// input) is refused before the program runs, naming its cause in the `detail` fact. The code
 /// reports a routing decision; it does not describe a fault in the program.
