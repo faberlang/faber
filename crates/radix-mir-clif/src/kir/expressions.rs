@@ -118,7 +118,15 @@ impl Lane<'_, '_> {
                 let Some(ty) = a.scalar_type() else {
                     return Err(unsupported("a mul-hi of values that are not scalars"));
                 };
-                Ok(Val::scalar(ty, self.b.ins().smulhi(a.one(), b.one())))
+                let (x, y) = (a.one(), b.one());
+                // The validator admits 64-bit integers: the high word of the
+                // product, read unsigned for a `u64` and signed for an `i64`.
+                let high = match ty {
+                    ScalarType::U64 => self.b.ins().umulhi(x, y),
+                    ScalarType::I64 => self.b.ins().smulhi(x, y),
+                    other => return Err(unsupported(format!("a mul-hi of {other}"))),
+                };
+                Ok(Val::scalar(ty, high))
             }
             Expr::Decimal { op, args } => self.decimal(*op, args),
             Expr::ThreadId(axis) => Ok(self.lane_id(*axis, LaneId::Thread)),
@@ -151,7 +159,8 @@ impl Lane<'_, '_> {
             }
             Constant::Int { ty, value } => {
                 scalar_carrier(*ty)?;
-                let value = if *ty == ScalarType::U64 {
+                // A `u64` or a raw 64-bit word is a pattern: its top bit may be set.
+                let value = if *ty == ScalarType::U64 || bits_width(*ty) == Some(64) {
                     u64::try_from(*value)
                         .map(u64::cast_signed)
                         .map_err(|_| unsupported("an integer constant beyond 64 bits"))?
@@ -268,7 +277,9 @@ impl Lane<'_, '_> {
                 other => return Err(unsupported(format!("float {}", other.name()))),
             }
         } else if is_bits(ty) {
-            self.bits_arith(op, ty, x, y, is_bits(rhs))?
+            self.bits_arith(op, ty, x, y, rhs)?
+        } else if op == ArithOp::WrapShl && is_integer(ty) && is_integer(rhs) {
+            self.wrap_shl(x, y, is_u64(rhs))
         } else if is_u64(ty) || is_u64(rhs) {
             if !(is_u64(ty) && is_u64(rhs)) && !wrapping_op(op) {
                 return Err(unsupported(
@@ -284,6 +295,24 @@ impl Lane<'_, '_> {
         Ok(Val::scalar(ty, value))
     }
 
+    /// The ring left shift: a count of 64 or more gives zero. A negative count
+    /// is a fatal status, unless the count is a `u64` (its pattern is unsigned).
+    fn wrap_shl(&mut self, x: Value, y: Value, count_is_unsigned: bool) -> Value {
+        let zero = self.b.ins().iconst(types::I64, 0);
+        if !count_is_unsigned {
+            let negative = self.b.ins().icmp(IntCC::SignedLessThan, y, zero);
+            self.fatal_if(negative, self.fatal_arith);
+        }
+        let sixty_four = self.b.ins().iconst(types::I64, 64);
+        let beyond = self
+            .b
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThanOrEqual, y, sixty_four);
+        let amount = self.b.ins().select(beyond, zero, y);
+        let shifted = self.b.ins().ishl(x, amount);
+        self.b.ins().select(beyond, zero, shifted)
+    }
+
     fn integer_arith(&mut self, op: ArithOp, x: Value, y: Value) -> Result<Value, PrintError> {
         Ok(match op {
             ArithOp::Add => self.checked(Overflow::Add, x, y),
@@ -292,31 +321,25 @@ impl Lane<'_, '_> {
             ArithOp::WrapAdd => self.b.ins().iadd(x, y),
             ArithOp::WrapSub => self.b.ins().isub(x, y),
             ArithOp::WrapMul => self.b.ins().imul(x, y),
-            ArithOp::WrapShl => {
-                let zero = self.b.ins().iconst(types::I64, 0);
-                let negative = self.b.ins().icmp(IntCC::SignedLessThan, y, zero);
-                self.fatal_if(negative, self.fatal_arith);
-                let sixty_four = self.b.ins().iconst(types::I64, 64);
-                let beyond = self
-                    .b
-                    .ins()
-                    .icmp(IntCC::UnsignedGreaterThanOrEqual, y, sixty_four);
-                let amount = self.b.ins().select(beyond, zero, y);
-                let shifted = self.b.ins().ishl(x, amount);
-                self.b.ins().select(beyond, zero, shifted)
-            }
+            ArithOp::WrapShl => self.wrap_shl(x, y, false),
             ArithOp::BitAnd => self.b.ins().band(x, y),
             ArithOp::BitOr => self.b.ins().bor(x, y),
             ArithOp::BitXor => self.b.ins().bxor(x, y),
             ArithOp::Div | ArithOp::Rem => self.floor_divide(op == ArithOp::Div, x, y),
             ArithOp::Shl => {
-                // The count is 0..=63 and the shifted value must be exact.
+                // The count is 0..=63 and the shifted value must be exact; a
+                // zero is exact under any count.
                 let sixty_four = self.b.ins().iconst(types::I64, 64);
+                let zero = self.b.ins().iconst(types::I64, 0);
+                let negative = self.b.ins().icmp(IntCC::SignedLessThan, y, zero);
+                self.fatal_if(negative, self.fatal_arith);
                 let wide = self
                     .b
                     .ins()
                     .icmp(IntCC::UnsignedGreaterThanOrEqual, y, sixty_four);
-                self.fatal_if(wide, self.fatal_arith);
+                let nonzero = self.b.ins().icmp(IntCC::NotEqual, x, zero);
+                let lost_to_count = self.b.ins().band(wide, nonzero);
+                self.fatal_if(lost_to_count, self.fatal_arith);
                 let shifted = self.b.ins().ishl(x, y);
                 let back = self.b.ins().sshr(shifted, y);
                 let lost = self.b.ins().icmp(IntCC::NotEqual, back, x);
@@ -373,7 +396,9 @@ impl Lane<'_, '_> {
                     .b
                     .ins()
                     .icmp(IntCC::UnsignedGreaterThanOrEqual, y, sixty_four);
-                self.fatal_if(wide, self.fatal_arith);
+                let nonzero = self.b.ins().icmp(IntCC::NotEqual, x, zero);
+                let lost_to_count = self.b.ins().band(wide, nonzero);
+                self.fatal_if(lost_to_count, self.fatal_arith);
                 let shifted = self.b.ins().ishl(x, y);
                 let back = self.b.ins().ushr(shifted, y);
                 let lost = self.b.ins().icmp(IntCC::NotEqual, back, x);
@@ -390,9 +415,10 @@ impl Lane<'_, '_> {
                 let shifted = self.b.ins().ushr(x, amount);
                 self.b.ins().select(beyond, zero, shifted)
             }
-            ArithOp::WrapAdd | ArithOp::WrapSub | ArithOp::WrapMul | ArithOp::WrapShl => {
+            ArithOp::WrapAdd | ArithOp::WrapSub | ArithOp::WrapMul => {
                 self.integer_arith(op, x, y)?
             }
+            ArithOp::WrapShl => self.wrap_shl(x, y, true),
             ArithOp::BitAnd => self.b.ins().band(x, y),
             ArithOp::BitOr => self.b.ins().bor(x, y),
             ArithOp::BitXor => self.b.ins().bxor(x, y),
@@ -440,8 +466,9 @@ impl Lane<'_, '_> {
         ty: ScalarType,
         x: Value,
         y: Value,
-        count_is_bits: bool,
+        rhs: ScalarType,
     ) -> Result<Value, PrintError> {
+        let count_is_bits = is_bits(rhs);
         let width = i64::from(bits_width(ty).unwrap_or(64));
         Ok(match op {
             ArithOp::BitAnd if count_is_bits => self.b.ins().band(x, y),
@@ -451,8 +478,10 @@ impl Lane<'_, '_> {
                 // A shift by the width or more gives zeros; a negative count
                 // is a fatal status.
                 let zero = self.b.ins().iconst(types::I64, 0);
-                let negative = self.b.ins().icmp(IntCC::SignedLessThan, y, zero);
-                self.fatal_if(negative, self.fatal_arith);
+                if !is_u64(rhs) {
+                    let negative = self.b.ins().icmp(IntCC::SignedLessThan, y, zero);
+                    self.fatal_if(negative, self.fatal_arith);
+                }
                 let limit = self.b.ins().iconst(types::I64, width);
                 let beyond = self
                     .b

@@ -3,7 +3,7 @@
 use super::expressions::Overflow;
 use super::lane::{Lane, Local};
 use super::unsupported;
-use super::values::Val;
+use super::values::{Val, is_u64};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{BlockArg, InstBuilder, types};
 use radix_kir::ir::{Block as KirBlock, Stmt};
@@ -109,14 +109,25 @@ impl Lane<'_, '_> {
                 self.b.ins().jump(head, &[BlockArg::Value(from.one())]);
                 self.b.switch_to_block(head);
                 let counter = self.b.block_params(head)[0];
-                let more = self.b.ins().icmp(IntCC::SignedLessThan, counter, to.one());
+                let order = if is_u64(counter_ty) {
+                    IntCC::UnsignedLessThan
+                } else {
+                    IntCC::SignedLessThan
+                };
+                let more = self.b.ins().icmp(order, counter, to.one());
                 self.b.ins().brif(more, enter, &[], exit, &[]);
                 self.b.switch_to_block(enter);
                 self.locals
                     .insert(*var, Local::Value(Val::int(counter_ty, counter)));
                 self.block(body)?;
                 // The step is an unsigned size; the counter stays exact.
-                let next = self.checked(Overflow::Add, counter, step);
+                let next = if is_u64(counter_ty) {
+                    let (sum, carry) = self.b.ins().uadd_overflow(counter, step);
+                    self.fatal_if(carry, self.fatal_arith);
+                    sum
+                } else {
+                    self.checked(Overflow::Add, counter, step)
+                };
                 self.b.ins().jump(head, &[BlockArg::Value(next)]);
                 self.b.switch_to_block(exit);
             }

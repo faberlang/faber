@@ -24,6 +24,8 @@ pub(super) fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         fn cos(x: f64) -> f64;
         fn tanh(x: f64) -> f64;
         fn pow(x: f64, y: f64) -> f64;
+        fn fmod(x: f64, y: f64) -> f64;
+        fn atan2(y: f64, x: f64) -> f64;
         fn expf(x: f32) -> f32;
         fn exp2f(x: f32) -> f32;
         fn logf(x: f32) -> f32;
@@ -32,6 +34,8 @@ pub(super) fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         fn cosf(x: f32) -> f32;
         fn tanhf(x: f32) -> f32;
         fn powf(x: f32, y: f32) -> f32;
+        fn fmodf(x: f32, y: f32) -> f32;
+        fn atan2f(y: f32, x: f32) -> f32;
     }
     vec![
         ("exp", exp as *const u8),
@@ -42,6 +46,8 @@ pub(super) fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         ("cos", cos as *const u8),
         ("tanh", tanh as *const u8),
         ("pow", pow as *const u8),
+        ("fmod", fmod as *const u8),
+        ("atan2", atan2 as *const u8),
         ("expf", expf as *const u8),
         ("exp2f", exp2f as *const u8),
         ("logf", logf as *const u8),
@@ -50,6 +56,8 @@ pub(super) fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         ("cosf", cosf as *const u8),
         ("tanhf", tanhf as *const u8),
         ("powf", powf as *const u8),
+        ("fmodf", fmodf as *const u8),
+        ("atan2f", atan2f as *const u8),
     ]
 }
 
