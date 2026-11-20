@@ -91,6 +91,7 @@ pub(super) fn native(program: &Program, memory: &Memory, chunks: &[(u32, u32)]) 
                 bytes.extend(end.to_le_bytes());
                 (bytes, false, None)
             }
+            BindingSource::FaultRecord => panic!("a CPU stage binds no device fault record"),
             BindingSource::Scratch(name) => (
                 memory.buffers[name].bytes().to_vec(),
                 true,
