@@ -347,6 +347,120 @@ fn round_trip_values(values: &[i64], position_independent: bool) {
     );
 }
 
+/// x86-64 only: the arm64 JIT is non-PIC and its page-relative data references have the same
+/// 2 GiB reach limit, which this fixture would trip. See `jit_isa`.
+#[cfg(target_arch = "x86_64")]
+mod far_data {
+    use super::*;
+    use cranelift_jit::{ArenaMemoryProvider, BranchProtection, JITMemoryKind, JITMemoryProvider};
+
+    /// Memory provider that puts everything but code more than 2 GiB past the first code allocation,
+    /// the layout the system provider reaches by chance when the OS places separate mappings far apart.
+    struct FarDataProvider {
+        arena: ArenaMemoryProvider,
+        spaced: bool,
+    }
+
+    impl JITMemoryProvider for FarDataProvider {
+        fn allocate(
+            &mut self,
+            size: usize,
+            align: u64,
+            kind: JITMemoryKind,
+        ) -> std::io::Result<*mut u8> {
+            if !self.spaced && !matches!(kind, JITMemoryKind::Executable) {
+                // An untouched read-only filler: address space only, no physical memory.
+                self.spaced = true;
+                self.arena
+                    .allocate(FAR_GAP, 4096, JITMemoryKind::ReadOnly)?;
+            }
+            self.arena.allocate(size, align, kind)
+        }
+
+        unsafe fn free_memory(&mut self) {
+            // SAFETY: forwarded to the arena under the caller's contract.
+            unsafe { JITMemoryProvider::free_memory(&mut self.arena) };
+        }
+
+        fn finalize(
+            &mut self,
+            branch_protection: BranchProtection,
+        ) -> cranelift_module::ModuleResult<()> {
+            JITMemoryProvider::finalize(&mut self.arena, branch_protection)
+        }
+    }
+
+    /// More than the 2 GiB a 4-byte PC-relative relocation reaches.
+    const FAR_GAP: usize = 5 << 29;
+
+    /// A module-local data object more than 2 GiB from the code that reads it is addressable by the
+    /// production JIT ISA.
+    ///
+    /// Without PIC on x86-64, the address of a module-local symbol is a 4-byte RIP-relative
+    /// relocation, and finalization panicked in `compiled_blob.rs` whenever the system memory provider
+    /// put the data that far from the code, a layout-dependent fraction of real runs. This forces that
+    /// layout. The data is reached through a GOT entry instead.
+    #[test]
+    fn local_data_beyond_two_gibibytes_resolves() {
+        let provider = FarDataProvider {
+            arena: ArenaMemoryProvider::new_with_size(FAR_GAP + (1 << 24)).expect("reserve arena"),
+            spaced: false,
+        };
+        let isa = jit_isa().expect("jit isa");
+        let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
+        builder.memory_provider(Box::new(provider));
+        let mut module = JITModule::new(builder);
+
+        let data = module
+            .declare_data("far_data", Linkage::Local, false, false)
+            .expect("declare data");
+        let mut signature = module.make_signature();
+        signature.returns.push(AbiParam::new(types::I64));
+        let entry = module
+            .declare_anonymous_function(&signature)
+            .expect("declare entry");
+        let mut context = module.make_context();
+        context.func.signature = signature;
+        {
+            let mut builder_context = FunctionBuilderContext::new();
+            let mut function = FunctionBuilder::new(&mut context.func, &mut builder_context);
+            let block = function.create_block();
+            function.switch_to_block(block);
+            let global = module.declare_data_in_func(data, function.func);
+            let pointer_type = module.isa().pointer_type();
+            let address = function.ins().symbol_value(pointer_type, global);
+            let value = function.ins().load(
+                types::I64,
+                cranelift_codegen::ir::MemFlagsData::new(),
+                address,
+                0,
+            );
+            function.ins().return_(&[value]);
+            function.seal_all_blocks();
+            function.finalize(module.isa().frontend_config());
+        }
+        module
+            .define_function(entry, &mut context)
+            .expect("define entry");
+        // Defined after the code, so the provider's first allocation is the code.
+        let mut description = cranelift_module::DataDescription::new();
+        description.define(0x1234_5678_u64.to_le_bytes().to_vec().into_boxed_slice());
+        module.define_data(data, &description).expect("define data");
+        module.finalize_definitions().expect("finalize definitions");
+
+        let (data_address, _) = module.get_finalized_data(data);
+        let code = module.get_finalized_function(entry);
+        assert!(
+            (data_address as usize).abs_diff(code as usize) > 1 << 31,
+            "fixture must place the data beyond 32-bit PC-relative reach"
+        );
+        // SAFETY: `entry` takes no arguments and returns an `i64`; the image stays alive in `module`.
+        let call: unsafe extern "C" fn() -> i64 = unsafe { std::mem::transmute(code) };
+        // SAFETY: as above.
+        assert_eq!(unsafe { call() }, 0x1234_5678);
+    }
+}
+
 #[derive(Default)]
 struct EmptyEntryProbe {
     tokens_installed: bool,

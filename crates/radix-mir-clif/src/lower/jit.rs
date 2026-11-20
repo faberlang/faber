@@ -47,7 +47,7 @@ pub(crate) enum EntryMode {
 }
 
 /// The host ISA with the flags both routes share. An object is position
-/// independent; a JIT image is mapped at its final address and is not.
+/// independent. The JIT route is position independent on x86-64 only; see [`jit_isa`].
 ///
 /// `enable_multi_ret_implicit_sret` lets returns that overflow the host's
 /// return-register budget — a failable function's status, result and error
@@ -61,8 +61,8 @@ pub(crate) enum EntryMode {
 ///
 /// Returns `Decline` when host ISA construction or flag configuration fails. The native builder
 /// selects the running host's triple without inferring optional CPU feature flags, not a
-/// caller-supplied cross-compilation target. The object route enables PIC; the JIT route explicitly
-/// disables it rather than using `JITBuilder`'s architecture-specific default flag selection.
+/// caller-supplied cross-compilation target. Libcalls are never assumed colocated: the JIT
+/// helpers live in the host process, not next to generated code, and objects are linked later.
 fn host_isa(position_independent: bool) -> Result<std::sync::Arc<dyn TargetIsa>, Decline> {
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(cranelift_error)?;
@@ -79,16 +79,29 @@ fn host_isa(position_independent: bool) -> Result<std::sync::Arc<dyn TargetIsa>,
     flags
         .set("enable_multi_ret_implicit_sret", "true")
         .map_err(cranelift_error)?;
-    if !position_independent {
-        // JIT helpers need not be near generated code, so do not assume a colocated libcall target.
-        flags
-            .set("use_colocated_libcalls", "false")
-            .map_err(cranelift_error)?;
-    }
+    flags
+        .set("use_colocated_libcalls", "false")
+        .map_err(cranelift_error)?;
     cranelift_native::builder_with_options(false)
         .map_err(cranelift_error)?
         .finish(Flags::new(flags))
         .map_err(cranelift_error)
+}
+
+/// The host ISA the JIT route compiles for.
+///
+/// On x86-64 this is position independent, as `JITBuilder::with_flags` itself selects. Without
+/// PIC, Cranelift materializes the address of any data symbol or runtime function with a 4-byte
+/// RIP-relative relocation, and the JIT's memory provider makes no promise that the target lies
+/// within 2 GiB of the code: the runtime, libc and the code or data mappings land wherever the
+/// address-space layout puts them, so finalization panicked in `compiled_blob.rs` on a layout-
+/// dependent fraction of runs. With PIC those references are GOT loads; the JIT keeps a GOT entry
+/// per blob holding the absolute address, and calls out of range go through a veneer.
+///
+/// Arm64 stays non-PIC: its JIT rejects `is_pic=true` and its non-PIC code already uses 8-byte
+/// absolute relocations, which reach every address.
+fn jit_isa() -> Result<std::sync::Arc<dyn TargetIsa>, Decline> {
+    host_isa(cfg!(target_arch = "x86_64"))
 }
 
 /// Lower prepared MIR to relocatable object bytes for the running host.
@@ -313,7 +326,7 @@ fn lower_program_jit_mode(
     runtime: &[(&str, *const u8)],
     mode: EntryMode,
 ) -> Result<JitProgram, Decline> {
-    let isa = host_isa(false)?;
+    let isa = jit_isa()?;
     let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
     builder.symbols(jit_libcall_symbols());
     builder.symbols(runtime.iter().copied());
