@@ -2371,6 +2371,13 @@ impl FunctionLower<'_, '_> {
                         let tag = Self::element_tag(rep)?;
                         (self.builder.ins().iconst(types::I32, tag), bits)
                     }
+                    // An instant travels as its RFC 3339 wire text.
+                    Rep::Ins => {
+                        let text = self
+                            .call_runtime(&abi::INS_TEXT, &[bits])?
+                            .ok_or_else(|| Decline::new("struct json instant text result"))?;
+                        (self.builder.ins().iconst(types::I32, abi::TAG_TEXT), text)
+                    }
                     _ => return Err(Decline::new("struct json field kind")),
                 },
             };
