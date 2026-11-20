@@ -1545,6 +1545,19 @@ on the CPU device",
             )
             .map_err(|message| vec![mir_diag(input, message)])?,
         );
+        // Quantized products join them: their launch is KIR's too.
+        kir_units.absorb(
+            super::device::kir_quantized_units(
+                &units,
+                &emissions,
+                validated.validation().types.as_table(),
+                &lowered.device_function_metadata,
+                determinism,
+                device,
+                gpu_library.as_deref(),
+            )
+            .map_err(|message| vec![mir_diag(input, message)])?,
+        );
         // Scan kernels join the row kernels: their launch is KIR's too.
         let scans = super::device::kir_scan_units(
             &units,
