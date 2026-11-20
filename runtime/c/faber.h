@@ -4091,6 +4091,10 @@ FABER_LIST_EQUAL(text, faber_text, FABER_LIST_EQ_TEXT)
 FABER_LIST_EQUAL(bool, bool, FABER_LIST_EQ_SCALAR)
 FABER_LIST_EQUAL(f64, double, FABER_LIST_EQ_F64)
 FABER_LIST_EQUAL(f32, float, FABER_LIST_EQ_F32)
+FABER_LIST_EQUAL(b8, uint8_t, FABER_LIST_EQ_SCALAR)
+FABER_LIST_EQUAL(b16, uint16_t, FABER_LIST_EQ_SCALAR)
+FABER_LIST_EQUAL(b32, uint32_t, FABER_LIST_EQ_SCALAR)
+FABER_LIST_EQUAL(b64, uint64_t, FABER_LIST_EQ_SCALAR)
 
 /* Integer lists: the exact sum, and the first index of the extreme. */
 static inline faber_i128 faber_list_i64_sum(const faber_list_i64 *list) {

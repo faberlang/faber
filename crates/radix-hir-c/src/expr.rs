@@ -2669,12 +2669,21 @@ impl Emitter<'_> {
         let Some(elem) = left_elem.or(right_elem) else {
             return Err(unsupported("elementwise operator without a list operand"));
         };
+        // Raw-bits lists are not numbers: they take no lifted arithmetic, only whole-list
+        // equality, which compares their patterns.
+        let bits_equality = matches!(elem, Elem::Bits(_))
+            && matches!(
+                op,
+                HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::NotEq | HirBinOp::StrictNotEq
+            );
         let suffix = match elem {
-            Elem::Int => "i64",
-            Elem::Float => "f64",
-            Elem::Float32 => "f32",
+            Elem::Int => "i64".to_owned(),
+            Elem::Float => "f64".to_owned(),
+            Elem::Float32 => "f32".to_owned(),
+            Elem::Bits(_) if bits_equality => self.elem_suffix(elem)?,
             _ => return Err(unsupported("elementwise operator on a non-numeric list")),
         };
+        let suffix = suffix.as_str();
         let result_is_list = ty.is_some_and(|ty| {
             classify(self.types, ty).is_ok_and(|class| matches!(class, Ty::List(_)))
         });
