@@ -1504,6 +1504,7 @@ on the CPU device",
     let identity_sums = std::mem::take(&mut image.identity_sums);
     let fusions = std::mem::take(&mut image.fusions);
     let emissions = std::mem::take(&mut image.emissions);
+    let kir_owned = std::mem::take(&mut image.kir_owned);
     let units: Vec<radix_mir::KernelUnit> =
         image.kernels.into_iter().map(|(_, unit)| unit).collect();
     // Row kernels whose launch KIR owns: printed for the opened device's
@@ -1554,6 +1555,7 @@ on the CPU device",
         image.artifact,
         units,
         fused_entries,
+        &kir_owned,
         validated.validation().types.as_table(),
         records,
     )
