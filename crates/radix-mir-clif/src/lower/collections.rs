@@ -2257,8 +2257,8 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new(format!("decimal {what} element")));
         }
         match tensor_kind_code(self.state.input.types, element) {
-            Some(kind) if kind != abi::device::DENSE_KIND_U64 => Ok(kind),
-            _ => Err(Decline::new(format!("{what} element"))),
+            Some(kind) => Ok(kind),
+            None => Err(Decline::new(format!("{what} element"))),
         }
     }
 
