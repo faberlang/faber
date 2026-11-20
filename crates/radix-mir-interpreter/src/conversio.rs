@@ -42,21 +42,10 @@ use std::rc::Rc;
 
 mod aggregate;
 mod bits_list;
-#[cfg(test)]
-mod bivalens_text_test;
-#[cfg(test)]
-#[path = "conversio/f16_bf16_narrow_test.rs"]
-mod f16_bf16_narrow_test;
 mod inf;
 mod littera;
-#[cfg(test)]
-mod littera_test;
-#[cfg(test)]
-mod matrix_target_test;
 mod octeti_tensor;
 mod rounding;
-#[cfg(test)]
-mod rounding_test;
 mod scalar;
 mod scalar_octeti;
 

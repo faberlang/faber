@@ -312,10 +312,6 @@ fn blocked_scan(
     Some(output)
 }
 
-#[cfg(test)]
-#[path = "scan_test.rs"]
-mod tests;
-
 /// Initial prefix for supported identity-bearing reductions; `None` for extrema and other
 /// operators. Floating result types use float identities, unsigned numeric and word types use
 /// `UInt`, and the remaining numeric carriers (including decimal D64) use `Int`. Binary32

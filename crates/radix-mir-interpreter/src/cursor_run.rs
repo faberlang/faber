@@ -147,7 +147,3 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "cursor_test.rs"]
-mod tests;

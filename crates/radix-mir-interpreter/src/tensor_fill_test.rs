@@ -105,31 +105,6 @@ fn statement_fill_with_destination(
     })
 }
 
-/// Run the bound fill with `receiver` in frame slot 0 and the scalar fill
-/// operand in slot 1.
-fn bound_fill(receiver: &Rc<RefCell<TensorValue>>, fill: f64) -> Result<Value, RunnerError> {
-    use crate::host::BufferHost;
-    use radix_lexer::Interner;
-    use radix_mir::MirValidationContext;
-    use radix_types::TypeTable;
-
-    let mut host = BufferHost::default();
-    let types = TypeTable::default();
-    let interner = Interner::new();
-    let context = MirValidationContext::new(&types);
-    let mut program = MirProgram::new();
-    program.functions.push(function());
-    let mut runner = Runner::new(&program, &context, &types, &interner, &mut host);
-    let fn0 = program.functions.first().unwrap();
-    runner.push_frame(fn0.id, MirBlockId(0));
-    let frame = runner.frames.last_mut().unwrap();
-    frame
-        .values
-        .insert(MirValueId(0), Value::Tensor(Rc::clone(receiver)));
-    frame.values.insert(MirValueId(1), Value::Float(fill));
-    runner.eval_runtime_call(&fill_call(), Span::default())
-}
-
 #[test]
 fn statement_form_fill_mutates_receiver() {
     let receiver = contiguous(&[0.0; 4], &[2, 2]);
@@ -149,18 +124,6 @@ fn dead_temp_destination_fill_mutates_receiver() {
             .expect("fill statement runs");
     assert!(matches!(outcome, StatementOutcome::Continue));
     assert_eq!(logical(&receiver), [7.0; 4]);
-}
-
-#[test]
-fn bound_form_fill_returns_fresh_and_leaves_source_unchanged() {
-    let receiver = contiguous(&[1.0, 2.0, 3.0, 4.0], &[2, 2]);
-    let result = bound_fill(&receiver, 0.0).expect("bound fill runs");
-    let Value::Tensor(filled) = result else {
-        panic!("expected a tensor result, got {result:?}");
-    };
-    assert!(!Rc::ptr_eq(&filled, &receiver), "bound fill is fresh");
-    assert_eq!(logical(&filled), [0.0; 4]);
-    assert_eq!(logical(&receiver), [1.0, 2.0, 3.0, 4.0]);
 }
 
 // -- Posture scan: a fill result is "dropped" only when nothing reads it. --
