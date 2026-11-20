@@ -14,7 +14,8 @@ use super::{ClifPrinter, compile_lane_stage};
 use crate::kernel::abi::{self, PackedArgRepr};
 use radix_kir::build::expr::{
     self, add, bit_and, bit_not, bit_or, bit_xor, convert, convert_with, div, fma, ge, gt, lit_f32,
-    lit_f64, lit_i32, lit_int, lit_u32, lt, math1, mul, neg, rem, select, shl, shr, sub, thread_x,
+    lit_f64, lit_i32, lit_int, lit_u32, lt, math1, math2, mul, neg, rem, select, shl, shr, sub,
+    thread_x,
 };
 use radix_kir::build::{KernelBuilder, ProgramBuilder};
 use radix_kir::ir::{MathFn, Rounding, StorePolicy};
@@ -267,6 +268,40 @@ fn float_arithmetic_comparison_and_math_match_the_oracle() {
         .with_buffer("x", f32_buffer(&f32_ramp(8)))
         .with_buffer("out", Buffer::zeroed(ScalarType::F32, 8))
         .with_buffer("flags", Buffer::zeroed(ScalarType::U32, 8));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+#[test]
+fn fmod_keeps_the_dividend_sign_and_matches_the_oracle() {
+    let mut k = KernelBuilder::new("fmod");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::F32, Access::Read);
+    let y = k.buffer("y", ScalarType::F32, Access::Read);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let wide = k.buffer("wide", ScalarType::F64, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let a = x.load(i.clone());
+    let b = y.load(i.clone());
+    k.store(out.at(i.clone()), math2(MathFn::Fmod, a.clone(), b.clone()));
+    let widen = |e| radix_kir::Expr::Convert {
+        value: Box::new(e),
+        to: ScalarType::F64,
+        policy: StorePolicy::Plain,
+        rounding: Rounding::NearestEven,
+    };
+    k.store(wide.at(i), math2(MathFn::Fmod, widen(a), widen(b)));
+    let program = one_stage(k.finish(), grid(8));
+    let memory = Memory::new()
+        .with_buffer(
+            "x",
+            f32_buffer(&[5.5, -5.5, 5.5, -5.5, 0.0, 7.0, -0.0, 9.0]),
+        )
+        .with_buffer(
+            "y",
+            f32_buffer(&[2.0, 2.0, -2.0, -2.0, 3.0, f32::INFINITY, 4.0, 4.0]),
+        )
+        .with_buffer("out", Buffer::zeroed(ScalarType::F32, 8))
+        .with_buffer("wide", Buffer::zeroed(ScalarType::F64, 8));
     assert_matches_oracle(&program, &memory, &whole(&program));
 }
 
@@ -821,26 +856,67 @@ fn refused(kernel: radix_kir::Kernel) -> String {
 }
 
 #[test]
+fn u64_values_carry_to_2_pow_64_and_match_the_oracle() {
+    // Products and sums above 2^63, a u64 cell and scalar, unsigned division,
+    // comparison and shift, and the u32 range check at a store.
+    let mut k = KernelBuilder::new("wide_unsigned");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::U32, Access::Read);
+    let out = k.buffer("out", ScalarType::U64, Access::Write);
+    let low = k.buffer("low", ScalarType::U32, Access::Write);
+    let flags = k.buffer("flags", ScalarType::U32, Access::Write);
+    let base = k.scalar("base", ScalarType::U64);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let v = k.bind(convert(x.load(i.clone()), ScalarType::U64));
+    let product = k.bind(mul(v.clone(), v.clone()));
+    let total = k.bind(add(product.clone(), base));
+    k.store(out.at(i.clone()), total.clone());
+    k.store(
+        low.at(i.clone()),
+        convert_with(
+            rem(total.clone(), expr::lit_u64(1_000_003)),
+            ScalarType::U32,
+            StorePolicy::Wrapping,
+            Rounding::NearestEven,
+        ),
+    );
+    let big = select(
+        gt(total.clone(), expr::lit_u64(9_223_372_036_854_775_807)),
+        lit_u32(1),
+        lit_u32(0),
+    );
+    let halved = convert_with(
+        shr(total, expr::lit_u64(33)),
+        ScalarType::U32,
+        StorePolicy::Wrapping,
+        Rounding::NearestEven,
+    );
+    k.store(flags.at(i), add(big, halved));
+    let program = one_stage(k.finish(), grid(4));
+    let memory = Memory::new()
+        .with_buffer(
+            "x",
+            Buffer::from_bytes(
+                ScalarType::U32,
+                [u32::MAX, 3_000_000_000, 5, 0]
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect(),
+            ),
+        )
+        .with_buffer("out", Buffer::zeroed(ScalarType::U64, 4))
+        .with_buffer("low", Buffer::zeroed(ScalarType::U32, 4))
+        .with_buffer("flags", Buffer::zeroed(ScalarType::U32, 4))
+        .with_scalar("base", Value::Int(1_000));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+#[test]
 fn constructs_outside_the_subset_are_refused_by_name() {
     // A fault detail has no word in the CPU status record.
     let mut k = KernelBuilder::new("detail");
     k.fault(1, Some(lit_u32(5)));
     assert!(refused(k.finish()).contains("fault detail"), "detail");
-
-    // A u64 cell.
-    let mut k = KernelBuilder::new("wide_ints");
-    let out = k.buffer("out", ScalarType::U64, Access::Write);
-    k.store(out.at(lit_u32(0)), expr::lit_u64(5));
-    let message = refused(k.finish());
-    assert!(message.contains("u64"), "{message}");
-
-    // A u64 scalar parameter.
-    let mut k = KernelBuilder::new("wide_scalar");
-    let out = k.buffer("out", ScalarType::U32, Access::Write);
-    let n = k.scalar("n", ScalarType::U64);
-    k.store(out.at(lit_u32(0)), convert(n, ScalarType::U32));
-    let message = refused(k.finish());
-    assert!(message.contains("u64"), "{message}");
 
     // An erf.
     let mut k = KernelBuilder::new("erf");
