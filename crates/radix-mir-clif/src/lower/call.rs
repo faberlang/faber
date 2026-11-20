@@ -440,19 +440,7 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::LIST_NEW, &[])?
             .expect("list new returns a handle");
         for &(rep, ty, arg) in &cells {
-            if rep == Rep::Unit {
-                self.push_unit_cell(list)?;
-                continue;
-            }
-            let (value, have) = self.scalar(arg)?;
-            let value = self.coerce(value, have, rep)?;
-            // A float argument carries the value its own store already rounded; the tag
-            // alone records the declared width for the bridge's cell decode.
-            let tag = self.cell_tag_value(rep, ty)?;
-            // The argument list lives for this call only, and its tensors are named by the
-            // caller's slots, so the handles are not pinned.
-            let bits = self.element_bits_unpinned(value, rep);
-            self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+            self.push_device_cell(list, rep, ty, arg)?;
         }
         let function = self.builder.ins().iconst(types::I64, i64::from(id.0));
         let mut mutable_mask = 0u64;
@@ -519,6 +507,51 @@ impl FunctionLower<'_, '_> {
             let (variable, _) = self.place_slot(destination)?;
             self.define_slot(variable, value);
         }
+        Ok(())
+    }
+
+    /// Push one device-call argument cell. A float argument carries the value its own store
+    /// already rounded; the tag alone records the declared width for the bridge's cell decode.
+    /// The argument list lives for this call only, and its tensors are named by the caller's
+    /// slots, so the handles are not pinned. An omitted `optional` tensor parameter arrives as
+    /// `nihil`: no payload exists to unwrap, so an absent value crosses as a unit cell, which the
+    /// kernel never reads.
+    fn push_device_cell(
+        &mut self,
+        list: Value,
+        rep: Rep,
+        ty: MirType,
+        arg: &MirOperand,
+    ) -> Lowered<()> {
+        if rep == Rep::Unit {
+            return self.push_unit_cell(list);
+        }
+        let (value, have) = self.scalar(arg)?;
+        if have != Rep::Opt || rep != Rep::Tensor {
+            let value = self.coerce(value, have, rep)?;
+            let tag = self.cell_tag_value(rep, ty)?;
+            let bits = self.element_bits_unpinned(value, rep);
+            self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+            return Ok(());
+        }
+        let absent_block = self.builder.create_block();
+        let present_block = self.builder.create_block();
+        let merge = self.builder.create_block();
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let absent = self.builder.ins().icmp(IntCC::Equal, value, zero);
+        self.builder
+            .ins()
+            .brif(absent, absent_block, &[], present_block, &[]);
+        self.builder.switch_to_block(absent_block);
+        self.push_unit_cell(list)?;
+        self.builder.ins().jump(merge, &[]);
+        self.builder.switch_to_block(present_block);
+        let value = self.coerce(value, have, rep)?;
+        let tag = self.cell_tag_value(rep, ty)?;
+        let bits = self.element_bits_unpinned(value, rep);
+        self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+        self.builder.ins().jump(merge, &[]);
+        self.builder.switch_to_block(merge);
         Ok(())
     }
 
@@ -600,17 +633,7 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::LIST_NEW, &[])?
             .expect("list new returns a handle");
         for &(rep, ty, arg) in &cells {
-            if rep == Rep::Unit {
-                self.push_unit_cell(list)?;
-                continue;
-            }
-            let (value, have) = self.scalar(arg)?;
-            let value = self.coerce(value, have, rep)?;
-            // The argument list lives for this call only, and its tensors are named by the
-            // caller's slots, so the handles are not pinned.
-            let tag = self.cell_tag_value(rep, ty)?;
-            let bits = self.element_bits_unpinned(value, rep);
-            self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+            self.push_device_cell(list, rep, ty, arg)?;
         }
         let function = self.builder.ins().iconst(types::I64, i64::from(id.0));
         let mut mutable_mask = 0u64;
