@@ -231,6 +231,7 @@ pub use inference_blocker_matrix::{
 // Fusion-group decomposition of multi-recipe kernel bodies.
 pub use kernel_decomposition::{
     KernelDecomposition, KernelSubchain, decompose_kernel_function,
+    decompose_kernel_function_matching, decompose_kernel_function_split,
     decompose_kernel_function_with_limit, decompose_kernel_function_with_options,
 };
 // Collection kernel plans: matmul, reduction, quantized, transpose recipes.

@@ -48,7 +48,7 @@ use crate::device_semantics::{
     LaunchOrderDependency, LosslessMirCompanionEntry, ObservationFact, SemanticValue,
     SemanticValueId, SemanticValueOrigin, ValueBinding, ValueGeneration,
 };
-use crate::kernel_decomposition::decompose_kernel_function_with_options;
+use crate::kernel_decomposition::decompose_kernel_function_split;
 use crate::kernel_plan::CollectionKernelPlan;
 use crate::layout::MirTensorStorageLayout;
 use crate::static_shape_fold::{ShapeFoldError, fold_validated_device_program};
@@ -560,6 +560,13 @@ pub struct DeviceProgramBuildOptions {
     /// writing a temporary the product reads. Only for a target whose matmul emitter and
     /// dispatcher honor `right_transposed`: today the unspanned MSL and NVVM images.
     pub resident_transposes: bool,
+    /// Give a matrix product or a row operation (softmax, causal softmax, RMS norm, layer norm) a
+    /// group of its own: the epilogue after it, and the computation before a product, become
+    /// separate elementwise kernels connected through the buffer the recipe writes
+    /// ([`crate::kernel_decomposition::decompose_kernel_function_split`]). Without it the fused
+    /// body is one kernel carrying the recipe's plan. Only for a target whose launch owns the bare
+    /// recipes (the KIR product and row recipes).
+    pub split_recipes: bool,
 }
 
 /// Construct with target-admitted optional plans; all validation laws of `build_device_program` apply.
@@ -799,6 +806,7 @@ pub fn build_device_program_with_emissions(
         wiring,
     );
     builder.resident_transposes = options.resident_transposes;
+    builder.split_recipes = options.split_recipes;
     for function_id in &ordered_ids {
         let function = folded
             .function_by_id(*function_id)
@@ -1114,6 +1122,8 @@ struct KernelBuilder<'a> {
     /// Fold a resident transpose into its product's launch (`MatMulPlan::right_transposed`);
     /// set only for a consumer whose matmul body reads the right operand out-major.
     resident_transposes: bool,
+    /// Give a product or row operation its own group (`DeviceProgramBuildOptions::split_recipes`).
+    split_recipes: bool,
 }
 
 impl<'a> KernelBuilder<'a> {
@@ -1171,6 +1181,7 @@ impl<'a> KernelBuilder<'a> {
                 || companions.iter().any(|entry| entry.device_resident),
             wiring,
             resident_transposes: false,
+            split_recipes: false,
         }
     }
 
@@ -1217,6 +1228,18 @@ impl<'a> KernelBuilder<'a> {
             && !crate::kernel_decomposition::requires_static_expansion(function)
             && let Ok(plan) = kernel_plan_for_function(function, signature, self.validation)
             && (options.shared_input_gemv || !matches!(plan, Some(CollectionKernelPlan::SharedInputGemv(_))))
+            // A product or row operation fused with other computation is not one whole kernel
+            // when recipes are split: its groups are the kernels.
+            && !(matches!(
+                plan,
+                Some(
+                    CollectionKernelPlan::TiledMatMul(_)
+                        | CollectionKernelPlan::RowSoftmax(_)
+                        | CollectionKernelPlan::CausalMaskedSoftmax(_)
+                        | CollectionKernelPlan::RmsNormalization(_)
+                        | CollectionKernelPlan::LayerNormalization(_)
+                )
+            ) && self.splits_recipes(function))
         {
             let plan = match plan {
                 Some(plan) => plan,
@@ -1271,11 +1294,12 @@ impl<'a> KernelBuilder<'a> {
         {
             return Err(error);
         }
-        let decomposition = decompose_kernel_function_with_options(
+        let decomposition = decompose_kernel_function_split(
             function,
             self.validation,
             crate::abi::DEFAULT_STORAGE_BUFFER_LIMIT,
             self.resident_transposes,
+            self.splits_recipes(function),
         )
         .map_err(|error| DeviceProgramBuildError::Decomposition {
             function: function.id,
@@ -1332,6 +1356,189 @@ impl<'a> KernelBuilder<'a> {
         Ok(())
     }
 
+    /// Whether `function` is built with its products and row operations split from the
+    /// computation around them: the option is on, the split grouping differs from the plain one,
+    /// and every group of it has an emission signature. A body whose split groups the ABI cannot
+    /// express (an elementwise group whose input and output counts differ, a broadcast of a
+    /// scalar) keeps its fused grouping.
+    fn splits_recipes(&self, function: &MirFunction) -> bool {
+        if !self.split_recipes {
+            return false;
+        }
+        let limit = crate::abi::DEFAULT_STORAGE_BUFFER_LIMIT;
+        let (Ok(plain), Ok(split)) = (
+            decompose_kernel_function_split(
+                function,
+                self.validation,
+                limit,
+                self.resident_transposes,
+                false,
+            ),
+            decompose_kernel_function_split(
+                function,
+                self.validation,
+                limit,
+                self.resident_transposes,
+                true,
+            ),
+        ) else {
+            return false;
+        };
+        if split.subchains.len() == plain.subchains.len() {
+            return false;
+        }
+        // An elementwise group that stores into an explicit output parameter is an indexed-view
+        // kernel the emitters write per index; the whole-tensor store of a fused epilogue is
+        // theirs only inside the recipe's own kernel.
+        if split.subchains.iter().any(|subchain| {
+            subchain.output_param.is_some()
+                && matches!(subchain.plan, CollectionKernelPlan::Elementwise)
+        }) {
+            return false;
+        }
+        let Ok(mut types) = TypeTable::from_snapshot(self.validation.types.snapshot()) else {
+            return false;
+        };
+        split.intern_output_tuple_types(function, &mut types);
+        let validation = self.validation.with_types(&types);
+        let source = split.source_function(function);
+        split
+            .subchains
+            .iter()
+            .enumerate()
+            .all(|(index, subchain)| {
+                let synthetic =
+                    split.subchain_function(source, index, validation.types.as_table());
+                self.subchain_signature(source, &synthetic, subchain, &validation)
+                    .is_ok()
+            })
+    }
+
+    /// The emission signature of one decomposition subchain: the explicit output parameter's
+    /// indexed-view ABI, the recipe's contract-shaped one, or the elementwise ABI. It reads only
+    /// the subchain's own synthetic body and the shared tables, never the builder's buffers.
+    ///
+    /// # Errors
+    /// The first contract or ABI refusal.
+    fn subchain_signature(
+        &self,
+        function: &MirFunction,
+        synthetic: &MirFunction,
+        subchain: &crate::kernel_decomposition::KernelSubchain,
+        subchain_validation: &crate::MirValidationContext<'_>,
+    ) -> Result<MirKernelSignature, DeviceProgramBuildError> {
+        let contract =
+            collection_op_contract(synthetic, subchain_validation).map_err(|error| {
+                DeviceProgramBuildError::KernelPlan {
+                    function: function.id,
+                    detail: error.message,
+                }
+            })?;
+        // The subchain that stores into the source's explicit output
+        // parameter is the indexed-view kernel the source is: its output
+        // IS that parameter, never a recipe result local.
+        let explicit_signature = subchain
+            .output_param
+            .map(|output_param| {
+                explicit_output_subchain_signature(
+                    synthetic,
+                    output_param,
+                    subchain_validation,
+                    self.interner,
+                )
+            })
+            .transpose()
+            .map_err(|error| DeviceProgramBuildError::KernelAbi {
+                function: function.id,
+                detail: error.message,
+            })?;
+        let signature = match (explicit_signature, &contract) {
+            (Some(signature), _) => signature,
+            (None, Some(contract)) => subchain_signature_for_emission_with_source(
+                synthetic,
+                contract,
+                subchain_validation,
+                &subchain.outputs,
+                Some(function),
+            )
+            .map_err(|error| DeviceProgramBuildError::KernelAbi {
+                function: function.id,
+                detail: error.message,
+            })?,
+            (None, None) => {
+                // Transformer recipes without a `CollectionOpContract` use the specialized
+                // signature builder for their recipe resources and data-flow inputs.
+                // Elementwise subchains instead select between full-ABI synthesis for
+                // literal dimensions and a runtime-aware signature. Source locals remain
+                // the common identity for producer and consumer buffers.
+                if let Some(op) = transformer_recipe_op(synthetic) {
+                    transformer_subchain_signature_for_emission_with_source(
+                        synthetic,
+                        op,
+                        subchain_validation,
+                        &subchain.outputs,
+                        Some(function),
+                    )
+                    .map_err(|error| {
+                        DeviceProgramBuildError::KernelAbi {
+                            function: function.id,
+                            detail: error.message,
+                        }
+                    })?
+                } else {
+                    // Elementwise-only subchain: a literal-dim surface
+                    // takes the full-ABI synthesis. A run-time-shaped
+                    // surface cannot (the ABI sizes every buffer with
+                    // the literal-only device-view element count), so it
+                    // takes the runtime-aware elementwise emission
+                    // signature, which binds the
+                    // `RUNTIME_SHAPED_ELEMENT_COUNT` marker instead.
+                    // The SOURCE function rides both seam calls so
+                    // cross-kernel unification sees one shape per local.
+                    let mut signature = if subchain_has_runtime_shaped_buffer(
+                        synthetic,
+                        &subchain.outputs,
+                        subchain_validation,
+                    ) {
+                        elementwise_subchain_signature_for_emission(
+                            synthetic,
+                            subchain_validation,
+                            &subchain.outputs,
+                        )
+                        .map_err(|error| {
+                            DeviceProgramBuildError::KernelAbi {
+                                function: function.id,
+                                detail: error.message,
+                            }
+                        })?
+                    } else {
+                        MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
+                            synthetic,
+                            subchain_validation,
+                            self.interner,
+                        )
+                        .map_err(|error| DeviceProgramBuildError::KernelAbi {
+                            function: function.id,
+                            detail: error.message,
+                        })?
+                    };
+                    // A plain return carries no param identity, so the
+                    // ABI leaves the output slot's source local unset —
+                    // stamp the subchain's declared output local so the
+                    // (function, local) join wires the producing child's
+                    // product to the consuming subchain's input.
+                    if signature.output.source_local.is_none()
+                        && let Some(&output_local) = subchain.outputs.first()
+                    {
+                        signature.output.source_local = Some(output_local);
+                    }
+                    signature
+                }
+            }
+        };
+        Ok(signature)
+    }
+
     /// Resolve each subchain's emission signature in dependency order and append its kernel.
     /// Explicit output parameters take precedence over recipe signatures. Synthetic types live
     /// in `subchain_validation`; source-local shapes and identities still refer to `function`.
@@ -1353,115 +1560,8 @@ impl<'a> KernelBuilder<'a> {
                 subchain_index,
                 subchain_validation.types.as_table(),
             );
-            let contract =
-                collection_op_contract(&synthetic, subchain_validation).map_err(|error| {
-                    DeviceProgramBuildError::KernelPlan {
-                        function: function.id,
-                        detail: error.message,
-                    }
-                })?;
-            // The subchain that stores into the source's explicit output
-            // parameter is the indexed-view kernel the source is: its output
-            // IS that parameter, never a recipe result local.
-            let explicit_signature = subchain
-                .output_param
-                .map(|output_param| {
-                    explicit_output_subchain_signature(
-                        &synthetic,
-                        output_param,
-                        subchain_validation,
-                        self.interner,
-                    )
-                })
-                .transpose()
-                .map_err(|error| DeviceProgramBuildError::KernelAbi {
-                    function: function.id,
-                    detail: error.message,
-                })?;
-            let signature = match (explicit_signature, &contract) {
-                (Some(signature), _) => signature,
-                (None, Some(contract)) => subchain_signature_for_emission_with_source(
-                    &synthetic,
-                    contract,
-                    subchain_validation,
-                    &subchain.outputs,
-                    Some(function),
-                )
-                .map_err(|error| DeviceProgramBuildError::KernelAbi {
-                    function: function.id,
-                    detail: error.message,
-                })?,
-                (None, None) => {
-                    // Transformer recipes without a `CollectionOpContract` use the specialized
-                    // signature builder for their recipe resources and data-flow inputs.
-                    // Elementwise subchains instead select between full-ABI synthesis for
-                    // literal dimensions and a runtime-aware signature. Source locals remain
-                    // the common identity for producer and consumer buffers.
-                    if let Some(op) = transformer_recipe_op(&synthetic) {
-                        transformer_subchain_signature_for_emission_with_source(
-                            &synthetic,
-                            op,
-                            subchain_validation,
-                            &subchain.outputs,
-                            Some(function),
-                        )
-                        .map_err(|error| {
-                            DeviceProgramBuildError::KernelAbi {
-                                function: function.id,
-                                detail: error.message,
-                            }
-                        })?
-                    } else {
-                        // Elementwise-only subchain: a literal-dim surface
-                        // takes the full-ABI synthesis. A run-time-shaped
-                        // surface cannot (the ABI sizes every buffer with
-                        // the literal-only device-view element count), so it
-                        // takes the runtime-aware elementwise emission
-                        // signature, which binds the
-                        // `RUNTIME_SHAPED_ELEMENT_COUNT` marker instead.
-                        // The SOURCE function rides both seam calls so
-                        // cross-kernel unification sees one shape per local.
-                        let mut signature = if subchain_has_runtime_shaped_buffer(
-                            &synthetic,
-                            &subchain.outputs,
-                            subchain_validation,
-                        ) {
-                            elementwise_subchain_signature_for_emission(
-                                &synthetic,
-                                subchain_validation,
-                                &subchain.outputs,
-                            )
-                            .map_err(|error| {
-                                DeviceProgramBuildError::KernelAbi {
-                                    function: function.id,
-                                    detail: error.message,
-                                }
-                            })?
-                        } else {
-                            MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
-                                &synthetic,
-                                subchain_validation,
-                                self.interner,
-                            )
-                            .map_err(|error| DeviceProgramBuildError::KernelAbi {
-                                function: function.id,
-                                detail: error.message,
-                            })?
-                        };
-                        // A plain return carries no param identity, so the
-                        // ABI leaves the output slot's source local unset —
-                        // stamp the subchain's declared output local so the
-                        // (function, local) join wires the producing child's
-                        // product to the consuming subchain's input.
-                        if signature.output.source_local.is_none()
-                            && let Some(&output_local) = subchain.outputs.first()
-                        {
-                            signature.output.source_local = Some(output_local);
-                        }
-                        signature
-                    }
-                }
-            };
+            let signature =
+                self.subchain_signature(function, &synthetic, subchain, subchain_validation)?;
             let entry = if decomposition.subchains.len() == 1 {
                 base_entry.to_owned()
             } else {

@@ -143,6 +143,34 @@ pub fn requires_static_expansion(function: &MirFunction) -> bool {
             })
 }
 
+/// Re-derive the decomposition a device program was built from, for an emitter that sees only the
+/// program: the plain grouping when it yields `kernels` subchains, otherwise the recipe-splitting
+/// grouping ([`decompose_kernel_function_split`]) when that does, otherwise the plain one.
+///
+/// A split grouping only ever adds groups, so the two agree on the count exactly when they are the
+/// same grouping; `kernels` is the number of the program's kernel units of `function`.
+///
+/// # Errors
+///
+/// As [`decompose_kernel_function_with_limit`], from the plain grouping.
+pub fn decompose_kernel_function_matching(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+    limit: StorageBufferLimitRecord,
+    resident_transposes: bool,
+    kernels: usize,
+) -> Result<KernelDecomposition, PlanMappingError> {
+    let plain =
+        decompose_kernel_function_with_options(function, validation, limit, resident_transposes)?;
+    if plain.subchains.len() == kernels {
+        return Ok(plain);
+    }
+    match decompose_kernel_function_split(function, validation, limit, resident_transposes, true) {
+        Ok(split) if split.subchains.len() == kernels => Ok(split),
+        _ => Ok(plain),
+    }
+}
+
 /// Group one device candidate using the shared conservative storage-buffer limit.
 ///
 /// Delegates to [`decompose_kernel_function_with_limit`]. The context must resolve this source's
@@ -211,6 +239,53 @@ pub fn decompose_kernel_function_with_options(
     validation: &MirValidationContext<'_>,
     limit: StorageBufferLimitRecord,
     resident_transposes: bool,
+) -> Result<KernelDecomposition, PlanMappingError> {
+    decompose_kernel_function_split(function, validation, limit, resident_transposes, false)
+}
+
+/// Whether `op` is a recipe whose launch a consumer may own as a bare operation: a matrix product
+/// or a row operation (softmax, causal softmax, RMS norm, layer norm).
+fn is_splittable_recipe(op: crate::MirCollectionOp) -> bool {
+    use crate::MirCollectionOp as Op;
+    matches!(
+        op,
+        Op::TensorMatMul
+            | Op::TensorSoftmax
+            | Op::TensorCausalMaskedSoftmax
+            | Op::TensorRmsNorm
+            | Op::TensorLayerNorm
+    )
+}
+
+/// A statement that only moves a value (an operand into a place): it carries no computation, so
+/// it stays with the group it is in.
+fn is_plain_move(statement: &MirStatement) -> bool {
+    matches!(
+        &statement.kind,
+        MirStatementKind::Assign { value, .. } if matches!(value.kind, MirValueKind::Operand(_))
+    )
+}
+
+/// [`decompose_kernel_function_with_options`], optionally keeping a product or a row operation
+/// bare.
+///
+/// With `split_recipes`, a matrix product or row operation (see [`is_splittable_recipe`]) owns its
+/// group alone with the moves around it: the computation that follows it (a fused epilogue) opens
+/// its own elementwise group, which reads the recipe's result from the buffer the recipe's group
+/// exposes, and the computation of a lineage-free prefix before a product closes into its own
+/// group (a row operation keeps its prefix: the additive mask of a masked softmax is part of its
+/// plan). Only a consumer that launches those bare operations (the KIR recipes) may ask for it;
+/// without it the fused forms keep their single group, as every other consumer expects.
+///
+/// # Errors
+///
+/// As [`decompose_kernel_function_with_limit`].
+pub fn decompose_kernel_function_split(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+    limit: StorageBufferLimitRecord,
+    resident_transposes: bool,
+    split_recipes: bool,
 ) -> Result<KernelDecomposition, PlanMappingError> {
     // Ignore source inputs and current-group definitions: only reads from already closed
     // producers can require a new group boundary. Temps carry lineage for call/forward pairs.
@@ -287,11 +362,12 @@ pub fn decompose_kernel_function_with_options(
     // identities, rather than overwriting a single apparent producer at every loop visit.
     if function.blocks.len() != 1 {
         let expanded = range::expand(function, validation)?;
-        let mut decomposition = decompose_kernel_function_with_options(
+        let mut decomposition = decompose_kernel_function_split(
             &expanded,
             validation,
             limit,
             resident_transposes,
+            split_recipes,
         )?;
         decomposition.expanded_source = Some(Box::new(expanded));
         return Ok(decomposition);
@@ -343,6 +419,26 @@ pub fn decompose_kernel_function_with_options(
     } else {
         Vec::new()
     };
+    // Whether the open group holds computation (not only moves and constants): a lineage-free
+    // prefix that a product must not absorb when recipes are split.
+    let group_computes = |current: &[usize]| {
+        current.iter().any(|&at| {
+            let held = &block.statements[at];
+            !is_plain_move(held)
+                && crate::collection_ops::statement_collection_op(held).is_none_or(|op| !is_recipe_op(op))
+        })
+    };
+    // The recipe op the open group holds, when a split-able one.
+    let group_recipe = |current: &[usize]| {
+        current.iter().find_map(|&at| {
+            let held = &block.statements[at];
+            // A resident transpose is its product's operand view, not the group's recipe.
+            if residents.iter().any(|resident| resident.is_view_statement(held)) {
+                return None;
+            }
+            crate::collection_ops::statement_collection_op(held).filter(|op| is_recipe_op(*op))
+        })
+    };
     let mut index = 0usize;
     while index < block.statements.len() {
         let statement = &block.statements[index];
@@ -351,7 +447,10 @@ pub fn decompose_kernel_function_with_options(
                 .iter()
                 .any(|resident| resident.is_view_statement(statement))
             {
-                if current_has_recipe || !current_lineage.is_empty() {
+                if current_has_recipe
+                    || !current_lineage.is_empty()
+                    || (split_recipes && group_computes(&current))
+                {
                     close_current(
                         &mut slices,
                         &mut current,
@@ -376,7 +475,12 @@ pub fn decompose_kernel_function_with_options(
                     index += 1;
                     continue;
                 }
-                if current_has_recipe || !current_lineage.is_empty() {
+                if current_has_recipe
+                    || !current_lineage.is_empty()
+                    || (split_recipes
+                        && op == crate::MirCollectionOp::TensorMatMul
+                        && group_computes(&current))
+                {
                     close_current(
                         &mut slices,
                         &mut current,
@@ -407,6 +511,24 @@ pub fn decompose_kernel_function_with_options(
             record_writes(statement, &mut current_writes, &mut current_temp_defs);
             index += 1;
             continue;
+        }
+        // A split recipe keeps its group to itself: the computation after it opens a group of its
+        // own, which reads the recipe's result through the buffer the recipe's group exposes.
+        if split_recipes
+            && current_has_recipe
+            && !is_plain_move(statement)
+            && group_recipe(&current).is_some_and(is_splittable_recipe)
+        {
+            close_current(
+                &mut slices,
+                &mut current,
+                &mut current_writes,
+                &mut current_temp_defs,
+                &mut current_lineage,
+                &mut current_has_recipe,
+                &mut lineage_of_local,
+                &mut lineage_of_temp,
+            );
         }
         // The statement is elementwise (a collection transform or plain value
         // math): fold it by its cross-reads, or open a join with its lineage.
