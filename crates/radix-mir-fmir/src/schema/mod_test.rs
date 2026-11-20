@@ -71,7 +71,7 @@ fn device_program_wire_version_is_15_after_initial_generation_break() {
     // it currently does NOT coincide numerically with
     // `PACKAGE_MIR_ARTIFACT_VERSION`; the two are admitted by separate
     // gates.
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 15);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 16);
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn distributed_section_versions_leave_the_accepted_wire_untouched() {
     // section's own version are admitted by separate gates; none of the
     // frozen version constants changes with the distributed section.
     assert_eq!(WIRE_DISTRIBUTED_SECTION_VERSION, 1);
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 15);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 16);
     assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 12);
 }
 

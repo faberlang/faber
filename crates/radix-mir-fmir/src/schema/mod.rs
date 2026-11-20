@@ -185,11 +185,16 @@ pub const ARTIFACT_ABI_VERSION: u32 = 8;
 /// of the caller-initialized value carries generation 0, while writes remain
 /// generations 1 and greater. A produced read also needs its carried
 /// producer-to-consumer dependency; a matching writer elsewhere is not enough.
+/// The current clean break is `15 → 16` (launch ownership): the device-program
+/// section carries the KIR class records of the kernels whose launch KIR owns
+/// (selection predicate, stages with launch, bindings and split facts, extent
+/// map, scratch), one ordered class list per target. A stale wire-15 consumer
+/// has no `kir` field and cannot read one.
 /// Admitted independently of the outer image version:
 /// `admit_device_section` rejects a mismatched nested version before any
 /// field-level interpretation, with a focused diagnostic
 /// ([`UnsupportedDeviceProgramVersion`](crate::error::FmirImageError::DeviceProgramVersionMismatch)).
-pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 15;
+pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 16;
 
 /// The version ratchet of the optional distributed execution section. The
 /// section carries its own nested version, admitted fail-closed before any

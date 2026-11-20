@@ -20,6 +20,7 @@ fn carries_device(
         device_program: radix_mir_fmir::FmirDeviceProgramSection {
             v: 1,
             program: radix_mir_fmir::WireDeviceProgram::default(),
+            kir: Vec::new(),
         },
         executor_plan: None,
         selection: radix_mir_fmir::FmirDeviceSelection::Metal,
