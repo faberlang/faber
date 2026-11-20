@@ -1,0 +1,25 @@
++++ toml
+origin = "crates/faber/tests/norma_module_check_test.rs::norma_sink_collector_collects_reads_and_copies"
+locale = "en"
+
++++ faber
+# Collect two items through the contract's `sink`, read them back in order,
+# then mutate the returned list: `to_list` handed out a copy, not the buffer.
+
+import from "norma:sink" sink
+
+main {
+    let sink.Collector collected ← sink.Collector { received = [] }
+    collected.sink("one")
+    collected.sink("two")
+    print collected.to_list()
+    mut list<string> copy_of ← collected.to_list()
+    copy_of.append("three")
+    print collected.to_list()
+    print copy_of
+}
+
++++ text stdout
+["one", "two"]
+["one", "two"]
+["one", "two", "three"]
