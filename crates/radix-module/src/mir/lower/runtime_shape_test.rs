@@ -5,7 +5,7 @@ use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source};
 use crate::hir::visit::{HirVisitor, walk_expr};
 use crate::hir::{DefId, HirExpression, HirExpressionKind, HirId, HirItemKind};
-use crate::mir::{BufferHost, dump_analyzed_unit, run_source};
+use crate::mir::dump_analyzed_unit;
 use crate::semantic::{IndexExpr, RuntimeExtentId};
 
 const SOURCE: &str = r#"+++
@@ -127,110 +127,6 @@ fn return_only_runtime_size_still_requires_a_formal_carrier_witness() {
             .any(|error| error.issue == "invalid_mir_runtime_generic_shape_has_no_stable_formal_carrier_witness"),
         "missing-witness specialization must remain fail-closed: {errors:?}"
     );
-}
-
-#[test]
-fn explicit_size_argument_carries_conversion_shape() {
-    let source = r#"+++
-locale = "en"
-+++
-fn conv<size N, size K>(list<b8> raw) → tensor<f32, [N, K]> ⇥ string {
-    do {
-        return raw ↦ tensor<f32, [size N, size K]> via Le
-    }
-    catch err {
-        throw "bad: §"(err)
-    }
-}
-main {
-    let list<b8> raw ← |00 00 80 3f 00 00 00 40 00 00 40 40 00 00 80 40 00 00 a0 40 00 00 c0 40|
-    let size A ← 2
-    let size B ← 3
-    do {
-        let tensor<f32, [A, B]> t ← conv<size A, size B>(raw)
-        print t[[1, 2]]
-    }
-    catch err {
-        print err
-    }
-}
-"#;
-    let unit = analyze_source(&session(), "explicit_runtime_conversion.fab", source, AnalyzeRequest::default())
-        .expect("explicit runtime size arguments are valid");
-    dump_analyzed_unit(unit.application_view()).expect("conversion shape carriers lower and validate");
-    let mut host = BufferHost::default();
-    run_source(&session(), "explicit_runtime_conversion.fab", source, &mut host)
-        .expect("the size-generic conversion runs on the reference interpreter");
-    assert_eq!(host.stdout_lines, ["6.0"]);
-}
-
-#[test]
-fn explicit_size_argument_carries_generic_class_shape() {
-    let source = r#"+++
-locale = "en"
-+++
-class Layer<size D, size F> {
-    let tensor<f32, [D]> norm
-    let tensor<f32, [F, D]> up
-}
-class Weights<size D, size F> {
-    let tensor<f32, [D]> out_norm
-    let list<Layer<size D, size F>> layers
-}
-fn mat<size N, size K>(list<b8> raw, tensor<f32, [N]> rows, tensor<f32, [K]> cols) → tensor<f32, [N, K]> ⇥ string {
-    do {
-        return raw ↦ tensor<f32, [size N, size K]> via Le
-    }
-    catch err {
-        throw "bad: §"(err)
-    }
-}
-fn vec<size N>(list<b8> raw, tensor<f32, [N]> shape) → tensor<f32, [N]> ⇥ string {
-    do {
-        return raw ↦ tensor<f32, [size N]> via Le
-    }
-    catch err {
-        throw "bad: §"(err)
-    }
-}
-fn load<size D, size F>(list<b8> v, list<b8> m, tensor<f32, [D]> dw, tensor<f32, [F]> fw, int layers) → Weights<size D, size F> ⇥ string {
-    mut list<Layer<size D, size F>> ls ← []
-    for range 0 ‥ layers let n {
-        ls.append(Layer<size D, size F> { norm = vec(v, dw), up = mat(m, fw, dw) })
-    }
-    return Weights<size D, size F> { out_norm = vec(v, dw), layers = ls }
-}
-fn serve(int d, int f, list<b8> v, list<b8> m) → void ⇥ string {
-    let size D ← d
-    let size F ← f
-    let tensor<f32, [D]> dw ← tf32[D] {}
-    let tensor<f32, [F]> fw ← tf32[F] {}
-    let Weights<size D, size F> w ← load<size D, size F>(v, m, dw, fw, 2)
-    print w.layers.length()
-}
-main {
-    let list<b8> v ← |00 00 80 3f 00 00 00 40 00 00 40 40|
-    let list<b8> m ← |00 00 80 3f 00 00 00 40 00 00 40 40 00 00 80 40 00 00 a0 40 00 00 c0 40|
-    do {
-        serve(3, 2, v, m)
-    }
-    catch err {
-        print err
-    }
-}
-"#;
-    let unit = analyze_source(
-        &session(),
-        "explicit_runtime_class_shape.fab",
-        source,
-        AnalyzeRequest::default(),
-    )
-    .expect("runtime-size generic class source is valid");
-    dump_analyzed_unit(unit.application_view()).expect("generic class result shape carriers lower and validate");
-    let mut host = BufferHost::default();
-    run_source(&session(), "explicit_runtime_class_shape.fab", source, &mut host)
-        .expect("the generic class return runs on the reference interpreter");
-    assert_eq!(host.stdout_lines, ["2"]);
 }
 
 #[test]

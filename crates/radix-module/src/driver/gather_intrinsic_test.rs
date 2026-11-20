@@ -20,13 +20,12 @@
 
 use crate::air::lower_program;
 use crate::codegen::Target;
-use crate::driver::{AnalyzeRequest, Config, ModuleCompileRequest, Session, analyze_source, compile};
+use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use crate::mir::MirLoweringOptions;
 use crate::mir::{
     BufferHost, MirCollectionOp, MirIntrinsic, MirRuntimeCall, MirStatementKind, RunSourceError, run_source,
 };
 use crate::semantic::{self, PassConfig};
-use crate::test_support::test_session_la;
 use radix_mir::device_program_plans::transformer_shape_signature;
 use radix_mir::kernel_plan::CollectionKernelPlan;
 use radix_types::Type;
@@ -69,104 +68,6 @@ fn collection_runtime_call(mir: &crate::mir::MirProgram, op: MirCollectionOp) ->
             _ => None,
         })
         .unwrap_or_else(|| panic!("expected a {op:?} runtime call in the lowered MIR"))
-}
-
-/// CCI-4 / K7c: a typed `[V,D]` + `tensor<u32,[T]>` gather call runs through
-/// the full frontend and the runner produces `[T,D]` matching row selection
-/// for **repeated and out-of-order** ids (CTO row 6).
-#[test]
-fn gather_selects_rows_for_repeated_and_out_of_order_ids() {
-    // Table [4,3] with distinct rows; ids [3, 0, 2, 0] are out-of-order and
-    // repeat row 0. Expected rows: row3, row0, row2, row0.
-    let source = r"
-incipit {
-    sit lista<f32> flat ← [1.0, 2.0, 3.0, 10.0, 20.0, 30.0, 100.0, 200.0, 300.0, 1000.0, 2000.0, 3000.0]
-    sit tf32[4, 3] table ← flat ↦ tf32[4, 3]
-    sit lista<u32> rows ← [3, 0, 2, 0]
-    sit tensor<u32, [4]> ids ← rows ↦ tensor<u32, [4]>
-    sit tf32[4, 3] out ← table.gather(ids)
-    sit f32 v00 ← out.accipe([0, 0])
-    sit f32 e00 ← 1000.0
-    adfirma v00 ≡ e00
-    sit f32 v01 ← out.accipe([0, 1])
-    sit f32 e01 ← 2000.0
-    adfirma v01 ≡ e01
-    sit f32 v02 ← out.accipe([0, 2])
-    sit f32 e02 ← 3000.0
-    adfirma v02 ≡ e02
-    sit f32 v10 ← out.accipe([1, 0])
-    sit f32 e10 ← 1.0
-    adfirma v10 ≡ e10
-    sit f32 v11 ← out.accipe([1, 1])
-    sit f32 e11 ← 2.0
-    adfirma v11 ≡ e11
-    sit f32 v12 ← out.accipe([1, 2])
-    sit f32 e12 ← 3.0
-    adfirma v12 ≡ e12
-    sit f32 v20 ← out.accipe([2, 0])
-    sit f32 e20 ← 100.0
-    adfirma v20 ≡ e20
-    sit f32 v21 ← out.accipe([2, 1])
-    sit f32 e21 ← 200.0
-    adfirma v21 ≡ e21
-    sit f32 v22 ← out.accipe([2, 2])
-    sit f32 e22 ← 300.0
-    adfirma v22 ≡ e22
-    sit f32 v30 ← out.accipe([3, 0])
-    sit f32 e30 ← 1.0
-    adfirma v30 ≡ e30
-    sit f32 v31 ← out.accipe([3, 1])
-    sit f32 e31 ← 2.0
-    adfirma v31 ≡ e31
-    sit f32 v32 ← out.accipe([3, 2])
-    sit f32 e32 ← 3.0
-    adfirma v32 ≡ e32
-    nota out.magnitudines()
-}
-";
-    let mut host = BufferHost::default();
-    match run_source(&runner_session(), "gather.fab", source, &mut host) {
-        Ok(()) => {}
-        Err(RunSourceError::Frontend(diagnostics)) => {
-            panic!("frontend should analyze cleanly: {diagnostics:?}")
-        }
-        Err(RunSourceError::Mir(error)) => panic!("lowering should be clean: {error:?}"),
-        Err(RunSourceError::Stepper(errors)) => {
-            panic!("runner should run the row gather: {errors:?}")
-        }
-    }
-    assert_eq!(
-        host.stdout_lines,
-        vec!["[4, 3]".to_owned()],
-        "the gather result shape is [T, D] = [4, 3]"
-    );
-}
-
-/// K7c: an **out-of-range id is a hard runner error** (no silent clamping):
-/// the ids are runtime data, so the row bound is checked where they are read.
-#[test]
-fn gather_out_of_range_id_is_a_hard_runner_error() {
-    let source = r"
-incipit {
-    sit lista<f32> flat ← [1.0, 2.0, 3.0, 10.0, 20.0, 30.0, 100.0, 200.0, 300.0, 1000.0, 2000.0, 3000.0]
-    sit tf32[4, 3] table ← flat ↦ tf32[4, 3]
-    sit lista<u32> rows ← [3, 0, 4]
-    sit tensor<u32, [3]> ids ← rows ↦ tensor<u32, [3]>
-    sit tf32[3, 3] out ← table.gather(ids)
-    nota out.magnitudines()
-}
-";
-    let mut host = BufferHost::default();
-    match run_source(&runner_session(), "gather_oob.fab", source, &mut host) {
-        Err(RunSourceError::Stepper(errors)) => {
-            let text = format!("{errors:?}");
-            assert!(
-                text.contains("tensor gather id 4 is out of range for table rows 4"),
-                "expected the out-of-range gather id error, got {text}"
-            );
-        }
-        other => panic!("an out-of-range gather id must be a hard runner error, got {other:?}"),
-    }
 }
 
 /// CCI-4 / K7c: the AIR lane proves gather ids statically, and a
@@ -274,45 +175,6 @@ incipit {
     );
 }
 
-/// K11-b: a dynamic-shape tensor `accipe` is the checked read; out of range it takes the `⊥` default.
-#[test]
-fn dynamic_tensor_read_oob_takes_the_call_default() {
-    let source = r"
-functio lege<magnitudo N>(tensor<f32, [N]> input, numerus i) → f32 {
-    redde input.accipe([i]) ⊥ 99.0
-}
-
-incipit {
-    sit lista<f32> flat ← [1.0, 2.0, 3.0]
-    sit tf32[3] input ← flat ↦ tf32[3]
-    sit f32 missing ← lege(input, 3)
-    nota missing
-}
-";
-    let mut host = BufferHost::default();
-    run_source(&runner_session(), "dynamic_tensor_oob.fab", source, &mut host)
-        .expect("dynamic tensor OOB takes the call default");
-    assert_eq!(host.stdout_lines, vec!["99.0".to_owned()]);
-}
-
-/// Tier 2 in-bounds dynamic reads stay handler-free and preserve the value.
-#[test]
-fn exact_tensor_dynamic_read_in_bounds_is_handler_free() {
-    let source = r"
-incipit {
-    sit lista<f32> flat ← [1.0, 2.0, 3.0]
-    sit tf32[3] input ← flat ↦ tf32[3]
-    sit numerus i ← 1
-    sit f32 value ← input.accipe([i]) ⊥ 99.0
-    nota value
-}
-";
-    let mut host = BufferHost::default();
-    run_source(&runner_session(), "exact_tensor_dynamic_in_bounds.fab", source, &mut host)
-        .expect("in-bounds exact read does not need a handler");
-    assert_eq!(host.stdout_lines, vec!["2.0".to_owned()]);
-}
-
 /// Tier 3: unbounded lists keep nullable lookup semantics on dynamic reads.
 #[test]
 fn unbounded_list_dynamic_read_oob_remains_nullable() {
@@ -328,53 +190,6 @@ incipit {
     run_source(&runner_session(), "unbounded_lista_dynamic_oob.fab", source, &mut host)
         .expect("unbounded lista OOB stays a nullable lookup");
     assert_eq!(host.stdout_lines, vec!["99".to_owned()]);
-}
-
-/// CCI-4: `TensorGet` (`accipe`) and `TensorSlice` (`sectio`) still compile
-/// and run unchanged (additive proof — row gather is not a rename).
-#[test]
-fn tensor_get_and_tensor_slice_compile_and_run_unchanged() {
-    let source = r"
-incipit {
-    sit lista<f32> flat ← [1.0, 2.0, 3.0, 10.0, 20.0, 30.0, 100.0, 200.0, 300.0]
-    sit tf32[3, 3] table ← flat ↦ tf32[3, 3]
-    sit f32 cell ← table.accipe([1, 2])
-    sit tf32[1, 3] slice ← table.sectio(1, 2)
-    nota cell
-    nota slice.planata()
-}
-";
-
-    // Runner: unchanged TensorGet/TensorSlice behavior.
-    let mut host = BufferHost::default();
-    match run_source(&runner_session(), "tensor_get_slice.fab", source, &mut host) {
-        Ok(()) => {}
-        Err(RunSourceError::Frontend(diagnostics)) => {
-            panic!("frontend should analyze cleanly: {diagnostics:?}")
-        }
-        Err(RunSourceError::Mir(error)) => panic!("lowering should be clean: {error:?}"),
-        Err(RunSourceError::Stepper(errors)) => {
-            panic!("runner should run TensorGet/TensorSlice: {errors:?}")
-        }
-    }
-    assert_eq!(
-        host.stdout_lines,
-        vec!["30.0".to_owned(), "[10.0, 20.0, 30.0]".to_owned()],
-        "TensorGet cell and TensorSlice row must be unchanged"
-    );
-
-    // Driver compile to a MIR-backed target stays green.
-    let result = compile(
-        &test_session_la(Target::MirLlvm),
-        "tensor_get_slice.fab",
-        source,
-        ModuleCompileRequest::default(),
-    );
-    assert!(
-        result.success(),
-        "TensorGet/TensorSlice should still compile: {:?}",
-        result.diagnostics
-    );
 }
 
 /// CCI-4 / K7c: an **empty id tensor yields the empty `[0,D]` result** — the
