@@ -1,4 +1,6 @@
-//! The Cranelift KIR printer seam refuses every program by name.
+//! The Cranelift KIR printer seam: what it admits is tested beside the
+//! lowering (`kir/lane_test.rs`); this file keeps the refusals that come
+//! before any lowering.
 
 use crate::kir::ClifPrinter;
 use radix_kir::build::expr::{lit_f32, lit_u32};
@@ -17,19 +19,11 @@ fn copy_program(target: &Target) -> Program {
 }
 
 #[test]
-fn a_valid_program_is_not_implemented_by_name() {
+fn a_valid_program_prints() {
     let target = Target::cranelift();
     assert_eq!(ClifPrinter.kind(), target.kind);
-    let error = ClifPrinter
-        .print(&copy_program(&target), &target)
-        .unwrap_err();
-    assert_eq!(
-        error,
-        PrintError::NotImplemented {
-            feature: "printer".into(),
-            printer: "clif"
-        }
-    );
+    let printed = ClifPrinter.print(&copy_program(&target), &target).unwrap();
+    assert_eq!(printed.stages.len(), 1);
 }
 
 #[test]

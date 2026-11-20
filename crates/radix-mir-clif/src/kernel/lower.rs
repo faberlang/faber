@@ -129,7 +129,7 @@ struct Guarded {
 /// Host ISA flags shared with the JIT route: speed-optimized, non-PIC, no
 /// colocated libcalls. Kernel bodies emit no imports; the libcall table keeps
 /// Cranelift's internal fallback honest if that ever changes.
-fn host_isa() -> Result<std::sync::Arc<dyn TargetIsa>, String> {
+pub(crate) fn host_isa() -> Result<std::sync::Arc<dyn TargetIsa>, String> {
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(|e| e.to_string())?;
     flags.set("is_pic", "false").map_err(|e| e.to_string())?;
@@ -299,7 +299,7 @@ fn declare_libm(
 /// verifier failure is only "Verifier errors"; the decline reason must carry
 /// the findings, since a verifier error is a lowering bug that otherwise
 /// vanishes into a silent interpreted fallback.
-fn define_error(error: cranelift_module::ModuleError) -> String {
+pub(crate) fn define_error(error: cranelift_module::ModuleError) -> String {
     match error {
         cranelift_module::ModuleError::Compilation(cranelift_codegen::CodegenError::Verifier(
             errors,
@@ -312,7 +312,7 @@ fn define_error(error: cranelift_module::ModuleError) -> String {
 /// the extent words they point at. The caller keeps them valid and unchanged
 /// for the whole call, so the loads cannot trap, never alias a store and may be
 /// merged or hoisted out of the lane loop.
-fn descriptor_flags() -> MemFlagsData {
+pub(crate) fn descriptor_flags() -> MemFlagsData {
     MemFlagsData::new()
         .with_readonly()
         .with_notrap()

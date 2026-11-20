@@ -32,6 +32,7 @@ use radix_mir::{MirFunctionId, MirLocalId, ValidatedMir};
 use radix_types::TypeTable;
 
 pub use abi::ChunkEntry;
+pub(crate) use lower::{define_error, descriptor_flags, host_isa};
 
 #[cfg(test)]
 #[path = "lower_test.rs"]
@@ -178,6 +179,23 @@ unsafe impl Send for SyncFrozenImage {}
 unsafe impl Sync for SyncFrozenImage {}
 
 impl LaneKernelJit {
+    /// Wrap a finalized module and the chunk entry inside it (the KIR printer's
+    /// compiled stage).
+    ///
+    /// # Safety
+    ///
+    /// `entry` must point into `module`'s finalized code and have the
+    /// [`ChunkEntry`] signature.
+    pub(crate) unsafe fn from_finalized(
+        module: cranelift_jit::JITModule,
+        entry: ChunkEntry,
+    ) -> Self {
+        Self {
+            image: SyncFrozenImage(Box::new(module)),
+            entry,
+        }
+    }
+
     /// The compiled chunk entry. Calling it is subject to the native-boundary
     /// contract in `radix-device-cpu/src/native.rs`: live descriptor views for
     /// the whole call, writes only through scratch pointers.

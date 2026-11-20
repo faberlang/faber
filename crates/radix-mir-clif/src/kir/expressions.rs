@@ -1,0 +1,561 @@
+//! Expressions: constants, arithmetic, comparison, selection, conversion,
+//! loads and the lane's ids.
+
+use super::lane::{Lane, Local};
+use super::numeric::mask_bits;
+use super::unsupported;
+use super::values::{Val, bits_mask, is_bits, is_integer, scalar_carrier};
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::{InstBuilder, Value, types};
+use radix_kir::Size;
+use radix_kir::ir::{ArithOp, Axis, CompareOp, Constant, DotOrder, Expr, UnaryOp};
+use radix_kir::printer::PrintError;
+use radix_kir::semantics::bits_width;
+use radix_kir::types::{ScalarType, Type};
+
+impl Lane<'_, '_> {
+    pub fn expr(&mut self, expr: &Expr) -> Result<Val, PrintError> {
+        match expr {
+            Expr::Const(constant) => self.constant(constant),
+            Expr::Var(var) => match self.locals.get(var) {
+                Some(Local::Value(value)) => Ok(value.clone()),
+                Some(Local::Var { ty, vars }) => {
+                    let ty = ty.clone();
+                    let vars = vars.clone();
+                    let parts = vars.iter().map(|v| self.b.use_var(*v)).collect();
+                    Ok(Val { ty, parts })
+                }
+                None => Err(unsupported(format!(
+                    "a read of v{}, which is not bound",
+                    var.0
+                ))),
+            },
+            Expr::ScalarOf(name) => self.scalars.get(name).cloned().ok_or_else(|| {
+                unsupported(format!(
+                    "scalar `{name}`, which the kernel does not declare"
+                ))
+            }),
+            Expr::Unary(op, a) => {
+                let a = self.expr(a)?;
+                self.unary(*op, &a)
+            }
+            Expr::Arith(ArithOp::And, a, b) => self.short_circuit(a, b, true),
+            Expr::Arith(ArithOp::Or, a, b) => self.short_circuit(a, b, false),
+            Expr::Arith(op, a, b) => {
+                let a = self.expr(a)?;
+                let b = self.expr(b)?;
+                self.arith(*op, &a, &b)
+            }
+            Expr::Fma(a, b, c) => {
+                let (a, b, c) = (self.expr(a)?, self.expr(b)?, self.expr(c)?);
+                let ty = a.ty.clone();
+                Ok(Val {
+                    ty,
+                    parts: vec![self.b.ins().fma(a.one(), b.one(), c.one())],
+                })
+            }
+            Expr::Compare(op, a, b) => {
+                let a = self.expr(a)?;
+                let b = self.expr(b)?;
+                self.compare(*op, &a, &b)
+            }
+            Expr::Select {
+                cond,
+                then,
+                otherwise,
+            } => self.select(cond, then, otherwise),
+            Expr::Convert {
+                value,
+                to,
+                policy,
+                rounding,
+            } => {
+                let value = self.expr(value)?;
+                self.convert(value, *to, *policy, *rounding)
+            }
+            Expr::Math { func, args } => {
+                let args = args
+                    .iter()
+                    .map(|arg| self.expr(arg))
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.math(*func, &args)
+            }
+            Expr::Load { from, width, .. } => self.load_place(from, *width),
+            Expr::Extract { vector, lane } => {
+                let vector = self.expr(vector)?;
+                let Type::Vector { elem, .. } = vector.ty else {
+                    return Err(unsupported("an extract from a value that is not a vector"));
+                };
+                Ok(Val::scalar(elem, vector.parts[usize::from(*lane)]))
+            }
+            Expr::Dot { a, b, width, order } => {
+                let DotOrder::Target = order;
+                let (a, b) = (self.expr(a)?, self.expr(b)?);
+                let Type::Vector { elem, .. } = a.ty else {
+                    return Err(unsupported("a dot of values that are not vectors"));
+                };
+                if !elem.is_float() {
+                    return Err(unsupported("an integer dot product"));
+                }
+                // Ascending fused multiply-adds: the order a printer without a
+                // native dot writes.
+                let lanes = width.lanes() as usize;
+                let mut acc = self.b.ins().fmul(a.parts[0], b.parts[0]);
+                for lane in 1..lanes {
+                    acc = self.b.ins().fma(a.parts[lane], b.parts[lane], acc);
+                }
+                Ok(Val::scalar(elem, acc))
+            }
+            Expr::MulHi(a, b) => {
+                let (a, b) = (self.expr(a)?, self.expr(b)?);
+                let Some(ty) = a.scalar_type() else {
+                    return Err(unsupported("a mul-hi of values that are not scalars"));
+                };
+                Ok(Val::scalar(ty, self.b.ins().smulhi(a.one(), b.one())))
+            }
+            Expr::ThreadId(axis) => Ok(self.lane_id(*axis, LaneId::Thread)),
+            Expr::GroupId(axis) => Ok(self.lane_id(*axis, LaneId::Group)),
+            Expr::GroupSize(axis) => Ok(self.lane_id(*axis, LaneId::Size)),
+            Expr::ExtentOf { buffer, axis } => self
+                .extents
+                .get(&(buffer.clone(), *axis))
+                .map(|value| Val::int(ScalarType::U32, *value))
+                .ok_or_else(|| {
+                    unsupported(format!(
+                        "an extent {buffer}.{axis}, which the kernel does not declare"
+                    ))
+                }),
+            Expr::RangeOf(name) => self.ranges.get(name).cloned().ok_or_else(|| {
+                unsupported(format!("range `{name}`, which the kernel does not declare"))
+            }),
+            Expr::SubgroupLane => Err(unsupported("subgroup lane")),
+            Expr::SubgroupWidth => Err(unsupported("subgroup width")),
+            Expr::SubgroupBroadcast { .. } => Err(unsupported("subgroup broadcast")),
+            Expr::SubgroupShuffle { .. } => Err(unsupported("subgroup shuffle")),
+        }
+    }
+
+    fn constant(&mut self, constant: &Constant) -> Result<Val, PrintError> {
+        match constant {
+            Constant::Bool(value) => {
+                let value = self.b.ins().iconst(types::I8, i64::from(*value));
+                Ok(Val::boolean(value))
+            }
+            Constant::Int { ty, value } => {
+                scalar_carrier(*ty)?;
+                let value = i64::try_from(*value)
+                    .map_err(|_| unsupported("an integer constant beyond 64 bits"))?;
+                let value = if is_bits(*ty) {
+                    value & bits_mask(*ty)
+                } else {
+                    value
+                };
+                Ok(Val::int(*ty, self.b.ins().iconst(types::I64, value)))
+            }
+            Constant::Float { ty, value } => {
+                scalar_carrier(*ty)?;
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "an f32 literal rounds to nearest"
+                )]
+                let value = if *ty == ScalarType::F32 {
+                    self.b.ins().f32const(*value as f32)
+                } else {
+                    self.b.ins().f64const(*value)
+                };
+                Ok(Val::scalar(*ty, value))
+            }
+        }
+    }
+
+    fn unary(&mut self, op: UnaryOp, a: &Val) -> Result<Val, PrintError> {
+        let Some(ty) = a.scalar_type() else {
+            return Err(unsupported(
+                "a unary operation on a value that is not a scalar",
+            ));
+        };
+        let x = a.one();
+        let value = match op {
+            UnaryOp::Neg if ty.is_float() => self.b.ins().fneg(x),
+            UnaryOp::Neg => {
+                let zero = self.b.ins().iconst(types::I64, 0);
+                self.checked(Overflow::Sub, zero, x)
+            }
+            UnaryOp::Not => self.b.ins().bxor_imm_s(x, 1),
+            UnaryOp::BitNot if is_bits(ty) => {
+                let flipped = self.b.ins().bnot(x);
+                mask_bits(self, flipped, ty)
+            }
+            UnaryOp::BitNot => self.b.ins().bnot(x),
+        };
+        Ok(Val::scalar(ty, value))
+    }
+
+    /// An exact 64-bit operation: the result, or a fatal arithmetic status
+    /// when the exact value leaves 64 bits.
+    pub fn checked(&mut self, op: Overflow, x: Value, y: Value) -> Value {
+        let (value, overflow) = match op {
+            Overflow::Add => self.b.ins().sadd_overflow(x, y),
+            Overflow::Sub => self.b.ins().ssub_overflow(x, y),
+            Overflow::Mul => self.b.ins().smul_overflow(x, y),
+        };
+        self.fatal_if(overflow, self.fatal_arith);
+        value
+    }
+
+    fn arith(&mut self, op: ArithOp, a: &Val, b: &Val) -> Result<Val, PrintError> {
+        let (Some(ty), Some(rhs)) = (a.scalar_type(), b.scalar_type()) else {
+            return Err(unsupported("arithmetic on values that are not scalars"));
+        };
+        let (x, y) = (a.one(), b.one());
+        let value = if ty.is_float() {
+            match op {
+                ArithOp::Add => self.b.ins().fadd(x, y),
+                ArithOp::Sub => self.b.ins().fsub(x, y),
+                ArithOp::Mul => self.b.ins().fmul(x, y),
+                ArithOp::Div => self.b.ins().fdiv(x, y),
+                other => return Err(unsupported(format!("float {}", other.name()))),
+            }
+        } else if is_bits(ty) {
+            self.bits_arith(op, ty, x, y, is_bits(rhs))?
+        } else if is_integer(ty) {
+            self.integer_arith(op, x, y)?
+        } else {
+            return Err(unsupported(format!("{} of {ty}", op.name())));
+        };
+        Ok(Val::scalar(ty, value))
+    }
+
+    fn integer_arith(&mut self, op: ArithOp, x: Value, y: Value) -> Result<Value, PrintError> {
+        Ok(match op {
+            ArithOp::Add => self.checked(Overflow::Add, x, y),
+            ArithOp::Sub => self.checked(Overflow::Sub, x, y),
+            ArithOp::Mul => self.checked(Overflow::Mul, x, y),
+            ArithOp::BitAnd => self.b.ins().band(x, y),
+            ArithOp::BitOr => self.b.ins().bor(x, y),
+            ArithOp::BitXor => self.b.ins().bxor(x, y),
+            ArithOp::Div | ArithOp::Rem => self.floor_divide(op == ArithOp::Div, x, y),
+            ArithOp::Shl => {
+                // The count is 0..=63 and the shifted value must be exact.
+                let sixty_four = self.b.ins().iconst(types::I64, 64);
+                let wide = self
+                    .b
+                    .ins()
+                    .icmp(IntCC::UnsignedGreaterThanOrEqual, y, sixty_four);
+                self.fatal_if(wide, self.fatal_arith);
+                let shifted = self.b.ins().ishl(x, y);
+                let back = self.b.ins().sshr(shifted, y);
+                let lost = self.b.ins().icmp(IntCC::NotEqual, back, x);
+                self.fatal_if(lost, self.fatal_arith);
+                shifted
+            }
+            ArithOp::Shr => {
+                let zero = self.b.ins().iconst(types::I64, 0);
+                let negative = self.b.ins().icmp(IntCC::SignedLessThan, y, zero);
+                self.fatal_if(negative, self.fatal_arith);
+                let top = self.b.ins().iconst(types::I64, 63);
+                let amount = self.b.ins().umin(y, top);
+                self.b.ins().sshr(x, amount)
+            }
+            ArithOp::And | ArithOp::Or => {
+                return Err(unsupported("a boolean operation on integers"));
+            }
+        })
+    }
+
+    /// Floor division and the matching remainder (the divisor's sign); a zero
+    /// divisor is a fatal status.
+    fn floor_divide(&mut self, quotient: bool, x: Value, y: Value) -> Value {
+        let zero = self.b.ins().iconst(types::I64, 0);
+        let one = self.b.ins().iconst(types::I64, 1);
+        let minus_one = self.b.ins().iconst(types::I64, -1);
+        let by_zero = self.b.ins().icmp(IntCC::Equal, y, zero);
+        self.fatal_if(by_zero, self.fatal_arith);
+        let is_minus_one = self.b.ins().icmp(IntCC::Equal, y, minus_one);
+        let safe = self.b.ins().select(is_minus_one, one, y);
+        let truncated = self.b.ins().sdiv(x, safe);
+        let rest = self.b.ins().srem(x, safe);
+        let signs = self.b.ins().bxor(rest, safe);
+        let opposed = self.b.ins().icmp(IntCC::SignedLessThan, signs, zero);
+        let inexact = self.b.ins().icmp(IntCC::NotEqual, rest, zero);
+        let adjust = self.b.ins().band(opposed, inexact);
+        if quotient {
+            let lowered = self.b.ins().isub(truncated, one);
+            let floored = self.b.ins().select(adjust, lowered, truncated);
+            let negated = self.checked(Overflow::Sub, zero, x);
+            self.b.ins().select(is_minus_one, negated, floored)
+        } else {
+            let raised = self.b.ins().iadd(rest, safe);
+            let floored = self.b.ins().select(adjust, raised, rest);
+            self.b.ins().select(is_minus_one, zero, floored)
+        }
+    }
+
+    fn bits_arith(
+        &mut self,
+        op: ArithOp,
+        ty: ScalarType,
+        x: Value,
+        y: Value,
+        count_is_bits: bool,
+    ) -> Result<Value, PrintError> {
+        let width = i64::from(bits_width(ty).unwrap_or(64));
+        Ok(match op {
+            ArithOp::BitAnd if count_is_bits => self.b.ins().band(x, y),
+            ArithOp::BitOr if count_is_bits => self.b.ins().bor(x, y),
+            ArithOp::BitXor if count_is_bits => self.b.ins().bxor(x, y),
+            ArithOp::Shl | ArithOp::Shr if !count_is_bits => {
+                // A shift by the width or more gives zeros; a negative count
+                // is a fatal status.
+                let zero = self.b.ins().iconst(types::I64, 0);
+                let negative = self.b.ins().icmp(IntCC::SignedLessThan, y, zero);
+                self.fatal_if(negative, self.fatal_arith);
+                let limit = self.b.ins().iconst(types::I64, width);
+                let beyond = self
+                    .b
+                    .ins()
+                    .icmp(IntCC::UnsignedGreaterThanOrEqual, y, limit);
+                let amount = self.b.ins().select(beyond, zero, y);
+                let shifted = if op == ArithOp::Shl {
+                    let moved = self.b.ins().ishl(x, amount);
+                    mask_bits(self, moved, ty)
+                } else {
+                    self.b.ins().ushr(x, amount)
+                };
+                self.b.ins().select(beyond, zero, shifted)
+            }
+            other => return Err(unsupported(format!("raw bits {}", other.name()))),
+        })
+    }
+
+    /// `a && b` and `a || b`: the right operand is evaluated only when the
+    /// left does not decide.
+    fn short_circuit(&mut self, a: &Expr, b: &Expr, and: bool) -> Result<Val, PrintError> {
+        let left = self.expr(a)?;
+        let right_block = self.b.create_block();
+        let merge = self.b.create_block();
+        self.b.append_block_param(merge, types::I8);
+        let decided = left.one();
+        let (taken, other) = if and {
+            (right_block, merge)
+        } else {
+            (merge, right_block)
+        };
+        // `and`: a true left continues, a false left is the result.
+        // `or`: a true left is the result, a false left continues.
+        let args = [cranelift_codegen::ir::BlockArg::Value(decided)];
+        if and {
+            self.b.ins().brif(decided, taken, &[], other, &args);
+        } else {
+            self.b.ins().brif(decided, taken, &args, other, &[]);
+        }
+        self.b.switch_to_block(right_block);
+        let right = self.expr(b)?;
+        let result = [cranelift_codegen::ir::BlockArg::Value(right.one())];
+        self.b.ins().jump(merge, &result);
+        self.b.switch_to_block(merge);
+        let value = self.b.block_params(merge)[0];
+        Ok(Val::boolean(value))
+    }
+
+    fn select(&mut self, cond: &Expr, then: &Expr, otherwise: &Expr) -> Result<Val, PrintError> {
+        let cond = self.expr(cond)?;
+        let then_block = self.b.create_block();
+        let else_block = self.b.create_block();
+        let merge = self.b.create_block();
+        self.b
+            .ins()
+            .brif(cond.one(), then_block, &[], else_block, &[]);
+        self.b.switch_to_block(then_block);
+        let first = self.expr(then)?;
+        for part in &first.parts {
+            let ty = self.b.func.dfg.value_type(*part);
+            self.b.append_block_param(merge, ty);
+        }
+        let args: Vec<_> = first
+            .parts
+            .iter()
+            .map(|v| cranelift_codegen::ir::BlockArg::Value(*v))
+            .collect();
+        self.b.ins().jump(merge, &args);
+        self.b.switch_to_block(else_block);
+        let second = self.expr(otherwise)?;
+        let args: Vec<_> = second
+            .parts
+            .iter()
+            .map(|v| cranelift_codegen::ir::BlockArg::Value(*v))
+            .collect();
+        self.b.ins().jump(merge, &args);
+        self.b.switch_to_block(merge);
+        Ok(Val {
+            ty: first.ty,
+            parts: self.b.block_params(merge).to_vec(),
+        })
+    }
+
+    fn compare(&mut self, op: CompareOp, a: &Val, b: &Val) -> Result<Val, PrintError> {
+        let (Some(ty), Some(_)) = (a.scalar_type(), b.scalar_type()) else {
+            return Err(unsupported("a comparison of values that are not scalars"));
+        };
+        let (x, y) = (a.one(), b.one());
+        let value = if ty.is_float() {
+            let cc = match op {
+                CompareOp::Eq => FloatCC::Equal,
+                CompareOp::Ne => FloatCC::NotEqual,
+                CompareOp::Lt => FloatCC::LessThan,
+                CompareOp::Le => FloatCC::LessThanOrEqual,
+                CompareOp::Gt => FloatCC::GreaterThan,
+                CompareOp::Ge => FloatCC::GreaterThanOrEqual,
+            };
+            self.b.ins().fcmp(cc, x, y)
+        } else {
+            let unsigned = is_bits(ty);
+            let cc = match (op, unsigned) {
+                (CompareOp::Eq, _) => IntCC::Equal,
+                (CompareOp::Ne, _) => IntCC::NotEqual,
+                (CompareOp::Lt, false) => IntCC::SignedLessThan,
+                (CompareOp::Le, false) => IntCC::SignedLessThanOrEqual,
+                (CompareOp::Gt, false) => IntCC::SignedGreaterThan,
+                (CompareOp::Ge, false) => IntCC::SignedGreaterThanOrEqual,
+                (CompareOp::Lt, true) => IntCC::UnsignedLessThan,
+                (CompareOp::Le, true) => IntCC::UnsignedLessThanOrEqual,
+                (CompareOp::Gt, true) => IntCC::UnsignedGreaterThan,
+                (CompareOp::Ge, true) => IntCC::UnsignedGreaterThanOrEqual,
+            };
+            self.b.ins().icmp(cc, x, y)
+        };
+        Ok(Val::boolean(value))
+    }
+
+    /// `ThreadId`, `GroupId` and `GroupSize`: the chunk's lane position split
+    /// by the workgroup size; the other axes are one wide.
+    fn lane_id(&mut self, axis: Axis, which: LaneId) -> Val {
+        let value = if axis == Axis::X {
+            let position = self.b.use_var(self.position);
+            match which {
+                LaneId::Thread => self.b.ins().urem(position, self.workgroup),
+                LaneId::Group => self.b.ins().udiv(position, self.workgroup),
+                LaneId::Size => self.workgroup,
+            }
+        } else {
+            let constant = i64::from(which == LaneId::Size);
+            self.b.ins().iconst(types::I64, constant)
+        };
+        Val::int(ScalarType::U32, value)
+    }
+
+    /// A `Size` as an unsigned 64-bit value.
+    pub fn size(&mut self, size: &Size) -> Result<Value, PrintError> {
+        Ok(match size {
+            Size::Literal(value) => self.b.ins().iconst(types::I64, value.cast_signed()),
+            Size::Extent { buffer, axis } => {
+                *self.extents.get(&(buffer.clone(), *axis)).ok_or_else(|| {
+                    unsupported(format!(
+                        "a size that reads extent {buffer}.{axis}, which the kernel does not declare"
+                    ))
+                })?
+            }
+            Size::Add(a, b) => {
+                let (a, b) = (self.size(a)?, self.size(b)?);
+                self.b.ins().iadd(a, b)
+            }
+            Size::Sub(a, b) => {
+                let (a, b) = (self.size(a)?, self.size(b)?);
+                self.b.ins().isub(a, b)
+            }
+            Size::Mul(a, b) => {
+                let (a, b) = (self.size(a)?, self.size(b)?);
+                self.b.ins().imul(a, b)
+            }
+            Size::DivCeil(a, b) => {
+                let (a, b) = (self.size(a)?, self.size(b)?);
+                let divisor = self.nonzero(b);
+                let one = self.b.ins().iconst(types::I64, 1);
+                let sum = self.b.ins().iadd(a, divisor);
+                let less = self.b.ins().isub(sum, one);
+                self.b.ins().udiv(less, divisor)
+            }
+            Size::RoundDown { value, multiple } => {
+                let (value, multiple) = (self.size(value)?, self.size(multiple)?);
+                let multiple = self.nonzero(multiple);
+                let quotient = self.b.ins().udiv(value, multiple);
+                self.b.ins().imul(quotient, multiple)
+            }
+            Size::Min(a, b) => {
+                let (a, b) = (self.size(a)?, self.size(b)?);
+                self.b.ins().umin(a, b)
+            }
+            Size::Max(a, b) => {
+                let (a, b) = (self.size(a)?, self.size(b)?);
+                self.b.ins().umax(a, b)
+            }
+        })
+    }
+
+    /// `divisor`, or a fatal arithmetic status when it is zero.
+    fn nonzero(&mut self, divisor: Value) -> Value {
+        let zero = self.b.ins().iconst(types::I64, 0);
+        let empty = self.b.ins().icmp(IntCC::Equal, divisor, zero);
+        self.fatal_if(empty, self.fatal_arith);
+        divisor
+    }
+
+    /// `x` coerced to the stored type of a mutable local (integers share a
+    /// carrier; a float may change precision).
+    pub fn coerce(&mut self, value: Val, to: &Type) -> Result<Val, PrintError> {
+        if value.ty == *to {
+            return Ok(value);
+        }
+        match (&value.ty, to) {
+            (Type::Scalar(from), Type::Scalar(target))
+                if is_integer(*from) && is_integer(*target) =>
+            {
+                Ok(Val::int(*target, value.one()))
+            }
+            (Type::Scalar(from), Type::Scalar(target)) if from.is_float() && target.is_float() => {
+                let landed = self.float_as(value.one(), *from, *target);
+                Ok(Val::scalar(*target, landed))
+            }
+            (Type::Vector { elem: from, .. }, Type::Vector { elem: target, .. })
+                if from.is_float() && target.is_float() =>
+            {
+                let parts = value
+                    .parts
+                    .iter()
+                    .map(|part| self.float_as(*part, *from, *target))
+                    .collect();
+                Ok(Val {
+                    ty: to.clone(),
+                    parts,
+                })
+            }
+            (Type::Vector { elem: from, .. }, Type::Vector { elem: target, .. })
+                if is_integer(*from) && is_integer(*target) =>
+            {
+                Ok(Val {
+                    ty: to.clone(),
+                    parts: value.parts,
+                })
+            }
+            _ => Err(unsupported(format!(
+                "an assignment of {} to {to}",
+                value.ty
+            ))),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LaneId {
+    Thread,
+    Group,
+    Size,
+}
+
+/// The exact operations that report a 64-bit overflow.
+#[derive(Clone, Copy)]
+pub enum Overflow {
+    Add,
+    Sub,
+    Mul,
+}

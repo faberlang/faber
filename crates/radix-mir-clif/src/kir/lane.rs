@@ -1,0 +1,514 @@
+//! One stage as a native chunk executor: the entry, the argument rows, the
+//! lane loop and the status exits.
+
+use super::values::{Val, carriers, scalar_carrier};
+use super::{Lowered, unsupported};
+use crate::kernel::abi::{self, PackedArgRepr};
+use crate::kernel::descriptor_flags;
+use cranelift_codegen::ir::condcodes::IntCC;
+use cranelift_codegen::ir::{AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Value, types};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
+use cranelift_jit::JITModule;
+use cranelift_module::{Linkage, Module};
+use radix_kir::ir::VarId;
+use radix_kir::param::Param;
+use radix_kir::printer::{Binding, BindingSource, PrintError, PrintedStage};
+use radix_kir::types::{ElemType, ScalarType, Type, VectorWidth};
+use radix_kir::{Program, Size, Stage};
+use std::collections::{BTreeMap, HashMap};
+use std::mem::{offset_of, size_of};
+
+/// What one cell of a buffer or scratch row holds.
+#[derive(Clone, Debug)]
+pub(super) enum Cell {
+    Scalar(ScalarType),
+    Aggregate(Type),
+}
+
+impl Cell {
+    pub fn size(&self) -> u32 {
+        match self {
+            Self::Scalar(scalar) => scalar.size_bytes(),
+            Self::Aggregate(ty) => ty.size_bytes(),
+        }
+    }
+}
+
+/// One buffer or scratch row of the argument array, loaded once per chunk.
+#[derive(Clone, Debug)]
+pub(super) struct Row {
+    pub cell: Cell,
+    /// The launch snapshot loads observe.
+    pub read: Value,
+    /// The private copy stores land in (null for a read-only row).
+    pub scratch: Value,
+    /// The number of whole cells in the row.
+    pub count: Value,
+}
+
+/// A KIR local.
+pub(super) enum Local {
+    /// An immutable binding.
+    Value(Val),
+    /// A mutable local: its type and one Cranelift variable per carrier.
+    Var { ty: Type, vars: Vec<Variable> },
+}
+
+pub(super) struct Lane<'a, 'm> {
+    pub b: FunctionBuilder<'a>,
+    pub module: &'m mut JITModule,
+    pub stage: &'a Stage,
+    pub program: &'a Program,
+    pub pointer: types::Type,
+    pub position: Variable,
+    pub detail: Variable,
+    pub advance: Block,
+    pub done: Block,
+    pub recoverable: Block,
+    pub fatal_bounds: Block,
+    pub fatal_arith: Block,
+    pub fatal_prologue: Block,
+    pub status: Value,
+    pub buffers: BTreeMap<String, Row>,
+    pub scratch: BTreeMap<String, Row>,
+    pub extents: BTreeMap<(String, u8), Value>,
+    pub scalars: BTreeMap<String, Val>,
+    pub ranges: BTreeMap<String, Val>,
+    /// The launch's workgroup size (a nonzero `i64`).
+    pub workgroup: Value,
+    pub locals: HashMap<VarId, Local>,
+    pub breaks: Vec<Block>,
+    pub bindings: Vec<Binding>,
+    pub libm: HashMap<String, FuncRef>,
+    /// Whether a prologue check already failed (an `i8` flag, or none yet).
+    bad: Option<Value>,
+}
+
+/// Lower stage `index` of `program` into `module` under symbol `entry`.
+pub(super) fn lower_stage(
+    module: &mut JITModule,
+    program: &Program,
+    index: usize,
+    entry: &str,
+) -> Result<Lowered, PrintError> {
+    let stage = &program.stages[index];
+    admit_stage(stage)?;
+    let pointer = module.isa().pointer_type();
+    let mut signature = module.make_signature();
+    signature.params = vec![
+        AbiParam::new(types::I32),
+        AbiParam::new(types::I32),
+        AbiParam::new(pointer),
+        AbiParam::new(types::I64),
+        AbiParam::new(pointer),
+    ];
+    let id = module
+        .declare_function(entry, Linkage::Export, &signature)
+        .map_err(|error| unsupported(format!("declaring `{entry}`: {error}")))?;
+    let mut context = module.make_context();
+    context.func.signature = signature;
+    let mut builder_context = FunctionBuilderContext::new();
+    let bindings;
+    {
+        let builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let config = module.isa().frontend_config();
+        let mut lane = Lane::new(builder, module, program, stage, pointer);
+        lane.emit()?;
+        bindings = std::mem::take(&mut lane.bindings);
+        lane.b.seal_all_blocks();
+        lane.b.finalize(config);
+    }
+    Ok(Lowered {
+        id,
+        context,
+        stage: PrintedStage {
+            entry: entry.to_owned(),
+            launch: stage.launch.clone(),
+            bindings,
+        },
+    })
+}
+
+/// The structural limits of the subset: one-dimensional launches and no
+/// workgroup memory (a barrier-free lane grid has no use for it).
+fn admit_stage(stage: &Stage) -> Result<(), PrintError> {
+    let one = |size: &Size| matches!(size, Size::Literal(1));
+    let launch = &stage.launch;
+    if ![
+        &launch.workgroup[1],
+        &launch.workgroup[2],
+        &launch.grid[1],
+        &launch.grid[2],
+    ]
+    .into_iter()
+    .all(one)
+    {
+        return Err(unsupported("a launch with more than one dimension"));
+    }
+    if !stage.kernel.shared.is_empty() {
+        return Err(unsupported("shared arrays"));
+    }
+    if !stage.kernel.private.is_empty() {
+        return Err(unsupported("private arrays"));
+    }
+    Ok(())
+}
+
+fn cell_of(ty: &ElemType) -> Result<Cell, PrintError> {
+    match ty {
+        ElemType::Packed(_) => Err(unsupported("packed buffer elements")),
+        ElemType::Value(ty) => cell_of_type(ty),
+    }
+}
+
+fn cell_of_type(ty: &Type) -> Result<Cell, PrintError> {
+    match ty {
+        Type::Scalar(ScalarType::U64) => Err(unsupported(
+            "u64 buffer elements (the integer carrier is a signed 64-bit word)",
+        )),
+        Type::Scalar(scalar) => Ok(Cell::Scalar(*scalar)),
+        Type::Vector { .. } => Err(unsupported("vector buffer elements")),
+        Type::Record(_) | Type::Decimal128 => Ok(Cell::Aggregate(ty.clone())),
+    }
+}
+
+impl<'a, 'm> Lane<'a, 'm> {
+    fn new(
+        mut b: FunctionBuilder<'a>,
+        module: &'m mut JITModule,
+        program: &'a Program,
+        stage: &'a Stage,
+        pointer: types::Type,
+    ) -> Self {
+        let position = b.declare_var(types::I64);
+        let detail = b.declare_var(types::I64);
+        let advance = b.create_block();
+        let done = b.create_block();
+        let recoverable = b.create_block();
+        let fatal_bounds = b.create_block();
+        let fatal_arith = b.create_block();
+        let fatal_prologue = b.create_block();
+        let zero = Value::from_u32(0);
+        Self {
+            b,
+            module,
+            stage,
+            program,
+            pointer,
+            position,
+            detail,
+            advance,
+            done,
+            recoverable,
+            fatal_bounds,
+            fatal_arith,
+            fatal_prologue,
+            status: zero,
+            buffers: BTreeMap::new(),
+            scratch: BTreeMap::new(),
+            extents: BTreeMap::new(),
+            scalars: BTreeMap::new(),
+            ranges: BTreeMap::new(),
+            workgroup: zero,
+            locals: HashMap::new(),
+            breaks: Vec::new(),
+            bindings: Vec::new(),
+            libm: HashMap::new(),
+            bad: None,
+        }
+    }
+
+    pub fn emit(&mut self) -> Result<(), PrintError> {
+        let entry = self.b.create_block();
+        self.b.append_block_params_for_function_params(entry);
+        self.b.switch_to_block(entry);
+        let params = self.b.block_params(entry).to_vec();
+        let (lane_start, lane_end, args, args_len) = (params[0], params[1], params[2], params[3]);
+        self.status = params[4];
+        let first = self.b.ins().uextend(types::I64, lane_start);
+        self.b.def_var(self.position, first);
+        let none = self.b.ins().iconst(types::I64, 0);
+        self.b.def_var(self.detail, none);
+        let end = self.b.ins().uextend(types::I64, lane_end);
+
+        self.prologue(args, args_len)?;
+
+        let head = self.b.create_block();
+        let body = self.b.create_block();
+        let bad = self.bad.take();
+        match bad {
+            Some(bad) => {
+                self.b.ins().brif(bad, self.fatal_prologue, &[], head, &[]);
+            }
+            None => {
+                self.b.ins().jump(head, &[]);
+            }
+        }
+        self.b.switch_to_block(head);
+        let lane = self.b.use_var(self.position);
+        let more = self.b.ins().icmp(IntCC::UnsignedLessThan, lane, end);
+        self.b.ins().brif(more, body, &[], self.done, &[]);
+
+        self.b.switch_to_block(body);
+        let kernel_body = &self.stage.kernel.body;
+        self.block(kernel_body)?;
+        self.b.ins().jump(self.advance, &[]);
+
+        self.b.switch_to_block(self.advance);
+        let lane = self.b.use_var(self.position);
+        let one = self.b.ins().iconst(types::I64, 1);
+        let next = self.b.ins().iadd(lane, one);
+        self.b.def_var(self.position, next);
+        self.b.ins().jump(head, &[]);
+
+        self.exits();
+        Ok(())
+    }
+
+    /// Load the argument rows and bind the parameters. A short argument
+    /// array or row is a fatal status before anything is dereferenced.
+    fn prologue(&mut self, args: Value, args_len: Value) -> Result<(), PrintError> {
+        let kernel = &self.stage.kernel;
+        let mut rows = kernel.params.len();
+        let scratch_names = kernel.scratch_names();
+        rows += scratch_names.len();
+        let need = self
+            .b
+            .ins()
+            .iconst(types::I64, i64::try_from(rows).unwrap_or(i64::MAX));
+        let short = self.b.ins().icmp(IntCC::UnsignedLessThan, args_len, need);
+        let rows_ok = self.b.create_block();
+        self.b
+            .ins()
+            .brif(short, self.fatal_prologue, &[], rows_ok, &[]);
+        self.b.switch_to_block(rows_ok);
+
+        for (slot, param) in kernel.params.iter().enumerate() {
+            self.bindings.push(Binding {
+                slot: u32::try_from(slot).map_err(|_| unsupported("more than 2^32 parameters"))?,
+                source: BindingSource::Param(param.clone()),
+            });
+            let row = self.load_row(args, slot);
+            match param {
+                Param::Buffer { name, elem, .. } => {
+                    let cell = cell_of(elem)?;
+                    let row = self.row(row, cell);
+                    self.buffers.insert(name.clone(), row);
+                }
+                Param::Extent { buffer, axis } => {
+                    self.require_len(row.len, 4);
+                    let word = self
+                        .b
+                        .ins()
+                        .load(types::I32, MemFlagsData::new(), row.read, 0);
+                    let word = self.b.ins().uextend(types::I64, word);
+                    self.extents.insert((buffer.clone(), *axis), word);
+                }
+                Param::Scalar { name, ty } => {
+                    let value = self.scalar_parameter(row.read, row.len, ty)?;
+                    self.scalars.insert(name.clone(), value);
+                }
+                Param::Range { name } => {
+                    self.require_len(row.len, 8);
+                    let first = self
+                        .b
+                        .ins()
+                        .load(types::I32, MemFlagsData::new(), row.read, 0);
+                    let end = self
+                        .b
+                        .ins()
+                        .load(types::I32, MemFlagsData::new(), row.read, 4);
+                    let first = self.b.ins().uextend(types::I64, first);
+                    let end = self.b.ins().uextend(types::I64, end);
+                    self.ranges.insert(
+                        name.clone(),
+                        Val {
+                            ty: Type::Vector {
+                                elem: ScalarType::U32,
+                                width: VectorWidth::W2,
+                            },
+                            parts: vec![first, end],
+                        },
+                    );
+                }
+            }
+        }
+        for name in scratch_names {
+            let declaration = self
+                .program
+                .scratch
+                .iter()
+                .find(|s| s.name == name)
+                .ok_or_else(|| unsupported(format!("scratch `{name}` is not declared")))?;
+            let cell = cell_of_type(&declaration.elem)?;
+            let slot = self.bindings.len();
+            self.bindings.push(Binding {
+                slot: u32::try_from(slot).map_err(|_| unsupported("more than 2^32 parameters"))?,
+                source: BindingSource::Scratch(name.clone()),
+            });
+            let row = self.load_row(args, slot);
+            let row = self.row(row, cell);
+            self.scratch.insert(name, row);
+        }
+
+        // The launch's workgroup size, which maps the chunk's lane position to
+        // thread and group ids. Zero cannot divide.
+        let workgroup = self.stage.launch.workgroup[0].clone();
+        let size = self.size(&workgroup)?;
+        let zero = self.b.ins().iconst(types::I64, 0);
+        let empty = self.b.ins().icmp(IntCC::Equal, size, zero);
+        self.flag_bad(empty);
+        self.workgroup = size;
+        Ok(())
+    }
+
+    fn load_row(&mut self, args: Value, slot: usize) -> RawRow {
+        let flags = descriptor_flags();
+        let read = self.b.ins().load(
+            self.pointer,
+            flags,
+            args,
+            row_offset(slot, offset_of!(PackedArgRepr, read)),
+        );
+        let scratch = self.b.ins().load(
+            self.pointer,
+            flags,
+            args,
+            row_offset(slot, offset_of!(PackedArgRepr, scratch)),
+        );
+        let len = self.b.ins().load(
+            self.pointer,
+            flags,
+            args,
+            row_offset(slot, offset_of!(PackedArgRepr, len)),
+        );
+        RawRow { read, scratch, len }
+    }
+
+    fn row(&mut self, raw: RawRow, cell: Cell) -> Row {
+        let size = i64::from(cell.size().max(1));
+        let size = self.b.ins().iconst(types::I64, size);
+        let count = self.b.ins().udiv(raw.len, size);
+        Row {
+            cell,
+            read: raw.read,
+            scratch: raw.scratch,
+            count,
+        }
+    }
+
+    /// Record that a prologue condition (an `i8` flag) failed.
+    fn flag_bad(&mut self, condition: Value) {
+        self.bad = Some(match self.bad {
+            Some(bad) => self.b.ins().bor(bad, condition),
+            None => condition,
+        });
+    }
+
+    fn require_len(&mut self, len: Value, need: i64) {
+        let need = self.b.ins().iconst(types::I64, need);
+        let short = self.b.ins().icmp(IntCC::UnsignedLessThan, len, need);
+        self.flag_bad(short);
+    }
+
+    /// A scalar parameter's value from its inline bytes.
+    fn scalar_parameter(&mut self, read: Value, len: Value, ty: &Type) -> Result<Val, PrintError> {
+        match ty {
+            Type::Scalar(scalar) => {
+                scalar_carrier(*scalar)?;
+                self.require_len(len, i64::from(scalar.size_bytes()));
+                Ok(self.load_scalar(*scalar, read))
+            }
+            Type::Record(_) | Type::Decimal128 => {
+                self.require_len(len, i64::from(ty.size_bytes()));
+                Ok(Val {
+                    ty: ty.clone(),
+                    parts: vec![read],
+                })
+            }
+            Type::Vector { .. } => Err(unsupported("vector scalar parameters")),
+        }
+    }
+
+    /// The exits: a chunk that ran every lane, a recoverable fault, a fatal
+    /// access or arithmetic status, and a malformed argument array.
+    fn exits(&mut self) {
+        let status = self.status;
+        let word = |this: &mut Self, kind: u32, lane: Value, detail: Value| {
+            let kind = this.b.ins().iconst(types::I32, i64::from(kind));
+            let flags = MemFlagsData::new();
+            this.b.ins().store(flags, kind, status, 0);
+            this.b.ins().store(flags, lane, status, 4);
+            this.b.ins().store(flags, detail, status, 8);
+            this.b.ins().return_(&[]);
+        };
+
+        self.b.switch_to_block(self.done);
+        let lane = self.b.ins().iconst(types::I32, i64::from(abi::LANE_NONE));
+        let zero = self.b.ins().iconst(types::I32, 0);
+        word(self, abi::STATUS_OK, lane, zero);
+
+        self.b.switch_to_block(self.fatal_prologue);
+        let lane = self.b.ins().iconst(types::I32, i64::from(abi::LANE_NONE));
+        let reason = self
+            .b
+            .ins()
+            .iconst(types::I32, i64::from(abi::FATAL_BOUNDS));
+        word(self, abi::STATUS_FATAL, lane, reason);
+
+        self.b.switch_to_block(self.recoverable);
+        let lane = self.b.use_var(self.position);
+        let lane = self.b.ins().ireduce(types::I32, lane);
+        let slot = self.b.use_var(self.detail);
+        let slot = self.b.ins().ireduce(types::I32, slot);
+        word(self, abi::STATUS_RECOVERABLE, lane, slot);
+
+        for (block, reason) in [
+            (self.fatal_bounds, abi::FATAL_BOUNDS),
+            (self.fatal_arith, abi::FATAL_ARITHMETIC),
+        ] {
+            self.b.switch_to_block(block);
+            let lane = self.b.use_var(self.position);
+            let lane = self.b.ins().ireduce(types::I32, lane);
+            let reason = self.b.ins().iconst(types::I32, i64::from(reason));
+            word(self, abi::STATUS_FATAL, lane, reason);
+        }
+    }
+
+    /// Branch to `target` when `condition` (an `i8` flag) holds; emission
+    /// continues in a fresh block.
+    pub fn fatal_if(&mut self, condition: Value, target: Block) {
+        let next = self.b.create_block();
+        self.b.ins().brif(condition, target, &[], next, &[]);
+        self.b.switch_to_block(next);
+    }
+
+    /// Open a block for code after a terminator (it has no predecessor and
+    /// is dropped by code generation).
+    pub fn after_exit(&mut self) {
+        let dead = self.b.create_block();
+        self.b.switch_to_block(dead);
+    }
+
+    /// The Cranelift variables of a mutable local of type `ty`.
+    pub fn declare_vars(&mut self, ty: &Type) -> Result<Vec<Variable>, PrintError> {
+        Ok(carriers(ty)?
+            .into_iter()
+            .map(|carrier| self.b.declare_var(carrier))
+            .collect())
+    }
+}
+
+/// The byte offset of `field` in argument row `slot`.
+fn row_offset(slot: usize, field: usize) -> i32 {
+    i32::try_from(slot * size_of::<PackedArgRepr>() + field)
+        .expect("argument row offsets fit 31 bits")
+}
+
+/// An argument row as loaded, before it is typed.
+#[derive(Clone, Copy)]
+struct RawRow {
+    read: Value,
+    scratch: Value,
+    len: Value,
+}

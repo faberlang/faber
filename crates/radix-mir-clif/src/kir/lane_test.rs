@@ -1,0 +1,862 @@
+//! Hand-built KIR programs, JIT-compiled through the Cranelift printer and run
+//! against `radix-kir-oracle` in its exact mode.
+
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::many_single_char_names,
+    clippy::redundant_closure_for_method_calls,
+    clippy::unreadable_literal,
+    reason = "test data over small, known element counts, in the kernel-builder idiom"
+)]
+
+use super::{ClifPrinter, compile_lane_stage};
+use crate::kernel::abi::{self, PackedArgRepr};
+use radix_kir::build::expr::{
+    self, add, bit_and, bit_not, bit_or, bit_xor, convert, convert_with, div, fma, ge, gt, lit_f32,
+    lit_f64, lit_i32, lit_int, lit_u32, lt, math1, mul, neg, rem, select, shl, shr, sub, thread_x,
+};
+use radix_kir::build::{KernelBuilder, ProgramBuilder};
+use radix_kir::ir::{MathFn, Rounding, StorePolicy};
+use radix_kir::param::{Access, Param};
+use radix_kir::printer::{BindingSource, Printer};
+use radix_kir::types::{AccessWidth, Type};
+use radix_kir::{KernelTier, Launch, Program, ScalarType, Size, Target};
+use radix_kir_oracle::{Buffer, Memory, Value, run};
+
+use std::collections::BTreeMap;
+
+/// One lane, or a grid of `lanes` lanes in workgroups of four.
+pub(super) fn grid(lanes: u64) -> Launch {
+    Launch::linear(Size::lit(4), Size::lit(lanes.div_ceil(4)))
+}
+
+pub(super) fn one_stage(kernel: radix_kir::Kernel, launch: Launch) -> Program {
+    let target = Target::cranelift();
+    let mut p = ProgramBuilder::new("t", &target, KernelTier::Default);
+    p.stage(kernel, launch);
+    p.build()
+}
+
+/// What a native run ended with: the status words and every written buffer.
+pub(super) struct Native {
+    pub status: [u32; 3],
+    pub buffers: BTreeMap<String, Vec<u8>>,
+}
+
+fn scalar_bytes(value: &Value, ty: &Type) -> Vec<u8> {
+    let Type::Scalar(scalar) = ty else {
+        panic!("a scalar test parameter is a scalar");
+    };
+    match (value, scalar) {
+        (Value::F32(x), _) => x.to_le_bytes().to_vec(),
+        (Value::F64(x), _) => x.to_le_bytes().to_vec(),
+        (Value::Bool(x), _) => vec![u8::from(*x)],
+        (Value::Int(x), scalar) => x.to_le_bytes()[..scalar.size_bytes() as usize].to_vec(),
+        _ => panic!("a scalar test value"),
+    }
+}
+
+/// Compile stage 0 and run the chunks in order over `memory`'s buffers, as
+/// the CPU runtime does: reads see the launch snapshot, writes land in the
+/// private copy. Stops at the first chunk that does not end `STATUS_OK`.
+pub(super) fn native(program: &Program, memory: &Memory, chunks: &[(u32, u32)]) -> Native {
+    let target = Target::cranelift();
+    let stage = compile_lane_stage(program, &target, 0)
+        .unwrap_or_else(|error| panic!("the Cranelift printer refused: {error}"));
+    let mut reads: Vec<Vec<u8>> = Vec::new();
+    let mut scratches: Vec<Option<Vec<u8>>> = Vec::new();
+    let mut names: Vec<Option<String>> = Vec::new();
+    for binding in &stage.stage.bindings {
+        let (bytes, writable, name) = match &binding.source {
+            BindingSource::Param(Param::Buffer { name, access, .. }) => (
+                memory.buffers[name].bytes().to_vec(),
+                *access != Access::Read,
+                Some(name.clone()),
+            ),
+            BindingSource::Param(Param::Extent { buffer, axis }) => (
+                u32::try_from(memory.extents[&(buffer.clone(), *axis)])
+                    .expect("a small extent")
+                    .to_le_bytes()
+                    .to_vec(),
+                false,
+                None,
+            ),
+            BindingSource::Param(Param::Scalar { name, ty }) => {
+                (scalar_bytes(&memory.scalars[name], ty), false, None)
+            }
+            BindingSource::Param(Param::Range { name }) => {
+                let (first, end) = memory.ranges.get(name).copied().unwrap_or((0, u32::MAX));
+                let mut bytes = first.to_le_bytes().to_vec();
+                bytes.extend(end.to_le_bytes());
+                (bytes, false, None)
+            }
+            BindingSource::Scratch(name) => (
+                memory.buffers[name].bytes().to_vec(),
+                true,
+                Some(name.clone()),
+            ),
+        };
+        scratches.push(writable.then(|| bytes.clone()));
+        reads.push(bytes);
+        names.push(name);
+    }
+    let rows: Vec<PackedArgRepr> = reads
+        .iter()
+        .zip(scratches.iter_mut())
+        .map(|(read, scratch)| PackedArgRepr {
+            read: read.as_ptr(),
+            scratch: scratch
+                .as_mut()
+                .map_or(std::ptr::null_mut(), Vec::as_mut_ptr),
+            len: read.len(),
+            element: u32::from(scratch.is_some()),
+        })
+        .collect();
+    let mut status = [0u32; 3];
+    for (start, end) in chunks {
+        status = [u32::MAX; 3];
+        // SAFETY: `rows` describes live buffers that outlive the call, with
+        // writable scratch of the same length for every write target.
+        unsafe {
+            (stage.entry())(*start, *end, rows.as_ptr(), rows.len(), status.as_mut_ptr());
+        }
+        if status[abi::STATUS_KIND] != abi::STATUS_OK {
+            break;
+        }
+    }
+    let mut buffers = BTreeMap::new();
+    for (name, scratch) in names.iter().zip(&scratches) {
+        if let (Some(name), Some(bytes)) = (name, scratch) {
+            buffers.insert(name.clone(), bytes.clone());
+        }
+    }
+    Native { status, buffers }
+}
+
+/// The oracle's exact-mode run over a clone of `memory`.
+pub(super) fn oracle(program: &Program, memory: &Memory) -> (Memory, radix_kir_oracle::Execution) {
+    let mut memory = memory.clone();
+    let execution =
+        run(program, &mut memory).unwrap_or_else(|error| panic!("the oracle refused: {error}"));
+    (memory, execution)
+}
+
+pub(super) fn lane_count(program: &Program) -> u32 {
+    let launch = &program.stages[0].launch;
+    let value = |size: &Size| {
+        size.eval(&radix_kir::ExtentBindings::new())
+            .expect("literal")
+    };
+    u32::try_from(value(&launch.workgroup[0]) * value(&launch.grid[0])).expect("small grid")
+}
+
+/// Run `program` natively in `chunks` and in the oracle; every written buffer
+/// is byte-identical and neither faults.
+pub(super) fn assert_matches_oracle(program: &Program, memory: &Memory, chunks: &[(u32, u32)]) {
+    let (expected, execution) = oracle(program, memory);
+    assert_eq!(execution.fault, None, "the oracle faulted");
+    let got = native(program, memory, chunks);
+    assert_eq!(
+        got.status[abi::STATUS_KIND],
+        abi::STATUS_OK,
+        "{:?}",
+        got.status
+    );
+    assert!(!got.buffers.is_empty(), "the program writes nothing");
+    for (name, bytes) in &got.buffers {
+        assert_eq!(
+            bytes,
+            expected.buffer(name).expect("bound").bytes(),
+            "buffer `{name}` differs from the oracle"
+        );
+    }
+}
+
+pub(super) fn f32_buffer(values: &[f32]) -> Buffer {
+    Buffer::from_f32(values)
+}
+
+fn f32_ramp(n: usize) -> Vec<f32> {
+    (0..n).map(|i| (i as f32) * 0.37 - 1.9).collect()
+}
+
+fn whole(program: &Program) -> [(u32, u32); 1] {
+    [(0, lane_count(program))]
+}
+
+// ---- float lanes ---------------------------------------------------------------
+
+#[test]
+fn a_guarded_lane_copy_with_fma_matches_the_oracle_across_chunks() {
+    let mut k = KernelBuilder::new("axpy");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::F32, Access::Read);
+    let y = k.buffer("y", ScalarType::F32, Access::Read);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let a = k.scalar("a", ScalarType::F32);
+    let n = k.extent(&out, 0);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    k.if_then(lt(i.clone(), n), |k| {
+        let v = fma(a, x.load(i.clone()), y.load(i.clone()));
+        k.store(out.at(i), v);
+    });
+    let program = one_stage(k.finish(), grid(12));
+    let memory = Memory::new()
+        .with_buffer("x", f32_buffer(&f32_ramp(10)))
+        .with_buffer(
+            "y",
+            f32_buffer(&f32_ramp(10).iter().rev().copied().collect::<Vec<_>>()),
+        )
+        .with_buffer("out", Buffer::zeroed(ScalarType::F32, 10))
+        .with_extent("out", 0, 10)
+        .with_scalar("a", Value::F32(2.5));
+    // The CPU engine's chunks: one whole run and two uneven pieces agree.
+    assert_matches_oracle(&program, &memory, &[(0, 12)]);
+    assert_matches_oracle(&program, &memory, &[(0, 5), (5, 12)]);
+    assert_matches_oracle(&program, &memory, &[(0, 1), (1, 7), (7, 7), (7, 12)]);
+}
+
+#[test]
+fn float_arithmetic_comparison_and_math_match_the_oracle() {
+    let mut k = KernelBuilder::new("floats");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::F32, Access::Read);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let flags = k.buffer("flags", ScalarType::U32, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let v = k.bind(x.load(i.clone()));
+    let scaled = k.bind(div(
+        add(mul(v.clone(), lit_f32(1.5)), lit_f32(0.25)),
+        lit_f32(3.0),
+    ));
+    let mixed = k.bind(add(
+        add(
+            math1(MathFn::Sqrt, math1(MathFn::Abs, scaled.clone())),
+            math1(MathFn::Floor, scaled.clone()),
+        ),
+        add(
+            math1(MathFn::Ceil, scaled.clone()),
+            math1(MathFn::Trunc, scaled.clone()),
+        ),
+    ));
+    let transcendental = k.bind(add(
+        add(math1(MathFn::Exp, v.clone()), math1(MathFn::Sin, v.clone())),
+        add(
+            math1(MathFn::Tanh, v.clone()),
+            math1(MathFn::Cos, v.clone()),
+        ),
+    ));
+    let logs = k.bind(add(
+        math1(
+            MathFn::Log,
+            add(math1(MathFn::Abs, v.clone()), lit_f32(1.0)),
+        ),
+        math1(
+            MathFn::Rsqrt,
+            add(math1(MathFn::Abs, v.clone()), lit_f32(0.5)),
+        ),
+    ));
+    k.store(out.at(i.clone()), add(add(mixed, transcendental), logs));
+    let picked = select(gt(v.clone(), lit_f32(0.0)), lit_u32(7), lit_u32(9));
+    let ordered = select(ge(v.clone(), lit_f32(0.0)), lit_u32(100), lit_u32(0));
+    k.store(flags.at(i), add(picked, ordered));
+    let program = one_stage(k.finish(), grid(8));
+    let memory = Memory::new()
+        .with_buffer("x", f32_buffer(&f32_ramp(8)))
+        .with_buffer("out", Buffer::zeroed(ScalarType::F32, 8))
+        .with_buffer("flags", Buffer::zeroed(ScalarType::U32, 8));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+#[test]
+fn f64_lanes_and_float_precision_changes_at_the_store_match_the_oracle() {
+    let mut k = KernelBuilder::new("wide");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::F64, Access::Read);
+    let narrow = k.buffer("narrow", ScalarType::F32, Access::Write);
+    let wide = k.buffer("wide", ScalarType::F64, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let v = k.bind(mul(x.load(i.clone()), lit_f64(1.0e10)));
+    k.store(narrow.at(i.clone()), v.clone());
+    k.store(wide.at(i), math1(MathFn::Sqrt, v));
+    let program = one_stage(k.finish(), grid(4));
+    let values: Vec<u8> = [0.1f64, 2.0, 3.3333333333, 12345.678]
+        .iter()
+        .flat_map(|x| x.to_le_bytes())
+        .collect();
+    let memory = Memory::new()
+        .with_buffer("x", Buffer::from_bytes(ScalarType::F64, values))
+        .with_buffer("narrow", Buffer::zeroed(ScalarType::F32, 4))
+        .with_buffer("wide", Buffer::zeroed(ScalarType::F64, 4));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+#[test]
+fn bf16_cells_widen_on_load_and_round_to_nearest_even_on_store() {
+    let mut k = KernelBuilder::new("bf16");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::Bf16, Access::Read);
+    let wide = k.buffer("wide", ScalarType::F32, Access::Write);
+    let back = k.buffer("back", ScalarType::Bf16, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let v = k.bind(mul(x.load(i.clone()), lit_f32(1.1)));
+    k.store(wide.at(i.clone()), v.clone());
+    k.store(back.at(i), v);
+    let program = one_stage(k.finish(), grid(8));
+    let values: Vec<u8> = (0..8u16)
+        .flat_map(|i| (0x3f80 + i * 0x31).to_le_bytes())
+        .collect();
+    let memory = Memory::new()
+        .with_buffer("x", Buffer::from_bytes(ScalarType::Bf16, values))
+        .with_buffer("wide", Buffer::zeroed(ScalarType::F32, 8))
+        .with_buffer("back", Buffer::zeroed(ScalarType::Bf16, 8));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+// ---- integers and store policies ----------------------------------------------
+
+#[test]
+fn integer_arithmetic_is_exact_and_floors_like_the_oracle() {
+    let mut k = KernelBuilder::new("ints");
+    k.lane_domain();
+    let a = k.buffer("a", ScalarType::I32, Access::Read);
+    let b = k.buffer("b", ScalarType::I32, Access::Read);
+    let quotient = k.buffer("quotient", ScalarType::I32, Access::Write);
+    let rest = k.buffer("rest", ScalarType::I32, Access::Write);
+    let bits = k.buffer("bits", ScalarType::I32, Access::Write);
+    let shifts = k.buffer("shifts", ScalarType::I32, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let x = k.bind(a.load(i.clone()));
+    let y = k.bind(b.load(i.clone()));
+    k.store(quotient.at(i.clone()), div(x.clone(), y.clone()));
+    k.store(rest.at(i.clone()), rem(x.clone(), y.clone()));
+    k.store(
+        bits.at(i.clone()),
+        bit_xor(
+            bit_or(bit_and(x.clone(), y.clone()), bit_not(x.clone())),
+            neg(y.clone()),
+        ),
+    );
+    k.store(
+        shifts.at(i),
+        add(
+            shl(x.clone(), lit_u32(3)),
+            shr(sub(x, lit_i32(100)), lit_u32(2)),
+        ),
+    );
+    let program = one_stage(k.finish(), grid(8));
+    let xs = [7i32, -7, 7, -7, 100, -100, 0, 1_000_000];
+    let ys = [2i32, 2, -2, -2, 7, -7, 5, -3];
+    let memory = Memory::new()
+        .with_buffer("a", Buffer::from_i32(&xs))
+        .with_buffer("b", Buffer::from_i32(&ys))
+        .with_buffer("quotient", Buffer::zeroed(ScalarType::I32, 8))
+        .with_buffer("rest", Buffer::zeroed(ScalarType::I32, 8))
+        .with_buffer("bits", Buffer::zeroed(ScalarType::I32, 8))
+        .with_buffer("shifts", Buffer::zeroed(ScalarType::I32, 8));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+#[test]
+fn store_policies_and_conversions_match_the_oracle() {
+    let mut k = KernelBuilder::new("policies");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::I32, Access::Read);
+    let f = k.buffer("f", ScalarType::F32, Access::Read);
+    let saturated = k.buffer("saturated", ScalarType::I8, Access::Write);
+    let wrapped = k.buffer("wrapped", ScalarType::U8, Access::Write);
+    let to_int = k.buffer("to_int", ScalarType::I32, Access::Write);
+    let to_float = k.buffer("to_float", ScalarType::F32, Access::Write);
+    let to_u8 = k.buffer("to_u8", ScalarType::U8, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let v = k.bind(x.load(i.clone()));
+    let g = k.bind(f.load(i.clone()));
+    k.store_with(
+        saturated.at(i.clone()),
+        v.clone(),
+        AccessWidth::W1,
+        StorePolicy::Saturating,
+    );
+    k.store_with(
+        wrapped.at(i.clone()),
+        v.clone(),
+        AccessWidth::W1,
+        StorePolicy::Wrapping,
+    );
+    k.store(
+        to_int.at(i.clone()),
+        convert_with(
+            g.clone(),
+            ScalarType::I32,
+            StorePolicy::Saturating,
+            Rounding::NearestEven,
+        ),
+    );
+    k.store(to_float.at(i.clone()), convert(v, ScalarType::F32));
+    k.store(
+        to_u8.at(i),
+        convert_with(
+            g,
+            ScalarType::U8,
+            StorePolicy::Saturating,
+            Rounding::NearestEven,
+        ),
+    );
+    let program = one_stage(k.finish(), grid(8));
+    let xs = [0i32, 5, -5, 127, 128, -129, 300, -70000];
+    let fs = [0.0f32, 2.9, -2.9, 1e12, -1e12, f32::NAN, 255.9, 300.0];
+    let memory = Memory::new()
+        .with_buffer("x", Buffer::from_i32(&xs))
+        .with_buffer("f", f32_buffer(&fs))
+        .with_buffer("saturated", Buffer::zeroed(ScalarType::I8, 8))
+        .with_buffer("wrapped", Buffer::zeroed(ScalarType::U8, 8))
+        .with_buffer("to_int", Buffer::zeroed(ScalarType::I32, 8))
+        .with_buffer("to_float", Buffer::zeroed(ScalarType::F32, 8))
+        .with_buffer("to_u8", Buffer::zeroed(ScalarType::U8, 8));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+#[test]
+fn raw_bits_act_at_their_width() {
+    let mut k = KernelBuilder::new("bits");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::B8, Access::Read);
+    let flipped = k.buffer("flipped", ScalarType::B8, Access::Write);
+    let moved = k.buffer("moved", ScalarType::B8, Access::Write);
+    let order = k.buffer("order", ScalarType::U32, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let v = k.bind(x.load(i.clone()));
+    k.store(flipped.at(i.clone()), bit_not(v.clone()));
+    k.store(
+        moved.at(i.clone()),
+        shl(v.clone(), add(thread_x(), lit_u32(5))),
+    );
+    let pivot = lit_int(ScalarType::B8, 0x80);
+    k.store(order.at(i), select(ge(v, pivot), lit_u32(1), lit_u32(0)));
+    let program = one_stage(k.finish(), grid(8));
+    let memory = Memory::new()
+        .with_buffer(
+            "x",
+            Buffer::from_bytes(
+                ScalarType::B8,
+                vec![0, 1, 0x7f, 0x80, 0xff, 0x55, 0xaa, 0x10],
+            ),
+        )
+        .with_buffer("flipped", Buffer::zeroed(ScalarType::B8, 8))
+        .with_buffer("moved", Buffer::zeroed(ScalarType::B8, 8))
+        .with_buffer("order", Buffer::zeroed(ScalarType::U32, 8));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+// ---- control flow, wide access and the window ----------------------------------
+
+#[test]
+fn counted_loops_uncounted_loops_and_early_return_match_the_oracle() {
+    let mut k = KernelBuilder::new("control");
+    k.lane_domain();
+    let out = k.buffer("out", ScalarType::I32, Access::Write);
+    let steps = k.buffer("steps", ScalarType::U32, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    k.if_then(ge(i.clone(), lit_u32(7)), KernelBuilder::return_);
+    let acc = k.var(ScalarType::I32, lit_i32(0));
+    k.for_range(
+        lit_u32(0),
+        add(i.clone(), lit_u32(3)),
+        Size::lit(2),
+        |k, j| {
+            k.assign(acc, add(acc.get(), mul(j, lit_i32(3))));
+        },
+    );
+    let count = k.var(ScalarType::U32, lit_u32(0));
+    k.loop_(|k| {
+        k.assign(count, add(count.get(), lit_u32(1)));
+        k.if_then(
+            ge(count.get(), add(i.clone(), lit_u32(2))),
+            KernelBuilder::break_,
+        );
+    });
+    k.store(out.at(i.clone()), acc.get());
+    k.store(steps.at(i), count.get());
+    let program = one_stage(k.finish(), grid(8));
+    let memory = Memory::new()
+        .with_buffer("out", Buffer::from_i32(&[-1; 8]))
+        .with_buffer("steps", Buffer::from_u32(&[99; 8]));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+#[test]
+fn select_is_lazy_so_the_untaken_load_never_faults() {
+    let mut k = KernelBuilder::new("lazy");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::F32, Access::Read);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let n = k.extent(&x, 0);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let inside = lt(i.clone(), n.clone());
+    let value = select(inside.clone(), x.load(i.clone()), lit_f32(-1.0));
+    let both = expr::and(inside, gt(x.load(i.clone()), lit_f32(0.0)));
+    k.store(out.at(i), select(both, value, lit_f32(-2.0)));
+    let program = one_stage(k.finish(), grid(8));
+    let memory = Memory::new()
+        .with_buffer("x", f32_buffer(&[1.0, -1.0, 2.0, 3.0, -4.0]))
+        .with_extent("x", 0, 5)
+        .with_buffer("out", Buffer::zeroed(ScalarType::F32, 8));
+    // The oracle would fault on `x[i]` past the end; only the guarded path is
+    // compared natively, over the lanes that exist.
+    let got = native(&program, &memory, &[(0, 5)]);
+    assert_eq!(got.status[abi::STATUS_KIND], abi::STATUS_OK);
+    let out: Vec<f32> = got.buffers["out"][..20]
+        .chunks(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    assert_eq!(out, [1.0, -2.0, 2.0, 3.0, -2.0]);
+}
+
+#[test]
+fn wide_loads_and_stores_extract_and_dot_match_the_oracle() {
+    use radix_kir::param::AlignFact;
+    let mut k = KernelBuilder::new("wide_access");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::F32, Access::Read);
+    let y = k.buffer("y", ScalarType::F32, Access::Read);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let dots = k.buffer("dots", ScalarType::F32, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let base = k.bind(mul(i.clone(), lit_u32(4)));
+    let a = k.bind(expr::load_wide(
+        x.at(base.clone()),
+        AccessWidth::W4,
+        AlignFact::Element,
+    ));
+    let b = k.bind(expr::load_wide(
+        y.at(base.clone()),
+        AccessWidth::W4,
+        AlignFact::Element,
+    ));
+    k.store_with(
+        out.at(base),
+        add_vectors(&a, &b),
+        AccessWidth::W1,
+        StorePolicy::Plain,
+    );
+    k.store(dots.at(i), expr::dot(a, b, AccessWidth::W4));
+    let program = one_stage(k.finish(), grid(4));
+    let memory = Memory::new()
+        .with_buffer("x", f32_buffer(&f32_ramp(16)))
+        .with_buffer(
+            "y",
+            f32_buffer(
+                &f32_ramp(16)
+                    .iter()
+                    .map(|v| v * 2.0 - 1.0)
+                    .collect::<Vec<_>>(),
+            ),
+        )
+        .with_buffer("out", Buffer::zeroed(ScalarType::F32, 16))
+        .with_buffer("dots", Buffer::zeroed(ScalarType::F32, 4));
+    let got = native(&program, &memory, &whole(&program));
+    assert_eq!(
+        got.status[abi::STATUS_KIND],
+        abi::STATUS_OK,
+        "{:?}",
+        got.status
+    );
+    let x = f32_ramp(16);
+    let y: Vec<f32> = x.iter().map(|v| v * 2.0 - 1.0).collect();
+    let dots: Vec<f32> = got.buffers["dots"]
+        .chunks(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    for lane in 0..4 {
+        // Ascending fused multiply-adds from the first product.
+        let first = x[lane * 4] * y[lane * 4];
+        let expected = (1..4).fold(first, |acc, k| {
+            x[lane * 4 + k].mul_add(y[lane * 4 + k], acc)
+        });
+        assert_eq!(dots[lane], expected, "lane {lane}");
+    }
+    let out: Vec<f32> = got.buffers["out"]
+        .chunks(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    for lane in 0..4 {
+        assert_eq!(out[lane * 4], x[lane * 4] + y[lane * 4]);
+    }
+}
+
+/// `a + b` over the first lanes of two vectors (a wide store of a scalar sum
+/// is not allowed, so the test stores lane 0).
+fn add_vectors(a: &radix_kir::Expr, b: &radix_kir::Expr) -> radix_kir::Expr {
+    add(expr::extract(a.clone(), 0), expr::extract(b.clone(), 0))
+}
+
+#[test]
+fn a_partition_window_offsets_the_lane_and_stops_at_its_end() {
+    let mut k = KernelBuilder::new("windowed");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::F32, Access::Read);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let window = k.range("window");
+    let first = k.bind(expr::extract(window.clone(), 0));
+    let end = k.bind(expr::extract(window, 1));
+    let position = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let at = k.bind(add(first, position));
+    k.if_then(lt(at.clone(), end), |k| {
+        k.store(out.at(at.clone()), mul(x.load(at), lit_f32(2.0)));
+    });
+    let target = Target::cranelift();
+    let mut p = ProgramBuilder::new("t", &target, KernelTier::Default);
+    p.stage(k.finish(), grid(8));
+    p.span(radix_kir::StageSpan::SplitLanes {
+        range: "window".into(),
+        lanes: Size::lit(16),
+        owned: vec![radix_kir::OwnedWrite {
+            target: radix_kir::WriteTarget::Buffer("out".into()),
+            bytes_per_unit: Size::lit(4),
+            total_bytes: Size::lit(64),
+        }],
+    });
+    let program = p.build();
+    let memory = Memory::new()
+        .with_buffer("x", f32_buffer(&f32_ramp(16)))
+        .with_buffer("out", Buffer::zeroed(ScalarType::F32, 16))
+        // The second partition: lanes 8..16 of the logical grid, only 12 exist.
+        .with_range("window", 8, 12);
+    assert_matches_oracle(&program, &memory, &[(0, 3), (3, 8)]);
+    let got = native(&program, &memory, &whole(&program));
+    let out: Vec<f32> = got.buffers["out"]
+        .chunks(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    assert!(out[..8].iter().all(|v| *v == 0.0), "{out:?}");
+    assert!(out[12..].iter().all(|v| *v == 0.0), "{out:?}");
+    assert_ne!(out[8], 0.0);
+}
+
+// ---- faults and statuses ---------------------------------------------------------
+
+#[test]
+fn an_explicit_fault_reports_the_lowest_lane_and_stops_the_chunk() {
+    let mut k = KernelBuilder::new("faults");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::I32, Access::Read);
+    let out = k.buffer("out", ScalarType::I32, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let v = k.bind(x.load(i.clone()));
+    k.if_then(lt(v.clone(), lit_i32(0)), |k| k.fault(7, None));
+    k.store(out.at(i), mul(v, lit_i32(10)));
+    let program = one_stage(k.finish(), grid(8));
+    let memory = Memory::new()
+        .with_buffer("x", Buffer::from_i32(&[1, 2, 3, -4, 5, -6, 7, 8]))
+        .with_buffer("out", Buffer::from_i32(&[0; 8]));
+    let (expected, execution) = oracle(&program, &memory);
+    let report = execution.fault.expect("the oracle faults");
+    assert_eq!(report.lane, 3);
+    let got = native(&program, &memory, &whole(&program));
+    assert_eq!(got.status, [abi::STATUS_RECOVERABLE, 3, 7]);
+    // The lanes before the fault wrote; the chunk stopped there.
+    assert_eq!(
+        &got.buffers["out"][..12],
+        &expected.buffer("out").unwrap().bytes()[..12]
+    );
+    assert_eq!(&got.buffers["out"][12..], &[0u8; 20]);
+    // A later chunk of the same launch is not reached.
+    let chunked = native(&program, &memory, &[(0, 2), (2, 5), (5, 8)]);
+    assert_eq!(chunked.status, [abi::STATUS_RECOVERABLE, 3, 7]);
+}
+
+#[test]
+fn a_trapping_store_and_a_zero_divisor_are_fatal_arithmetic_at_their_lane() {
+    let mut k = KernelBuilder::new("traps");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::I32, Access::Read);
+    let d = k.buffer("d", ScalarType::I32, Access::Read);
+    let out = k.buffer("out", ScalarType::U8, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let q = k.bind(div(x.load(i.clone()), d.load(i.clone())));
+    k.store_with(out.at(i), q, AccessWidth::W1, StorePolicy::Trapping);
+    let program = one_stage(k.finish(), grid(4));
+    let fits = Memory::new()
+        .with_buffer("x", Buffer::from_i32(&[10, 20, 30, 40]))
+        .with_buffer("d", Buffer::from_i32(&[1, 2, 3, 4]))
+        .with_buffer("out", Buffer::zeroed(ScalarType::U8, 4));
+    assert_matches_oracle(&program, &fits, &whole(&program));
+
+    let too_big = fits
+        .clone()
+        .with_buffer("x", Buffer::from_i32(&[10, 20, 3000, 40]));
+    let (_, execution) = oracle(&program, &too_big);
+    assert_eq!(execution.fault.expect("oracle traps").lane, 2);
+    let got = native(&program, &too_big, &whole(&program));
+    assert_eq!(got.status, [abi::STATUS_FATAL, 2, abi::FATAL_ARITHMETIC]);
+
+    let by_zero = fits.with_buffer("d", Buffer::from_i32(&[1, 0, 3, 4]));
+    let (_, execution) = oracle(&program, &by_zero);
+    assert_eq!(execution.fault.expect("oracle faults").lane, 1);
+    let got = native(&program, &by_zero, &whole(&program));
+    assert_eq!(got.status, [abi::STATUS_FATAL, 1, abi::FATAL_ARITHMETIC]);
+}
+
+#[test]
+fn an_index_outside_its_buffer_is_fatal_bounds_before_any_access() {
+    let mut k = KernelBuilder::new("bounds");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::F32, Access::Read);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    k.store(out.at(i.clone()), x.load(sub(i, lit_i32(1))));
+    let program = one_stage(k.finish(), grid(4));
+    let memory = Memory::new()
+        .with_buffer("x", f32_buffer(&[1.0, 2.0, 3.0]))
+        .with_buffer("out", Buffer::zeroed(ScalarType::F32, 4));
+    let got = native(&program, &memory, &whole(&program));
+    // Lane 0 reads x[-1]; lane 4 would read x[3], past the end.
+    assert_eq!(got.status, [abi::STATUS_FATAL, 0, abi::FATAL_BOUNDS]);
+    let memory = memory.with_buffer("x", f32_buffer(&[1.0, 2.0]));
+    let shifted = {
+        let mut k = KernelBuilder::new("bounds_tail");
+        k.lane_domain();
+        let x = k.buffer("x", ScalarType::F32, Access::Read);
+        let out = k.buffer("out", ScalarType::F32, Access::Write);
+        let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+        k.store(out.at(i.clone()), x.load(i));
+        one_stage(k.finish(), grid(4))
+    };
+    let got = native(&shifted, &memory, &whole(&shifted));
+    assert_eq!(got.status, [abi::STATUS_FATAL, 2, abi::FATAL_BOUNDS]);
+}
+
+#[test]
+fn a_short_argument_array_is_fatal_before_anything_is_read() {
+    let mut k = KernelBuilder::new("short");
+    k.lane_domain();
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    k.store(out.at(i), lit_f32(1.0));
+    let program = one_stage(k.finish(), grid(4));
+    let stage = compile_lane_stage(&program, &Target::cranelift(), 0).unwrap();
+    let mut status = [0u32; 3];
+    // SAFETY: zero rows are declared, so nothing is dereferenced.
+    unsafe { (stage.entry())(0, 4, std::ptr::null(), 0, status.as_mut_ptr()) };
+    assert_eq!(
+        status,
+        [abi::STATUS_FATAL, abi::LANE_NONE, abi::FATAL_BOUNDS]
+    );
+}
+
+// ---- the printer seam ------------------------------------------------------------
+
+#[test]
+fn the_printer_returns_clif_text_and_one_binding_per_slot() {
+    let mut k = KernelBuilder::new("copy.me");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::F32, Access::Read);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let n = k.extent(&out, 0);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    k.if_then(lt(i.clone(), n), |k| k.store(out.at(i.clone()), x.load(i)));
+    let program = one_stage(k.finish(), grid(4));
+    let target = Target::cranelift();
+    let printed = ClifPrinter.print(&program, &target).expect("prints");
+    let text = printed.artifact.text().expect("text");
+    assert!(text.contains("function"), "{text}");
+    assert_eq!(printed.stages[0].entry, "kir_copy_me");
+    let slots: Vec<u32> = printed.stages[0].bindings.iter().map(|b| b.slot).collect();
+    assert_eq!(slots, [0, 1, 2]);
+}
+
+fn refused(kernel: radix_kir::Kernel) -> String {
+    let program = one_stage(kernel, grid(4));
+    let target = Target::cranelift();
+    match ClifPrinter.print(&program, &target) {
+        Err(error) => error.to_string(),
+        Ok(_) => panic!("the printer admitted a construct outside the subset"),
+    }
+}
+
+#[test]
+fn constructs_outside_the_subset_are_refused_by_name() {
+    // A fault detail has no word in the CPU status record.
+    let mut k = KernelBuilder::new("detail");
+    k.fault(1, Some(lit_u32(5)));
+    assert!(refused(k.finish()).contains("fault detail"), "detail");
+
+    // A u64 value.
+    let mut k = KernelBuilder::new("wide_ints");
+    let out = k.buffer("out", ScalarType::U32, Access::Write);
+    k.store(
+        out.at(lit_u32(0)),
+        convert(expr::lit_u64(5), ScalarType::U32),
+    );
+    let message = refused(k.finish());
+    assert!(message.contains("u64"), "{message}");
+
+    // An erf.
+    let mut k = KernelBuilder::new("erf");
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    k.store(out.at(lit_u32(0)), math1(MathFn::Erf, lit_f32(1.0)));
+    assert!(refused(k.finish()).contains("erf"), "erf");
+
+    // A float to bf16 conversion as a value.
+    let mut k = KernelBuilder::new("toward");
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    k.store(
+        out.at(lit_u32(0)),
+        convert_with(
+            lit_i32(3),
+            ScalarType::F32,
+            StorePolicy::Plain,
+            Rounding::TowardZero,
+        ),
+    );
+    assert!(refused(k.finish()).contains("toward_zero"), "toward_zero");
+
+    // A barrier.
+    let mut k = KernelBuilder::new("barrier");
+    k.barrier();
+    assert!(refused(k.finish()).contains("barrier"), "barrier");
+
+    // A shared array.
+    let mut k = KernelBuilder::new("shared");
+    k.shared("tile", ScalarType::F32, Size::lit(4));
+    assert!(refused(k.finish()).contains("shared"), "shared");
+
+    // A launch with more than one dimension.
+    let k = KernelBuilder::new("grid2");
+    let launch = Launch {
+        workgroup: [Size::lit(4), Size::lit(2), Size::lit(1)],
+        grid: [Size::lit(1), Size::lit(1), Size::lit(1)],
+    };
+    let program = one_stage(k.finish(), launch);
+    let error = ClifPrinter
+        .print(&program, &Target::cranelift())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("more than one dimension"), "{error}");
+}
+
+#[test]
+fn another_target_kind_is_not_implemented_and_an_invalid_program_is_invalid() {
+    use radix_kir::printer::PrintError;
+    let metal = Target::metal();
+    let mut k = KernelBuilder::new("copy");
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    k.store(out.at(lit_u32(0)), lit_f32(1.0));
+    let mut p = ProgramBuilder::new("t", &metal, KernelTier::Default);
+    p.stage(k.finish(), Launch::linear(Size::lit(1), Size::lit(1)));
+    let error = ClifPrinter.print(&p.build(), &metal).unwrap_err();
+    assert!(
+        matches!(&error, PrintError::NotImplemented { feature, printer: "clif" } if feature.contains("metal")),
+        "{error:?}"
+    );
+
+    let target = Target::cranelift();
+    let mut k = KernelBuilder::new("bad");
+    k.break_();
+    let program = one_stage(k.finish(), Launch::linear(Size::lit(1), Size::lit(1)));
+    assert!(matches!(
+        ClifPrinter.print(&program, &target),
+        Err(PrintError::Invalid(_))
+    ));
+}
