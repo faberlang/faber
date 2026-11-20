@@ -106,6 +106,9 @@ impl Lane<'_, '_> {
                 }
                 Ok(Val::scalar(elem, acc))
             }
+            Expr::PackedLoad { .. } => Err(unsupported("packed loads")),
+            Expr::IntDot { .. } => Err(unsupported("integer dot")),
+            Expr::FloatFromBits { .. } => Err(unsupported("float from bits")),
             Expr::MulHi(a, b) => {
                 let (a, b) = (self.expr(a)?, self.expr(b)?);
                 let Some(ty) = a.scalar_type() else {
