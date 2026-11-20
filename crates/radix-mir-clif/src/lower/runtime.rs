@@ -81,7 +81,10 @@ impl FunctionLower<'_, '_> {
             // A copied tensor is independent storage: a plain handle copy would
             // alias every element write through the other name.
             self.call_runtime(&abi::device::TENSOR_DUPLICATE, &[value])?
-        } else if matches!(rep, Rep::List | Rep::Record | Rep::Map | Rep::Set) {
+        } else if matches!(
+            rep,
+            Rep::List | Rep::Record | Rep::Map | Rep::Set | Rep::Opt
+        ) {
             let tag = self
                 .builder
                 .ins()

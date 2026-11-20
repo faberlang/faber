@@ -53,6 +53,8 @@ pub(super) fn cap_int(table: &TypeTable, ty: MirType) -> bool {
         resolve(table, ty.semantic_id()),
         Type::Primitive(Primitive::Numerus)
             | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64 | NumericWidth::U64)
+            // A saturating 64-bit successor at its maximum is an exact value its store clamps.
+            | Type::SaturatingWord(NumericWidth::I64)
     )
 }
 
@@ -158,6 +160,17 @@ fn exact_u64_consumer(
         radix_mir::visit::MirVisitor::visit_operand(&mut recovery, operand);
     }
     !recovery.hit
+}
+
+/// Whether a runtime call is a checked store of a `u64` into a `u64` slot (`c ↑`).
+fn u64_store_convert(table: &TypeTable, call: &radix_mir::MirRuntimeCall) -> bool {
+    let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+        return false;
+    };
+    conversion.store.is_some()
+        && call.args.len() == 1
+        && is_u64_sized(table, conversion.source_ty)
+        && is_u64_sized(table, conversion.target_ty)
 }
 
 /// Whether a type is the sized `u64`, whose exact value needs more than the `i64` carrier.
@@ -828,12 +841,12 @@ pub(super) fn wide_temps(
                         // Exact integer-list sums remain wide until a subsequent typed store
                         // applies the declaration's checked overflow diagnostic.
                         let exact_sum = exact_integer_list_sum(table, function, call);
-                        removed.extend(
-                            destination
-                                .as_ref()
-                                .and_then(temp_of)
-                                .filter(|id| !bit_pattern_dests.contains(id) && !exact_sum),
-                        );
+                        // A checked `u64` store keeps the exact carrier, so a successor past
+                        // `i64::MAX` (`c ↑`) reaches its slot whole.
+                        let exact_store = u64_store_convert(table, call);
+                        removed.extend(destination.as_ref().and_then(temp_of).filter(|id| {
+                            !bit_pattern_dests.contains(id) && !exact_sum && !exact_store
+                        }));
                     }
                     MirStatementKind::Construct { destination, .. } => {
                         removed.extend(temp_of(destination));

@@ -741,6 +741,9 @@ impl TypeChecker<'_> {
         span: radix_lexer::Span,
         expected: Option<TypeId>,
     ) -> TypeId {
+        // A float or bits literal stored into an optional (`f32 ∪ none ← 0.0`) takes the
+        // member's width, as it does for the plain slot.
+        let member = expected.and_then(|slot| self.optional_member(slot));
         match lit {
             HirLiteral::Int(value) => {
                 if let Some(slot) = expected
@@ -748,7 +751,15 @@ impl TypeChecker<'_> {
                 {
                     return self.bits_literal_type(Some(*value), width, slot, span);
                 }
-                if let Some(float_ty) = self.expected_float_slot_type(expected) {
+                if let Some(slot) = member
+                    && let Some(width) = self.bits_width_of(slot)
+                {
+                    return self.bits_literal_type(Some(*value), width, slot, span);
+                }
+                if let Some(float_ty) = self
+                    .expected_float_slot_type(expected)
+                    .or_else(|| self.expected_float_slot_type(member))
+                {
                     return self.integer_constant_in_float_slot(*value, float_ty, span);
                 }
                 if let Some(decimal_ty) = self.expected_decimal_slot_type(expected) {
@@ -808,13 +819,17 @@ impl TypeChecker<'_> {
             }
             HirLiteral::Float(_) => self
                 .expected_float_slot_type(expected)
+                .or_else(|| self.expected_float_slot_type(member))
                 .unwrap_or_else(|| self.float_type()),
             // Exact digit text, rather than the rounded floating payload,
             // determines whether a decimal-width literal fits its scaled carrier.
             HirLiteral::FloatText { text, value } => {
                 if let Some(ty) = self.expected_decimal_literal_type(expected, *text, span) {
                     ty
-                } else if let Some(float_ty) = self.expected_float_slot_type(expected) {
+                } else if let Some(float_ty) = self
+                    .expected_float_slot_type(expected)
+                    .or_else(|| self.expected_float_slot_type(member))
+                {
                     // A written float outside the slot's finite range must
                     // not silently become an infinite value at the chosen width.
                     if self.check_float_literal_range(float_ty, *value, span) {
@@ -870,6 +885,15 @@ impl TypeChecker<'_> {
         }
         self.number_literal_out_of_range(span);
         self.error_type
+    }
+
+    /// The member of an optional slot (`T ∪ none`), resolved through inference.
+    fn optional_member(&self, slot: TypeId) -> Option<TypeId> {
+        let slot = self.resolve_inferred_type(slot);
+        match self.types.get(slot) {
+            Type::Option(inner) => Some(*inner),
+            _ => None,
+        }
     }
 
     /// Resolve an expected bare/sized `fractus` or policy-float slot.

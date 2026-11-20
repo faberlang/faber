@@ -181,7 +181,51 @@ impl FunctionLower<'_, '_> {
         {
             return self.tuple_or_interval_text(value, ty.semantic_id());
         }
+        if rep == Rep::Opt
+            && let Ok(ty) = self.operand_type(operand)
+            && let Some(step) = self.optional_interval_step(ty.semantic_id())
+        {
+            return self.optional_interval_text(value, step);
+        }
         self.render_text_in(value, rep, narrow, dynamic)
+    }
+
+    /// The step of an `interval ∪ none` type, whose present value shows as its construction form.
+    fn optional_interval_step(&self, ty: TypeId) -> Option<radix_types::IndexId> {
+        let Type::Option(inner) = resolve(self.state.input.types, ty) else {
+            return None;
+        };
+        match resolve(self.state.input.types, *inner) {
+            Type::Intervallum(_, step) => Some(*step),
+            _ => None,
+        }
+    }
+
+    /// Render an optional interval: `none` when absent, else the interval's construction form.
+    fn optional_interval_text(
+        &mut self,
+        optional: Value,
+        step: radix_types::IndexId,
+    ) -> Lowered<Value> {
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let payload = self
+            .call_runtime(&abi::OPT_BITS_OR, &[optional, zero])?
+            .ok_or_else(|| Decline::new("optional interval payload"))?;
+        let present = self.builder.ins().icmp(IntCC::NotEqual, payload, zero);
+        let shown = self.builder.create_block();
+        let absent = self.builder.create_block();
+        let join = self.builder.create_block();
+        let pointer = self.state.pointer;
+        self.builder.append_block_param(join, pointer);
+        self.builder.ins().brif(present, shown, &[], absent, &[]);
+        self.builder.switch_to_block(shown);
+        let text = self.interval_text(payload, step)?;
+        self.builder.ins().jump(join, &[text.into()]);
+        self.builder.switch_to_block(absent);
+        let none = self.text_literal(b"none")?;
+        self.builder.ins().jump(join, &[none.into()]);
+        self.builder.switch_to_block(join);
+        Ok(self.builder.block_params(join)[0])
     }
 
     /// Render a semantic tuple or integer interval carried by the same runtime list handle.
@@ -502,6 +546,17 @@ impl FunctionLower<'_, '_> {
                 self.builder.ins().call(
                     reference,
                     &[self.arena.expect("arena entry parameter"), stream, value],
+                );
+            }
+            Rep::Opt
+                if let Ok(ty) = self.operand_type(argument)
+                    && let Some(step) = self.optional_interval_step(ty.semantic_id()) =>
+            {
+                let text = self.optional_interval_text(value, step)?;
+                let reference = self.runtime_ref(&abi::PRINT_TEXT)?;
+                self.builder.ins().call(
+                    reference,
+                    &[self.arena.expect("arena entry parameter"), stream, text],
                 );
             }
             Rep::Opt => {

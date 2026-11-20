@@ -438,6 +438,11 @@ impl FunctionBuilder<'_> {
         match self.types.get(target) {
             Type::Struct(def_id) => {
                 let def_id = *def_id;
+                // A struct value already of the target type (`Plain { n = 5 } ∷ Plain`) has no
+                // entries of its own to construct from: it is the value.
+                if entries.is_none() && source.ty == Some(target) {
+                    return self.lower_expr_value(source);
+                }
                 self.lower_verte_struct(def_id, target, entries, expr)
             }
             Type::Record(field_tys) => {
