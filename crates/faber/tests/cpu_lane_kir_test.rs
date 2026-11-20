@@ -203,3 +203,38 @@ main args args {
     let form = kir["not_yet"][0]["form"].as_str().expect("form");
     assert!(form.contains("unsigned product"), "{kir}");
 }
+
+/// A record built in the lane (field writes, a nested record, an integer field) runs through KIR
+/// on the CPU device, scalarized to one variable per field. The old native path has no record
+/// locals, so the kernel runs only through KIR.
+#[test]
+fn a_record_local_in_a_lane_kernel_launches_through_kir() {
+    let case = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/acceptance/kir-lane-records");
+    let directory = tempfile::tempdir().expect("create stats directory");
+    let stats = directory.path().join("stats.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "cpu", "--stats-file"])
+        .arg(&stats)
+        .arg(&case)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout={stdout:?} stderr={stderr:?}"
+    );
+    assert!(
+        stdout.ends_with("7.0\n15.0\n43.0\n147.0\n"),
+        "stdout={stdout:?}"
+    );
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
+    let kir = &artifact["device"]["kir"];
+    let launches = kir["launches"].as_array().expect("KIR launches");
+    assert_eq!(launches.len(), 1, "{kir}");
+    assert_eq!(launches[0]["target"], "cranelift", "{kir}");
+    assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
+}
