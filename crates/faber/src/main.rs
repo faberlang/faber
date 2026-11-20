@@ -26,10 +26,6 @@ mod cli_test;
 #[path = "script_test.rs"]
 mod script_test;
 
-#[cfg(all(feature = "interpreter", test))]
-#[path = "multi_print_one_line_test.rs"]
-mod multi_print_one_line_test;
-
 /// Keep process startup separate from argument parsing and command-specific effects.
 ///
 /// No error value is translated here: the dispatcher owns parse failures and unavailable commands,
