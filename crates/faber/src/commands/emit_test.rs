@@ -70,8 +70,7 @@ fn emit_command(input: &Path, target: Target) -> EmitCommand {
     feature = "hir-rust",
     feature = "hir-fhir",
     feature = "mir-metal",
-    feature = "mir-wasm",
-    feature = "mir-llvm"
+    feature = "mir-wasm"
 ))]
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
@@ -101,10 +100,6 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
                     "wasm-text",
                     "2956878dd4c5b69e85cd59af03ba924e955ac3780d9116375504bf27dd367117",
                 ),
-                (
-                    "llvm-host",
-                    "553ffb3c6d6320961154789d46c13fff3ffe7d500e49b7244182bf444264610f",
-                ),
             ],
         ),
         (
@@ -126,10 +121,6 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
                 (
                     "wasm-text",
                     "df6d4b618a9775a4535f9fe6c923fb225d8456b3580b6980fc10f07a52f79c32",
-                ),
-                (
-                    "llvm-host",
-                    "b33e51d64abf808c7acc798fe63f0a031eb9f552ae01b41e49c755596845e483",
                 ),
             ],
         ),

@@ -82,8 +82,6 @@ mod host_factory;
 mod host_run;
 #[cfg(feature = "hir-rust")]
 mod library_link;
-#[cfg(feature = "mir-llvm")]
-mod llvm_host;
 mod locale;
 mod manifest;
 /// Package MIR preparation and runner-facing orchestration.
@@ -194,13 +192,6 @@ pub use go_build::go_program::cmd_run_go;
 pub(crate) use go_build::{GoBuildLayout, emit_go_module, invoke_go_build_default};
 #[cfg(feature = "run")]
 pub use host_run::{run_c as cmd_run_c, run_python as cmd_run_python, run_swift as cmd_run_swift};
-#[cfg(feature = "mir-llvm")]
-/// LLVM host toolchain discovery, runtime archives, building, and execution owned by `llvm_host`.
-pub use llvm_host::{
-    LlvmHostBuild, LlvmHostProfile, build_host_program, build_host_program_in, compile_nvvm_to_ptx,
-    discover_llvm_host_toolchain, ensure_llvm_runtime_archive, ensure_llvm_runtime_archive_in,
-    host_llvm_target_triple, host_triple_for, llvm_program::cmd_run_llvm_host,
-};
 /// Manifest device inputs owned by `manifest`.
 pub(crate) use manifest::manifest_device_inputs;
 /// Manifest reader-locale selection owned by `manifest`.
@@ -304,7 +295,6 @@ fn is_mir_backed_target(target: Target) -> bool {
         Target::MirStepper
             | Target::MirWasm
             | Target::MirLlvm
-            | Target::MirLlvmHost
             | Target::MirClif
             | Target::MirMetal
             | Target::MirWgsl

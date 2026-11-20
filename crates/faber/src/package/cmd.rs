@@ -50,7 +50,6 @@ use super::package_host_selection_diagnostic;
 #[cfg(any(feature = "hir-rust", feature = "hir-ts"))]
 use super::read_manifest;
 #[cfg(feature = "mir-llvm")]
-use super::{LlvmHostProfile, build_host_program_in};
 use super::{MANIFEST_FILE, config_with_locale};
 
 /// Adapt compiler-discovered layouts to the command's output-directory policy.
@@ -458,32 +457,6 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         println!("{}", artifact.package_path.display());
         #[cfg(feature = "hir-fhir")]
         return;
-    }
-
-    // Native LLVM builds must use their own verification/linking path, not generated Rust
-    // or a fallback source compiler. The builder reports toolchain and runtime failures.
-    if is_package && target == Target::MirLlvmHost {
-        #[cfg(not(feature = "mir-llvm"))]
-        exit_target_feature_unavailable(Target::MirLlvmHost);
-        #[cfg(feature = "mir-llvm")]
-        {
-            let profile = if command.release {
-                LlvmHostProfile::Release
-            } else {
-                LlvmHostProfile::Debug
-            };
-            let build = match build_host_program_in(&config, &input_path, profile, &command.out_dir)
-            {
-                Ok(build) => build,
-                Err(diagnostics) => super::build_recipe::report_and_exit_mode(
-                    &diagnostics,
-                    locale_pack.as_ref(),
-                    command.diagnostic_mode,
-                ),
-            };
-            println!("{}", build.binary_path.display());
-            return;
-        }
     }
 
     // Package Wasm builds emit one package-aware module per unit and print the
@@ -1130,7 +1103,6 @@ pub fn use_package_compiler_with_locale(
                 | Target::MirFmir
                 | Target::MirFmirBinary
                 | Target::HirFhir
-                | Target::MirLlvmHost
                 | Target::MirWasm
                 | Target::MirMetal
         ) {
@@ -1203,7 +1175,7 @@ pub fn use_package_compiler_for_build_with_locale(
 ///
 /// Rust retains package discovery for a lone file with any declared import, including selective
 /// imports from sibling and `norma:` modules whose emitted `crate::...` paths need package module
-/// assembly. FHIR, Metal text, Wasm text, and LLVM-host retain their direct single-file lane.
+/// assembly. FHIR, Metal text, and Wasm text retain their direct single-file lane.
 /// Explicit `--package`, directories, and manifest inputs retain package routing. All other target
 /// decisions continue through [`use_package_compiler_from_args`].
 pub fn use_package_compiler_for_emit_from_args(
@@ -1215,7 +1187,7 @@ pub fn use_package_compiler_for_emit_from_args(
         let path = super::absolutize_path(std::path::Path::new(&input[0]));
         let direct_file_target = matches!(
             target.as_str(),
-            "rust" | "fhir" | "metal-text" | "wasm-text" | "llvm-host"
+            "rust" | "fhir" | "metal-text" | "wasm-text"
         );
         if direct_file_target
             && !path.is_dir()

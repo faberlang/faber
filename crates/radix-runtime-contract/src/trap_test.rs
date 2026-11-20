@@ -102,7 +102,7 @@ fn the_trap_line_is_error_then_the_text() {
 }
 
 #[test]
-fn llvm_host_failure_messages_match_the_runner_contract() {
+fn conversion_failure_messages_match_the_runner_contract() {
     assert_eq!(
         super::text::TEXTUS_TO_NUMERUS_CONVERSION_FAILED,
         "textus to numerus conversion failed"

@@ -11,7 +11,7 @@
 //! Runtime paths resolve from the build checkout when it still stands beside
 //! the binary (`CARGO_MANIFEST_DIR/../..`, baked at compile time, so a worktree
 //! serves its own runtimes) and from the embedded runtime cache otherwise —
-//! the same preference the LLVM host builder applies to its support sources.
+//! the same preference the other native builders apply to their support sources.
 //! These are the recipes the corpus suites run on (the reference, product and
 //! simulation suites carry no recipe tables of their own). `clif` additionally needs
 //! `scripta/clif-link` and `runtime/clif`, which are not embedded: away from a
@@ -39,7 +39,6 @@ pub(super) const STANDARD_TARGETS: &[&str] = &[
     "ts",
     "python",
     "wasm",
-    "llvm",
     "clif",
     "sexp",
     "c",
@@ -111,7 +110,6 @@ pub(super) fn default_recipe_in(
         },
         "python" => Ok(Some(python_recipe())),
         "wasm" => Ok(Some(wasm_recipe())),
-        "llvm" => Ok(Some(llvm_recipe())),
         "sexp" => Ok(Some(sexp_recipe())),
         "roundtrip" => Ok(Some(shell(None).with_mode("roundtrip"))),
         "mir" => Ok(Some(shell(None).with_mode("mir"))),
@@ -346,18 +344,6 @@ fn wasm_recipe() -> SuiteTarget {
     recipe.extension = Some("wat".to_owned());
     recipe.build = args(&["wat2wasm", "{source}", "-o", "{artifact}"]);
     recipe.run = args(&["wasmtime", "run", "--invoke", "incipit", "{artifact}"]);
-    recipe
-}
-
-/// LLVM: the product build (`faber build -t llvm-host`) emits, verifies and
-/// links one native program per input and prints it; the lane runs that
-/// program. No hand-written emit-and-link recipe.
-fn llvm_recipe() -> SuiteTarget {
-    let mut recipe = shell(None);
-    recipe.emit = Some("llvm-host".to_owned());
-    recipe.extension = Some("ll".to_owned());
-    recipe.product = true;
-    recipe.run = args(&["{artifact}"]);
     recipe
 }
 

@@ -4762,38 +4762,6 @@ help = "hãy kiểm tra danh tính worker, loại thiết bị, số lượng ph
 message = "thao tác thiết bị {code} thất bại: {detail}"
 help = "hãy kiểm tra thông tin về thiết bị, worker, tài nguyên hoặc ngân sách được nêu trước khi thử lại"
 
-[diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
-message = "llvm-host không hỗ trợ máy chủ {arch}-{os}"
-help = "llvm-host chỉ xây dựng gốc trên macOS và Linux aarch64 hoặc x86_64; hãy xây dựng trên máy chủ được hỗ trợ hoặc chọn đích khác"
-
-[diagnostics.PKG001.issues.llvm_host_toolchain_unavailable]
-message = "llvm-host cần bộ công cụ LLVM nhất quán (llvm-as và clang cùng phiên bản): {reason}"
-help = "hãy cài LLVM để llvm-as và clang nằm trong PATH"
-
-[diagnostics.PKG001.issues.llvm_host_runtime_archive_unavailable]
-message = "kho lưu trữ runtime faber-host-llvm không khả dụng ({cause}): {detail}"
-help = "hãy bảo đảm cargo đã được cài và nằm trong PATH và mã nguồn runtime tồn tại, rồi xây dựng lại"
-
-[diagnostics.PKG001.issues.llvm_host_runtime_archive_identity_mismatch]
-message = "kho lưu trữ runtime faber-host-llvm không qua được bước xác minh danh tính: {detail}"
-help = "hãy xóa kho lưu trữ runtime cũ và biên nhận của nó trong thư mục target của runtime, rồi xây dựng lại"
-
-[diagnostics.PKG001.issues.llvm_host_verify_failed]
-message = "llvm-as từ chối mô-đun {path}: {detail}"
-help = "mô-đun LLVM được phát sinh không hợp lệ; hãy báo cáo đây là lỗi trình biên dịch kèm mô-đun"
-
-[diagnostics.PKG001.issues.llvm_host_opt_failed]
-message = "opt thất bại trên mô-đun {path}: {detail}"
-help = "hãy kiểm tra opt đến từ cùng bản cài LLVM với llvm-as và clang"
-
-[diagnostics.PKG001.issues.llvm_host_opt_unavailable]
-message = "bản xây dựng phát hành llvm-host cần công cụ opt nhưng không tìm thấy bên cạnh llvm-as hoặc trong PATH"
-help = "hãy cài opt của LLVM bên cạnh llvm-as hoặc trong PATH, rồi xây dựng lại"
-
-[diagnostics.PKG001.issues.llvm_host_link_failed]
-message = "clang liên kết {path} thất bại: {detail}"
-help = "hãy kiểm tra clang hoạt động và kho lưu trữ runtime khớp với trình biên dịch này; chi tiết là đầu ra của chính clang"
-
 # Device-program failure rows (localized issue families, ruling 2026-10-31):
 # plain source language — the kernel calls and buffers the reader wrote.
 [diagnostics.PKG001.issues.device_dependency_cycle]

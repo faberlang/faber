@@ -43,7 +43,7 @@ pub mod module {
         AnalyzeRequest, AnalyzedModule, ModuleCompileRequest, ModuleImportContract, TargetBindings,
         analyze_source,
     };
-    /// External LLVM tool discovery, verification, and linking from `radix_module::llvm_host`.
+    /// External LLVM tool discovery from `radix_module::llvm_host`.
     /// These helpers can launch tools; they are not the LLVM IR emitter.
     #[cfg(feature = "mir-llvm")]
     pub use radix_module::llvm_host;

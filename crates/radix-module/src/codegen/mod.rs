@@ -544,7 +544,6 @@ fn generate_from_analyzed_with_worker_count_and_options(
         Target::MirStepper
         | Target::MirWasm
         | Target::MirLlvm
-        | Target::MirLlvmHost
         | Target::MirClif
         | Target::MirAmd
         | Target::MirMetal

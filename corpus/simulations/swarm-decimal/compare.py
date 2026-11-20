@@ -40,7 +40,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 GOLD = os.path.join(HERE, "reference", "golden")
 NAME = "swarm-decimal"
 FULL_TICKS = 500
-TARGETS = ["runner", "rust", "go", "ts", "python", "llvm-host", "clif", "wasm"]
+TARGETS = ["runner", "rust", "go", "ts", "python", "clif", "wasm"]
 # `device-reference|cpu|metal` run the device package (`device/`) with `faber run --device`;
 # `device-cpu-N` selects an explicit CPU worker count. These are not in the default set.
 SNAPS = (0, 100, 500)
@@ -127,7 +127,7 @@ def execute(faber, target, d, tmp, timeout, threads=None):
     if target == "runner":
         rc, so, se, t = sh([faber, "run", d], tmp, timeout)
         return ("ok", so, "", 0.0, t) if rc == 0 else ("run", so, first_error(se), 0.0, t)
-    if target in ("ts", "go", "llvm-host"):
+    if target in ("ts", "go"):
         rc, so, se, t = sh([faber, "run", "--target", target, d], tmp, timeout)
         return ("ok", so, "", 0.0, t) if rc == 0 else ("build", so, first_error(se) if se.strip() else "exit %d, no message" % rc, t, 0.0)
     if target in ("rust", "clif"):

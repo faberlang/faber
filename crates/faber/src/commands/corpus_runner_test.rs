@@ -723,7 +723,7 @@ fn selected_gradient_exemplar_resolves_the_shared_rejection_for_every_target() {
 
     let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference");
     let token = "SEM010:gradient_expression_unsupported";
-    for target in ["c", "clif", "go", "llvm", "python", "rust", "ts", "interpreter"] {
+    for target in ["c", "clif", "go", "python", "rust", "ts", "interpreter"] {
         let loaded = super::load_suite(&suite, target)
             .unwrap_or_else(|error| panic!("{target}: reference suite loads: {error}"));
         let case = loaded

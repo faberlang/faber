@@ -408,7 +408,7 @@ How mature each target is, measured on the corpus (906 programs the suite runs, 
 | Haskell | `haskell` | Haskell source | 91 of 818 single-file programs emit; 33 of those match the runner | official binary |
 | **Systems and native** | | | | |
 | C | `c` | C11 with a header-only runtime | preview: 394 of 818 single-file programs emit; 359 of those match the runner | public |
-| LLVM | `llvm-text`, `llvm-host` | LLVM IR, or a native executable via clang | suite 701 / 905 | official binary |
+| LLVM | `llvm-text` | LLVM IR text (emit only; no native executable lane) | emit only | official binary |
 | WebAssembly | `wasm`, `wasm-text` | WebAssembly text | suite 611 / 905 assemble (no host runtime yet) | official binary |
 | Cranelift | `clif`, `clif-jit` | native objects with no external toolchain, or in-memory code for `faber run` | preview: suite 666 / 876 | public |
 | **GPU kernels** (kernel functions only) | | | | |

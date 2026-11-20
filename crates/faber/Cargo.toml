@@ -82,7 +82,7 @@ faber-leaf = { path = "../faber-leaf" }
 # from an explicit table. `faber build --target clif` still links the archive.
 faber-host-clif = { path = "../../runtime/clif", optional = true }
 
-# Unix advisory locks protect shared llvm-host output and archive materialization.
+# libc: process control and load average (`clif_cases`, `perf`).
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
@@ -101,7 +101,6 @@ radix-hygiene = { path = "../radix-hygiene" }
 
 [features]
 default = ["full-targets", "hir-c", "prebuilt-clif-runtime"]
-prebuilt-llvm-runtime = []
 prebuilt-clif-runtime = []
 full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "run"]
 hir-faber = ["radix/hir-faber", "dep:radix-hir-faber"]

@@ -768,7 +768,7 @@ When asked whether syntax is valid:
 **1.17 command boundaries**
 
 - `check`, `build`, `run`, `test`, `emit`, `format` and `convert` show diagnostic message and help by default; `--no-diagnostics` gives the compact form and the old `--diagnostics` is removed. JSON output is unchanged.
-- `faber run --target go|ts|llvm-host` builds the package and runs it, forwarding arguments, standard streams and the program's status (Go needs its toolchain; TypeScript needs `tsc` and Node; LLVM host needs LLVM tools, and release binaries carry the runtime archive). `--target clif-jit` compiles and runs in memory with the Cranelift language limits; `build` and `emit` refuse it.
+- `faber run --target go|ts` builds the package and runs it, forwarding arguments, standard streams and the program's status (Go needs its toolchain; TypeScript needs `tsc` and Node). `--target clif-jit` compiles and runs in memory with the Cranelift language limits; `build` and `emit` refuse it.
 - `faber run --device cpu --threads N` uses CPU workers (`[device] threads` is the default; `--threads` needs the CPU device); `--device interpreter` is sequential; `--partitions N` requests CPU, Metal or CUDA partitions. `faber check --device cpu|metal|cuda` checks the device image and prints informational `INFO001` advice without running it.
 - Package kernel tests take `--device cpu --threads N` or `--device interpreter`, never Metal or CUDA; the environment selector is `--only-in` (`--solum-in` is retired).
 - `faber format --width N` opts into wrapping (`[format] width = N` is the package default; the flag wins; unwrapped otherwise).

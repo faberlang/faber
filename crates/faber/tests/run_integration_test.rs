@@ -135,7 +135,6 @@ fn targets_run_column_claims_only_the_device_routes_faber_run_launches() {
             "python",
             "c",
             "swift",
-            "llvm-host",
         ]
         .contains(name)),
         "only routes with a `faber run` executor may report run=yes, got {runnable:?}:\n{stdout}"

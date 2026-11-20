@@ -90,20 +90,6 @@ Common flows:
     or no kernel lowers; E_NO_DEVICE_PROGRAM).
     See `faber targets` (metal-text/llvm-text rows).
 
-  Native host executables (llvm-host-parity):
-    faber build --target llvm-host <input>             # native executable
-
-    `llvm-host` is a distinct target name (no alias). Build = shared
-    package-to-LLVM builder (one .ll per unit) + llvm-as verify + pinned
-    `opt -O2` (release) + one clang link against the faber-host-llvm runtime
-    archive; never Rust codegen for the program, never a cc fallback. Artifacts
-    land in target/faber-llvm/{debug|release}/ (modules/, link-manifest.toml,
-    runtime/identity.toml, binary). Compiled artifacts are executed by the
-    target ecosystem, not by faber. Requires a coherent LLVM toolchain
-    (llvm-as + clang, plus opt for release) and a buildable runtime/llvm
-    staticlib (the in-tree faber-host-llvm crate); unsupported host triples
-    fail with a structured diagnostic. `-t llvm-text` stays emit-only (radix emit).
-
   Test selection (test cases run on the runner, not a Cargo harness):
     faber test .
     faber test path/to/file.fab

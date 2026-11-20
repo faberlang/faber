@@ -420,7 +420,6 @@ fn external_target_maps_recipe_names_and_rejects_unknown() {
         ("ts", Target::HirTypeScript),
         ("swift", Target::HirSwift),
         ("wasm", Target::MirWasm),
-        ("llvm", Target::MirLlvm),
         ("clif", Target::MirClif),
         ("sexp", Target::MirSexp),
         ("c", Target::HirC),
@@ -558,17 +557,17 @@ fn package_product_is_classified_against_the_recipe_extension() {
     );
 }
 
-/// The `llvm` lane builds through the product command: a `product = true`
+/// A product lane builds through the product command: a `product = true`
 /// recipe parses, and carries the product build as its one emit-and-link step
 /// (no `prepare`, no hand-written `build`).
 #[test]
 fn product_recipe_parses_and_names_the_product_target() {
     let recipe: crate::commands::corpus::SuiteTarget = toml::from_str(
-        "emit = \"llvm-host\"\nextension = \"ll\"\nproduct = true\nrun = [\"{artifact}\"]\n",
+        "emit = \"clif\"\nextension = \"o\"\nproduct = true\nrun = [\"{artifact}\"]\n",
     )
     .expect("product recipe parses");
     assert!(recipe.product);
-    assert_eq!(recipe.emit.as_deref(), Some("llvm-host"));
+    assert_eq!(recipe.emit.as_deref(), Some("clif"));
     assert!(recipe.prepare.is_empty() && recipe.build.is_empty());
 
     let plain: crate::commands::corpus::SuiteTarget =

@@ -62,31 +62,30 @@ fn assert_scan_host_regions(name: &str) {
         .join("../../corpus/reference/keyword/scan")
         .join(format!("{name}.fab"));
     let source = std::fs::read_to_string(&path).expect("read scan corpus source");
-    for target in [Target::MirLlvm, Target::MirLlvmHost] {
-        let code = llvm_text(
-            compile(
-                &test_session(target),
-                path.to_str().expect("UTF-8 scan corpus path"),
-                &source,
-                ModuleCompileRequest::default(),
-            ),
-            name,
-        );
-        assert!(
-            code.contains(
-                "define void @__faber_prepared_region_1(i64 %extent, i32 %member, ptr %arguments, ptr %result)"
-            ),
-            "{target:?}/{name}: named scan kernels retain their prepared region:\n{code}"
-        );
-        assert!(
-            code.contains("call void @__faber_prepared_region_1(i64 "),
-            "{target:?}/{name}: host calls use the prepared region:\n{code}"
-        );
-        assert!(
-            !code.contains("!nvvm.annotations") && !code.contains("@nucleum device-entry"),
-            "{target:?}/{name}: device bodies stay out of the host module:\n{code}"
-        );
-    }
+    let target = Target::MirLlvm;
+    let code = llvm_text(
+        compile(
+            &test_session(target),
+            path.to_str().expect("UTF-8 scan corpus path"),
+            &source,
+            ModuleCompileRequest::default(),
+        ),
+        name,
+    );
+    assert!(
+        code.contains(
+            "define void @__faber_prepared_region_1(i64 %extent, i32 %member, ptr %arguments, ptr %result)"
+        ),
+        "{target:?}/{name}: named scan kernels retain their prepared region:\n{code}"
+    );
+    assert!(
+        code.contains("call void @__faber_prepared_region_1(i64 "),
+        "{target:?}/{name}: host calls use the prepared region:\n{code}"
+    );
+    assert!(
+        !code.contains("!nvvm.annotations") && !code.contains("@nucleum device-entry"),
+        "{target:?}/{name}: device bodies stay out of the host module:\n{code}"
+    );
 }
 
 #[test]
@@ -247,7 +246,7 @@ fn llvm_host_kernel_frames_keep_the_original_corpus_arguments() {
         let source = std::fs::read_to_string(&path).expect("read kernel corpus case");
         let code = llvm_text(
             compile(
-                &test_session(Target::MirLlvmHost),
+                &test_session(Target::MirLlvm),
                 path.to_str().expect("UTF-8 corpus path"),
                 &source,
                 ModuleCompileRequest::default(),
