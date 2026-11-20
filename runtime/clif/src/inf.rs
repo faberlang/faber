@@ -6,10 +6,10 @@
 //! Arithmetic is exact: `/` and `%` are the floor quotient and remainder, and
 //! only a zero divisor fails.
 
-use super::magnus::{Magnus, MagnusError, Radix};
+use super::magnus::{Magnus, Radix};
 use super::{exact_trap, exit_trap, text_new};
 use crate::arena::ArenaPointer;
-use radix_runtime_contract::trap::TrapKind;
+use radix_runtime_contract::trap::{TrapKind, text as trap_text};
 use std::cmp::Ordering;
 
 fn make(arena: *const super::Arena, value: Magnus) -> *const u8 {
@@ -175,7 +175,20 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_parse(
     }
 }
 
-/// `left op right` for `op` 0 `+`, 1 `-`, 2 `*`, 3 `/`, 4 `%`.
+/// The runner's inclusive result bit ceiling for size-checked `inf` arithmetic.
+const INF_BIT_CEILING: u64 = 1 << 31;
+/// The runner's multiplication-work ceiling in 32-bit limb products.
+const INF_MUL_WORK_CEILING: u64 = 1 << 27;
+
+fn exhausted(operation: &str) -> ! {
+    exact_trap(&format!(
+        "inf size exhausted in {operation}: the value would exceed the runner ceiling of \
+         {INF_BIT_CEILING} bits"
+    ))
+}
+
+/// `left op right` for op 0 `+`, 1 `-`, 2 `*`, 3 `/`, 4 `%`, 5 `&`, 6 `|`,
+/// 7 `^`, 8 left shift, 9 arithmetic right shift.
 ///
 /// # Safety
 ///
@@ -189,22 +202,38 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_binary(
 ) -> *const u8 {
     let (a, b) = unsafe { (big(left), big(right)) };
     let value = match op {
-        0 => a + b,
-        1 => a - b,
-        2 => a * b,
+        0 => {
+            let value = a + b;
+            if value.exceeds_ceiling(INF_BIT_CEILING) {
+                exhausted("addition");
+            }
+            value
+        }
+        1 => {
+            let value = a - b;
+            if value.exceeds_ceiling(INF_BIT_CEILING) {
+                exhausted("subtraction");
+            }
+            value
+        }
+        2 => {
+            let limbs_a = a.bit_len().div_ceil(32);
+            let limbs_b = b.bit_len().div_ceil(32);
+            if limbs_a.saturating_mul(limbs_b) > INF_MUL_WORK_CEILING {
+                exhausted("multiplication");
+            }
+            a.mul_within(b, INF_BIT_CEILING)
+                .unwrap_or_else(|_| exhausted("multiplication"))
+        }
         3 => a
             .div_floor(b)
-            .unwrap_or_else(|_| exact_trap("numerus division failed")),
+            .unwrap_or_else(|_| exact_trap(trap_text::NUMERUS_DIVISION_FAILED)),
         4 => a
             .mod_floor(b)
-            .unwrap_or_else(|_| exact_trap("numerus division failed")),
-        5 => a.shl_by(b).unwrap_or_else(|error| match error {
-            MagnusError::NegativeShift => exact_trap("negative shift count"),
-            _ => exact_trap("inf size exhausted in shift"),
-        }),
-        6 => a
-            .shr_by(b)
-            .unwrap_or_else(|_| exact_trap("negative shift count")),
+            .unwrap_or_else(|_| exact_trap(trap_text::NUMERUS_DIVISION_FAILED)),
+        5 => a.bit_and(b),
+        6 => a.bit_or(b),
+        7 => a.bit_xor(b),
         _ => exact_trap("unsupported inf operation"),
     };
     make(arena, value)
@@ -214,7 +243,7 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_binary(
 ///
 /// # Safety
 ///
-/// `list` is a live runtime list whose elements carry `TAG_INF` handles.
+/// `list` is a live runtime list whose elements carry `TAG_INF` handles or canonical integer payloads.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_list_sum_inf(
     arena: *const super::Arena,
@@ -222,10 +251,16 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sum_inf(
 ) -> *const u8 {
     let mut total = Magnus::zero();
     for &(tag, bits) in &unsafe { super::list_ref(list) }.items {
-        if tag != super::TAG_INF {
-            exact_trap("inf sum element type mismatch");
+        let item = match tag {
+            super::TAG_INT => Magnus::from_i64(bits),
+            super::TAG_U64 => Magnus::from_u64(u64::from_ne_bytes(bits.to_ne_bytes())),
+            super::TAG_INF => unsafe { big(bits as *const u8) }.clone(),
+            _ => exact_trap("inf sum element type mismatch"),
+        };
+        total = &total + &item;
+        if total.exceeds_ceiling(INF_BIT_CEILING) {
+            exhausted("summa");
         }
-        total = &total + unsafe { big(bits as *const u8) };
     }
     make(arena, total)
 }
@@ -244,7 +279,7 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_shift(
 ) -> *const u8 {
     let (value, count) = unsafe { (big(value), big(count)) };
     if count.is_negative() {
-        exact_trap("negative shift count");
+        exact_trap(trap_text::NEGATIVE_SHIFT_COUNT);
     }
     let shifted = match direction {
         0 => {
@@ -279,11 +314,9 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_float(
 ) -> f64 {
     let value = unsafe { big(value) };
     match width {
-        1 | 3 =>
-        {
-            #[allow(clippy::cast_possible_truncation)]
-            f64::from(to_f64_round_to_odd(value) as f32)
-        }
+        1 | 3 => f64::from(f32::from_bits(super::f64_to_f32_bits(to_f64_round_to_odd(
+            value,
+        )))),
         2 => {
             if value
                 .abs()
@@ -447,7 +480,6 @@ pub unsafe extern "C" fn __faber_clif_v1_trap_store_inf(
 }
 
 /// `-value`.
-///
 /// # Safety
 ///
 /// `value` came from this module.
@@ -488,7 +520,6 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_to_bytes(
 /// # Safety
 ///
 /// `list` is a live runtime list of byte cells.
-#[allow(clippy::cast_possible_truncation)] // byte-cell payloads are the raw low eight bits
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_inf_from_bytes(
     arena: *const super::Arena,
@@ -575,6 +606,25 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_to_int(
             super::PARSE_STATUS.store(6, std::sync::atomic::Ordering::Relaxed);
             0
         }
+    }
+}
+
+/// An inf as an unsigned 64-bit value carried in the i64 bit pattern; status 0 means success, 6 means out of range.
+///
+/// # Safety
+///
+/// `value` came from this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_inf_to_u64(
+    _arena: *const super::Arena,
+    value: *const u8,
+) -> i64 {
+    if let Some(integer) = unsafe { big(value) }.to_u64() {
+        super::PARSE_STATUS.store(0, std::sync::atomic::Ordering::Relaxed);
+        i64::from_ne_bytes(integer.to_ne_bytes())
+    } else {
+        super::PARSE_STATUS.store(6, std::sync::atomic::Ordering::Relaxed);
+        0
     }
 }
 

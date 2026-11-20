@@ -216,6 +216,17 @@ impl FunctionBuilder<'_> {
                 .push(MirError::unsupported(expr.span, "binary operator without a MIR primitive"));
             return None;
         };
+        let word_route = self
+            .context
+            .tensor_edge_policies
+            .word_routes
+            .get(&expr.id)
+            .copied();
+        let mir_op = match (mir_op, word_route) {
+            (MirBinOp::Div, Some(route)) => MirBinOp::DivWord(route.width),
+            (MirBinOp::Mod, Some(route)) => MirBinOp::ModWord(route.width),
+            (op, _) => op,
+        };
         // The decimal d64-scale join is the shared comparison join: ordering and the ≅/≈
         // value-equality tiers both widen decimal operands at the d64 carrier before the bool op.
         let (mut lhs_value, mut rhs_value) = if matches!(

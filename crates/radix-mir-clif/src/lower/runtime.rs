@@ -30,10 +30,10 @@ impl FunctionLower<'_, '_> {
             .builder
             .ins()
             .load(types::I64, MemFlagsData::new(), error, 0);
-        let bytes = self
-            .builder
-            .ins()
-            .iadd_imm_s(error, abi::TEXT_HEADER as i64);
+        let bytes = self.builder.ins().iadd_imm_s(
+            error,
+            i64::try_from(abi::TEXT_HEADER).expect("text header fits an immediate"),
+        );
         self.call_runtime(&abi::TRAP, &[bytes, length])?;
         self.builder.ins().trap(TrapCode::unwrap_user(1));
         Ok(())
@@ -133,6 +133,15 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("result representation mismatch"));
         }
         if let Some(value) = value {
+            // Integer runtime ABIs return I64 unless they explicitly supply both halves.
+            // Collection sums can retain an exact I128 destination; adapt the carrier at
+            // that boundary without changing the reduction or narrowing a wide result.
+            let value =
+                if rep == Rep::Int && self.wide_slots.contains(&Self::base_slot(destination)) {
+                    self.widen(value)
+                } else {
+                    value
+                };
             self.define_slot(variable, value);
         }
         Ok(())

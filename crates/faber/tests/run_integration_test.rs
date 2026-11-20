@@ -4459,20 +4459,19 @@ main args args {
 /// `coalesce` fallback on every device, as on the host. The device used to
 /// refuse the zero extent (`geometry_zero_extent`) on `--device cpu` and abort
 /// the process on `--device metal`; the dispatcher now decides at launch from
-/// the run-time extent and stores the fallback. Each device agrees with the
-/// reference, empty (a zero in either axis) and not. The Metal leg skips
+/// the run-time extent and stores the fallback. Each device prints the fixed
+/// expected value, empty (a zero in either axis) and not; the interpreter is not
+/// a leg (ruling 2026-11-12, item 5 restored the fallback). The Metal leg skips
 /// without a Metal device; `FABER_REQUIRE_METAL` makes that a failure.
 #[test]
 fn empty_grid_reduction_returns_its_coalesce_fallback_on_every_device() {
     let package = write_basic_package("empty-grid-reduction", EMPTY_REDUCTION_PACKAGE);
     let path = package.join("src").join("main.fab").display().to_string();
     for (rows, cols, want) in [("0", "5", "7.5"), ("7", "0", "7.5"), ("7", "5", "0.0")] {
-        for device in ["reference", "cpu", "metal"] {
+        for device in ["cpu", "metal"] {
             let (stdout, stderr, status) =
                 run_faber_status(&["run", "--device", device, &path, "--", rows, cols]);
-            let program = if device == "reference" {
-                stdout.as_str()
-            } else if stderr
+            let program = if stderr
                 .lines()
                 .any(|line| line.starts_with("device: selected backend `"))
             {

@@ -69,6 +69,9 @@ pub(crate) struct Function {
     /// Owning genus for a method, or `None` for a top-level function.
     /// The receiver follows the hidden arena when enabled, otherwise it is the first parameter.
     pub(crate) receiver: Option<DefId>,
+    /// Finite async functions use this same result ABI when an await-binding runs them to
+    /// completion. The flag prevents an un-awaited call from being mistaken for its payload.
+    pub(crate) is_async: bool,
 }
 
 /// What fills an argument a call leaves out, per parameter.
@@ -415,6 +418,19 @@ pub(crate) fn file_scope_initializer(value: &Operand, expr: &HirExpression) -> b
 }
 
 impl Emitter<'_> {
+    fn item_annotation_is_ignorable(&self, item: &HirItem, annotation: &HirAnnotation) -> bool {
+        self.ignorable_annotation(annotation)
+            || (matches!(&item.kind, HirItemKind::Struct(_))
+                && self.names.resolve_symbol(annotation.family) == "json")
+            || matches!(
+                &item.kind,
+                HirItemKind::Function(function)
+                    if function.is_async
+                        && !function.is_generator
+                        && matches!(self.names.resolve_symbol(annotation.family), "futura" | "future")
+            )
+    }
+
     /// Collect declarations, register signatures/constants, and emit function bodies.
     ///
     /// Genus layouts precede signature lookup; all signatures precede constants and bodies.
@@ -439,11 +455,10 @@ impl Emitter<'_> {
         for item in &hir.items {
             match &item.kind {
                 HirItemKind::Struct(genus) => {
-                    if let Some(annotation) = item
-                        .annotations
-                        .iter()
-                        .find(|a| !self.ignorable_annotation(a))
-                    {
+                    if let Some(annotation) = item.annotations.iter().find(|a| {
+                        !self.ignorable_annotation(a)
+                            && self.names.resolve_symbol(a.family) != "json"
+                    }) {
                         return Err(self.annotation_refusal(annotation));
                     }
                     self.collect_genus(item.def_id, genus)?;
@@ -472,7 +487,7 @@ impl Emitter<'_> {
             if let Some(annotation) = item
                 .annotations
                 .iter()
-                .find(|a| !(self.ignorable_annotation(a) || cli_ignores_annotations))
+                .find(|a| !(self.item_annotation_is_ignorable(item, a) || cli_ignores_annotations))
             {
                 return Err(self.annotation_refusal(annotation));
             }
@@ -736,7 +751,7 @@ impl Emitter<'_> {
     /// Return a construct-specific refusal for annotations whose semantics cannot be emitted.
     fn annotation_refusal(&self, annotation: &HirAnnotation) -> CodegenError {
         let construct = match self.names.resolve_symbol(annotation.family) {
-            "futura" | "future" => "futura annotation (async functions are not supported)",
+            "futura" | "future" => "futura annotation outside a finite async function",
             _ => "annotation",
         };
         unsupported(construct)
@@ -750,9 +765,9 @@ impl Emitter<'_> {
     /// parameter, including omissions and scalar-pointer posture.
     ///
     /// # Errors
-    /// Rejects generic, async/generator, graphics-stage, command/test functions, missing bodies or return
-    /// types, unsupported parameter classes/modes, nonpointer or void-like error payloads, and
-    /// export-name collisions. Partial claims/requirements survive errors within this pass.
+    /// Rejects generic functions and generators, async methods and failable async functions,
+    /// graphics-stage functions, command/test functions, missing bodies or return types,
+    /// unsupported parameter classes/modes, error-payload representations, and export collisions.
     ///
     /// # Panics
     /// Panics if a parameter, return, or error type references an invalid type-arena ID, or a
@@ -766,8 +781,14 @@ impl Emitter<'_> {
         if !function.type_params.is_empty() {
             return Err(unsupported("generic function"));
         }
-        if function.is_async || function.is_generator {
+        if function.is_generator {
             return Err(unsupported("async or generator function"));
+        }
+        if function.is_async && receiver.is_some() {
+            return Err(unsupported("async method"));
+        }
+        if function.is_async && function.err_ty.is_some() {
+            return Err(unsupported("failable async function"));
         }
         if function.nucleum_fragment || function.is_vertex || function.is_fragment {
             return Err(unsupported("device function"));
@@ -877,6 +898,7 @@ impl Emitter<'_> {
                 ret,
                 err,
                 receiver,
+                is_async: function.is_async,
                 cli_param,
             },
         );

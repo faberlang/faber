@@ -35,7 +35,7 @@ locale = "en"
 @ public
 kernel floornum<size N>(tensor<f32, [N]> qs, mut tensor<i32, [N]> cells) → void {
     for from qs at [i] thread lane let q {
-        cells[[i]] ← (q ↦ i32 via Floor ⊥ 0)
+        cells[[i]] ← q ↦ i32 via Floor ⊥ 0
     }
 }
 

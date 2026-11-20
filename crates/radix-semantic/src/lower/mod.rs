@@ -366,6 +366,7 @@ impl<'a> Lowerer<'a> {
                 guard_si_ids: Vec::new(),
                 elige_expr_ids: Vec::new(),
                 glyph_ids: Vec::new(),
+                coalesce_each_ids: Vec::new(),
                 radical_quarta_ids: Vec::new(),
                 numeric_twin_ids: Vec::new(),
                 empty_dense_ids: Vec::new(),
@@ -1576,6 +1577,15 @@ fn lowering_issue_args_from_message(message: &str) -> Vec<DiagnosticArg> {
         crate::FIGURA_UNKNOWN_INDEX_MSG => issue_args("figura_unknown_index"),
         crate::FIGURA_TYPE_PARAM_IN_INDEX_MSG => issue_args("figura_type_param_in_index"),
         crate::FIGURA_NOT_INDEX_PARAM_MSG => issue_args("figura_not_index_param"),
+        crate::numeric_width::WidthLowerIssue::RANGED_LIST_BOUND_NOT_CONSTANT => {
+            issue_args(crate::numeric_width::WidthLowerIssue::RANGED_LIST_BOUND_NOT_CONSTANT)
+        }
+        crate::numeric_width::WidthLowerIssue::RANGED_LIST_EMPTY => {
+            issue_args(crate::numeric_width::WidthLowerIssue::RANGED_LIST_EMPTY)
+        }
+        crate::numeric_width::WidthLowerIssue::RANGED_LIST_BOUND_NEGATIVE => {
+            issue_args(crate::numeric_width::WidthLowerIssue::RANGED_LIST_BOUND_NEGATIVE)
+        }
         crate::figura::FIGURA_LIFT_SHAPE_MSG => issue_args("size_shape_outside_call_args"),
         crate::VECTOR_WIDTH_SINGLE_DIM_MSG => issue_args("vector_width_single_dim"),
         crate::MATRIX_SHAPE_TWO_DIM_MSG => issue_args("matrix_shape_two_dim"),

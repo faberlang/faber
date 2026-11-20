@@ -34,7 +34,7 @@ impl FunctionLower<'_, '_> {
             self.read_projected(&container)?
         };
         let value = if rep == Rep::Float {
-            self.round_float_cell(value, cell_ty)
+            self.round_float_cell(value, cell_ty)?
         } else {
             value
         };
@@ -100,7 +100,7 @@ impl FunctionLower<'_, '_> {
                 if handle_rep != Rep::Record {
                     return Err(Decline::new("variant field of a non-enum"));
                 }
-                let (position, _) = self.variant_slot(*variant, *field)?;
+                let (position, _) = self.variant_slot_for_type(container_ty, *variant, *field)?;
                 let position = self.builder.ins().iconst(
                     types::I64,
                     i64::try_from(position).map_err(|_| Decline::new("field index"))?,

@@ -168,6 +168,8 @@ quilibet = "أي"
 argmaxima = "فهرس_الأكبر"
 argminima = "فهرس_الأصغر"
 prima = "الأول"
+# Element-wise coalesce modifier (`vel singula v`): fill each none cell.
+singula = "فرادى"
 # Sort expression surface (`ordinata via Dir ex source`).
 ordinata = "رتب"
 ascendens = "تصاعدي"
@@ -1833,6 +1835,18 @@ help = "أصلح عقد CLI annotation قبل emit runnable CLI code"
 [diagnostics.SEM010]
 message = "عدم تطابق في النوع"
 help = "اجعل نوع التعبير مطابقا للنوع المتوقع"
+
+[diagnostics.SEM010.issues.tensor_coalesce_requires_each]
+message = "يعمل {vel} على القيمة كاملة، والموتر لا يكون {nihil} أبدًا"
+help = "استخدم `{vel} {singula} v` لملء خلايا الموتر التي قيمتها {nihil}"
+
+[diagnostics.SEM010.issues.coalesce_each_requires_tensor]
+message = "يملأ {vel} {singula} خلايا موتر قد تكون خلاياه {nihil}"
+help = "استخدم {vel} العادي مع قيمة قد تكون هي نفسها {nihil}"
+
+[diagnostics.SEM010.issues.reducta_group_cells_may_be_empty]
+message = "يترك {maxima} أو {minima} المجمّع دلوًا بلا قيمة إذا لم يصله أي عنصر"
+help = "املأ الدلاء الفارغة بـ `{vel} {singula} v`، أو صرّح بأن خلايا النتيجة من النوع `T ∪ {nihil}`"
 
 [diagnostics.SEM010.issues.sort_ref_requires_map]
 message = "`ref` يفرز مفاتيح خريطة، لذا يجب أن يكون المصدر خريطة"
@@ -3911,6 +3925,166 @@ help = "استدع method عامة من `{owner}` بدلا منه"
 message = "`{member}` يُكتب عبر union تعلن members فيه visibility مختلفة: {detail}"
 help = "علن `{member}` بـ visibility نفسها على كل member في union"
 
+[diagnostics.SEM064]
+message = "مهيئ `{praefixum}` غير صالح"
+help = "اجعل كتلة وقت البناء حسابًا نقيًا يعيد قيمة حرفية."
+
+[diagnostics.SEM064.issues.praefixum_outside_constant]
+message = "لا يُسمح بـ `{praefixum}` إلا كمهيئ ثابت"
+help = "اجعل كتلة وقت البناء حسابًا نقيًا يعيد قيمة حرفية."
+
+[diagnostics.SEM064.issues.praefixum_captures_local]
+message = "يقرأ مهيئ `{praefixum}` لـ `{name}` المتغير المحلي المحيط `{captured}`"
+help = "اجعل كتلة وقت البناء حسابًا نقيًا يعيد قيمة حرفية."
+
+[diagnostics.SEM064.issues.praefixum_type_parameter]
+message = "يعتمد مهيئ `{praefixum}` لـ `{name}` على وسيط النوع `{param}`"
+help = "اجعل كتلة وقت البناء حسابًا نقيًا يعيد قيمة حرفية."
+
+[diagnostics.SEM064.issues.praefixum_forbidden]
+message = "يصل مهيئ `{praefixum}` لـ `{name}` إلى الأثر المحظور `{effect}`"
+help = "اجعل كتلة وقت البناء حسابًا نقيًا يعيد قيمة حرفية."
+
+[diagnostics.SEM064.issues.praefixum_failed]
+message = "فشل تقييم `{praefixum}` لـ `{name}` وقت البناء: {message}"
+help = "اجعل كتلة وقت البناء حسابًا نقيًا يعيد قيمة حرفية."
+
+[diagnostics.SEM064.issues.praefixum_step_limit]
+message = "لم ينته مهيئ `{praefixum}` لـ `{name}` خلال {limit} خطوة"
+help = "اجعل كتلة وقت البناء حسابًا نقيًا يعيد قيمة حرفية."
+
+[diagnostics.SEM064.issues.praefixum_no_result]
+message = "انتهى مهيئ `{praefixum}` لـ `{name}` دون قيمة"
+help = "اجعل كتلة وقت البناء حسابًا نقيًا يعيد قيمة حرفية."
+
+[diagnostics.SEM064.issues.praefixum_result_not_literal]
+message = "لا يملك ناتج `{praefixum}` لـ `{name}` صيغة حرفية"
+help = "اجعل كتلة وقت البناء حسابًا نقيًا يعيد قيمة حرفية."
+
+[diagnostics.SEM064.issues.praefixum_unsupported]
+message = "يتعذر تشغيل `{praefixum}` لـ `{name}` وقت البناء: {detail}"
+help = "اجعل كتلة وقت البناء حسابًا نقيًا يعيد قيمة حرفية."
+
+[diagnostics.SEM064.issues.praefixum_import_unavailable]
+message = "يصل مهيئ `{praefixum}` لـ `{name}` إلى الاستيراد `{callee}` غير المتاح للتقييم وقت البناء"
+help = "اجعل كتلة وقت البناء حسابًا نقيًا يعيد قيمة حرفية."
+
+[diagnostics.WARN018]
+message = "سلسلة طويلة من وصل النصوص؛ استخدم قالب نص"
+help = "استخدم قالب نص (\"…§…\"(args)) بدل سلسلة وصل طويلة."
+
+[diagnostics.WARN018.issues.prefer_string_template]
+message = "سلسلة طويلة من وصل النصوص؛ استخدم قالب نص"
+help = "استخدم قالب نص (\"…§…\"(args)) بدل سلسلة وصل طويلة."
+
+[diagnostics.WARN019]
+message = "متغيرات `mut` المحلية غير مستحبة؛ استخدم وسيط `mut`"
+help = "صرّح بالاستعارة الحصرية كوسيط `mut` بدل متغير محلي."
+
+[diagnostics.WARN019.issues.mut_local]
+message = "متغيرات `mut` المحلية غير مستحبة؛ استخدم وسيط `mut`"
+help = "صرّح بالاستعارة الحصرية كوسيط `mut` بدل متغير محلي."
+
+[diagnostics.WARN021]
+message = "يحجب الربط علامة المجموعة الفارغة"
+help = "اختر اسم ربط آخر عند الحاجة إلى علامة المجموعة الفارغة."
+
+[diagnostics.WARN021.issues.empty_marker_shadowing]
+message = "يحجب الربط علامة المجموعة الفارغة"
+help = "اختر اسم ربط آخر عند الحاجة إلى علامة المجموعة الفارغة."
+
+[diagnostics.WARN021.issues.value_literal_shadowing]
+message = "يحجب الربط القيمة الحرفية `{keyword}`"
+help = "اختر اسم ربط آخر عند الحاجة إلى القيمة الحرفية `{keyword}`."
+
+[diagnostics.WARN022]
+message = "فهرسة `textus` غير المحدودة تجتاز UTF-8 وقد تفشل مع محارف غير ASCII"
+help = "حوّل إلى `textus<{magnitudo} N>` للفهرسة O(1)، أو كرر على المحارف."
+
+[diagnostics.WARN022.issues.unbounded_textus_index]
+message = "فهرسة `textus` غير المحدودة تجتاز UTF-8 وقد تفشل مع محارف غير ASCII"
+help = "حوّل إلى `textus<{magnitudo} N>` للفهرسة O(1)، أو كرر على المحارف."
+
+[diagnostics.WARN023]
+message = "اختبار النوع يذكر `{type}` غير الموجود ضمن `{union}`"
+help = "ضيّق النوع بعضو يعلنه union أو صحح النوع المختبَر."
+
+[diagnostics.WARN023.issues.type_test_member_absent]
+message = "اختبار النوع يذكر `{type}` غير الموجود ضمن `{union}`"
+help = "ضيّق النوع بعضو يعلنه union أو صحح النوع المختبَر."
+
+[diagnostics.WARN025]
+message = "لا يشترك `{union}` في أعضاء؛ لا يُستخدم إلا للتخزين حتى تضييق النوع"
+help = "ضيّق النوع باستخدام `{est}`/`{discerne}` قبل الوصول إلى عضو."
+
+[diagnostics.WARN025.issues.union_no_common_members]
+message = "لا يشترك `{union}` في أعضاء؛ لا يُستخدم إلا للتخزين حتى تضييق النوع"
+help = "ضيّق النوع باستخدام `{est}`/`{discerne}` قبل الوصول إلى عضو."
+
+[diagnostics.WARN026]
+message = "تواقيع الطريقة `{method}` مختلفة بين أعضاء `{union}`"
+help = "وحّد تواقيع الأعضاء أو أعد تسمية الطريقة."
+
+[diagnostics.WARN026.issues.union_method_signature_shadowed]
+message = "تواقيع الطريقة `{method}` مختلفة بين أعضاء `{union}`"
+help = "وحّد تواقيع الأعضاء أو أعد تسمية الطريقة."
+
+[diagnostics.WARN027]
+message = "تجاوزت الدالة ميزانية التعقيد"
+help = "قسّم الدالة أو ارفع ميزانية التعقيد لهذا الفحص."
+
+[diagnostics.WARN027.issues.complexity_budget_exceeded]
+message = "تجاوزت الدالة ميزانية التعقيد"
+help = "قسّم الدالة أو ارفع ميزانية التعقيد لهذا الفحص."
+
+[diagnostics.WARN028]
+message = "تعليق `{annotation}` على العضو زائد؛ الأعضاء عامة افتراضيًا"
+help = "احذف التعليق؛ الأعضاء عامة افتراضيًا."
+
+[diagnostics.WARN028.issues.redundant_member_publica]
+message = "تعليق `{annotation}` على العضو زائد؛ الأعضاء عامة افتراضيًا"
+help = "احذف التعليق؛ الأعضاء عامة افتراضيًا."
+
+[diagnostics.WARN029]
+message = "تعذر التحقق من شمولية هذا التطابق"
+help = "أضف فرع `{ceterum}` أو قسّم المطابقة كي يمكن فحص الأنماط."
+
+[diagnostics.WARN029.issues.coverage_unchecked]
+message = "تعذر التحقق من شمولية هذا التطابق"
+help = "أضف فرع `{ceterum}` أو قسّم المطابقة كي يمكن فحص الأنماط."
+
+[diagnostics.WARN030]
+message = "الشرطة السفلية في بداية `{name}` تخالف أسلوب Faber"
+help = "احذف `_` الأولية؛ التصريحات العليا غير المعلمة خاصة أصلًا."
+
+[diagnostics.WARN030.issues.leading_underscore]
+message = "الشرطة السفلية في بداية `{name}` تخالف أسلوب Faber"
+help = "احذف `_` الأولية؛ التصريحات العليا غير المعلمة خاصة أصلًا."
+
+[diagnostics.WARN031]
+message = "قد يخزن `{type}.{field}` قيمة قابلة للإغلاق داخل دورة مراجع"
+help = "استدعِ `close()` صراحة أو اكسر دورة المراجع."
+
+[diagnostics.WARN031.issues.closable_in_cycle]
+message = "قد يخزن `{type}.{field}` قيمة قابلة للإغلاق داخل دورة مراجع"
+help = "استدعِ `close()` صراحة أو اكسر دورة المراجع."
+
+[diagnostics.WARN032]
+message = "المعامل `{parameter}` هو معرّف lane للنواة `{kernel}` فقط لأنه آخر `u32`"
+help = "اربط إحداثي التكرار بـ `{apud}` في حلقة `{filum}`."
+
+[diagnostics.WARN032.issues.positional_lane_param]
+message = "المعامل `{parameter}` هو معرّف lane للنواة `{kernel}` فقط لأنه آخر `u32`"
+help = "اربط إحداثي التكرار بـ `{apud}` في حلقة `{filum}`."
+
+[diagnostics.WARN033]
+message = "تعذر إثبات أن فهرس النواة ضمن النطاق، لذلك يبقى مفحوصًا"
+help = "حوّل الفهرس إلى `x ↦ 0 ‥ N` لإثبات نطاقه أو اقرأ باستخدام `get`."
+
+[diagnostics.WARN033.issues.unproven_kernel_index]
+message = "تعذر إثبات أن فهرس النواة ضمن النطاق، لذلك يبقى مفحوصًا"
+help = "حوّل الفهرس إلى `x ↦ 0 ‥ N` لإثبات نطاقه أو اقرأ باستخدام `get`."
+
 [llm]
 system_prompt_snippet = "Emit Arabic reader-locale Faber using Arabic keywords for declarations, control flow, loops, returns, booleans, common primitive types, and list/map collections. Keep Faber glyph syntax unchanged and keep source in logical order. عندما يحتوي النص على علامة اقتباس (\" أو ')، اكتبه باستخدام «…»: لا تحتاج علامات الاقتباس المعقوفة إلى أي تهريب."
 exemplars = ["./exemplars/salve-munde.ar.fab"]
@@ -4025,6 +4199,8 @@ forma = "أعد_التشكيل"
 addita_bias = "مضاف_الانحياز"
 matmul = "ضرب_المصفوفات"
 media = "المتوسط"
+maxima = "قيمة_العظمى"
+minima = "قيمة_الصغرى"
 reple = "املأ"
 crea = "أنشئ"
 planata = "سطح"
@@ -4912,3 +5088,4 @@ help = 'أزل قيمة `{vel}`؛ فهذا الخيار متاح فقط لاخت
 [diagnostics.SEM010.issues.reducta_identity_type_mismatch]
 message = 'قيمة `{vel}` لا تطابق نوع نتيجة الاختزال'
 help = 'استخدم قيمة `{vel}` من نوع نتيجة الاختزال.'
+

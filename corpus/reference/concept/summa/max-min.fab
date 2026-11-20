@@ -1,16 +1,16 @@
 +++ toml
 term = "summa"
 kind = "concept"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "apud_clause", "fixum_decl", "redde_stmt", "expression", "incipit_stmt", "literal"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "apud_clause", "fixum_decl", "range_expr", "redde_stmt", "expression", "incipit_stmt", "literal"]
 category = "reduction"
-summary = "Maximum/minimum reducta over shaped tensors with optional coordinates, coalesce identities and nihil on empty."
-syntax = "reduce via max from <tensor> [at [i]] [coalesce <identity>] | reduce via min from <tensor> [at [i]] [coalesce <identity>]"
+summary = "Maximum/minimum reductions over shaped tensors: fixed non-empty shapes return values; an empty source returns none."
+syntax = "reduce via max from <tensor> [at [i]] | reduce via min from <tensor> [at [i]]"
 related = ["summa", "tensor", "nihil"]
 locale = "en"
 
 +++ faber
 # =============================================================================
-# max/min — shaped tensor extrema with caller-stated empty identity
+# max/min — shaped tensor extrema and optional empty results
 # =============================================================================
 #
 # What this teaches:
@@ -18,17 +18,15 @@ locale = "en"
 #     dedicated reductions, not configuration flags on `reduce via sum from`.
 #   • Binderless default — omit `at [...]` when the operand needs no index.
 #   • Static shape — a non-empty `tf32[4]` result is plain `f32`.
-#   • Caller identity — `coalesce` accepts a runtime value when the shape may
-#     be empty; the language does not invent a maximum or minimum identity.
-#   • Empty lookup — a zero-length tensor returns `null` when no identity is
-#     stated, so a caller that needs `f32` must state `coalesce` explicitly.
+#   • Empty source — max/min over a possibly empty shape return `f32 ∪ none`.
+#   • No fallback clause — use a statically non-empty shape when a plain
+#     extremum is required.
 #
 # Common mistakes:
 #   • hand-rolling a max loop instead of using the dedicated reduction form
-#   • treating `coalesce` as a declaration default rather than the empty-result
-#     identity at the call site
+#   • using a zero-length source where the consumer requires a plain number
 #
-# See also: summa, tensor, null, coalesce
+# See also: summa, tensor, null
 # =============================================================================
 
 fn max_static(tf32[4] values) → f32 {
@@ -38,23 +36,19 @@ fn max_static(tf32[4] values) → f32 {
 
 # The `at`-binder is for bodies that use the index.
 fn max_scaled(tf32[4] row, tf32[4] scale) → f32 {
-    let f32 result ← reduce via max from (row ⊙ scale) coalesce 0.0
+    let f32 result ← reduce via max from row at [i] let s {
+        return s * scale[[i]]
+    }
     return result
 }
 
-fn min_with_identity(tf32[4] values, f32 floor) → f32 {
-    let f32 result ← reduce via min from values at [i] coalesce floor
+fn min_static(tf32[4] values) → f32 {
+    let f32 result ← reduce via min from values at [i]
     return result
 }
 
-fn max_dynamic<size Figura>(tensor<f32, Figura> values, f32 fallback) → f32 {
-    let f32 result ← reduce via max from values at [i] coalesce fallback
-    return result
-}
-
-fn max_empty() → f32 {
-    let tf32[0] values ← empty
-    let f32 result ← reduce via max from values at [i] coalesce -∞
+fn max_empty() → f32 ∪ none {
+    let f32 ∪ none result ← reduce via max from 0 ‥ 0 let k { return k ↦ f32 }
     return result
 }
 
@@ -62,14 +56,14 @@ fn max_empty() → f32 {
 #   4.0
 #   1.0
 #   4.0
-#   -inf
+#   none
 
 main {
     let list<f32> flat ← [4.0, 1.0, 3.0, 2.0]
     let tf32[4] values ← flat ↦ tensor<f32, [4]>
     let tf32[4] scale ← [1.0, 1.0, 1.0, 1.0] ↦ tensor<f32, [4]>
     print max_static(values)
-    print min_with_identity(values, 99.0)
+    print min_static(values)
     print max_scaled(values, scale)
     print max_empty()
 }
@@ -78,4 +72,4 @@ main {
 4.0
 1.0
 4.0
--inf
+none

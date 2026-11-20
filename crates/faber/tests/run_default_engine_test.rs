@@ -106,6 +106,15 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+fn with_empty_entry(source: &Path) -> (tempfile::TempDir, PathBuf) {
+    let workspace = tempfile::tempdir().expect("scratch source workspace");
+    let executable = workspace.path().join("entry.fab");
+    let mut contents = fs::read_to_string(source).expect("read source fixture");
+    contents.push_str("\nmain {}\n");
+    fs::write(&executable, contents).expect("write executable source fixture");
+    (workspace, executable)
+}
+
 const DECLINED_PROGRAM: &str = r#"
 fn count_items(channel s) → int {
     mut int n ← 0
@@ -499,12 +508,24 @@ fn kernel_free_files_and_packages_run_in_host_mode_under_explicit_devices() {
 fn kernel_declaring_inputs_keep_the_device_route() {
     let source = root().join("corpus/reference/kernel/cuda/addita-proof.fab");
     let plain = outcome(faber().arg("run").arg(&source));
-    // Whole-tensor addition now has a compiled CPU body; the explicit device route
-    // must succeed without an interpreter admission note.
-    let jit = outcome(
+    let entryless_jit = outcome(
         faber()
             .args(["run", "--target", "clif-jit", "--device", "cpu"])
             .arg(&source),
+    );
+    assert_eq!(entryless_jit.status, Some(70), "{entryless_jit:?}");
+    assert!(
+        entryless_jit.stderr.contains("no entry function"),
+        "{entryless_jit:?}"
+    );
+
+    // The source exemplum declares a kernel but no entry. Add an empty entry for the explicit JIT
+    // route so this also proves the CPU device path accepts the whole-tensor kernel declaration.
+    let (_workspace, executable) = with_empty_entry(&source);
+    let jit = outcome(
+        faber()
+            .args(["run", "--target", "clif-jit", "--device", "cpu"])
+            .arg(&executable),
     );
     assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
     assert!(jit.stdout.is_empty());
@@ -2006,24 +2027,16 @@ fn a_declined_kernel_is_named_in_the_strict_refusal() {
         has_diagnostic_identity(&refusal.stderr, "error[ENGINE001:refused]"),
         "{refusal:?}"
     );
-    // The subprocess exposes rendered stderr only. Pin the refusal contract through its
-    // structured producer arguments, not through renderer prose.
-    let reason = faber_cli::engine_route::HostFallback::KernelHostDeclined(
-        "shader function `bad` was not admitted to the device: kernel `bad` has no device kernel: device function body stores to more than one output parameter in subchain 0 of 1 and cannot decompose (a subchain kernel has one output parameter)".to_owned(),
-    );
-    let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason);
-    assert_eq!(diagnostic.code.as_deref(), Some("ENGINE001"));
-    assert_eq!(diagnostic.issue(), Some("refused"));
     assert!(
-        diagnostic
-            .args
-            .iter()
-            .any(|arg| arg.name == "detail" && arg.value == reason.detail())
+        refusal.stderr.contains("kernel `bad`"),
+        "the actual refusal names the declined kernel: {refusal:?}"
     );
-    assert!(diagnostic.args.iter().any(|arg| {
-        arg.name == faber_cli::exit_status::CLASS_ARG
-            && arg.value == faber_cli::exit_status::CLASS_UNAVAILABLE
-    }));
+    assert!(
+        refusal
+            .stderr
+            .contains("stores to more than one output parameter"),
+        "the actual refusal preserves the multi-output decline reason: {refusal:?}"
+    );
 }
 
 /// A generic kernel whose body writes with `⇇` and lives in another module of the package is
@@ -2306,19 +2319,19 @@ fn fillk(mut tensor<i32, [5000]> k) → void {
 @ kernel
 @ public
 fn top(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
-    return reduce via max from w at [i] per [kk[i]] coalesce -99.0
+    return reduce via max from w at [i] per [kk[i]] coalesce each -99.0
 }
 
 @ kernel
 @ public
 fn bottom(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
-    return reduce via min from w at [i] per [kk[i]] coalesce 99.0
+    return reduce via min from w at [i] per [kk[i]] coalesce each 99.0
 }
 
 @ kernel
 @ public
 fn itop(tensor<i32, [5000]> v, tensor<i32, [5000]> kk) → tensor<i32, [8]> {
-    return reduce via max from v at [i] per [kk[i]] coalesce 0
+    return reduce via max from v at [i] per [kk[i]] coalesce each 0
 }
 
 @ kernel
@@ -2375,7 +2388,7 @@ fn fillw(mut tensor<f32, [12]> w) → void {
 @ kernel
 @ public
 fn largest(tensor<f32, [12]> w, mut tensor<f32, [4]> out) → void {
-    out ⇇ reduce via max from w at [i] per [i % 3] coalesce -1.0
+    out ⇇ reduce via max from w at [i] per [i % 3] coalesce each -1.0
 }
 
 @ kernel
@@ -2520,19 +2533,19 @@ fn fillk(mut tensor<i32, [5000]> k) → void {
 @ kernel
 @ public
 fn top(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
-    return reduce via max from w at [i] per [kk[i]] coalesce -99.0
+    return reduce via max from w at [i] per [kk[i]] coalesce each -99.0
 }
 
 @ kernel
 @ public
 fn bottom(tensor<f32, [5000]> w, tensor<i32, [5000]> kk) → tensor<f32, [8]> {
-    return reduce via min from w at [i] per [kk[i]] coalesce 99.0
+    return reduce via min from w at [i] per [kk[i]] coalesce each 99.0
 }
 
 @ kernel
 @ public
 fn itop(tensor<i32, [5000]> v, tensor<i32, [5000]> kk) → tensor<i32, [8]> {
-    return reduce via max from v at [i] per [kk[i]] coalesce 0
+    return reduce via max from v at [i] per [kk[i]] coalesce each 0
 }
 
 @ kernel
@@ -2588,7 +2601,7 @@ fn halves(tensor<f32, [6]> w, mut tensor<f32, [2]> out) → void {
 @ kernel
 @ public
 fn widest(tensor<f32, [6]> w) → tensor<f32, [3]> {
-    return reduce via max from w at [i] per [i % 2] coalesce -7.0
+    return reduce via max from w at [i] per [i % 2] coalesce each -7.0
 }
 
 main {
@@ -3455,4 +3468,95 @@ fn strict_jit_metal_bf16_gemv_prints_the_corpus_oracle() {
     }
     assert_eq!(metal.status, Some(0), "strict Metal: {metal:?}");
     assert_eq!(metal.stdout, expected.as_bytes(), "strict Metal: {metal:?}");
+}
+
+/// Exercise the public route, not just the interpreted/fake-session statistics seam.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn rocket_nozzle_cold_start_stats_cover_reference_cpu_and_metal() {
+    let directory = tempfile::tempdir().expect("stats directory");
+    let package = root().join("corpus/simulations/rocket-nozzle-flow");
+    let fixture = package.join("fixtures/p89.json");
+    for device in ["reference", "cpu", "metal"] {
+        if device == "metal" && !metal_device_available() {
+            eprintln!("SKIP rocket cold-start Metal: no Metal device");
+            continue;
+        }
+        let stats_path = directory.path().join(format!("{device}.json"));
+        let result = outcome(
+            faber()
+                .args(["run", "--device", device, "--stats-file"])
+                .arg(&stats_path)
+                .arg(&package)
+                .arg("--")
+                .arg(&fixture)
+                .args(["--segment-steps", "1"]),
+        );
+        assert_eq!(result.status, Some(0), "{device}: {result:?}");
+        assert!(String::from_utf8_lossy(&result.stdout).contains("q1d_trace,version,1"));
+        let stats: serde_json::Value =
+            serde_json::from_slice(&fs::read(stats_path).expect("cold-start stats file"))
+                .expect("cold-start stats JSON");
+        let cold = &stats["cold_start"];
+        let ns = |field: &str| {
+            cold[field]
+                .as_u64()
+                .unwrap_or_else(|| panic!("missing {field}: {cold}"))
+        };
+        assert!(ns("package_analysis_ns") > 0);
+        assert!(ns("mir_lowering_ns") > 0);
+        if device == "reference" {
+            assert_eq!(stats["host_engine"], "runner");
+            assert_eq!(ns("host_compile_ns"), 0);
+            for field in [
+                "image_build_ns",
+                "image_kernel_count",
+                "image_build_ns_per_kernel",
+                "metal_library_compile_ns",
+                "metal_pipeline_compile_ns",
+                "module_compile_ns",
+            ] {
+                assert_eq!(ns(field), 0, "reference has no device image: {field}");
+            }
+            assert!(
+                cold["image_kernel_construction_ns"]
+                    .as_object()
+                    .expect("kernel rows")
+                    .is_empty()
+            );
+        } else {
+            assert_eq!(stats["host_engine"], "clif-jit");
+            assert!(ns("host_compile_ns") > 0);
+            let count = ns("image_kernel_count");
+            assert!(count > 1, "the q1D image contains multiple kernels");
+            assert_eq!(
+                ns("image_build_ns_per_kernel"),
+                ns("image_build_ns") / count
+            );
+            assert!(ns("emission_ns") > 0);
+            let rows = cold["image_kernel_construction_ns"]
+                .as_object()
+                .expect("kernel rows");
+            assert!(rows.len() > 1);
+            let total: u64 = rows
+                .values()
+                .map(|value| value.as_u64().expect("kernel ns"))
+                .sum();
+            assert!(
+                total > 0 && total < ns("image_build_ns"),
+                "shared image work stays outside kernel windows"
+            );
+            if device == "metal" {
+                assert!(ns("metal_library_compile_ns") > 0);
+                assert!(ns("metal_pipeline_compile_ns") > 0);
+                assert!(
+                    ns("metal_library_compile_ns") + ns("metal_pipeline_compile_ns")
+                        <= ns("module_compile_ns")
+                );
+            } else {
+                assert_eq!(ns("metal_library_compile_ns"), 0);
+                assert_eq!(ns("metal_pipeline_compile_ns"), 0);
+            }
+        }
+    }
 }

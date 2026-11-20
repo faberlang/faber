@@ -668,6 +668,7 @@ impl FunctionBuilder<'_> {
             diagnostic_take_out_of_range: context.diagnostic_take_out_of_range,
             diagnostic_ranged_push_past_maximum: context.diagnostic_ranged_push_past_maximum,
             diagnostic_ranged_remove_below_minimum: context.diagnostic_ranged_remove_below_minimum,
+            diagnostic_bounded_push_past_capacity: context.diagnostic_bounded_push_past_capacity,
             fault_delivery: context.fault_delivery,
             function_errors: Arc::clone(&context.function_errors),
             function_params: Arc::clone(&context.function_params),
@@ -701,6 +702,7 @@ impl FunctionBuilder<'_> {
             static_fields: Arc::clone(&context.static_fields),
             imported_static_fields: Arc::clone(&context.imported_static_fields),
             imported_constants: Arc::clone(&context.imported_constants),
+            imported_constant_bindings: Arc::clone(&context.imported_constant_bindings),
             provider_imports: Arc::clone(&context.provider_imports),
             imported_type_members: Arc::clone(&context.imported_type_members),
             method_targets: Arc::clone(&context.method_targets),
@@ -932,6 +934,7 @@ pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -
                 }
             }
             IndexExpr::Literal(_)
+            | IndexExpr::LengthRange { .. }
             | IndexExpr::Param(_)
             | IndexExpr::Runtime(_)
             | IndexExpr::Infer(_)

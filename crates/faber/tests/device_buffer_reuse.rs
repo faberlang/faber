@@ -357,3 +357,36 @@ fn metal_device_buffer_reuse_preserves_ordered_and_repeated_calls() {
         assert_eq!(stdout(&metal), expected, "{label}: Metal result");
     }
 }
+
+#[cfg(all(target_os = "macos", feature = "mir-clif"))]
+#[test]
+fn metal_transposed_local_product_survives_a_later_launch() {
+    if radix_device_metal::system_devices().is_empty() {
+        assert!(
+            std::env::var_os("FABER_REQUIRE_METAL").is_none(),
+            "FABER_REQUIRE_METAL is set but no Metal device is available"
+        );
+        eprintln!("no Metal device: skipped transposed-local product regression");
+        return;
+    }
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/reference/kernel/transpose/product-followed.fab");
+    let case = fs::read_to_string(&source).expect("read corpus regression");
+    let (_, expected) = case
+        .split_once("+++ text stdout\n")
+        .expect("corpus regression has a stdout oracle");
+    for device in ["reference", "metal"] {
+        let options: &[&str] = if device == "metal" {
+            &["--strict-engine"]
+        } else {
+            &[]
+        };
+        let result = run_faber(&source, device, options);
+        assert!(
+            result.status.success(),
+            "{device}: transposed-local product failed:\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(stdout(&result), expected, "{device}: corpus stdout oracle");
+    }
+}

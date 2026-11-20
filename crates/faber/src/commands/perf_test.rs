@@ -65,6 +65,45 @@ fn manifest_parses_all_declared_keys_and_optional_build_flags() {
 }
 
 #[test]
+fn every_documented_performance_scenario_has_a_valid_manifest() {
+    let performance =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../performance");
+    let mut scenario_count = 0;
+    for entry in std::fs::read_dir(&performance).expect("performance directory") {
+        let scenario = entry.expect("scenario entry").path();
+        if !scenario.join("README.md").is_file() {
+            continue;
+        }
+        scenario_count += 1;
+        let manifest_path = scenario.join("perf.toml");
+        assert!(
+            manifest_path.is_file(),
+            "documented scenario {} must have perf.toml",
+            scenario.display()
+        );
+        let text = std::fs::read_to_string(&manifest_path).expect("scenario manifest");
+        let manifest = parse_manifest(&text).expect("valid scenario manifest");
+        let cases_root = scenario.join(&manifest.cases_dir);
+        for variant in manifest.variant {
+            assert!(
+                cases_root
+                    .join(variant.directory)
+                    .join("faber.toml")
+                    .is_file(),
+                "{} variant {} must refer to a Faber package",
+                scenario.display(),
+                variant.name
+            );
+        }
+        if let Some(input) = manifest.input.file {
+            assert!(cases_root.join(input).is_file(), "fixed input must exist");
+        }
+    }
+    let manifests = super::discover_manifests(&performance).expect("manifest discovery");
+    assert_eq!(manifests.len(), scenario_count);
+}
+
+#[test]
 fn manifest_rejects_missing_required_keys_and_unknown_keys() {
     let missing = VALID.replace("run = \"echo run\"\n", "");
     assert!(
@@ -138,6 +177,25 @@ fn percentile_and_table_report_ratio_and_check_verdict() {
     let table = render_table(&[result]);
     assert!(table.contains("above 1 means Faber is slower"));
     assert!(table.contains("| sample/fast | 8.000000 | 4.800000 | 11.200000 | 2.000 | FAIL |"));
+}
+
+#[test]
+fn shell_commands_receive_current_faber_executable_path() {
+    let scratch = tempfile::tempdir().expect("scratch directory");
+    let path = scratch.path();
+    let output = super::execute_shell_raw(
+        "test -x \"$FABER_BIN\"",
+        path,
+        path,
+        &path.join("input"),
+        &path.join("output"),
+        &path.join("reference"),
+        "smoke",
+        "1",
+        path,
+    )
+    .expect("shell command");
+    assert!(output.status.success());
 }
 
 #[test]

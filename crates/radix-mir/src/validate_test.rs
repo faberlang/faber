@@ -2469,7 +2469,7 @@ fn applied_field_projection_substitutes_type_and_size_arguments() {
         validator.project_field(applied, field, Span::default()),
         Some(expected)
     );
-    assert!(validator.errors.is_empty());
+    assert_eq!(validator.errors, Vec::new());
     assert_eq!(
         validator.project_field(wrong_arity, field, Span::default()),
         None

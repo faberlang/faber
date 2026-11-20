@@ -94,9 +94,17 @@ fn a2_at_two_private_partitions_writes_the_span_stats_file() {
     let phases = run.phases;
     let mut artifact = RunStatsArtifact::new(metadata, runner_stats, wall_ms, 0).with_cold_start(
         ColdStartMetadata {
+            host_compile_ns: 0,
+            package_analysis_ns: phases.package_analysis_ns,
+            mir_lowering_ns: phases.mir_lowering_ns,
+            image_kernel_construction_ns: phases.image_kernel_construction_ns.clone(),
             image_build_ns: phases.image_build_ns,
+            image_kernel_count: phases.image_kernel_count,
+            image_build_ns_per_kernel: phases.image_build_ns_per_kernel,
             emission_ns: phases.image_emission_ns,
             ptx_compile_ns: phases.image_ptx_compile_ns,
+            metal_library_compile_ns: phases.metal_library_compile_ns,
+            metal_pipeline_compile_ns: phases.metal_pipeline_compile_ns,
             module_compile_ns: phases.module_compile_ns,
             execution_ns: phases.execution_ns,
         },

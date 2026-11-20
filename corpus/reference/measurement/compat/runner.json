@@ -5,8 +5,8 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 514,
-    "analyzable": 592
+    "capable": 520,
+    "analyzable": 598
   },
   "terms": [
     {
@@ -156,8 +156,8 @@
     {
       "term": "clausura",
       "rule": "keyword",
-      "capable": 8,
-      "analyzable": 8
+      "capable": 9,
+      "analyzable": 9
     },
     {
       "term": "cli",
@@ -438,8 +438,8 @@
     {
       "term": "importa",
       "rule": "keyword",
-      "capable": 10,
-      "analyzable": 15
+      "capable": 11,
+      "analyzable": 16
     },
     {
       "term": "in",
@@ -474,8 +474,8 @@
     {
       "term": "itera",
       "rule": "keyword",
-      "capable": 26,
-      "analyzable": 27
+      "capable": 27,
+      "analyzable": 28
     },
     {
       "term": "iuncta",
@@ -882,8 +882,8 @@
     {
       "term": "tabula",
       "rule": "keyword",
-      "capable": 5,
-      "analyzable": 7
+      "capable": 6,
+      "analyzable": 8
     },
     {
       "term": "tacebit",
@@ -918,8 +918,8 @@
     {
       "term": "tensor",
       "rule": "type",
-      "capable": 29,
-      "analyzable": 31
+      "capable": 31,
+      "analyzable": 33
     },
     {
       "term": "textus",

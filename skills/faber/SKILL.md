@@ -45,7 +45,7 @@ from `grammar/sources/source.fg`), mirror a `corpus/reference/` exemplar, and
 confirm with `faber check`. Diagnostics teach
 the actual error; guessing the next spelling teaches nothing.
 
-Generated source uses `p_` for every parameter and `l_` for every local, regardless of whether the source spelling is a target keyword. These are binding-kind markers, not Faber syntax; other names retain target-specific naming rules. Swift keeps its caller label separately, and Python keyword-argument callers use the emitted `p_` parameter name.
+Generated HIR source uses `p_` for every parameter and `l_` for every local, regardless of whether the original spelling is a target keyword, builtin or emitter helper name. These are binding-kind markers, not Faber syntax; fields and caller-visible function/type names keep their separate target naming rules. Swift keeps the original caller label separately from the prefixed parameter binding (`width p_width: Int64`, called as `width:`). Python has no separate label, so hand-written keyword-argument callers use the emitted `p_` parameter name; generated code calls positionally. Diagnostics and runtime messages keep the original source spelling.
 
 ## Type hole `_` and name hole `?`
 

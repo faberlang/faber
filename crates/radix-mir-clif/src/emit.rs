@@ -27,7 +27,9 @@ use radix_mir::{MirProgram, MirType, ValidatedMir};
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{Type, TypeTable};
 
-use crate::capability::{DeviceRoute, SLUG_CLIF_SUBSET, classify_clif_reachable};
+use crate::capability::{
+    DeviceRoute, SLUG_CLIF_SUBSET, classify_clif_reachable, classify_clif_reachable_for_object,
+};
 use crate::lower::{JitProgram, ProgramInput, StructMeta, lower_program, lower_program_jit};
 
 /// Owned relocatable object for the compiler process's host triple, not a linked executable.
@@ -134,6 +136,7 @@ fn prepare(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
     device: Option<&DeviceRoute>,
+    object_runtime: bool,
 ) -> Result<Prepared, ClifError> {
     let program = validated.program();
     let types = validated.validation().types.as_table();
@@ -142,9 +145,12 @@ fn prepare(
     let entry = MirNames::new(program, types, interner)
         .explicit_entry_function()
         .map(|function| function.id);
-    if let Lowerability::Rejected(gaps) =
+    let lowerability = if object_runtime {
+        classify_clif_reachable_for_object(validated, entry, interner, device)
+    } else {
         classify_clif_reachable(validated, entry, interner, device)
-    {
+    };
+    if let Lowerability::Rejected(gaps) = lowerability {
         return Err(ClifError::from_gaps(&gaps));
     }
     let tokens = match entry {
@@ -155,8 +161,22 @@ fn prepare(
     // Nullable declarations keep their plain semantic field type in the validation metadata.
     // Widen only the backend's copy, preserving existing IDs while allowing option allocation.
     let mut table = types.clone();
-    // Both nominal structs and variants are runtime records. Their definition IDs remain
-    // the keys, while the validation context's field order keeps layout and display aligned.
+    // The route registry names source definitions, while CLIF dispatch needs program-local IDs.
+    // Keep only unique, actually lowered handlers; unresolved/imported handlers fail closed.
+    let handler_targets = validation
+        .ad_routes
+        .iter()
+        .filter_map(|(route, source)| {
+            let mut handlers = program
+                .functions
+                .iter()
+                .filter(|function| function.source == Some(*source));
+            let (Some(handler), None) = (handlers.next(), handlers.next()) else {
+                return None;
+            };
+            Some((route.clone(), handler.id))
+        })
+        .collect();
     let mut structs = StructMeta {
         order: validation
             .struct_field_order
@@ -176,6 +196,7 @@ fn prepare(
             .map(|(def, name)| (*def, name.clone()))
             .collect(),
         type_params: validation.struct_type_params.clone(),
+        enum_type_params: validation.enum_type_params.clone(),
         json_keys: validation.json_struct_field_keys.clone(),
         enum_variants: validation
             .enum_variants
@@ -183,8 +204,8 @@ fn prepare(
             .map(|(def, variants)| (*def, variants.clone()))
             .collect(),
         optional_params: handroll::FxHashMap::default(),
-        // Membership lets lowering refuse MIR handler dispatch without pretending that the
-        // native runtime can register those bodies or propagate their alternate exits.
+        // Native direct calls implement local routes; unresolved entries remain fail-closed.
+        handler_targets,
         handler_routes: validation.ad_routes.keys().cloned().collect(),
         environments: validation
             .closure_environments
@@ -253,7 +274,7 @@ pub fn emit_object(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
 ) -> Result<ClifObject, ClifError> {
-    let prepared = prepare(validated, interner, None)?;
+    let prepared = prepare(validated, interner, None, true)?;
     emit_program(
         validated.program(),
         &prepared.table,
@@ -267,12 +288,14 @@ pub fn emit_object(
 /// [`emit_object`] with an embedder route, as [`emit_jit_with_device`] is to [`emit_jit`].
 ///
 /// A route admits the host-tensor shapes the tensor ABI serves: dense tensor
-/// values, the tensor collection operations and the elementwise add, subtract,
-/// multiply and matrix product lowerings. An empty [`DeviceRoute`] keeps every
-/// kernel dispatch refused by name while the runtime archive serves the tensor
-/// entries the object imports, so a kernel-free tensor program links and runs
-/// against `runtime/clif` alone. Everything else about [`emit_object`] applies
-/// unchanged, including the C `main` shim and the object-return convention.
+/// values, tensor collection operations and the elementwise add, subtract,
+/// multiply and matrix product lowerings. The object runtime has no shared-storage
+/// transpose-view facility, so `TensorTranspose` is refused by name rather than copied
+/// with different aliasing semantics. An empty [`DeviceRoute`] keeps every kernel dispatch
+/// refused by name while the runtime archive serves the supported tensor entries the object
+/// imports, so a kernel-free tensor program links and runs against `runtime/clif` alone.
+/// Everything else about [`emit_object`] applies unchanged, including the C `main` shim and
+/// the object-return convention.
 ///
 /// # Errors
 ///
@@ -283,7 +306,7 @@ pub fn emit_object_with_device(
     interner: &Interner,
     device: &crate::capability::DeviceRoute,
 ) -> Result<ClifObject, ClifError> {
-    let prepared = prepare(validated, interner, Some(device))?;
+    let prepared = prepare(validated, interner, Some(device), true)?;
     emit_program_with_device(
         validated.program(),
         &prepared.table,
@@ -365,7 +388,7 @@ fn emit_jit_inner(
     runtime: &[(&str, *const u8)],
     device: Option<&DeviceRoute>,
 ) -> Result<JitProgram, ClifError> {
-    let prepared = prepare(validated, interner, device)?;
+    let prepared = prepare(validated, interner, device, false)?;
     // Lowering consumes borrowed metadata synchronously; the finished image owns its emitted
     // code and data, so these preparation-owned types and strings need not escape this call.
     let input = ProgramInput {

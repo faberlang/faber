@@ -1994,6 +1994,9 @@ pub enum BinOp {
     // Nullish
     /// Nullish coalescing (`vel`), retaining the fallback as the right operand.
     Coalesce,
+    /// Element-wise coalescing (`vel singula`): each none cell of the left operand becomes the
+    /// right operand. Rewritten by the type checker; never reaches code generation.
+    CoalesceEach,
     // Bitwise
     /// Bitwise conjunction.
     BitAnd,
@@ -2661,6 +2664,8 @@ pub enum FiguraExpr {
     Lift(Box<LiftExtent>),
     /// Rank-n shape `[d0, d1, …]`; empty tuple is rank-0 `[]`.
     Tuple(Vec<FiguraExpr>),
+    /// Inclusive/exclusive literal length range used as one tensor shape slot.
+    Range(RangeArgExpr),
 }
 
 /// Primary payload of a spelled size lift extent (`size <primary>`).

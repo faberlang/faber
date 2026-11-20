@@ -151,8 +151,8 @@ pub struct AbiPayload {
     /// Link-symbol rows: the ordinary table (including the program entry export) followed
     /// by the gradient-storage symbol rows in the current payload.
     pub symbols: Vec<NamedStr>,
-    /// Enum-code families in payload order: value kinds, instant precision, array range mode,
-    /// array option mode, and field policies in the current payload.
+    /// Enum-code families in payload order: value kinds, ad route value kinds, instant precision,
+    /// array range mode, array option mode, and field policies in the current payload.
     pub enums: Vec<EnumFamily>,
     /// Status codes the runtime returns to compiled programs.
     pub statuses: Vec<NamedI32>,
@@ -163,13 +163,11 @@ pub struct AbiPayload {
 impl AbiPayload {
     /// Build the ABI payload for the current Radix build.
     ///
-    /// Selection is explicit and exhaustive over the reported surface: the
-    /// ordinary symbol rows followed by the gradient-storage rows, the five
-    /// enum families named below, every status code, and every diagnostic
-    /// row. Not every export of the leaf is in the payload — type tags, value
-    /// classes, gradient discriminators, and trap kinds are deliberately not
-    /// reported here, so a payload section cannot be treated as the complete
-    /// leaf surface.
+    /// Selection is explicit and exhaustive over the reported surface: ordinary symbol rows
+    /// followed by gradient-storage symbols, six enum families, every status code, and every
+    /// diagnostic row. This is not every leaf export: type tags, value classes, gradient
+    /// discriminators, and trap kinds are deliberately omitted, so this payload is not a complete
+    /// inventory of the leaf surface.
     ///
     /// The result is freshly allocated each call; nothing is cached or
     /// observed from the environment.
@@ -186,6 +184,7 @@ impl AbiPayload {
             },
             enums: vec![
                 enum_family("value_kind", "FaberRtValueKindV1", "u32", host_abi::VALUE_KIND_ROWS),
+                enum_family("ad_value_kind", "FaberRtAdValueKindV1", "i32", host_abi::AD_VALUE_KIND_ROWS),
                 enum_family(
                     "instans_precision",
                     "FaberRtInstansPrecisionV1",

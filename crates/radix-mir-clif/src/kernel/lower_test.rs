@@ -972,7 +972,7 @@ fn bf16_lane_stores_round_ties_even_and_keep_nan() {
         Some(MirBinOp::Mul),
         Some(MirConstant::Float(1.0)),
     );
-    let input = [1.00390625_f64, 1.01171875, f64::NAN, -0.0];
+    let input = [1.003_906_25_f64, 1.011_718_75, f64::NAN, -0.0];
     let mut output = [0xdead_u16; 4];
     let status = invoke_probe(
         &jit,
@@ -980,4 +980,52 @@ fn bf16_lane_stores_round_ties_even_and_keep_nan() {
     );
     assert_eq!(status[0], abi::STATUS_OK);
     assert_eq!(output, [0x3f80, 0x3f82, 0x7fc0, 0x8000]);
+}
+
+#[test]
+fn kernel_word_routes_preserve_floor_division_and_remainder() {
+    let lhs = [-7_i64, 7, -8, 8];
+    let rhs = [2_i64, -2, 3, -3];
+    for (op, expected) in [
+        (MirBinOp::DivWord(NumericWidth::I64), [-4, -4, -3, -3]),
+        (MirBinOp::ModWord(NumericWidth::I64), [1, -1, 1, -1]),
+    ] {
+        let compile = |op| {
+            compile_probe_kernel(
+                ProbeElement::I64,
+                Some(ProbeElement::I64),
+                ProbeElement::I64,
+                ProbeElement::I64,
+                Some(op),
+                None,
+            )
+        };
+        let plain = compile(op.without_word_route());
+        let routed = compile(op);
+        let mut output = [0_i64; 4];
+        let mut args = [
+            descriptor(&lhs, 8),
+            descriptor(&rhs, 8),
+            writable_descriptor(&mut output, 8),
+        ];
+        for jit in [&plain, &routed] {
+            assert_eq!(
+                invoke_probe(jit, &mut args),
+                [abi::STATUS_OK, abi::LANE_NONE, 0]
+            );
+            assert_eq!(output, expected);
+        }
+        if std::env::var_os("WORD_ROUTE_TIMING").is_some() {
+            for (label, jit) in [("before/plain", &plain), ("after/routed", &routed)] {
+                let start = std::time::Instant::now();
+                for _ in 0..250_000 {
+                    std::hint::black_box(invoke_probe(jit, &mut args));
+                }
+                eprintln!(
+                    "{op:?} {label}: {:.2} ns/four-lane chunk",
+                    start.elapsed().as_secs_f64() * 1e9 / 250_000.0
+                );
+            }
+        }
+    }
 }

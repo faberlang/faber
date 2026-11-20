@@ -1,0 +1,43 @@
++++ toml
+term = "est"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "variant_fields", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "fixum_decl", "redde_stmt", "equality", "equality_tail", "comparison", "finge_expr", "qualified_ident", "field_list", "field_init", "field_key", "cast_expr", "call_expr", "call_suffix", "argument_list", "argument", "template_argument", "expression", "literal", "nota_stmt"]
+category = "logic"
+canonical = false
+summary = "Negated enum-variant tests use `not is` and invert the matching result."
+syntax = "<expr> not is <variant>"
+related = ["est", "discretio", "discerne"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# est — Negated enum-variant tests use `not is` and invert the matching result.
+# =============================================================================
+#
+# What this teaches:
+#   • Negated variant tests — `<expr> not is <Variant>` is false for the named
+#     case and true for another case of the same union.
+#
+# Common mistakes:
+#   • Writing `is not` — the negation is `not is`.
+#
+# See also: est, discretio, discerne
+# =============================================================================
+
+union Forma {
+    Numerus { int v },
+    Textus { string v }
+}
+
+fn non_numerum(Forma f) → bool {
+    return f not is Numerus
+}
+
+main {
+    print non_numerum(variant Numerus { v = 7 })
+    print non_numerum(variant Textus { v = "faber" })
+}
+
++++ text stdout
+false
+true

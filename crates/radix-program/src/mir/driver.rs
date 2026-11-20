@@ -48,6 +48,14 @@ struct PackageMirPreparation<'a> {
     /// would (same target, device mode, and locale-loader callback); otherwise they start fresh.
     /// `None` means no analysis cache is available, as on reconstructed-package routes.
     analysis_library_cache: Option<LibraryInterfaceCache>,
+    /// Timings captured before and during MIR preparation.
+    timing: super::MirPreparationTiming,
+}
+
+/// Convert elapsed wall time to nanoseconds for diagnostic reporting, saturating only at the
+/// unrepresentable extreme rather than wrapping a receipt counter.
+fn elapsed_nanoseconds(duration: std::time::Duration) -> u64 {
+    u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
 
 /// Reuse analysis results only when `analyzes_like` accepts their target, device mode, and
@@ -431,8 +439,13 @@ pub(super) fn with_prepared_package_mir_with_cli_mode_and_consumer<R>(
         }
         PackageMirConsumer::ExternalTarget => config,
     };
+    let analysis_start = std::time::Instant::now();
     let (package, analysis_library_cache) =
         crate::analyze::analyze_package_retaining_library_cache(config, input, &seams.analysis)?;
+    let timing = super::MirPreparationTiming {
+        package_analysis_ns: elapsed_nanoseconds(analysis_start.elapsed()),
+        mir_lowering_ns: 0,
+    };
     prepare_package_mir(
         package,
         PackageMirPreparation {
@@ -442,6 +455,7 @@ pub(super) fn with_prepared_package_mir_with_cli_mode_and_consumer<R>(
             consumer,
             loaded_links: None,
             analysis_library_cache: Some(analysis_library_cache),
+            timing,
         },
         seams,
         || (seams.device_config_for_input)(input),
@@ -475,7 +489,9 @@ fn prepare_package_mir<R>(
         consumer,
         loaded_links,
         analysis_library_cache,
+        mut timing,
     } = preparation;
+    let mir_lowering_start = std::time::Instant::now();
     if package
         .diagnostics
         .iter()
@@ -578,9 +594,12 @@ fn prepare_package_mir<R>(
                 .collect::<Vec<_>>()
         },
     )?;
+    let mir_lowering_ns = elapsed_nanoseconds(mir_lowering_start.elapsed());
+    timing.mir_lowering_ns = mir_lowering_ns;
     let runtime_requirements = collect_package_runtime_requirements(&lowered, &cli_plan);
     let device_config = device_config()?;
     let prepared = PreparedPackageMir {
+        timing,
         device_mode: config.device_mode,
         entry_path: entry_path.clone(),
         source_paths,
@@ -629,6 +648,7 @@ pub(super) fn with_prepared_package_mir_from_loaded<R>(
             consumer: PackageMirConsumer::Interpreted,
             loaded_links: Some(loaded_links),
             analysis_library_cache: None,
+            timing: super::MirPreparationTiming::default(),
         },
         seams,
         || Ok(DeviceManifestConfig::default()),

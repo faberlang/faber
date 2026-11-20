@@ -430,8 +430,11 @@ pub fn compile_analyzed(session: &Session, name: &str, source: &str, analyzed: A
     // A loaded FHIR unit still needs target qualification. With the same
     // configuration, repeating qualification on source-analyzed facts is a no-op.
     if let Err(qualify_errors) = qualify::qualify_for_target(&mut analysis, &session.config, name, source) {
+        let has_errors = qualify_errors.iter().any(Diagnostic::is_error);
         analysis.diagnostics.extend(qualify_errors);
-        return CompileResult { output: None, diagnostics: analysis.diagnostics };
+        if has_errors {
+            return CompileResult { output: None, diagnostics: analysis.diagnostics };
+        }
     }
 
     if analysis.cli_program.is_some() {
@@ -584,7 +587,13 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
             let Some(cli_program) = analysis.cli_program.as_ref() else {
                 return missing_cli_program(analysis, name);
             };
-            match codegen::generate_swift_cli(&analysis.hir, &analysis.types, &analysis.interner, cli_program) {
+            match codegen::generate_swift_cli(
+                &analysis.hir,
+                &analysis.types,
+                &analysis.interner,
+                cli_program,
+                &analysis.tensor_edge_policies,
+            ) {
                 Ok(output) => {
                     CompileResult { output: Some(crate::Output::Swift(output)), diagnostics: analysis.diagnostics }
                 }
@@ -602,6 +611,7 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
                 &analysis.interner,
                 cli_program,
                 &analysis.presentation,
+                &analysis.tensor_edge_policies,
                 &analysis.display_tokens,
             ) {
                 Ok(output) => {
@@ -3065,8 +3075,11 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
     // folds and build-time evaluation before emission. Source-preserving Faber
     // and FHIR routes keep authored constant forms instead.
     if let Err(qualify_errors) = qualify::qualify_for_target(&mut unit, &session.config, name, body) {
+        let has_errors = qualify_errors.iter().any(Diagnostic::is_error);
         unit.diagnostics.extend(qualify_errors);
-        return Err(unit.diagnostics);
+        if has_errors {
+            return Err(unit.diagnostics);
+        }
     }
     if !rust_omit.is_empty() {
         unit.hir
@@ -3995,6 +4008,7 @@ fn empty_presentation() -> HirPresentation {
         guard_si_ids: Vec::new(),
         elige_expr_ids: Vec::new(),
         glyph_ids: Vec::new(),
+        coalesce_each_ids: Vec::new(),
         radical_quarta_ids: Vec::new(),
         numeric_twin_ids: Vec::new(),
         empty_dense_ids: Vec::new(),

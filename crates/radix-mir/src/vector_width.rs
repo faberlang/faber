@@ -38,6 +38,7 @@ pub fn literal_vector_width(index_id: IndexId, types: &TypeTable) -> Option<u8> 
         IndexExpr::Tuple(dims) if dims.len() == 1 => index_literal_u8(dims[0], types),
         IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified
         | IndexExpr::Tuple(_) => None,

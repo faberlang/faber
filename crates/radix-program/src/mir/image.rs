@@ -524,6 +524,7 @@ pub(super) fn run_fmir_package_image_with_stats<H: Host + ?Sized>(
     Ok(PackageRunStats {
         stats: outcome.stats,
         result,
+        timing: super::MirPreparationTiming::default(),
     })
 }
 

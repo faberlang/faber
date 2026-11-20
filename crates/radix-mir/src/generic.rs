@@ -1738,6 +1738,7 @@ fn substitute_existing_index_params(
             find_existing_index(types, &candidate, span)
         }
         IndexExpr::Literal(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Runtime(_)
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => Ok(index_id),
@@ -1842,6 +1843,7 @@ pub fn substitute_index_params(
                 .unwrap_or_else(|_| types.intern_index(IndexExpr::Divide { numerator, divisor }))
         }
         IndexExpr::Literal(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Runtime(_)
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => index_id,
@@ -2186,6 +2188,7 @@ fn index_contains_param(types: &TypeTable, id: IndexId) -> bool {
         IndexExpr::Affine { base, .. } => index_contains_param(types, *base),
         IndexExpr::Divide { numerator, .. } => index_contains_param(types, *numerator),
         IndexExpr::Literal(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Runtime(_)
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => false,

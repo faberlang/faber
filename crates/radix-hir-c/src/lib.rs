@@ -44,6 +44,7 @@ mod items;
 mod leaf_routes;
 mod list;
 mod map;
+mod matrix;
 mod names;
 mod numeric;
 mod option;
@@ -110,6 +111,8 @@ mod list_test;
 #[cfg(test)]
 mod map_test;
 #[cfg(test)]
+mod matrix_test;
+#[cfg(test)]
 mod name_hole_test;
 #[cfg(test)]
 mod names_test;
@@ -152,7 +155,9 @@ use crate::ty::{Elem, Ty, classify};
 use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::names::{DisplayTokens, NameCatalog};
 use radix_codegen_shared::{Codegen, CodegenError};
-use radix_hir::{DefId, HirFunction, HirId, HirModule};
+use radix_hir::{
+    DefId, HirBinOp, HirExpression, HirExpressionKind, HirFunction, HirId, HirModule, HirUnOp,
+};
 use radix_lexer::Interner;
 use radix_types::TypeTable;
 use std::fmt::Write as _;
@@ -255,6 +260,8 @@ pub struct CCodegen<'a> {
     cli: Option<crate::cli::CliPlan>,
     /// Expression IDs whose values are discarded by authored wildcard/name-hole bindings.
     discard_binding_exprs: FxHashSet<HirId>,
+    /// Semantic word-division route rows keyed by binary-expression identity.
+    word_routes: FxHashMap<HirId, radix_hir::WordRouteFact>,
 }
 
 impl<'a> CCodegen<'a> {
@@ -274,6 +281,7 @@ impl<'a> CCodegen<'a> {
             package_mode: false,
             cli: None,
             discard_binding_exprs: FxHashSet::default(),
+            word_routes: FxHashMap::default(),
         }
     }
 
@@ -293,6 +301,18 @@ impl<'a> CCodegen<'a> {
     /// an unsupported bare value expression. IDs must belong to this codegen module's HIR.
     pub fn set_discard_binding_exprs(&mut self, exprs: impl IntoIterator<Item = HirId>) {
         self.discard_binding_exprs = exprs.into_iter().collect();
+    }
+
+    /// Install semantic word-division routes for this module's typed HIR.
+    ///
+    /// The IDs and facts must belong to the HIR and type arena used for emission. This method
+    /// copies only the rows supplied; it does not infer a route from operand types or validate
+    /// that a row names a division expression.
+    pub fn set_word_routes(
+        &mut self,
+        routes: impl IntoIterator<Item = (HirId, radix_hir::WordRouteFact)>,
+    ) {
+        self.word_routes = routes.into_iter().collect();
     }
 
     /// Replace namespace call facts keyed by receiver `DefId` and member `Symbol` in this module.
@@ -334,8 +354,9 @@ impl<'a> CCodegen<'a> {
     /// Choose whether subsequent passes emit a library translation unit without `main`.
     ///
     /// When enabled, entry execution is skipped and run-time constant initializers are rejected
-    /// because this file has no entry in which to run them. Entry async/annotation checks still
-    /// apply. Setting `true` enables package mode; setting `false` does not reset package mode.
+    /// because this file has no entry in which to run them. Entry annotation checks still apply;
+    /// async entries use the normal C `main` ABI when an entry is emitted. Setting `true` enables
+    /// package mode; setting `false` does not reset package mode.
     pub fn set_module_only(&mut self, module_only: bool) {
         if module_only {
             self.package_mode = true;
@@ -457,6 +478,122 @@ impl Codegen for CCodegen<'_> {
     }
 }
 
+/// Whether the C leaf has a lowering for one form recognized by the shared
+/// shaped-lift policy. Float tensor arithmetic, fixed-vector operators and whole matrix equality
+/// fit the current C carrier operations; every other classified shape remains a shared-issue
+/// refusal at the emitter boundary.
+fn c_supports_shaped_lift(types: &TypeTable, interner: &Interner, expr: &HirExpression) -> bool {
+    let class = |expr: &HirExpression| expr.ty.and_then(|ty| classify(types, ty).ok());
+    let is_float_tensor = |element: crate::ty::TensorElem| {
+        matches!(
+            element,
+            crate::ty::TensorElem::Float | crate::ty::TensorElem::Float32
+        )
+    };
+    match &expr.kind {
+        HirExpressionKind::Binary(op, lhs, rhs) => {
+            let (left, right) = (class(lhs), class(rhs));
+            match (left, right) {
+                (Some(Ty::Tensor(a)), Some(Ty::Tensor(b))) => {
+                    a == b
+                        && is_float_tensor(a)
+                        && matches!(
+                            op,
+                            HirBinOp::Add
+                                | HirBinOp::Sub
+                                | HirBinOp::Hadamard
+                                | HirBinOp::HadamardDiv
+                        )
+                }
+                (Some(Ty::Tensor(element)), Some(scalar))
+                | (Some(scalar), Some(Ty::Tensor(element))) => {
+                    is_float_tensor(element)
+                        && matches!(
+                            (element, scalar),
+                            (crate::ty::TensorElem::Float, Ty::Float)
+                                | (crate::ty::TensorElem::Float32, Ty::Float32)
+                        )
+                        && matches!(
+                            op,
+                            HirBinOp::Add
+                                | HirBinOp::Sub
+                                | HirBinOp::Mul
+                                | HirBinOp::Div
+                                | HirBinOp::TrueDiv
+                        )
+                }
+                (
+                    Some(Ty::Matrix(a, rows, columns)),
+                    Some(Ty::Matrix(b, other_rows, other_columns)),
+                ) => {
+                    a == b
+                        && rows == other_rows
+                        && columns == other_columns
+                        && matches!(
+                            op,
+                            HirBinOp::Eq
+                                | HirBinOp::StrictEq
+                                | HirBinOp::NotEq
+                                | HirBinOp::StrictNotEq
+                        )
+                }
+                (Some(Ty::Vector(..)), _) | (_, Some(Ty::Vector(..))) => matches!(
+                    op,
+                    HirBinOp::Add
+                        | HirBinOp::Sub
+                        | HirBinOp::Mul
+                        | HirBinOp::Div
+                        | HirBinOp::Mod
+                        | HirBinOp::TrueDiv
+                        | HirBinOp::Hadamard
+                        | HirBinOp::HadamardDiv
+                        | HirBinOp::ApproxEq
+                        | HirBinOp::ApproxNotEq
+                        | HirBinOp::Lt
+                        | HirBinOp::Gt
+                        | HirBinOp::LtEq
+                        | HirBinOp::GtEq
+                        | HirBinOp::And
+                        | HirBinOp::Or
+                ),
+                _ => false,
+            }
+        }
+        HirExpressionKind::Unary(op, operand) => match class(operand) {
+            Some(Ty::Vector(element, _)) => match op {
+                HirUnOp::Neg => true,
+                HirUnOp::Not => element == crate::ty::TensorElem::Bool,
+                HirUnOp::BitNot => false,
+            },
+            _ => false,
+        },
+        HirExpressionKind::Si {
+            cond,
+            then_block,
+            then_catch: None,
+            else_block: Some(else_block),
+        } => {
+            let Some(Ty::Vector(crate::ty::TensorElem::Bool, width)) = class(cond) else {
+                return false;
+            };
+            let Some(Ty::Vector(_, result_width)) = class(expr) else {
+                return false;
+            };
+            width == result_width
+                && then_block.statements.is_empty()
+                && then_block.expr.is_some()
+                && else_block.statements.is_empty()
+                && else_block.expr.is_some()
+        }
+        HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
+            matches!(class(receiver), Some(Ty::Vector(..)))
+                && matches!(interner.resolve(*method), "maximus" | "minimus")
+                && args.len() == 1
+        }
+        _ => false,
+    }
+}
+
 /// Collect candidate namespace function calls for package import resolution.
 ///
 /// Reports every HIR method call whose receiver is a bare `Path`, including paths to ordinary
@@ -507,6 +644,13 @@ impl CCodegen<'_> {
         types: &TypeTable,
         arena: bool,
     ) -> Result<(String, bool), CodegenError> {
+        radix_codegen_shared::reject_emitter_owned_tensor_lift(
+            hir,
+            types,
+            self.names.interner(),
+            radix_codegen_shared::unsupported::Target::HirC,
+            |expr| c_supports_shaped_lift(types, self.names.interner(), expr),
+        )?;
         Emitter {
             names: &self.names,
             types,
@@ -531,6 +675,8 @@ impl CCodegen<'_> {
             genus_list_elements: FxHashSet::default(),
             vectors: std::collections::BTreeSet::new(),
             vector_shows: std::collections::BTreeSet::new(),
+            matrices: std::collections::BTreeSet::new(),
+            matrix_shows: std::collections::BTreeSet::new(),
             shows: Vec::new(),
             copies: Vec::new(),
             generics: FxHashSet::default(),
@@ -561,8 +707,10 @@ impl CCodegen<'_> {
             used_import_names: FxHashSet::default(),
             cli: self.cli.clone(),
             discard_binding_exprs: self.discard_binding_exprs.clone(),
+            word_routes: self.word_routes.clone(),
             cli_bindings: FxHashMap::default(),
             cli_entry_var: None,
+            awaiting_async_function: None,
         }
         .program(hir)
     }
@@ -638,6 +786,10 @@ pub(crate) struct Emitter<'a> {
     pub(crate) vectors: std::collections::BTreeSet<(crate::ty::TensorElem, u8)>,
     /// Vector carrier families whose runner-style display helpers are needed.
     pub(crate) vector_shows: std::collections::BTreeSet<(crate::ty::TensorElem, u8)>,
+    /// Fixed-shape floating matrix carrier families used by signatures and expressions.
+    pub(crate) matrices: std::collections::BTreeSet<(crate::ty::TensorElem, u8, u8)>,
+    /// Matrix carrier families whose runner-style display helpers are needed.
+    pub(crate) matrix_shows: std::collections::BTreeSet<(crate::ty::TensorElem, u8, u8)>,
     /// Genera whose show function the program asked for, in request order.
     shows: Vec<DefId>,
     /// Genera whose copy function was requested; nested fields can append duplicate requests.
@@ -705,12 +857,16 @@ pub(crate) struct Emitter<'a> {
     cli: Option<crate::cli::CliPlan>,
     /// Authored discard-binding initializer IDs carried by the matching presentation sidecar.
     discard_binding_exprs: FxHashSet<HirId>,
+    /// Semantic word-division routes carried by the matching analyzed sidecar.
+    word_routes: FxHashMap<HirId, radix_hir::WordRouteFact>,
     /// A binding holding a CLI argument record: its surface index and the
     /// claimed C variable name, by definition id.
     cli_bindings: FxHashMap<DefId, (usize, String)>,
     /// The claimed C variable of the entry's parsed record, set before the
     /// entry block writes so its `args` local binds to it.
     cli_entry_var: Option<String>,
+    /// Definition allowed while an await-binding emits its direct local finite-async call.
+    awaiting_async_function: Option<DefId>,
 }
 
 /// One concrete generic function instance discovered by a direct call.
@@ -739,9 +895,8 @@ impl Emitter<'_> {
     /// uses even though helper requirements are discovered while writing bodies. Unsupported input
     /// aborts assembly with no source result; module-only output still includes synthesized bodies.
     fn program(mut self, hir: &HirModule) -> Result<(String, bool), CodegenError> {
-        if hir.entry_is_async {
-            return Err(unsupported("async entry"));
-        }
+        // Finite async entries use the ordinary C `main` ABI. Awaited local finite-async calls
+        // are emitted synchronously at their binding site, so no entry wrapper or scheduler is needed.
         if !hir.entry_annotations.is_empty() && self.cli.is_none() {
             return Err(unsupported("entry annotation"));
         }
@@ -916,6 +1071,7 @@ impl Emitter<'_> {
         // collected after the bodies too.
         let nested_list_families = self.nested_list_family_declarations();
         let vector_declarations = self.vector_declarations();
+        let matrix_declarations = self.matrix_declarations();
         let record_declarations = self.record_declarations()?;
         // A structural record's by-value body needs its list field family first.
         // Without structural records, retain the families beside genus declarations.
@@ -926,6 +1082,7 @@ impl Emitter<'_> {
                 with_host_worker_count(out, radix_codegen_shared::HostWorkerCount::RuntimeDefault);
         }
         out.push_str(&vector_declarations);
+        out.push_str(&matrix_declarations);
         out.push_str(&nested_list_families);
         out.push_str(&record_declarations);
         out.push_str(&cli_structs);
@@ -1036,6 +1193,7 @@ impl Emitter<'_> {
             Ty::Bool => self.support.need_bool(),
             Ty::Float | Ty::Float32 => self.support.need(crate::helpers::Helper::Float),
             Ty::Decimal => self.support.need(crate::helpers::Helper::Decimal),
+            Ty::Inf => self.support.need(crate::helpers::Helper::Magnus),
             Ty::Text | Ty::Genus(_) | Ty::None => {}
             Ty::Record(id) => {
                 let fields = match self.types.get(radix_types::TypeId(id)) {
@@ -1066,15 +1224,23 @@ impl Emitter<'_> {
                 if elem == crate::ty::Elem::Bool {
                     self.support.need_bool();
                 }
+                if elem == crate::ty::Elem::Inf {
+                    self.support.need(crate::helpers::Helper::Magnus);
+                }
             }
             Ty::Vector(elem, width) => {
                 self.vectors.insert((elem.family(), width));
                 match elem {
+                    crate::ty::TensorElem::Bool => self.support.need_bool(),
                     crate::ty::TensorElem::Float | crate::ty::TensorElem::Float32 => {
                         self.support.need(crate::helpers::Helper::Float);
                     }
                     _ => self.support.need_ints(),
                 }
+            }
+            Ty::Matrix(elem, rows, columns) => {
+                self.matrices.insert((elem, rows, columns));
+                self.support.need(crate::helpers::Helper::Float);
             }
             Ty::Tensor(elem) => {
                 self.support

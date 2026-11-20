@@ -14,7 +14,7 @@ exit = 70
 stderr_contains = "numerus overflow"
 
 +++ faber
-fn compare_sum(wrapping<u64> a, wrapping<u64> b) {
+fn compare_sum(wrapping<u64> a, wrapping<u64> b) → void {
     print a + b ≡ 16
 }
 

@@ -975,6 +975,8 @@ fn binop(op: MirBinOp) -> &'static str {
         MirBinOp::Mul => "*",
         MirBinOp::Div => "/",
         MirBinOp::Mod => "%",
+        MirBinOp::DivWord(_) => "/word",
+        MirBinOp::ModWord(_) => "%word",
         MirBinOp::Eq => "==",
         MirBinOp::NotEq => "!=",
         MirBinOp::Lt => "<",

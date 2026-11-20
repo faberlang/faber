@@ -1,7 +1,7 @@
 use super::fixture::Fixture;
 use super::{
     Case, ChildError, DrainMessage, Expected, Outcome, TargetExpectation, collect_drains,
-    judge_known_fail, judge_pass, parse_case, parse_source_case, run_bounded, run_case,
+    judge_case_output, judge_pass, parse_case, parse_source_case, run_bounded, run_case,
     runner_lower_args, runner_run_args, runner_run_args_with_output_dir, single_case,
 };
 use std::collections::BTreeMap;
@@ -18,7 +18,6 @@ fn case(args: &[&str]) -> Case {
         id: "c".to_owned(),
         category: None,
         domain: None,
-        inherits_suite_group_not_applicable: false,
         dir: PathBuf::from("/d"),
         input: PathBuf::from("/d/main.fab"),
         args: args.iter().map(|arg| (*arg).to_owned()).collect(),
@@ -28,15 +27,10 @@ fn case(args: &[&str]) -> Case {
         target: TargetExpectation {
             outcome: Outcome::Pass,
             phase: None,
-            failure_kind: None,
-            observed_exit: None,
             args: None,
             device_mode: None,
-            diagnostic_contains: None,
             reason: None,
-            expect: None,
             timeout_secs: None,
-            known_fail_why: None,
             rejects: false,
             reject_tokens: Vec::new(),
         },
@@ -74,9 +68,8 @@ fn output_with_raw_status(raw_status: i32) -> Output {
 #[test]
 fn corpus_known_stderr_mismatch_pin_requires_the_missing_warning_output() {
     let mut pinned = case(&[]);
-    pinned.target.outcome = Outcome::KnownFail;
+    pinned.target.outcome = Outcome::Rejects;
     pinned.target.phase = Some("run".to_owned());
-    pinned.target.failure_kind = Some("stderr-mismatch".to_owned());
     pinned.expect = Some(Expected {
         exit: 0,
         exit_nonzero: false,
@@ -92,8 +85,8 @@ fn corpus_known_stderr_mismatch_pin_requires_the_missing_warning_output() {
         stderr: Vec::new(),
     };
     assert_eq!(
-        judge_known_fail(&pinned, None, &no_warning),
-        ("expected-fail", None)
+        judge_case_output(&pinned, None, &no_warning),
+        ("fail", Some("stderr mismatch".to_owned()))
     );
 
     let warning_present = Output {
@@ -102,11 +95,8 @@ fn corpus_known_stderr_mismatch_pin_requires_the_missing_warning_output() {
         stderr: b"skipped: forty\n".to_vec(),
     };
     assert_eq!(
-        judge_known_fail(&pinned, None, &warning_present),
-        (
-            "fail",
-            Some("unexpected stderr match; update target expectation".to_owned())
-        )
+        judge_case_output(&pinned, None, &warning_present),
+        ("pass", None)
     );
 }
 
@@ -175,7 +165,8 @@ fn runner_passes_output_paths_from_fresh_file_oracle_directory_as_case_args() {
 #[test]
 fn runner_target_passes_explicit_device_mode_only_when_configured() {
     let source = "main { print 1 }\n+++ text stdout\n1\n";
-    let manifest = "version = 1\ninput = \"main.fab\"\n[targets.runner]\noutcome = \"pass\"\ndevice_mode = \"eligible\"\n";
+    let manifest =
+        "version = 1\ninput = \"main.fab\"\n[targets.runner]\ndevice_mode = \"eligible\"\n";
     let configured = load(source, manifest).expect("runner device mode is valid");
     assert_eq!(
         configured.target.device_mode,
@@ -313,7 +304,7 @@ fn fake_faber(
 }
 
 #[cfg(unix)]
-fn library_case(check_only: bool, outcome: Outcome, fragment: Option<&str>) -> Case {
+fn library_case(check_only: bool, _outcome: Outcome, _fragment: Option<&str>) -> Case {
     let mut library = case(&[]);
     library.expect = Some(Expected {
         exit: 0,
@@ -324,8 +315,6 @@ fn library_case(check_only: bool, outcome: Outcome, fragment: Option<&str>) -> C
         stderr_contains: None,
         check_only,
     });
-    library.target.outcome = outcome;
-    library.target.diagnostic_contains = fragment.map(str::to_owned);
     library.dir = std::env::temp_dir();
     // The synthetic deadline follows the real corpus floor: Case::timeout takes the
     // maximum of this value and CASE_TIMEOUT_SECS = 120. The 1s bound, then the 30s
@@ -408,26 +397,26 @@ fn a_library_case_that_checks_but_does_not_lower_fails() {
 
 #[cfg(unix)]
 #[test]
-fn a_pinned_lowering_defect_is_expected_and_a_lowering_fix_is_a_stale_pin() {
+fn a_lowering_defect_fails_and_a_lowering_fix_passes() {
     let dir = tempfile::tempdir().expect("tempdir");
     let broken = fake_faber(dir.path(), NO_ENTRY, 1, "a lowering defect");
-    let pinned = library_case(true, Outcome::KnownFail, Some("a lowering defect"));
-    assert_eq!(status(&run_case(&pinned, &broken)), "expected-fail");
+    let pinned = library_case(true, Outcome::Rejects, Some("a lowering defect"));
+    assert_eq!(status(&run_case(&pinned, &broken)), "fail");
 
     let fixed_dir = tempfile::tempdir().expect("tempdir");
     let fixed = fake_faber(fixed_dir.path(), NO_ENTRY, 0, "ok");
-    assert_eq!(status(&run_case(&pinned, &fixed)), "fail");
+    assert_eq!(status(&run_case(&pinned, &fixed)), "pass");
 }
 
 #[cfg(unix)]
 #[test]
-fn a_stale_no_entry_pin_fails_once_the_library_lowers() {
+fn a_library_with_no_entry_passes_once_it_lowers() {
     // The retired pin shape: known-fail on the run refusal. The lower standard
     // judges the case now, so the pin no longer holds and must be removed.
     let dir = tempfile::tempdir().expect("tempdir");
     let faber = fake_faber(dir.path(), NO_ENTRY, 0, "ok");
-    let stale = library_case(true, Outcome::KnownFail, Some(NO_ENTRY));
-    assert_eq!(status(&run_case(&stale, &faber)), "fail");
+    let stale = library_case(true, Outcome::Rejects, Some(NO_ENTRY));
+    assert_eq!(status(&run_case(&stale, &faber)), "pass");
 }
 
 #[cfg(unix)]
@@ -448,7 +437,7 @@ fn only_a_check_only_case_with_no_entry_takes_the_lower_standard() {
     assert_eq!(lower_calls(other_dir.path()), 0);
 }
 
-const PASS_PIN: &str = "\n[targets.runner]\noutcome = \"pass\"\n";
+const PASS_PIN: &str = "\n[targets.runner]\n";
 
 /// A suite-shaped temp tree: `<root>/cases/c/case.toml` beside `main.fab`, returning the pieces
 /// `parse_case` takes.
@@ -551,9 +540,9 @@ fn a_file_path_key_in_a_manifest_is_refused_naming_the_key() {
     }
 
     // A per-target pin's expect table refuses the key too.
-    let pinned = "version = 1\ninput = \"main.fab\"\n[targets.runner]\noutcome = \"pass\"\n[targets.runner.expect]\nstdout = \"t.expected\"\n";
+    let pinned = "version = 1\ninput = \"main.fab\"\n[targets.runner]\n[targets.runner.expect]\nstdout = \"t.expected\"\n";
     let error = load(SECTIONED, pinned).err().expect("target pin refused");
-    assert!(error.contains("`stdout`"), "{error}");
+    assert!(error.contains("`expect`"), "{error}");
 }
 
 #[test]
@@ -610,10 +599,11 @@ fn a_bare_input_with_only_a_stderr_section_does_not_compare_stdout() {
 
 #[test]
 fn a_bare_input_header_pins_its_runner_expectation() {
-    let source = "+++ toml\n[case.targets.runner]\noutcome = \"rejects\"\nphase = \"run\"\ndiagnostic_contains = \"frag\"\n+++ faber\nmain {\n}\n";
-    let (_dir, input) = bare_input(source);
-    let case = single(&input).expect("header is read for a bare input");
-    assert!(case.target.rejects);
+    let (_dir, input) =
+        bare_input("+++ toml\ndiagnostics = [\"SEM002:unknown_type\"]\n+++ faber\nmain {}\n");
+    let loaded = single(&input).expect("case-owned rejection oracle");
+    assert_eq!(loaded.target.reject_tokens, ["SEM002:unknown_type"]);
+    assert!(loaded.target.rejects);
 }
 
 #[test]
@@ -714,7 +704,10 @@ fn a_header_diagnostics_key_is_the_reject_oracle_for_every_target() {
             ["SEM005:ad_route_duplicate"],
             "{target}: the tokens ride the synthesized pin"
         );
-        assert_eq!(case.target.phase.as_deref(), Some("run"), "{target}");
+        assert_eq!(
+            case.target.phase, None,
+            "{target}: reject oracle is phase-independent"
+        );
     }
     // No key and no pin: the ordinary pass default, unchanged.
     let plain = load_source("+++ toml\nterm = \"x\"\n+++ faber\nmain {\n}\n", "runner")
@@ -747,7 +740,10 @@ fn selected_gradient_exemplar_resolves_the_shared_rejection_for_every_target() {
             [token],
             "{target}: shared identity"
         );
-        assert_eq!(case.target.phase.as_deref(), Some("run"), "{target}");
+        assert_eq!(
+            case.target.phase, None,
+            "{target}: reject oracle is phase-independent"
+        );
 
         let refusal = Output {
             status: ExitStatus::from_raw(65 << 8),
@@ -756,7 +752,7 @@ fn selected_gradient_exemplar_resolves_the_shared_rejection_for_every_target() {
         };
         assert_eq!(
             super::judge_reject_tokens(case, &refusal),
-            Some(("rejected", None)),
+            Some(("refused", Some(token.to_owned()))),
             "{target}: the reference diagnostic is judged before the expected phase"
         );
 
@@ -790,27 +786,15 @@ fn selected_gradient_exemplar_resolves_the_shared_rejection_for_every_target() {
 
 #[test]
 fn an_explicit_pin_overrides_the_header_diagnostics_oracle() {
-    let source = "+++ toml\ndiagnostics = [\"SEM005:x\"]\n\
-[case.targets.runner]\noutcome = \"not-applicable\"\nreason = \"named\"\n+++ faber\nmain {\n}\n";
-    let case = load_source(source, "runner").expect("the pin wins");
-    assert!(matches!(case.target.outcome, Outcome::NotApplicable));
-    assert_eq!(case.target.reason.as_deref(), Some("named"));
-    // A group pin does not beat the header oracle: the file's own declared
-    // rejection outranks a suite-level default, like `[case.default]` would.
-    // Only the case's own `[case.targets]`/`[case.default]` tables override it.
-    let grouped = "+++ toml\ndiagnostics = [\"SEM005:x\"]\n[case]\ngroup = \"language\"\n\
-+++ faber\nmain {\n}\n";
-    let (_dir, cases, file) = source_in_suite("g", "probe.fab", grouped);
-    let groups = BTreeMap::from([(
-        "language".to_owned(),
-        BTreeMap::from([("go".to_owned(), TargetExpectation::pass())]),
-    )]);
-    let case =
-        parse_source_case(&file, &cases, "go", &groups).expect("the header key still applies");
-    assert!(
-        !case.target.reject_tokens.is_empty(),
-        "group does not beat it"
-    );
+    let source = "+++ toml\ndiagnostics = [\"SEM005:x\"]\n[case.targets.runner]\ntimeout_secs = 7\n+++ faber\nmain {}\n";
+    let case = load_source(source, "runner").expect("execution options coexist with oracle");
+    assert_eq!(case.target.reject_tokens, ["SEM005:x"]);
+    assert_eq!(case.timeout, Duration::from_secs(7));
+    let rejected = source.replace("timeout_secs = 7", "outcome = \"not-applicable\"");
+    let error = load_source(&rejected, "runner")
+        .err()
+        .expect("an outcome cannot override the oracle");
+    assert!(error.contains("outcome"), "{error}");
 }
 
 #[test]
@@ -838,47 +822,36 @@ fn a_malformed_header_diagnostics_key_is_a_load_error() {
 
 #[test]
 fn the_legacy_header_pair_carries_a_case_table_too() {
-    let source = "+++\n[case.targets.runner]\noutcome = \"not-applicable\"\nreason = \"skipped\"\n+++\nmain {\n}\n";
+    let source = "+++\n[case]\nargs = [\"payload\"]\n+++\nmain {}\n";
     let case = load_source(source, "runner").expect("legacy header loads");
-    assert!(matches!(case.target.outcome, Outcome::NotApplicable));
+    assert_eq!(case.args, ["payload"]);
+    assert!(matches!(case.target.outcome, Outcome::Pass));
 }
 
 #[test]
 fn a_single_file_target_pin_is_honoured_and_rejects_keeps_its_label() {
-    let source = "+++ toml\n[case.targets.runner]\noutcome = \"rejects\"\nphase = \"run\"\ndiagnostic_contains = \"frag\"\n+++ faber\nmain {\n}\n";
-    let case = load_source(source, "runner").expect("rejects pin loads");
-    assert!(case.target.rejects);
-    assert!(matches!(case.target.outcome, Outcome::KnownFail));
-    assert_eq!(case.target.diagnostic_contains.as_deref(), Some("frag"));
-    // clif-jit falls back to the runner pin before anything else.
-    let jit = load_source(source, "clif-jit").expect("clif-jit uses the runner pin");
-    assert!(jit.target.rejects);
+    for outcome in ["pass", "known-fail", "rejects", "not-applicable"] {
+        let source = format!(
+            "+++ toml\n[case.targets.runner]\noutcome = {outcome:?}\n+++ faber\nmain {{}}\n"
+        );
+        for target in ["runner", "clif-jit", "go"] {
+            let error = load_source(&source, target)
+                .err()
+                .expect("outcomes are not target options");
+            assert!(error.contains("outcome"), "{target}: {error}");
+        }
+    }
 }
 
 #[test]
 fn a_single_file_default_pin_serves_unnamed_targets_before_the_group() {
-    let source = "+++ toml\n[case]\ngroup = \"language\"\n[case.targets.runner]\noutcome = \"not-applicable\"\nreason = \"named\"\n[case.default]\noutcome = \"not-applicable\"\nreason = \"fallback\"\n+++ faber\nmain {\n}\n";
-    let (_dir, cases, file) = source_in_suite("g", "probe.fab", source);
-    let groups = BTreeMap::from([(
-        "language".to_owned(),
-        BTreeMap::from([
-            ("go".to_owned(), TargetExpectation::pass()),
-            ("ts".to_owned(), TargetExpectation::pass()),
-        ]),
-    )]);
-    let reason = |target: &str| {
-        parse_source_case(&file, &cases, target, &groups)
-            .expect("loads")
-            .target
-            .reason
-    };
-    assert_eq!(reason("runner").as_deref(), Some("named"));
-    assert_eq!(
-        reason("go").as_deref(),
-        Some("fallback"),
-        "default beats group"
-    );
-    assert_eq!(reason("anything").as_deref(), Some("fallback"));
+    let source = "+++ toml\n[case.default]\noutcome = \"not-applicable\"\nreason = \"fallback\"\n+++ faber\nmain {}\n";
+    for target in ["runner", "go", "anything"] {
+        let error = load_source(source, target)
+            .err()
+            .expect("case defaults cannot pin outcomes");
+        assert!(error.contains("default"), "{target}: {error}");
+    }
 }
 
 #[test]
@@ -895,7 +868,7 @@ fn a_single_file_group_pin_applies_when_the_case_names_no_pin() {
         BTreeMap::from([("go".to_owned(), pin)]),
     )]);
     let case = parse_source_case(&file, &cases, "go", &groups).expect("group pin");
-    assert_eq!(case.timeout, Duration::from_secs(7));
+    assert_eq!(case.timeout, Duration::from_secs(120));
     // A target the group does not pin falls to the ordinary pass.
     let case = parse_source_case(&file, &cases, "ts", &groups).expect("ordinary pass");
     assert_eq!(case.timeout, Duration::from_secs(120));
@@ -903,41 +876,36 @@ fn a_single_file_group_pin_applies_when_the_case_names_no_pin() {
 
 #[test]
 fn timeout_known_fail_pins_require_run_bound_and_no_diagnostic_or_output_oracles() {
-    let case_source = |target_pin: &str| {
-        format!(
-            "+++ toml\n[case.targets.runner]\noutcome = \"known-fail\"\n{target_pin}\n+++ faber\nmain {{ print 1 }}\n"
-        )
-    };
-    let valid = case_source("phase = \"run\"\nfailure_kind = \"timeout\"\ntimeout_secs = 1");
-    let accepted = load_source(&valid, "runner").expect("valid timeout pin");
-    assert_eq!(accepted.timeout, Duration::from_secs(1));
-
-    for (pin, fragment) in [
-        (
-            "phase = \"run\"\nfailure_kind = \"timeout\"",
-            "timeout requires a run phase, timeout_secs",
-        ),
-        (
-            "phase = \"emit\"\nfailure_kind = \"timeout\"\ntimeout_secs = 1",
-            "timeout requires a run phase",
-        ),
-        (
-            "phase = \"run\"\nfailure_kind = \"timeout\"\ntimeout_secs = 1\ndiagnostic_contains = \"slow\"",
-            "no diagnostic/output oracles",
-        ),
+    let source = "+++ toml\n[case.targets.runner]\ntimeout_secs = 1\n+++ faber\nmain {}\n";
+    assert_eq!(
+        load_source(source, "runner")
+            .expect("positive bound")
+            .timeout,
+        Duration::from_secs(1)
+    );
+    for field in [
+        "outcome = 'known-fail'",
+        "phase = 'run'",
+        "failure_kind = 'timeout'",
+        "diagnostic_contains = 'slow'",
+        "observed_exit = 1",
     ] {
-        let source = case_source(pin);
+        let source = source.replace("timeout_secs = 1", &format!("timeout_secs = 1\n{field}"));
         let error = load_source(&source, "runner")
             .err()
-            .expect("invalid timeout pin");
-        assert!(error.contains(fragment), "{fragment}: {error}");
+            .expect("outcome field rejected");
+        assert!(
+            error.contains(field.split(' ').next().expect("field name")),
+            "{error}"
+        );
     }
-
-    let stdout_oracle = "+++ toml\n[case.targets.runner]\noutcome = \"known-fail\"\nphase = \"run\"\nfailure_kind = \"timeout\"\ntimeout_secs = 1\n[case.targets.runner.expect]\nstdout_contains = \"value\"\n+++ faber\nmain { print 1 }\n";
-    let error = load_source(stdout_oracle, "runner")
-        .err()
-        .expect("stdout oracle is not used");
-    assert!(error.contains("no diagnostic/output oracles"), "{error}");
+    let error = load_source(
+        &source.replace("timeout_secs = 1", "timeout_secs = 0"),
+        "runner",
+    )
+    .err()
+    .expect("zero bound");
+    assert!(error.contains("timeout_secs must be positive"), "{error}");
 }
 
 #[test]
@@ -947,7 +915,7 @@ fn a_single_file_pin_still_goes_through_the_shared_validation() {
     let error = load_source(source, "runner")
         .err()
         .expect("known-fail needs an oracle");
-    assert!(error.contains("known-fail requires"), "{error}");
+    assert!(error.contains("outcome"), "{error}");
     assert!(error.contains("group/probe.fab"), "{error}");
 }
 
@@ -956,7 +924,7 @@ fn a_single_file_pin_still_goes_through_the_shared_validation() {
 fn a_header_reject_oracle_judges_by_its_tokens() {
     use std::os::unix::process::ExitStatusExt;
     let mut reject = case(&[]);
-    reject.target.outcome = Outcome::KnownFail;
+    reject.target.outcome = Outcome::Rejects;
     reject.target.rejects = true;
     reject.target.reject_tokens = vec!["SEM005:x".to_owned(), "SEM010:y".to_owned()];
     let output = |code: i32, stdout: &str, stderr: &str| std::process::Output {
@@ -971,11 +939,17 @@ fn a_header_reject_oracle_judges_by_its_tokens() {
         &output(1, "", "error[SEM005:x]\nerror[SEM010:y]\n"),
     )
     .expect("judged");
-    assert_eq!((status, reason.as_deref()), ("rejected", None));
+    assert_eq!(
+        (status, reason.as_deref()),
+        ("refused", Some("SEM005:x, SEM010:y"))
+    );
     let (status, reason) =
         judge_reject_tokens(&reject, &output(1, "error[SEM005:x] error[SEM010:y]", ""))
             .expect("judged");
-    assert_eq!((status, reason.as_deref()), ("rejected", None));
+    assert_eq!(
+        (status, reason.as_deref()),
+        ("refused", Some("SEM005:x, SEM010:y"))
+    );
     // A clean exit is an unexpected pass; a refusal missing a token names it.
     assert_eq!(
         judge_reject_tokens(&reject, &output(0, "", ""))
@@ -1001,7 +975,7 @@ fn a_header_reject_oracle_judges_by_its_tokens() {
 fn a_header_reject_oracle_also_pins_an_optional_rendered_stderr_reason() {
     use std::os::unix::process::ExitStatusExt;
     let mut reject = case(&[]);
-    reject.target.outcome = Outcome::KnownFail;
+    reject.target.outcome = Outcome::Rejects;
     reject.target.rejects = true;
     reject.target.reject_tokens = vec!["SEM010:filum_independence_unproven".to_owned()];
     reject.expect = Some(Expected {
@@ -1024,7 +998,10 @@ fn a_header_reject_oracle_also_pins_an_optional_rendered_stderr_reason() {
         &output("error[SEM010:filum_independence_unproven]\nmessage: cannot prove thread iteration independence: outer_local_mutation\n"),
     )
     .expect("diagnostic oracle applies");
-    assert_eq!((status, reason.as_deref()), ("rejected", None));
+    assert_eq!(
+        (status, reason.as_deref()),
+        ("refused", Some("SEM010:filum_independence_unproven"))
+    );
 
     let (status, reason) = super::judge_reject_tokens(
         &reject,
@@ -1346,57 +1323,30 @@ fn write_package(dir: &Path) {
     feature = "device"
 ))]
 #[test]
-fn known_results_pin_targets_the_case_header_leaves_open() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let suite = dir.path().join("reference");
-    fs::create_dir_all(&suite).expect("suite dir");
+fn suite_cases_default_to_their_oracle_and_reject_retired_shared_results() {
+    let dir = tempfile::tempdir().expect("suite");
+    fs::write(dir.path().join("a.fab"), "main {}\n").expect("case");
     fs::write(
-        suite.join("a.fab"),
-        "+++ toml\n[case.targets.go]\noutcome = \"pass\"\n\n+++ faber\nincipit {\n}\n",
+        dir.path().join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\n",
     )
-    .expect("case");
+    .expect("manifest");
+    for target in ["go", "ts", "rust"] {
+        let suite = super::load_suite(dir.path(), target).unwrap_or_else(|error| panic!("{error}"));
+        assert!(matches!(suite.cases[0].target.outcome, Outcome::Pass));
+        assert!(suite.cases[0].expect.is_some());
+    }
+    // The retired key is rejected as configuration, not read as a path.
     fs::write(
-        suite.join("corpus.toml"),
-        "version = 1\ncases_dir = \".\"\nknown_results = \"../known-results.json\"\n",
+        dir.path().join("corpus.toml"),
+        "version = 1\ncases_dir = \".\"\nknown_results = \"missing.json\"\n",
     )
-    .expect("suite");
-    let pin = r#"{"outcome": "known-fail", "phase": "emit", "diagnostic_contains": "gap"}"#;
-    fs::write(
-        dir.path().join("known-results.json"),
-        format!(r#"{{"reference/a.fab": {{"targets": {{"go": {pin}, "ts": {pin}}}}}}}"#),
-    )
-    .expect("known results");
-    let outcome = |target: &str| {
-        let loaded = super::load_suite(&suite, target)
-            .map_err(|error| error.message)
-            .expect("loads");
-        loaded.cases[0].target.outcome
-    };
-    // The file's own go pin wins; ts takes the known result; rust has neither.
-    assert!(matches!(outcome("go"), Outcome::Pass));
-    assert!(matches!(outcome("ts"), Outcome::KnownFail));
-    assert!(matches!(outcome("rust"), Outcome::Pass));
-    // The suite's default group supplies a target neither the file nor the known results pin.
-    fs::write(
-        suite.join("corpus.toml"),
-        "version = 1\ncases_dir = \".\"\nknown_results = \"../known-results.json\"\n\
-         group = \"language\"\n\n[expectations.language.gpu]\noutcome = \"not-applicable\"\n\
-         reason = \"not a device workload\"\n",
-    )
-    .expect("suite with a group");
-    assert!(matches!(outcome("gpu"), Outcome::NotApplicable));
-    assert!(matches!(outcome("ts"), Outcome::KnownFail));
-    // A key that names no case input is stale and fails the load.
-    fs::write(
-        dir.path().join("known-results.json"),
-        format!(r#"{{"reference/gone.fab": {{"targets": {{"ts": {pin}}}}}}}"#),
-    )
-    .expect("stale known results");
-    let error = super::load_suite(&suite, "ts")
-        .map(|_| ())
-        .expect_err("stale key refused")
-        .message;
-    assert!(error.contains("reference/gone.fab"), "{error}");
+    .expect("obsolete manifest");
+    let error = super::load_suite(dir.path(), "ts")
+        .err()
+        .expect("retired key rejected");
+    let message = error.message;
+    assert!(message.contains("known_results"), "{message}");
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! Known-answer and behavior tests for the FxHash port (`fx`).
+//! Known-answer and behavior tests for the `FxHash` port (`fx`).
 //!
 //! The concrete digest values are copied from the `rustc-hash` 2.1.3 test
 //! suite (64-bit branch) so a regression here means the port has drifted

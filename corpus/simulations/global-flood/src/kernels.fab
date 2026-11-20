@@ -944,7 +944,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                 let f64 hd01 ← rot ≡ 0.0 ✓ cur_h[[dr0, dc1]] ✗ base_h[[dr0, dc1]]
                 let f64 hd10 ← rot ≡ 0.0 ✓ cur_h[[dr1, dc0]] ✗ base_h[[dr1, dc0]]
                 let f64 hd11 ← rot ≡ 0.0 ✓ cur_h[[dr1, dc1]] ✗ base_h[[dr1, dc1]]
-                interp ← (hd00 ≥ h_dry and hd01 ≥ h_dry and hd10 ≥ h_dry and hd11 ≥ h_dry) ✓ 1.0 ✗ 0.0
+                interp ← hd00 ≥ h_dry and hd01 ≥ h_dry and hd10 ≥ h_dry and hd11 ≥ h_dry ✓ 1.0 ✗ 0.0
                 if hd00 ≺ h_dry {
                     if hd01 ≥ h_dry {
                         fc ← dc1
@@ -1324,7 +1324,7 @@ kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock,
             let f64 hd01 ← cur_h[[dr0, dc1]]
             let f64 hd10 ← cur_h[[dr1, dc0]]
             let f64 hd11 ← cur_h[[dr1, dc1]]
-            interp ← (hd00 ≥ h_dry and hd01 ≥ h_dry and hd10 ≥ h_dry and hd11 ≥ h_dry) ✓ 1.0 ✗ 0.0
+            interp ← hd00 ≥ h_dry and hd01 ≥ h_dry and hd10 ≥ h_dry and hd11 ≥ h_dry ✓ 1.0 ✗ 0.0
             # the fallback copies the FIRST WET donor (all dry -> the
             # corner), the same branch combine's fills take
             if hd00 ≺ h_dry {
@@ -1373,10 +1373,7 @@ kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock,
             let f64 o3 ← om_x * a3x + om_y * a3y + om_z * a3z
             let f64 i3d ← ix * a3x + iy * a3y + iz * a3z
             let f64 d3 ← c2 * (om2 - o3 * o3 - (i2 - i3d * i3d))
-            bed[[i, j]] ← (1.0 - wx) * (1.0 - wy) * (bed_static[[dr0, dc0]] + d0)
-                + wx * (1.0 - wy) * (bed_static[[dr0, dc1]] + d1)
-                + (1.0 - wx) * wy * (bed_static[[dr1, dc0]] + d2)
-                + wx * wy * (bed_static[[dr1, dc1]] + d3)
+            bed[[i, j]] ← (1.0 - wx) * (1.0 - wy) * (bed_static[[dr0, dc0]] + d0) + wx * (1.0 - wy) * (bed_static[[dr0, dc1]] + d1) + (1.0 - wx) * wy * (bed_static[[dr1, dc0]] + d2) + wx * wy * (bed_static[[dr1, dc1]] + d3)
         }
         else {
             if kind[[i, j]] ≡ 1 {

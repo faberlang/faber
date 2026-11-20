@@ -191,9 +191,8 @@ main {
     print p_count(a, g)
 }
 ";
-    // Bucket 2 never receives an element: sum 0, count 0. Grouped max/min need a
-    // body-less `coalesce` identity, which a `thread` reduction (body required)
-    // cannot carry, so they have no thread form.
+    // Bucket 2 never receives an element: sum 0, count 0. A `coalesce` after a reduction
+    // applies to its result and never seeds a grouped extremum's empty bucket.
     assert_thread_equals_plain(source, &["[9.0, 12.0, 0.0]", "[2, 2, 0]", "[9.0, 12.0, 0.0]", "[2, 2, 0]"]);
 }
 

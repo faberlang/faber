@@ -31,7 +31,7 @@
 #[path = "canonical_run.rs"]
 mod run;
 
-use super::{Case, Judged, Outcome, SUITE_STEP_TIMEOUT, ms, run_bounded, summary_status};
+use super::{Case, Judged, SUITE_STEP_TIMEOUT, ms, run_bounded, summary_status};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -167,14 +167,17 @@ pub(super) fn execute(
             continue;
         }
         if !emitted.status.success() {
+            let diagnostics = format!(
+                "{}{}",
+                String::from_utf8_lossy(&emitted.stderr),
+                String::from_utf8_lossy(&emitted.stdout)
+            );
+            let (status, reason) = super::judge_compile_failure(case, &diagnostics);
             rows[index] = Some(row(
                 case,
-                "fail",
+                status,
                 "emit",
-                Some(format!(
-                    "Rust emit failed: {}",
-                    String::from_utf8_lossy(&emitted.stderr)
-                )),
+                reason,
                 Some(&argv),
                 emitted.status.code(),
                 emit_ms,
@@ -192,6 +195,57 @@ pub(super) fn execute(
         // when this textual scan finds no `fn main`; this is a heuristic, not Rust syntax parsing.
         if !code.contains("fn main") {
             code.push_str("\nfn main() {}\n");
+        }
+        let modules = if case.input.is_file() {
+            let raw_source = match fs::read_to_string(&case.input) {
+                Ok(source) => source,
+                Err(error) => {
+                    rows[index] = Some(row(
+                        case,
+                        "fail",
+                        "emit",
+                        Some(format!(
+                            "cannot read Faber source for sibling modules: {error}"
+                        )),
+                        Some(&argv),
+                        None,
+                        emit_ms,
+                        0.0,
+                        case_started,
+                    ));
+                    continue;
+                }
+            };
+            match super::sibling::stage_rust_modules(
+                faber,
+                &case.input,
+                &raw_source,
+                &code,
+                &case.dir,
+                case.setup_timeout(),
+                true,
+            ) {
+                Ok(modules) => modules,
+                Err(error) => {
+                    rows[index] = Some(row(
+                        case,
+                        "fail",
+                        "emit",
+                        Some(error),
+                        Some(&argv),
+                        None,
+                        emit_ms,
+                        0.0,
+                        case_started,
+                    ));
+                    continue;
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        for module in &modules {
+            code.push_str(&format!("\nmod {};\n", module.name));
         }
         // Avoid enabling heavyweight runtime features on every member. These substring probes
         // approximate emitted API usage; they are not dependency analysis. Tokio references also
@@ -226,7 +280,19 @@ pub(super) fn execute(
             .ok_or_else(|| std::io::Error::other("source has no parent directory"))
             .and_then(fs::create_dir_all)
             .and_then(|()| write_if_changed(&source, code.as_bytes()))
-            .and_then(|()| write_if_changed(&manifest, manifest_text.as_bytes()));
+            .and_then(|()| write_if_changed(&manifest, manifest_text.as_bytes()))
+            .and_then(|()| {
+                let parent = source
+                    .parent()
+                    .ok_or_else(|| std::io::Error::other("source has no parent directory"))?;
+                for module in &modules {
+                    write_if_changed(
+                        &parent.join(format!("{}.rs", module.name)),
+                        module.code.as_bytes(),
+                    )?;
+                }
+                Ok(())
+            });
         if let Err(error) = written {
             super::fail_cant_create(&format!("cannot write canonical member: {error}"));
         }
@@ -413,28 +479,7 @@ pub(super) fn execute(
             .filter(|(level, _)| level == "warning")
             .count();
         let diagnostic = errors.join("\n");
-        // A matching build-error fragment reproduces the pin. Without that match, an artifact
-        // indicates an unexpected pass; no artifact instead means the expected diagnostic changed.
-        let expects_build_failure = matches!(job.case.target.outcome, Outcome::KnownFail)
-            && job.case.target.phase.as_deref() == Some("build");
-        let expected_build_failure = expects_build_failure
-            && job
-                .case
-                .known_fragment()
-                .is_ok_and(|fragment| diagnostic.contains(fragment));
-        let (status, reason) = if expected_build_failure {
-            ("expected-fail", None)
-        } else if expects_build_failure && artifacts.contains(&job.name) {
-            (
-                "fail",
-                Some("unexpected pass; update target expectation".to_owned()),
-            )
-        } else if expects_build_failure {
-            (
-                "fail",
-                Some(format!("expected build diagnostic changed: {diagnostic}")),
-            )
-        } else if !diagnostic.is_empty() {
+        let (status, reason) = if !diagnostic.is_empty() {
             ("fail", Some(diagnostic))
         } else if !artifacts.contains(&job.name) {
             (
@@ -463,149 +508,54 @@ pub(super) fn execute(
         rows[job.index] = Some(value);
     }
     let mut passed = 0;
-    let mut rejected = 0;
-    let mut expected_failures = 0;
+    let mut refused = 0;
     let mut failed = 0;
     let mut not_applicable = 0;
     for (index, row) in rows.into_iter().enumerate() {
-        let Some(mut value) = row else {
+        let Some(value) = row else {
             super::fail_software(&format!(
                 "no result recorded for canonical case {}",
                 cases[index].id
             ))
         };
-        if value["status"] == "expected-fail" {
-            // A rejects pin reproduced as expected keeps its own label in
-            // the printed row rather than the shared expected-fail one.
-            value["status"] = json!(cases[index].relabel_expected_fail("expected-fail"));
-        }
         match value["status"].as_str() {
             Some("pass") => passed += 1,
-            Some("rejected") => rejected += 1,
-            Some("expected-fail") => expected_failures += 1,
+            Some("refused") => refused += 1,
             Some("not-applicable") => not_applicable += 1,
             _ => failed += 1,
         }
         println!("{value}");
     }
-    let status = summary_status(passed + rejected, expected_failures, failed);
+    let status = summary_status(passed, refused, failed);
     println!(
         "{}",
         json!({"schema":1,"type":"summary","target":"canonical",
-        "cases":cases.len(),"passed":passed,"rejected":rejected,"expected_failures":expected_failures,
+        "cases":cases.len(),"passed":passed,"refused":refused,
         "not_applicable":not_applicable,"failed":failed,"status":status,
         "lint":{"command":lint_command,"exit":lint_exit,"cargo_invocations":usize::from(!members.is_empty())},
         "timing_ms":{"discover":discover_ms,"lint":lint_ms,"total":ms(started)}})
     );
-    if status != "pass" {
-        std::process::exit(1);
-    }
 }
 
-/// Decide whether the rustfmt check has completed this case's verdict.
-///
-/// `None` means rustfmt succeeded and no format-failure pin was expected, so linting may proceed.
-/// Otherwise returns a terminal status/reason: a matching failure pin is `expected-fail`, success
-/// against that pin is stale, and every other formatting failure is `fail`. Failure diagnostics
-/// combine lossy stderr then stdout for fragment matching; they need not be UTF-8. Process-launch
-/// errors/timeouts are handled by the caller, not by this judge.
+/// Formatting errors fail; a clean format check proceeds to linting.
 fn judge_format(case: &Case, output: &Output) -> Option<(&'static str, Option<String>)> {
-    let expects_failure = matches!(case.target.outcome, Outcome::KnownFail)
-        && case.target.phase.as_deref() == Some("format");
-    if output.status.success() {
-        return expects_failure.then(|| {
-            (
-                "fail",
-                Some("unexpected pass; update target expectation".to_owned()),
-            )
-        });
-    }
-    let diagnostics = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stderr),
-        String::from_utf8_lossy(&output.stdout)
-    );
-    if !expects_failure {
-        return Some((
-            "fail",
-            Some(format!(
-                "generated Rust is not rustfmt-clean: {diagnostics}"
-            )),
-        ));
-    }
-    let fragment = match case.known_fragment() {
-        Ok(fragment) => fragment,
-        Err(reason) => return Some(("fail", Some(reason))),
-    };
-    Some(if diagnostics.contains(fragment) {
-        ("expected-fail", None)
-    } else {
+    let _ = case;
+    (!output.status.success()).then(|| {
         (
             "fail",
-            Some(format!("expected format diagnostic changed: {diagnostics}")),
+            Some(format!(
+                "generated Rust is not rustfmt-clean: {}{}",
+                String::from_utf8_lossy(&output.stderr),
+                String::from_utf8_lossy(&output.stdout)
+            )),
         )
     })
 }
 
-/// Judge a case pinned at the emit phase, for either outcome.
-///
-/// A known-fail must be refused with the pinned fragment: an emit that
-/// succeeds is a stale pin, and a refusal whose diagnostics lost the fragment
-/// is a changed one. A pass may even expect a refused emit (a nonzero exit
-/// with `diagnostic_contains`, validated at load): it passes only when the
-/// exit matches the oracle and the fragment names the refusal. Both streams
-/// are searched as lossy text, concatenating stderr before stdout. The emitter normally prints
-/// refusals on stderr, while stdout carries emitted source on success. Other output-oracle fields
-/// are not compared here: a pass pin checks only exit status and its optional diagnostic fragment.
-/// Returns a verdict/reason without printing; the caller relabels reproduced `rejects` pins.
+/// Judge emission without any per-target outcome lookup.
 fn judge_emit(case: &Case, outcome: Judged, emitted: &Output) -> (&'static str, Option<String>) {
-    let diagnostics = format!(
-        "{}{}",
-        String::from_utf8_lossy(&emitted.stderr),
-        String::from_utf8_lossy(&emitted.stdout)
-    );
-    match outcome {
-        Judged::KnownFail => {
-            // The exit status decides first: stdout carries the emitted program.
-            if emitted.status.success() {
-                return (
-                    "fail",
-                    Some("unexpected pass; update target expectation".to_owned()),
-                );
-            }
-            let fragment = match case.known_fragment() {
-                Ok(fragment) => fragment,
-                Err(reason) => return ("fail", Some(reason)),
-            };
-            if diagnostics.contains(fragment) {
-                ("expected-fail", None)
-            } else {
-                (
-                    "fail",
-                    Some(format!("expected emit diagnostic changed: {diagnostics}")),
-                )
-            }
-        }
-        Judged::Pass => {
-            let expected = match case.expected() {
-                Ok(expected) => expected,
-                Err(reason) => return ("fail", Some(reason)),
-            };
-            let fragment_found = case
-                .target
-                .diagnostic_contains
-                .as_deref()
-                .is_none_or(|fragment| diagnostics.contains(fragment));
-            if super::exit_matches(expected, &emitted.status) && fragment_found {
-                ("pass", None)
-            } else {
-                (
-                    "fail",
-                    Some(format!("emit rejection changed: {diagnostics}")),
-                )
-            }
-        }
-    }
+    let _ = outcome;
+    super::external::judge_phase(case, "emit", emitted)
 }
 
 /// Write new bytes only if a read did not find identical contents.

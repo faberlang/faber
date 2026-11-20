@@ -620,6 +620,20 @@ impl Target {
         }
     }
 
+    /// Whether this target has a lowering or emission route for interval-indexed list windows.
+    ///
+    /// This is a static admission policy, not a feature-availability or per-program validation
+    /// check. A positive result does not prove that a particular window or surrounding program
+    /// can be emitted.
+    #[must_use]
+    pub fn supports_list_windows(self) -> bool {
+        self.lowers_cli_entry()
+            || matches!(
+                self,
+                Target::HirFaber | Target::MirStepper | Target::MirLlvm | Target::MirLlvmHost
+            )
+    }
+
     /// Return whole native effect families declared for target admission.
     ///
     /// Empty means no families in the [`Leaf`] vocabulary are declared. [`Leaf::ALL`] means the

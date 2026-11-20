@@ -162,6 +162,7 @@ pub(super) fn define_entry_shims(
         let values = builder.block_params(block)[1];
         let target = state.module.declare_func_in_func(main_target, builder.func);
         let incipit_ref = state.module.declare_func_in_func(incipit_id, builder.func);
+        state.runtime_addresses.insert(incipit_id);
         let incipit_address = builder.ins().func_addr(state.pointer, incipit_ref);
         let call = builder
             .ins()

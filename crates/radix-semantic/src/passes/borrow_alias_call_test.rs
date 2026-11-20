@@ -43,6 +43,18 @@ fn list_rebound(ref list<int> selected, ref list<int> ignored) → ref list<int>
     return selected
 }
 
+fn mut_ref_list(mut list<f32> target, ref list<f32> view) → void {
+    target[0] ← view[0]
+}
+
+fn cg_fresh_vector(ref list<f32> source) → list<f32> {
+    return [source[0]]
+}
+
+fn cg_alias_vector(ref list<f32> source) → list<f32> {
+    return source
+}
+
 fn mut_list_read(mut list<int> target, list<int> view) → void {
     target.append(9)
     print view.length()
@@ -281,6 +293,25 @@ fn returned_list_still_conflicts_with_its_actual_source() {
     assert_rejects(
         "    mut list<int> xs ← [1]\n    mut list<int> ys ← [2]\n    let ref list<int> result ← list_first(xs, ys)\n    mut_list_read(mut xs, result)",
         "use_while_mutably_borrowed",
+    );
+}
+
+#[test]
+fn fresh_vector_result_does_not_borrow_its_ref_list_argument() {
+    let found = errors(
+        "    mut list<f32> vector ← [1.0]\n    let list<f32> fresh_values ← cg_fresh_vector(vector)\n    mut_ref_list(mut vector, fresh_values)",
+    );
+    assert!(
+        found.is_empty(),
+        "a fresh vector result must not retain a borrow of its ref input: {found:?}"
+    );
+}
+
+#[test]
+fn vector_result_returning_its_ref_list_argument_still_aliases_it() {
+    assert_rejects(
+        "    mut list<f32> vector ← [1.0]\n    let list<f32> alias ← cg_alias_vector(vector)\n    mut_ref_list(mut vector, alias)",
+        "shared_borrow_conflict",
     );
 }
 

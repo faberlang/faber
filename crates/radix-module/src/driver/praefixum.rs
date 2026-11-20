@@ -410,6 +410,9 @@ mod evaluation {
             .glyph_ids
             .retain(|id| !dead.hirs.contains(id));
         unit.presentation
+            .coalesce_each_ids
+            .retain(|id| !dead.hirs.contains(id));
+        unit.presentation
             .radical_quarta_ids
             .retain(|id| !dead.hirs.contains(id));
         unit.presentation

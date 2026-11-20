@@ -940,6 +940,10 @@ mod proba_integration_test;
 mod proba_runner_test;
 
 #[cfg(test)]
+#[path = "imported_conversation_recv_test.rs"]
+mod imported_conversation_recv_test;
+
+#[cfg(test)]
 #[path = "../package_test.rs"]
 mod tests;
 

@@ -4,16 +4,7 @@
 version = 1
 cases_dir = "."
 cases = ["a2-flood/smoke", "chemical-diffusion/smoke", "drone-mission/smoke", "fusion-containment/smoke", "global-flood/smoke", "h264-encoder/smoke", "rocket-nozzle-flow/smoke", "schelling-nd/smoke"]
-known_results = "../known-results.json"
 group = "sim"
-
-[expectations.sim.roundtrip]
-outcome = "not-applicable"
-reason = "package source is not a single-file roundtrip input"
-
-[expectations.sim.mir]
-outcome = "not-applicable"
-reason = "MIR text target is file-oriented; package coverage belongs to package targets"
 
 [domains]
 simulations = ["simulation"]

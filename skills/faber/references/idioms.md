@@ -399,11 +399,19 @@ Before writing any loop, check whether a dedicated construct states the intent:
   max from` (la `reducta via minima` / `reducta via maxima`). The
   canonical form is bodiless — `reduce via max from values` on a statically
   non-empty `tf32[4]` is a plain `f32`
-  (`corpus/reference/concept/summa/extrema-no-coalesce.fab`) — and an expression operand
-  states its empty-source identity: `reduce via max from (row ⊙ scale)
-  coalesce 0.0`. Without it, the nullable result needs handling. A reduction
+  (`corpus/reference/concept/summa/extrema-no-coalesce.fab`). An expression operand
+  stays parenthesized: `reduce via max from (row ⊙ scale)`. A reduction
   body can use `at [...]` coordinates. Empty-possible shapes return `T ∪ none`;
-  state the caller's identity with `coalesce` (`corpus/reference/concept/summa/max-min.fab`).
+  `coalesce v` after the finished reduction gives a plain value, and `v` is used
+  only when the source is empty: it never seeds the fold
+  (`corpus/behavior/reduction/coalesce-after-a-maximum-fills-only-an-empty-source/`).
+  The reduction owns no fallback slot; `coalesce` is the ordinary operator on its
+  result (ruling 2026-11-12): `reduce via max from xs coalesce v`. The source is
+  tight (ruling 2026-11-16): one operand, a parenthesized expression or a written
+  range, so `reduce via sum from xs + 1` is `(reduce via sum from xs) + 1`. Over a
+  provably non-empty source the result is plain,
+  so `coalesce` there is refused as on any plain value
+  (`corpus/reference/reject/reducta-coalesce-en/`).
 - Best index over a list → use the twin method instead of a hand-rolled scan.
   Library code now calls the twin directly (`logits.argmax() coalesce 0`);
   the scan it replaced looked like this:
@@ -441,14 +449,11 @@ Before writing any loop, check whether a dedicated construct states the intent:
   NaN behavior is aligned with `reduce via max from`'s implemented fold: NaN
   never wins while a number participates, and an all-NaN source keeps index 0.
   `argmin()` mirrors `argmax()` for the least value.
-- Mathematical max identity for empty-possible input →
-  `reduce via max from xs coalesce -∞`
-  (la `reducta via maxima ex xs vel -∞`). Use `-∞`, not a runtime `0.0`:
-  zero changes the result for all-negative data, while `max(x, -∞) = x`.
-  `coalesce` is the caller-supplied fallback for the nullable empty reduction,
-  not an invented reduction identity. For finite/NaN detection, read the bit
-  fields through `x ↦ b32 ↦ u32` (`corpus/reference/conversio/finite/finite-nan.fab`), not
-  `x ≢ x`.
+- Empty-source fallback for a max → `reduce via max from xs at [i] coalesce -∞`.
+  Use `-∞`, not `0.0`, when the result feeds a further max: `max(x, -∞) = x`. The
+  fallback is used only for an empty source either way. For finite/NaN detection,
+  read the bit fields through `x ↦ b32 ↦ u32`
+  (`corpus/reference/conversio/finite/finite-nan.fab`), not `x ≢ x`.
 - Dot/matmul/outer/elementwise → the tensor glyphs (`·` `⊗` `⊙` `⊘` `×`, see the
   table above). Never hand-compose nested loops for these — including in
   device bodies, where the glyphs lower through plan recipes.

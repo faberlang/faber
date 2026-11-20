@@ -282,6 +282,7 @@ impl FunctionBuilder<'_> {
                 };
                 Ok(MirShapeExpr::ScalarArgument { argument })
             }
+            IndexExpr::LengthRange { .. } => Err("bounded shape dimension has no runtime witness".to_owned()),
             IndexExpr::Tuple(_) => Err("runtime shape relation expected a scalar dimension".to_owned()),
             IndexExpr::Infer(_) | IndexExpr::Unspecified => {
                 Err("runtime shape relation retains an unresolved dimension".to_owned())

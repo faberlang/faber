@@ -253,7 +253,7 @@ type_head ::= IDENTIFIER | 'môđun'
 # [121] type_arguments
 type_arguments ::= '<' type_argument (',' type_argument)* '>'
 # [122] type_argument
-type_argument ::= labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | '[' figura_list? ']'
+type_argument ::= labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
 # [123] labeled_type_argument
 labeled_type_argument ::= IDENTIFIER ':' type_annotation
 # [124] range_argument
@@ -279,7 +279,7 @@ figura_product ::= figura_primary ('/' NATURAL)*
 # [134] figura_primary
 figura_primary ::= '_' | NATURAL | IDENTIFIER | '[' figura_list? ']' | '(' figura ')'
 # [135] figura_list
-figura_list ::= figura (',' figura)*
+figura_list ::= figura (',' (figura | range_argument))*
 # [136] function_type
 function_type ::= '(' type_list? ')' '→' type_annotation alternate_exit_clause?
 # [137] type_list
@@ -417,7 +417,7 @@ additive_expr ::= multiplicative_expr (('+' | '-' | '⤒' | '⤓') multiplicativ
 # [203] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
 # [204] vel_expr
-vel_expr ::= unary_expr ('hoặc_nếu_rỗng' vel_rhs)*
+vel_expr ::= unary_expr ('hoặc_nếu_rỗng' 'từng'? vel_rhs)*
 # [205] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
 # [206] vel_range_tail
@@ -515,7 +515,7 @@ scriptum_expr ::= 'văn_bản_hóa' '(' STRING (',' expression)* ')'
 # [252] lege_expr
 lege_expr ::= 'đọc' 'dòng'?
 # [253] reducta_expr
-reducta_expr ::= 'rút_gọn' 'thông_qua' reducta_op 'từ' expression apud_clause? reducta_group? (filum_clause? reducta_body)? reducta_identity?
+reducta_expr ::= 'rút_gọn' 'thông_qua' reducta_op 'từ' vel_rhs apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [254] reducta_op
 reducta_op ::= 'tổng' | 'tích' | 'lớn_nhất' | 'nhỏ_nhất' | 'argmax' | 'argmin' | 'tất_cả' | 'bất_kỳ' | 'đếm' | 'đầu_tiên'
 # [255] reducta_group
@@ -524,111 +524,109 @@ reducta_group ::= 'theo' (group_key | '[' expression (',' expression)* ']')
 group_key ::= unary_expr
 # [257] reducta_body
 reducta_body ::= ('đặt' | 'biến') IDENTIFIER block_stmt
-# [258] reducta_identity
-reducta_identity ::= 'hoặc_nếu_rỗng' expression
-# [259] scan_expr
+# [258] scan_expr
 scan_expr ::= 'scan' 'thông_qua' scan_op ('total' ('inclusive' | 'exclusive'))? 'từ' expression apud_clause scan_group? scan_order_clause? filum_clause 'đặt' IDENTIFIER block_stmt
-# [260] scan_op
+# [259] scan_op
 scan_op ::= 'tổng' | 'tích' | 'lớn_nhất' | 'nhỏ_nhất' | 'tất_cả' | 'bất_kỳ' | 'đếm'
-# [261] scan_group
+# [260] scan_group
 scan_group ::= 'theo' expression
-# [262] scan_order_clause
+# [261] scan_order_clause
 scan_order_clause ::= 'order' ('tăng_dần' | 'giảm_dần')
-# [263] sort_expr
+# [262] sort_expr
 sort_expr ::= 'sắp_xếp' 'thông_qua' sort_direction ('từ' | 'ra') expression sort_body?
-# [264] sort_direction
+# [263] sort_direction
 sort_direction ::= 'tăng_dần' | 'giảm_dần'
-# [265] sort_body
+# [264] sort_body
 sort_body ::= ('đặt' | 'biến') IDENTIFIER block_stmt
-# [266] filum_clause
+# [265] filum_clause
 filum_clause ::= 'sợi' IDENTIFIER
-# [267] capta_expr
+# [266] capta_expr
 capta_expr ::= 'bẫy' block_stmt
-# [268] object_pattern
+# [267] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [269] pattern_property
+# [268] pattern_property
 pattern_property ::= 'còn_lại'? IDENTIFIER ('như' IDENTIFIER)?
-# [270] array_pattern
+# [269] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [271] array_pattern_element
+# [270] array_pattern_element
 array_pattern_element ::= '?' | 'còn_lại'? name_slot
-# [272] nota_stmt
+# [271] nota_stmt
 nota_stmt ::= ('ghi_chú' | 'xem' | 'cảnh_báo' | 'viết') expression (',' expression)*
-# [273] entry_header
+# [272] entry_header
 entry_header ::= ('đối_số' IDENTIFIER)? ('thoát' expression)?
-# [274] incipit_stmt
+# [273] incipit_stmt
 incipit_stmt ::= 'bắt_đầu' entry_header block_stmt
-# [275] incipiet_stmt
+# [274] incipiet_stmt
 incipiet_stmt ::= 'bắt_đầu_bất_đồng_bộ' entry_header block_stmt
-# [276] probandum_decl
+# [275] probandum_decl
 probandum_decl ::= 'đối_tượng_kiểm_thử' STRING proba_modifier* '{' probandum_body '}'
-# [277] probandum_body
+# [276] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [278] proba_stmt
+# [277] proba_stmt
 proba_stmt ::= 'kiểm_thử' STRING proba_modifier* block_stmt
-# [279] proba_modifier
+# [278] proba_modifier
 proba_modifier ::= 'mong_đợi_thất_bại' | 'bỏ_qua' STRING | 'việc_cần_làm' STRING | 'chỉ' | 'nhãn' STRING | 'thời_gian' NATURAL | 'đo_lường' | 'lặp_lại' NATURAL | 'mong_manh' NATURAL | 'chỉ_trong' STRING
-# [280] praepara_block
+# [279] praepara_block
 praepara_block ::= ('chuẩn_bị' | 'sẽ_chuẩn_bị' | 'sau_chuẩn_bị' | 'sẽ_sau_chuẩn_bị') 'tất_cả'? block_stmt
-# [281] fac_stmt
+# [280] fac_stmt
 fac_stmt ::= 'làm' fac_modifier? block_stmt cape_clause? ('trong_khi' expression)?
-# [282] fac_modifier
+# [281] fac_modifier
 fac_modifier ::= 'tất_cả' | 'gregatim' | 'thiết_bị' | 'đủ_điều_kiện'
-# [283] IDENTIFIER
+# [282] IDENTIFIER
 IDENTIFIER ::=
-# [284] MATH_WORD
+# [283] MATH_WORD
 MATH_WORD ::=
-# [285] NUMBER
+# [284] NUMBER
 NUMBER ::=
-# [286] NATURAL
+# [285] NATURAL
 NATURAL ::=
-# [287] STRING
+# [286] STRING
 STRING ::=
-# [288] ASCII_STRING
+# [287] ASCII_STRING
 ASCII_STRING ::=
-# [289] BACKTICK_STRING
+# [288] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [290] OCTETI_STRING
+# [289] OCTETI_STRING
 OCTETI_STRING ::=
-# [291] REGEX_TYPE_WORD
+# [290] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [292] REGEX_BODY
+# [291] REGEX_BODY
 REGEX_BODY ::=
-# [293] NEWLINE
+# [292] NEWLINE
 NEWLINE ::=
-# [294] WIDTH_MARKER
+# [293] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [295] LISTA_WIDTH_SUGAR
+# [294] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [296] TENSOR_WIDTH_SUGAR
+# [295] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [297] SPARSA_WIDTH_SUGAR
+# [296] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [298] VECTOR_WIDTH_SUGAR
+# [297] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [299] MATRIX_WIDTH_SUGAR
+# [298] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [300] FRONTMATTER_DELIMITER
+# [299] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [301] TOML_LINES
+# [300] TOML_LINES
 TOML_LINES ::=
-# [302] TOML_MARKER
+# [301] TOML_MARKER
 TOML_MARKER ::=
-# [303] FABER_MARKER
+# [302] FABER_MARKER
 FABER_MARKER ::=
-# [304] FABER_TEST_MARKER
+# [303] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [305] STREAM_MARKER
+# [304] STREAM_MARKER
 STREAM_MARKER ::=
-# [306] STREAM_LINES
+# [305] STREAM_LINES
 STREAM_LINES ::=
-# [307] ANNOTATION_NAME
+# [306] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [308] ANNOTATION_FIELD_NAME
+# [307] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [309] NON_NEWLINE_TOKEN
+# [308] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [310] NO_NEWLINE
+# [309] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -921,7 +919,6 @@ NO_NEWLINE ::=
 | [`reducta_group`](#reducta-group) | `#rút_gọn-group` | live |
 | [`group_key`](#group-key) | `#group-key` | live |
 | [`reducta_body`](#reducta-body) | `#rút_gọn-body` | live |
-| [`reducta_identity`](#reducta-identity) | `#rút_gọn-identity` | live |
 | [`scan_expr`](#scan-expr) | `#scan-expr` | live |
 | [`scan_op`](#scan-op) | `#scan-op` | live |
 | [`scan_group`](#scan-group) | `#scan-group` | live |
@@ -965,7 +962,7 @@ driver. `capture-pending` rows intentionally carry no invented token shape.
 | `REGEX_TYPE_WORD` | `capture-pending` | the file locale's regex type word (English `regex`); the lexer opens a raw body at `/` only after this spelling or `_`; not a lexer token |
 | `REGEX_BODY` | `capture-pending` | scan.rs scan_slash; raw body between slashes, only after the regex type word or `_`; TokenKind::RegexString |
 | `NEWLINE` | `capture-pending` | scan.rs scan_line_break; LF or CRLF; TokenKind::Newline |
-| `WIDTH_MARKER` | `capture-pending` | parser type-position identifier i8/i16/i32/i64/u8/u16/u32/u64 and decimal d64 (numerus and exactus), f16/bf16/f32/f64 (fractus only); every integer width i8…u64 (modulus; no d64, no float); every integer width i8…u64 and float width f16…f64 (saturatus; no d64); integer widths, d64 and float widths (exactus; a float cell traps only when a non-finite value is stored or converted into it); the unbounded integer marker `inf` (numerus, exactus, modulus and saturatus all name the same type; locale-invariant, not a keyword; never prefixed sugar; not a float width; not a tensor, sparsa, vector or matrix element; host-only, so no kernel or AIR-lane position takes it); not a lexer token |
+| `WIDTH_MARKER` | `capture-pending` | parser type-position identifier i8/i16/i32/i64/u8/u16/u32/u64 and decimal d64 (numerus and exactus), f16/bf16/f32/f64 (fractus only); every integer width i8 … u64 (modulus; no d64, no float); every integer width i8 … u64 and float width f16 … f64 (saturatus; no d64); integer widths, d64 and float widths (exactus; a float cell traps only when a non-finite value is stored or converted into it); the unbounded integer marker `inf` (numerus, exactus, modulus and saturatus all name the same type; locale-invariant, not a keyword; never prefixed sugar; not a float width; not a tensor, sparsa, vector or matrix element; host-only, so no kernel or AIR-lane position takes it); not a lexer token |
 | `LISTA_WIDTH_SUGAR` | `capture-pending` | parser type-position l + numeric WIDTH_MARKER (except inf) or b8/b16/b32/b64: lb8/lb16/lb32/lb64 denote lista<b8>/lista<b16>/lista<b32>/lista<b64>; other collection prefixes do not accept bits widths; not a lexer token |
 | `TENSOR_WIDTH_SUGAR` | `capture-pending` | parser type-position t + WIDTH_MARKER; not a lexer token |
 | `SPARSA_WIDTH_SUGAR` | `capture-pending` | parser type-position s + WIDTH_MARKER; not a lexer token |
@@ -1119,6 +1116,7 @@ productions. It is not a second keyword authority.
 | Control | `khác` | else |
 | Control | `nếu` | if |
 | Control | `nếukhôngthì` | else-if |
+| Boolean | `từng` | element-wise `hoặc_nếu_rỗng` modifier: fill each nihil cell (en `each`; contextual) |
 | Declarations | `đặt` | write-once local |
 | Testing | `chỉ` | only |
 | Testing | `chỉ_trong` | only-in |
@@ -1135,7 +1133,7 @@ productions. It is not a second keyword authority.
 | Params | `như` | as / alias |
 | Declarations | `biến` | mutable binding |
 | Async | `đợi_biến` | await-bind mutable |
-| Boolean | `hoặc_nếu_rỗng` | nullable default / explicit reduction identity |
+| Boolean | `hoặc_nếu_rỗng` | nullable default |
 | Boolean | `đúng` | true |
 | Conversion | `thông_qua` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |
 | Diagnostics | `xem` | debug |
@@ -1616,6 +1614,15 @@ tier on anything but a kernel function `nucleum_tier_non_kernel`.
 `faber run --safe`, `faber build --safe` and `safe = true` under `[device]` in
 `faber.toml` run every kernel at the default tier; they can only lower a tier
 and no environment variable controls them.
+
+**Kernel range proofs.** In `thread làn`, a coordinate for extent `E` is in
+`[0, E − 1]`. A size-generic local keeps `[0, E]`; its `i32` fit is a launch
+condition. `for range a ‥ b step s` gives `[min(a), max(b) − 1]` when `s ≥ 1`
+is proven: a positive step only skips values. A lane body's own extent proves
+its size generic positive; other unproven steps stay unknown. Arithmetic keeps
+symbolic bounds and records portable-envelope conditions. A size divisor is
+nonzero only inside a lane domain carrying that extent; otherwise the existing
+divide-by-zero refusal remains.
 
 ### Annotations
 
@@ -2121,8 +2128,8 @@ parser continues to accept the earlier tight spelling.
   illegal as an integer value. Unsigned widths need a low end of at least 0;
   signed widths take negative ends (`-2 ‥ 3`). A range the width cannot hold, an
   empty range, or a float, decimal or `inf` width are named `SEM008` refusals. A named
-  range end may have one affine natural offset, as in `trapping<i32, 0 ‥ A - 1>`;
-  arbitrary expressions are not admitted as bounds.
+  range end may take one `+ NATURAL` or `- NATURAL` offset, optionally following
+  `size` (`A + 2`, `size B - 1`); arbitrary expressions are not bounds.
 - **The policy word is mandatory.** `u8<0 ‥ 8>` is
   `SEM008 ranged_policy_word_required`; the edge behaviour is always visible.
 - **Each existing form is sugar for one explicit form.** `saturating<u8>` is
@@ -2770,7 +2777,7 @@ supply a coordinate remap and optional value transform. English spells the
 method `edge`; Latin retains `limes`. This locale projection changes no policy
 semantics.
 
-**Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⤒`/`⤓` tensor against tensor, the comparisons `≺ ≻ ≤ ≥ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `và` / `hoặc` / `không` on `tensor<bivalens>`, the `✓ ✗` select with a `tensor<bivalens>` condition, and `hoặc_nếu_rỗng` when the elements are nullable (`tensor_coalesce_element_nullable_required` otherwise). The math methods `abs sqrt cbrt exp ln log10 nếukhôngthì cos tan asin acos atan sinh cosh tanh asinh acosh atanh` (Latin `absolutum radix radix_cubica exponentia logarithmus logarithmus_decimalis nếukhôngthì cos tan asin acos atan sinh cosh tanh asinh acosh atanh`) lift the same way; the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `·` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≤ ≥ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
+**Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⤒`/`⤓` tensor against tensor, the comparisons `≺ ≻ ≤ ≥ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `và` / `hoặc` / `không` on `tensor<bivalens>`, the `✓ ✗` select with a `tensor<bivalens>` condition, and `hoặc_nếu_rỗng từng v` (en `coalesce each v`) when the elements are nullable: each nihil cell becomes the cell value `v` (`tensor_coalesce_element_nullable_required` when no cell can be nihil). A plain `hoặc_nếu_rỗng` acts on the whole value, and a tensor is never nihil, so `t hoặc_nếu_rỗng v` on a tensor is `tensor_coalesce_requires_each` (ruling 2026-11-16). The math methods `abs sqrt cbrt exp ln log10 nếukhôngthì cos tan asin acos atan sinh cosh tanh asinh acosh atanh` (Latin `absolutum radix radix_cubica exponentia logarithmus logarithmus_decimalis nếukhôngthì cos tan asin acos atan sinh cosh tanh asinh acosh atanh`) lift the same way; the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `·` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≤ ≥ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
 
 **Division (`/` and `÷`):** both bind at the multiplicative tier with `*`,
 left-associative. `/` floors on integers and `%` takes the divisor's sign; `÷`
@@ -3258,7 +3265,7 @@ call arguments. Copy-with-changes is planned as `Genus { … } từ source`.
 ### Special Expressions
 
 
-`rút_gọn thông_qua <op> từ source [tại [coords]] [theo key | theo [key, …]] ([sợi f] (hằng | biến) x { trả term })? [hoặc_nếu_rỗng identity]?` is the general reduction form. The optional body may carry an optional `sợi`; the optional identity follows the body or, when there is no body, the source. Without a body, the source elements are the terms. `thông_qua` is mandatory and selects exactly one of `tổng`, `tích`, `lớn_nhất`, `nhỏ_nhất`, `argmax`, `argmin`, `tất_cả`, `bất_kỳ`, `đếm`, or `đầu_tiên`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `thông_qua` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.rút_gọn(f)` (en `xs.reduce(f)`).
+`rút_gọn thông_qua <op> từ source [tại [coords]] [theo key | theo [key, …]] ([sợi f] (hằng | biến) x { trả term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `rút_gọn thông_qua tổng từ xs + 1` is `(rút_gọn thông_qua tổng từ xs) + 1`, and a compound source is parenthesized, `rút_gọn thông_qua tổng từ (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`hoặc_nếu_rỗng`) fallback clause on a reduction. A grouped `lớn_nhất` / `nhỏ_nhất` (keyed by coordinates or by data) has per-bucket optional cells, `tensor<T ∪ nihil, [B]>`: a bucket no element reaches is nihil, and `hoặc_nếu_rỗng từng v` fills exactly those buckets in the same grouped pass (ruling 2026-11-16); a destination whose cells cannot be nihil without that fill is `reducta_group_cells_may_be_empty`. Over a source not proven non-empty an extremum is optional; a following `hoặc_nếu_rỗng v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `rút_gọn thông_qua lớn_nhất từ xs hoặc_nếu_rỗng 0.0`. `thông_qua` is mandatory and selects exactly one of `tổng`, `tích`, `lớn_nhất`, `nhỏ_nhất`, `argmax`, `argmin`, `tất_cả`, `bất_kỳ`, `đếm`, or `đầu_tiên`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `thông_qua` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.rút_gọn(f)` (en `xs.reduce(f)`).
 
 The source is a shaped tensor or matrix; lists keep their methods. An optional `tại [coords]` binds one integer coordinate per source axis. A body is claimed only when `(hằng | biến) IDENTIFIER '{'` follows, so a declaration such as `hằng numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `trả` term per element. Without a body, each source element is the term. `sợi f` requires a body and a kernel context; it retains the existing sum path, while other `sợi` operators fail closed by name until their lowering is implemented. Without `sợi`, the reduction is sequential in row-major order. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 
@@ -3266,13 +3273,13 @@ The source is a shaped tensor or matrix; lists keep their methods. An optional `
 | --- | --- | --- | --- |
 | `tổng` | numeric scalar | integer terms use the signed or unsigned 64-bit cap by the range rule outside device functions; otherwise the term type | identity `0` |
 | `tích` | numeric scalar | term type | identity `1` |
-| `lớn_nhất`, `nhỏ_nhất` | numeric scalar | `T` when statically non-empty; otherwise `T ∪ nihil`; `T` with `hoặc_nếu_rỗng` | `nihil` or the supplied identity |
-| `argmax`, `argmin` | numeric scalar | rank-one coordinate `numerus`; higher-rank `bộ<numerus, …>` with one coordinate per axis; `∪ nihil` unless statically non-empty; plain coordinate result with `hoặc_nếu_rỗng` | `nihil` or the supplied coordinate identity |
+| `lớn_nhất`, `nhỏ_nhất` | numeric scalar | `T` when statically non-empty; otherwise `T ∪ nihil` | `nihil` |
+| `argmax`, `argmin` | numeric scalar | rank-one coordinate `numerus`; higher-rank `bộ<numerus, …>` with one coordinate per axis; `∪ nihil` unless statically non-empty | `nihil` |
 | `tất_cả`, `bất_kỳ` | `bivalens` | `bivalens` | `đúng`, `sai` |
 | `đếm` | `bivalens` | `numerus`, the number of true terms | `0` |
 | `đầu_tiên` | `bivalens` predicate, required body | the first element whose predicate holds: `T ∪ nihil`, always optional | `nihil` |
 
-`đầu_tiên` (en `first`) takes a required body that is the predicate over the element and yields the first element in row-major order for which it holds, or `nihil` for an empty source or no match. Evaluation is total: the predicate runs on every element, including those after the first match, and a predicate error is never turned into `nihil`. It takes no `theo` group (`reducta_group_op_unsupported`) and no `hoặc_nếu_rỗng` identity, and a source that is not a tensor or matrix, like every reduction source, is refused; first-match over lists is not a reduction source. `đầu_tiên` is the one reduction operator whose result is always optional, even over a statically non-empty source. On `@ radix làn "air"` it is admitted over a statically bounded source only (`reducta_first_unbounded_source`), forward-only: it never becomes an AIR tensor op, so reverse AD stays closed.
+`đầu_tiên` (en `first`) takes a required body that is the predicate over the element and yields the first element in row-major order for which it holds, or `nihil` for an empty source or no match. Evaluation is total: the predicate runs on every element, including those after the first match, and a predicate error is never turned into `nihil`. It takes no `theo` group (`reducta_group_op_unsupported`) and no fallback clause, and a source that is not a tensor or matrix, like every reduction source, is refused; first-match over lists is not a reduction source. `đầu_tiên` is the one reduction operator whose result is always optional, even over a statically non-empty source. On `@ radix làn "air"` it is admitted over a statically bounded source only (`reducta_first_unbounded_source`), forward-only: it never becomes an AIR tensor op, so reverse AD stays closed.
 
 **List predicate methods.** `xs.all(pred)`, `xs.any(pred)` and `xs.find(pred)` (la `tất_cả`, `bất_kỳ`, `reperta`) are list methods that take a closure, not reduction operators. They evaluate the predicate left to right in list order, once per element, and stop at the first decisive element: the first false for `all`, the first true for `any`, the first true for `find`. No element after the decisive one is visited, so a predicate side effect or error after it never runs; this is the opposite of the tensor `reduce thông_qua first`, which runs the predicate on every element. `all` is `true` and `any` is `false` for an empty list. `find` returns `T ∪ none` (la `T ∪ nihil`): the first element for which the predicate holds, or `none` when no element matches or the list is empty. The result stays optional even for a bounded list whose minimum size is at least one, because a match is not guaranteed. `xs.first()` (la `primus`) is unchanged, and `find` on a regex (la `inventa`) is a different method found by the receiver type.
 
@@ -3280,7 +3287,7 @@ The source is a shaped tensor or matrix; lists keep their methods. An optional `
 
 For arg-extrema, ties choose the lowest coordinate in row-major order. A NaN never wins while a number participates; an all-NaN source keeps its first coordinate. Runner sum and product visit terms sequentially in row-major order. Device reassociation and its numeric tolerance belong to the device contract, not this grammar.
 
-`theo key` or `theo [key, …]` groups terms into a new result tensor; it does not mutate the source or key tensor. A bare key is one key, while the bracketed form requires a non-empty expression list, with one key per axis of the result. One key (`theo k` or `theo [k]`) keeps the rank-one result `tensor<R, [K]>`; a bracketed list of N keys gives a result of rank N, `tensor<R, [K0, …, KN-1]>`, where `R` is the operator's result type. A bare key stops before `coalesce` (la `hoặc_nếu_rỗng`), so a following identity belongs to the reduction. Each key is evaluated per element with the coordinates in scope and must be integral. The bucket extents come from the expected result type, so the key count must equal its rank (`reducta_group_rank_mismatch`), and a term lands in the row-major bucket its keys name. A multi-key list must be written as a literal `[k0, k1, …]` of plain keys: a key list held in a tensor or list value, an empty list, or a list with a spread element is refused (`reducta_group_keys_not_literal`). Inside the list a key is one scalar expression: `ka[i, j]` is `PARSE001` and `ka[i][j]` on a rank-two key tensor is `SEM011`, so read one rank-one key tensor per key, as in `theo [rows[i], cols[i]]`. A key outside its own extent uses the existing tensor-write failure. Grouped `tổng`, `tích`, `đếm`, `tất_cả`, and `bất_kỳ` have empty-bucket identities; grouped `lớn_nhất` and `nhỏ_nhất` require `hoặc_nếu_rỗng identity`. Grouped `argmax` and `argmin` are unsupported by name because their result is a coordinate, not a tensor element. The Rust, TypeScript, and Go targets emit the multi-key group and the MIR runner runs it; no other target is claimed for it here.
+`theo key` or `theo [key, …]` groups terms into a new result tensor; it does not mutate the source or key tensor. A bare key is one key, while the bracketed form requires a non-empty expression list, with one key per axis of the result. One key (`theo k` or `theo [k]`) keeps the rank-one result `tensor<R, [K]>`; a bracketed list of N keys gives a result of rank N, `tensor<R, [K0, …, KN-1]>`, where `R` is the operator's result type. Each key is evaluated per element with the coordinates in scope and must be integral. The bucket extents come from the expected result type, so the key count must equal its rank (`reducta_group_rank_mismatch`), and a term lands in the row-major bucket its keys name. A multi-key list must be written as a literal `[k0, k1, …]` of plain keys: a key list held in a tensor or list value, an empty list, or a list with a spread element is refused (`reducta_group_keys_not_literal`). Inside the list a key is one scalar expression: `ka[i, j]` is `PARSE001` and `ka[i][j]` on a rank-two key tensor is `SEM011`, so read one rank-one key tensor per key, as in `theo [rows[i], cols[i]]`. A key outside its own extent uses the existing tensor-write failure. Grouped `tổng`, `tích`, `đếm`, `tất_cả`, and `bất_kỳ` have empty-bucket identities. Grouped `argmax` and `argmin` are unsupported by name because their result is a coordinate, not a tensor element. The Rust, TypeScript, and Go targets emit the multi-key group and the MIR runner runs it; no other target is claimed for it here.
 
 The axis sugar `t.tổng(trục n)` (en `t.sum(trục n)`) on a tensor of literal rank 2 to 8 is the grouped sum whose key list is the coordinates other than `n`, in order. `n` is a compile-time constant in `0..rank`, and the result is the receiver shape with axis `n` removed.
 

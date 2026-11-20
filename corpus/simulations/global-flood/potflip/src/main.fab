@@ -9,7 +9,9 @@
 #   faber run corpus/simulations/global-flood/potflip [--device cpu|reference]
 
 import from "§gf/params" params
+
 import from "§gf/sphere" sphere
+
 import from "§gf/kernels" kernels
 
 main {
@@ -18,26 +20,26 @@ main {
     let size R ← 6 * p
     let size C ← p
     let tensor<f64, [32]> prm ← params.parameter_block(n, params.flip_profile(params.FLIP_DURATION_HOURS)) ↦ tensor<f64, [32]>
-    mut tensor<f64, [R, C]> nx ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> ny ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> nz ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> area ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> inv_ds ← tensor<f64, [R, C]> {}
-    mut tensor<i32, [R, C]> src_row ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> src_col ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> kind ← tensor<i32, [R, C]> {}
-    mut tensor<f64, [R, C]> bed_static ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> sill_static_x ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> sill_static_y ← tensor<f64, [R, C]> {}
-    mut tensor<i32, [R, C]> dr_r0 ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> dr_r1 ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> dr_c0 ← tensor<i32, [R, C]> {}
-    mut tensor<i32, [R, C]> dr_c1 ← tensor<i32, [R, C]> {}
-    mut tensor<f64, [R, C]> wtx ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> wty ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> bed ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> sill_x ← tensor<f64, [R, C]> {}
-    mut tensor<f64, [R, C]> sill_y ← tensor<f64, [R, C]> {}
+    mut tensor<f64, [size R, size C]> nx ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> ny ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> nz ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> area ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> inv_ds ← tensor<f64, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> src_row ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> src_col ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> kind ← tensor<i32, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> bed_static ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> sill_static_x ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> sill_static_y ← tensor<f64, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> dr_r0 ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> dr_r1 ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> dr_c0 ← tensor<i32, [size R, size C]> {}
+    mut tensor<i32, [size R, size C]> dr_c1 ← tensor<i32, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> wtx ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> wty ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> bed ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> sill_x ← tensor<f64, [size R, size C]> {}
+    mut tensor<f64, [size R, size C]> sill_y ← tensor<f64, [size R, size C]> {}
     mut tensor<f64, [32]> clock ← tensor<f64, [32]> {}
 
     do device {

@@ -67,17 +67,53 @@ fn dynamic_lane_access_keeps_its_named_bounds_refusal() {
 }
 
 #[test]
-fn vector_lane_lifts_remain_a_named_refusal() {
+fn vector_lane_arithmetic_uses_scalar_helpers_and_checked_element_stores() {
+    let code = emitted(
+        "main {\n    let vector<i8, size 2> low ← [-128, 1] ↦ vector<i8, size 2>\n    print -low\n    let vector<u8, size 2> a ← [200, 1] ↦ vector<u8, size 2>\n    print a + a\n    print a ⊙ a\n    print a - a\n}",
+    );
+    assert!(code.contains("faber_store_i8"), "{code}");
+    assert!(code.contains("faber_store_u8"), "{code}");
+    assert!(code.contains("collection element"), "{code}");
+    assert!(code.contains("faber_mul"), "{code}");
+    assert!(code.contains("faber_sub"), "{code}");
+    assert!(
+        !code.contains("vector lane lift outside the C carrier subset"),
+        "{code}"
+    );
+}
+
+#[test]
+fn vector_comparisons_logic_whole_equality_and_select_emit_boolean_lanes() {
+    let code = emitted(
+        "main {\n    let vector<f32, size 3> a ← [1.0, 5.0, 3.0] ↦ vector<f32, size 3>\n    let vector<f32, size 3> b ← [4.0, 5.0, 2.0] ↦ vector<f32, size 3>\n    let vector<bool, size 3> low ← a ≺ b\n    print low\n    print low and a ≥ 3.0\n    print not low\n    print low ✓ a ✗ b\n    print low ✓ 9.0 ✗ a\n    print a ≡ b\n    print a ≢ a\n}",
+    );
+    assert!(code.contains("faber_vector_boolx3"), "{code}");
+    assert!(code.contains("faber_vector_bool_show"), "{code}");
+    assert!(code.contains("\"true\""), "{code}");
+    assert!(code.contains("\"false\""), "{code}");
+    assert!(code.contains(" && "), "{code}");
+}
+
+#[test]
+fn vector_scalar_lifts_preserve_operand_order_and_extrema_methods() {
+    let code = emitted(
+        "fn inverted(vector<f32, size 3> a, f32 s) → vector<f32, size 3> {\n    return s / a\n}\nfn shifted(vector<f32, size 3> a, f32 s) → vector<f32, size 3> {\n    return s - a\n}\nmain {\n    let vector<f32, size 3> a ← [1.0, 2.0, 4.0] ↦ vector<f32, size 3>\n    print inverted(a, 8.0)\n    print shifted(a, 10.0)\n    print a.maximum(2.0)\n    let vector<f32, size 3> b ← [4.0, 2.0, 1.0] ↦ vector<f32, size 3>\n    print a.minimum(b)\n    print a ÷ b\n}",
+    );
+    assert!(code.contains("faber_minimum_f32"), "{code}");
+    assert!(code.contains("faber_maximum_f32"), "{code}");
+    assert!(code.contains("(faber_t0 / (faber_t1).lanes[0])"), "{code}");
+    assert!(code.contains("(faber_t2 - (faber_t3).lanes[0])"), "{code}");
+}
+
+#[test]
+fn unsupported_vector_products_keep_a_named_refusal() {
     let construct = rejected_construct(
-        "vector_lift.corpus.fab",
+        "vector_product.corpus.fab",
         &crate::test_support::inline(
-            "main {\n    let vector<u32, size 2> left ← [1, 2] ↦ vector<u32, size 2>\n    let vector<u32, size 2> right ← [3, 4] ↦ vector<u32, size 2>\n    print left + right\n}",
+            "main {\n    let vector<f32, size 3> a ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>\n    print a · a\n}",
         ),
     );
-    assert!(
-        construct.contains("vector lane lift outside the C carrier subset"),
-        "{construct}"
-    );
+    assert!(construct.contains("tensor product operator"), "{construct}");
 }
 
 #[test]

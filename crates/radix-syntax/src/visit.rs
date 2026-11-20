@@ -826,7 +826,7 @@ fn walk_figura_expr<V: Visitor>(visitor: &mut V, figura: &FiguraExpr) {
         return;
     };
     match figura {
-        FiguraExpr::Infer | FiguraExpr::Literal(_) => {}
+        FiguraExpr::Infer | FiguraExpr::Literal(_) | FiguraExpr::Range(_) => {}
         FiguraExpr::Var(ident) => visitor.visit_ident(ident),
         FiguraExpr::Add(value, _)
         | FiguraExpr::Subtract(value, _)

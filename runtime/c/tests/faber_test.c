@@ -8,6 +8,9 @@
 
 #include <locale.h>
 
+FABER_TENSOR(f32, float)
+FABER_TENSOR_ARITH(f32, float)
+
 /* Backed literals: text values fed into helpers that read the header. */
 FABER_TEXT_LITERAL(faber_LTA, "a", 1, 1);
 FABER_TEXT_LITERAL(faber_LBC, "bc", 2, 2);
@@ -110,6 +113,37 @@ int main(int argc, char **argv) {
     if (argc != 1) {
         fprintf(stderr, "usage: faber_test [--nul-char-text | --invalid-regex-find | --invalid-regex-split | --overflow-capacity | --trap-class N]\n");
         return 2;
+    }
+
+    {
+        int64_t left_shape[2] = {1, 3};
+        int64_t right_shape[2] = {3, 33};
+        const float left_values[3] = {16777216.0f, 1.0f, -16777216.0f};
+        float right_values[99];
+        size_t index;
+        faber_tensor_f32 left;
+        faber_tensor_f32 right;
+        faber_tensor_f32 product;
+
+        for (index = 0; index < 99; index++) {
+            right_values[index] = 1.0f;
+        }
+        left = faber_tensor_f32_from(3, left_values, 2, left_shape);
+        right = faber_tensor_f32_from(99, right_values, 2, right_shape);
+        product = faber_tensor_f32_matmul(left, right, 0);
+
+        for (index = 0; index < 33; index++) {
+            if (product.storage->data[index] != 1.0f) {
+                fprintf(stderr,
+                        "FAIL f32 matmul rounds after the complete dot product: column %zu got %.9g, want 1.0\n",
+                        index, (double)product.storage->data[index]);
+                failures++;
+                break;
+            }
+        }
+        faber_tensor_f32_release(&product);
+        faber_tensor_f32_release(&left);
+        faber_tensor_f32_release(&right);
     }
 
     (void)faber_alloc(&arena, 1);
@@ -403,6 +437,18 @@ int main(int argc, char **argv) {
 
     /* POSIX-backed regex matching, finding, and splitting. */
     {
+        static const char *const consentit_patterns[] = {
+            "\\d+", "^Roma", "three\\.js", "mori.*deferred", "href=.*canonical",
+            "\\s+", "\\{.*\"manual\""
+        };
+        static const char *const consentit_matches[] = {
+            "abc123", "Romae", "import 'three.js'", "mori \"deferred pending\"",
+            "href=\"/en/canonical/\"", "a  b", "{\"manual\": 1}"
+        };
+        static const char *const consentit_misses[] = {
+            "abc", "in Roma", "threejs", "mori done", "href=\"/other/\"", "ab",
+            "{\"auto\": 1}"
+        };
         static const char *const edge_want[] = {"", "a", ""};
         static const char *const adjacent_want[] = {"a", "", "b"};
         static const char *const empty_pattern_want[] = {"", "a", "b", "c", ""};
@@ -445,6 +491,18 @@ int main(int argc, char **argv) {
         faber_match *lazy_found = lazy_before_alternative->translated == NULL
                                       ? NULL
                                       : faber_regex_find(&arena, lazy_before_alternative, "aaa");
+        for (size_t consentit_index = 0;
+             consentit_index < sizeof consentit_patterns / sizeof consentit_patterns[0];
+             ++consentit_index) {
+            faber_regex *pattern = faber_regex_from_text(&arena, consentit_patterns[consentit_index]);
+            if (pattern->error != NULL ||
+                !faber_regex_matches(pattern, consentit_matches[consentit_index]) ||
+                faber_regex_matches(pattern, consentit_misses[consentit_index])) {
+                fprintf(stderr, "FAIL regex consentit matcher pattern [%s]\n",
+                        consentit_patterns[consentit_index]);
+                failures++;
+            }
+        }
         if (!faber_regex_matches(digits, order) || faber_regex_matches(digits, "nothing")) {
             fprintf(stderr, "FAIL regex matching\n");
             failures++;
@@ -1018,6 +1076,20 @@ int main(int argc, char **argv) {
         check_int("push_all self last", target->items[599], 299);
         faber_list_i64_push_all(&arena, target, faber_list_i64_new(&arena, 0));
         check_int("push_all empty len", target->len, 600);
+    }
+
+    /* Dynamic instant conversion is recoverable and rejects invalid text without trapping. */
+    {
+        int64_t nanos = 0;
+        faber_valor *valid = faber_valor_textus(
+            &arena, faber_text_make(&arena, "1979-05-27T07:32:00Z", 20, 20));
+        faber_valor *invalid = faber_valor_textus(
+            &arena, faber_text_make(&arena, "not-a-datetime", 14, 14));
+        check_int("valor instant parse succeeds",
+                  faber_instans_try_from_valor(valid, 0, &nanos), true);
+        check_int("valor instant epoch seconds", nanos, INT64_C(296638320000000000));
+        check_int("valor instant parse failure is recoverable",
+                  faber_instans_try_from_valor(invalid, 0, &nanos), false);
     }
 
     if (failures != 0) {

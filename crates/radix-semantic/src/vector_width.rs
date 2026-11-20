@@ -128,6 +128,7 @@ pub fn literal_vector_width(index_id: IndexId, types: &TypeTable) -> Option<u8> 
         IndexExpr::Tuple(dims) if dims.len() == 1 => index_literal_u8(dims[0], types),
         IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified
         | IndexExpr::Tuple(_) => None,
@@ -169,7 +170,7 @@ pub fn is_vector_width_shape(index_id: IndexId, types: &TypeTable) -> bool {
         // This branch recognizes the width container only. Evaluating its child is a
         // separate query, so callers must not treat this result as a usable lane count.
         IndexExpr::Tuple(dims) => dims.len() == 1,
-        IndexExpr::Runtime(_) | IndexExpr::Unspecified => false,
+        IndexExpr::Runtime(_) | IndexExpr::LengthRange { .. } | IndexExpr::Unspecified => false,
     }
 }
 
@@ -188,6 +189,7 @@ fn is_static_width_term(index_id: IndexId, types: &TypeTable) -> bool {
         }
         IndexExpr::Tuple(_)
         | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => false,
     }

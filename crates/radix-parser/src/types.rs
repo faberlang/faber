@@ -465,7 +465,11 @@ impl Parser {
                         .with_arg("issue", issue),
                 );
             }
-            let shape = self.parse_shape()?;
+            let shape = if name_str == "tensor" {
+                self.parse_tensor_shape()?
+            } else {
+                self.parse_figura()?
+            };
             self.expect_issue(&TokenKind::GtAscii, "type_arguments_end")?;
             if name_str == "tensor" {
                 Ok(TypeExprKind::Tensor(elem, shape))
@@ -726,7 +730,7 @@ impl Parser {
         self.reject_type_sugar_angle_bracket("tensor")?;
         let elem = self.width_element_type_expr(width, name.span);
         let shape = if self.check(&TokenKind::LBracket) {
-            self.parse_shape()?
+            self.parse_tensor_shape()?
         } else {
             FiguraExpr::Infer
         };
@@ -1242,6 +1246,15 @@ impl Parser {
         Ok(GenericArgExpr::Type(self.parse_type()?))
     }
 
+    /// Parse a figura shape with tensor-only length-range slots enabled for its outer tuple.
+    fn parse_tensor_shape(&mut self) -> Result<FiguraExpr, ParseError> {
+        let previous = self.tensor_shape_range_context;
+        self.tensor_shape_range_context = true;
+        let result = self.parse_figura();
+        self.tensor_shape_range_context = previous;
+        result
+    }
+
     /// Parse a shape/size expression without evaluating or resolving it.
     ///
     /// `_` is an inference hole; `[]` is an explicit empty dimension tuple, not Infer.
@@ -1256,6 +1269,13 @@ impl Parser {
     /// missing delimiters, or exhausted nested depth. Does not check positive extents,
     /// rank, arithmetic overflow, or division by zero; the syntax is not a checked shape.
     pub(super) fn parse_shape(&mut self) -> Result<FiguraExpr, ParseError> {
+        self.parse_figura()
+    }
+
+    pub(super) fn parse_figura(&mut self) -> Result<FiguraExpr, ParseError> {
+        if self.looks_like_range_arg() {
+            return Err(self.invalid_type_error("figura_range_requires_tensor_shape"));
+        }
         if self.eat_keyword_ident(TokenKind::Magnitudo) {
             // Spelled lift: `size <primary>` (la `magnitudo <primary>`) in an
             // extent position; the value is checked at that store.
@@ -1282,10 +1302,23 @@ impl Parser {
         let mut dims = Vec::new();
         if !self.check(&TokenKind::RBracket) {
             loop {
-                let span = self.current_span();
-                dims.push(self.nested(ParseErrorKind::TypeInvalid, span, |parser| {
-                    parser.parse_shape()
-                })?);
+                if self.looks_like_range_arg() {
+                    if !self.tensor_shape_range_context {
+                        return Err(self.invalid_type_error("figura_range_requires_tensor_shape"));
+                    }
+                    let mut range = self.parse_range_arg()?;
+                    range.sized = false;
+                    dims.push(FiguraExpr::Range(range));
+                } else {
+                    let span = self.current_span();
+                    let previous = self.tensor_shape_range_context;
+                    self.tensor_shape_range_context = false;
+                    let parsed = self.nested(ParseErrorKind::TypeInvalid, span, |parser| {
+                        parser.parse_figura()
+                    });
+                    self.tensor_shape_range_context = previous;
+                    dims.push(parsed?);
+                }
                 if !self.consume_item_separator(&TokenKind::RBracket, "figura_dimensions")? {
                     break;
                 }

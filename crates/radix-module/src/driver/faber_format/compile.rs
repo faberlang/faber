@@ -260,7 +260,12 @@ fn preserve_inline_comments(
 ) -> Result<String, String> {
     let peeled =
         peel_raw_source(name, source).map_err(|_| "could not peel source for comment preservation".to_owned())?;
-    let source_pack = session.config.locale_pack.as_ref();
+    // The source locale comes from the peeled header (or an explicit CLI
+    // pack), so a source-declared locale lexes its own comments correctly.
+    let mut locale_diagnostics = Vec::new();
+    let source_pack = crate::driver::resolve_peeled_lex_pack(session, &peeled, &mut locale_diagnostics)
+        .map_err(|()| format!("could not resolve source locale while preserving comments: {locale_diagnostics:?}"))?;
+    let source_pack = source_pack.as_ref();
     let lexed = match source_pack {
         Some(pack) => lex_with_locale_pack(peeled.body, pack),
         None => lex(peeled.body),
@@ -279,7 +284,17 @@ fn preserve_inline_comments(
         || source_inventory.class_openers.len() != emitted_inventory.class_openers.len()
         || source_inventory.class_members.len() != emitted_inventory.class_members.len()
     {
-        return Err("formatted syntax boundaries do not match the source comment owners".to_owned());
+        return Err(format!(
+            "formatted syntax boundaries do not match source comment owners (statements {} vs {}, blocks {} vs {}, class openers {} vs {}, class members {} vs {})",
+            source_inventory.statement_ends.len(),
+            emitted_inventory.statement_ends.len(),
+            source_inventory.block_openers.len(),
+            emitted_inventory.block_openers.len(),
+            source_inventory.class_openers.len(),
+            emitted_inventory.class_openers.len(),
+            source_inventory.class_members.len(),
+            emitted_inventory.class_members.len()
+        ));
     }
 
     let mut insertions = Vec::with_capacity(source_inventory.comments.len());
@@ -335,7 +350,10 @@ fn parse_inline_comment_inventory(source: &str, pack: Option<&LocalePack>) -> Re
         .collect();
     let parsed = parse(lexed);
     if !parsed.success() {
-        return Err("could not parse source while preserving inline comments".to_owned());
+        return Err(format!(
+            "could not parse source while preserving inline comments: {:?}",
+            parsed.errors
+        ));
     }
     let Some(program) = parsed.program.as_ref() else {
         return Err("successful parse has no program".to_owned());
@@ -1155,6 +1173,13 @@ fn type_form_signature(analysis: &AnalyzedModule, form: &HirTypeForm) -> String 
                     radix_hir::HirRangeBound::Name { name, lifted } => {
                         format!("{}{}", if *lifted { "size " } else { "" }, analysis.interner.resolve(*name))
                     }
+                    radix_hir::HirRangeBound::Affine { name, lifted, offset } => format!(
+                        "{}{}{}{}",
+                        if *lifted { "size " } else { "" },
+                        analysis.interner.resolve(*name),
+                        if *offset < 0 { "-" } else { "+" },
+                        offset.unsigned_abs()
+                    ),
                 };
                 format!(
                     "range({}{}{})",

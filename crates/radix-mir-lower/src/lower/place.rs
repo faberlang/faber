@@ -719,8 +719,16 @@ impl FunctionBuilder<'_> {
         // Scalar coordinates must use the same list-shaped call interface as rank-N coordinates.
         // Preserve the analyzed element type instead of silently coercing it to `numerus`.
         let scalar = self.lower_expr_value(index)?;
-        let elem_ty = index.ty.map(MirType::semantic)?;
-        let Some(list_ty) = self.types.find_array(elem_ty.semantic_id()) else {
+        let elem_ty = match index.ty {
+            Some(ty) => ty,
+            None if matches!(index.kind, HirExpressionKind::Literal(HirLiteral::Int(_))) => {
+                // `air_unroll` creates untyped integer literals for each fixed tensor lane. The
+                // literal itself is enough to select the scalar coordinate carrier.
+                self.types.primitive(Primitive::Numerus)
+            }
+            None => return None,
+        };
+        let Some(list_ty) = self.types.find_array(elem_ty) else {
             self.errors
                 .push(MirError::missing_type(index.span, "tensor scalar bracket index list wrapper"));
             return None;
@@ -846,6 +854,16 @@ impl FunctionBuilder<'_> {
     /// Returns `None` on expression/projection failure. Unbound paths are diagnosed as unsupported;
     /// value materialization requires an analyzed result type.
     pub(super) fn lower_projectable_place(&mut self, expr: &HirExpression) -> Option<MirPlace> {
+        if let HirExpressionKind::Path(def_id) = expr.kind
+            && self
+                .context
+                .imported_constant_bindings
+                .contains_key(&def_id)
+        {
+            let ty = self.expr_ty(expr)?;
+            let operand = self.lower_expr_value(expr)?;
+            return Some(self.materialize_operand_place(operand, ty, expr.span));
+        }
         match &expr.kind {
             HirExpressionKind::Path(def_id) => {
                 if let Some(place) = self.captured_bindings.get(def_id).cloned() {

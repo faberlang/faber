@@ -17,3 +17,22 @@ fn other_divisors_keep_checked_floor_division() {
     let variable = MirOperand::Temp(radix_mir::MirTempId(0));
     assert_eq!(positive_power_of_two_shift(&variable), None);
 }
+
+#[test]
+fn word_route_tags_remain_exact_integer_arithmetic() {
+    for width in [
+        radix_types::NumericWidth::I8,
+        radix_types::NumericWidth::U64,
+    ] {
+        for op in [
+            radix_mir::MirBinOp::DivWord(width),
+            radix_mir::MirBinOp::ModWord(width),
+        ] {
+            assert!(super::wide::arithmetic(op));
+            assert_eq!(
+                super::wide::arithmetic(op),
+                super::wide::arithmetic(op.without_word_route())
+            );
+        }
+    }
+}

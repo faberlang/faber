@@ -187,6 +187,7 @@ fn empty_presentation() -> radix_hir::HirPresentation {
         guard_si_ids: Vec::new(),
         elige_expr_ids: Vec::new(),
         glyph_ids: Vec::new(),
+        coalesce_each_ids: Vec::new(),
         radical_quarta_ids: Vec::new(),
         numeric_twin_ids: Vec::new(),
         empty_dense_ids: Vec::new(),
@@ -1669,6 +1670,7 @@ fn presentation_dangling_attachment_anchor() {
         guard_si_ids: Vec::new(),
         elige_expr_ids: Vec::new(),
         glyph_ids: Vec::new(),
+        coalesce_each_ids: Vec::new(),
         radical_quarta_ids: Vec::new(),
         numeric_twin_ids: Vec::new(),
         empty_dense_ids: Vec::new(),
@@ -1716,6 +1718,7 @@ fn presentation_dangling_entry_anchor() {
         guard_si_ids: Vec::new(),
         elige_expr_ids: Vec::new(),
         glyph_ids: Vec::new(),
+        coalesce_each_ids: Vec::new(),
         radical_quarta_ids: Vec::new(),
         numeric_twin_ids: Vec::new(),
         empty_dense_ids: Vec::new(),
@@ -1765,6 +1768,7 @@ fn presentation_duplicate_owner_anchor() {
         guard_si_ids: Vec::new(),
         elige_expr_ids: Vec::new(),
         glyph_ids: Vec::new(),
+        coalesce_each_ids: Vec::new(),
         radical_quarta_ids: Vec::new(),
         numeric_twin_ids: Vec::new(),
         empty_dense_ids: Vec::new(),
@@ -1814,6 +1818,7 @@ fn presentation_duplicate_attachment_owner() {
         guard_si_ids: Vec::new(),
         elige_expr_ids: Vec::new(),
         glyph_ids: Vec::new(),
+        coalesce_each_ids: Vec::new(),
         radical_quarta_ids: Vec::new(),
         numeric_twin_ids: Vec::new(),
         empty_dense_ids: Vec::new(),
@@ -1866,6 +1871,7 @@ fn presentation_dangling_comment_symbol() {
         guard_si_ids: Vec::new(),
         elige_expr_ids: Vec::new(),
         glyph_ids: Vec::new(),
+        coalesce_each_ids: Vec::new(),
         radical_quarta_ids: Vec::new(),
         numeric_twin_ids: Vec::new(),
         empty_dense_ids: Vec::new(),
@@ -1918,6 +1924,7 @@ fn presentation_dangling_def_backref() {
         guard_si_ids: Vec::new(),
         elige_expr_ids: Vec::new(),
         glyph_ids: Vec::new(),
+        coalesce_each_ids: Vec::new(),
         radical_quarta_ids: Vec::new(),
         numeric_twin_ids: Vec::new(),
         empty_dense_ids: Vec::new(),
@@ -2184,6 +2191,45 @@ fn struct_field_type_sites_remap_to_struct_owner_once() {
 // of them keeps the probe and its available legs: the Faber leg does not
 // need the four private backends. With none of them the probe has nothing
 // to prove and compiles out.
+#[cfg(feature = "hir-swift")]
+#[test]
+fn swift_word_operand_route_survives_analyzed_fhir_round_trip() {
+    use crate::codegen::{Target, generate_from_analyzed};
+    use crate::driver::{Config, Session, analyze_source};
+    use radix_hir::WordDivisionPolicy;
+
+    let source = r#"incipit {
+    sit modulus<u32> dividend ← 9
+    sit numerus quotient ← dividend / 2
+    nota quotient
+}
+"#;
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirSwift)
+            .with_latin_locale()
+            .with_dev_locale_root(),
+    );
+    let unit = analyze_source(&session, "swift-word-route-round-trip.fab", source, AnalyzeRequest::default())
+        .expect("analyze the word-division route fixture");
+    let mut routes = unit.tensor_edge_policies.word_routes.iter();
+    let Some((site, route)) = routes.next() else {
+        panic!("word division should produce a route fact");
+    };
+    assert!(routes.next().is_none(), "fixture has one word division");
+    assert_eq!(route.policy, WordDivisionPolicy::Modular);
+    assert_eq!(route.width, radix_types::NumericWidth::U32);
+
+    let latin = crate::locale::latin_locale_pack();
+    let surface = crate::locale::KeywordSurface::new(&latin);
+    let original = generate_from_analyzed(Target::HirSwift, &unit, &surface).expect("emit original Swift");
+    let bytes = postcard::to_allocvec(&build_artifact_from_unit(&unit)).expect("serialize route artifact");
+    let loaded = load_fhir(&bytes).expect("load word-route artifact");
+    assert_eq!(loaded.tensor_edge_policies.word_routes.get(site), Some(route));
+    let restored = generate_from_analyzed(Target::HirSwift, &loaded, &surface).expect("emit restored Swift");
+    assert_eq!(output_code(&original), output_code(&restored));
+}
+
 #[cfg(any(
     feature = "hir-rust",
     feature = "hir-ts",
@@ -2441,6 +2487,7 @@ fn proven_index_accesses_survive_fhir_round_trip() {
 fn tensor_edge_policy_facts_survive_fhir_round_trip() {
     use radix_hir::{
         ResolvedTensorEdgePolicy, TensorEdgePolicyProviderImpl, TensorEdgePolicyRequirement, TensorShiftContext,
+        WordDivisionPolicy, WordRouteFact,
     };
     use radix_types::{BuiltinTensorEdgePolicy, IndexExpr, Primitive, RuntimeExtentId, Type};
 
@@ -2503,6 +2550,10 @@ fn tensor_edge_policy_facts_survive_fhir_round_trip() {
     unit.tensor_edge_policies
         .limes_contexts
         .insert(function_hir, context);
+    unit.tensor_edge_policies.word_routes.insert(
+        function_hir,
+        WordRouteFact { policy: WordDivisionPolicy::Modular, width: radix_types::NumericWidth::U32 },
+    );
     unit.tensor_edge_policies.function_requirements.insert(
         function_def,
         vec![

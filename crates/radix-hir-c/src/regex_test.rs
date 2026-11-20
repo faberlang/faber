@@ -57,6 +57,44 @@ main {
 }
 
 #[test]
+fn failable_regex_conversion_reports_scanner_errors_to_a_local_handler() {
+    let output = crate::test_support::run_c(
+        r#"fn verdict(string pattern) → string {
+    do {
+        pattern ↦ regex
+        return "accepted"
+    }
+    catch err {
+        return err
+    }
+}
+main {
+    print verdict("a(?=b)")
+}"#,
+    );
+    assert_eq!(output, "lookahead: lookahead is not supported\n");
+}
+
+#[test]
+fn failable_regex_conversion_propagates_scanner_errors_through_function_channels() {
+    let output = crate::test_support::run_c(
+        r#"fn compile_regex(string pattern) → regex ⇥ string {
+    return pattern ↦ regex
+}
+main {
+    do {
+        let regex converted ← compile_regex("a(?=b)")
+        print converted
+    }
+    catch err {
+        print err
+    }
+}"#,
+    );
+    assert_eq!(output, "lookahead: lookahead is not supported\n");
+}
+
+#[test]
 fn literal_regex_replace_uses_the_runtime_matcher() {
     let code = program(
         "regex_replace.fab",
@@ -86,6 +124,24 @@ fn closure_regex_replace_emits_match_accessors() {
     assert!(code.contains("faber_match_text(faber_a"), "{code}");
     assert!(code.contains("faber_match_group(faber_a"), "{code}");
     assert!(code.contains("faber_match_named(faber_a"), "{code}");
+}
+
+#[test]
+fn consentit_emits_the_shared_regex_matcher() {
+    let code = program(
+        "regex_consentit.fab",
+        r#"+++ toml
+locale = "la"
+
++++ faber
+incipit {
+    sit regex digits ← "\\d+" ↦ regex
+    nota digits.consentit("abc123")
+    nota digits.consentit("abc")
+}"#,
+    );
+    assert!(code.contains("#include \"faber_regex.h\""), "{code}");
+    assert!(code.contains("faber_regex_matches("), "{code}");
 }
 
 #[test]

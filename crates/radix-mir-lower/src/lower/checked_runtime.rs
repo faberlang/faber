@@ -23,7 +23,7 @@ impl FunctionBuilder<'_> {
             && (!self.handlers.is_empty() || !self.traps.is_empty())
             && matches!(
                 self.types.get(self.method_receiver_payload_id(receiver_ty)),
-                Type::BoundedArray { .. }
+                Type::BoundedArray { .. } | Type::BoundedQueue { .. } | Type::BoundedStack { .. }
             )
     }
 
@@ -159,10 +159,9 @@ impl FunctionBuilder<'_> {
         id
     }
 
-    /// Cache a borrowed-receiver append helper with a declared error channel and vacuum return.
-    ///
-    /// The intrinsic, not an explicit MIR guard, detects capacity overflow; consumers must deliver
-    /// that failure through the helper's channel. Matching keys reuse the first function/span.
+    /// A bounded append's helper reports capacity as an error before mutating the receiver.
+    /// Literal capacities are available in the type arena; symbolic capacities retain the
+    /// backend/runtime's normal handling rather than being guessed here.
     pub(super) fn push_bounded_append_helper(
         &mut self,
         receiver_ty: MirType,
@@ -188,6 +187,15 @@ impl FunctionBuilder<'_> {
             self.device_role,
             None,
         );
+        let bounded_capacity = match self.types.get(receiver_ty.semantic_id()) {
+            Type::BoundedArray { capacity, .. }
+            | Type::BoundedQueue { capacity, .. }
+            | Type::BoundedStack { capacity, .. } => match self.types.get_index(*capacity) {
+                IndexExpr::Literal(capacity) => i64::try_from(*capacity).ok(),
+                _ => None,
+            },
+            _ => None,
+        };
         let mut locals = Vec::with_capacity(2);
         for (ty, mode) in [(receiver_ty, MirParamMode::MutRef), (item_ty, MirParamMode::Owned)] {
             let local = nested.next_local_id();
@@ -199,19 +207,53 @@ impl FunctionBuilder<'_> {
                 .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span });
             locals.push(local);
         }
+        let operands: Vec<MirOperand> = locals
+            .iter()
+            .map(|local| MirOperand::Place(MirPlace::local(*local)))
+            .collect();
         let entry = nested.fresh_block(span);
+        let append = nested.fresh_block(span);
+        let fail = nested.fresh_block(span);
         nested.switch_to(entry);
+        if let Some(capacity) = bounded_capacity {
+            let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
+            let bivalens = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+            let length = nested.runtime_call_value(
+                MirIntrinsic::Collection(MirCollectionOp::Length),
+                vec![operands[0].clone()],
+                numerus,
+                span,
+            );
+            let full = nested.binary_temp(
+                MirBinOp::GtEq,
+                length,
+                MirOperand::Constant(MirConstant::Int(capacity)),
+                bivalens,
+                span,
+            );
+            nested.terminate_current(
+                MirTerminatorKind::Branch { condition: full, then_block: fail, else_block: append },
+                span,
+            );
+        } else {
+            nested.terminate_current(MirTerminatorKind::Goto(append), span);
+        }
+        nested.switch_to(append);
         nested.runtime_call_to_place(
             None,
             MirIntrinsic::Collection(MirCollectionOp::Append),
-            vec![
-                MirOperand::Place(MirPlace::local(locals[0])),
-                MirOperand::Place(MirPlace::local(locals[1])),
-            ],
+            operands,
             return_ty,
             span,
         );
         nested.terminate_current(MirTerminatorKind::Return(None), span);
+        nested.switch_to(fail);
+        nested.terminate_current(
+            MirTerminatorKind::ReturnError(MirOperand::Constant(MirConstant::String(
+                nested.context.diagnostic_bounded_push_past_capacity,
+            ))),
+            span,
+        );
         let blocks = nested.finish_blocks();
         self.errors.extend(nested.errors);
         self.synthetic_functions.push(MirFunction {

@@ -20,7 +20,8 @@ const ISSUE: &str = "inf_target_unsupported";
 /// Targets exempt from this arena scan: source/artifact preservation and selected carriers.
 ///
 /// This is the gate's local allowlist, not a complete inventory of runtime representations.
-/// In particular, Go is not exempt here, even though the runtime catalog contains Go `inf` rows.
+/// Haskell is exempt because its native `Integer` is unbounded. Go is not exempt here, even
+/// though the runtime catalog contains Go `inf` rows.
 fn target_admits_inf(target: Target) -> bool {
     matches!(
         target,
@@ -29,6 +30,7 @@ fn target_admits_inf(target: Target) -> bool {
             | Target::HirRust
             | Target::HirPython
             | Target::HirTypeScript
+            | Target::HirHaskell
     )
 }
 
@@ -97,3 +99,7 @@ pub fn reject_unbounded_integer(types: &TypeTable, target: Target) -> Result<(),
         ],
     })
 }
+
+#[cfg(test)]
+#[path = "unbounded_gate_test.rs"]
+mod tests;

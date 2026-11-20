@@ -47,11 +47,11 @@ use radix_mir_runner::{
 };
 use radix_runtime_contract::tensor::{
     ERR_ACCIPE_INVALID_INDEX, ERR_CREA_INVALID_SHAPE, ERR_ELEMENT_COUNT_OVERFLOW,
-    ERR_PONDE_INVALID_INDEX, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH, tensor_flat_offset,
-    tensor_shape_element_count,
+    ERR_INDEX_OUT_OF_BOUNDS, ERR_PONDE_INVALID_INDEX, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH,
+    tensor_flat_offset, tensor_shape_element_count,
 };
 
-use super::clif_jit::{FailureRendering, run_image};
+use super::clif_jit::{FailureRendering, run_device_image};
 use super::clif_registry::{RootStack, Tensor, TensorRegistry};
 use super::device::SessionKernelDispatcher;
 use super::mir::{AdmittedDeviceSession, CpuDeviceShape, DeviceGpuTiming, DeviceRunReceipt};
@@ -207,6 +207,24 @@ pub(super) fn run_default_kernel_package(
 
 type JitStatsReporter = Rc<dyn Fn(DeviceRunReceipt, Option<radix_mir_runner::RunnerStats>, i32)>;
 
+/// Preparation and image-build clocks retained by the JIT bridge until device completion.
+#[derive(Debug, Clone, Default)]
+struct JitBuildPhases {
+    host_compile_ns: u64,
+    image_kernel_construction_ns: std::collections::BTreeMap<String, u64>,
+    prepare_ns: u64,
+    package_analysis_ns: u64,
+    mir_lowering_ns: u64,
+    image_build_ns: u64,
+    image_kernel_count: u64,
+    image_build_ns_per_kernel: u64,
+    image_emission_ns: u64,
+    image_ptx_compile_ns: u64,
+    metal_library_compile_ns: u64,
+    metal_pipeline_compile_ns: u64,
+    module_compile_ns: u64,
+}
+
 /// Which command route drives the bridge, and so when it reports and what a refusal means.
 #[derive(Clone)]
 enum Route<'a> {
@@ -336,14 +354,16 @@ fn run_clif_jit_on_device_with(
     let prepare_started = Instant::now();
     let mut host = radix_mir_runner::StdioHost::with_argumenta(program_args.to_vec());
     let args = program_args.to_vec();
-    let outcome = radix::program::mir::with_interpreted_bound_package_mir(
+    let outcome = radix::program::mir::with_interpreted_bound_package_mir_with_timing(
         config,
         &input_path,
         &mut host,
         &crate::package::mir::faber_mir_seams(),
-        |lowered, validated, exit_code, _host| {
+        |lowered, validated, exit_code, _host, preparation_timing| {
             let prepare_ns = wall_nanoseconds(prepare_started);
-            if !crate::package::mir::lowered_declares_kernels(lowered) {
+            if !crate::package::mir::lowered_declares_kernels(lowered)
+                || !has_reachable_kernels(validated)
+            {
                 if matches!(
                     &route,
                     Route::Default {
@@ -416,6 +436,7 @@ fn run_clif_jit_on_device_with(
                 shape,
                 &route,
                 emit,
+                preparation_timing,
             ) {
                 Ok(never) => Ok(DeviceJitOutcome::Ran(never)),
                 Err(BoundFailure::Failed(diagnostics)) => Ok(DeviceJitOutcome::Failed(diagnostics)),
@@ -524,6 +545,7 @@ fn run_bound_clif_jit_on_device(
     shape: CpuDeviceShape,
     route: &Route<'_>,
     emit: EmitHost,
+    preparation_timing: radix::program::mir::MirPreparationTiming,
 ) -> Result<Infallible, BoundFailure> {
     let PreparedJitHost {
         validated,
@@ -590,6 +612,26 @@ fn run_bound_clif_jit_on_device(
         .map_err(|diagnostics| {
         BoundFailure::Failed(clif_jit_refusal_diagnostics(input, validated, diagnostics))
     })?;
+    let image_kernel_count = dispatcher.image_kernel_count;
+    let mut build_phases = JitBuildPhases {
+        host_compile_ns: 0,
+        prepare_ns,
+        package_analysis_ns: preparation_timing.package_analysis_ns,
+        mir_lowering_ns: preparation_timing.mir_lowering_ns,
+        image_build_ns: dispatcher.image_build_ns,
+        image_kernel_count,
+        image_build_ns_per_kernel: if image_kernel_count == 0 {
+            0
+        } else {
+            dispatcher.image_build_ns / image_kernel_count
+        },
+        image_emission_ns: dispatcher.image_timing.emission_ns,
+        image_kernel_construction_ns: dispatcher.image_timing.kernel_construction_ns,
+        image_ptx_compile_ns: dispatcher.image_timing.ptx_compile_ns,
+        metal_library_compile_ns: dispatcher.metal_library_compile_ns,
+        metal_pipeline_compile_ns: dispatcher.metal_pipeline_compile_ns,
+        module_compile_ns: dispatcher.module_compile_ns,
+    };
     if let Some(refusal) = status_refusal {
         return Err(BoundFailure::Refused(vec![refusal]));
     }
@@ -621,6 +663,7 @@ fn run_bound_clif_jit_on_device(
         }
     };
     let host_compile_ns = wall_nanoseconds(host_compile_started);
+    build_phases.host_compile_ns = host_compile_ns;
     let image = radix::module::ClifJitOutput { program };
     if let Route::Default { debug_note, .. } = &route {
         eprintln!("engine: clif-jit");
@@ -655,6 +698,7 @@ fn run_bound_clif_jit_on_device(
         route.rendering().clone(),
         stats_reporter,
         specs,
+        build_phases,
     );
     BRIDGE.with(|bridge| {
         if let Some(state) = bridge.borrow_mut().as_mut() {
@@ -670,7 +714,7 @@ fn run_bound_clif_jit_on_device(
     });
     // `run_image` never returns; `Ok` gives the closure its `Infallible` shape.
     #[allow(unreachable_code)]
-    Ok(run_image(&image, args))
+    Ok(run_device_image(&image, args))
 }
 
 fn clif_jit_refusal_diagnostics(
@@ -823,6 +867,24 @@ fn constant_status_refusal(
     })
 }
 
+/// Uncalled compute declarations need neither a session nor a native executor. Use the same
+/// conservative static call edges as host capability checking, including function constants.
+fn has_reachable_kernels(validated: &radix_mir::ValidatedMir<'_>) -> bool {
+    let Some(interner) = validated.validation().interner.as_interner() else {
+        return true;
+    };
+    let types = validated.validation().types.as_table();
+    let names = radix_mir::names::MirNames::new(validated.program(), types, interner);
+    let Some(entry) = names.explicit_entry_function() else {
+        return true;
+    };
+    let reachable = radix_mir_clif::capability::reachable_from(validated.program(), Some(entry.id));
+    validated.program().functions.iter().any(|function| {
+        reachable.contains(&function.id)
+            && function.shader_stage == Some(radix_mir::MirKernelShaderStage::Compute)
+    })
+}
+
 /// Whether kernel-free MIR constructs a tensor that needs the host bridge.
 fn has_host_tensors(validated: &radix_mir::ValidatedMir<'_>) -> bool {
     let types = validated.validation().types.as_table();
@@ -946,7 +1008,7 @@ fn run_bound_host_tensors(
         input.to_path_buf(),
         route.rendering().clone(),
     );
-    run_image(&radix::module::ClifJitOutput { program }, args)
+    run_device_image(&radix::module::ClifJitOutput { program }, args)
 }
 
 /// The host-only half of a kernel-free program that needs package preparation, JIT-compiled over
@@ -999,7 +1061,7 @@ fn run_bound_cli_host(
         eprintln!("debug: engine: clif-jit (default)");
     }
     // `run_image` never returns, so no `Ran` outcome is ever built.
-    run_image(&image, args)
+    run_device_image(&image, args)
 }
 
 /// Render one Cranelift emission refusal with the driver's codegen envelope.
@@ -1054,6 +1116,8 @@ struct BridgeState {
     stats_reporter: Option<JitStatsReporter>,
     /// Startup and execution clocks, absent for host-only tensor bridges.
     timing: Option<JitRunTiming>,
+    /// Source preparation and device-image build phase clocks for this run.
+    build_phases: JitBuildPhases,
 }
 
 /// One dispatch target's by-value struct parameter: its definition and declaration-ordered
@@ -1216,8 +1280,9 @@ fn install(
     rendering: FailureRendering,
     stats_reporter: Option<JitStatsReporter>,
     specs: DispatchValueSpecs,
+    build_phases: JitBuildPhases,
 ) {
-    install_bridge(
+    install_bridge_with_build_phases(
         Some(dispatcher),
         args,
         report,
@@ -1225,6 +1290,7 @@ fn install(
         rendering,
         stats_reporter,
         specs,
+        build_phases,
     );
 }
 
@@ -1250,6 +1316,28 @@ fn install_bridge(
     stats_reporter: Option<JitStatsReporter>,
     specs: DispatchValueSpecs,
 ) {
+    install_bridge_with_build_phases(
+        dispatcher,
+        args,
+        report,
+        input,
+        rendering,
+        stats_reporter,
+        specs,
+        JitBuildPhases::default(),
+    );
+}
+
+fn install_bridge_with_build_phases(
+    dispatcher: Option<Rc<RefCell<SessionKernelDispatcher>>>,
+    args: Vec<String>,
+    report: bool,
+    input: PathBuf,
+    rendering: FailureRendering,
+    stats_reporter: Option<JitStatsReporter>,
+    specs: DispatchValueSpecs,
+    build_phases: JitBuildPhases,
+) {
     BRIDGE.with(|bridge| {
         *bridge.borrow_mut() = Some(BridgeState {
             dispatcher,
@@ -1263,6 +1351,7 @@ fn install_bridge(
             value_specs: specs,
             stats_reporter,
             timing: None,
+            build_phases,
         });
     });
 }
@@ -1295,6 +1384,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_LENGTH.name, tensor_length as *const u8),
         (device::TENSOR_GET.name, tensor_get as *const u8),
         (device::TENSOR_GET_RANK1.name, tensor_get_rank1 as *const u8),
+        (device::TENSOR_INDEX.name, tensor_index as *const u8),
         (device::TENSOR_GET_OPT.name, tensor_get_opt as *const u8),
         (device::TENSOR_SET.name, tensor_set as *const u8),
         (device::TENSOR_FILL.name, tensor_fill as *const u8),
@@ -1308,6 +1398,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
             tensor_materialize as *const u8,
         ),
         (device::TENSOR_SUM.name, tensor_sum as *const u8),
+        (device::TENSOR_EXTREMUM.name, tensor_extremum as *const u8),
         (
             device::SPARSE_NONZERO_COUNT.name,
             sparse_nonzero_count as *const u8,
@@ -1315,6 +1406,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_EXTENT.name, tensor_extent as *const u8),
         (device::TENSOR_RANK.name, tensor_rank as *const u8),
         (device::TENSOR_SHAPE.name, tensor_shape as *const u8),
+        (device::TENSOR_SLICE_ND.name, tensor_slice_nd as *const u8),
         (
             device::TENSOR_SHAPE_CHECK.name,
             tensor_shape_check as *const u8,
@@ -1338,6 +1430,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
             device::TENSOR_ROWS.name,
             tensor_rows::tensor_rows as *const u8,
         ),
+        (device::TENSOR_WHOLE_EQ.name, tensor_whole_eq as *const u8),
         (device::TENSOR_DUPLICATE.name, tensor_duplicate as *const u8),
         (device::TENSOR_PIN.name, tensor_pin as *const u8),
         (device::DEVICE_CALL.name, device_call as *const u8),
@@ -1381,6 +1474,7 @@ fn fail_run(arena: &Arena, state: &BridgeState, error: &radix_mir_runner::Runner
             &receipt,
             state.timing.as_ref(),
             error.exit_status(),
+            &state.build_phases,
         );
     }
     let diagnostic = radix::program::mir::mir_diag(&state.input, error.message.clone())
@@ -1510,10 +1604,23 @@ fn read_text_cell(bits: i64) -> String {
     String::from_utf8_lossy(slice).into_owned()
 }
 
+/// Decode integer payloads without conflating unsigned patterns with signed integers.
+fn integer_cell_value(tag: i32, bits: i64) -> Option<Value> {
+    if i64::from(tag) == abi::TAG_INT {
+        Some(Value::Int(bits))
+    } else if i64::from(tag) == abi::TAG_U64 {
+        Some(Value::UInt(u64::from_ne_bytes(bits.to_ne_bytes())))
+    } else {
+        None
+    }
+}
+
 /// Decode one tagged cell into a runner value; a tensor cell needs the registry.
 fn cell_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64) -> Value {
+    if let Some(value) = integer_cell_value(tag, bits) {
+        return value;
+    }
     match tag {
-        t if t == abi::TAG_INT as i32 => Value::Int(bits),
         t if t == abi::TAG_FLOAT as i32 || t == abi::TAG_FLOAT32 as i32 => {
             Value::Float(f64::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())))
         }
@@ -1536,6 +1643,7 @@ fn cell_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64) -> Value 
 fn shape_argument_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64) -> Value {
     let readable = [
         abi::TAG_INT,
+        abi::TAG_U64,
         abi::TAG_FLOAT,
         abi::TAG_FLOAT32,
         abi::TAG_BOOL,
@@ -2124,6 +2232,30 @@ unsafe extern "C" fn tensor_get_rank1(arena: *const Arena, handle: i64, index: i
     })
 }
 
+/// Read one element by linear logical index, without building a coordinate list.
+/// `value_at` retains view addressing, edge policies and device-to-host coherence.
+///
+/// # Safety
+///
+/// `arena` is the live run arena and `handle` names a registered tensor.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_index(arena: *const Arena, handle: i64, index: i64) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let index = usize::try_from(index).unwrap_or_else(|_| trap(arena, ERR_INDEX_OUT_OF_BOUNDS));
+    with_bridge(arena, |state| {
+        let tensor = lookup_tensor(arena, state, handle);
+        let borrow = tensor.borrow();
+        match borrow.value_at(index) {
+            Some(value) => value_cell(arena, state, &value).1,
+            None => match borrow.take_residency_error() {
+                Some(error) => fail_run(arena, state, &error),
+                None => trap(arena, ERR_INDEX_OUT_OF_BOUNDS),
+            },
+        }
+    })
+}
+
 /// Read one element by coordinate list as an optional; malformed coordinate cells still fail,
 /// while a wrong-rank or out-of-range coordinate returns `nil`.
 ///
@@ -2376,6 +2508,50 @@ unsafe extern "C" fn sparse_nonzero_count(arena: *const Arena, handle: i64) -> i
     })
 }
 
+/// Fold logical cells in runner order; identity is used only if the tensor is empty.
+///
+/// # Safety
+///
+/// `handle` names a live tensor; `identity` is null or a live optional float cell.
+unsafe extern "C" fn tensor_extremum(
+    arena: *const Arena,
+    handle: i64,
+    maximum: i32,
+    identity: *const faber_rt_clif::Present,
+) -> *const faber_rt_clif::Present {
+    // SAFETY: the run's arena is live for the duration of the call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        let tensor = lookup_tensor(arena, state, handle);
+        let tensor = tensor.borrow();
+        let values =
+            tensor
+                .logical_values()
+                .unwrap_or_else(|| match tensor.take_residency_error() {
+                    Some(error) => fail_run(arena, state, &error),
+                    None => trap(arena, "tensor logical layout is invalid"),
+                });
+        let mut values = values.iter();
+        let Some(first) = values.next() else {
+            return identity;
+        };
+        let mut result = value_as_float(arena, first);
+        for value in values {
+            let value = value_as_float(arena, value);
+            result = if maximum != 0 {
+                result.max(value)
+            } else {
+                result.min(value)
+            };
+        }
+        faber_rt_clif::__faber_clif_v1_opt_some(
+            arena,
+            i32::try_from(abi::TAG_FLOAT).unwrap_or_else(|_| trap(arena, "invalid float cell tag")),
+            i64::from_ne_bytes(result.to_bits().to_ne_bytes()),
+        )
+    })
+}
+
 /// One bridge lift operand: a broadcast scalar cell, or a tensor's owned logical data.
 enum LiftOperand {
     Scalar(Value),
@@ -2441,8 +2617,64 @@ fn value_as_int(arena: &Arena, value: &Value) -> i128 {
     }
 }
 
+/// Round a binary significand right to nearest, with ties to even.
+fn round_shift_right_even(value: u64, shift: u32) -> u64 {
+    let retained = value >> shift;
+    let remainder_mask = (1_u64 << shift) - 1;
+    let remainder = value & remainder_mask;
+    let halfway = 1_u64 << (shift - 1);
+    retained + u64::from(remainder > halfway || (remainder == halfway && retained & 1 != 0))
+}
+
+/// Convert a binary64 value to binary32 using its bit layout rather than a narrowing cast.
+fn f64_to_f32_bits(value: f64) -> u32 {
+    let bits = value.to_bits();
+    let sign = if bits >> 63 == 0 { 0 } else { 0x8000_0000 };
+    let exponent_bits = (bits >> 52) & 0x7ff;
+    let fraction = bits & 0x000f_ffff_ffff_ffff;
+    if exponent_bits == 0x7ff {
+        let payload = u32::try_from(fraction >> 29).unwrap_or_default();
+        return sign
+            | if fraction == 0 {
+                0x7f80_0000
+            } else {
+                0x7fc0_0000 | payload
+            };
+    }
+    if exponent_bits == 0 {
+        return sign;
+    }
+
+    let mut exponent = i64::from(u32::try_from(exponent_bits).unwrap_or_default()) - 1023;
+    let significand = (1_u64 << 52) | fraction;
+    if exponent >= -126 {
+        let mut rounded = round_shift_right_even(significand, 29);
+        if rounded == 1_u64 << 24 {
+            rounded >>= 1;
+            exponent += 1;
+        }
+        if exponent > 127 {
+            return sign | 0x7f80_0000;
+        }
+        let encoded_exponent = u32::try_from(exponent + 127).unwrap_or_default() << 23;
+        let encoded_fraction = u32::try_from(rounded - (1_u64 << 23)).unwrap_or_default();
+        sign | encoded_exponent | encoded_fraction
+    } else if exponent < -150 {
+        sign
+    } else {
+        let shift = u32::try_from(-(exponent + 97)).unwrap_or_default();
+        let rounded = round_shift_right_even(significand, shift);
+        sign | u32::try_from(rounded).unwrap_or_default()
+    }
+}
+
+/// Narrow a binary64 carrier to its nearest-even binary32 value without `as`.
+fn narrow_f64(value: f64) -> f32 {
+    f32::from_bits(f64_to_f32_bits(value))
+}
+
 /// Build one result cell value under the result kind, applying the store width.
-#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+#[allow(clippy::cast_precision_loss)]
 fn lift_result_value(arena: &Arena, kind: i64, float: Option<f64>, int: Option<i128>) -> Value {
     let overflow =
         move || -> ! { trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW) };
@@ -2452,7 +2684,7 @@ fn lift_result_value(arena: &Arena, kind: i64, float: Option<f64>, int: Option<i
             let value = float.or_else(|| int.map(|wide| wide as f64));
             let value = value.unwrap_or_else(|| trap(arena, "tensor lift element type mismatch"));
             let value = if kind == device::DENSE_KIND_F32 {
-                f64::from(value as f32)
+                f64::from(narrow_f64(value))
             } else {
                 value
             };
@@ -2578,7 +2810,7 @@ unsafe extern "C" fn tensor_map(arena: *const Arena, handle: i64, op: i64, kind:
                 };
                 match (output_kind, result) {
                     (Some(DenseKind::F32), Value::Float(value)) if !matches!(op, 101 | 103) => {
-                        Value::Float(f64::from(value as f32))
+                        Value::Float(f64::from(narrow_f64(value)))
                     }
                     (Some(DenseKind::U32), Value::Int(value)) if value >= 0 => {
                         Value::UInt(u64::from(
@@ -2604,13 +2836,12 @@ unsafe extern "C" fn tensor_map(arena: *const Arena, handle: i64, op: i64, kind:
 /// Publish cells whose result-width policy has already been applied by `lift_result_value`.
 /// F32 cells can be packed directly: asking `from_values_exact` to prove them again adds
 /// a full scan, while keeping an inexact result boxed would violate the declared width.
-#[allow(clippy::cast_possible_truncation)]
 fn lift_result_tensor(arena: &Arena, data: Vec<Value>, kind: DenseKind, shape: Vec<i64>) -> Tensor {
     if kind == DenseKind::F32 {
         let values = data
             .into_iter()
             .map(|value| match value {
-                Value::Float(value) => value as f32,
+                Value::Float(value) => narrow_f64(value),
                 _ => trap(arena, "tensor lift element type mismatch"),
             })
             .collect();
@@ -2780,6 +3011,24 @@ unsafe extern "C" fn tensor_method(
     })
 }
 
+/// Apply one floating operator to all cells after selecting it once for the whole lift.
+/// Monomorphized operators keep division out of the existing add/subtract/multiply cell loops.
+fn lift_float_values(
+    arena: &Arena,
+    kind_code: i64,
+    left: &[f64],
+    right: &[f64],
+    count: usize,
+    operator: impl Fn(f64, f64) -> f64,
+) -> Vec<Value> {
+    (0..count)
+        .map(|index| {
+            let value = operator(left[index], right[index]);
+            lift_result_value(arena, kind_code, Some(value), None)
+        })
+        .collect()
+}
+
 /// Apply one elementwise operator over a tensor and a tensor or broadcast scalar:
 /// (op, left tag, left bits, right tag, right bits, result element kind) -> handle.
 ///
@@ -2800,7 +3049,7 @@ unsafe extern "C" fn tensor_lift(
     let arena = unsafe { &*arena };
     let kind_code = kind;
     let kind = kind_from_code(arena, kind_code);
-    if !matches!(op, 0..=2) {
+    if !matches!(op, 0..=3) || (op == 3 && !matches!(kind, DenseKind::F32 | DenseKind::F64)) {
         trap(arena, "device bridge tensor lift operator");
     }
     let op = op;
@@ -2840,17 +3089,12 @@ unsafe extern "C" fn tensor_lift(
         let data: Vec<Value> = if float_domain {
             let left = lift_floats(arena, &left, count);
             let right = lift_floats(arena, &right, count);
-            (0..count)
-                .map(|index| {
-                    let (a, b) = (left[index], right[index]);
-                    let value = match op {
-                        0 => a + b,
-                        1 => a - b,
-                        _ => a * b,
-                    };
-                    lift_result_value(arena, kind_code, Some(value), None)
-                })
-                .collect()
+            match op {
+                0 => lift_float_values(arena, kind_code, &left, &right, count, |a, b| a + b),
+                1 => lift_float_values(arena, kind_code, &left, &right, count, |a, b| a - b),
+                2 => lift_float_values(arena, kind_code, &left, &right, count, |a, b| a * b),
+                _ => lift_float_values(arena, kind_code, &left, &right, count, |a, b| a / b),
+            }
         } else {
             let overflow = || trap(arena, radix_runtime_contract::trap::text::NUMERUS_OVERFLOW);
             let left = lift_ints(arena, &left, count);
@@ -2893,12 +3137,15 @@ unsafe extern "C" fn tensor_arithmetic(
     let arena = unsafe { &*arena };
     let kind_code = kind;
     let kind = kind_from_code(arena, kind_code);
-    if !matches!(op, 3..=8) {
+    if !matches!(op, 3..=12) {
         trap(arena, "device bridge tensor lift operator");
+    }
+    if matches!(op, 9 | 10) && !matches!(kind, DenseKind::F32 | DenseKind::F64) {
+        trap(arena, "tensor math requires a floating element type");
     }
     with_bridge(arena, move |state| {
         let left = lift_operand(arena, state, left_tag, left_bits);
-        let right = if op == 5 {
+        let right = if matches!(op, 5 | 9 | 10) {
             LiftOperand::Scalar(Value::Int(0))
         } else {
             lift_operand(arena, state, right_tag, right_bits)
@@ -2935,7 +3182,23 @@ unsafe extern "C" fn tensor_arithmetic(
                 trap(arena, "tensor lift has no tensor operand")
             }
         };
-        let float_domain = float_lifted(&left) || float_lifted(&right);
+        if matches!(op, 11 | 12) {
+            let left_values = lift_values(&left, count);
+            let right_values = lift_values(&right, count);
+            let data = (0..count)
+                .map(|index| {
+                    let equal = left_values[index] == right_values[index];
+                    Value::Bool(if op == 11 { equal } else { !equal })
+                })
+                .collect();
+            collect_if_due(arena, state, &extra);
+            return match tensor_value_kind(data, Some(kind), shape, Span::default()) {
+                Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+                Ok(_) => trap(arena, "tensor comparison result carrier"),
+                Err(error) => trap(arena, &error.message),
+            };
+        }
+        let float_domain = matches!(op, 9 | 10) || float_lifted(&left) || float_lifted(&right);
         // True division converts the operands directly, just like mixed float arithmetic.
         // In particular, keep the full unsigned magnitude without per-cell result wrappers.
         let data: Vec<Value> = if float_domain || op == 6 {
@@ -2964,7 +3227,9 @@ unsafe extern "C" fn tensor_arithmetic(
                         }
                         5 => -a,
                         7 => tensor_float_extremum(a, b, true),
-                        _ => tensor_float_extremum(a, b, false),
+                        8 => tensor_float_extremum(a, b, false),
+                        9 => a.sqrt(),
+                        _ => a.cbrt(),
                     };
                     lift_result_value(arena, kind_code, Some(value), None)
                 })
@@ -3021,6 +3286,13 @@ fn tensor_float_extremum(a: f64, b: f64, maximum: bool) -> f64 {
         a < b
     };
     if pick_left { a } else { b }
+}
+
+fn lift_values(operand: &LiftOperand, count: usize) -> Vec<Value> {
+    match operand {
+        LiftOperand::Scalar(value) => vec![value.clone(); count],
+        LiftOperand::Tensor { values, .. } => values.clone(),
+    }
 }
 
 /// Whether a lift operand carries float values.
@@ -3286,6 +3558,39 @@ fn duplicate_tensor_value(source: &Tensor) -> Result<Value, radix_mir_runner::Ru
     Ok(copied)
 }
 
+/// Compare tensor shape and all logical cells with value equality.
+///
+/// # Safety
+///
+/// Both handles name live tensors in the bridge registry.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_whole_eq(arena: *const Arena, left: i64, right: i64) -> i8 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        let left = lookup_tensor(arena, state, left);
+        let right = lookup_tensor(arena, state, right);
+        let left_borrow = left.borrow();
+        let right_borrow = right.borrow();
+        if left_borrow.shape != right_borrow.shape {
+            return 0;
+        }
+        let Some(left_values) = left_borrow.logical_values() else {
+            match left_borrow.take_residency_error() {
+                Some(error) => fail_run(arena, state, &error),
+                None => trap(arena, "tensor equality layout is invalid"),
+            }
+        };
+        let Some(right_values) = right_borrow.logical_values() else {
+            match right_borrow.take_residency_error() {
+                Some(error) => fail_run(arena, state, &error),
+                None => trap(arena, "tensor equality layout is invalid"),
+            }
+        };
+        i8::from(left_values == right_values)
+    })
+}
+
 /// Deep-copy one tensor: (handle) -> handle. A `copy` binding is independent
 /// storage, so writes through one name never cross the other.
 ///
@@ -3440,6 +3745,134 @@ unsafe extern "C" fn tensor_shape(arena: *const Arena, handle: i64) -> *mut List
         }
         list
     })
+}
+
+fn reshape_tensor_view(tensor: &TensorValue, shape: Vec<i64>) -> Result<TensorValue, &'static str> {
+    let count = tensor
+        .logical_len()
+        .ok_or("tensor reshape input layout is invalid")?;
+    let requested = tensor_shape_element_count(&shape)
+        .ok_or(radix_runtime_contract::tensor::ERR_ELEMENT_COUNT_OVERFLOW)?;
+    if requested != count {
+        return Err(radix_runtime_contract::tensor::ERR_FORMA_ELEMENT_COUNT);
+    }
+    tensor
+        .reshaped_view(shape)
+        .ok_or("tensor reshape requires a layout-preserving view")
+}
+
+/// Slice and optionally drop axes, preserving shared storage and residency.
+///
+/// # Safety
+/// All five descriptor lists are live for this call; `handle` is a bridge tensor.
+unsafe extern "C" fn tensor_slice_nd(
+    arena: *const Arena,
+    handle: i64,
+    starts: *mut List,
+    ends: *mut List,
+    steps: *mut List,
+    keeps: *mut List,
+    inclusives: *mut List,
+) -> i64 {
+    // SAFETY: the running image owns this arena throughout the call.
+    let arena = unsafe { &*arena };
+    let starts = shape_from_list(arena, starts, ERR_ACCIPE_INVALID_INDEX);
+    let ends = shape_from_list(arena, ends, ERR_ACCIPE_INVALID_INDEX);
+    let steps = shape_from_list(arena, steps, ERR_ACCIPE_INVALID_INDEX);
+    let keeps = view_flags(arena, keeps);
+    let inclusives = view_flags(arena, inclusives);
+    with_bridge(arena, |state| {
+        collect_if_due(arena, state, &[handle]);
+        let tensor = lookup_tensor(arena, state, handle);
+        let view = slice_tensor_view(
+            &tensor.borrow(),
+            &starts,
+            &ends,
+            &steps,
+            &keeps,
+            &inclusives,
+        )
+        .unwrap_or_else(|message| trap(arena, message));
+        tensor_handle(state, &Rc::new(RefCell::new(view)))
+    })
+}
+
+fn view_flags(arena: &Arena, list: *mut List) -> Vec<bool> {
+    // SAFETY: the image holds the descriptor list live throughout the call.
+    unsafe { list_cells(arena, list) }
+        .into_iter()
+        .map(|(tag, bits)| {
+            if i64::from(tag) != abi::TAG_BOOL {
+                trap(arena, "bivalens list type mismatch");
+            }
+            bits != 0
+        })
+        .collect()
+}
+
+/// The runner's checked strided-view law, including axis drops and inclusive endpoints.
+fn slice_tensor_view(
+    tensor: &TensorValue,
+    starts: &[i64],
+    ends: &[i64],
+    steps: &[i64],
+    keeps: &[bool],
+    inclusives: &[bool],
+) -> Result<TensorValue, &'static str> {
+    let rank = tensor.shape.len();
+    if [
+        starts.len(),
+        ends.len(),
+        steps.len(),
+        keeps.len(),
+        inclusives.len(),
+    ]
+    .iter()
+    .any(|len| *len != rank)
+    {
+        return Err(ERR_ACCIPE_INVALID_INDEX);
+    }
+    let mut shape = Vec::with_capacity(rank);
+    let mut strides = Vec::with_capacity(rank);
+    let mut offset = tensor.offset;
+    for axis in 0..rank {
+        let step = steps[axis];
+        let start = starts[axis];
+        let end = ends[axis]
+            .checked_add(i64::from(inclusives[axis]))
+            .ok_or("tensor slice-nd shape overflow")?;
+        if step < 1
+            || start < 0
+            || start > end
+            || end > tensor.shape[axis]
+            || (!keeps[axis] && start >= tensor.shape[axis])
+        {
+            return Err(ERR_ACCIPE_INVALID_INDEX);
+        }
+        let step_stride = isize::try_from(step).map_err(|_| "tensor slice-nd stride overflow")?;
+        let axis_stride = tensor.strides[axis];
+        let delta = isize::try_from(start)
+            .map_err(|_| "tensor slice-nd offset overflow")?
+            .checked_mul(axis_stride)
+            .ok_or("tensor slice-nd stride overflow")?;
+        offset = offset
+            .checked_add(delta)
+            .ok_or("tensor slice-nd offset overflow")?;
+        if keeps[axis] {
+            let extent = usize::try_from(end - start)
+                .map_err(|_| "tensor slice-nd shape overflow")?
+                .div_ceil(usize::try_from(step).map_err(|_| "tensor slice-nd shape overflow")?);
+            shape.push(i64::try_from(extent).map_err(|_| "tensor slice-nd shape overflow")?);
+            strides.push(
+                axis_stride
+                    .checked_mul(step_stride)
+                    .ok_or("tensor slice-nd stride overflow")?,
+            );
+        }
+    }
+    tensor
+        .logical_view(shape, strides, offset)
+        .ok_or("tensor slice-nd view exceeds backing storage")
 }
 
 /// Read one axis extent.
@@ -3937,7 +4370,7 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
                 .map(|dispatcher| dispatcher.receipt())
                 .unwrap_or_else(|_| trap(arena, "kernel dispatcher is busy"));
             let exit = if leftover.is_some() { 70 } else { 0 };
-            emit_jit_device_stats(&reporter, &receipt, state.timing.as_ref(), exit);
+            emit_jit_device_stats(&reporter, &receipt, state.timing.as_ref(), exit, &state.build_phases);
         }
         if let Some(fault) = leftover {
             trap(arena, &format!("unhandled kernel fault: {}", fault.text));
@@ -3946,12 +4379,13 @@ unsafe extern "C" fn device_finish(arena: *const Arena) {
 }
 
 /// Build the JIT-host device artifact from the completed dispatcher snapshot. This reads only
-/// host-side counters after the final flush; it performs no additional device I/O or timing probes.
+/// host-side counters after the final flush, including GPU durations when statistics armed sampling.
 fn emit_jit_device_stats(
     reporter: &JitStatsReporter,
     receipt: &super::device::DispatcherReceipt,
     timing: Option<&JitRunTiming>,
     exit: i32,
+    phases: &JitBuildPhases,
 ) {
     let runtime = receipt.runtime.clone();
     let gpu_timing = if runtime.timed_launch_count == 0 {
@@ -3963,10 +4397,19 @@ fn emit_jit_device_stats(
     };
     let device_receipt = DeviceRunReceipt {
         admit_ns: timing.map_or(0, |timing| timing.admit_ns),
-        prepare_ns: timing.map_or(0, |timing| timing.prepare_ns),
-        host_compile_ns: timing.map_or(0, |timing| timing.host_compile_ns),
-        image_build_ns: timing.map_or(0, |timing| timing.image_build_ns),
-        module_compile_ns: timing.map_or(0, |timing| timing.module_compile_ns),
+        prepare_ns: timing.map_or(phases.prepare_ns, |timing| timing.prepare_ns),
+        host_compile_ns: timing.map_or(phases.host_compile_ns, |timing| timing.host_compile_ns),
+        package_analysis_ns: phases.package_analysis_ns,
+        mir_lowering_ns: phases.mir_lowering_ns,
+        image_build_ns: timing.map_or(phases.image_build_ns, |timing| timing.image_build_ns),
+        image_kernel_count: phases.image_kernel_count,
+        image_build_ns_per_kernel: phases.image_build_ns_per_kernel,
+        image_emission_ns: phases.image_emission_ns,
+        image_kernel_construction_ns: phases.image_kernel_construction_ns.clone(),
+        image_ptx_compile_ns: phases.image_ptx_compile_ns,
+        metal_library_compile_ns: phases.metal_library_compile_ns,
+        metal_pipeline_compile_ns: phases.metal_pipeline_compile_ns,
+        module_compile_ns: timing.map_or(phases.module_compile_ns, |timing| timing.module_compile_ns),
         execution_ns: timing.map_or(0, |timing| wall_nanoseconds(timing.execution_started)),
         runtime,
         uploads: receipt.transfers.uploads,

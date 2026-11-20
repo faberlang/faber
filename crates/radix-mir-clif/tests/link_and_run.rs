@@ -224,6 +224,16 @@ fn block(id: u32, statements: Vec<MirStatement>, kind: MirTerminatorKind) -> Mir
     }
 }
 
+fn local(id: u32, ty: MirType) -> MirLocal {
+    MirLocal {
+        id: MirLocalId(id),
+        name: None,
+        ty,
+        mutable: false,
+        span: span(),
+    }
+}
+
 fn temp(id: u32, ty: MirType) -> MirTemp {
     MirTemp {
         id: MirTempId(id),
@@ -1390,11 +1400,98 @@ fn power_of_two_division_preserves_signed_floor_results() {
     );
 }
 
+#[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
+fn modular_division_keeps_exact_integer_result_until_store() {
+    let (mut program, mut types) = fixture(vec![], vec![]);
+    let modular = MirType::semantic(types.intern(Type::ModularWord(NumericWidth::I8)));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let entry = &mut program.functions[1];
+    entry.temps.extend([
+        temp(1, modular),
+        temp(2, modular),
+        temp(3, number),
+        temp(4, modular),
+        temp(5, number),
+        temp(6, number),
+    ]);
+    entry.blocks[0].statements.extend([
+        assign(
+            MirPlace::temp(MirTempId(1)),
+            10,
+            modular,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(-128))),
+        ),
+        assign(
+            MirPlace::temp(MirTempId(2)),
+            11,
+            modular,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(-1))),
+        ),
+        assign(
+            MirPlace::temp(MirTempId(3)),
+            12,
+            number,
+            binary(
+                MirBinOp::Div,
+                MirOperand::Temp(MirTempId(1)),
+                MirOperand::Temp(MirTempId(2)),
+            ),
+        ),
+        nota(MirOperand::Temp(MirTempId(3)), vacuum),
+        assign(
+            MirPlace::temp(MirTempId(4)),
+            13,
+            modular,
+            binary(
+                MirBinOp::Div,
+                MirOperand::Temp(MirTempId(1)),
+                MirOperand::Temp(MirTempId(2)),
+            ),
+        ),
+        nota(MirOperand::Temp(MirTempId(4)), vacuum),
+        assign(
+            MirPlace::temp(MirTempId(5)),
+            14,
+            number,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(128))),
+        ),
+        assign(
+            MirPlace::temp(MirTempId(6)),
+            15,
+            number,
+            binary(
+                MirBinOp::Div,
+                MirOperand::Temp(MirTempId(1)),
+                MirOperand::Temp(MirTempId(5)),
+            ),
+        ),
+        nota(MirOperand::Temp(MirTempId(6)), vacuum),
+    ]);
+
+    let run = build_and_run(
+        "modular-exact-division",
+        &program,
+        &types,
+        &mut Interner::new(),
+    );
+    assert!(
+        run.status.success(),
+        "exit {:?}: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\n128\n-128\n-1\n"
+    );
+}
+
 /// Intermediates are exact in `[-2^63, 2^64 - 1]`: `max + 1` prints, adding
 /// `max` reaches the top of the range, the squared product goes through the
-/// runtime, `/ 3` and `% 7` through the runtime
-/// division, and a product past the range ends the run with the runner's
-/// wording.
+/// runtime, `/ 3` and `% 7` through the runtime division, and a product past the
+/// range ends the run with the runner's wording.
 #[test]
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn exact_intermediates_pass_the_i64_carrier() {
@@ -1965,8 +2062,8 @@ fn sermo_fault_answers_the_text_recovery() {
 }
 
 /// One rank-one f64 tensor program: create by fill, lift-multiply by a scalar,
-/// and sum. The MIR mirrors what package lowering emits for a small
-/// `tf64[4]` program.
+/// then compute and print both sum and mean. The MIR mirrors what package
+/// lowering emits for a small `tf64[4]` program.
 fn tensor_lift_program(types: &mut TypeTable) -> (MirProgram, TypeTable) {
     let float_id = types.primitive(Primitive::Fractus);
     let integer_id = types.primitive(Primitive::Numerus);
@@ -2077,6 +2174,13 @@ fn tensor_lift_program(types: &mut TypeTable) -> (MirProgram, TypeTable) {
                     float,
                 ),
                 nota(MirOperand::Place(MirPlace::local(MirLocalId(2))), vacuum),
+                call(
+                    Some(MirPlace::local(MirLocalId(2))),
+                    MirIntrinsic::Collection(MirCollectionOp::TensorMean),
+                    vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    float,
+                ),
+                nota(MirOperand::Place(MirPlace::local(MirLocalId(2))), vacuum),
             ],
             MirTerminatorKind::Return(None),
         )],
@@ -2097,16 +2201,16 @@ fn take_table(types: &TypeTable) -> TypeTable {
 
 /// The host-tensor route runs the tensor program against the archive's own
 /// registry and arithmetic: 4 elements of 3.0, lifted by the scalar 3.0, sum
-/// to 36.
+/// to 36 and mean to 9.
 #[test]
-fn host_tensor_object_runs_lift_and_sum() {
+fn host_tensor_object_runs_lift_sum_and_mean() {
     let mut types = TypeTable::new();
     let (program, types) = tensor_lift_program(&mut types);
     let mut interner = Interner::new();
     let output = build_and_run_emitter("tensor-lift", &program, &types, &mut interner, true);
     assert!(output.status.success(), "tensor program failed: {output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert_eq!(stdout.trim(), "36.0", "sum of 4 × 3.0 lifted by 3.0");
+    assert_eq!(stdout.trim(), "36.0\n9.0", "sum and mean of four 9.0 cells");
 }
 
 /// The route-emitted object imports the tensor ABI and the frame protocol by
@@ -2133,6 +2237,7 @@ fn host_tensor_object_imports_the_tensor_abi() {
         "__faber_clif_v1_tensor_create",
         "__faber_clif_v1_tensor_lift",
         "__faber_clif_v1_tensor_sum",
+        "__faber_clif_v1_tensor_mean",
         "__faber_clif_v1_frame_enter",
         "__faber_clif_v1_frame_leave",
     ] {
@@ -2246,4 +2351,359 @@ fn host_tensor_object_prints_dense_cells() {
         assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{name}");
         assert!(output.stderr.is_empty(), "{name}: {output:?}");
     }
+}
+
+/// JSON struct extraction must apply the target field's scalar invariants, not just its box tag.
+/// Invalid ASCII and character payloads take the conversion recovery; valid non-ASCII
+/// single-scalar characters remain accepted.
+#[test]
+fn json_struct_decode_validates_ascii_and_character_fields() {
+    let (mut program, mut types) = fixture(vec![], vec![]);
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let json = MirType::semantic(types.primitive(Primitive::Json));
+    let ascii = MirType::semantic(types.primitive(Primitive::Ascii));
+    let character = MirType::semantic(types.primitive(Primitive::Littera));
+    let definition = DefId(73);
+    let record = MirType::semantic(types.intern(Type::Struct(definition)));
+    let mut interner = Interner::new();
+    let ascii_field = interner.intern("ascii");
+    let character_field = interner.intern("character");
+    let fallback_ascii = interner.intern("fallback");
+    let fallback_character = interner.intern("!");
+
+    let cases = [("Plain", "é"), ("é", "x"), ("A", ""), ("A", "ab")];
+    let mut locals = vec![local(0, record)];
+    let mut statements = vec![statement(MirStatementKind::Construct {
+        destination: MirPlace::local(MirLocalId(0)),
+        aggregate: MirAggregate {
+            kind: MirAggregateKind::Struct(definition),
+            ty: record,
+            fields: MirAggregateFields::Named(vec![
+                MirNamedOperand {
+                    name: ascii_field,
+                    value: MirOperand::Constant(MirConstant::Ascii(fallback_ascii)),
+                },
+                MirNamedOperand {
+                    name: character_field,
+                    value: MirOperand::Constant(MirConstant::String(fallback_character)),
+                },
+            ]),
+        },
+    })];
+
+    for (index, (ascii_value, character_value)) in cases.into_iter().enumerate() {
+        let input_id = u32::try_from(index * 2 + 1).expect("local id");
+        let output_id = input_id + 1;
+        let input = MirLocalId(input_id);
+        let output = MirLocalId(output_id);
+        locals.push(local(input_id, json));
+        locals.push(local(output_id, record));
+
+        let ascii_key = interner.intern("ascii");
+        let character_key = interner.intern("character");
+        let ascii_value = interner.intern(ascii_value);
+        let character_value = interner.intern(character_value);
+        statements.push(statement(MirStatementKind::Construct {
+            destination: MirPlace::local(input),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Map,
+                ty: json,
+                fields: MirAggregateFields::Keyed(vec![
+                    MirKeyValueOperand {
+                        key: MirOperand::Constant(MirConstant::String(ascii_key)),
+                        value: MirOperand::Constant(MirConstant::String(ascii_value)),
+                    },
+                    MirKeyValueOperand {
+                        key: MirOperand::Constant(MirConstant::String(character_key)),
+                        value: MirOperand::Constant(MirConstant::String(character_value)),
+                    },
+                ]),
+            },
+        }));
+        statements.push(statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(output)),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: json,
+                    target_ty: record,
+                    params: Vec::new(),
+                    recovery: Some(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Place(MirPlace::local(input))],
+                return_ty: record,
+            },
+        }));
+        for field in [ascii_field, character_field] {
+            statements.push(nota(
+                MirOperand::Place(MirPlace {
+                    base: MirPlaceBase::Local(output),
+                    projections: vec![MirProjection::Field(field)],
+                }),
+                vacuum,
+            ));
+        }
+    }
+    program.functions[1].locals = locals;
+    program.functions[1].blocks[0].statements.extend(statements);
+
+    let mut structs = radix_mir_clif::StructMeta::default();
+    structs
+        .order
+        .insert(definition, vec![ascii_field, character_field]);
+    structs.fields.insert(
+        definition,
+        [(ascii_field, ascii), (character_field, character)]
+            .into_iter()
+            .collect(),
+    );
+    structs.names.insert(definition, "ScalarFields".to_owned());
+
+    let output = build_and_run_with_structs(
+        "json-scalar-fields",
+        &program,
+        &types,
+        &mut interner,
+        false,
+        &structs,
+    );
+    assert!(
+        output.status.success(),
+        "native execution failed: {}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "3628800\n1.5\ntrue\nPlain\né\nfallback\n!\nfallback\n!\nfallback\n!\n",
+    );
+}
+
+/// Register lanes already have the list ABI carrier; exercise their bulk conversion with
+/// the archive's tensor implementation as well as the corpus's in-process device bridge.
+fn vector_to_tensor_program(
+    types: &mut TypeTable,
+    element: radix_types::TypeId,
+    values: Vec<MirConstant>,
+    dims: &[u64],
+    recover: bool,
+) -> MirProgram {
+    let width = types.intern_index(radix_types::IndexExpr::Literal(values.len() as u64));
+    let axes = dims
+        .iter()
+        .map(|&dim| types.intern_index(radix_types::IndexExpr::Literal(dim)))
+        .collect();
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(axes));
+    let vector = MirType::semantic(types.intern(Type::Vector(element, width)));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let place = |id| MirPlace::local(MirLocalId(id));
+    let statements = vec![
+        statement(MirStatementKind::Construct {
+            destination: place(0),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Vector,
+                ty: vector,
+                fields: MirAggregateFields::Ordered(
+                    values
+                        .into_iter()
+                        .map(|value| MirAggregateItem::Operand(MirOperand::Constant(value)))
+                        .collect(),
+                ),
+            },
+        }),
+        statement(MirStatementKind::Construct {
+            destination: place(2),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Tensor,
+                ty: tensor,
+                fields: MirAggregateFields::Ordered(Vec::new()),
+            },
+        }),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(place(1)),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: vector,
+                    target_ty: tensor,
+                    params: Vec::new(),
+                    recovery: recover.then(|| MirOperand::Place(place(2))),
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Place(place(0))],
+                return_ty: tensor,
+            },
+        }),
+        nota(MirOperand::Place(place(1)), unit),
+    ];
+    let locals = [vector, tensor, tensor]
+        .into_iter()
+        .zip(0..)
+        .map(|(ty, id)| MirLocal {
+            id: MirLocalId(id),
+            name: None,
+            ty,
+            mutable: false,
+            span: span(),
+        })
+        .collect();
+    MirProgram {
+        functions: vec![function(
+            1,
+            vec![],
+            locals,
+            vec![],
+            vec![block(0, statements, MirTerminatorKind::Return(None))],
+            unit,
+        )],
+    }
+}
+
+#[test]
+fn vector_to_tensor_copies_lanes_in_order_and_preserves_scalar_kinds() {
+    for (element, values, expected) in [
+        (
+            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32),
+            vec![MirConstant::Float(1.25), MirConstant::Float(-2.5)],
+            "[1.25, -2.5]\n",
+        ),
+        (
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::I32),
+            vec![MirConstant::Int(-7), MirConstant::Int(42)],
+            "[-7, 42]\n",
+        ),
+        (
+            Type::Primitive(Primitive::Bivalens),
+            vec![MirConstant::Bool(true), MirConstant::Bool(false)],
+            "[true, false]\n",
+        ),
+    ] {
+        let mut types = TypeTable::new();
+        let element = types.intern(element);
+        let program = vector_to_tensor_program(&mut types, element, values, &[1, 2], false);
+        let route = radix_mir_clif::capability::DeviceRoute::default();
+        let verdict =
+            radix_mir_clif::capability::classify_with_types_and_device(&program, &types, &route);
+        assert!(verdict.is_capable(), "{verdict:?}");
+        assert!(!radix_mir_clif::capability::classify_with_types(&program, &types).is_capable());
+        let output = build_and_run_emitter(
+            "vector-to-tensor",
+            &program,
+            &types,
+            &mut Interner::new(),
+            true,
+        );
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+    }
+}
+
+#[test]
+fn vector_to_tensor_count_mismatch_recovers_or_reports_the_vector_failure() {
+    for recover in [true, false] {
+        let mut types = TypeTable::new();
+        let element = types.primitive(Primitive::Numerus);
+        let program = vector_to_tensor_program(
+            &mut types,
+            element,
+            vec![MirConstant::Int(7)],
+            &[2],
+            recover,
+        );
+        let output = build_and_run_emitter(
+            "vector-tensor-mismatch",
+            &program,
+            &types,
+            &mut Interner::new(),
+            true,
+        );
+        if recover {
+            assert!(output.status.success(), "{output:?}");
+            // An empty tensor construction is the runtime's rank-zero zero cell, not a
+            // zero-length axis. Seeing it proves the failed construction selected recovery.
+            assert_eq!(String::from_utf8_lossy(&output.stdout), "[0]\n");
+        } else {
+            assert!(!output.status.success(), "{output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr)
+                    .contains("vector to tensor conversion failed"),
+                "{output:?}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
+fn rectangular_matrix_cells_display_and_value_copies_link_and_run() {
+    let (mut program, mut types) = fixture(vec![], vec![]);
+    let element = MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F32));
+    let rows = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let columns = types.intern_index(radix_types::IndexExpr::Literal(3));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![rows, columns]));
+    let matrix = MirType::semantic(types.intern(Type::Matrix(element.semantic_id(), shape)));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let cell = |id| MirPlace {
+        base: MirPlaceBase::Temp(MirTempId(id)),
+        projections: vec![MirProjection::MatrixCell { row: 1, column: 2 }],
+    };
+    program.functions[1]
+        .temps
+        .extend([temp(1, matrix), temp(2, matrix), temp(3, element)]);
+    program.functions[1].blocks[0].statements.extend([
+        statement(MirStatementKind::Construct {
+            destination: MirPlace::temp(MirTempId(1)),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Matrix,
+                ty: matrix,
+                fields: MirAggregateFields::Ordered(
+                    (1..=6)
+                        .map(|n| {
+                            MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Float(
+                                f64::from(n),
+                            )))
+                        })
+                        .collect(),
+                ),
+            },
+        }),
+        assign(
+            MirPlace::temp(MirTempId(2)),
+            10,
+            matrix,
+            MirValueKind::Operand(MirOperand::Temp(MirTempId(1))),
+        ),
+        assign(
+            cell(2),
+            11,
+            element,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(9.25))),
+        ),
+        assign(
+            MirPlace::temp(MirTempId(3)),
+            12,
+            element,
+            MirValueKind::Operand(MirOperand::Place(cell(2))),
+        ),
+        nota(MirOperand::Temp(MirTempId(3)), vacuum),
+        nota(MirOperand::Temp(MirTempId(1)), vacuum),
+        nota(MirOperand::Temp(MirTempId(2)), vacuum),
+    ]);
+    let run = build_and_run("rectangular-matrix", &program, &types, &mut Interner::new());
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        concat!(
+            "3628800\n1.5\ntrue\n9.25\n",
+            "[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]\n",
+            "[[1.0, 2.0, 3.0], [4.0, 5.0, 9.25]]\n",
+        )
+    );
 }

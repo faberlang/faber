@@ -79,10 +79,11 @@ impl Emitter<'_> {
                 let field_name = self.names.resolve_symbol(field.name).to_owned();
                 own.push(Field {
                     c_name: members.claim(&format!("m_{variant_name}_{field_name}")),
-                    name: field_name,
+                    name: field_name.clone(),
                     ty: classify(self.types, field.ty)?,
                     default: None,
                     sponte: false,
+                    json_key: field_name,
                 });
             }
             fields.extend(own.iter().cloned());
@@ -481,6 +482,10 @@ impl Emitter<'_> {
         );
         match field.ty {
             Ty::Int | Ty::Char | Ty::Sized(_) | Ty::Bool | Ty::None => Ok(format!("({a} == {b})")),
+            Ty::Inf => {
+                self.support.need(crate::helpers::Helper::Magnus);
+                Ok(format!("(faber_magnus_cmp({a}, {b}) == 0)"))
+            }
 
             Ty::Text => {
                 self.support.need_stdio();
@@ -493,6 +498,7 @@ impl Emitter<'_> {
             Ty::Genus(def_id) => self.enum_equal(def_id, &a, &b),
             Ty::Tensor(_) => Err(unsupported("equality of a union with a tensor payload")),
             Ty::Vector(..) => Err(unsupported("equality of a union with a vector payload")),
+            Ty::Matrix(..) => Err(unsupported("equality of a union with a matrix payload")),
             Ty::Float
             | Ty::Float32
             | Ty::Opt(_)

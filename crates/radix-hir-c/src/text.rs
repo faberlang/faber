@@ -234,6 +234,10 @@ impl Emitter<'_> {
                 self.support.need(Helper::ExactText);
                 Ok(format!("faber_exact_text(faber_a, {})", operand.text))
             }
+            Value::Inf => {
+                self.support.need(Helper::Magnus);
+                Ok(format!("faber_magnus_decimal(faber_a, {})", operand.text))
+            }
             Value::Truth => {
                 let tokens = self.names.display_tokens();
                 let (yes, no) = (
@@ -252,6 +256,9 @@ impl Emitter<'_> {
             Value::Map(..) => Err(unsupported("showing a map")),
             Value::Tensor(_) => Err(unsupported("showing a tensor")),
             Value::Vector(element, width) => self.vector_show(operand, element, width),
+            Value::Matrix(element, rows, columns) => {
+                Ok(self.matrix_show(operand, element, rows, columns))
+            }
             Value::Genus(def_id) => self.show_genus(&operand.text, def_id),
             Value::Record(_) => Err(unsupported("showing a structural record as text")),
             Value::Float => {

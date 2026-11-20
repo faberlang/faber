@@ -71,15 +71,18 @@ must_use_candidate = "allow"
 too_many_lines = "allow"
 
 # Faster debug builds for test cycles. Line-table-only debuginfo is enough
-# for stack traces and basic debugging; full debuginfo (default) is expensive
-# to compile and bloats artifacts. Higher codegen-units lets rustc parallelize
-# the codegen phase across more threads.
+# for stack traces and basic debugging; fuller debuginfo is expensive to
+# compile and bloats artifacts. Every object in target/ (libraries, test
+# binaries and each incremental session) carries it, and on the build hosts
+# those artifacts are most of what is written to disk, so the smallest form
+# that keeps file:line backtraces is used. Higher codegen-units lets rustc
+# parallelize the codegen phase across more threads.
 [profile.dev]
-debug = 1
+debug = "line-tables-only"
 codegen-units = 256
 
 [profile.test]
-debug = 1
+debug = "line-tables-only"
 codegen-units = 256
 
 # The compile pipeline and the MIR runner are CPU-bound interpreters of large
@@ -92,6 +95,17 @@ codegen-units = 256
 # loaded machine that CPU cost is what pushed the executable past the
 # stage-4b 600 s timeout. Debug assertions and overflow checks stay on.
 [profile.dev.package.radix-mir]
+opt-level = 1
+
+[profile.dev.package.cranelift-codegen]
+# This optimizer runs on every JIT invocation, even in a development build.
+# Leave debug assertions enabled, as for the compiler pipeline below.
+opt-level = 1
+
+[profile.dev.package.radix-mir-clif]
+# `run` now JIT-compiles host and tensor code on the execution path. Optimize
+# the lowering driver too, not only the front end and the reference runner;
+# generated native code keeps its independent Cranelift speed settings.
 opt-level = 1
 
 [profile.dev.package.radix-mir-runner]

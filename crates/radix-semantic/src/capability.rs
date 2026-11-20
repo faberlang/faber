@@ -928,7 +928,10 @@ impl<'a> DerivedCapabilityQueries<'a> {
     /// are checked in stored order, stopping at the first failure. Edges must be acyclic.
     fn index_solved(&self, index_id: IndexId) -> Result<(), CapabilityReason> {
         match self.types.get_index(index_id) {
-            IndexExpr::Literal(_) | IndexExpr::Param(_) | IndexExpr::Runtime(_) => Ok(()),
+            IndexExpr::Literal(_)
+            | IndexExpr::Param(_)
+            | IndexExpr::Runtime(_)
+            | IndexExpr::LengthRange { .. } => Ok(()),
             IndexExpr::Affine { base, .. } => {
                 if radix_types::evaluate_index_dimension(index_id, self.types).is_err() {
                     return Err(CapabilityReason::UnsupportedRepresentation);

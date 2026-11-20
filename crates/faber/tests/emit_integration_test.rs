@@ -722,3 +722,59 @@ fn tensor_fragment_package_emit_failures_name_their_issue() {
         );
     }
 }
+
+#[cfg(all(feature = "hir-rust", feature = "hir-go"))]
+#[test]
+fn warning_only_single_file_emit_succeeds_on_rust_and_go() {
+    const SOURCE: &str = "fn unused() → int { return 1 }\nmain { print 0 }\n";
+    let dir = temp_dir("warning-only-single-file-emit");
+    let input = dir.join("warning.fab");
+    fs::write(&input, SOURCE).expect("write warning-only source");
+    let path = input.to_str().expect("source path");
+
+    for target in ["rust", "go"] {
+        let (stdout, stderr, ok) = run_faber_emit(&["emit", "-t", target, path]);
+        assert!(
+            ok,
+            "faber emit -t {target} should accept warnings: {stderr}"
+        );
+        assert!(
+            !stdout.is_empty(),
+            "faber emit -t {target} produced no output"
+        );
+        assert!(
+            stderr.contains("WARN003"),
+            "warning should remain visible: {stderr}"
+        );
+    }
+}
+
+#[cfg(all(feature = "hir-rust", feature = "hir-go"))]
+#[test]
+fn in_process_single_file_emit_keeps_warning_without_failing() {
+    use radix::module::codegen::Target;
+
+    const SOURCE: &str = "fn unused() → int { return 1 }\nmain { print 0 }\n";
+    let dir = temp_dir("warning-only-in-process-emit");
+    let input = dir.join("warning.fab");
+    fs::write(&input, SOURCE).expect("write warning-only source");
+    let inputs = vec![input.to_string_lossy().into_owned()];
+
+    for target in [Target::HirRust, Target::HirGo] {
+        let result = radix::services::compile_cli_input(&inputs, false, target);
+        assert!(
+            result.success(),
+            "{target} emission failed: {:?}",
+            result.diagnostics
+        );
+        assert!(result.output.is_some(), "{target} returned no output");
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| { diagnostic.code == Some("WARN003") && !diagnostic.is_error() }),
+            "{target} should retain its unused-function warning: {:?}",
+            result.diagnostics
+        );
+    }
+}

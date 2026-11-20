@@ -178,6 +178,7 @@ pub(super) fn glyph_transpose_rank_issue(
     match checker.types.get_index(shape) {
         IndexExpr::Literal(_)
         | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. } => Some(ISSUE_GLYPH_TRANSPOSE_RANK1),
         IndexExpr::Tuple(dims) => match dims.len() {
@@ -1941,6 +1942,7 @@ fn static_tensor_bounds(checker: &mut TypeChecker<'_>, shape: IndexId) -> Vec<u6
             .unwrap_or_default(),
         IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. }
         | IndexExpr::Infer(_)

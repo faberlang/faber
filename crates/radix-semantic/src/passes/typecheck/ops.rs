@@ -2902,7 +2902,7 @@ impl TypeChecker<'_> {
         {
             self.invalid_operand_types(ISSUE_COALESCE_ON_FAILABLE_CALL, lhs.span);
         }
-        if let Some(result) = self.check_tensor_coalesce(lhs_ty, lhs.span, rhs) {
+        if let Some(result) = self.refuse_plain_tensor_coalesce(lhs_ty, lhs.span, rhs) {
             return result;
         }
         let lhs_kind = self.types.get(self.resolve_inferred_type(lhs_ty)).clone();

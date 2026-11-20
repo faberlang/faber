@@ -723,6 +723,9 @@ fn axis_term(types: &TypeTable, id: IndexId) -> Option<AxisTerm> {
                 divisor: *divisor,
             })),
         },
-        IndexExpr::Tuple(_) | IndexExpr::Infer(_) | IndexExpr::Unspecified => None,
+        IndexExpr::LengthRange { .. }
+        | IndexExpr::Tuple(_)
+        | IndexExpr::Infer(_)
+        | IndexExpr::Unspecified => None,
     }
 }

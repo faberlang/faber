@@ -53,6 +53,8 @@ pub struct PackageRunStats {
     /// Started-run success or runtime diagnostics. `Ok(())` is not the process exit status;
     /// successful return/CLI statuses are delivered through the supplied host's `exit` method.
     pub result: Result<(), Vec<Diagnostic>>,
+    /// Source-analysis and MIR preparation phase timings.
+    pub timing: super::MirPreparationTiming,
 }
 
 /// Clone config only for explicit reference/CPU requests, forcing host-form kernel lowering.
@@ -107,6 +109,34 @@ pub fn with_interpreted_bound_package_mir<R, H: Host + ?Sized>(
         &mut H,
     ) -> Result<R, Vec<Diagnostic>>,
 ) -> Result<R, Vec<Diagnostic>> {
+    with_interpreted_bound_package_mir_with_timing(
+        config,
+        input,
+        host,
+        seams,
+        |lowered, validated, exit_code, host, _timing| run(lowered, validated, exit_code, host),
+    )
+}
+
+/// Prepare an interpreted package as [`with_interpreted_bound_package_mir`] and additionally
+/// lend source-analysis and MIR-preparation wall timings to the callback.
+///
+/// Timing is diagnostic data: analysis and MIR preparation are separate non-overlapping windows,
+/// and the latter includes qualification, CLI planning, linking, lowering, and validation. The
+/// existing helper remains available to callers that do not need phase observations.
+pub fn with_interpreted_bound_package_mir_with_timing<R, H: Host + ?Sized>(
+    config: &Config,
+    input: &Path,
+    host: &mut H,
+    seams: &MirSeams,
+    run: impl for<'a, 'v> FnOnce(
+        &super::LoweredMirUnit<'a>,
+        &radix_mir::ValidatedMir<'v>,
+        Option<i32>,
+        &mut H,
+        super::MirPreparationTiming,
+    ) -> Result<R, Vec<Diagnostic>>,
+) -> Result<R, Vec<Diagnostic>> {
     let argumenta = host_argumenta(input, host)?;
     with_prepared_package_mir(config, input, &argumenta, seams, |prepared, lowered| {
         let (type_snapshot, interner_strings) = super::image::snapshot_context(lowered);
@@ -138,7 +168,13 @@ pub fn with_interpreted_bound_package_mir<R, H: Host + ?Sized>(
                 .map(|error| mir_diag(&prepared.entry_path, error.message))
                 .collect::<Vec<_>>()
         })?;
-        run(lowered, &validated, prepared.cli_exit_code, host)
+        run(
+            lowered,
+            &validated,
+            prepared.cli_exit_code,
+            host,
+            prepared.timing,
+        )
     })
 }
 
@@ -243,7 +279,10 @@ pub fn run_package_mir_with_selection_and_stats<H: Host + ?Sized>(
             FmirPackageImageFormat::Source,
             seams,
         )?;
-        run_loaded_fmir_image_route_with_selection_and_stats(image, selection, host)
+        let mut outcome =
+            run_loaded_fmir_image_route_with_selection_and_stats(image, selection, host)?;
+        outcome.timing = prepared.timing;
+        Ok(outcome)
     })
 }
 

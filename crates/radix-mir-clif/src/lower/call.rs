@@ -287,6 +287,71 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    /// Call a statically resolved infallible function and return its value in SSA form.
+    ///
+    /// Optional-chain method links use this path while they are already inside the
+    /// present-base branch. Failable and generator calls still require their statement-level
+    /// control-flow forms, and callable values use `indirect_call_value` instead.
+    pub(super) fn direct_call_value(
+        &mut self,
+        callee: &MirCallee,
+        args: &[MirOperand],
+    ) -> Lowered<Option<(Value, Rep)>> {
+        let id = match callee {
+            MirCallee::Function(id) => *id,
+            MirCallee::Definition { source, type_args } if type_args.is_empty() => {
+                let mut matches = self
+                    .state
+                    .input
+                    .program
+                    .functions
+                    .iter()
+                    .filter(|function| function.source == Some(*source));
+                match (matches.next(), matches.next()) {
+                    (Some(function), None) => function.id,
+                    _ => return Err(Decline::new("ambiguous definition call")),
+                }
+            }
+            _ => return Err(Decline::new("optional chain direct call")),
+        };
+        let function = self
+            .state
+            .input
+            .program
+            .functions
+            .iter()
+            .find(|function| function.id == id)
+            .ok_or_else(|| Decline::new("unknown callee"))?;
+        if function.error_ty.is_some() {
+            return Err(Decline::new("failable call outside a try"));
+        }
+        if function.is_generator {
+            return Err(Decline::new("direct call of a generator"));
+        }
+        let params: Vec<Rep> = function
+            .params
+            .iter()
+            .enumerate()
+            .map(|(index, param)| {
+                rep_of(
+                    self.state.input.types,
+                    self.state.param_type(id, index, param.ty),
+                )
+            })
+            .collect::<Lowered<_>>()?;
+        let result_rep = rep_of(self.state.input.types, function.return_ty)?;
+        let reference = self.function_ref(id)?;
+        let mut values = Vec::with_capacity(args.len() + 2);
+        values.push(self.arena.expect("arena entry parameter"));
+        let by_address = self.address_flags(id);
+        let returns = self.call_arguments(&by_address, args, &params, Some(id), &mut values)?;
+        self.publish_tensors();
+        let call = self.builder.ins().call(reference, &values);
+        let results = self.builder.inst_results(call).to_vec();
+        self.read_back_arguments(args, &returns)?;
+        Ok(results.first().map(|result| (*result, result_rep)))
+    }
+
     /// A call result stored in an exact slot: the callee handed over a `u64` pattern, which the
     /// slot holds zero-extended.
     fn pattern_result(&mut self, destination: &MirPlace, result: Value) -> Value {
@@ -1016,8 +1081,6 @@ impl FunctionLower<'_, '_> {
                 let ([], Some(destination)) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("stdin read shape"));
                 };
-                // Reading stdin is an observable host effect; deliver any pending device work
-                // before crossing into the runtime, as the MIR runner does.
                 self.device_barrier()?;
                 let symbol = if matches!(call.intrinsic, MirIntrinsic::ReadAll) {
                     &abi::READ_ALL
@@ -1104,6 +1167,7 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorTranspose
                 | MirCollectionOp::TensorMean
                 | MirCollectionOp::TensorMaterialize
+                | MirCollectionOp::TensorSliceNd
                 | MirCollectionOp::TensorShape
                 | MirCollectionOp::TensorRank
                 | MirCollectionOp::SparseGet
@@ -1125,6 +1189,10 @@ impl FunctionLower<'_, '_> {
                 };
                 self.tensor_lift(destination, lift, call, &call.args)
             }
+            MirIntrinsic::Collection(MirCollectionOp::TensorMath(
+                function
+                @ (radix_types::MirMathFunction::Sqrt | radix_types::MirMathFunction::Cbrt),
+            )) => self.tensor_math(destination, *function, call, &call.args),
             MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) => {
                 self.tensor_matmul(destination, call, &call.args)
             }
@@ -1135,6 +1203,9 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorLayerNorm
                 | MirCollectionOp::TensorCruxEntropia),
             ) => self.tensor_rows(destination, *op, &call.args),
+            MirIntrinsic::Collection(MirCollectionOp::TensorMath(
+                radix_types::vocabulary::MirMathFunction::Abs,
+            )) => self.tensor_absolute(destination, call, &call.args),
             MirIntrinsic::Collection(
                 op @ (MirCollectionOp::TensorMath(_)
                 | MirCollectionOp::TensorRelu
@@ -1157,6 +1228,9 @@ impl FunctionLower<'_, '_> {
                 };
                 self.tensor_lift(destination, lift, call, &call.args)
             }
+            MirIntrinsic::TensorLift(op @ (MirLiftOp::WholeEq | MirLiftOp::WholeNotEq)) => {
+                self.tensor_whole_eq(destination, *op, &call.args)
+            }
             MirIntrinsic::TensorLift(
                 op @ (MirLiftOp::Add
                 | MirLiftOp::Sub
@@ -1166,7 +1240,9 @@ impl FunctionLower<'_, '_> {
                 | MirLiftOp::Neg
                 | MirLiftOp::TrueDiv
                 | MirLiftOp::Max
-                | MirLiftOp::Min),
+                | MirLiftOp::Min
+                | MirLiftOp::Eq
+                | MirLiftOp::NotEq),
             ) => self.tensor_lift(destination, *op, call, &call.args),
             MirIntrinsic::TensorShapeCheck(check) => self.tensor_shape_check(check, &call.args),
             MirIntrinsic::TensorShapeSize(expression) => {
@@ -1200,7 +1276,12 @@ impl FunctionLower<'_, '_> {
             MirIntrinsic::Duplicate => self.runtime_duplicate(destination, call),
             MirIntrinsic::Cede => self.runtime_cede(destination, call),
             MirIntrinsic::CursorStream(stream) => {
-                if stream.stepped {
+                if stream.stepped
+                    && !crate::capability::finite_pure_generator_source(
+                        self.state.input.program,
+                        stream.callee,
+                    )
+                {
                     return Err(Decline::new("stepped cursor stream"));
                 }
                 let Some(destination) = destination else {
@@ -1228,7 +1309,7 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Pass literal route as raw bytes/length; refuse MIR handler routes.
+    /// Lower a constant conversation route, directly dispatching a resolved local Faber handler.
     pub(super) fn runtime_sermo_open(
         &mut self,
         destination: Option<&MirPlace>,
@@ -1243,8 +1324,11 @@ impl FunctionLower<'_, '_> {
         let text = radix_lexer::textus_literal::decode_textus_literal(
             self.state.input.interner.resolve(*symbol),
         );
-        if self.state.input.structs.handler_routes.contains(&text) {
-            return Err(Decline::new("call handler conversation"));
+        let handler = self.state.input.structs.handler_targets.get(&text).copied();
+        if self.state.input.structs.handler_routes.contains(&text) && handler.is_none() {
+            return Err(Decline::new(
+                "Faber handler conversation route (no CLIF handler dispatch table)",
+            ));
         }
         // The `ad` boundary is where the effect begins (a write, a send, a process start).
         self.device_barrier()?;
@@ -1258,7 +1342,12 @@ impl FunctionLower<'_, '_> {
             .builder
             .ins()
             .iconst(types::I64, i64::try_from(text.len()).unwrap_or(0));
-        let handle = self.call_runtime(&abi::SERMO_OPEN, &[route, length])?;
+        let symbol = if handler.is_some() {
+            &abi::SERMO_OPEN_HANDLER
+        } else {
+            &abi::SERMO_OPEN
+        };
+        let handle = self.call_runtime(symbol, &[route, length])?;
         let handle = handle.ok_or_else(|| Decline::new("sermo open result"))?;
         let no_route = self.builder.ins().iconst(types::I64, 0);
         let unavailable = self.builder.ins().icmp(IntCC::Equal, handle, no_route);
@@ -1272,15 +1361,43 @@ impl FunctionLower<'_, '_> {
         )?;
         self.abort_with(message)?;
         self.builder.switch_to_block(next);
-        self.define_result(destination, Some(handle), Rep::Record)
+        self.define_result(destination, Some(handle), Rep::Record)?;
+        if let Some(handler) = handler {
+            self.sermo_handlers
+                .insert(Self::base_slot(destination), handler);
+            let handler_function = self
+                .state
+                .input
+                .program
+                .functions
+                .iter()
+                .find(|function| function.id == handler)
+                .ok_or_else(|| Decline::new("missing ad handler"))?;
+            if handler_function.params.is_empty() {
+                self.invoke_ad_handler(handler, handle, None)?;
+            }
+        }
+        Ok(())
     }
 
-    /// Select nil/integer/boxed-data opener; other carriers decline.
+    /// Select nil/integer/boxed-data opener; static Faber routes call their MIR handler directly.
     pub(super) fn runtime_sermo_set_opener(&mut self, call: &MirRuntimeCall) -> Lowered<()> {
-        let [handle, opener] = call.args.as_slice() else {
+        let [handle_operand, opener] = call.args.as_slice() else {
             return Err(Decline::new("sermo opener shape"));
         };
-        let (handle, _) = self.scalar(handle)?;
+        let handler = match handle_operand {
+            MirOperand::Place(place) if place.projections.is_empty() => {
+                self.sermo_handlers.get(&Self::base_slot(place)).copied()
+            }
+            MirOperand::Temp(temp) => self.sermo_handlers.get(&Slot::Temp(*temp)).copied(),
+            _ => None,
+        };
+        if let Some(handler) = handler {
+            let (handle, _) = self.scalar(handle_operand)?;
+            self.invoke_ad_handler(handler, handle, Some(opener))?;
+            return Ok(());
+        }
+        let (handle, _) = self.scalar(handle_operand)?;
         match self.operand(opener)? {
             (_, Rep::Unit) => {
                 self.call_runtime(&abi::SERMO_SET_OPENER_NIL, &[handle])?;
@@ -1299,6 +1416,132 @@ impl FunctionLower<'_, '_> {
         }
         Ok(())
     }
+
+    /// Invoke a statically resolved `@ ad` handler and cache its reply or textual alternate exit.
+    fn invoke_ad_handler(
+        &mut self,
+        id: MirFunctionId,
+        handle: Value,
+        opener: Option<&MirOperand>,
+    ) -> Lowered<()> {
+        let (params, return_ty, error_ty, is_generator) = {
+            let function = self
+                .state
+                .input
+                .program
+                .functions
+                .iter()
+                .find(|function| function.id == id)
+                .ok_or_else(|| Decline::new("missing ad handler"))?;
+            (
+                function.params.clone(),
+                function.return_ty,
+                function.error_ty,
+                function.is_generator,
+            )
+        };
+        if is_generator {
+            return Err(Decline::new("ad handler generator"));
+        }
+        if params.len() > 1 || params.len() != usize::from(opener.is_some()) {
+            return Err(Decline::new("ad handler opener shape"));
+        }
+        if let Some(param) = params.first()
+            && param.mode == MirParamMode::MutRef
+            && !opener.is_some_and(|operand| {
+                matches!(operand, MirOperand::Place(_) | MirOperand::Temp(_))
+            })
+        {
+            return Err(Decline::new("ad handler mutable opener"));
+        }
+        let param_reps = params
+            .iter()
+            .enumerate()
+            .map(|(index, param)| {
+                rep_of(
+                    self.state.input.types,
+                    self.state.param_type(id, index, param.ty),
+                )
+            })
+            .collect::<Lowered<Vec<_>>>()?;
+        let args: Vec<MirOperand> = opener.into_iter().cloned().collect();
+        let by_address = self.address_flags(id);
+        let reference = self.function_ref(id)?;
+        let mut values = vec![self.arena.expect("arena entry parameter")];
+        let returns =
+            self.call_arguments(&by_address, &args, &param_reps, Some(id), &mut values)?;
+        self.publish_tensors();
+        let call = self.builder.ins().call(reference, &values);
+        let results = self.builder.inst_results(call).to_vec();
+        self.read_back_arguments(&args, &returns)?;
+        let result_rep = rep_of(self.state.input.types, return_ty)?;
+        if let Some(error_ty) = error_ty {
+            let error_rep = rep_of(self.state.input.types, error_ty)?;
+            if !matches!(error_rep, Rep::Text | Rep::Char) {
+                return Err(Decline::new("ad handler error representation"));
+            }
+            let status = *results
+                .first()
+                .ok_or_else(|| Decline::new("ad handler call status"))?;
+            let error_value = *results
+                .last()
+                .ok_or_else(|| Decline::new("ad handler error value"))?;
+            let failed = self.builder.create_block();
+            let succeeded = self.builder.create_block();
+            let join = self.builder.create_block();
+            self.builder.ins().brif(status, failed, &[], succeeded, &[]);
+            self.builder.switch_to_block(succeeded);
+            if result_rep == Rep::Unit {
+                self.store_ad_handler_reply(handle, return_ty, None, Rep::Unit)?;
+            } else {
+                let value = *results
+                    .get(1)
+                    .ok_or_else(|| Decline::new("ad handler result"))?;
+                self.store_ad_handler_reply(handle, return_ty, Some(value), result_rep)?;
+            }
+            self.builder.ins().jump(join, &[]);
+            self.builder.switch_to_block(failed);
+            let error = self.element_value(error_value, error_rep);
+            let message = self.element_bits_unpinned(error, error_rep);
+            self.call_runtime(&abi::SERMO_SET_HANDLER_ERROR, &[handle, message])?;
+            self.builder.ins().jump(join, &[]);
+            self.builder.switch_to_block(join);
+        } else if result_rep == Rep::Unit {
+            self.store_ad_handler_reply(handle, return_ty, None, Rep::Unit)?;
+        } else {
+            let value = *results
+                .first()
+                .ok_or_else(|| Decline::new("ad handler result"))?;
+            self.store_ad_handler_reply(handle, return_ty, Some(value), result_rep)?;
+        }
+        Ok(())
+    }
+
+    /// Cache one supported scalar reply using the runtime's tagged-value protocol.
+    fn store_ad_handler_reply(
+        &mut self,
+        handle: Value,
+        ty: MirType,
+        value: Option<Value>,
+        rep: Rep,
+    ) -> Lowered<()> {
+        let tag = match rep {
+            Rep::Int => abi::TAG_INT,
+            Rep::Float => Self::cell_tag(self.state.input.types, rep, ty)?,
+            Rep::Bool => abi::TAG_BOOL,
+            Rep::Text | Rep::Char => abi::TAG_TEXT,
+            Rep::Unit => abi::TAG_UNIT,
+            _ => return Err(Decline::new("ad handler reply representation")),
+        };
+        let bits = match value {
+            Some(value) => self.element_bits_unpinned(value, rep),
+            None => self.builder.ins().iconst(types::I64, 0),
+        };
+        let tag = self.builder.ins().iconst(types::I32, tag);
+        self.call_runtime(&abi::SERMO_SET_HANDLER_REPLY, &[handle, tag, bits])?;
+        Ok(())
+    }
+
     /// Publish mutable slots through saved addresses before return.
     pub(super) fn write_back_pointer_params(&mut self) -> Lowered<()> {
         for (slot, address) in self.pointer_params.clone() {

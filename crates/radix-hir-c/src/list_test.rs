@@ -1,6 +1,29 @@
 //! List methods beyond length, append and index.
 
-use crate::test_support::{emitted, program, rejected};
+use crate::test_support::{emitted, program, rejected, run_c};
+
+#[test]
+fn list_extend_appends_a_bounded_source_and_safely_duplicates_itself() {
+    let source = "main {\n    mut list<int> values ← []\n    let list<int, size 2> part ← [1, 2]\n    values.extend(part)\n    values.extend([3, 4])\n    values.extend(values)\n    print values\n}";
+    let code = emitted(source);
+    assert!(code.contains("faber_list_i64_push_all(faber_a"), "{code}");
+    assert_eq!(run_c(source), "[1, 2, 3, 4, 1, 2, 3, 4]\n");
+}
+
+#[test]
+fn numeric_list_arg_extrema_keep_first_ties_and_skip_nan() {
+    let source = "main {\n    let list<f64> values ← [nan, 3.0, 1.0, 3.0]\n    print values.argmax() coalesce 0\n    print values.argmin() coalesce 0\n    let list<f64> all_nan ← [nan, nan]\n    print all_nan.argmax() coalesce 0\n    print all_nan.argmin() coalesce 0\n    let list<f64> empty ← []\n    print empty.argmax() coalesce 7\n}";
+    let code = emitted(source);
+    assert!(code.contains("isnan(faber_best"), "{code}");
+    assert!(code.contains("faber_candidate"), "{code}");
+    assert_eq!(run_c(source), "1\n2\n0\n0\n7\n");
+}
+
+#[test]
+fn list_arg_extrema_evaluate_an_effectful_receiver_once() {
+    let source = "fn values() → list<f64> {\n    print \"receiver\"\n    return [2.0, 1.0]\n}\nmain {\n    print values().argmax() coalesce 0\n}";
+    assert_eq!(run_c(source), "receiver\n0\n");
+}
 
 #[test]
 fn decimal_list_literal_keeps_decimal_cells_and_display_helper() {

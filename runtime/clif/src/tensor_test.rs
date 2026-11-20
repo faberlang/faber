@@ -2,8 +2,9 @@
 
 use super::{
     __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_duplicate, __faber_clif_v1_tensor_get,
-    __faber_clif_v1_tensor_lift, __faber_clif_v1_tensor_matmul, __faber_clif_v1_tensor_set,
-    __faber_clif_v1_tensor_sum, DenseKind, TAG_FLOAT, TAG_INT, Tensor, TensorHost, host,
+    __faber_clif_v1_tensor_lift, __faber_clif_v1_tensor_matmul, __faber_clif_v1_tensor_mean,
+    __faber_clif_v1_tensor_set, __faber_clif_v1_tensor_sum, DenseKind, TAG_FLOAT, TAG_INT, Tensor,
+    TensorHost, host,
 };
 use crate::arena_region::{RegionAllocator, collect};
 use crate::{Arena, List, list_new_from, test_arena_ptr};
@@ -40,6 +41,55 @@ fn element(arena: *const Arena, handle: i64, index: &[i64]) -> f64 {
     // SAFETY: live handles for the call.
     let bits = unsafe { __faber_clif_v1_tensor_get(arena, handle, index) };
     f64::from_bits(bits as u64)
+}
+
+/// Linear projections preserve scalar carriers at every rank and allocate no arena cells.
+#[test]
+fn tensor_linear_index_matches_coordinate_reads_without_allocating() {
+    let arena = arena();
+    for (kind, tag, fill) in [
+        (0, TAG_FLOAT, f64::to_bits(1.25) as i64),
+        (1, TAG_FLOAT, f64::to_bits(-2.5) as i64),
+        (2, TAG_INT, i64::from(i32::MIN)),
+        (3, TAG_INT, i64::MIN),
+        (4, TAG_INT, 255),
+        (5, TAG_INT, i64::from(u32::MAX)),
+        (6, TAG_INT, -1),
+        (7, super::TAG_BOOL, 1),
+    ] {
+        // SAFETY: the test arena and newly allocated shape list are live.
+        let handle = unsafe {
+            __faber_clif_v1_tensor_create(arena, tag, fill, shape_list(arena, &[2, 3]), kind)
+        };
+        for i in 0..6 {
+            // SAFETY: the tensor and coordinates are live; both values fit the cell kind.
+            unsafe {
+                __faber_clif_v1_tensor_set(
+                    arena,
+                    handle,
+                    shape_list(arena, &[i / 3, i % 3]),
+                    tag,
+                    if i % 2 == 0 { fill } else { 0 },
+                );
+            }
+        }
+        let expected: Vec<_> = (0..6)
+            .map(|i| {
+                // SAFETY: all coordinates and the tensor handle are live and in bounds.
+                unsafe {
+                    __faber_clif_v1_tensor_get(arena, handle, shape_list(arena, &[i / 3, i % 3]))
+                }
+            })
+            .collect();
+        // SAFETY: this test owns the arena for the whole call.
+        let allocations = unsafe { &*arena }.allocations();
+        for (i, expected) in expected.into_iter().enumerate() {
+            // SAFETY: the tensor handle is live and the linear index is in bounds.
+            let bits = unsafe { super::__faber_clif_v1_tensor_index(arena, handle, i as i64) };
+            assert_eq!(bits, expected, "kind {kind}, linear index {i}");
+        }
+        assert_eq!(unsafe { &*arena }.allocations(), allocations);
+    }
 }
 
 /// A collection is due after enough registrations; force one for the test.
@@ -232,6 +282,38 @@ fn tensor_sum_is_exact_dyadic() {
     );
 }
 
+#[test]
+fn tensor_mean_matches_binary64_float_and_integer_folds_and_empty_nan() {
+    let arena = arena();
+    let floats = f64_tensor(arena, 0.0, &[3]);
+    let integers =
+        unsafe { __faber_clif_v1_tensor_create(arena, TAG_INT, 0, shape_list(arena, &[3]), 2) };
+    for (index, value) in [1.0_f64, 2.0, 5.0].into_iter().enumerate() {
+        let index_list = shape_list(arena, &[index as i64]);
+        // SAFETY: both handles are live and the float value is representable.
+        unsafe {
+            __faber_clif_v1_tensor_set(
+                arena,
+                floats,
+                index_list,
+                TAG_FLOAT,
+                value.to_bits() as i64,
+            );
+            __faber_clif_v1_tensor_set(arena, integers, index_list, TAG_INT, [-1, 2, 5][index]);
+        }
+    }
+    // SAFETY: the handles name live tensors in this test's arena.
+    assert_eq!(
+        unsafe { __faber_clif_v1_tensor_mean(arena, floats) },
+        8.0 / 3.0
+    );
+    assert_eq!(unsafe { __faber_clif_v1_tensor_mean(arena, integers) }, 2.0);
+
+    let empty = f64_tensor(arena, 0.0, &[0]);
+    // SAFETY: the empty tensor handle is live in this test's arena.
+    assert!(unsafe { __faber_clif_v1_tensor_mean(arena, empty) }.is_nan());
+}
+
 /// A copy binding is independent storage: writes through one name never cross.
 #[test]
 fn tensor_duplicate_keeps_stores_independent() {
@@ -354,4 +436,133 @@ fn nested_lane_copies_keep_independent_collectible_buffers() {
     assert_eq!(host.get(source).lanes.as_ref().unwrap()[0][0].1, 7);
     assert_eq!(host.get(copy).lanes.as_ref().unwrap()[0][0].1, 99);
     assert_eq!(host.get(copy).lanes.as_ref().unwrap()[1][0].1, 7);
+}
+
+/// A checked scalar projection must not read backing storage for negative or past-end indexes.
+#[test]
+fn tensor_linear_index_rejects_out_of_bounds() {
+    const CHILD_INDEX: &str = "FABER_TEST_TENSOR_LINEAR_INDEX";
+    if let Ok(index) = std::env::var(CHILD_INDEX) {
+        let arena = arena();
+        let shape: &[i64] = if index == "0" { &[0] } else { &[2, 3] };
+        let handle = f64_tensor(arena, 1.0, shape);
+        // SAFETY: the arena and tensor are live; the checked ABI rejects this invalid index.
+        unsafe { super::__faber_clif_v1_tensor_index(arena, handle, index.parse().unwrap()) };
+        panic!("out-of-range tensor index returned");
+    }
+    for index in [-1, 0, 6, i64::MAX] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tensor::tests::tensor_linear_index_rejects_out_of_bounds",
+            ])
+            .env(CHILD_INDEX, index.to_string())
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(70),
+            "invalid linear index {index}"
+        );
+    }
+}
+
+#[test]
+fn tensor_extrema_preserve_empty_identities_and_ignore_nan_like_the_runner() {
+    let arena = arena();
+    let empty = f64_tensor(arena, 0.0, &[0]);
+    let identity = crate::__faber_clif_v1_opt_some(arena, TAG_FLOAT, 0.5_f64.to_bits() as i64);
+    // SAFETY: live tensor and optional handles in the test arena.
+    unsafe {
+        assert!(
+            super::__faber_clif_v1_tensor_extremum(arena, empty, 1, std::ptr::null()).is_null()
+        );
+        assert_eq!(
+            super::__faber_clif_v1_tensor_extremum(arena, empty, 0, identity),
+            identity
+        );
+        let tensor = f64_tensor(arena, f64::NAN, &[3]);
+        __faber_clif_v1_tensor_set(
+            arena,
+            tensor,
+            shape_list(arena, &[1]),
+            TAG_FLOAT,
+            4.0_f64.to_bits() as i64,
+        );
+        __faber_clif_v1_tensor_set(
+            arena,
+            tensor,
+            shape_list(arena, &[2]),
+            TAG_FLOAT,
+            (-2.0_f64).to_bits() as i64,
+        );
+        for (maximum, expected) in [(1, 4.0_f64), (0, -2.0_f64)] {
+            let result = super::__faber_clif_v1_tensor_extremum(arena, tensor, maximum, identity);
+            let bits = crate::__faber_clif_v1_opt_bits(arena, result);
+            assert_eq!(f64::from_bits(bits as u64).to_bits(), expected.to_bits());
+        }
+    }
+}
+
+#[test]
+fn tensor_float_division_broadcasts_and_keeps_ieee_zero_behavior() {
+    let arena = arena();
+    let tensor = f64_tensor(arena, 6.0, &[2]);
+    // SAFETY: live tensor handle; scalar cells carry binary64 bits.
+    unsafe {
+        let result = __faber_clif_v1_tensor_lift(
+            arena,
+            3,
+            19,
+            tensor,
+            TAG_FLOAT,
+            3.0_f64.to_bits() as i64,
+            1,
+        );
+        assert_eq!(element(arena, result, &[0]).to_bits(), 2.0_f64.to_bits());
+        let result = __faber_clif_v1_tensor_lift(arena, 3, 19, tensor, TAG_FLOAT, 0, 1);
+        assert_eq!(
+            element(arena, result, &[1]).to_bits(),
+            f64::INFINITY.to_bits()
+        );
+    }
+}
+
+/// The linked runtime uses the same one-dispatch-per-operation contract as the JIT bridge.
+#[test]
+#[ignore = "paired linked-runtime tensor throughput probe"]
+fn floating_lift_throughput() {
+    let arena = arena();
+    for (op, expected) in [(0, 9.0_f64), (1, 3.0), (2, 18.0), (3, 2.0)] {
+        let input = f64_tensor(arena, 6.0, &[65_536]);
+        let mut samples = Vec::new();
+        for sample in 0..12 {
+            let start = std::time::Instant::now();
+            // SAFETY: the test arena, tensor, and broadcast cell remain live.
+            let result = unsafe {
+                __faber_clif_v1_tensor_lift(
+                    arena,
+                    op,
+                    19,
+                    input,
+                    TAG_FLOAT,
+                    3.0_f64.to_bits() as i64,
+                    1,
+                )
+            };
+            let elapsed = start.elapsed().as_nanos();
+            assert_eq!(
+                element(arena, result, &[65_535]).to_bits(),
+                expected.to_bits()
+            );
+            if sample > 1 {
+                samples.push(elapsed);
+            }
+        }
+        samples.sort_unstable();
+        eprintln!(
+            "LIFT_TIMING op={op} cells=65536 median_ns={}",
+            samples[samples.len() / 2]
+        );
+    }
 }

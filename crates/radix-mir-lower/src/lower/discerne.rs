@@ -858,10 +858,20 @@ impl FunctionBuilder<'_> {
         }
         let parent = *self.context.variant_parents.get(&variant)?;
         let params = self.context.enum_type_params.get(&parent)?;
-        let Type::Applied(base, args) = self.types.get(scrutinee_ty.semantic_id()) else {
+        let mut scrutinee_type_id = scrutinee_ty.semantic_id();
+        while let Type::Alias(_, inner) = self.types.get(scrutinee_type_id) {
+            scrutinee_type_id = *inner;
+        }
+        let Type::Applied(base, args) = self.types.get(scrutinee_type_id) else {
             return Some(field_ty);
         };
-        if !matches!(self.types.get(*base), Type::Enum(def_id) if *def_id == parent) || params.len() != args.len() {
+        let mut base_type_id = *base;
+        while let Type::Alias(_, inner) = self.types.get(base_type_id) {
+            base_type_id = *inner;
+        }
+        if !matches!(self.types.get(base_type_id), Type::Enum(def_id) if *def_id == parent)
+            || params.len() != args.len()
+        {
             return Some(field_ty);
         }
         let type_args = args

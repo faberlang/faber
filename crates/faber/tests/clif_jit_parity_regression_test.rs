@@ -12,6 +12,15 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+fn with_empty_entry(source: &Path) -> (tempfile::TempDir, PathBuf) {
+    let workspace = tempfile::tempdir().expect("scratch source workspace");
+    let executable = workspace.path().join("entry.fab");
+    let mut contents = fs::read_to_string(source).expect("read source fixture");
+    contents.push_str("\nincipit {}\n");
+    fs::write(&executable, contents).expect("write executable source fixture");
+    (workspace, executable)
+}
+
 fn run(source: &Path, engine: &str) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
     command.args(["run", "--device", "reference"]);
@@ -293,17 +302,90 @@ fn corpus_unwrap_and_inf_boxing_match_the_runner() {
 }
 
 #[test]
+fn modular_division_traps_match_the_runner_diagnostic() {
+    for case in [
+        "mir-modular-word-runner-rejects-division-by-zero",
+        "mir-modular-word-runner-rejects-remainder-by-zero",
+    ] {
+        let source = root()
+            .join("corpus/behavior/modular-word")
+            .join(case)
+            .join("main.fab");
+        let runner = run(&source, "runner");
+        let jit = run(&source, "clif-jit");
+        assert_eq!(runner.status.code(), Some(70), "{case}: {runner:?}");
+        assert_eq!(jit.status.code(), runner.status.code(), "{case}: {jit:?}");
+        assert_eq!(jit.stdout, runner.stdout, "{case}: stdout");
+        assert_eq!(
+            failure_line(&jit),
+            failure_line(&runner),
+            "{case}: clif-jit diagnostic"
+        );
+        assert_eq!(
+            failure_line(&jit).as_deref(),
+            Some("error: modulus division failed"),
+            "{case}: modular wording"
+        );
+    }
+}
+
+#[test]
+fn entryless_programs_are_rejected_like_the_runner() {
+    for source in [
+        root().join("corpus/behavior/omitte/runner-rejects-omitte-without-incipit/main.fab"),
+        root().join("corpus/reference/annotation/cape/receptio-air.fab"),
+    ] {
+        let runner = run(&source, "runner");
+        let jit = run(&source, "clif-jit");
+        assert_eq!(runner.status.code(), Some(70), "{source:?}: {runner:?}");
+        assert_eq!(
+            jit.status.code(),
+            runner.status.code(),
+            "{source:?}: {jit:?}"
+        );
+        assert!(runner.stdout.is_empty(), "{source:?}: runner output");
+        assert_eq!(jit.stdout, runner.stdout, "{source:?}: stdout");
+        assert_eq!(
+            failure_line(&jit),
+            failure_line(&runner),
+            "{source:?}: clif-jit diagnostic"
+        );
+        assert_eq!(
+            failure_line(&jit).as_deref(),
+            Some("error: no entry function in MIR program"),
+            "{source:?}: missing-entry wording"
+        );
+    }
+}
+
+#[test]
 fn jit_specific_pins_preserve_correct_display_and_air_support() {
     for case in [
         "operator-group/conversion/conversio-lista-to-octeti",
-        "annotation/cape/receptio-air",
         "annotation/air-struct-literal/air-struct-literal",
     ] {
         let source = root()
             .join("corpus")
             .join("reference")
             .join(format!("{case}.fab"));
-        let jit = run(&source, "clif-jit");
+        let (jit_workspace, jit_source) = if case == "annotation/cape/receptio-air" {
+            let entryless = run(&source, "clif-jit");
+            assert_eq!(
+                entryless.status.code(),
+                Some(70),
+                "{case}: a JIT image without an entry is not executable: {entryless:?}"
+            );
+            assert!(
+                String::from_utf8_lossy(&entryless.stderr).contains("no entry function"),
+                "{case}: {entryless:?}"
+            );
+            let (workspace, executable) = with_empty_entry(&source);
+            (Some(workspace), executable)
+        } else {
+            (None, source.clone())
+        };
+        let jit = run(&jit_source, "clif-jit");
+        drop(jit_workspace);
         assert_eq!(jit.status.code(), Some(0), "{case}: {jit:?}");
         if golden_section(case).is_some() {
             assert_eq!(jit.stdout, golden(case), "{case}: display rule");
@@ -311,17 +393,7 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
             assert!(jit.stdout.is_empty(), "{case}: declaration-only");
         }
         let runner = run(&source, "runner");
-        if matches!(case, "annotation/cape/receptio-air") {
-            assert_eq!(
-                runner.status.code(),
-                Some(70),
-                "{case}: declaration-only runner result"
-            );
-            assert!(
-                String::from_utf8_lossy(&runner.stderr).contains("no entry function"),
-                "{case}: AIR program should lower before the runner reports no entry"
-            );
-        } else if case == "operator-group/conversion/conversio-lista-to-octeti" {
+        if case == "operator-group/conversion/conversio-lista-to-octeti" {
             assert_eq!(runner.status.code(), Some(0));
             assert_eq!(
                 runner.stdout, jit.stdout,
@@ -331,18 +403,6 @@ fn jit_specific_pins_preserve_correct_display_and_air_support() {
             assert_eq!(runner.status.code(), Some(0), "{case}: {runner:?}");
             assert_eq!(runner.stdout, golden(case), "{case}: runner matches golden");
         }
-        // The compiler known-result rows remain for targets that still decline AIR; the MIR runner
-        // and CLIF JIT now both support these cases.
-        let known: serde_json::Value = serde_json::from_str(
-            &fs::read_to_string(root().join("corpus/known-results.json")).expect("known results"),
-        )
-        .expect("JSON");
-        let pin = &known[format!("reference/{case}.fab")]["targets"];
-        assert_eq!(pin["clif-jit"]["outcome"].as_str(), Some("pass"));
-        assert!(
-            pin.get("runner").is_none(),
-            "the MIR runner must not be pinned for a supported AIR case"
-        );
     }
 }
 
@@ -450,10 +510,6 @@ fn small_unwrap_and_open_integer_programs_preserve_output_and_abort() {
 
 #[test]
 fn cursor_conversation_shape_and_numeric_corpus_rows_execute_natively() {
-    let pins: serde_json::Value = serde_json::from_slice(
-        &fs::read(root().join("corpus/known-results.json")).expect("known results"),
-    )
-    .expect("valid known results");
     for case in [
         "corpus/behavior/route-serve/digestio-is-gone-with-the-only-kernel/main.fab",
         "corpus/behavior/route-serve/unknown-route-stays-unrouted/main.fab",
@@ -482,11 +538,6 @@ fn cursor_conversation_shape_and_numeric_corpus_rows_execute_natively() {
         "corpus/behavior/element-relaxation/tensor-textus-construction-and-accipe-typecheck/main.fab",
         "corpus/behavior/expanded-axis/bare-expande-without-axis-stays-the-ordinary-intrinsic/main.fab",
     ] {
-        let key = case.strip_prefix("corpus/").expect("corpus path");
-        assert!(
-            pins[key]["targets"].get("clif-jit").is_none(),
-            "{case}: no failure pin"
-        );
         let output = Command::new(env!("CARGO_BIN_EXE_faber"))
             .args(["corpus", case, "--target", "clif-jit"])
             .current_dir(root())
@@ -505,8 +556,55 @@ fn cursor_conversation_shape_and_numeric_corpus_rows_execute_natively() {
             .find(|row| row["type"] == "summary")
             .expect("corpus summary row");
         assert_eq!(summary["passed"], 1, "{case}: {stdout}");
-        assert_eq!(summary["expected_failures"], 0, "{case}: {stdout}");
+        assert_eq!(summary["refused"], 0, "{case}: {stdout}");
         assert_eq!(summary["status"], "pass", "{case}: {stdout}");
+    }
+}
+
+#[test]
+fn literal_cursor_and_tensor_view_behaviors_match_reference_execution() {
+    for (case, expected) in [
+        (
+            "lazy-cursor/materialized-cursor-still-collects-every-yield",
+            "[1, 2]\n2\n3\n",
+        ),
+        (
+            "borrow-region/tensor-view-base-write-is-allowed-after-last-view-use",
+            "4\n",
+        ),
+        (
+            "borrow-region/tensor-view-ternary-can-be-consumed-by-materialize",
+            "4\n",
+        ),
+        (
+            "borrow-region/ternary-of-equal-shape-view-calls-joins-by-shape",
+            "6\n",
+        ),
+    ] {
+        let source = root().join("corpus/behavior").join(case).join("main.fab");
+        // The borrow-region cases are check-only semantic fixtures. Run their
+        // bodies here as well, so admission cannot stand in for runtime proof.
+        let runner = run(&source, "runner");
+        let jit = run(&source, "clif-jit");
+        assert_eq!(runner.status.code(), Some(0), "{case}: {runner:?}");
+        assert_eq!(jit.status.code(), Some(0), "{case}: {jit:?}");
+        assert_eq!(runner.stdout, expected.as_bytes(), "{case}: reference");
+        assert_eq!(jit.stdout, runner.stdout, "{case}: native execution");
+    }
+}
+#[test]
+fn effectful_and_infinite_cursors_still_decline_before_execution() {
+    for case in [
+        "generator-consuming-an-infinite-generator-stays-lazy",
+        "infinite-async-cursor-with-early-break-terminates",
+        "infinite-sync-cursor-with-early-break-terminates",
+        "sync-cursor-step-interleaves-producer-and-consumer",
+    ] {
+        let source = root()
+            .join("corpus/behavior/lazy-cursor")
+            .join(case)
+            .join("main.fab");
+        assert_refused(&source, "stepped cursor stream");
     }
 }
 
@@ -528,4 +626,58 @@ fn projected_decimals_compare_with_floats_without_rounding_them_to_d64() {
         b"true\ntrue\nfalse\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\nfalse\n"
     );
     assert_eq!(jit.stdout, runner.stdout);
+}
+
+#[test]
+fn exact_decimal_float_order_matches_the_behavior_oracle() {
+    let source =
+        root().join("corpus/behavior/exact-integer/decimal-float-comparison-is-exact/main.fab");
+    let runner = run(&source, "runner");
+    let jit = run(&source, "clif-jit");
+    assert_eq!(runner.status.code(), Some(0), "{runner:?}");
+    assert_eq!(jit.status.code(), Some(0), "{jit:?}");
+    assert_eq!(jit.stdout, runner.stdout);
+    assert_eq!(jit.stdout, b"verum\nfalsum\nfalsum\nverum\n");
+}
+
+/// Exercise the actual programs, including cases whose corpus metadata is check-only.
+#[test]
+fn tensor_behavior_programs_match_the_reference_runner() {
+    for case in [
+        "corpus/behavior/tensor/batched-masked-softmax-decode-shape-typechecks/main.fab",
+        "corpus/behavior/tensor/batched-masked-softmax-prefill-shape-typechecks/main.fab",
+        "corpus/behavior/tensor/dense-tensor-to-sparsa-and-back-preserves-shape-and-nonzero-count/main.fab",
+        "corpus/behavior/tensor/expression-shape-hole-is-admitted-in-reshape-shape-slot/main.fab",
+        "corpus/behavior/tensor/runner-runs-tensor-arithmetic-reduction-fixture/main.fab",
+        "corpus/behavior/tensor/runner-runs-tensor-math-functions-fixture/main.fab",
+        "corpus/behavior/tensor/runner-runs-tensor-shape-fixture/main.fab",
+        "corpus/behavior/tensor/runner-runs-tensor-textus-fixture/main.fab",
+        "corpus/behavior/tensor/sparsa-sugar-typechecks-with-intrinsics/main.fab",
+        "corpus/behavior/tensor/tensor-arithmetic-expanded-operands-preserve-result-shape/main.fab",
+        "corpus/behavior/tensor/tensor-arithmetic-mixed-width-result-narrows-at-the-store/main.fab",
+        "corpus/behavior/tensor/tensor-expande-allows-inserted-and-singleton-stretch-axes/main.fab",
+        "corpus/behavior/tensor/tensor-forma-infers-output-shape/main.fab",
+        "corpus/behavior/tensor/tensor-reduction-media-fractus-f32-keeps-width/main.fab",
+        "corpus/behavior/tensor/tensor-reduction-media-numerus-family-returns-f64/main.fab",
+        "corpus/behavior/tensor/tensor-row-major-iteration/main.fab",
+        "corpus/behavior/tensor/tensor-sectio-infers-axis-zero-slice-shape/main.fab",
+        "corpus/behavior/tensor/tensor-sectio-on-inferred-reduction-output-slices-the-kept-axis/main.fab",
+        "corpus/behavior/tensor/tensor-sectio-step-infers-strided-axis-zero-shape/main.fab",
+        "corpus/behavior/tensor/tensor-store-narrowing-fitting-twin-stores/main.fab",
+        "corpus/behavior/tensor/tensor-store-narrowing-traps-at-the-store/main.fab",
+    ] {
+        let source = root().join(case);
+        let runner = run(&source, "runner");
+        let jit = run(&source, "clif-jit");
+        assert_eq!(jit.status.code(), runner.status.code(), "{case}: {jit:?}");
+        assert_eq!(jit.stdout, runner.stdout, "{case}: native output parity");
+        if case.contains("traps-at-the-store") {
+            assert!(
+                String::from_utf8_lossy(&jit.stderr).contains("does not fit in `i8`"),
+                "{jit:?}"
+            );
+        } else {
+            assert!(jit.status.success(), "{case}: {jit:?}");
+        }
+    }
 }

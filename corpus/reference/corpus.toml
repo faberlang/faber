@@ -1,10 +1,7 @@
 # The reference suite: every language exemplum in this tree is one single-file case.
-# Run it as `faber corpus corpus/reference --target <t>`; targets use the harness
-# default recipes. Per-case known results live in ../known-results.json, shared with
-# the product and simulation suites; the group rows below apply to every case.
+# Run it as `faber corpus corpus/reference --target <t>` using the harness default recipes.
 version = 1
 cases_dir = "."
-known_results = "../known-results.json"
 group = "language"
 
 [domains]

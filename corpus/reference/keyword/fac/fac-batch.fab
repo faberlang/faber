@@ -9,14 +9,14 @@ summary = "do batch defers recoverable kernel errors to its owning catch"
 syntax = "do batch <block> catch <name> <block>"
 
 +++ faber
-
 fn attempt(bool fail) → int {
     do batch {
         if fail {
             throw "casu"
         }
         return 1
-    } catch err {
+    }
+    catch err {
         return 0
     }
 }
@@ -26,7 +26,8 @@ main {
     print attempt(true)
     do batch {
         print "planum"
-    } catch err {
+    }
+    catch err {
         print "interceptum"
     }
 }

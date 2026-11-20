@@ -855,11 +855,12 @@ fn axis_sugar_reemits_as_authored() {
         );
         result.output.expect("emit should produce output").code
     };
-    let source =
-        "fn f(tf32[2, 3] g) → void {\n    let tf32[3] d ← g.sum(axis 0)\n    let tf32[2] m ← g.mean(axis 1)\n}\n";
+    let source = "fn f(tf32[2, 3] g) → void {\n    let tf32[3] d ← g.sum(axis 0)\n    let tf32[2] m ← g.mean(axis 1)\n    let tf32[2] hi ← g.max(axis 1)\n    let tf32[2] lo ← g.min(axis 1)\n}\n";
     let first = emit(source);
     assert!(first.contains("g.sum(axis 0)"), "authored sum axis must survive:\n{first}");
     assert!(first.contains("g.mean(axis 1)"), "authored mean axis must survive:\n{first}");
+    assert!(first.contains("g.max(axis 1)"), "authored max axis must survive:\n{first}");
+    assert!(first.contains("g.min(axis 1)"), "authored min axis must survive:\n{first}");
     assert!(!first.contains("__axis"), "the expansion must not leak:\n{first}");
     assert_eq!(first, emit(&first), "re-emission must be idempotent");
 }
@@ -977,25 +978,39 @@ fn reduction_sum_reemits_source_shape() {
 }
 
 #[test]
-fn reduction_max_coalesce_parenthesizes_binary_source() {
+fn reduction_max_coalesce_reemits_as_the_general_operator() {
+    // Ruling 2026-11-12 item 5: the `vel` after the reduction is the ordinary operator on its
+    // optional result; the parenthesized source stays a single operand.
     let code = assert_idempotent(
-        "functio peak(tensor<f32, [4]> row, tensor<f32, [4]> scale) → f32 {\n    redde reducta via maxima ex (row ⊙ scale) vel 0.0\n}\n",
+        "functio peak<magnitudo N>(tensor<f32, [N]> row, tensor<f32, [N]> scale) → f32 {\n    redde reducta via maxima ex (row ⊙ scale) vel 0.0\n}\n",
     );
     assert!(
         code.contains("reducta via maxima ex (row ⊙ scale) vel 0.0"),
-        "extremum source must stay grouped before the vel tail:\n{code}"
+        "the source and the general coalesce must survive:\n{code}"
     );
 }
 
 #[test]
-fn reduction_as_a_binary_operand_stays_grouped() {
-    // `reducta via summa ex row / 4.0` re-parses as a sum of `row / 4.0`.
+fn reduction_max_parenthesizes_binary_source_without_a_fallback() {
+    let code = assert_idempotent(
+        "functio peak(tensor<f32, [4]> row, tensor<f32, [4]> scale) → f32 ∪ nihil {\n    redde reducta via maxima ex (row ⊙ scale)\n}\n",
+    );
+    assert!(
+        code.contains("reducta via maxima ex (row ⊙ scale)"),
+        "extremum source must stay grouped:\n{code}"
+    );
+}
+
+#[test]
+fn reduction_as_a_binary_operand_needs_no_grouping() {
+    // Ruling 2026-11-16: the source is tight, so an operator after the reduction applies to
+    // its result and the reduction prints as a bare operand.
     let code = assert_idempotent(
         "functio mean(tensor<f32, [4]> row) → f32 {\n    redde (reducta via summa ex row) / 4.0\n}\n",
     );
     assert!(
-        code.contains("(reducta via summa ex row) / 4.0"),
-        "reduction operand must stay grouped before the operator:\n{code}"
+        code.contains("redde reducta via summa ex row / 4.0"),
+        "a reduction is a bare operand:\n{code}"
     );
 }
 
@@ -1803,4 +1818,44 @@ fn list_counts_re_emit_after_the_size_marker() {
     assert!(emitted.contains("lista<numerus, magnitudo 4> a"), "{emitted}");
     assert!(emitted.contains("lista<numerus, magnitudo 2 ‥ 5> b"), "{emitted}");
     assert!(emitted.contains("lista<numerus, magnitudo 1 … ∞> c"), "{emitted}");
+}
+
+#[test]
+fn tensor_length_range_slot_round_trips() {
+    let source = "functio f<magnitudo R>(tensor<f32, [R, 1 … ∞]> value) → vacuum {}\n";
+    let emitted = assert_idempotent(source);
+    assert!(emitted.contains("1 … ∞"), "range slot was not preserved: {emitted}");
+}
+
+#[test]
+fn tensor_length_range_slot_round_trips_in_english_and_latin() {
+    let latin = assert_idempotent("functio f(tensor<f32, [3, 1 … ∞]> value) → vacuum {}\n");
+    assert!(latin.contains("1 … ∞"), "inclusive range was not preserved: {latin}");
+    let half_open = assert_idempotent("functio f(tensor<f32, [3, 1 ‥ 5]> value) → vacuum {}\n");
+    assert!(half_open.contains("1 ‥ 5"), "half-open range was not preserved: {half_open}");
+
+    let pack_path = crate::locale::workspace_locale_pack_path("en");
+    let pack = crate::locale::LocalePack::from_toml_path(&pack_path).expect("installed English pack loads");
+    let session = Session::new(Config::default().with_latin_locale().with_locale_pack(pack));
+    let result = reemit_faber(
+        &session,
+        session
+            .config
+            .locale_pack
+            .as_ref()
+            .expect("emission locale pack"),
+        "range-en.fab",
+        "fn bounded(tensor<float, [3, 1 ‥ 5]> value) → void {}\n",
+    );
+    assert!(
+        result.success(),
+        "English re-emission failed: {:?}",
+        result
+            .diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
+            .collect::<Vec<_>>()
+    );
+    let english = result.output.expect("English emission").code;
+    assert!(english.contains("1 ‥ 5"), "English range was not preserved: {english}");
 }

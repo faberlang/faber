@@ -1,13 +1,13 @@
 +++ toml
 term = "reducta"
 kind = "reject"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "redde_stmt", "expression", "reducta_expr", "reducta_op", "reducta_body", "reducta_identity"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_name", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "redde_stmt", "expression", "reducta_expr", "reducta_op", "reducta_body"]
 category = "reduction"
 summary = "Reduction type laws reject unsupported filum placement and terms; partial and generic extents remain admitted."
-syntax = "reducta via <op> ex <tensor> [filum f] [sit x { redde term } | vel identity]"
-related = ["reducta", "filum", "nucleum", "tensor", "vel"]
+syntax = "reducta via <op> ex <tensor> [filum f] [sit x { redde term }]"
+related = ["reducta", "filum", "nucleum", "tensor"]
 locale = "la"
-diagnostics = ["SEM010:reducta_filum_requires_nucleum_kernel", "SEM010:reducta_term_type_non_scalar", "SEM010:reducta_term_type_not_bool", "SEM010:reducta_filum_requires_body", "SEM010:reducta_identity_not_applicable"]
+diagnostics = ["SEM010:reducta_filum_requires_nucleum_kernel", "SEM010:reducta_term_type_non_scalar", "SEM010:reducta_term_type_not_bool", "SEM010:reducta_filum_requires_body"]
 
 [case.expect]
 check_only = true
@@ -39,8 +39,4 @@ functio count_needs_bool(tensor<numerus, [4]> values) → numerus {
 @ nucleum
 functio filum_needs_body(tensor<f32, [32]> values) → f32 {
     redde reducta via summa ex values apud [i] filum f
-}
-
-functio sum_cannot_take_identity(tensor<numerus, [4]> values) → numerus {
-    redde reducta via summa ex values vel 0
 }

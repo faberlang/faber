@@ -3,7 +3,7 @@ locale = "la"
 term = "reducta-arg"
 kind = "concept"
 category = "reduction"
-grammar = ["reducta_expr", "reducta_op", "reducta_group", "reducta_body", "reducta_identity"]
+grammar = ["reducta_expr", "reducta_op", "reducta_group", "reducta_body"]
 canonical = true
 
 +++ faber
@@ -38,11 +38,6 @@ functio optimum_vacua() → numerus ∪ nihil {
     redde reducta via argmaxima ex v apud [i]
 }
 
-functio optimum_vacua_vel() → numerus {
-    sit tf32[0] v ← vacua
-    redde reducta via argmaxima ex v apud [i] vel 7
-}
-
 incipit {
     sit lista<f32> flat ← [3.0, 1.0, 3.0, 2.0]
     sit tf32[4] a ← flat ↦ tensor<f32, [4]>
@@ -61,7 +56,6 @@ incipit {
     nota lo[0]
     nota lo[1]
     nota optimum_vacua()
-    nota optimum_vacua_vel()
 }
 
 +++ text stdout
@@ -74,4 +68,3 @@ incipit {
 1
 1
 nihil
-7

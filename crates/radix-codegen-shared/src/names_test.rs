@@ -92,6 +92,7 @@ fn local_stmt(def: u32, name: Symbol) -> HirStatement {
     }
 }
 
+#[allow(clippy::default_trait_access)]
 fn function_item(
     def: u32,
     name: Symbol,

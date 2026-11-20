@@ -156,6 +156,34 @@ impl<'a> IndexUnifier<'a> {
             self.types.get_index(a).clone(),
             self.types.get_index(b).clone(),
         ) {
+            (IndexExpr::Infer(_), IndexExpr::LengthRange { .. }) => Err(IndexUnifyError::Mismatch),
+            (IndexExpr::LengthRange { .. }, IndexExpr::Runtime(_))
+            | (IndexExpr::LengthRange { .. }, IndexExpr::Unspecified) => Ok(b),
+            (IndexExpr::Literal(value), IndexExpr::LengthRange { min, max, .. })
+                if value >= min && max.is_none_or(|upper| value <= upper) =>
+            {
+                Ok(b)
+            }
+            (
+                IndexExpr::LengthRange {
+                    min: actual_min,
+                    max: actual_max,
+                    ..
+                },
+                IndexExpr::LengthRange {
+                    min: expected_min,
+                    max: expected_max,
+                    ..
+                },
+            ) if actual_min >= expected_min
+                && match (actual_max, expected_max) {
+                    (Some(actual), Some(expected)) => actual <= expected,
+                    (Some(_) | None, None) => true,
+                    (None, Some(_)) => false,
+                } =>
+            {
+                Ok(b)
+            }
             (IndexExpr::Infer(var), _) => self.bind(var, b),
             (_, IndexExpr::Infer(var)) => self.bind(var, a),
             (IndexExpr::Unspecified, IndexExpr::Unspecified) => Ok(a),

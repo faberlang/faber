@@ -1333,6 +1333,7 @@ fn tensor_rank(types: &TypeTable, shape: radix_types::IndexId) -> Option<u8> {
         IndexExpr::Literal(_)
         | IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. } => 1,
         IndexExpr::Tuple(dims) => dims.len(),

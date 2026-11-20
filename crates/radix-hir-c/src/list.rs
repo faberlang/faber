@@ -9,11 +9,12 @@
 //!
 //! A list operand is an arena-object pointer: ordinary binding aliases it. Empty lists still have
 //! an object, even when their item buffer is null; a null list pointer denotes optional absence,
-//! not an empty list. Non-spread bounded literals carry the runtime `fixed` flag unless an
-//! unbounded ascription is active; spread construction always uses growable storage. Element stores
-//! must preserve their class's checked or modular conversion rule; the element carrier alone does
-//! not encode that rule. A fresh copy is shallow for pointer elements unless a separate copy path
-//! explicitly provides deeper semantics.
+//! not an empty list. Non-spread bounded-array literals carry the runtime `fixed` flag unless an
+//! unbounded ascription is active; bounded byte lists use the same growable carrier as `list<b8>`
+//! and keep capacity as a type-level fact. Spread construction always uses growable storage.
+//! Element stores must preserve their class's checked or modular conversion rule; the element
+//! carrier alone does not encode that rule. A fresh copy is shallow for pointer elements unless a
+//! separate copy path explicitly provides deeper semantics.
 //!
 //! Unsupported types, argument forms, or operations return `CodegenError`; malformed byte-buffer
 //! payloads have a separate validation error. Emission only constructs text and emitter state, with
@@ -111,21 +112,46 @@ impl Emitter<'_> {
         }
     }
 
-    /// Test for a bounded-list type after peeling aliases, without requiring a known capacity.
-    /// The ID must belong to `self.types`; reference wrappers are not peeled here.
-    pub(crate) fn is_bounded_type(&self, ty: radix_types::TypeId) -> bool {
+    /// Return the semantic capacity of a bounded byte list, or `None` for another type.
+    /// Byte lists use the ordinary growable `list<b8>` carrier: callers enforce this
+    /// type-level fact at conversion and append sites. A bounded byte-list capacity must be
+    /// a literal that fits the C list length carrier; unresolved or oversized bounds decline.
+    pub(crate) fn bounded_byte_capacity(&self, ty: TypeId) -> Result<Option<i64>, CodegenError> {
+        let (_, ty) = self.types.peel_access_marker(ty);
         match self.types.get(ty) {
-            radix_types::Type::Alias(_, inner) => self.is_bounded_type(*inner),
+            Type::Alias(_, inner) => self.bounded_byte_capacity(*inner),
+            Type::BoundedOcteti { capacity } => {
+                let radix_types::IndexExpr::Literal(capacity) = self.types.get_index(*capacity)
+                else {
+                    return Err(unsupported(
+                        "bounded byte list with a capacity not known here",
+                    ));
+                };
+                let capacity = i64::try_from(*capacity).map_err(|_| {
+                    unsupported("bounded byte list capacity outside the C list range")
+                })?;
+                Ok(Some(capacity))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Test for a bounded array type after peeling aliases, without requiring a known capacity.
+    /// These array values use fixed runtime storage; bounded byte list uses the ordinary growable
+    /// byte-list carrier and is deliberately not classified as fixed here.
+    pub(crate) fn is_fixed_list_type(&self, ty: radix_types::TypeId) -> bool {
+        match self.types.get(ty) {
+            radix_types::Type::Alias(_, inner) => self.is_fixed_list_type(*inner),
             radix_types::Type::BoundedArray { .. } => true,
             _ => false,
         }
     }
 
-    /// Decide whether literal construction must preserve bounded storage.
-    /// An active unbounded ascription overrides the expression's bounded type. A missing
+    /// Decide whether literal construction must preserve fixed bounded-array storage.
+    /// An active unbounded ascription overrides the expression's bounded-array type. A missing
     /// expression type yields false here; construction separately requires a resolved list type.
     fn is_fixed(&self, expr: &HirExpression) -> bool {
-        !self.unbounded_literals && expr.ty.is_some_and(|ty| self.is_bounded_type(ty))
+        !self.unbounded_literals && expr.ty.is_some_and(|ty| self.is_fixed_list_type(ty))
     }
 
     /// Attach the list class to generated text and register its storage declarations.
@@ -136,8 +162,9 @@ impl Emitter<'_> {
     }
 
     /// Emit a fresh empty list object of the expression's resolved list type.
-    /// Growable lists start without an item buffer; bounded lists reserve their literal capacity
-    /// and are fixed. Records allocation support; generated allocation failures trap at runtime.
+    /// Growable lists start without an item buffer; fixed bounded arrays reserve and zero their
+    /// literal capacity. Bounded octeti remains a growable byte-list carrier with a type-level
+    /// append check. Allocation failures trap at runtime.
     ///
     /// # Errors
     /// Rejects missing/non-list or unsupported types, unavailable element spellings, and bounded
@@ -197,10 +224,11 @@ impl Emitter<'_> {
     /// Emit a list literal, settling each element to the resolved list element class.
     /// Non-spread elements are sequenced before a single runtime copy when their effects require
     /// it. Empty literals use `empty_list`; any spread selects growable push-based construction.
-    /// Otherwise a bounded type selects fixed storage, using its literal capacity when known
-    /// and the element count when not. Analysis must ensure the live element count does not exceed
-    /// a known capacity: the runtime's fixed-capacity constructor copies without checking that
-    /// relation. Allocation alone does not set the returned operand's effect flag.
+    /// Otherwise a bounded array selects fixed storage, using its literal capacity when known
+    /// and the element count when not. Bounded octeti keeps the ordinary growable byte-list
+    /// carrier; the semantic checker validates literal lengths and append checks use its type.
+    /// Analysis must ensure fixed-capacity literals do not exceed their declared size: the runtime
+    /// constructor copies without checking that relation. Allocation alone does not set effects.
     ///
     /// # Errors
     /// Rejects missing/unsupported list types, inferred elements, incompatible element or spread
@@ -364,6 +392,7 @@ impl Emitter<'_> {
         let operand = self.expr(value)?;
         let operand = match elem {
             Elem::Int => self.store_value(operand, Ty::Int)?,
+            Elem::Inf => self.store_value(operand, Ty::Inf)?,
             // A sized element keeps the sized store rule: the typechecker's
             // element store (an `Element` site) already checked the range, and
             // an exact value that arrives with no store node narrows through
@@ -912,6 +941,29 @@ impl Emitter<'_> {
                 Value::Truth,
             )
             .with_effect(list.effect)),
+            IntrinsicMirKind::ListExtend => {
+                let [arg] = args else {
+                    return Err(unsupported("list extend without one list"));
+                };
+                let source = self.expr(&arg.expr)?;
+                let Value::List(source_elem) = source.value else {
+                    return Err(unsupported("list extend source that is not a list"));
+                };
+                if source_elem != elem {
+                    return Err(unsupported("list extend with mismatched element classes"));
+                }
+                let mut operands = [list, source];
+                let prelude = self.sequence(&mut operands)?;
+                let [list, source] = operands;
+                self.support.need(Helper::List(elem, ListOp::Push));
+                let call = format!(
+                    "faber_list_{}_push_all(faber_a, {}, {})",
+                    self.elem_suffix(elem)?,
+                    list.text,
+                    source.text
+                );
+                Ok(Operand::new(wrap(&prelude, &call), Value::Void).with_effect(true))
+            }
             IntrinsicMirKind::Collection(MirCollectionOp::Append) => {
                 let [arg] = args else {
                     return Err(unsupported("list append without one value"));
@@ -919,8 +971,8 @@ impl Emitter<'_> {
                 let item = self.element(&arg.expr, elem)?;
                 let effect = list.effect || item.effect;
                 let mut operands = [list, item];
-                let prelude = self.sequence(&mut operands)?;
-                let [list, item] = operands;
+                let mut prelude = self.sequence(&mut operands)?;
+                let [mut list, item] = operands;
                 self.support.need(Helper::List(elem, ListOp::Push));
                 let call = format!(
                     "faber_list_{}_push(faber_a, {}, {})",
@@ -928,6 +980,22 @@ impl Emitter<'_> {
                     list.text,
                     item.text
                 );
+                let call = if let Some(capacity) = self.bounded_byte_capacity(receiver_ty)? {
+                    prelude.push_str(&self.bind(&mut list)?);
+                    let call = format!(
+                        "faber_list_{}_push(faber_a, {}, {})",
+                        self.elem_suffix(elem)?,
+                        list.text,
+                        item.text
+                    );
+                    format!(
+                        "(__extension__ ({{ if (({})->len >= {capacity}) \
+                         faber_trap(\"bounded collection push at capacity\"); {call}; }}))",
+                        list.text
+                    )
+                } else {
+                    call
+                };
                 Ok(Operand::new(wrap(&prelude, &call), Value::Void).with_effect(effect))
             }
             IntrinsicMirKind::Collection(op) => self.list_query(list, elem, op, entry, args),
@@ -1532,7 +1600,10 @@ impl Emitter<'_> {
                     | MirCollectionOp::RemoveLast
                     | MirCollectionOp::ReverseInPlace
             );
-        let prelude = self.sequence(&mut operands)?;
+        let mut prelude = self.sequence(&mut operands)?;
+        if matches!(op, MirCollectionOp::ArgMax | MirCollectionOp::ArgMin) {
+            prelude.push_str(&self.bind(&mut operands[0])?);
+        }
         self.support.need(Helper::List(elem, ListOp::At));
         if let Some(inner) = inner {
             self.need_class(Ty::Opt(inner));
@@ -1610,21 +1681,48 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         let o = |at: usize| operands[at].text.clone();
         Ok(match op {
-            MirCollectionOp::ArgMax | MirCollectionOp::ArgMin if elem == Elem::Int => {
-                let which = if op == MirCollectionOp::ArgMax {
-                    "argmax"
-                } else {
-                    "argmin"
-                };
+            MirCollectionOp::ArgMax | MirCollectionOp::ArgMin
+                if matches!(
+                    elem,
+                    Elem::Int
+                        | Elem::Float
+                        | Elem::Float32
+                        | Elem::Sized(_)
+                        | Elem::Modular(_)
+                        | Elem::Saturating(_)
+                ) =>
+            {
                 self.support.need_ints();
+                self.need_class(Ty::Opt(Inner::Int));
+                let cell = self.c_type(elem.ty())?;
                 let n = self.temps;
                 self.temps += 1;
-                let t = format!("faber_o{n}");
+                let found = format!("faber_found{n}");
+                let winner = format!("faber_winner{n}");
+                let index = format!("faber_index{n}");
+                let candidate = format!("faber_candidate{n}");
+                let best = format!("faber_best{n}");
+                let comparison = if matches!(elem, Elem::Float | Elem::Float32) {
+                    let operator = if op == MirCollectionOp::ArgMax {
+                        ">"
+                    } else {
+                        "<"
+                    };
+                    format!(
+                        "(isnan({best}) ? !isnan({candidate}) : (!isnan({candidate}) && {candidate} {operator} {best}))"
+                    )
+                } else {
+                    let operator = if op == MirCollectionOp::ArgMax {
+                        ">"
+                    } else {
+                        "<"
+                    };
+                    format!("{candidate} {operator} {best}")
+                };
                 let text = format!(
-                    "(__extension__ ({{ int64_t {t} = 0; bool {t}h = faber_list_i64_{which}({}, &{t}); ((faber_opt_i64){{{t}h, {t}}}); }}))",
-                    o(0)
+                    "(__extension__ ({{ bool {found} = false; int64_t {winner} = 0; {cell} {best} = 0; for (int64_t {index} = 0; {index} < {list}->len; ++{index}) {{ {cell} {candidate} = {list}->items[{index}]; if (!{found} || {comparison}) {{ {found} = true; {winner} = {index}; {best} = {candidate}; }} }} ((faber_opt_i64){{{found}, {winner}}}); }}))",
+                    list = o(0)
                 );
-                self.need_class(Ty::Opt(Inner::Int));
                 Operand::new(text, Value::Opt(Inner::Int))
             }
             _ => return self.list_query_transform(elem, op, operands),
@@ -1805,6 +1903,26 @@ impl Emitter<'_> {
         }
         if elem == Elem::OptionalInt {
             return Err(unsupported("display of a list of optionals"));
+        }
+        if elem == Elem::Inf {
+            self.support.need(Helper::Magnus);
+            self.support.need(Helper::List(elem, ListOp::Show));
+            let name = format!("faber_magnus_list_{}", self.temps);
+            self.temps += 1;
+            return Ok(format!(
+                "(__extension__ ({{ faber_list_magnus *{name} = {{}}; size_t faber_cap = 3; int64_t faber_i; size_t faber_at = 0; \
+                 char *faber_out; for (faber_i = 0; faber_i < {name}->len; faber_i++) \
+                 faber_cap = faber_collection_size_add(faber_cap, \
+                 (size_t)faber_magnus_bits({name}->items[faber_i]) + 2); \
+                 faber_out = (char *)faber_alloc(faber_a, sizeof(faber_text_header) + faber_cap) \
+                 + sizeof(faber_text_header); faber_out[faber_at++] = '['; \
+                 for (faber_i = 0; faber_i < {name}->len; faber_i++) {{ char *faber_v = \
+                 faber_magnus_decimal(faber_a, {name}->items[faber_i]); size_t faber_n = strlen(faber_v); \
+                 if (faber_i > 0) {{ faber_out[faber_at++] = ','; faber_out[faber_at++] = ' '; }} \
+                 memcpy(faber_out + faber_at, faber_v, faber_n); faber_at += faber_n; }} \
+                 faber_out[faber_at++] = ']'; faber_out[faber_at] = '\\0'; \
+                 faber_text_seal(faber_out - sizeof(faber_text_header), faber_at, (int64_t)faber_at); }}))"
+            ));
         }
         self.support.need(Helper::List(elem, ListOp::Show));
         if elem != Elem::Bool {

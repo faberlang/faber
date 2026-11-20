@@ -67,8 +67,10 @@ fn assert_parse_ok(result: &ParseResult, source: &str) {
 }
 
 #[test]
-fn bare_group_key_stops_before_reduction_coalesce_identity_in_both_locales() {
-    let cases = [
+fn coalesce_after_a_grouped_reduction_is_the_general_operator_in_both_locales() {
+    // Ruling 2026-11-12 item 5: the reduction owns no fallback slot; a following `coalesce`
+    // applies to the reduction's result.
+    for (source, result) in [
         (
             "reduce via max from w at [i] per k[i] coalesce 0.5",
             parse_en("reduce via max from w at [i] per k[i] coalesce 0.5"),
@@ -79,37 +81,8 @@ fn bare_group_key_stops_before_reduction_coalesce_identity_in_both_locales() {
                 "reducta via maxima ex w apud [i] pro k[i] vel 0.5",
             ),
         ),
-    ];
-    for (source, result) in cases {
-        assert_parse_ok(&result, source);
-        let program = result.program.as_ref().expect("program");
-        let radix_syntax::StmtKind::Expr(statement) = &program.statements[0].kind else {
-            panic!("expected expression statement");
-        };
-        let radix_syntax::ExprKind::Reducta(reduction) = &statement.expr.kind else {
-            panic!("expected reduction expression");
-        };
-        assert_eq!(reduction.op, radix_syntax::ReductaOp::Max);
-        let Some(key) = reduction.group.as_deref() else {
-            panic!("expected bare grouping key");
-        };
-        let radix_syntax::ExprKind::Index(index) = &key.kind else {
-            panic!("expected indexed key, got {:?}", key.kind);
-        };
-        let radix_syntax::ExprKind::Ident(key_name) = &index.object.kind else {
-            panic!("expected key tensor name");
-        };
-        assert_eq!(result.interner.resolve(key_name.name), "k");
-        let Some(identity) = reduction.identity.as_deref() else {
-            panic!("expected reduction identity");
-        };
-        assert!(matches!(
-            identity.kind,
-            radix_syntax::ExprKind::Literal(
-                radix_syntax::Literal::Float(value)
-                    | radix_syntax::Literal::FloatText { value, .. }
-            ) if value == 0.5
-        ));
+    ] {
+        assert_coalesces_a_reduction(&result, source);
     }
 }
 
@@ -129,6 +102,74 @@ fn extrema_head_call_receiver_and_mid_expression_stay_ordinary() {
 
     // The English operator words have the same ordinary-name behavior.
     for source in ["max(2, 3)", "min(2, 3)", "x.max()", "x.min()", "max + 1"] {
+        assert_parse_ok(&parse_en(source), source);
+    }
+}
+
+#[test]
+fn a_bodiless_source_is_one_operand() {
+    // Ruling 2026-11-16: the source is tight, so a `coalesce` after a bare source applies to
+    // the reduction's result, not to the source.
+    for source in [
+        "reduce via max from w coalesce 0.0",
+        "reduce via max from w at [i] coalesce 0.0",
+    ] {
+        assert_coalesces_a_reduction(&parse_en(source), source);
+    }
+}
+
+#[test]
+fn coalesce_after_a_finished_reduction_is_the_general_operator() {
+    for source in [
+        "reduce via max from w at [i] coalesce 0.0",
+        "reduce via max from w at [i] per k[i] coalesce 0.0",
+        "(reduce via max from w) coalesce 0.0",
+        "((reduce via min from w)) coalesce 0.0",
+    ] {
+        assert_coalesces_a_reduction(&parse_en(source), source);
+    }
+}
+
+/// The source parses to one `coalesce` whose left side is the reduction (through any
+/// parentheses), and the reduction carries no identity of its own.
+fn assert_coalesces_a_reduction(result: &ParseResult, source: &str) {
+    assert_parse_ok(result, source);
+    let program = result.program.as_ref().expect("program");
+    let radix_syntax::StmtKind::Expr(statement) = &program.statements[0].kind else {
+        panic!("expected an expression statement for {source:?}");
+    };
+    let radix_syntax::ExprKind::Binary(coalesce) = &statement.expr.kind else {
+        panic!(
+            "expected a coalesce for {source:?}, got {:?}",
+            statement.expr.kind
+        );
+    };
+    assert_eq!(coalesce.op, radix_syntax::BinOp::Coalesce, "{source:?}");
+    let mut lhs = coalesce.lhs.as_ref();
+    while let radix_syntax::ExprKind::Paren(inner) = &lhs.kind {
+        lhs = inner;
+    }
+    let radix_syntax::ExprKind::Reducta(reduction) = &lhs.kind else {
+        panic!(
+            "expected the reduction on the left for {source:?}, got {:?}",
+            lhs.kind
+        );
+    };
+    assert!(
+        reduction.identity.is_none(),
+        "{source:?}: the reduction owns no fallback"
+    );
+}
+
+#[test]
+fn optional_sources_and_unrelated_coalescing_remain_available() {
+    for source in [
+        "reduce via max from (w coalesce fallback)",
+        "reduce via max from (w coalesce fallback) at [i]",
+        "reduce via max from make(w coalesce fallback) at [i]",
+        "reduce via max from w\nx coalesce fallback",
+        "reduce via max from (reduce via min from (w coalesce fallback))",
+    ] {
         assert_parse_ok(&parse_en(source), source);
     }
 }

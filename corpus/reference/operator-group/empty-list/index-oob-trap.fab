@@ -8,6 +8,10 @@ syntax = "<list>[<index>]"
 related = ["lista", "reads-three-ways", "range-index-oob"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "array index out of bounds"
+
 +++ faber
 # =============================================================================
 # [] — A list read past the end aborts the run: stdout before it is printed, the run exits non-zero.

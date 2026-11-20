@@ -42,6 +42,47 @@ fn dump_source(source: &str) -> String {
 }
 
 #[test]
+fn air_rank1_tensor_iteration_lowers_and_compiles_for_clif() {
+    let source = r#"
+@ radix { lane = "air" }
+fn tensor_sum(tf32[4] x) → f32 {
+    mut f32 total ← 0.0
+    for from x let value {
+        total ← total + value
+    }
+    return total
+}
+"#;
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let unit = crate::driver::analyze_source(&session, "air-rank1.fab", source, AnalyzeRequest::default())
+        .expect("AIR rank-1 source analysis succeeds");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("AIR rank-1 iteration lowers to validated MIR");
+    let gathers = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.statements)
+        .filter(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::RuntimeCall { call, .. }
+                    if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorGet)
+            )
+        })
+        .count();
+    assert_eq!(gathers, 4, "each statically unrolled lane reads one tensor element");
+    let result = crate::driver::compile_analyzed(&session, "air-rank1.fab", source, unit);
+    assert!(result.success(), "CLIF compilation failed: {:?}", result.diagnostics);
+    assert!(
+        matches!(result.output, Some(crate::Output::ClifObject(_))),
+        "expected a CLIF object for the declaration-only AIR function"
+    );
+}
+
+#[test]
 fn lowers_decimal_ordering_on_the_shared_scaled_carrier() {
     let dump = dump_source(
         r"
@@ -4183,10 +4224,10 @@ incipit {
     assert_eq!(shape_args.len(), 3);
     validate_program(lowered.validated.program(), lowered.validated.validation())
         .expect("explicit NATURAL size-arg monomorphization validates");
-    drop(lowered);
+    let types = lowered.validated.validation().types.as_table();
     for shape in shape_args {
         assert!(
-            matches!(unit.types.get_index(shape), IndexExpr::Literal(_)),
+            matches!(types.get_index(shape), IndexExpr::Literal(_)),
             "explicit NATURAL size arg must bind a literal shape, got {shape:?}"
         );
     }
@@ -5856,22 +5897,28 @@ fn a_host_function_keeps_the_storage_preserving_copy_into() {
 
 #[test]
 fn bounded_append_inside_do_catch_lowers_through_a_failable_helper() {
-    // Need: a fixed-capacity `appende` is a bare runtime call with no
-    // error edge, so a `fac … cape` directly around it never caught the
-    // capacity failure. Inside a handler it must lower to a `try_call` of a
-    // `textus`-channel helper whose error edge is the handler.
+    // Fixed-capacity lists, queues, and stacks use a failable helper so the
+    // capacity check precedes mutation and the error edge reaches the handler.
     let dump = dump_source(
         r"
 functio exemplo() → vacuum {
     varia lista<numerus, magnitudo 2> xs ← [1, 2]
     fac { xs.appende(3) } cape err { nota err }
+    varia queue<numerus, magnitudo 2> q ← vacua
+    fac { q.appende(3) } cape err { nota err }
+    varia stack<numerus, magnitudo 2> s ← vacua
+    fac { s.appende(3) } cape err { nota err }
 }
 ",
     );
 
     assert!(
-        dump.contains("try_call"),
-        "the append reaches the handler through a try_call: {dump}"
+        dump.matches("try_call").count() >= 3,
+        "each bounded append reaches its handler through a try_call: {dump}"
+    );
+    assert!(
+        dump.matches("return_error").count() >= 3,
+        "each synthesized append helper returns capacity failure: {dump}"
     );
     assert!(
         dump.contains("function f1 -> ty#") && dump.contains("append"),

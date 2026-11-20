@@ -2,31 +2,61 @@
 
 use crate::test_support::assert_accepts;
 
-#[test]
-fn identity_coalesce_diagnostic_is_emitted_for_reproduction() {
+/// Analyze an English-locale kernel source for the `coalesce`-after-reduction rules.
+fn analyze_en_kernel(source: &str) -> Vec<crate::SemanticError> {
     use crate::PassConfig;
     use crate::locale::{LocalePack, workspace_locale_pack_path};
     use crate::test_support::analyze_source_with_config;
     use radix_target::Target;
 
-    let source = r#"@ kernel
-fn mx<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [1]> out) → void {
-    out[[0]] ← reduce via sum from src at [i, j] thread lane let v { return v } coalesce 0.0
-}
-main {}
-"#;
     let mut config = PassConfig::for_target(Target::HirRust);
     config.locale_pack = Some(
         LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("English locale pack"),
     );
-    let fixture = analyze_source_with_config(source, config);
-    let error = fixture
+    analyze_source_with_config(source, config)
         .result
         .diagnostics
-        .iter()
-        .find(|error| error.issue() == Some("reducta_identity_not_applicable"))
-        .expect("identity-bearing reduction rejects coalesce");
-    assert_eq!(error.issue(), Some("reducta_identity_not_applicable"));
+}
+
+/// Ruling 2026-11-12 items 5 and 6: `coalesce` after a reduction is the general operator,
+/// so a sum (never empty) is refused as `coalesce` on any plain value is, not by a
+/// reduction-specific name.
+#[test]
+fn coalesce_after_a_sum_is_refused_as_on_any_plain_value() {
+    let diagnostics = analyze_en_kernel(
+        r#"@ kernel
+fn mx<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [1]> out) → void {
+    out[[0]] ← reduce via sum from src at [i, j] thread lane let v { return v } coalesce 0.0
+}
+main {}
+"#,
+    );
+    assert!(
+        diagnostics.iter().any(|error| matches!(
+            error.kind,
+            crate::SemanticErrorKind::TypeMismatch
+        ) && error.issue() == Some("expression_type_mismatch")),
+        "coalesce on a plain sum is a type mismatch: {diagnostics:?}"
+    );
+}
+
+/// A max over a generic shape may be empty, so its result is optional and the general
+/// `coalesce` gives a plain value.
+#[test]
+fn coalesce_after_a_generic_max_gives_a_plain_value() {
+    let diagnostics = analyze_en_kernel(
+        r#"@ kernel
+@ public
+fn mx<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [1]> out) → void {
+    out[[0]] ← reduce via max from src at [i, j] thread lane let v { return v } coalesce 0.0
+}
+main {}
+"#,
+    );
+    assert!(
+        diagnostics.iter().all(|error| !error.is_error()),
+        "a generic max with coalesce is accepted: {diagnostics:?}"
+    );
 }
 
 #[test]
@@ -52,22 +82,15 @@ functio generic<magnitudo N>(tensor<f32, [N]> xs) → f32 {
 // expand to the grouped reduction and drop the named axis from the shape.
 
 #[test]
-fn runtime_extent_axis_sum_is_admitted_but_mean_keeps_its_extent_refusal() {
-    use crate::test_support::{assert_accepts, assert_rejects_with_issue};
+fn runtime_extent_axis_sum_and_mean_are_admitted() {
+    use crate::test_support::assert_accepts;
 
     assert_accepts(
-        r"
+        r#"
 functio sum0(tensor<f32, [_, _]> t) → vacuum { nota t.summa(axis 0) }
 functio sum1(tensor<f32, [_, _]> t) → vacuum { nota t.summa(axis 1) }
-",
-    );
-    // Mean still needs a literal removed-axis extent. Max/min are deliberately not changed here:
-    // empty dynamic-axis behavior needs a separate ruling before those operators can be relaxed.
-    assert_rejects_with_issue(
-        r"
 functio mean1(tensor<f32, [_, _]> t) → vacuum { nota t.media(axis 1) }
-",
-        "axis_reduction_extent_unknown",
+"#,
     );
 }
 

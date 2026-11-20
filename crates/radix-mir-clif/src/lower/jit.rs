@@ -131,9 +131,20 @@ pub struct JitProgram {
     module: Box<JITModule>,
     /// Module-local ID of the exported arena-taking entry, finalized before construction.
     incipit: FuncId,
+    /// Whether MIR selected an executable entry, as distinct from the always-present host shim.
+    has_entry: bool,
 }
 
 impl JitProgram {
+    /// Whether this image contains an executable MIR entry function.
+    ///
+    /// The host shim exists even for entry-less MIR and returns zero in that case; process-owning
+    /// callers that require a program entry use this fact to refuse the image before handoff.
+    #[must_use]
+    pub fn has_entry(&self) -> bool {
+        self.has_entry
+    }
+
     /// Return the emitted C-ABI entry pointer without executing it.
     ///
     /// Calling it installs display tokens and runs the selected MIR entry if one exists. It returns
@@ -245,6 +256,7 @@ pub fn lower_program_jit(
     builder.symbols(jit_libcall_symbols());
     builder.symbols(runtime.iter().copied());
     let mut module = JITModule::new(builder);
+    let has_entry = input.entry.is_some();
     let incipit = lower_module(&mut module, input, EntryMode::InProcess)?;
     let provided: FxHashSet<&str> = runtime
         .iter()
@@ -267,6 +279,7 @@ pub fn lower_program_jit(
     Ok(JitProgram {
         module: Box::new(module),
         incipit,
+        has_entry,
     })
 }
 

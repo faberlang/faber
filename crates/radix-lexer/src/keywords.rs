@@ -214,6 +214,9 @@ pub enum KeywordOwner {
     /// Grouping word after the source and optional `apud` clause (`pro`).
     ReductionGroup,
 
+    /// Element-wise modifier right after `vel` (`vel singula v`): fill each none cell.
+    CoalesceEach,
+
     /// Grouping word in an ordered prefix scan (`pro`).
     ScanGroup,
 
@@ -422,6 +425,7 @@ const STATEMENT_INTRODUCER: &[KeywordOwner] = &[KeywordOwner::StatementIntroduce
 const DECLARATION_MARKER: &[KeywordOwner] = &[KeywordOwner::DeclarationMarker];
 const REDUCTION_HEAD: &[KeywordOwner] = &[KeywordOwner::ReductionHead];
 const REDUCTION_OPERATOR: &[KeywordOwner] = &[KeywordOwner::ReductionOperator];
+const COALESCE_EACH: &[KeywordOwner] = &[KeywordOwner::CoalesceEach];
 const REDUCTION_SCAN_GROUP: &[KeywordOwner] =
     &[KeywordOwner::ReductionGroup, KeywordOwner::ScanGroup];
 const SORT_HEAD: &[KeywordOwner] = &[KeywordOwner::SortHead];
@@ -1027,6 +1031,15 @@ pub static KEYWORD_SPECS: &[KeywordSpec] = &[
         text: "prima",
         token_kind: None,
         scope: KeywordScope::Contextual(REDUCTION_OPERATOR),
+        category: KeywordKind::Misc,
+    },
+    // `singula` right after `vel` makes the coalesce element-wise (ruling
+    // 2026-11-16): each none cell becomes the fallback. Tokenless and claimed
+    // only in that slot.
+    KeywordSpec {
+        text: "singula",
+        token_kind: None,
+        scope: KeywordScope::Contextual(COALESCE_EACH),
         category: KeywordKind::Misc,
     },
     // === Keywords: Sort expression (`ordinata via Dir ex source`) ===
@@ -1817,6 +1830,7 @@ fn keyword_owner_is_identifier_like(owner: KeywordOwner) -> bool {
         | KeywordOwner::ReductionHead
         | KeywordOwner::ReductionOperator
         | KeywordOwner::ReductionGroup
+        | KeywordOwner::CoalesceEach
         | KeywordOwner::ScanGroup
         | KeywordOwner::SortHead
         | KeywordOwner::SortDirection

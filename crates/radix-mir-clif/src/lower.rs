@@ -71,10 +71,12 @@ mod store;
 mod wide;
 /// Shared conversion classification implemented in `lower/convert.rs`.
 pub(crate) use convert::{
-    byte_element, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion, member_tests,
-    numeric_conversion, optional_numeric_conversion, sequence_conversion, tensor_array_conversion,
-    tensor_float_conversion, tensor_integer_store, tensor_representation_conversion,
-    u64_to_trapping_int, wrapping_u64_to_u64,
+    byte_element, bytes_tensor_conversion, bytes_u64_read, dynamic_collection_conversion,
+    flat_tensor_conversion, member_tests, numeric_conversion, numeric_tensor_retag,
+    optional_numeric_conversion, sequence_conversion, tensor_array_conversion,
+    tensor_bytes_conversion, tensor_float_conversion, tensor_identity_conversion,
+    tensor_integer_store, tensor_representation_conversion, u64_to_trapping_int,
+    wrapping_u64_to_u64,
 };
 /// Entry-surface selection implemented in `lower/jit.rs`.
 pub(crate) use jit::EntryMode;
@@ -116,6 +118,8 @@ pub struct StructMeta {
     pub fields: FxHashMap<radix_hir::DefId, FxHashMap<radix_lexer::Symbol, MirType>>,
     /// Declaration-ordered generic parameters for applied struct field substitution.
     pub type_params: FxHashMap<radix_hir::DefId, Vec<radix_lexer::Symbol>>,
+    /// Declaration-ordered generic parameters for applied enum variant field substitution.
+    pub enum_type_params: FxHashMap<radix_hir::DefId, Vec<radix_lexer::Symbol>>,
     /// Display names by definition ID; absent names use `def` plus the numeric ID.
     pub names: FxHashMap<radix_hir::DefId, String>,
     /// JSON field keys by definition ID, including name overrides; a struct with no entry (or a
@@ -126,7 +130,9 @@ pub struct StructMeta {
     /// Optional types by function/zero-based parameter index. Absence retains the declared type;
     /// presence makes the parameter cross and live as that optional box.
     pub optional_params: FxHashMap<(MirFunctionId, usize), MirType>,
-    /// MIR handler routes to refuse: native conversations cannot dispatch them.
+    /// MIR handler routes for which a native handler body was resolved.
+    pub handler_targets: FxHashMap<String, MirFunctionId>,
+    /// MIR handler routes to refuse when no native handler body was resolved.
     pub handler_routes: FxHashSet<String>,
     /// Capture layouts by program-local environment ID; required by closure operations.
     pub environments: FxHashMap<MirClosureEnvironmentId, MirClosureEnvironment>,
@@ -169,7 +175,7 @@ pub(crate) enum Rep {
     List,
     /// Record/environment handle.
     Record,
-    /// Runtime map handle with tagged keys and values.
+    /// Runtime map/ledger handle with tagged keys and values.
     Map,
     /// Map-backed set handle with unused values.
     Set,
@@ -261,7 +267,9 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         | Type::BoundedAscii { .. } => Ok(Rep::Text),
         Type::Bits(width) => Ok(Rep::Bits(*width)),
         Type::Struct(_) | Type::Enum(_) | Type::Interface(_) => Ok(Rep::Record),
-        Type::Applied(base, _) if matches!(resolve(table, *base), Type::Struct(_)) => {
+        Type::Applied(base, _)
+            if matches!(resolve(table, *base), Type::Struct(_) | Type::Enum(_)) =>
+        {
             Ok(Rep::Record)
         }
         Type::Map(key, value) | Type::Ledger(key, value) => {
@@ -300,6 +308,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         | Type::BoundedArray { element, .. }
         | Type::RangedArray { element, .. }
         | Type::Cursor(element)
+        | Type::AsyncCursor(element, _)
         | Type::Queue(element)
         | Type::Stack(element)
         | Type::BoundedQueue { element, .. }
@@ -411,11 +420,10 @@ pub(crate) fn dense_vector_lanes(table: &TypeTable, element: TypeId) -> Option<(
 pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     match resolve(table, element) {
         Type::Primitive(Primitive::Textus) => Some(abi::device::TENSOR_KIND_TEXT),
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8) => {
-            Some(abi::device::TENSOR_KIND_I8)
-        }
-        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I16) => {
-            Some(abi::device::TENSOR_KIND_I16)
+        // Signed narrow cells are range-checked at MIR stores; keep the sign-extended
+        // integer carrier so reductions can widen every term before accumulating.
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::I16) => {
+            Some(abi::device::DENSE_KIND_I64)
         }
         Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16) => {
             Some(abi::device::TENSOR_KIND_U16)
@@ -546,6 +554,9 @@ struct ModuleState<'a> {
     texts: FxHashMap<Vec<u8>, DataId>,
     shims: FxHashMap<MirFunctionId, FuncId>,
     pending_shims: Vec<MirFunctionId>,
+    /// Functions deliberately exposed as runtime-callable entry points (entry shims, not the
+    /// code pointers stored inside Faber function-value objects).
+    runtime_addresses: FxHashSet<FuncId>,
     sermo_handles: FxHashSet<TypeId>,
     /// Which functions pass an exact `u64` across a call as its pattern.
     patterns: PatternFacts,
@@ -557,7 +568,7 @@ struct ModuleState<'a> {
 /// # Errors
 ///
 /// Returns `Decline` on unsupported shapes, missing/parameterized entry, Cranelift errors or
-/// non-local multi-return ABI. No rollback or repeated validation.
+/// a multi-return ABI crossing a runtime boundary. No rollback or repeated validation.
 ///
 /// # Panics
 ///
@@ -579,6 +590,7 @@ pub(super) fn lower_module(
         texts: FxHashMap::default(),
         shims: FxHashMap::default(),
         pending_shims: Vec::new(),
+        runtime_addresses: FxHashSet::default(),
         sermo_handles: conversation::sermo_handle_types(input.program),
         patterns: PatternFacts::of_program(input.types, input.program),
     };
@@ -614,14 +626,22 @@ pub(super) fn lower_module(
         }
     }
     let incipit = entry_shims::define_entry_shims(&mut state, entry, mode)?;
-    check_runtime_boundary(state.module)?;
+    check_runtime_boundary(state.module, &state.runtime_addresses)?;
     Ok(incipit)
 }
 
-fn check_runtime_boundary(module: &dyn Module) -> Result<(), Decline> {
+fn check_runtime_boundary(
+    module: &dyn Module,
+    runtime_addresses: &FxHashSet<FuncId>,
+) -> Result<(), Decline> {
     // Imported and exported functions cross a runtime ABI that does not support multiple returns.
+    // Local functions are unrestricted unless deliberately exposed as runtime-callable entry
+    // points; merely storing their code pointer inside an opaque Faber function value does not
+    // make the runtime invoke them.
     for (id, declaration) in module.declarations().get_functions() {
-        if declaration.linkage != Linkage::Local && declaration.signature.returns.len() > 1 {
+        let crosses_runtime =
+            declaration.linkage != Linkage::Local || runtime_addresses.contains(&id);
+        if crosses_runtime && declaration.signature.returns.len() > 1 {
             return Err(Decline::new(format!(
                 "runtime boundary multi-return {}",
                 declaration.linkage_name(id)
@@ -709,6 +729,8 @@ struct FunctionLower<'f, 'a> {
     arena: Option<Value>,
     collector: Option<Value>,
     function_kind: FunctionKind,
+    /// Static conversation route → handler function IDs known to this function.
+    sermo_handlers: FxHashMap<Slot, MirFunctionId>,
     /// Slots physically holding shared-cell lists rather than their semantic content.
     cells: handroll::FxHashSet<Slot>,
     /// Next scratch temp ID, maintained above declared temps by `closure.rs`.
@@ -724,6 +746,8 @@ struct FunctionLower<'f, 'a> {
     pattern_slots: handroll::FxHashSet<Slot>,
     /// Parameters that take an exact `u64` as its pattern and are zero-extended at each read.
     pattern_params: handroll::FxHashSet<MirLocalId>,
+    /// Mutable-reference `u64` parameters cannot use a widened local carrier.
+    mutable_u64_params: handroll::FxHashSet<MirLocalId>,
     /// Optional-parameter locals (a bare `optional` slot some call passes none), by their
     /// declared plain type. The slot holds an optional box; an ordinary read unwraps it.
     optional_param_locals: FxHashMap<MirLocalId, MirType>,
@@ -731,9 +755,9 @@ struct FunctionLower<'f, 'a> {
     raw_optional_read: bool,
     /// Whether this function returns an exact `u64` as its pattern.
     pattern_return: bool,
-    narrow: handroll::FxHashSet<Value>,
-    /// Unsigned constants beyond `i64`; narrowing declines rather than emitting a trap.
+    /// Unsigned constants beyond `i64`; invalid direct parameter writebacks still refuse.
     huge: handroll::FxHashSet<Value>,
+    narrow: handroll::FxHashSet<Value>,
     /// Recovery-temp to detached-root map; conversion failure adds the missing CFG edge.
     recovery_regions: handroll::FxHashMap<MirTempId, MirBlockId>,
     /// Tensor-typed slots in declaration order. A bridged tensor is freed once no frame names it,
@@ -831,6 +855,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             values: FxHashMap::default(),
             refs: FxHashMap::default(),
             function_refs: FxHashMap::default(),
+            sermo_handlers: FxHashMap::default(),
             collector: None,
             function_kind: if function.is_generator {
                 FunctionKind::Generator
@@ -845,6 +870,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             bit_pattern_ok: false,
             pattern_slots: handroll::FxHashSet::default(),
             pattern_params: handroll::FxHashSet::default(),
+            mutable_u64_params: handroll::FxHashSet::default(),
             optional_param_locals: FxHashMap::default(),
             raw_optional_read: false,
             pattern_return: false,
@@ -986,18 +1012,53 @@ impl FunctionLower<'_, '_> {
             Some(computed) if rep == Rep::Int && target_rep != Rep::Inf => {
                 let wide = place.projections.is_empty()
                     && self.wide_slots.contains(&Self::base_slot(place));
-                // A `wrapping<u64>` slot holds the low 64 bits of an exact wide value: the
-                // store's wrap, which the checked narrowing would refuse.
+                let target_type = self.place_type(place)?;
                 let pattern = !wide
                     && self.is_wide(computed)
                     && matches!(
-                        resolve(
-                            self.state.input.types,
-                            self.place_type(place)?.semantic_id()
-                        ),
+                        resolve(self.state.input.types, target_type.semantic_id()),
                         Type::ModularWord(NumericWidth::U64)
                     );
+                let saturating_u64 = !wide
+                    && self.is_wide(computed)
+                    && matches!(
+                        resolve(self.state.input.types, target_type.semantic_id()),
+                        Type::SaturatingWord(NumericWidth::U64)
+                    );
+                let unsigned_u64 = !wide
+                    && self.is_wide(computed)
+                    && matches!(
+                        resolve(self.state.input.types, target_type.semantic_id()),
+                        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                    );
+                let mutable_u64_parameter = unsigned_u64
+                    && matches!(
+                        &place.base,
+                        MirPlaceBase::Local(id) if self.mutable_u64_params.contains(id)
+                    );
                 if pattern {
+                    Some(self.builder.ins().ireduce(types::I64, computed))
+                } else if mutable_u64_parameter {
+                    Some(self.fit_int(computed, wide)?)
+                } else if saturating_u64 {
+                    let low = self.wide_const(0);
+                    let high = self.wide_const(i128::from(u64::MAX));
+                    let raised = self.builder.ins().smax(computed, low);
+                    let clamped = self.builder.ins().smin(raised, high);
+                    Some(self.builder.ins().ireduce(types::I64, clamped))
+                } else if unsigned_u64 {
+                    let low = self.wide_const(0);
+                    let high = self.wide_const(i128::from(u64::MAX));
+                    let below = self
+                        .builder
+                        .ins()
+                        .icmp(IntCC::SignedLessThan, computed, low);
+                    let above = self
+                        .builder
+                        .ins()
+                        .icmp(IntCC::SignedGreaterThan, computed, high);
+                    let outside = self.builder.ins().bor(below, above);
+                    self.trap_if(outside, trap_text::NUMERUS_OVERFLOW)?;
                     Some(self.builder.ins().ireduce(types::I64, computed))
                 } else {
                     Some(self.fit_int(computed, wide)?)
@@ -1035,6 +1096,33 @@ impl FunctionLower<'_, '_> {
                     .call_runtime(&abi::OPT_BITS, &[computed])?
                     .ok_or_else(|| Decline::new("narrowing result"))?;
                 self.element_value(bits, slot_rep)
+            } else if let (Rep::Bits(width), Rep::Int) = (rep, slot_rep) {
+                let source_ty = match &value.kind {
+                    MirValueKind::Operand(operand) => self.operand_type(operand)?,
+                    _ => value.ty,
+                };
+                let target_ty = self.place_type(place)?;
+                if numeric_conversion(
+                    self.state.input.types,
+                    source_ty.semantic_id(),
+                    target_ty.semantic_id(),
+                )
+                .is_some()
+                {
+                    let signed = matches!(
+                        resolve(self.state.input.types, target_ty.semantic_id()),
+                        Type::SizedNumeric(
+                            Primitive::Numerus,
+                            NumericWidth::I8
+                                | NumericWidth::I16
+                                | NumericWidth::I32
+                                | NumericWidth::I64
+                        )
+                    );
+                    self.extend_pattern(computed, width, signed)
+                } else {
+                    self.coerce(computed, rep, slot_rep)?
+                }
             } else {
                 self.coerce(computed, rep, slot_rep)?
             };
@@ -1168,7 +1256,7 @@ impl FunctionLower<'_, '_> {
             }
         }?;
         let (computed, rep) = match (computed, rep) {
-            (Some(computed), Rep::Float) => (Some(self.round_float_cell(computed, value.ty)), rep),
+            (Some(computed), Rep::Float) => (Some(self.round_float_cell(computed, value.ty)?), rep),
             other => other,
         };
         Ok((computed, rep))
@@ -1285,91 +1373,69 @@ impl FunctionLower<'_, '_> {
         cases: &[MirSwitchCase],
         default: MirBlockId,
     ) -> Lowered<()> {
-        let (value, rep) = self.scalar(value)?;
+        let (value, rep) = self.scalar_wide(value)?;
         for case in cases {
-            let hit = match (&case.value, rep) {
-                (MirConstant::Int(literal), Rep::Int) => {
-                    let literal = self.builder.ins().iconst(types::I64, *literal);
+            let (literal, literal_rep) = self.constant(&case.value)?;
+            let literal = literal.ok_or_else(|| Decline::new("unit switch case"))?;
+            let hit = match (rep, literal_rep) {
+                (Rep::Int, Rep::Int) => {
+                    let (value, literal) = self.wide_integer_pair(value, literal);
                     self.builder.ins().icmp(IntCC::Equal, value, literal)
                 }
-                (MirConstant::UInt(literal), Rep::Int) => {
-                    let literal = i64::try_from(*literal)
-                        .map_err(|_| Decline::new("switch case constant"))?;
-                    let literal = self.builder.ins().iconst(types::I64, literal);
-                    self.builder.ins().icmp(IntCC::Equal, value, literal)
-                }
-                (MirConstant::Int(literal), Rep::Inf) => {
-                    let literal = self.builder.ins().iconst(types::I64, *literal);
-                    let case = self
-                        .call_runtime(&abi::INF_INT, &[literal])?
-                        .ok_or_else(|| Decline::new("switch inf case"))?;
-                    self.inf_switch_equal(value, case)?
-                }
-                (MirConstant::UInt(literal), Rep::Inf) => {
-                    let exact = self.wide_const(i128::from(*literal));
-                    let (low, high) = self.split_wide(exact);
-                    let case = self
-                        .call_runtime(&abi::INF_WIDE, &[low, high])?
-                        .ok_or_else(|| Decline::new("switch inf case"))?;
-                    self.inf_switch_equal(value, case)?
-                }
-                (MirConstant::Magnus(digits), Rep::Inf) => {
-                    let text = self.text_literal(digits.as_bytes())?;
-                    let case = self
-                        .call_runtime(&abi::INF_DIGITS, &[text])?
-                        .ok_or_else(|| Decline::new("switch inf case"))?;
-                    self.inf_switch_equal(value, case)?
-                }
-                (MirConstant::Bool(literal), Rep::Bool) => {
-                    let literal = self.builder.ins().iconst(types::I8, i64::from(*literal));
-                    self.builder.ins().icmp(IntCC::Equal, value, literal)
-                }
-                (MirConstant::Int(literal), Rep::Dec) => {
-                    // MIR stores d64 pattern literals in their exact scale-8 carrier.
-                    let literal = self.builder.ins().iconst(types::I64, *literal);
-                    let literal = self
-                        .call_runtime(&abi::DEC_STORED, &[literal])?
-                        .ok_or_else(|| Decline::new("decimal switch literal"))?;
+                (Rep::Float, Rep::Float) => self.builder.ins().fcmp(FloatCC::Equal, value, literal),
+                (Rep::Bool, Rep::Bool) => self.builder.ins().icmp(IntCC::Equal, value, literal),
+                (Rep::Text | Rep::Char, Rep::Text | Rep::Char) => self
+                    .call_runtime(&abi::TEXT_EQ, &[value, literal])?
+                    .ok_or_else(|| Decline::new("text equality result"))?,
+                (Rep::Inf, Rep::Inf | Rep::Int) => {
+                    let literal = self.inf_operand(literal, literal_rep)?;
                     let order = self
-                        .call_runtime(&abi::DEC_COMPARE, &[value, literal])?
-                        .ok_or_else(|| Decline::new("decimal switch comparison"))?;
+                        .call_runtime(&abi::INF_COMPARE, &[value, literal])?
+                        .ok_or_else(|| Decline::new("inf comparison result"))?;
                     let zero = self.builder.ins().iconst(types::I32, 0);
                     self.builder.ins().icmp(IntCC::Equal, order, zero)
                 }
-                (MirConstant::Float(literal), Rep::Float) => {
-                    let literal = self.builder.ins().f64const(*literal);
-                    self.builder.ins().fcmp(FloatCC::Equal, value, literal)
+                (Rep::Dec, Rep::Dec) => {
+                    let order = self
+                        .call_runtime(&abi::DEC_COMPARE, &[value, literal])?
+                        .ok_or_else(|| Decline::new("decimal comparison result"))?;
+                    let zero = self.builder.ins().iconst(types::I32, 0);
+                    self.builder.ins().icmp(IntCC::Equal, order, zero)
                 }
-                (MirConstant::String(symbol), Rep::Text) => {
-                    let text = radix_lexer::textus_literal::decode_textus_literal(
-                        self.state.input.interner.resolve(*symbol),
-                    );
-                    let literal = self.text_literal(text.as_bytes())?;
-                    self.call_runtime(&abi::TEXT_EQ, &[value, literal])?
-                        .ok_or_else(|| Decline::new("text equality result"))?
+                (Rep::Dec, Rep::Int) => {
+                    let decimal = self
+                        .call_runtime(&abi::DEC_STORED, &[literal])?
+                        .ok_or_else(|| Decline::new("decimal carrier result"))?;
+                    let order = self
+                        .call_runtime(&abi::DEC_COMPARE, &[value, decimal])?
+                        .ok_or_else(|| Decline::new("decimal comparison result"))?;
+                    let zero = self.builder.ins().iconst(types::I32, 0);
+                    self.builder.ins().icmp(IntCC::Equal, order, zero)
                 }
-                (MirConstant::Int(literal), Rep::Opt) => {
-                    let tag = self.builder.ins().iconst(types::I32, abi::TAG_INT);
-                    let bits = self.builder.ins().iconst(types::I64, *literal);
-                    let boxed = self
-                        .call_runtime(&abi::OPT_SOME, &[tag, bits])?
-                        .ok_or_else(|| Decline::new("union integer case"))?;
-                    self.call_runtime(&abi::OPT_EQ, &[value, boxed])?
-                        .ok_or_else(|| Decline::new("union integer equality"))?
+                (Rep::Dec, Rep::Float) => {
+                    let decimal = self
+                        .call_runtime(&abi::DEC_FROM_FLOAT, &[literal])?
+                        .ok_or_else(|| Decline::new("decimal literal result"))?;
+                    let order = self
+                        .call_runtime(&abi::DEC_COMPARE, &[value, decimal])?
+                        .ok_or_else(|| Decline::new("decimal comparison result"))?;
+                    let zero = self.builder.ins().iconst(types::I32, 0);
+                    self.builder.ins().icmp(IntCC::Equal, order, zero)
                 }
-                (MirConstant::String(symbol), Rep::Opt) => {
-                    let text = radix_lexer::textus_literal::decode_textus_literal(
-                        self.state.input.interner.resolve(*symbol),
-                    );
-                    let literal = self.text_literal(text.as_bytes())?;
-                    let tag = self.builder.ins().iconst(types::I32, abi::TAG_TEXT);
-                    let bits = self.element_bits(literal, Rep::Text);
-                    let boxed = self
-                        .call_runtime(&abi::OPT_SOME, &[tag, bits])?
-                        .ok_or_else(|| Decline::new("union text case"))?;
-                    self.call_runtime(&abi::OPT_EQ, &[value, boxed])?
-                        .ok_or_else(|| Decline::new("union text equality"))?
+                (Rep::Opt, Rep::Opt) => self
+                    .call_runtime(&abi::OPT_EQ, &[value, literal])?
+                    .ok_or_else(|| Decline::new("optional equality result"))?,
+                (Rep::Opt, case_rep) if case_rep != Rep::Unit => {
+                    let literal = self.wrap_some(literal, case_rep)?;
+                    self.call_runtime(&abi::OPT_EQ, &[value, literal])?
+                        .ok_or_else(|| Decline::new("optional equality result"))?
                 }
+                (Rep::Tuple | Rep::List, Rep::Tuple | Rep::List) => self
+                    .call_runtime(&abi::LIST_EQ, &[value, literal])?
+                    .ok_or_else(|| Decline::new("list equality result"))?,
+                (Rep::Record, Rep::Record) => self
+                    .call_runtime(&abi::RECORD_EQ, &[value, literal])?
+                    .ok_or_else(|| Decline::new("record equality result"))?,
                 _ => return Err(Decline::new("switch case constant")),
             };
             let target = self.block(case.target)?;
@@ -1382,13 +1448,15 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Compare a switch's inf subject with a materialized inf constant.
-    fn inf_switch_equal(&mut self, value: Value, case: Value) -> Lowered<Value> {
-        let order = self
-            .call_runtime(&abi::INF_COMPARE, &[value, case])?
-            .ok_or_else(|| Decline::new("switch inf comparison"))?;
-        let zero = self.builder.ins().iconst(types::I32, 0);
-        Ok(self.builder.ins().icmp(IntCC::Equal, order, zero))
+    /// Promote an integer pair to the wide carrier if either is already wide.
+    fn wide_integer_pair(&mut self, left: Value, right: Value) -> (Value, Value) {
+        let left_wide = self.is_wide(left);
+        let right_wide = self.is_wide(right);
+        match (left_wide, right_wide) {
+            (true, true) | (false, false) => (left, right),
+            (true, false) => (left, self.builder.ins().sextend(types::I128, right)),
+            (false, true) => (self.builder.ins().sextend(types::I128, left), right),
+        }
     }
 
     /// Require a mapped function-local block ID.

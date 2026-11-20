@@ -875,6 +875,7 @@ pub(super) fn companion_shape_symbols(
             crate::semantic::IndexExpr::Divide { numerator, .. } => collect_index(types, *numerator, symbols),
             crate::semantic::IndexExpr::Literal(_)
             | crate::semantic::IndexExpr::Runtime(_)
+            | crate::semantic::IndexExpr::LengthRange { .. }
             | crate::semantic::IndexExpr::Infer(_)
             | crate::semantic::IndexExpr::Unspecified => {}
         }

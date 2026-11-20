@@ -2,15 +2,20 @@
 //! and which stay declined by name.
 
 use super::rep_of;
-use super::{MemberTest, Num, Seq, member_tests, numeric_conversion, sequence_conversion};
-use crate::{StructMeta, emit_program};
+use super::{
+    MemberTest, Num, Seq, dynamic_collection_conversion, dynamic_collection_kind, member_tests,
+    numeric_conversion, sequence_conversion,
+};
+use crate::lower::{ProgramInput, lower_program_jit};
+use crate::{StructMeta, abi, emit_program};
 use radix_lexer::{Interner, Span};
 use radix_mir::{
-    MirBlock, MirBlockId, MirConstant, MirConversion, MirConversionFlavor, MirFunction,
+    MirBinOp, MirBlock, MirBlockId, MirConstant, MirConversion, MirConversionFlavor, MirFunction,
     MirFunctionId, MirIntrinsic, MirLocal, MirLocalId, MirOperand, MirPlace, MirProgram,
-    MirRuntimeCall, MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind, MirType,
+    MirRuntimeCall, MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator,
+    MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind,
 };
-use radix_types::{BitsWidth, NumericWidth, Primitive, Type, TypeId, TypeTable};
+use radix_types::{BitsWidth, FloatPolicy, NumericWidth, Primitive, Type, TypeId, TypeTable};
 
 struct Fixture {
     types: TypeTable,
@@ -46,6 +51,355 @@ impl Fixture {
     fn supported(&self, source: TypeId, target: TypeId) -> bool {
         numeric_conversion(&self.types, source, target).is_some()
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C" fn install_display_tokens(
+    _arena: *const std::ffi::c_void,
+    _true: *const std::ffi::c_void,
+    _true_len: i64,
+    _false: *const std::ffi::c_void,
+    _false_len: i64,
+    _none: *const std::ffi::c_void,
+    _none_len: i64,
+    _tuple: *const std::ffi::c_void,
+    _tuple_len: i64,
+) {
+}
+
+unsafe extern "C" fn call_boundary_stub(_arena: *const std::ffi::c_void) {}
+
+unsafe extern "C" fn trap_stub(
+    _arena: *const std::ffi::c_void,
+    _message: *const std::ffi::c_void,
+    _length: i64,
+) {
+}
+
+extern "C" fn f16_to_bits_stub(_arena: *const std::ffi::c_void, value: f64) -> i64 {
+    if value.to_bits() == 2049.0_f64.to_bits() {
+        0x6800
+    } else {
+        0
+    }
+}
+
+extern "C" fn f16_from_bits_stub(_arena: *const std::ffi::c_void, pattern: i64) -> f64 {
+    if pattern == 0x6800 { 2048.0 } else { f64::NAN }
+}
+
+fn trapping_float_conversion_program(input: f64) -> (MirProgram, TypeTable, Interner) {
+    let mut types = TypeTable::new();
+    let float = MirType::semantic(types.primitive(Primitive::Fractus));
+    let policy_id = types.intern(Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32));
+    let policy_float = MirType::semantic(policy_id);
+    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let conversion = |source_ty, target_ty, recovery, args| MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(if target_ty == policy_float {
+                MirLocalId(0)
+            } else {
+                MirLocalId(1)
+            })),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty,
+                    target_ty,
+                    params: Vec::new(),
+                    recovery: Some(recovery),
+                    struct_defaults: Vec::new(),
+                }),
+                args,
+                return_ty: target_ty,
+            },
+        },
+        span: Span::default(),
+    };
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: policy_float,
+                    mutable: false,
+                    span: Span::default(),
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: integer,
+                    mutable: false,
+                    span: Span::default(),
+                },
+            ],
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![
+                    conversion(
+                        float,
+                        policy_float,
+                        MirOperand::Constant(MirConstant::Float(7.0)),
+                        vec![MirOperand::Constant(MirConstant::Float(input))],
+                    ),
+                    conversion(
+                        policy_float,
+                        integer,
+                        MirOperand::Constant(MirConstant::Int(99)),
+                        vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                    ),
+                ],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                        MirLocalId(1),
+                    )))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: integer,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    (program, types, Interner::new())
+}
+
+#[test]
+fn policy_float_classification_preserves_conversion_policy() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let trapping = types.intern(Type::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32));
+    let saturating = types.intern(Type::PolicyFloat(
+        FloatPolicy::Saturating,
+        NumericWidth::F32,
+    ));
+
+    assert_eq!(
+        super::num_of(&types, trapping),
+        Some(Num::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32))
+    );
+    assert_eq!(
+        super::num_of(&types, saturating),
+        Some(Num::PolicyFloat(FloatPolicy::Saturating, NumericWidth::F32))
+    );
+    assert_eq!(
+        numeric_conversion(&types, float, trapping).map(super::Plan::target),
+        Some(Num::PolicyFloat(FloatPolicy::Trapping, NumericWidth::F32))
+    );
+    assert!(numeric_conversion(&types, trapping, float).is_some());
+}
+
+#[test]
+fn saturating_policy_f16_arithmetic_rounds_before_its_store() {
+    let mut types = TypeTable::new();
+    let policy = MirType::semantic(types.intern(Type::PolicyFloat(
+        FloatPolicy::Saturating,
+        NumericWidth::F16,
+    )));
+    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: policy,
+                mutable: false,
+                span: Span::default(),
+            }],
+            temps: vec![MirTemp {
+                id: MirTempId(0),
+                ty: boolean,
+                span: Span::default(),
+            }],
+            blocks: vec![
+                MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![
+                        MirStatement {
+                            kind: MirStatementKind::Assign {
+                                place: MirPlace::local(MirLocalId(0)),
+                                value: MirValue {
+                                    id: MirValueId(0),
+                                    kind: MirValueKind::Binary {
+                                        op: MirBinOp::Add,
+                                        lhs: MirOperand::Constant(MirConstant::Float(2048.0)),
+                                        rhs: MirOperand::Constant(MirConstant::Float(1.0)),
+                                    },
+                                    ty: policy,
+                                    span: Span::default(),
+                                },
+                            },
+                            span: Span::default(),
+                        },
+                        MirStatement {
+                            kind: MirStatementKind::Assign {
+                                place: MirPlace::temp(MirTempId(0)),
+                                value: MirValue {
+                                    id: MirValueId(1),
+                                    kind: MirValueKind::Binary {
+                                        op: MirBinOp::Eq,
+                                        lhs: MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                                        rhs: MirOperand::Constant(MirConstant::Float(2048.0)),
+                                    },
+                                    ty: boolean,
+                                    span: Span::default(),
+                                },
+                            },
+                            span: Span::default(),
+                        },
+                    ],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Branch {
+                            condition: MirOperand::Temp(MirTempId(0)),
+                            then_block: MirBlockId(1),
+                            else_block: MirBlockId(2),
+                        },
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                },
+                MirBlock {
+                    id: MirBlockId(1),
+                    statements: Vec::new(),
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Constant(
+                            MirConstant::Int(1),
+                        ))),
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                },
+                MirBlock {
+                    id: MirBlockId(2),
+                    statements: Vec::new(),
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Constant(
+                            MirConstant::Int(0),
+                        ))),
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                },
+            ],
+            return_ty: integer,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    let structs = StructMeta::default();
+    let interner = Interner::new();
+    let program_input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: None,
+    };
+    let runtime = [
+        (
+            abi::SET_DISPLAY_TOKENS.name,
+            (install_display_tokens as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::CALL_ENTER.name,
+            (call_boundary_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::CALL_LEAVE.name,
+            (call_boundary_stub as *const ()).cast::<u8>(),
+        ),
+        (abi::TRAP.name, (trap_stub as *const ()).cast::<u8>()),
+        (
+            abi::F16_TO_BITS.name,
+            (f16_to_bits_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::F16_FROM_BITS.name,
+            (f16_from_bits_stub as *const ()).cast::<u8>(),
+        ),
+    ];
+    let jit = lower_program_jit(&program_input, &runtime).expect("the policy-float program lowers");
+    // SAFETY: This fixture does not access the arena; all imported runtime stubs ignore it.
+    let status = unsafe { (jit.incipit())(std::ptr::null()) };
+    assert_eq!(
+        status, 1,
+        "2048 + 1 must round to binary16 2048 before its store"
+    );
+}
+
+#[test]
+fn trapping_policy_float_conversion_uses_recovery_after_non_finite_rounding() {
+    for input_value in [f64::INFINITY, f64::MAX, f64::NAN] {
+        let (program, types, interner) = trapping_float_conversion_program(input_value);
+        let structs = StructMeta::default();
+        let tokens = ["true", "false", "none", "tuple"].map(str::to_owned);
+        let program_input = ProgramInput {
+            structs: &structs,
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens,
+            device: None,
+        };
+        let runtime = [
+            (
+                abi::SET_DISPLAY_TOKENS.name,
+                (install_display_tokens as *const ()).cast::<u8>(),
+            ),
+            (
+                abi::CALL_ENTER.name,
+                (call_boundary_stub as *const ()).cast::<u8>(),
+            ),
+            (
+                abi::CALL_LEAVE.name,
+                (call_boundary_stub as *const ()).cast::<u8>(),
+            ),
+            (abi::TRAP.name, (trap_stub as *const ()).cast::<u8>()),
+        ];
+        let jit =
+            lower_program_jit(&program_input, &runtime).expect("the conversion program lowers");
+        // SAFETY: The fixture uses no arena-backed operation; the runtime token stub ignores its
+        // arena and all token pointers, so a null arena is sufficient for this entry.
+        let status = unsafe { (jit.incipit())(std::ptr::null()) };
+        assert_eq!(
+            status, 7,
+            "input {input_value:?} must select conversion recovery"
+        );
+    }
+}
+
+#[test]
+fn finite_cursor_materialization_copies_into_a_list() {
+    let mut f = Fixture::new();
+    let element = f.primitive(Primitive::Numerus);
+    let cursor = f.types.intern(Type::Cursor(element));
+    let list = f.types.array(element);
+    assert_eq!(
+        sequence_conversion(&f.types, cursor, list),
+        Some(Seq::Copy { capacity: None })
+    );
 }
 
 #[test]
@@ -304,10 +658,13 @@ fn scalars_write_into_a_byte_buffer_of_their_width() {
     f.bits(BitsWidth::B8);
     let u16_ = f.sized(Primitive::Numerus, NumericWidth::U16);
     let f32_ = f.sized(Primitive::Fractus, NumericWidth::F32);
+    let u64_ = f.sized(Primitive::Numerus, NumericWidth::U64);
     let two = f.types.intern_index(radix_types::IndexExpr::Literal(2));
     let four = f.types.intern_index(radix_types::IndexExpr::Literal(4));
+    let eight = f.types.intern_index(radix_types::IndexExpr::Literal(8));
     let bytes2 = f.types.bounded_octeti(two);
     let bytes4 = f.types.bounded_octeti(four);
+    let bytes8 = f.types.bounded_octeti(eight);
     let plan = |f: &Fixture, from, to| sequence_conversion(&f.types, from, to);
     assert_eq!(
         plan(&f, u16_, bytes2),
@@ -321,6 +678,13 @@ fn scalars_write_into_a_byte_buffer_of_their_width() {
         Some(Seq::WriteScalar {
             bytes: 4,
             float: true
+        })
+    );
+    assert_eq!(
+        plan(&f, u64_, bytes8),
+        Some(Seq::WriteScalar {
+            bytes: 8,
+            float: false
         })
     );
     // The capacity must equal the scalar's width.
@@ -411,8 +775,143 @@ fn open_data_and_unbounded_integers_convert_by_tag_and_range() {
     assert!(f.supported(value, text));
     assert!(f.supported(value, float));
     // A 64-bit unsigned cell reaches beyond the carrier.
-    assert!(!f.supported(inf, u64_));
+    assert!(f.supported(inf, u64_));
     assert!(!f.supported(value, u64_));
+}
+
+#[test]
+fn unbounded_numeric_conversions_cover_float_decimal_and_identity_rows() {
+    let mut f = Fixture::new();
+    let inf = f.sized(Primitive::Numerus, NumericWidth::Inf);
+    let float = f.primitive(Primitive::Fractus);
+    let narrow_float = f.sized(Primitive::Fractus, NumericWidth::F32);
+    let decimal = f.sized(Primitive::Numerus, NumericWidth::D64);
+    let text = f.primitive(Primitive::Textus);
+    assert!(f.supported(float, inf));
+    assert!(f.supported(decimal, inf));
+    assert!(f.supported(inf, inf));
+    assert!(f.supported(inf, decimal));
+    assert!(f.supported(inf, float));
+    assert!(f.supported(inf, narrow_float));
+    assert!(f.supported(inf, text));
+}
+
+static INF_TEXT_INPUT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static TEST_INF_HANDLE: u8 = 0;
+static TEST_TEXT_HANDLE: u8 = 0;
+
+extern "C" fn inf_digits_stub(_arena: *const std::ffi::c_void, _digits: *const u8) -> *const u8 {
+    std::ptr::addr_of!(TEST_INF_HANDLE)
+}
+
+extern "C" fn inf_text_stub(_arena: *const std::ffi::c_void, integer: *const u8) -> *const u8 {
+    INF_TEXT_INPUT.store(integer as usize, std::sync::atomic::Ordering::SeqCst);
+    std::ptr::addr_of!(TEST_TEXT_HANDLE)
+}
+
+#[test]
+fn explicit_inf_to_text_runs_the_exact_runtime_conversion_on_jit() {
+    use std::sync::atomic::Ordering;
+
+    let mut types = TypeTable::new();
+    let integer = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::Inf));
+    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: vec![MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: text,
+                mutable: false,
+                span: Span::default(),
+            }],
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: vec![MirStatement {
+                    kind: MirStatementKind::RuntimeCall {
+                        destination: Some(MirPlace::local(MirLocalId(0))),
+                        call: MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Convert(MirConversion {
+                                store: None,
+                                flavor: MirConversionFlavor::Runtime,
+                                source_ty: integer,
+                                target_ty: text,
+                                params: Vec::new(),
+                                recovery: None,
+                                struct_defaults: Vec::new(),
+                            }),
+                            args: vec![MirOperand::Constant(MirConstant::Magnus(
+                                "18446744073709551616".to_owned(),
+                            ))],
+                            return_ty: text,
+                        },
+                    },
+                    span: Span::default(),
+                }],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: unit,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    let structs = StructMeta::default();
+    let interner = Interner::new();
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: None,
+    };
+    let runtime = [
+        (
+            abi::SET_DISPLAY_TOKENS.name,
+            (install_display_tokens as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::CALL_ENTER.name,
+            (call_boundary_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::CALL_LEAVE.name,
+            (call_boundary_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::INF_DIGITS.name,
+            (inf_digits_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::INF_TEXT.name,
+            (inf_text_stub as *const ()).cast::<u8>(),
+        ),
+    ];
+    INF_TEXT_INPUT.store(0, Ordering::SeqCst);
+    let jit = lower_program_jit(&input, &runtime).expect("inf-to-text conversion lowers on JIT");
+    // SAFETY: Every runtime stub ignores its arena; the fake bignum and text handles are only
+    // compared as opaque pointers and are never dereferenced.
+    let status = unsafe { (jit.incipit())(std::ptr::null()) };
+    assert_eq!(status, 0);
+    assert_eq!(
+        INF_TEXT_INPUT.load(Ordering::SeqCst),
+        std::ptr::addr_of!(TEST_INF_HANDLE) as usize,
+        "the JIT must pass the exact inf handle through INF_TEXT"
+    );
 }
 
 fn ty(types: &TypeTable, primitive: Primitive) -> MirType {
@@ -561,8 +1060,8 @@ fn narrow_tensor_host_backing_does_not_claim_a_dense_byte_codec() {
     let byte = table.bits(BitsWidth::B8);
     let bytes = table.array(byte);
     for (width, code) in [
-        (NumericWidth::I8, crate::abi::device::TENSOR_KIND_I8),
-        (NumericWidth::I16, crate::abi::device::TENSOR_KIND_I16),
+        (NumericWidth::I8, crate::abi::device::DENSE_KIND_I64),
+        (NumericWidth::I16, crate::abi::device::DENSE_KIND_I64),
         (NumericWidth::U16, crate::abi::device::TENSOR_KIND_U16),
     ] {
         let element = table.sized_numeric(Primitive::Numerus, width);
@@ -685,6 +1184,44 @@ fn tensor_float_conversions_require_matching_shapes_and_floating_targets() {
 }
 
 #[test]
+fn dynamic_collection_conversions_admit_only_supported_scalar_targets() {
+    let mut types = TypeTable::new();
+    let value = types.primitive(Primitive::Valor);
+    let integer = types.primitive(Primitive::Numerus);
+    let float = types.primitive(Primitive::Fractus);
+    let text = types.primitive(Primitive::Textus);
+    let boolean = types.primitive(Primitive::Bivalens);
+    let source_list = types.array(value);
+    let integer_list = types.array(integer);
+    let float_list = types.array(float);
+    assert_eq!(dynamic_collection_kind(&types, integer_list), Some(0));
+    assert_eq!(
+        dynamic_collection_conversion(&types, source_list, integer_list),
+        Some(0)
+    );
+    assert_eq!(
+        dynamic_collection_conversion(&types, source_list, float_list),
+        Some(1)
+    );
+
+    let source_map = types.intern(Type::Map(text, value));
+    let integer_map = types.intern(Type::Map(text, integer));
+    let boolean_map = types.intern(Type::Map(text, boolean));
+    assert_eq!(
+        dynamic_collection_conversion(&types, source_map, integer_map),
+        Some(0)
+    );
+    assert_eq!(
+        dynamic_collection_conversion(&types, source_map, boolean_map),
+        Some(2)
+    );
+    assert_eq!(
+        dynamic_collection_conversion(&types, integer_list, source_list),
+        None
+    );
+}
+
+#[test]
 fn array_cursor_conversions_reuse_the_list_carrier() {
     let mut f = Fixture::new();
     let integer = f.primitive(Primitive::Numerus);
@@ -695,9 +1232,179 @@ fn array_cursor_conversions_reuse_the_list_carrier() {
         capacity,
     });
     let cursor = f.types.intern(Type::Cursor(integer));
+    let vacuum = f.primitive(Primitive::Vacuum);
+    let async_cursor = f.types.async_cursor(integer, vacuum);
     let expected = Some(Seq::Copy { capacity: None });
 
     assert_eq!(sequence_conversion(&f.types, array, cursor), expected);
     assert_eq!(sequence_conversion(&f.types, bounded, cursor), expected);
     assert_eq!(sequence_conversion(&f.types, cursor, array), expected);
+    assert_eq!(sequence_conversion(&f.types, array, async_cursor), expected);
+    assert_eq!(sequence_conversion(&f.types, async_cursor, array), expected);
+    assert!(rep_of(&f.types, MirType::semantic(async_cursor)).is_ok());
+}
+
+#[test]
+fn queue_and_stack_conversions_reuse_the_list_carrier() {
+    let mut f = Fixture::new();
+    let integer = f.primitive(Primitive::Numerus);
+    let array = f.types.array(integer);
+    let queue = f.types.intern(Type::Queue(integer));
+    let stack = f.types.intern(Type::Stack(integer));
+    let expected = Some(Seq::Copy { capacity: None });
+
+    for (source, target) in [
+        (array, queue),
+        (array, stack),
+        (queue, array),
+        (stack, array),
+        (queue, stack),
+        (stack, queue),
+    ] {
+        assert_eq!(
+            sequence_conversion(&f.types, source, target),
+            expected,
+            "sequence conversion from {source:?} to {target:?}"
+        );
+    }
+}
+
+#[test]
+fn tensor_byte_encoding_uses_semantic_width_not_the_host_backing_width() {
+    let mut table = TypeTable::new();
+    let shape = table.intern_index(radix_types::IndexExpr::Literal(3));
+    let byte = table.bits(BitsWidth::B8);
+    let bytes = table.array(byte);
+    for (primitive, width, byte_width, float) in [
+        (Primitive::Numerus, NumericWidth::I8, 1, false),
+        (Primitive::Numerus, NumericWidth::U8, 1, false),
+        (Primitive::Numerus, NumericWidth::I16, 2, false),
+        (Primitive::Numerus, NumericWidth::U16, 2, false),
+        (Primitive::Numerus, NumericWidth::I32, 4, false),
+        (Primitive::Fractus, NumericWidth::F32, 4, true),
+        (Primitive::Fractus, NumericWidth::F64, 8, true),
+    ] {
+        let element = table.sized_numeric(primitive, width);
+        let tensor = table.intern(Type::Tensor(element, shape));
+        let plan = super::tensor_bytes_conversion(&table, tensor, bytes).expect("byte codec");
+        assert_eq!(plan.element, element);
+        assert_eq!(plan.bytes, byte_width);
+        assert_eq!(plan.float, float);
+        assert_eq!(plan.wide, byte_width > 1);
+    }
+    let bf16 = table.sized_numeric(Primitive::Fractus, NumericWidth::BF16);
+    let tensor = table.intern(Type::Tensor(bf16, shape));
+    assert!(super::tensor_bytes_conversion(&table, tensor, bytes).is_none());
+}
+
+#[test]
+fn dense_sparse_identity_requires_the_same_element_carrier() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent, extent]));
+    let dense = types.intern(Type::Tensor(float, shape));
+    let sparse = types.intern(Type::Sparsa(float, shape));
+    let other = types.intern(Type::Tensor(integer, shape));
+    assert!(super::tensor_identity_conversion(&types, dense, sparse));
+    assert!(super::tensor_identity_conversion(&types, sparse, dense));
+    assert!(!super::tensor_identity_conversion(&types, dense, other));
+    for (width, code) in [
+        (NumericWidth::I8, crate::abi::device::TENSOR_KIND_I8),
+        (NumericWidth::I16, crate::abi::device::TENSOR_KIND_I16),
+        (NumericWidth::U16, crate::abi::device::TENSOR_KIND_U16),
+    ] {
+        let element = types.sized_numeric(Primitive::Numerus, width);
+        assert_eq!(crate::lower::tensor_kind_code(&types, element), Some(code));
+        assert_eq!(
+            crate::lower::dense_kind_code(&types, element),
+            None,
+            "a widened host backing must not pretend to have a narrow byte codec"
+        );
+    }
+}
+
+#[test]
+fn numeric_dense_tensor_retags_match_the_shared_cell_runner_contract() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Numerus);
+    let boolean = types.primitive(Primitive::Bivalens);
+    for dimensions in [vec![], vec![2, 3]] {
+        let axes = dimensions
+            .into_iter()
+            .map(|n| types.intern_index(radix_types::IndexExpr::Literal(n)))
+            .collect();
+        let shape = types.intern_index(radix_types::IndexExpr::Tuple(axes));
+        let dense_float = types.intern(Type::Tensor(float, shape));
+        let dense_integer = types.intern(Type::Tensor(integer, shape));
+        let dense_boolean = types.intern(Type::Tensor(boolean, shape));
+        let sparse_float = types.intern(Type::Sparsa(float, shape));
+        assert!(super::numeric_tensor_retag(
+            &types,
+            dense_float,
+            dense_integer
+        ));
+        assert!(super::numeric_tensor_retag(
+            &types,
+            dense_integer,
+            dense_float
+        ));
+        assert!(!super::numeric_tensor_retag(
+            &types,
+            dense_integer,
+            dense_boolean
+        ));
+        assert!(!super::numeric_tensor_retag(
+            &types,
+            sparse_float,
+            dense_integer
+        ));
+    }
+}
+
+#[test]
+fn register_to_tensor_planning_requires_matching_elements_and_literal_extents() {
+    use radix_types::IndexExpr;
+
+    let mut types = TypeTable::new();
+    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let i32 = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let three = types.intern_index(IndexExpr::Literal(3));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![three]));
+    let unknown = types.intern_index(IndexExpr::Unspecified);
+    let vector = types.intern(Type::Vector(f32, three));
+    let alias = types.intern(Type::Alias(radix_hir::DefId(91), vector));
+    let tensor = types.intern(Type::Tensor(f32, shape));
+    let other_element = types.intern(Type::Tensor(i32, shape));
+    let inferred_shape = types.intern(Type::Tensor(f32, unknown));
+
+    assert_eq!(
+        super::flat_tensor_conversion(&types, vector, tensor),
+        Some(f32)
+    );
+    assert_eq!(
+        super::flat_tensor_conversion(&types, alias, tensor),
+        Some(f32)
+    );
+    assert_eq!(
+        super::flat_tensor_conversion(&types, vector, other_element),
+        None
+    );
+    assert_eq!(
+        super::flat_tensor_conversion(&types, vector, inferred_shape),
+        None
+    );
+    assert!(!super::tensor_identity_conversion(&types, vector, tensor));
+    assert!(super::tensor_identity_conversion(
+        &types,
+        tensor,
+        other_element
+    ));
+    assert!(super::tensor_identity_conversion(
+        &types,
+        other_element,
+        tensor
+    ));
 }

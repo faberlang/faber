@@ -760,7 +760,8 @@ tree_sitter_missing = ["·", "×", "∇", "≺", "≻", "⊗", "⊙", "⊥"]
 # | Boolean | `et` | and |
 # | Boolean | `falsum` | false |
 # | Boolean | `non` | not |
-# | Boolean | `vel` | nullable default / explicit reduction identity |
+# | Boolean | `vel` | nullable default |
+# | Boolean | `singula` | element-wise `vel` modifier: fill each nihil cell (en `each`; contextual) |
 # | Boolean | `verum` | true |
 # | Expression | `argmaxima` | argmax reduction operator (en `argmax`) |
 # | Expression | `argminima` | argmin reduction operator (en `argmin`) |
@@ -897,7 +898,7 @@ REGEX_BODY ::=
 @status capture-pending
 NEWLINE ::=
 
-# parser type-position identifier i8/i16/i32/i64/u8/u16/u32/u64 and decimal d64 (numerus and exactus), f16/bf16/f32/f64 (fractus only); every integer width i8…u64 (modulus; no d64, no float); every integer width i8…u64 and float width f16…f64 (saturatus; no d64); integer widths, d64 and float widths (exactus; a float cell traps only when a non-finite value is stored or converted into it); the unbounded integer marker `inf` (numerus, exactus, modulus and saturatus all name the same type; locale-invariant, not a keyword; never prefixed sugar; not a float width; not a tensor, sparsa, vector or matrix element; host-only, so no kernel or AIR-lane position takes it); not a lexer token
+# parser type-position identifier i8/i16/i32/i64/u8/u16/u32/u64 and decimal d64 (numerus and exactus), f16/bf16/f32/f64 (fractus only); every integer width i8 … u64 (modulus; no d64, no float); every integer width i8 … u64 and float width f16 … f64 (saturatus; no d64); integer widths, d64 and float widths (exactus; a float cell traps only when a non-finite value is stored or converted into it); the unbounded integer marker `inf` (numerus, exactus, modulus and saturatus all name the same type; locale-invariant, not a keyword; never prefixed sugar; not a float width; not a tensor, sparsa, vector or matrix element; host-only, so no kernel or AIR-lane position takes it); not a lexer token
 @status capture-pending
 WIDTH_MARKER ::=
 
@@ -1382,7 +1383,7 @@ type_head       := IDENTIFIER | 'modulus'
 # is its own type (`width_type_sugar`); only the policy words `modulus`,
 # `saturatus` and `exactus` wrap a marker (`modulus<u32>`).
 type_arguments  := '<' type_argument (',' type_argument)* '>'
-type_argument   := labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | '[' figura_list? ']'
+type_argument   := labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
 # A lone spelled lift is a size argument: `list<int, size 3>`, `ascii<size 8>`,
 # `queue<T, size n>`, `tensor<f32, size 4>`; the `size` marker is mandatory for a
 # capacity or count (`capacity_needs_size`, `list_count_needs_size`).
@@ -1419,7 +1420,7 @@ spelled_lift    := 'magnitudo' lift_extent
 lift_extent     := NATURAL | '-' NATURAL | '(' figura ')' | IDENTIFIER | '[' figura_list? ']'
 figura_product  := figura_primary ('/' NATURAL)*
 figura_primary  := '_' | NATURAL | IDENTIFIER | '[' figura_list? ']' | '(' figura ')'
-figura_list     := figura (',' figura)*
+figura_list     := figura (',' (figura | range_argument))*
 function_type   := '(' type_list? ')' '→' type_annotation alternate_exit_clause?
 type_list       := type_annotation (',' type_annotation)*
 
@@ -1577,7 +1578,7 @@ multiplicative_expr := vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' |
 # `vel` is local nullable elimination (`T ∪ nihil vel T → T`), not logical `aut`.
 # It binds tighter than arithmetic so `prefix + item vel ""` is `prefix + (item vel "")`.
 # `velRhs` greedily consumes a following range tail, so `a vel b ‥ c` is `a vel (b ‥ c)`.
-vel_expr   := unary_expr ('vel' vel_rhs)*
+vel_expr   := unary_expr ('vel' 'singula'? vel_rhs)*
 vel_rhs     := unary_expr vel_range_tail?
 vel_range_tail := ('‥' | '…' | 'ante' | 'usque') unary_expr ('per' unary_expr)?
 unary_expr      := ('-' | '¬' | 'non' | '√' | '∛' | '∜' | MATH_WORD) unary_expr | rounding_expr | finge_expr | cast_expr
@@ -1615,7 +1616,7 @@ cast_expr       := gradient_expr ('∷' type_annotation | conversio_expr)* inlin
 conversio_expr        := '↦' (type_annotation | interval_target) via_clause? inline_default?
 # `interval_target` is the interval clamp: `15 ↦ 0 ‥ 10` clamps the value into the
 # half-open range (9), `15 ↦ 0 … 10` into the closed one (10), and `x ↦ fines`
-# clamps into a stored `intervallum` value; a range-typed source clamps into the
+# clamps into a stored `range` value; a range-typed source clamps into the
 # target range (`wide ↦ 10 … 50`). The parser reads the target as an interval
 # operand — instead of a type — when it opens with a number literal or a
 # non-type identifier (a capitalized name, a known type word or a qualified
@@ -1759,18 +1760,18 @@ praefixum_expr := 'praefixum' block_stmt
 scriptum_expr  := 'scriptum' '(' STRING (',' expression)* ')'
 lege_expr      := 'lege' 'lineam'?
 # General shaped-source reduction. `via` is mandatory; the operator is one of
-# the ten locale-pack words below. Grouping is contextual, and the optional
-# identity follows either the optional body or the source directly. A bare key
-# is unary-tight so `vel` remains available to the reduction identity.
+# the ten locale-pack words below. Grouping is contextual.
+# The source is tight (ruling 2026-11-16): one operand, a parenthesized
+# expression, or a written range with operand bounds, as on the right of `vel`.
+# A following operator applies to the reduction's result.
 # The body is claimed only by `(fixum | varia) IDENTIFIER '{'`, so a following
 # declaration remains a separate statement. `reducta` and its operator words
 # stay ordinary identifiers outside their grammar slots.
-reducta_expr := 'reducta' 'via' reducta_op 'ex' expression apud_clause? reducta_group? (filum_clause? reducta_body)? reducta_identity?
+reducta_expr := 'reducta' 'via' reducta_op 'ex' vel_rhs apud_clause? reducta_group? (filum_clause? reducta_body)?
 reducta_op := 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'omnia' | 'quilibet' | 'numeratio' | 'prima'
 reducta_group := 'pro' (group_key | '[' expression (',' expression)* ']')
 group_key := unary_expr
 reducta_body := ('sit' | 'varia') IDENTIFIER block_stmt
-reducta_identity := 'vel' expression
 # Ordered prefix scan. `vel` is parsed at the ordinary outer expression level,
 # so a trailing coalesce wraps the complete source-shaped scan result and is
 # never captured as an accumulator seed. The total mode defaults to inclusive;

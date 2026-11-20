@@ -78,6 +78,8 @@ pub(crate) enum Value {
     /// An integer consumed as a `faber_i128` carrier: a capped exact intermediate or
     /// a full-width unsigned read. Modular operations also use it before store reduction.
     Exact,
+    /// An arena-backed `faber_magnus` value for unbounded integers.
+    Inf,
     /// Counted runtime text, represented by `const char *` pointing after its text header.
     Text,
     /// A dynamically tagged value tree allocated from the current arena.
@@ -99,6 +101,8 @@ pub(crate) enum Value {
     Tensor(TensorElem),
     /// An inline, lane-count-specific vector value copied by C struct assignment.
     Vector(TensorElem, u8),
+    /// A fixed-shape matrix pointer; matrix values use immutable-by-convention storage.
+    Matrix(TensorElem, u8, u8),
     /// A pointer to an arena-allocated set (the same list storage).
     Set(Elem),
     /// A pointer to an arena-allocated map (`faber_map_<k>_<v>`).
@@ -136,6 +140,7 @@ impl From<Ty> for Value {
             | Ty::Modular(IntWidth::U64)
             | Ty::Saturating(IntWidth::U64)
             | Ty::Bits(BitsWidth::B64) => Value::Exact,
+            Ty::Inf => Value::Inf,
             // A narrower raw-bits cell widens to an `int64_t` like `u8`…`u32`.
             Ty::Int
             | Ty::Char
@@ -151,6 +156,7 @@ impl From<Ty> for Value {
             Ty::List(elem) => Value::List(elem),
             Ty::Tensor(elem) => Value::Tensor(elem),
             Ty::Vector(elem, width) => Value::Vector(elem, width),
+            Ty::Matrix(elem, rows, columns) => Value::Matrix(elem, rows, columns),
             Ty::Set(elem) => Value::Set(elem),
             Ty::Map(k, v) => Value::Map(k, v),
             Ty::Genus(def_id) => Value::Genus(def_id),
@@ -170,6 +176,7 @@ impl From<Ty> for Value {
 /// Construction does not validate the text against the tag. Producers must keep the
 /// metadata coherent when rewriting it; in particular, a speculative form must remain
 /// safe to re-evaluate, and `constant` must describe the whole integer value.
+#[derive(Debug, Clone)]
 pub(crate) struct Operand {
     /// C expression source, possibly a GNU statement expression with local temporaries.
     pub(crate) text: String,
@@ -262,7 +269,7 @@ impl Operand {
     /// Whether this is an integer arithmetic carrier, not a float, decimal, or optional.
     /// The answer does not distinguish signed, unsigned, raw-bits, or word origins.
     pub(crate) fn is_integer(&self) -> bool {
-        matches!(self.value, Value::Int | Value::Exact)
+        matches!(self.value, Value::Int | Value::Exact | Value::Inf)
     }
 }
 
@@ -294,6 +301,25 @@ impl Emitter<'_> {
     pub(crate) fn checked_expr(&mut self, expr: &HirExpression) -> Result<Operand, CodegenError> {
         let previous = self.modular_mode;
         self.modular_mode = ModularMode::CheckBounds;
+        let result = self.expr(expr);
+        self.modular_mode = previous;
+        result
+    }
+
+    /// Emit a store source in the arithmetic mode appropriate for its destination.
+    /// Wrapping destinations preserve modular-wide intermediates through the source and
+    /// reduce only when the caller emits the store. Other destinations inherit the current
+    /// mode. The enclosing mode is restored on both success and recursive failure.
+    pub(crate) fn store_source(
+        &mut self,
+        expr: &HirExpression,
+        destination: Ty,
+    ) -> Result<Operand, CodegenError> {
+        if !matches!(destination, Ty::Modular(_)) {
+            return self.expr(expr);
+        }
+        let previous = self.modular_mode;
+        self.modular_mode = ModularMode::PreserveWide;
         let result = self.expr(expr);
         self.modular_mode = previous;
         result
@@ -333,7 +359,9 @@ impl Emitter<'_> {
                 }
             }
             HirExpressionKind::Literal(literal) => self.typed_literal(expr, literal),
-            HirExpressionKind::Binary(op, left, right) => self.binary(*op, left, right, expr.ty),
+            HirExpressionKind::Binary(op, left, right) => {
+                self.binary(expr.id, *op, left, right, expr.ty)
+            }
             HirExpressionKind::Unary(op, operand) => self.unary(*op, operand),
             HirExpressionKind::Conversio {
                 source,
@@ -483,6 +511,7 @@ impl Emitter<'_> {
         // An integer literal typed as a float is that float (`1` in a
         // `float` slot is `1.0`); typecheck admits no other crossing.
         let float_class = expr.ty.and_then(|ty| classify(self.types, ty).ok());
+        let as_inf = matches!(float_class, Some(Ty::Inf));
         let as_float = matches!(float_class, Some(Ty::Float | Ty::Float32));
         let as_float32 = matches!(float_class, Some(Ty::Float32));
         let as_decimal = expr
@@ -509,6 +538,8 @@ impl Emitter<'_> {
                 ))
             }
             HirLiteral::Nil => self.none_value(expr),
+            HirLiteral::Int(value) if as_inf => Ok(self.inf_u64(*value)),
+            HirLiteral::BigInt(digits) if as_inf => Ok(self.inf_decimal_literal(digits)),
             HirLiteral::Int(value) if as_decimal => Ok(self.decimal_int_literal(*value)),
             HirLiteral::FloatText { text, .. } if as_decimal => self.decimal_text_literal(*text),
             // An `f32` literal is the front end's folded binary32
@@ -551,12 +582,20 @@ impl Emitter<'_> {
                     _ => self.empty_list(expr),
                 }
             }
+            HirExpressionKind::Reduction {
+                op: radix_hir::HirReductionOp::ArgMax | radix_hir::HirReductionOp::ArgMin,
+                filum: None,
+                ..
+            } => self.tensor_arg_extremum_reduction(expr),
             HirExpressionKind::Reduction { filum: Some(_), .. } => self.grid_float_reduction(expr),
             HirExpressionKind::Reduction { .. } => self.range_sum_reduction(expr),
             HirExpressionKind::Array(elements) => {
                 match expr.ty.map(|ty| classify(self.types, ty)).transpose()? {
                     Some(Ty::Vector(element, width)) => {
                         self.vector_literal(elements, element, width)
+                    }
+                    Some(Ty::Matrix(element, rows, columns)) => {
+                        self.matrix_literal(elements, element, rows, columns)
                     }
                     Some(Ty::Valor) => self.valor_array_literal(elements),
                     _ => self.list_literal(expr, elements),
@@ -704,6 +743,11 @@ impl Emitter<'_> {
         target: radix_types::TypeId,
     ) -> Result<Operand, CodegenError> {
         let class = classify(self.types, target)?;
+        if let Ty::Matrix(element, rows, columns) = class
+            && let HirExpressionKind::Array(elements) = &source.kind
+        {
+            return self.matrix_literal(elements, element, rows, columns);
+        }
         if let HirExpressionKind::Array(elements) = &source.kind {
             if let Ty::Vector(element, width) = class {
                 return self.vector_literal(elements, element, width);
@@ -713,7 +757,7 @@ impl Emitter<'_> {
                     source,
                     elements,
                     elem,
-                    !self.is_bounded_type(target),
+                    !self.is_fixed_list_type(target),
                 );
                 return value;
             }
@@ -727,7 +771,7 @@ impl Emitter<'_> {
             source.kind,
             HirExpressionKind::Array(_) | HirExpressionKind::Vacua
         );
-        let widen = literal && matches!(class, Ty::List(_)) && !self.is_bounded_type(target);
+        let widen = literal && matches!(class, Ty::List(_)) && !self.is_fixed_list_type(target);
         let before = self.unbounded_literals;
         self.unbounded_literals = before || widen;
         let value = self.expr(source);
@@ -785,8 +829,14 @@ impl Emitter<'_> {
             let receiver = self.expr(receiver)?;
             return self.text_method(receiver, receiver_ty, method, args);
         }
+        if matches!(class, Some(Ty::Matrix(..))) {
+            return self.matrix_method(expr, receiver, method, args);
+        }
         if let Some(Ty::Tensor(elem)) = class {
             return self.tensor_method(receiver, method, args, elem);
+        }
+        if let Some(Ty::Vector(elem, width)) = class {
+            return self.vector_method(expr, receiver, method, args, elem, width);
         }
         if let Some(Ty::Set(_)) = class {
             return self.set_method(receiver, method, args);
@@ -844,6 +894,9 @@ impl Emitter<'_> {
         let class = classify(self.types, ty)?;
         let test = self.expr(cond)?;
         if test.value != Value::Truth {
+            if matches!(test.value, Value::Vector(..)) {
+                return self.vector_conditional(expr, cond, then_block, else_block, test);
+            }
             return Err(unsupported("condition that is not a boolean"));
         }
         let mut then_value = self.expr(then_expr)?;
@@ -864,6 +917,474 @@ impl Emitter<'_> {
             Value::from(class),
         )
         .with_effect(effect))
+    }
+
+    /// Select a lane from a stable vector operand and expose its scalar C read carrier.
+    fn vector_lane(value: &Operand, lane: u8) -> Result<Operand, CodegenError> {
+        let Value::Vector(element, width) = value.value else {
+            return Err(unsupported("vector lane projection from a scalar"));
+        };
+        if lane >= width {
+            return Err(unsupported(
+                "vector lane projection outside the fixed carrier",
+            ));
+        }
+        let text = format!("({}).lanes[{lane}]", value.text);
+        let (text, carrier) = match element {
+            TensorElem::Bool => (text, Value::Truth),
+            TensorElem::Sized(IntWidth::U64)
+            | TensorElem::Modular(IntWidth::U64)
+            | TensorElem::Bits(BitsWidth::B64) => (format!("((faber_i128){text})"), Value::Exact),
+            TensorElem::Int
+            | TensorElem::Sized(_)
+            | TensorElem::Modular(_)
+            | TensorElem::Bits(_) => (format!("((int64_t){text})"), Value::Int),
+            TensorElem::Float => (text, Value::Float),
+            TensorElem::Float32 => (text, Value::Float32),
+        };
+        Ok(Operand::new(text, carrier).with_effect(value.effect))
+    }
+
+    /// Require a concrete vector result carrier, retaining its element store policy.
+    fn vector_result_type(
+        &self,
+        ty: Option<radix_types::TypeId>,
+    ) -> Result<(TensorElem, u8), CodegenError> {
+        match classify(
+            self.types,
+            ty.ok_or_else(|| unsupported("vector result without a type"))?,
+        )? {
+            Ty::Vector(element, width) => Ok((element, width)),
+            _ => Err(unsupported("vector lift with a non-vector result")),
+        }
+    }
+
+    /// Assemble a lane sequence into its fixed-width by-value carrier.
+    fn vector_result(
+        &mut self,
+        element: TensorElem,
+        width: u8,
+        lanes: &[String],
+        prelude: &str,
+        effect: bool,
+    ) -> Operand {
+        self.need_class(Ty::Vector(element, width));
+        let name = crate::vector::carrier_name(element, width);
+        let values = lanes.join(", ");
+        Operand::new(
+            wrap(prelude, &format!("({name}){{ .lanes = {{{values}}} }}")),
+            Value::Vector(element, width),
+        )
+        .with_effect(effect)
+    }
+
+    /// Apply the element-store contract used by register-lane operations.
+    fn vector_lane_store(
+        &mut self,
+        value: Operand,
+        element: TensorElem,
+    ) -> Result<Operand, CodegenError> {
+        self.store(
+            value,
+            element.ty(),
+            &HirStoreSite {
+                kind: HirStoreKind::Element,
+                slot: None,
+                inferred_from: None,
+                inferred_text: None,
+            },
+        )
+    }
+
+    /// Emit one scalar operation from the already-analyzed lane types.
+    fn vector_lane_binary(
+        &mut self,
+        op: HirBinOp,
+        left: Operand,
+        right: Operand,
+        modular_origin: bool,
+    ) -> Result<Operand, CodegenError> {
+        let op = match op {
+            HirBinOp::Hadamard => HirBinOp::Mul,
+            HirBinOp::HadamardDiv => HirBinOp::Div,
+            other => other,
+        };
+        if matches!(left.value, Value::Float | Value::Float32)
+            || matches!(right.value, Value::Float | Value::Float32)
+            || op == HirBinOp::TrueDiv
+        {
+            return self.float_binary(op, left, right);
+        }
+        match op {
+            HirBinOp::Add | HirBinOp::Sub | HirBinOp::Mul | HirBinOp::Div | HirBinOp::Mod => {
+                let wide = self.modular_mode == ModularMode::PreserveWide && modular_origin;
+                self.arithmetic(op, left, right, wide)
+            }
+            HirBinOp::ApproxEq
+            | HirBinOp::ApproxNotEq
+            | HirBinOp::Lt
+            | HirBinOp::Gt
+            | HirBinOp::LtEq
+            | HirBinOp::GtEq => self.comparison(op, left, right),
+            HirBinOp::And | HirBinOp::Or => Self::logical(op, &left, &right),
+            _ => Err(unsupported(
+                "vector lane operator outside the C carrier subset",
+            )),
+        }
+    }
+
+    /// Apply an elementwise operator to vector lanes, broadcasting a scalar where needed.
+    fn vector_binary(
+        &mut self,
+        op: HirBinOp,
+        left_expr: &HirExpression,
+        right_expr: &HirExpression,
+        result_ty: Option<radix_types::TypeId>,
+        mut left: Operand,
+        mut right: Operand,
+    ) -> Result<Operand, CodegenError> {
+        let left_vector = matches!(left.value, Value::Vector(..));
+        let right_vector = matches!(right.value, Value::Vector(..));
+        let (left_element, left_width) = match left.value {
+            Value::Vector(element, width) => (Some(element), Some(width)),
+            _ => (None, None),
+        };
+        let (right_element, right_width) = match right.value {
+            Value::Vector(element, width) => (Some(element), Some(width)),
+            _ => (None, None),
+        };
+        if matches!(
+            op,
+            HirBinOp::Eq | HirBinOp::NotEq | HirBinOp::StrictEq | HirBinOp::StrictNotEq
+        ) {
+            let (Some(width), Some(right_width)) = (left_width, right_width) else {
+                return Err(unsupported("whole-vector equality with a scalar"));
+            };
+            if width != right_width {
+                return Err(unsupported("whole-vector equality with mismatched widths"));
+            }
+            let mut prelude = self.bind(&mut left)?;
+            prelude.push_str(&self.bind(&mut right)?);
+            let equal_op = HirBinOp::Eq;
+            let mut lanes = Vec::with_capacity(usize::from(width));
+            for lane in 0..width {
+                let left_lane = Self::vector_lane(&left, lane)?;
+                let right_lane = Self::vector_lane(&right, lane)?;
+                let equal = if matches!(
+                    (left_lane.value, right_lane.value),
+                    (Value::Float | Value::Float32, _) | (_, Value::Float | Value::Float32)
+                ) {
+                    self.float_binary(equal_op, left_lane, right_lane)?
+                } else {
+                    self.comparison(equal_op, left_lane, right_lane)?
+                };
+                lanes.push(equal.text);
+            }
+            let joined = lanes
+                .into_iter()
+                .map(|lane| format!("({lane})"))
+                .collect::<Vec<_>>()
+                .join(" && ");
+            let text = if matches!(op, HirBinOp::NotEq | HirBinOp::StrictNotEq) {
+                format!("(!({joined}))")
+            } else {
+                format!("({joined})")
+            };
+            return Ok(Operand::new(wrap(&prelude, &text), Value::Truth)
+                .with_effect(left.effect || right.effect));
+        }
+
+        if !matches!(
+            op,
+            HirBinOp::Add
+                | HirBinOp::Sub
+                | HirBinOp::Mul
+                | HirBinOp::Div
+                | HirBinOp::Mod
+                | HirBinOp::TrueDiv
+                | HirBinOp::Hadamard
+                | HirBinOp::HadamardDiv
+                | HirBinOp::ApproxEq
+                | HirBinOp::ApproxNotEq
+                | HirBinOp::Lt
+                | HirBinOp::Gt
+                | HirBinOp::LtEq
+                | HirBinOp::GtEq
+                | HirBinOp::And
+                | HirBinOp::Or
+        ) {
+            return Err(unsupported(binary_name(op)));
+        }
+        if matches!(left.value, Value::Tensor(_)) || matches!(right.value, Value::Tensor(_)) {
+            return Err(unsupported("mixed tensor and vector lane lift"));
+        }
+        let (element, result_width) = self.vector_result_type(result_ty)?;
+        let width = left_width.or(right_width).unwrap_or(result_width);
+        if result_width != width
+            || left_width.is_some_and(|source| source != width)
+            || right_width.is_some_and(|source| source != width)
+        {
+            return Err(unsupported("vector lane lift with mismatched widths"));
+        }
+        let effect = left.effect || right.effect;
+        let mut prelude = self.bind(&mut left)?;
+        prelude.push_str(&self.bind(&mut right)?);
+        let left_modular =
+            left_element.is_some_and(|element| matches!(element, TensorElem::Modular(_)));
+        let right_modular =
+            right_element.is_some_and(|element| matches!(element, TensorElem::Modular(_)));
+        let scalar_modular = |ty: Option<radix_types::TypeId>| {
+            ty.is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Modular(_))))
+        };
+        let modular_origin = left_modular
+            || right_modular
+            || scalar_modular(left_expr.ty)
+            || scalar_modular(right_expr.ty);
+        let mut lanes = Vec::with_capacity(usize::from(width));
+        for lane in 0..width {
+            let left_lane = if left_vector {
+                Self::vector_lane(&left, lane)?
+            } else {
+                left.clone()
+            };
+            let right_lane = if right_vector {
+                Self::vector_lane(&right, lane)?
+            } else {
+                right.clone()
+            };
+            let value = self.vector_lane_binary(op, left_lane, right_lane, modular_origin)?;
+            let value = self.vector_lane_store(value, element)?;
+            if value.value != Value::from(element.ty()) {
+                return Err(unsupported(
+                    "vector lane result without an element store check",
+                ));
+            }
+            lanes.push(value.text);
+        }
+        Ok(self.vector_result(element, width, &lanes, &prelude, effect))
+    }
+
+    /// Lift unary negation and boolean `not` over every register lane.
+    fn vector_unary(
+        &mut self,
+        op: HirUnOp,
+        operand: &HirExpression,
+        mut value: Operand,
+    ) -> Result<Operand, CodegenError> {
+        let Value::Vector(source_element, width) = value.value else {
+            return Err(unsupported("unary vector lift on a non-vector"));
+        };
+        let (element, result_width) = self.vector_result_type(operand.ty)?;
+        if width != result_width {
+            return Err(unsupported("unary vector lift with mismatched widths"));
+        }
+        if !matches!(op, HirUnOp::Neg | HirUnOp::Not) {
+            return Err(unsupported(
+                "unary vector operator outside the C carrier subset",
+            ));
+        }
+        let effect = value.effect;
+        let prelude = self.bind(&mut value)?;
+        let modular_origin = matches!(source_element, TensorElem::Modular(_))
+            || matches!(element, TensorElem::Modular(_));
+        let mut lanes = Vec::with_capacity(usize::from(width));
+        for lane in 0..width {
+            let lane = Self::vector_lane(&value, lane)?;
+            let result = match op {
+                HirUnOp::Neg if matches!(lane.value, Value::Float | Value::Float32) => {
+                    Self::float_negate(&lane)
+                }
+                HirUnOp::Neg => {
+                    let zero = self.int(0)?;
+                    let wide = self.modular_mode == ModularMode::PreserveWide && modular_origin;
+                    self.arithmetic(HirBinOp::Sub, zero, lane, wide)?
+                }
+                HirUnOp::Not if lane.value == Value::Truth => {
+                    Operand::new(format!("(!{})", lane.text), Value::Truth).with_effect(lane.effect)
+                }
+                HirUnOp::Not => return Err(unsupported("logical not of a non-boolean vector")),
+                HirUnOp::BitNot => {
+                    return Err(unsupported(
+                        "unary vector operator outside the C carrier subset",
+                    ));
+                }
+            };
+            let result = self.vector_lane_store(result, element)?;
+            if result.value != Value::from(element.ty()) {
+                return Err(unsupported(
+                    "unary vector lane without an element store check",
+                ));
+            }
+            lanes.push(result.text);
+        }
+        Ok(self.vector_result(element, width, &lanes, &prelude, effect))
+    }
+
+    /// Emit a per-lane selection from a boolean vector mask and scalar/vector branches.
+    fn vector_conditional(
+        &mut self,
+        expr: &HirExpression,
+        _cond: &HirExpression,
+        then_block: &radix_hir::HirBlock,
+        else_block: &radix_hir::HirBlock,
+        mut condition: Operand,
+    ) -> Result<Operand, CodegenError> {
+        fn arm(block: &radix_hir::HirBlock) -> Option<&HirExpression> {
+            if block.statements.is_empty() {
+                block.expr.as_deref()
+            } else {
+                None
+            }
+        }
+        let (Some(then_expr), Some(else_expr)) = (arm(then_block), arm(else_block)) else {
+            return Err(unsupported(
+                "vector conditional with statements in a branch",
+            ));
+        };
+        let Value::Vector(mask_element, width) = condition.value else {
+            return Err(unsupported("vector selection with a scalar condition"));
+        };
+        if mask_element != TensorElem::Bool {
+            return Err(unsupported(
+                "vector selection condition is not a boolean vector",
+            ));
+        }
+        let (element, result_width) = self.vector_result_type(expr.ty)?;
+        if width != result_width {
+            return Err(unsupported("vector selection with mismatched widths"));
+        }
+        let mut then_value = self.expr(then_expr)?;
+        let mut else_value = self.expr(else_expr)?;
+        for value in [&mut then_value, &mut else_value] {
+            if !matches!(value.value, Value::Vector(..)) {
+                let scalar = std::mem::replace(value, Operand::new(String::new(), Value::Void));
+                *value = self.vector_lane_store(scalar, element)?;
+            }
+            match value.value {
+                Value::Vector(_, source_width) if source_width == width => {}
+                Value::Vector(..) => {
+                    return Err(unsupported("vector selection branch carrier mismatch"));
+                }
+                carrier if carrier == Value::from(element.ty()) => {}
+                _ => {
+                    return Err(unsupported(
+                        "vector selection scalar branch carrier mismatch",
+                    ));
+                }
+            }
+        }
+        let effect = condition.effect || then_value.effect || else_value.effect;
+        let mut prelude = self.bind(&mut condition)?;
+        prelude.push_str(&self.bind(&mut then_value)?);
+        prelude.push_str(&self.bind(&mut else_value)?);
+        self.need_class(Ty::Vector(element, width));
+        let mut lanes = Vec::with_capacity(usize::from(width));
+        for lane in 0..width {
+            let test = Self::vector_lane(&condition, lane)?;
+            let then_lane = if matches!(then_value.value, Value::Vector(..)) {
+                Self::vector_lane(&then_value, lane)?
+            } else {
+                then_value.clone()
+            };
+            let else_lane = if matches!(else_value.value, Value::Vector(..)) {
+                Self::vector_lane(&else_value, lane)?
+            } else {
+                else_value.clone()
+            };
+            let then_lane = self.vector_lane_store(then_lane, element)?;
+            let else_lane = self.vector_lane_store(else_lane, element)?;
+            lanes.push(format!(
+                "({} ? {} : {})",
+                test.text, then_lane.text, else_lane.text
+            ));
+        }
+        Ok(self.vector_result(element, width, &lanes, &prelude, effect))
+    }
+
+    /// Lower vector `maximum`/`minimum` methods from their canonical method identities.
+    fn vector_method(
+        &mut self,
+        expr: &HirExpression,
+        receiver: &HirExpression,
+        method: radix_lexer::Symbol,
+        args: &[radix_hir::HirCallArg],
+        element: TensorElem,
+        width: u8,
+    ) -> Result<Operand, CodegenError> {
+        let name = self.names.resolve_symbol(method);
+        let maximum = match name {
+            "maximus" => true,
+            "minimus" => false,
+            _ => return Err(unsupported("vector method outside the C carrier subset")),
+        };
+        let [arg] = args else {
+            return Err(unsupported("vector extremum method arity"));
+        };
+        let mut receiver_value = self.expr(receiver)?;
+        let mut arg_value = self.expr(&arg.expr)?;
+        if receiver_value.value != Value::Vector(element, width) {
+            return Err(unsupported("vector extremum receiver carrier mismatch"));
+        }
+        let (result_element, result_width) = self.vector_result_type(expr.ty)?;
+        if result_width != width {
+            return Err(unsupported("vector extremum width mismatch"));
+        }
+        let effect = receiver_value.effect || arg_value.effect;
+        let mut prelude = self.bind(&mut receiver_value)?;
+        prelude.push_str(&self.bind(&mut arg_value)?);
+        let mut lanes = Vec::with_capacity(usize::from(width));
+        for lane in 0..width {
+            let left = Self::vector_lane(&receiver_value, lane)?;
+            let right = if matches!(arg_value.value, Value::Vector(..)) {
+                Self::vector_lane(&arg_value, lane)?
+            } else {
+                arg_value.clone()
+            };
+            let result = if matches!(left.value, Value::Float | Value::Float32) {
+                self.support.need(Helper::Float);
+                let suffix = if left.value == Value::Float32 {
+                    "f32"
+                } else {
+                    "f64"
+                };
+                let helper = if maximum {
+                    "faber_maximum"
+                } else {
+                    "faber_minimum"
+                };
+                let effect = left.effect || right.effect;
+                let mut operands = [left, right];
+                let prelude = self.sequence(&mut operands)?;
+                let [left, right] = operands;
+                Operand::new(
+                    wrap(
+                        &prelude,
+                        &format!("{helper}_{suffix}({}, {})", left.text, right.text),
+                    ),
+                    left.value,
+                )
+                .with_effect(effect)
+            } else {
+                let comparison = self.comparison(
+                    if maximum { HirBinOp::Gt } else { HirBinOp::Lt },
+                    left.clone(),
+                    right.clone(),
+                )?;
+                Operand::new(
+                    format!("({} ? {} : {})", comparison.text, left.text, right.text),
+                    left.value,
+                )
+                .with_effect(left.effect || right.effect)
+            };
+            let result = self.vector_lane_store(result, result_element)?;
+            if result.value != Value::from(result_element.ty()) {
+                return Err(unsupported(
+                    "vector extremum lane without an element store check",
+                ));
+            }
+            lanes.push(result.text);
+        }
+        Ok(self.vector_result(result_element, width, &lanes, &prelude, effect))
     }
 
     /// Emit `call ⊥ default` as one statement expression: the call runs under a fresh
@@ -1110,7 +1631,7 @@ impl Emitter<'_> {
                 }
                 _ => {}
             }
-            let mut operand = self.expr(&arg.expr)?;
+            let mut operand = self.store_source(&arg.expr, class)?;
             if arg.marker == Some(radix_hir::HirArgMarker::Copy) {
                 operand = self.copy_value(operand)?;
             }
@@ -1300,14 +1821,18 @@ impl Emitter<'_> {
             }
             return Err(unsupported("call to a function outside the program"));
         };
-        let (name, params, pointees, omissions, ret, err) = (
+        let (name, params, pointees, omissions, ret, err, is_async) = (
             function.name.clone(),
             function.params.clone(),
             function.pointee.clone(),
             function.omissions.clone(),
             function.ret,
             function.err,
+            function.is_async,
         );
+        if is_async && self.awaiting_async_function != Some(def_id) {
+            return Err(unsupported("async call without await-binding"));
+        }
         // A call from a function to itself is no use: a function only it
         // calls is as unused as one nothing calls.
         if self.current != Some(def_id) {
@@ -1585,7 +2110,7 @@ impl Emitter<'_> {
             // at block scope — which lives for the whole block — is the
             // exact view.
             let class = param;
-            let value = self.expr(expr)?;
+            let value = self.store_source(expr, param)?;
             let operand = self.settle(value, class)?;
             if operand.value != Value::from(class) {
                 return Err(unsupported("value stored without a store check"));
@@ -1597,7 +2122,7 @@ impl Emitter<'_> {
             };
             return Ok(Operand::new(address, Value::Void));
         }
-        let mut operand = self.expr(expr)?;
+        let mut operand = self.store_source(expr, param)?;
         // Supported mutable aggregates must be duplicated before the callee can alias them.
         if marker == Some(radix_hir::HirArgMarker::Copy) {
             operand = self.copy_value(operand)?;
@@ -1758,6 +2283,10 @@ impl Emitter<'_> {
             Value::None => "int ".to_owned(),
             Value::Int => "int64_t ".to_owned(),
             Value::Exact => "faber_i128 ".to_owned(),
+            Value::Inf => {
+                self.support.need(Helper::Magnus);
+                "faber_magnus ".to_owned()
+            }
             Value::Text => "const char *".to_owned(),
             Value::Valor => "faber_valor *".to_owned(),
             Value::Regex => "faber_regex *".to_owned(),
@@ -1769,11 +2298,15 @@ impl Emitter<'_> {
             Value::List(elem) | Value::Set(elem) => self.elem_list_c_pointer(elem)?,
             Value::Tensor(elem) => {
                 self.need_class(Ty::Tensor(elem));
-                self.c_type(Ty::Tensor(elem))?
+                format!("{} ", self.c_type(Ty::Tensor(elem))?)
             }
             Value::Vector(elem, width) => {
                 self.need_class(Ty::Vector(elem, width));
                 format!("{} ", self.c_type(Ty::Vector(elem, width))?)
+            }
+            Value::Matrix(elem, rows, columns) => {
+                self.need_class(Ty::Matrix(elem, rows, columns));
+                self.c_type(Ty::Matrix(elem, rows, columns))?
             }
             Value::Map(k, v) => self.map_c_type(k, v)?,
             Value::Float => "double ".to_owned(),
@@ -1837,6 +2370,61 @@ impl Emitter<'_> {
             narrow,
             stored: None,
         })
+    }
+
+    /// Build an arena-backed inf value from a source literal with unsigned-u64 magnitude.
+    /// The literal's analyzed type must be `inf`; the runtime constructor copies it into the
+    /// current program arena, which is guaranteed by the Magnus helper request.
+    fn inf_u64(&mut self, value: u64) -> Operand {
+        self.support.need(Helper::Magnus);
+        Operand::new(
+            format!("faber_magnus_from_u64(faber_a, UINT64_C({value}))"),
+            Value::Inf,
+        )
+    }
+
+    /// Parse the HIR's canonical decimal spelling of a literal larger than u64.
+    /// The source parser has already validated the decimal digits, but the generated runtime
+    /// status check keeps the C helper's success contract explicit.
+    fn inf_decimal_literal(&mut self, digits: &str) -> Operand {
+        self.support.need(Helper::Magnus);
+        self.support.need(Helper::Trap);
+        let n = self.temps;
+        self.temps += 1;
+        Operand::new(
+            format!(
+                "(__extension__ ({{ bool faber_ok{n} = false; faber_magnus faber_v{n} = \\
+                 faber_magnus_parse(faber_a, \"{digits}\", 10, &faber_ok{n}); \\
+                 if (!faber_ok{n}) faber_trap(\"invalid inf literal\"); faber_v{n}; }}))"
+            ),
+            Value::Inf,
+        )
+    }
+
+    /// Convert a bounded integer expression to the arena-backed carrier, or retain an existing
+    /// inf value unchanged. `value` must be integer-like; callers establish that before use.
+    pub(crate) fn magnus_value(&mut self, value: &Operand) -> String {
+        self.support.need(Helper::Magnus);
+        if value.value == Value::Inf {
+            value.text.clone()
+        } else {
+            format!(
+                "faber_magnus_from_i128(faber_a, (faber_i128)({}))",
+                value.text
+            )
+        }
+    }
+
+    /// Narrow an inf value to the emitter's i128 intermediate for a bounded store.
+    /// Values outside that intermediate fail explicitly rather than wrapping before the
+    /// destination's own width check runs.
+    pub(crate) fn magnus_exact(&mut self, value: &Operand) -> Operand {
+        self.support.need(Helper::Magnus);
+        Operand::new(
+            format!("faber_magnus_i128_or_trap({})", value.text),
+            Value::Exact,
+        )
+        .with_effect(value.effect)
     }
 
     /// A `d64` integer literal: an exact carrier at scale 0, not yet a checked store.
@@ -2214,6 +2802,7 @@ impl Emitter<'_> {
             // A stored decimal is a `faber_dec` pair at scale 8; a read is the
             // pair itself.
             Ty::Decimal => Operand::new(cell.to_owned(), Value::Decimal),
+            Ty::Inf => Operand::new(cell.to_owned(), Value::Inf),
             // A modular or saturating word reads widened like a sized integer,
             // but with no `int64_t` fast path: its arithmetic must stay exact
             // until the store reduces or clamps.
@@ -2290,9 +2879,11 @@ impl Emitter<'_> {
     /// Raw-bits complement is width-preserving and handled before integer promotion;
     /// other raw-bits unary operations reject. Integer negation and complement fold when
     /// known, otherwise use capped or modular-wide helpers rather than signed C overflow.
-    /// Decimal and float negation delegate to their carrier helpers. Logical negation
-    /// requires a truth carrier. All successful runtime forms preserve the operand effect;
-    /// bad carriers, unsupported bits operations, and out-of-cap integer folds reject.
+    /// An out-of-cap constant complement reaches the helper too, so the runner's run-time
+    /// `numerus overflow` is not converted into an emission refusal. Decimal and float negation
+    /// delegate to their carrier helpers. Logical negation requires a truth carrier. All
+    /// successful runtime forms preserve the operand effect; bad carriers and unsupported bits
+    /// operations reject.
     fn unary(&mut self, op: HirUnOp, operand: &HirExpression) -> Result<Operand, CodegenError> {
         let bits_width = operand
             .ty
@@ -2317,13 +2908,20 @@ impl Emitter<'_> {
         });
         let inner = self.expr(operand)?;
         if matches!(inner.value, Value::Vector(..)) {
-            return Err(unsupported("vector lane lift outside the C carrier subset"));
+            return self.vector_unary(op, operand, inner);
         }
         match op {
             HirUnOp::Neg if matches!(inner.value, Value::Float | Value::Float32) => {
                 Ok(Self::float_negate(&inner))
             }
             HirUnOp::Neg if inner.value == Value::Decimal => Ok(self.decimal_negate(&inner)),
+            HirUnOp::Neg if inner.value == Value::Inf => {
+                self.support.need(Helper::Magnus);
+                Ok(
+                    Operand::new(format!("faber_magnus_neg({})", inner.text), Value::Inf)
+                        .with_effect(inner.effect),
+                )
+            }
             HirUnOp::Neg if !inner.is_integer() => Err(unsupported("negation of a non-integer")),
             HirUnOp::Neg => {
                 if let Some(value) = inner.constant {
@@ -2366,7 +2964,12 @@ impl Emitter<'_> {
                     .with_effect(inner.effect));
                 }
                 if let Some(value) = inner.constant {
-                    return self.int(!value);
+                    let folded = !value;
+                    if (CAP_MIN..=CAP_MAX).contains(&folded) {
+                        return self.int(folded);
+                    }
+                    // The runner faults with `numerus overflow` while evaluating
+                    // an out-of-cap complement; preserve that run-time failure.
                 }
                 self.support.need(Helper::Bitwise);
                 Ok(
@@ -2383,6 +2986,7 @@ impl Emitter<'_> {
     /// `ty` is the optional analyzed result type, used for list results and modular mode.
     fn binary(
         &mut self,
+        expression_id: radix_hir::HirId,
         op: HirBinOp,
         left: &HirExpression,
         right: &HirExpression,
@@ -2461,11 +3065,19 @@ impl Emitter<'_> {
         } else {
             self.expr(right)?
         };
+        if matches!(l.value, Value::Matrix(..))
+            || matches!(r.value, Value::Matrix(..))
+            || (op == HirBinOp::TensorProduct
+                && matches!(l.value, Value::Vector(..))
+                && matches!(r.value, Value::Vector(..)))
+        {
+            return self.matrix_binary(op, ty, l, r);
+        }
         if matches!(l.value, Value::Tensor(_)) || matches!(r.value, Value::Tensor(_)) {
             return self.tensor_binary(op, left, right, l, r);
         }
         if matches!(l.value, Value::Vector(..)) || matches!(r.value, Value::Vector(..)) {
-            return Err(unsupported("vector lane lift outside the C carrier subset"));
+            return self.vector_binary(op, left, right, ty, l, r);
         }
         // `≈` / `≉` is tolerance equality over either family, never the C `==`
         // a float operand would make it.
@@ -2522,7 +3134,23 @@ impl Emitter<'_> {
         let modular = |t: Option<radix_types::TypeId>| {
             t.is_some_and(|t| matches!(classify(self.types, t), Ok(Ty::Modular(_))))
         };
-        let modular_origin = modular(ty) || modular(left.ty) || modular(right.ty);
+        let word_route = self.word_routes.get(&expression_id).copied();
+        let modular_result = modular(ty);
+        let modular_origin = modular_result
+            || match op {
+                HirBinOp::Div | HirBinOp::Mod => {
+                    word_route.is_some_and(|route| {
+                        matches!(route.policy, radix_hir::WordDivisionPolicy::Modular)
+                    }) || self.has_nested_modular_origin(left)
+                        || self.has_nested_modular_origin(right)
+                }
+                _ => {
+                    modular(left.ty)
+                        || modular(right.ty)
+                        || self.has_modular_origin(left)
+                        || self.has_modular_origin(right)
+                }
+            };
         let wide = self.modular_mode == ModularMode::PreserveWide && modular_origin;
         match op {
             HirBinOp::Add if l.value == Value::Text && r.value == Value::Text => self.concat(l, r),
@@ -2546,6 +3174,37 @@ impl Emitter<'_> {
             | HirBinOp::StrictNotEq => self.comparison(op, l, r),
             HirBinOp::And | HirBinOp::Or => Self::logical(op, &l, &r),
             other => Err(unsupported(binary_name(other))),
+        }
+    }
+
+    /// Whether an expression's arithmetic tree contains a modular-typed value.
+    /// An enclosing operator can have a widened ordinary type even though a nested
+    /// operand still originates from a wrapping word; stores must retain the wide path
+    /// through those parent operators as well. Calls, conversions, and unrelated compound
+    /// forms are boundaries unless their own result type is modular.
+    fn has_modular_origin(&self, expr: &HirExpression) -> bool {
+        if expr
+            .ty
+            .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Modular(_))))
+        {
+            return true;
+        }
+        self.has_nested_modular_origin(expr)
+    }
+
+    /// Search below an operand's root type for modular origins in its arithmetic tree.
+    /// A direct `/` or `%` operand is classified by its semantic `WordRouteFact`; this walk
+    /// preserves the older propagation for a modular value nested inside that operand.
+    fn has_nested_modular_origin(&self, expr: &HirExpression) -> bool {
+        let nested = |expr: &HirExpression| {
+            expr.ty
+                .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Modular(_))))
+                || self.has_nested_modular_origin(expr)
+        };
+        match &expr.kind {
+            HirExpressionKind::Binary(_, left, right) => nested(left) || nested(right),
+            HirExpressionKind::Unary(_, operand) => nested(operand),
+            _ => false,
         }
     }
 
@@ -2707,11 +3366,12 @@ impl Emitter<'_> {
     }
 
     /// Fold integer arithmetic when both values are known, otherwise select runtime helpers.
-    /// `wide` selects modular intermediate helpers only on the runtime path; folded results
-    /// still pass through `int` and its cap. With two constants, an `i128` overflow and a
-    /// result outside the cap reject, while a constant zero divisor reaches the runtime
-    /// helper and faults as the runner does. Both operands must be integer carriers;
-    /// earlier dispatch owns text concatenation, decimal operations, and float arithmetic.
+    /// `wide` selects modular intermediate helpers on the runtime path; folded results
+    /// still pass through `int` and its cap. With two constants, an `i128` overflow or
+    /// result outside the cap goes through the runtime helper (and faults there for plain
+    /// numerus); a zero divisor also reaches its runner-matching helper. Both operands must
+    /// be integer carriers; earlier dispatch owns text concatenation, decimal operations,
+    /// and float arithmetic.
     fn arithmetic(
         &mut self,
         op: HirBinOp,
@@ -2721,6 +3381,26 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         if !l.is_integer() || !r.is_integer() {
             return Err(unsupported("arithmetic on text or a boolean"));
+        }
+        if l.value == Value::Inf || r.value == Value::Inf {
+            let name = match op {
+                HirBinOp::Add => "faber_magnus_add",
+                HirBinOp::Sub => "faber_magnus_sub",
+                HirBinOp::Mul => "faber_magnus_mul",
+                other => return Err(unsupported(binary_name(other))),
+            };
+            let effect = l.effect || r.effect;
+            let mut operands = [l, r];
+            let prelude = self.sequence(&mut operands)?;
+            let [left, right] = operands;
+            let left = self.magnus_value(&left);
+            let right = self.magnus_value(&right);
+            self.support.need(Helper::Magnus);
+            return Ok(Operand::new(
+                wrap(&prelude, &format!("{name}(faber_a, {left}, {right})")),
+                Value::Inf,
+            )
+            .with_effect(effect));
         }
         let (fold, helper, name): (Fold, Helper, &str) = match op {
             HirBinOp::Add => (i128::checked_add, Helper::Add, "faber_add"),
@@ -2752,10 +3432,12 @@ impl Emitter<'_> {
             return self.runtime_arithmetic(op, helper, name, l, r, wide);
         }
         match fold(a, b) {
-            Some(value) => self.int(value),
-            None => Err(unsupported(
-                "integer constant beyond the 64-bit representation cap",
-            )),
+            Some(value) if (CAP_MIN..=CAP_MAX).contains(&value) => self.int(value),
+            // The runner evaluates an exact overflow and faults with
+            // `numerus overflow`; folding must not turn that run-time behavior
+            // into an emission refusal. This also preserves the modular-wide
+            // path, where a later wrapping store may still produce a value.
+            _ => self.runtime_arithmetic(op, helper, name, l, r, wide),
         }
     }
 
@@ -2817,6 +3499,26 @@ impl Emitter<'_> {
         mut l: Operand,
         mut r: Operand,
     ) -> Result<Operand, CodegenError> {
+        if l.value == Value::Inf || r.value == Value::Inf {
+            if !l.is_integer() || !r.is_integer() {
+                return Err(unsupported("approximate equality between inf and float"));
+            }
+            let effect = l.effect || r.effect;
+            let mut operands = [l, r];
+            let prelude = self.sequence(&mut operands)?;
+            let [l, r] = operands;
+            let left = self.magnus_value(&l);
+            let right = self.magnus_value(&r);
+            self.support.need(Helper::Magnus);
+            self.support.need(Helper::Approx);
+            let call = format!("faber_magnus_approx(faber_a, {left}, {right})");
+            let text = if op == HirBinOp::FuzzyNotEq {
+                format!("(!{call})")
+            } else {
+                call
+            };
+            return Ok(Operand::new(wrap(&prelude, &text), Value::Truth).with_effect(effect));
+        }
         let is_float = |value: Value| matches!(value, Value::Float | Value::Float32);
         let name = if l.is_integer() && r.is_integer() {
             "faber_approx_int"
@@ -2865,9 +3567,10 @@ impl Emitter<'_> {
     /// Bitwise `∧ ∨ ⊻` and the shifts `⇐ ⇒`. All of them are exact and
     /// range-checked on the ordinary integer path, so there is no `int64_t` fast path:
     /// two's complement on the exact window can leave the cap. `wide` selects modular
-    /// runtime helpers; a constant pair still folds through the capped backstop. Failed
-    /// folds reject at emission time; dynamic bad counts and out-of-cap ordinary results
-    /// trap in runtime helpers. Non-integer carriers and unrelated operators reject.
+    /// runtime helpers; a constant pair still folds through the capped backstop. A shift
+    /// pair the folder cannot represent reaches the helper and keeps the runner's run-time
+    /// fault; dynamic bad counts and out-of-cap ordinary results trap there too. Non-integer
+    /// carriers and unrelated operators reject.
     fn bitwise(
         &mut self,
         op: HirBinOp,
@@ -3007,6 +3710,10 @@ impl Emitter<'_> {
     /// Rejects any exact constant rather than emitting a fit check for it; this path
     /// expects dynamic exact intermediates. Dynamic overflow is a generated runtime trap.
     pub(crate) fn fit(&mut self, value: Operand) -> Result<Operand, CodegenError> {
+        if value.value == Value::Inf {
+            let exact = self.magnus_exact(&value);
+            return self.fit(exact);
+        }
         if value.value != Value::Exact {
             return Ok(value);
         }
@@ -3149,6 +3856,11 @@ impl Emitter<'_> {
         // read as unsigned: exactly what `strcmp` compares.
         let body = if text_pair {
             format!("(strcmp({}, {}) {glyph} 0)", l.text, r.text)
+        } else if l.value == Value::Inf || r.value == Value::Inf {
+            self.support.need(Helper::Magnus);
+            let left = self.magnus_value(&l);
+            let right = self.magnus_value(&r);
+            format!("(faber_magnus_cmp({left}, {right}) {glyph} 0)")
         } else if truth_pair
             || (l.constant.is_some() && r.constant.is_some())
             || !Self::negative_constant(&l, &r)
@@ -3207,7 +3919,7 @@ impl Emitter<'_> {
         site: &HirStoreSite,
     ) -> Result<Operand, CodegenError> {
         let class = classify(self.types, slot)?;
-        let value = self.expr(source)?;
+        let value = self.store_source(source, class)?;
         self.store(value, class, site)
     }
 
@@ -3236,12 +3948,17 @@ impl Emitter<'_> {
         match (class, value.value) {
             (Ty::Regex, Value::Regex)
             | (Ty::Match, Value::Match)
-            | (Ty::Int, Value::Int)
-            | (Ty::Char, Value::Int)
+            | (Ty::Int | Ty::Char, Value::Int)
             | (Ty::Text, Value::Text)
             | (Ty::Bool, Value::Truth)
             | (Ty::Float, Value::Float)
-            | (Ty::Float32, Value::Float32) => Ok(value),
+            | (Ty::Float32, Value::Float32)
+            | (Ty::Inf, Value::Inf) => Ok(value),
+            (Ty::Inf, Value::Int | Value::Exact) => {
+                let effect = value.effect;
+                let text = self.magnus_value(&value);
+                Ok(Operand::new(text, Value::Inf).with_effect(effect))
+            }
             // A store across the two float widths is the C cast: `f32`
             // narrows, `float` widens.
             (Ty::Float32, Value::Float) => Ok(Operand::new(
@@ -3260,6 +3977,11 @@ impl Emitter<'_> {
             {
                 Ok(value)
             }
+            (Ty::Matrix(slot, rows, columns), Value::Matrix(elem, source_rows, source_columns))
+                if slot == elem && rows == source_rows && columns == source_columns =>
+            {
+                Ok(value)
+            }
             (Ty::List(slot), Value::List(elem)) if slot == elem => Ok(value),
             (Ty::Genus(slot), Value::Genus(genus)) if slot == genus => Ok(value),
             (Ty::Int, Value::Exact) => {
@@ -3267,9 +3989,42 @@ impl Emitter<'_> {
                 let text = self.store_exact(&value, &at);
                 Ok(Operand::new(text, Value::Int).with_effect(value.effect))
             }
+            (Ty::Int, Value::Inf) => {
+                self.support.need(Helper::Magnus);
+                let at = self.text_literal(&self.store_position(site))?;
+                let low = i128::from(i64::MIN);
+                let high = i128::from(i64::MAX);
+                Ok(Operand::new(
+                    format!(
+                        "((int64_t)faber_magnus_store(faber_a, {}, {}, {}, \"i64\", {at}))",
+                        value.text,
+                        crate::conversio::bound_text(low),
+                        crate::conversio::bound_text(high),
+                    ),
+                    Value::Int,
+                )
+                .with_effect(value.effect))
+            }
             (Ty::Sized(width), Value::Int | Value::Exact) => {
                 let at = self.text_literal(&self.store_position(site))?;
                 Ok(self.store_sized(&value, width, &at))
+            }
+            (Ty::Sized(width), Value::Inf) => {
+                self.support.need(Helper::Magnus);
+                let at = self.text_literal(&self.store_position(site))?;
+                let (low, high) = width.range();
+                let c_type = width.c_type();
+                Ok(Operand::new(
+                    format!(
+                        "(({c_type})faber_magnus_store(faber_a, {}, {}, {}, \"{}\", {at}))",
+                        value.text,
+                        crate::conversio::bound_text(low),
+                        crate::conversio::bound_text(high),
+                        width.marker(),
+                    ),
+                    Value::from(Ty::Sized(width)),
+                )
+                .with_effect(value.effect))
             }
             (Ty::Bits(width), Value::Int | Value::Exact) => Self::store_bits(&value, width),
             // A modular word reduces modulo 2^W at the store; a saturating
@@ -3277,8 +4032,32 @@ impl Emitter<'_> {
             (Ty::Modular(width), Value::Int | Value::Exact) => {
                 Ok(self.store_word(&value, Ty::Modular(width), "wrapping", width))
             }
+            (Ty::Modular(width), Value::Inf) => {
+                self.support.need(Helper::Magnus);
+                let reduced = Operand::new(
+                    format!("faber_magnus_mod({}, {})", value.text, width.bits()),
+                    Value::Exact,
+                )
+                .with_effect(value.effect);
+                Ok(self.store_word(&reduced, Ty::Modular(width), "wrapping", width))
+            }
             (Ty::Saturating(width), Value::Int | Value::Exact) => {
                 Ok(self.store_word(&value, Ty::Saturating(width), "saturating", width))
+            }
+            (Ty::Saturating(width), Value::Inf) => {
+                self.support.need(Helper::Magnus);
+                let (low, high) = width.range();
+                let clamped = Operand::new(
+                    format!(
+                        "faber_magnus_clamp({}, {}, {})",
+                        value.text,
+                        crate::conversio::bound_text(low),
+                        crate::conversio::bound_text(high)
+                    ),
+                    Value::Exact,
+                )
+                .with_effect(value.effect);
+                Ok(self.store_word(&clamped, Ty::Saturating(width), "saturating", width))
             }
             (Ty::Opt(slot), Value::Opt(inner)) if slot == inner => Ok(value),
             (Ty::Opt(inner), form) if form == Value::from(inner.ty()) => {
@@ -3301,6 +4080,97 @@ impl Emitter<'_> {
             }
             _ => Err(unsupported("conversion between value classes")),
         }
+    }
+
+    /// Emit a flat tensor arg-extremum scan for the scalar C route. NaNs lose to
+    /// every number, all-NaN input keeps index zero, and strict comparisons preserve
+    /// the first index on ties. The optional result carrier handles a possibly empty
+    /// source; rank-one nonempty source types use a plain integer result.
+    fn tensor_arg_extremum_reduction(
+        &mut self,
+        expression: &HirExpression,
+    ) -> Result<Operand, CodegenError> {
+        let HirExpressionKind::Reduction {
+            op,
+            source,
+            coordinates,
+            group,
+            filum,
+            binding,
+            body,
+            identity,
+            ..
+        } = &expression.kind
+        else {
+            return Err(unsupported("tensor arg-extremum outside its reduction"));
+        };
+        if !matches!(
+            op,
+            radix_hir::HirReductionOp::ArgMax | radix_hir::HirReductionOp::ArgMin
+        ) || !coordinates.is_empty()
+            || group.is_some()
+            || filum.is_some()
+            || binding.is_some()
+            || body.is_some()
+            || identity.is_some()
+        {
+            return Err(unsupported("tensor arg-extremum outside the flat C subset"));
+        }
+        let mut tensor = self.expr(source)?;
+        let Value::Tensor(elem @ (TensorElem::Float | TensorElem::Float32)) = tensor.value else {
+            return Err(unsupported("tensor arg-extremum outside f32/f64"));
+        };
+        let result = expression
+            .ty
+            .map(|ty| classify(self.types, ty))
+            .transpose()?
+            .ok_or_else(|| unsupported("tensor arg-extremum without a result type"))?;
+        let optional = match result {
+            Ty::Int => false,
+            Ty::Opt(Inner::Int) => true,
+            _ => {
+                return Err(unsupported(
+                    "tensor arg-extremum result outside integer index",
+                ));
+            }
+        };
+
+        self.support.need(Helper::Tensor(elem.family()));
+        self.support.need_ints();
+        self.need_class(Ty::Tensor(elem));
+        if optional {
+            self.need_class(Ty::Opt(Inner::Int));
+        }
+        let prelude = self.bind(&mut tensor)?;
+        let n = self.temps;
+        self.temps += 1;
+        let found = format!("faber_found{n}");
+        let winner = format!("faber_winner{n}");
+        let index = format!("faber_index{n}");
+        let candidate = format!("faber_candidate{n}");
+        let best = format!("faber_best{n}");
+        let operator = if *op == radix_hir::HirReductionOp::ArgMax {
+            ">"
+        } else {
+            "<"
+        };
+        let text = format!(
+            "(__extension__ ({{ bool {found} = false; int64_t {winner} = 0; {cell} {best} = 0; for (size_t {index} = 0; {index} < {tensor}.storage->length; ++{index}) {{ {cell} {candidate} = {tensor}.storage->data[{index}]; if (!{found} || (isnan({best}) ? !isnan({candidate}) : (!isnan({candidate}) && {candidate} {operator} {best}))) {{ {found} = true; {winner} = (int64_t){index}; {best} = {candidate}; }} }} {result}; }}))",
+            cell = elem.c_type(),
+            tensor = tensor.text,
+            result = if optional {
+                format!("((faber_opt_i64){{{found}, {winner}}})")
+            } else {
+                winner.clone()
+            }
+        );
+        let text = crate::expr::wrap(&prelude, &text);
+        let value = if optional {
+            Value::Opt(Inner::Int)
+        } else {
+            Value::Int
+        };
+        Ok(Operand::new(text, value).with_effect(true))
     }
 
     /// Emit the C-supported scalar range-sum reduction. Its term is evaluated once per
@@ -3471,8 +4341,46 @@ impl Emitter<'_> {
     /// recursive optional settling can propagate the same errors. Dynamic fit failures
     /// become runtime traps rather than emission errors.
     pub(crate) fn settle(&mut self, value: Operand, class: Ty) -> Result<Operand, CodegenError> {
+        if value.value == Value::Inf {
+            match class {
+                Ty::Modular(width) => {
+                    self.support.need(Helper::Magnus);
+                    let reduced = Operand::new(
+                        format!("faber_magnus_mod({}, {})", value.text, width.bits()),
+                        Value::Exact,
+                    )
+                    .with_effect(value.effect);
+                    return self.settle(reduced, class);
+                }
+                Ty::Saturating(width) => {
+                    self.support.need(Helper::Magnus);
+                    let (low, high) = width.range();
+                    let clamped = Operand::new(
+                        format!(
+                            "faber_magnus_clamp({}, {}, {})",
+                            value.text,
+                            crate::conversio::bound_text(low),
+                            crate::conversio::bound_text(high)
+                        ),
+                        Value::Exact,
+                    )
+                    .with_effect(value.effect);
+                    return self.settle(clamped, class);
+                }
+                Ty::Int | Ty::Sized(_) | Ty::Bits(_) => {
+                    let exact = self.magnus_exact(&value);
+                    return self.settle(exact, class);
+                }
+                _ => {}
+            }
+        }
         match class {
             Ty::Int => self.fit(value),
+            Ty::Inf if value.value == Value::Inf => Ok(value),
+            Ty::Inf if matches!(value.value, Value::Int | Value::Exact) => {
+                let text = self.magnus_value(&value);
+                Ok(Operand::new(text, Value::Inf).with_effect(value.effect))
+            }
             Ty::Sized(width) => {
                 let integer = matches!(value.value, Value::Int | Value::Exact);
                 let (low, high) = width.range();
@@ -3566,6 +4474,11 @@ impl Emitter<'_> {
                 .with_effect(value.effect)),
                 _ => Ok(value),
             },
+            Ty::Matrix(element, rows, columns)
+                if value.value == Value::Matrix(element, rows, columns) =>
+            {
+                Ok(value)
+            }
             Ty::Vector(element, width) if value.value == Value::Vector(element, width) => Ok(value),
             _ => Ok(value),
         }

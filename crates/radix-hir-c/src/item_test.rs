@@ -56,14 +56,14 @@ fn unreferenced_async_and_promissum_declarations_do_not_block_an_executable() {
 }
 
 #[test]
-fn a_referenced_async_function_still_has_a_named_c_refusal() {
+fn a_future_value_is_not_confused_with_an_awaited_result() {
     let construct = rejected_construct(
         "async_call.fab",
         &crate::test_support::inline(
             "fn compute() async → int {\n    return 7\n}\nmain {\n    let promise<int> result ← compute()\n}",
         ),
     );
-    assert_eq!(construct, "async or generator function");
+    assert_eq!(construct, "async or generator type");
 }
 
 #[test]

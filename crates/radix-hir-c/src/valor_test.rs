@@ -40,6 +40,88 @@ fn a_byte_list_boxes_each_unsigned_byte_as_dynamic_integer() {
 }
 
 #[test]
+fn genus_decode_uses_only_json_nomen_for_wire_keys() {
+    let code = emitted_latin_source(
+        r#"@ json
+genus Payload {
+    @ meta { nomen = "wrong" }
+    @ json { nomen = "right" }
+    varia textus value
+}
+
+incipit {
+    sit json doc ← { "right": "ok" }
+    sit Payload decoded ← doc ↦ Payload
+    nota decoded.value
+}"#,
+    );
+    assert!(code.contains("faber_valor_tabula_get"), "{code}");
+    assert!(code.contains("\"right\""), "{code}");
+    assert!(!code.contains("\"wrong\""), "{code}");
+    assert!(code.contains("faber_valor_textus_text"), "{code}");
+    assert_eq!(crate::test_support::run_c_code(&code), "ok\n");
+}
+
+#[test]
+fn valor_to_genus_fills_missing_primitive_fields_with_natural_defaults() {
+    let code = emitted_latin_source(
+        r#"@ json
+genus Payload {
+    varia textus id
+    varia numerus count
+    varia bivalens ok
+}
+
+incipit {
+    sit valor wide ← { "id": "p1" } ↦ valor
+    sit Payload decoded ← wide ↦ Payload
+    nota decoded.count
+    nota decoded.ok
+}"#,
+    );
+    assert!(code.contains("faber_valor_tabula_get"), "{code}");
+    assert!(code.contains("faber_valor_numerus_i64"), "{code}");
+    assert!(code.contains("faber_valor_bivalens_bool"), "{code}");
+    assert!(code.contains("m_count = INT64_C(0)"), "{code}");
+    assert!(code.contains("m_ok = false"), "{code}");
+    assert_eq!(crate::test_support::run_c_code(&code), "0\nfalsum\n");
+}
+
+#[test]
+fn valor_to_instans_uses_recoverable_parser_and_error_channel() {
+    let recovery = emitted_latin_source(
+        r#"functio parse(valor v, instans epoch) → instans {
+    redde v ↦ instans ⊥ epoch
+}
+incipit {
+    sit instans epoch ← "1970-01-01T00:00:00Z" ↦ instans
+    sit valor bad ← "not-a-datetime"
+    parse(bad, epoch)
+}"#,
+    );
+    assert!(
+        recovery.contains("faber_instans_try_from_valor("),
+        "{recovery}"
+    );
+    assert!(
+        recovery.contains("if (!faber_instans_try_from_valor"),
+        "{recovery}"
+    );
+    assert!(recovery.contains("= p_epoch;"), "{recovery}");
+
+    let failable = emitted_latin_source(
+        r#"functio parse(valor v) → instans ⇥ textus {
+    redde v ↦ instans
+}"#,
+    );
+    assert!(
+        failable.contains("faber_instans_try_from_valor("),
+        "{failable}"
+    );
+    assert!(failable.contains("faber_fail"), "{failable}");
+}
+
+#[test]
 fn scalar_dynamic_extraction_checks_the_tag_instead_of_parsing_text() {
     let code = emitted_latin_source(
         "incipit {\n    sit valor dynamicText ← \"5\"\n    nota dynamicText ↦ numerus ⊥ 0\n}",

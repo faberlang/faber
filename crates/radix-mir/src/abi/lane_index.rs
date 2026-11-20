@@ -552,6 +552,26 @@ impl<'a> LaneIndexProof<'a> {
         guards
     }
 
+    /// The proven per-axis coordinates of `index` into `tensor`, in declaration order.
+    ///
+    /// `Some` only when `index` is the exact row-major recombination of its coordinates over the
+    /// tensor's own extents and [`Self::index_guards`] needs no check for it, so every returned
+    /// coordinate lies in `[0, extent)` of its axis. A view resolver uses them in place of
+    /// recovering the coordinates from the flat index by division.
+    #[must_use]
+    pub(crate) fn proven_coordinates(
+        &self,
+        tensor: MirLocalId,
+        index: &MirOperand,
+    ) -> Option<Vec<MirOperand>> {
+        let dims = self.tensor_dims(tensor)?;
+        let axes = self.coordinates(index, &dims)?;
+        if !self.index_guards(tensor, index, false).is_empty() {
+            return None;
+        }
+        Some(axes.into_iter().map(|(coordinate, _)| coordinate).collect())
+    }
+
     /// Recover declaration-order coordinates from `index` for the tensor dimensions `dims`.
     ///
     /// Each result pairs a coordinate with its recombination extent operand; axis zero uses

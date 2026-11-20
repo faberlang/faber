@@ -1,12 +1,8 @@
-use super::super::selected_cases_inherit_group_noop;
-use super::{
-    judge_run_output, judge_stale_build_pin, judge_unexecuted_pin, roundtrip_summary_status,
-};
+use super::judge_run_output;
 use crate::commands::corpus::fixture::Fixture;
-use crate::commands::corpus::selection::{Selectors, select};
+use crate::commands::corpus::summary_status;
 use crate::commands::corpus::{
-    CASE_TIMEOUT_SECS, Case, Expected, Outcome, RawExpected, TargetExpectation,
-    judge_reject_tokens, load_suite,
+    CASE_TIMEOUT_SECS, Case, Expected, Outcome, TargetExpectation, judge_reject_tokens, load_suite,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -20,7 +16,6 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
         id: "case".to_owned(),
         category: None,
         domain: None,
-        inherits_suite_group_not_applicable: false,
         dir: PathBuf::new(),
         input: PathBuf::new(),
         args: Vec::new(),
@@ -30,19 +25,14 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
         target: TargetExpectation {
             outcome,
             phase: phase.map(str::to_owned),
-            failure_kind: None,
-            observed_exit: None,
             args: None,
             device_mode: None,
-            diagnostic_contains: Some("fragment".to_owned()),
             reason: None,
-            expect: None,
             timeout_secs: None,
-            known_fail_why: None,
             rejects: false,
             reject_tokens: Vec::new(),
         },
-        timeout: Duration::from_secs(1),
+        timeout: Duration::from_secs(CASE_TIMEOUT_SECS),
         has_tests: false,
         test_only: false,
     }
@@ -65,87 +55,28 @@ fn run_output(code: i32, stdout: &str, stderr: &str) -> Output {
 }
 
 #[test]
-fn roundtrip_all_not_applicable_product_cases_are_a_successful_noop() {
-    assert_eq!(roundtrip_summary_status(3, 0, 0, 3, 0, true), "pass");
+fn roundtrip_all_not_applicable_cases_are_reported_without_claiming_a_pass() {
+    assert_eq!(summary_status(0, 0, 0), "no-applicable-cases");
 }
 
 #[test]
 fn roundtrip_group_noop_does_not_authorize_selected_individual_not_applicable_pins() {
-    let suite = tempfile::tempdir().expect("suite directory");
-    let cases = suite.path().join("cases");
-    let inherited = cases.join("inherited");
-    let overridden = cases.join("overridden");
-    fs::create_dir_all(&inherited).expect("inherited case directory");
-    fs::create_dir_all(&overridden).expect("overridden case directory");
-    fs::write(
-        suite.path().join("corpus.toml"),
-        "version = 1\ncases_dir = \"cases\"\ngroup = \"product\"\n\
-         [targets.roundtrip]\nmode = \"roundtrip\"\n\
-         [expectations.product.roundtrip]\noutcome = \"not-applicable\"\nreason = \"product input\"\n",
-    )
-    .expect("suite manifest");
-    fs::write(inherited.join("main.fab"), "main {}\n").expect("inherited source");
-    fs::write(
-        overridden.join("case.toml"),
-        "version = 1\ngroup = \"other\"\ninput = \"main.fab\"\
-         \n[targets.roundtrip]\noutcome = \"not-applicable\"\nreason = \"case pin\"\n",
-    )
-    .expect("overridden case manifest");
-    fs::write(overridden.join("main.fab"), "main {}\n").expect("overridden source");
-
-    let loaded = load_suite(suite.path(), "roundtrip")
-        .unwrap_or_else(|error| panic!("suite loads: {}", error.message));
-    assert!(
-        loaded
-            .cases
-            .iter()
-            .find(|case| case.id == "inherited/main.fab")
-            .is_some_and(|case| case.inherits_suite_group_not_applicable)
-    );
-    assert!(
-        loaded
-            .cases
-            .iter()
-            .find(|case| case.id == "overridden")
-            .is_some_and(|case| !case.inherits_suite_group_not_applicable)
-    );
-    let selected = select(
-        loaded.cases,
-        loaded.domains.as_ref(),
-        &Selectors {
-            cases: vec!["overridden".to_owned()],
-            ..Selectors::default()
-        },
-    )
-    .unwrap_or_else(|error| match error {
-        super::super::selection::SelectionError::Usage(message)
-        | super::super::selection::SelectionError::Empty(message) => {
-            panic!("overridden case selection: {message}")
-        }
-    });
-    assert_eq!(selected.len(), 1);
-    assert!(matches!(selected[0].target.outcome, Outcome::NotApplicable));
-    let authorized =
-        selected_cases_inherit_group_noop(loaded.group_target_not_applicable, &selected);
-    assert_eq!(
-        roundtrip_summary_status(1, 0, 0, 1, 0, authorized),
-        "no-applicable-cases",
-        "the suite default group must not authorize a case that overrides it and supplies its own N/A pin"
-    );
+    let suite = tempfile::tempdir().expect("suite");
+    fs::write(suite.path().join("main.fab"), "main {}\n").expect("case");
+    fs::write(suite.path().join("corpus.toml"), "version = 1\ncases_dir = '.'\n[expectations.product.roundtrip]\noutcome = 'not-applicable'\nreason = 'product input'\n").expect("manifest");
+    let error = load_suite(suite.path(), "roundtrip")
+        .err()
+        .expect("groups cannot pin applicability");
+    let message = error.message;
+    assert!(message.contains("expectations"), "{message}");
 }
 
 #[test]
 fn roundtrip_empty_or_failing_selections_do_not_pass_as_noops() {
-    assert_eq!(
-        roundtrip_summary_status(1, 0, 0, 1, 0, false),
-        "no-applicable-cases"
-    );
-    assert_eq!(
-        roundtrip_summary_status(0, 0, 0, 0, 0, true),
-        "no-applicable-cases"
-    );
-    assert_eq!(roundtrip_summary_status(2, 0, 0, 1, 1, true), "fail");
-    assert_eq!(roundtrip_summary_status(2, 1, 0, 1, 0, true), "pass");
+    assert_eq!(summary_status(0, 0, 0), "no-applicable-cases");
+    assert_eq!(summary_status(0, 0, 1), "fail");
+    assert_eq!(summary_status(1, 0, 0), "pass");
+    assert_eq!(summary_status(0, 1, 0), "pass");
 }
 
 #[cfg(all(feature = "hir-go", feature = "hir-rust"))]
@@ -178,12 +109,12 @@ fn header_diagnostics_without_a_known_result_row_rejects_external_and_rust() {
     let refusal = exited(65, "error[SEM001:unknown_identifier] unknown identifier\n");
     assert_eq!(
         super::judge_api_emit_failure(&external.cases[0], "error[SEM001:unknown_identifier]"),
-        ("rejected", None),
+        ("refused", Some("SEM001:unknown_identifier".to_owned())),
         "the external API judge honors the resolved header oracle"
     );
     assert_eq!(
         judge_reject_tokens(&rust.cases[0], &refusal),
-        Some(("rejected", None)),
+        Some(("refused", Some("SEM001:unknown_identifier".to_owned()))),
         "the rust emit judge honors the same header oracle"
     );
 }
@@ -205,11 +136,8 @@ fn external_timeout_pin_holds_for_a_loop_and_becomes_stale_when_it_finishes() {
         source: &source,
         artifact: &artifact,
     };
-    let mut pinned = case(Outcome::KnownFail, Some("run"));
-    pinned.target.failure_kind = Some("timeout".to_owned());
-    pinned.target.diagnostic_contains = None;
+    let mut pinned = case(Outcome::Rejects, Some("run"));
     pinned.target.timeout_secs = Some(1);
-    pinned.target.known_fail_why = Some("map updates are slow in the runtime".to_owned());
     pinned.timeout = Duration::from_secs(1);
 
     let run = run_command_with_error(
@@ -227,8 +155,8 @@ fn external_timeout_pin_holds_for_a_loop_and_becomes_stale_when_it_finishes() {
     assert!(error.timed_out);
     let mut row = result(&pinned, "test", "fail", "run", None, None, Instant::now());
     record_run_error(&pinned, error, &mut row);
-    assert_eq!(row["status"], "expected-fail");
-    assert_eq!(row["reason"], "map updates are slow in the runtime");
+    assert_eq!(row["status"], "fail");
+    assert!(row["reason"].as_str().expect("timeout").contains("timeout"));
 
     let (_, output) = run_command_with_error(
         &["/bin/sh".to_owned(), "-c".to_owned(), "exit 0".to_owned()],
@@ -237,20 +165,23 @@ fn external_timeout_pin_holds_for_a_loop_and_becomes_stale_when_it_finishes() {
         None,
         pinned.timeout,
     )
-    .expect("the program completes within the pin's run bound");
-    let (status, reason) = super::judge_phase(&pinned, "run", &output);
-    assert_eq!(status, "fail");
-    assert_eq!(
-        reason.as_deref(),
-        Some("unexpected pass; update target expectation")
-    );
+    .expect("completed child");
+    pinned.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: true,
+    });
+    assert_eq!(super::judge_phase(&pinned, "run", &output), ("pass", None));
 
     let no_timeout = RecipeCommandError {
         reason: "timeout: test did not finish within 1s".to_owned(),
         timed_out: true,
     };
-    let mut unpinned = case(Outcome::Pass, Some("run"));
-    unpinned.target.diagnostic_contains = None;
+    let unpinned = case(Outcome::Pass, Some("run"));
     let mut failure = result(&unpinned, "test", "fail", "run", None, None, Instant::now());
     record_run_error(&unpinned, no_timeout, &mut failure);
     assert_eq!(failure["status"], "fail");
@@ -258,10 +189,8 @@ fn external_timeout_pin_holds_for_a_loop_and_becomes_stale_when_it_finishes() {
 
 #[test]
 fn known_exit_mismatch_pins_require_observed_exit_and_diagnostic() {
-    let mut pinned = case(Outcome::KnownFail, Some("run"));
-    pinned.target.failure_kind = Some("exit-mismatch".to_owned());
-    pinned.target.observed_exit = Some(1);
-    pinned.expect = Some(Expected {
+    let mut case = case(Outcome::Pass, None);
+    case.expect = Some(Expected {
         exit: 66,
         exit_nonzero: false,
         stdout: Some(Fixture::text("before\n")),
@@ -270,40 +199,31 @@ fn known_exit_mismatch_pins_require_observed_exit_and_diagnostic() {
         stderr_contains: Some("error: unhandled error".to_owned()),
         check_only: false,
     });
-
     assert_eq!(
-        super::super::judge_known_run_kind(
-            &pinned,
-            &run_output(1, "before\n", "error: unhandled error\n")
+        super::judge_run_output(
+            &case,
+            &run_output(66, "before\n", "error: unhandled error\n")
         ),
-        Some(("expected-fail", None))
+        ("pass", None)
     );
-
-    let (status, reason) = super::super::judge_known_run_kind(
-        &pinned,
-        &run_output(2, "before\n", "error: unhandled error\n"),
-    )
-    .expect("exit-mismatch pin is judged");
-    assert_eq!(status, "fail");
-    assert!(
-        reason
-            .expect("reason")
-            .contains("known observed exit changed")
+    for exit in [0, 1, 2] {
+        let (status, reason) = super::judge_run_output(
+            &case,
+            &run_output(exit, "before\n", "error: unhandled error\n"),
+        );
+        assert_eq!(status, "fail");
+        assert!(reason.expect("exit").contains("exit mismatch"));
+    }
+    assert_eq!(
+        super::judge_run_output(&case, &run_output(66, "before\n", "different trap\n")),
+        ("fail", Some("stderr diagnostic mismatch".to_owned()))
     );
-
-    let (status, reason) =
-        super::super::judge_known_run_kind(&pinned, &run_output(1, "before\n", "different trap\n"))
-            .expect("exit-mismatch pin is judged");
-    assert_eq!(status, "fail");
-    assert_eq!(reason.as_deref(), Some("stderr diagnostic mismatch"));
 }
 
 #[test]
 fn sanitizer_stderr_never_holds_known_run_pin() {
-    let mut pinned = case(Outcome::KnownFail, Some("run"));
-    pinned.target.failure_kind = Some("exit-mismatch".to_owned());
-    pinned.target.observed_exit = Some(1);
-    pinned.expect = Some(Expected {
+    let mut case = case(Outcome::Pass, None);
+    case.expect = Some(Expected {
         exit: 66,
         exit_nonzero: false,
         stdout: Some(Fixture::text("before\n")),
@@ -312,99 +232,107 @@ fn sanitizer_stderr_never_holds_known_run_pin() {
         stderr_contains: Some("error: unhandled error".to_owned()),
         check_only: false,
     });
-
     for marker in [
         "runtime error: signed integer overflow",
         "ERROR: AddressSanitizer: heap-use-after-free",
         "AddressSanitizer:DEADLYSIGNAL",
     ] {
         let stderr = format!("error: unhandled error\n{marker}\n");
-        let (status, reason) =
-            super::super::judge_known_run_kind(&pinned, &run_output(1, "before\n", &stderr))
-                .expect("exit-mismatch pin is judged");
-        assert_eq!(status, "fail", "{marker}");
-        assert_eq!(reason.as_deref(), Some("sanitizer report on stderr"));
+        assert_eq!(
+            super::judge_run_output(&case, &run_output(66, "before\n", &stderr)),
+            ("fail", Some("sanitizer report on stderr".to_owned())),
+            "{marker}"
+        );
     }
-
-    let mut diagnostic_pin = case(Outcome::KnownFail, Some("run"));
-    diagnostic_pin.target.diagnostic_contains = Some("expected trap".to_owned());
-    let (status, reason) = super::super::judge_known_run_kind(
-        &diagnostic_pin,
-        &run_output(1, "", "expected trap\nruntime error: UB\n"),
-    )
-    .expect("diagnostic run pin rejects sanitizer output too");
-    assert_eq!(status, "fail");
-    assert_eq!(reason.as_deref(), Some("sanitizer report on stderr"));
 }
 
 #[test]
-fn known_fail_pinned_past_the_executed_phase_stays_a_known_fail() {
-    let run_pin = case(Outcome::KnownFail, Some("run"));
-    let (status, reason) = judge_unexecuted_pin(&run_pin, "build").expect("run pin is unexecuted");
-    assert_eq!(status, "expected-fail");
-    assert!(reason.contains("run phase") && reason.contains("build"));
-    assert!(judge_unexecuted_pin(&run_pin, "emit").is_some());
-    assert!(judge_unexecuted_pin(&run_pin, "run").is_none());
-    assert!(judge_unexecuted_pin(&case(Outcome::KnownFail, Some("build")), "emit").is_some());
-    assert!(judge_unexecuted_pin(&case(Outcome::KnownFail, Some("build")), "build").is_none());
-    assert!(judge_unexecuted_pin(&case(Outcome::KnownFail, Some("emit")), "emit").is_none());
-    assert!(judge_unexecuted_pin(&case(Outcome::Pass, Some("run")), "emit").is_none());
-    assert!(judge_unexecuted_pin(&case(Outcome::KnownFail, None), "emit").is_none());
+fn emit_and_build_modes_do_not_claim_to_judge_runtime_output() {
+    let mut case = case(Outcome::Pass, None);
+    case.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: Some(Fixture::text("right\n")),
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: false,
+    });
+    for phase in ["emit", "build"] {
+        assert_eq!(
+            super::judge_phase(
+                &case,
+                phase,
+                &run_output(0, "source, not runtime output", "")
+            ),
+            ("pass", None)
+        );
+    }
+    assert_eq!(
+        super::judge_phase(&case, "run", &run_output(0, "wrong\n", "")),
+        ("fail", Some("stdout mismatch".to_owned()))
+    );
 }
 
 #[test]
 fn stale_build_pin_reports_the_run_phase_outcome() {
-    let pinned = case(Outcome::KnownFail, Some("build"));
-    let (status, reason) = judge_stale_build_pin(&pinned, &exited(1, "boom"));
-    assert_eq!(status, "fail");
-    let reason = reason.expect("reason");
-    assert!(reason.contains("build pin is stale") && reason.contains("run phase failed"));
-    assert!(reason.contains("boom"));
-    assert!(!reason.contains("unexpected pass"));
-
-    let (status, reason) = judge_stale_build_pin(&pinned, &exited(0, ""));
-    assert_eq!(status, "fail");
+    let mut case = case(Outcome::Pass, None);
     assert_eq!(
-        reason.as_deref(),
-        Some("unexpected pass; update target expectation")
+        judge_run_output(&case, &run_output(0, "right\n", "")).0,
+        "fail",
+        "a missing oracle cannot pass"
+    );
+    case.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: Some(Fixture::text("right\n")),
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: false,
+    });
+    assert_eq!(
+        judge_run_output(&case, &run_output(0, "right\n", "")),
+        ("pass", None)
+    );
+    assert_eq!(
+        judge_run_output(&case, &run_output(0, "wrong\n", "")),
+        ("fail", Some("stdout mismatch".to_owned()))
+    );
+    assert_eq!(
+        judge_run_output(&case, &run_output(1, "right\n", "")).0,
+        "fail"
     );
 }
 
 #[test]
 fn stale_emit_pin_requires_a_matching_run_oracle() {
-    let mut pinned = case(Outcome::KnownFail, Some("emit"));
-    let (_, reason) = super::judge_stale_emit_pin(&pinned, &run_output(0, "", ""));
-    assert!(
-        reason
-            .expect("missing oracle fails")
-            .contains("run phase failed")
+    let mut case = case(Outcome::Pass, None);
+    assert_eq!(
+        judge_run_output(&case, &run_output(0, "right\n", "")).0,
+        "fail",
+        "a missing oracle cannot pass"
     );
-    pinned.expect = Some(Expected {
-        exit: 7,
+    case.expect = Some(Expected {
+        exit: 0,
         exit_nonzero: false,
         stdout: Some(Fixture::text("right\n")),
-        stderr: Some(Fixture::text("warning\n")),
-        stdout_contains: Some("right".to_owned()),
-        stderr_contains: Some("warning".to_owned()),
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: None,
         check_only: false,
     });
-    for output in [
-        run_output(0, "right\n", "warning\n"),
-        run_output(7, "wrong\n", "warning\n"),
-        run_output(7, "right\n", "different\n"),
-    ] {
-        let (status, reason) = super::judge_stale_emit_pin(&pinned, &output);
-        assert_eq!(status, "fail");
-        let reason = reason.expect("mismatch has a reason");
-        assert!(reason.contains("emit pin is stale") && reason.contains("run phase failed"));
-        assert!(!reason.starts_with("unexpected pass"));
-    }
     assert_eq!(
-        super::judge_stale_emit_pin(&pinned, &run_output(7, "right\r\n\n", "warning\n")),
-        (
-            "fail",
-            Some("unexpected pass; update target expectation".to_owned())
-        )
+        judge_run_output(&case, &run_output(0, "right\n", "")),
+        ("pass", None)
+    );
+    assert_eq!(
+        judge_run_output(&case, &run_output(0, "wrong\n", "")),
+        ("fail", Some("stdout mismatch".to_owned()))
+    );
+    assert_eq!(
+        judge_run_output(&case, &run_output(1, "right\n", "")).0,
+        "fail"
     );
 }
 
@@ -470,7 +398,8 @@ fn nonzero_run_pins_use_target_stderr_fragment_not_runner_golden() {
 
 #[test]
 fn setup_timeout_is_not_consumed_by_a_one_second_run_bound() {
-    let short = case(Outcome::Pass, None);
+    let mut short = case(Outcome::Pass, None);
+    short.timeout = Duration::from_secs(1);
     assert_eq!(short.timeout, Duration::from_secs(1));
     assert_eq!(
         short.setup_timeout(),
@@ -516,21 +445,42 @@ fn api_emit_failure_judges_a_rejects_row_on_diagnostic_identity() {
     assert_eq!(summary, expected_summary);
 
     // `load_case` rewrites Rejects to KnownFail and sets the flag.
-    let mut rejects = case(Outcome::KnownFail, Some("emit"));
+    let mut rejects = case(Outcome::Rejects, Some("emit"));
     rejects.target.rejects = true;
-    rejects.target.diagnostic_contains = Some("PKG001:unknown_library_module".to_owned());
+    rejects.target.reject_tokens = vec![lookup_key.clone()];
     let (status, reason) = super::judge_api_emit_failure(&rejects, &summary);
-    assert_eq!(status, "expected-fail");
-    assert_eq!(reason, None);
-    assert_eq!(rejects.relabel_expected_fail(status), "rejected");
+    assert_eq!(status, "refused");
+    assert_eq!(reason.as_deref(), Some(lookup_key.as_str()));
 
-    let mut unpinned = case(Outcome::KnownFail, Some("emit"));
+    let mut unpinned = case(Outcome::Rejects, Some("emit"));
     unpinned.target.rejects = true;
-    unpinned.target.diagnostic_contains = Some("some_other_issue".to_owned());
     assert_eq!(super::judge_api_emit_failure(&unpinned, &summary).0, "fail");
 
     let uncoded = radix::Diagnostic::error("plain message");
     assert_eq!(super::emit_diagnostic_summary(&uncoded), "plain message");
+    let capability = radix::Diagnostic::error("missing construct implementation")
+        .with_code("CODEGEN001")
+        .with_arg("issue", "leaf_unsupported_on_target");
+    let summary = super::emit_diagnostic_summary(&capability);
+    assert_eq!(
+        super::super::named_capability_refusal(&summary),
+        capability.lookup_key()
+    );
+    assert_eq!(
+        super::judge_api_emit_failure(&case(Outcome::Pass, None), &summary).0,
+        "refused"
+    );
+    let unnamed = radix::Diagnostic::error("backend bug")
+        .with_code("CODEGEN001")
+        .with_arg("issue", "unsupported_mir_shape");
+    assert_eq!(
+        super::judge_api_emit_failure(
+            &case(Outcome::Pass, None),
+            &super::emit_diagnostic_summary(&unnamed)
+        )
+        .0,
+        "fail"
+    );
 }
 
 #[test]
@@ -683,10 +633,6 @@ esac
             check_only: true,
         });
         test_case.target.rejects = rejects;
-        test_case.target.expect = Some(RawExpected {
-            check_only: Some(true),
-            ..RawExpected::default()
-        });
 
         let mut recipe = external_recipe();
         recipe.build = if build_failure {
@@ -932,7 +878,7 @@ fn stdout_line_replacements_preserve_unmapped_lines_and_invalid_bytes() {
 
 #[test]
 #[ignore = "toolchain test: spawns a shell; run with scripta/toolchain-tests"]
-fn stale_emit_pin_runs_remaining_phases_on_child_and_product_routes() {
+fn ordinary_oracles_control_child_and_product_recipe_phases() {
     use std::os::unix::fs::PermissionsExt;
 
     for (route, mode, rejects) in [
@@ -943,7 +889,7 @@ fn stale_emit_pin_runs_remaining_phases_on_child_and_product_routes() {
         ("child", "external", true),
     ] {
         for (emit_ok, build_ok, run, phase, reason) in [
-            (true, true, "printf 'right\\n'", "run", "unexpected pass"),
+            (true, true, "printf 'right\\n'", "run", ""),
             (
                 true,
                 true,
@@ -952,13 +898,7 @@ fn stale_emit_pin_runs_remaining_phases_on_child_and_product_routes() {
                 "stdout diagnostic mismatch",
             ),
             (true, true, "exit 3", "run", "exit mismatch"),
-            (
-                true,
-                false,
-                "printf 'right\\n'",
-                "build",
-                "build phase failed",
-            ),
+            (true, false, "printf 'right\\n'", "build", "build failed"),
             (false, true, "printf 'right\\n'", "emit", ""),
         ] {
             if route == "linked" && !build_ok {
@@ -981,8 +921,11 @@ fn stale_emit_pin_runs_remaining_phases_on_child_and_product_routes() {
             std::fs::write(&faber, script).expect("write stand-in faber");
             std::fs::set_permissions(&faber, std::fs::Permissions::from_mode(0o755))
                 .expect("mark stand-in faber executable");
-            let mut pinned = case(Outcome::KnownFail, Some("emit"));
+            let mut pinned = case(Outcome::Rejects, Some("emit"));
             pinned.target.rejects = rejects;
+            if rejects {
+                pinned.target.reject_tokens = vec!["TST001:expected".to_owned()];
+            }
             pinned.dir = dir.path().to_path_buf();
             pinned.input = dir.path().join("input.fab");
             pinned.expect = Some(Expected {
@@ -1025,29 +968,71 @@ fn stale_emit_pin_runs_remaining_phases_on_child_and_product_routes() {
                 &mut build_ms,
             );
             if emit_ok && (mode == "emit" || rejects) {
-                assert_eq!(row["phase"], "emit", "{row}");
-                assert_eq!(row["status"], "fail", "{row}");
-                assert_eq!(row["reason"], "unexpected pass; update target expectation");
+                assert_eq!(
+                    row["phase"],
+                    if rejects && route != "child" {
+                        "build"
+                    } else {
+                        "emit"
+                    },
+                    "{row}"
+                );
+                assert_eq!(
+                    row["status"],
+                    if rejects { "fail" } else { "pass" },
+                    "{row}"
+                );
                 assert!(
                     row.get("build_command").is_none(),
                     "build must not start: {row}"
                 );
                 continue;
             }
-            assert_eq!(row["phase"], phase, "{row}");
+            assert_eq!(
+                row["phase"],
+                if !emit_ok && route != "child" {
+                    "build"
+                } else {
+                    phase
+                },
+                "{row}"
+            );
             if !emit_ok {
-                assert_eq!(row["status"], "expected-fail", "{row}");
-                assert!(row["reason"].is_null(), "{row}");
-            } else {
                 assert_eq!(row["status"], "fail", "{row}");
-                let actual_reason = row["reason"].as_str().expect("failure reason");
-                assert!(actual_reason.contains(reason), "{row}");
-                assert_eq!(
-                    actual_reason.starts_with("unexpected pass"),
-                    reason == "unexpected pass"
+                assert!(
+                    row["reason"]
+                        .as_str()
+                        .expect("compile failure")
+                        .contains(if rejects {
+                            "TST001:expected"
+                        } else {
+                            "fragment"
+                        }),
+                    "{row}"
                 );
+            } else {
+                assert_eq!(
+                    row["status"],
+                    if reason.is_empty() { "pass" } else { "fail" },
+                    "{row}"
+                );
+                if !reason.is_empty() {
+                    assert!(
+                        row["reason"]
+                            .as_str()
+                            .expect("failure reason")
+                            .contains(reason),
+                        "{row}"
+                    );
+                }
                 if phase == "build" {
-                    assert!(actual_reason.contains("broken"), "{row}");
+                    assert!(
+                        row["reason"]
+                            .as_str()
+                            .expect("build failure")
+                            .contains("broken"),
+                        "{row}"
+                    );
                     assert!(row["command"].is_null(), "run must not start: {row}");
                 } else {
                     assert!(row["command"]["argv"].is_array(), "run must start: {row}");
@@ -1059,9 +1044,9 @@ fn stale_emit_pin_runs_remaining_phases_on_child_and_product_routes() {
 
 #[cfg(feature = "hir-go")]
 #[test]
-fn stale_emit_pin_runs_after_api_emission() {
+fn successful_api_emission_proceeds_to_the_runtime_oracle() {
     let dir = tempfile::tempdir().expect("temporary API target");
-    let mut pinned = case(Outcome::KnownFail, Some("emit"));
+    let mut pinned = case(Outcome::Rejects, Some("emit"));
     pinned.dir = dir.path().to_path_buf();
     pinned.input = dir.path().join("input.fab");
     std::fs::write(&pinned.input, "main { print 1 }").expect("write source fixture");
@@ -1091,8 +1076,8 @@ fn stale_emit_pin_runs_after_api_emission() {
         &mut build_ms,
     );
     assert_eq!(row["phase"], "run", "{row}");
-    assert_eq!(row["status"], "fail", "{row}");
-    assert_eq!(row["reason"], "unexpected pass; update target expectation");
+    assert_eq!(row["status"], "pass", "{row}");
+    assert_eq!(row["status"], "pass", "{row}");
     assert_eq!(row["emit_command"]["api_target"], "go");
     assert!(row["command"]["argv"].is_array(), "{row}");
 }
@@ -1164,7 +1149,6 @@ fn release_recipe_passes_release_to_the_product_build() {
         std::fs::set_permissions(&faber, std::fs::Permissions::from_mode(0o755))
             .expect("mark stand-in faber executable");
         let mut built = case(Outcome::Pass, None);
-        built.target.diagnostic_contains = None;
         built.dir = dir.path().to_path_buf();
         built.input = dir.path().join("input.fab");
         built.expect = Some(Expected {

@@ -3,7 +3,7 @@ locale = "en"
 term = "reducta-ops-en"
 kind = "concept"
 category = "reduction"
-grammar = ["reducta_expr", "reducta_op", "reducta_group", "reducta_body", "reducta_identity"]
+grammar = ["reducta_expr", "reducta_op", "reducta_group", "reducta_body"]
 canonical = true
 
 +++ faber
@@ -29,8 +29,8 @@ fn some_huge(tf32[4] a) → bool {
     }
 }
 
-fn peak(tf32[4] a, f32 floor) → f32 {
-    return reduce via max from a at [i] coalesce floor
+fn peak(tf32[4] a) → f32 {
+    return reduce via max from a at [i]
 }
 
 main {
@@ -40,7 +40,7 @@ main {
     print big(a)
     print all_pos(a)
     print some_huge(a)
-    print peak(a, 0.0)
+    print peak(a)
 }
 
 +++ text stdout

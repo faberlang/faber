@@ -1523,6 +1523,7 @@ impl TypeChecker<'_> {
                 })
             }
             IndexExpr::Literal(_)
+            | IndexExpr::LengthRange { .. }
             | IndexExpr::Runtime(_)
             | IndexExpr::Infer(_)
             | IndexExpr::Unspecified => id,

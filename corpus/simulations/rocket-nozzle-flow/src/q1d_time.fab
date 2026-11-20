@@ -36,7 +36,7 @@ kernel partial_maxima<size N>(tensor<f32, [N]> radius, mut tensor<f32, [32]> par
 kernel reduce_maximum(tensor<f32, [32]> partials, mut tensor<f32, [1]> maximum) → void {
     maximum[0] ← reduce via max from partials at [i] thread lane let value {
         return value
-    } coalesce 0.0
+    }
 }
 
 @ public

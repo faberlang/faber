@@ -74,14 +74,19 @@ fn value_param_name_in_param_and_return_is_reported_per_function() {
 }
 
 #[test]
-fn kernel_launch_boundary_shapes_stay_admissible() {
+fn generic_kernel_max_from_a_potentially_empty_shape_is_nullable() {
     // g10's form: size-typed generics over tensor parameters at a kernel.
     let source = r#"@ kernel
 fn mx<size H, size W>(tensor<f32, [H, W]> a, mut tensor<f32, [1]> out) → void {
-    out[[0]] ← reduce via max from a at [i, j] thread lane let c { return c } coalesce 0.0
+    out[[0]] ← reduce via max from a at [i, j] thread lane let c { return c }
 }
 main {}
 "#;
     let result = analyze(source);
-    assert!(result.is_ok(), "{:?}", result.err());
+    assert!(
+        result.err().is_some_and(|errors| errors
+            .iter()
+            .any(|error| { error.issue() == Some("reducta_nullable_result_requires_coalesce") })),
+        "generic shape extents do not prove the maximum source non-empty"
+    );
 }

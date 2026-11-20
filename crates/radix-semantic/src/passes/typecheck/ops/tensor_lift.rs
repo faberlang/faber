@@ -48,6 +48,13 @@ pub(in crate::passes::typecheck) const ISSUE_TENSOR_APPROX_COMPARISON_DEFERRED: 
 /// `vel` lifts only over `T ∪ nihil` elements.
 pub(in crate::passes::typecheck) const ISSUE_TENSOR_COALESCE_ELEMENT_NULLABLE_REQUIRED: &str =
     "tensor_coalesce_element_nullable_required";
+/// A plain `vel` acts on the whole value, and a tensor is never none: filling its none cells is
+/// `vel singula` (ruling 2026-11-16).
+pub(in crate::passes::typecheck) const ISSUE_TENSOR_COALESCE_REQUIRES_EACH: &str =
+    "tensor_coalesce_requires_each";
+/// `vel singula` reaches one level into a tensor; any other left operand has no cells.
+pub(in crate::passes::typecheck) const ISSUE_COALESCE_EACH_REQUIRES_TENSOR: &str =
+    "coalesce_each_requires_tensor";
 /// Decimal elements have no lifted form yet.
 pub(in crate::passes::typecheck) const ISSUE_TENSOR_LIFT_DECIMAL_ELEMENT: &str =
     "tensor_lift_decimal_element_unsupported";
@@ -893,11 +900,60 @@ impl TypeChecker<'_> {
     /// `None` means the left carrier is not a tensor, without checking `rhs`. Known shape
     /// and carrier failures return `Some(error_type)`; assignment diagnostics can instead
     /// accompany a constructed tensor result. The caller must still reject diagnostics.
+    /// Refuse a plain `vel` whose left operand is a tensor: the tensor itself is never none.
+    ///
+    /// Returns `None` for any other left operand. The fallback is still checked so its own
+    /// errors are reported.
+    pub(in crate::passes::typecheck) fn refuse_plain_tensor_coalesce(
+        &mut self,
+        lhs_ty: TypeId,
+        lhs_span: radix_lexer::Span,
+        rhs: &mut HirExpression,
+    ) -> Option<TypeId> {
+        let LiftSide::Tensor { .. } = self.lift_side(lhs_ty) else {
+            return None;
+        };
+        self.check_expr(rhs);
+        self.error_issue(
+            SemanticErrorKind::TypeMismatch,
+            ISSUE_TENSOR_COALESCE_REQUIRES_EACH,
+            lhs_span,
+        );
+        Some(self.error_type)
+    }
+
+    /// Type `t vel singula v`: each none cell of the tensor `t` becomes the scalar `v`.
+    ///
+    /// The result has `t`'s shape and the cells' payload type. A left operand that is not a
+    /// tensor, a tensor whose cells are never none, or a fallback that is not a single cell
+    /// value is refused by name.
+    pub(in crate::passes::typecheck) fn check_coalesce_each(
+        &mut self,
+        lhs: &mut HirExpression,
+        rhs: &mut HirExpression,
+    ) -> TypeId {
+        let lhs_ty = self.check_expr(lhs);
+        if !matches!(self.lift_side(lhs_ty), LiftSide::Tensor { .. }) {
+            self.check_expr(rhs);
+            if self.resolve_inferred_type(lhs_ty) != self.error_type {
+                self.error_issue(
+                    SemanticErrorKind::TypeMismatch,
+                    ISSUE_COALESCE_EACH_REQUIRES_TENSOR,
+                    lhs.span,
+                );
+            }
+            return self.error_type;
+        }
+        self.check_tensor_coalesce(lhs_ty, lhs.span, rhs, true)
+            .unwrap_or(self.error_type)
+    }
+
     pub(in crate::passes::typecheck) fn check_tensor_coalesce(
         &mut self,
         lhs_ty: TypeId,
         lhs_span: radix_lexer::Span,
         rhs: &mut HirExpression,
+        scalar_fill_only: bool,
     ) -> Option<TypeId> {
         let LiftSide::Tensor { elem, shape } = self.lift_side(lhs_ty) else {
             return None;
@@ -919,6 +975,11 @@ impl TypeChecker<'_> {
             self.check_expr(rhs)
         };
         let fallback_elem = match self.lift_side(rhs_ty) {
+            // `vel singula v` fills each cell with one value of the cell's type.
+            LiftSide::Tensor { .. } if scalar_fill_only => {
+                self.invalid_operand_types(COALESCE_FALLBACK_TYPE_MISMATCH, rhs.span);
+                return Some(self.error_type);
+            }
             LiftSide::Tensor {
                 elem: other,
                 shape: other_shape,

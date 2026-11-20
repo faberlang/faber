@@ -32,15 +32,15 @@
 //!
 //! Bad configuration and workspace/write failures terminate through the parent's `fail_*` helpers.
 //! Other fixture, compiler, tool, and comparison failures become case rows. A bounded run timeout
-//! matches a known-fail timeout pin; without that pin it remains a case failure. In-process API
+//! always fails the case. In-process API
 //! compilation has no such deadline. Recipes can write files, create symlinks, and launch arbitrary
 //! tools, so the workspace is not a security sandbox.
 
 use super::fixture::{Fixture, stdin_stream};
 use super::{
     Case, Outcome, SUITE_STEP_TIMEOUT, SuiteTarget, is_check_only_library_candidate,
-    is_library_shaped, judge_lower_pass, ms, roundtrip_summary_status, run_bounded,
-    runner_lower_args, runner_run_args, summary_status,
+    is_library_shaped, judge_lower_pass, ms, run_bounded, runner_lower_args, runner_run_args,
+    summary_status,
 };
 use serde_json::{Value, json};
 use std::fs;
@@ -121,7 +121,6 @@ pub(super) fn execute(
     suite: &Path,
     target: &str,
     recipe: &SuiteTarget,
-    group_target_not_applicable: bool,
     faber: &Path,
     discover_ms: f64,
     started: Instant,
@@ -161,13 +160,7 @@ pub(super) fn execute(
         });
     }
     if mode == "roundtrip" {
-        execute_roundtrip(
-            cases,
-            target,
-            group_target_not_applicable,
-            discover_ms,
-            started,
-        );
+        execute_roundtrip(cases, target, discover_ms, started);
         return;
     }
     let preparation = Instant::now();
@@ -196,8 +189,7 @@ pub(super) fn execute(
     };
     let prepare_ms = ms(preparation);
     let mut passed = 0;
-    let mut rejected = 0;
-    let mut expected_failures = 0;
+    let mut refused = 0;
     let mut not_applicable = 0;
     let mut failed = 0;
     let mut build_ms = 0.0;
@@ -238,34 +230,30 @@ pub(super) fn execute(
         }
     });
     output_rows.sort_by_key(|(index, _, _)| *index);
-    for (index, mut row, case_build_ms) in output_rows {
+    for (_index, row, case_build_ms) in output_rows {
         build_ms += case_build_ms;
-        if row["status"] == "expected-fail" {
-            row["status"] = json!(cases[index].relabel_expected_fail("expected-fail"));
-        }
         match row["status"].as_str() {
             Some("pass") => passed += 1,
-            Some("rejected") => rejected += 1,
-            Some("expected-fail") => expected_failures += 1,
+            Some("refused") => refused += 1,
             Some("not-applicable") => not_applicable += 1,
             _ => failed += 1,
         }
         println!("{row}");
     }
-    let status = summary_status(passed + rejected, expected_failures, failed);
+    let status = summary_status(passed, refused, failed);
     // WHY: harnesses and unit proofs grep leg logs for `failed: <n>`; the
     // compact JSON summary cannot carry that literal. stdout is a JSON-lines
     // stream that parsers consume line by line, so the human summary goes to
     // stderr and stdout stays pure JSON.
     eprintln!(
-        "corpus {target} summary: {} case(s): {passed} passed, {rejected} rejected, {expected_failures} expected-fail, {not_applicable} not-applicable, failed: {failed} [{status}]",
+        "corpus {target} summary: {} case(s): {passed} passed, {refused} refused, {not_applicable} not-applicable, failed: {failed} [{status}]",
         cases.len()
     );
     println!(
         "{}",
         json!({
             "schema":1,"type":"summary","target":target,"cases":cases.len(),
-            "passed":passed,"rejected":rejected,"expected_failures":expected_failures,
+            "passed":passed,"refused":refused,
             "not_applicable":not_applicable,"failed":failed,
             "workers":workers,
             "status":status,
@@ -274,61 +262,23 @@ pub(super) fn execute(
             "timing_ms":{"discover":discover_ms,"prepare":prepare_ms,"build":build_ms,"total":ms(started)}
         })
     );
-    if status != "pass" {
-        std::process::exit(1);
-    }
 }
 
 /// Roundtrip lane in a build without the Faber re-emitter: the lane cannot
 /// run at all, which is an availability exit rather than a case failure —
 /// no case is judged, so none may pass or fail.
 #[cfg(not(feature = "hir-faber"))]
-fn execute_roundtrip(
-    _cases: &[Case],
-    target: &str,
-    _group_target_not_applicable: bool,
-    _discover_ms: f64,
-    _started: Instant,
-) {
+fn execute_roundtrip(_cases: &[Case], target: &str, _discover_ms: f64, _started: Instant) {
     super::fail_unavailable(&format!(
         "[targets.{target}] roundtrip requires a faber build with feature `hir-faber`"
     ));
 }
 
-/// Judge each case by re-emission stability: compile the source to Faber
-/// (pass one), compile that text again (pass two), and require the second
-/// text to equal the first.
-///
-/// Pass one reads the original source through a default session, so a
-/// frontmatter reader locale still applies to it; the emitter writes the
-/// latin keyword surface. Pass two installs that same pack explicitly (CLI
-/// `--locale` semantics, which win over frontmatter), so the re-emitted text
-/// is read with the surface it was written in, whatever frontmatter it
-/// carries. An original source that trims to nothing fails even if both re-emissions agree;
-/// stability alone would otherwise accept an empty fixture.
-///
-/// The lane executes the `emit` phase only. A known-fail pinned later than
-/// `emit` holds when emission succeeds (the pinned phase never runs here);
-/// a known-fail pinned at `emit` holds when the failure carries the pinned
-/// `diagnostic_contains` fragment, matched against `code:issue` identity
-/// summaries rather than bare message prose. Everything else — a pass that
-/// fails to emit, a known failure that changed shape, an unexpected pass —
-/// is a failing row. A non-empty suite-level group target pin can declare an
-/// all-not-applicable roundtrip a successful no-op; per-case all-N/A selections
-/// still fail. Cases run in suite order on a single worker, since each is one
-/// in-process compile pair. It does not run the program or compare an output golden,
-/// and it applies no child-process timeout to either compile. Case rows and the summary go to
-/// stdout; unlike the recipe path, this path prints no human summary. It exits 1 for failure or
-/// no applicable cases, except for the declared group-level no-op, and otherwise returns.
+/// Compile twice and compare emitted Faber for stability, without executing the program.
+/// Diagnostic oracles and named capability refusals use the shared judge; no target outcome
+/// or phase is inherited. Every completed run prints a summary and returns normally.
 #[cfg(feature = "hir-faber")]
-fn execute_roundtrip(
-    cases: &[Case],
-    target: &str,
-    group_target_not_applicable: bool,
-    discover_ms: f64,
-    started: Instant,
-) {
-    use super::Judged;
+fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: Instant) {
     use radix::module::driver::reemit_faber;
     use radix::module::driver::{Config, Session};
     use radix::module::locale::latin_locale_pack;
@@ -338,8 +288,7 @@ fn execute_roundtrip(
     let second_session =
         Session::new(Config::default().with_resolved_locale_pack(emit_pack.clone()));
     let mut passed = 0;
-    let mut rejected = 0;
-    let mut expected_failures = 0;
+    let mut refused = 0;
     let mut not_applicable = 0;
     let mut failed = 0;
     for case in cases {
@@ -387,99 +336,26 @@ fn execute_roundtrip(
                     }
                 },
             };
-            let pinned_later = case
-                .target
-                .phase
-                .as_deref()
-                .filter(|phase| matches!(outcome, Judged::KnownFail) && *phase != "emit");
-            match (outcome, failure) {
-                (_, failure) if !case.target.reject_tokens.is_empty() => {
-                    let (status, reason) = super::judge_reject_diagnostics(
-                        case,
-                        failure.is_none(),
-                        failure.as_deref().unwrap_or_default(),
-                        failure.as_deref().unwrap_or_default(),
-                    )
-                    .unwrap_or_else(|| {
-                        (
-                            "fail",
-                            Some("reject oracle did not produce a verdict".to_owned()),
-                        )
-                    });
-                    if status == "rejected" {
-                        rejected += 1;
-                    } else {
-                        failed += 1;
-                    }
-                    (status, Some("emit"), reason)
+            let _ = outcome;
+            let (status, reason) = if let Some(judged) = super::judge_reject_diagnostics(
+                case,
+                failure.is_none(),
+                failure.as_deref().unwrap_or_default(),
+                failure.as_deref().unwrap_or_default(),
+            ) {
+                judged
+            } else {
+                match failure {
+                    Some(reason) => super::judge_compile_failure(case, &reason),
+                    None => ("pass", None),
                 }
-                (Judged::KnownFail, Some(reason)) if pinned_later.is_some() => {
-                    failed += 1;
-                    (
-                        "fail",
-                        Some("emit"),
-                        Some(format!(
-                            "emit failed before expected {} phase: {reason}",
-                            pinned_later.unwrap_or("run")
-                        )),
-                    )
-                }
-                (Judged::KnownFail, None) if pinned_later.is_some() => {
-                    let status = case.relabel_expected_fail("expected-fail");
-                    if status == "rejected" {
-                        rejected += 1;
-                    } else {
-                        expected_failures += 1;
-                    }
-                    (
-                        status,
-                        Some("emit"),
-                        Some(format!(
-                            "known failure pinned at {} phase; roundtrip executes emit only",
-                            pinned_later.unwrap_or("run")
-                        )),
-                    )
-                }
-                (Judged::Pass, None) => {
-                    passed += 1;
-                    ("pass", Some("emit"), None)
-                }
-                (Judged::Pass, Some(reason)) => {
-                    failed += 1;
-                    ("fail", Some("emit"), Some(reason))
-                }
-                (Judged::KnownFail, Some(reason))
-                    if case
-                        .target
-                        .diagnostic_contains
-                        .as_deref()
-                        .is_some_and(|fragment| reason.contains(fragment)) =>
-                {
-                    let status = case.relabel_expected_fail("expected-fail");
-                    if status == "rejected" {
-                        rejected += 1;
-                    } else {
-                        expected_failures += 1;
-                    }
-                    (status, Some("emit"), None)
-                }
-                (Judged::KnownFail, Some(reason)) => {
-                    failed += 1;
-                    (
-                        "fail",
-                        Some("emit"),
-                        Some(format!("known failure changed: {reason}")),
-                    )
-                }
-                (Judged::KnownFail, None) => {
-                    failed += 1;
-                    (
-                        "fail",
-                        Some("emit"),
-                        Some("unexpected pass; update target expectation".to_owned()),
-                    )
-                }
+            };
+            match status {
+                "pass" => passed += 1,
+                "refused" => refused += 1,
+                _ => failed += 1,
             }
+            (status, Some("emit"), reason)
         } else {
             not_applicable += 1;
             ("not-applicable", None, case.target.reason.clone())
@@ -493,28 +369,18 @@ fn execute_roundtrip(
             })
         );
     }
-    let status = roundtrip_summary_status(
-        cases.len(),
-        passed + rejected,
-        expected_failures,
-        not_applicable,
-        failed,
-        group_target_not_applicable,
-    );
+    let status = summary_status(passed, refused, failed);
     println!(
         "{}",
         json!({
             "schema":1,"type":"summary","target":target,"cases":cases.len(),
-            "passed":passed,"rejected":rejected,"expected_failures":expected_failures,
+            "passed":passed,"refused":refused,
             "not_applicable":not_applicable,"failed":failed,
             "workers":1,
             "status":status,
             "timing_ms":{"discover":discover_ms,"prepare":0.0,"build":0.0,"total":ms(started)}
         })
     );
-    if status != "pass" {
-        std::process::exit(1);
-    }
 }
 
 /// Produce one case's row: not-applicable cases short-circuit, a failed
@@ -661,10 +527,6 @@ fn run_case(
     if let Err(error) = fs::create_dir_all(&case_dir) {
         super::fail_cant_create(&format!("cannot create case workspace: {error}"));
     }
-    let defer_emit_pin = mode == "external"
-        && matches!(case.target.outcome, Outcome::KnownFail)
-        && case.target.phase.as_deref() == Some("emit")
-        && !case.target.rejects;
     let extension = recipe.extension.as_deref().unwrap_or("txt");
     if !extension.chars().all(|ch| ch.is_ascii_alphanumeric()) {
         return result(
@@ -790,29 +652,14 @@ fn run_case(
                     started,
                 );
                 row["timing_ms"]["emit"] = json!(emit_ms);
-                lower_library_detour(case, faber, &mut row, !defer_emit_pin);
+                lower_library_detour(case, faber, &mut row, true);
                 return row;
             }
         };
-        // `faber build` performs emission and linking, so a failure belongs to the
-        // phase the case pins when that pin is emission; otherwise it is a build.
-        let judged_phase = if case.target.phase.as_deref() == Some("emit") {
-            "emit"
-        } else {
-            "build"
-        };
+        let judged_phase = "build";
         let printed =
             printed_artifact(&output).map(|path| classify_package_product(path, extension));
-        // The package build is the whole build phase only when it links the
-        // artifact; an emitted source or module set still has the recipe build to
-        // run, so a `build` pin is judged there, not here.
-        let build_phase_done =
-            judged_phase == "emit" || matches!(printed, Some(PackageProduct::Linked(_)) | None);
-        if !output.status.success()
-            || (build_phase_done
-                && case.target.phase.as_deref() == Some(judged_phase)
-                && !defer_emit_pin)
-        {
+        if !output.status.success() || !case.target.reject_tokens.is_empty() {
             let (status, reason) = judge_phase(case, judged_phase, &output);
             let mut row = result(
                 case,
@@ -825,7 +672,7 @@ fn run_case(
             );
             row["exit"] = json!(output.status.code());
             row["timing_ms"]["emit"] = json!(emit_ms);
-            lower_library_detour(case, faber, &mut row, !defer_emit_pin);
+            lower_library_detour(case, faber, &mut row, true);
             return row;
         }
         let mut package_code = String::new();
@@ -856,7 +703,7 @@ fn run_case(
                 );
                 row["exit"] = json!(output.status.code());
                 row["timing_ms"]["emit"] = json!(emit_ms);
-                lower_library_detour(case, faber, &mut row, !defer_emit_pin);
+                lower_library_detour(case, faber, &mut row, true);
                 return row;
             }
         }
@@ -896,11 +743,11 @@ fn run_case(
                 let mut row = result(case, target, status, "emit", reason, None, started);
                 row["emit"] = json!({"api_target":api_target.as_str(),"input":case.input});
                 row["timing_ms"]["emit"] = json!(emit_ms);
-                lower_library_detour(case, faber, &mut row, !defer_emit_pin);
+                lower_library_detour(case, faber, &mut row, true);
                 return row;
             }
         };
-        if case.target.phase.as_deref() == Some("emit") && !defer_emit_pin {
+        if mode == "emit" || !case.target.reject_tokens.is_empty() {
             let (status, reason) = judge_api_emit_success(case);
             let mut row = result(case, target, status, "emit", reason, None, started);
             row["emit"] = json!({"api_target":api_target.as_str(),"input":case.input});
@@ -947,13 +794,11 @@ fn run_case(
                     Some(&emit_args),
                     started,
                 );
-                lower_library_detour(case, faber, &mut row, !defer_emit_pin);
+                lower_library_detour(case, faber, &mut row, true);
                 return row;
             }
         };
-        if (case.target.phase.as_deref() == Some("emit") && mode != "roundtrip" && !defer_emit_pin)
-            || !output.status.success()
-        {
+        if mode == "emit" || !case.target.reject_tokens.is_empty() || !output.status.success() {
             let (status, reason) = judge_phase(case, "emit", &output);
             let mut row = result(
                 case,
@@ -966,7 +811,7 @@ fn run_case(
             );
             row["exit"] = json!(output.status.code());
             row["timing_ms"]["emit"] = json!(emit_ms);
-            lower_library_detour(case, faber, &mut row, !defer_emit_pin);
+            lower_library_detour(case, faber, &mut row, true);
             return row;
         }
         let code = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -991,10 +836,7 @@ fn run_case(
         );
     }
     if !matches!(mode, "external" | "build") {
-        let (status, reason) = match judge_unexecuted_pin(case, "emit") {
-            Some((status, reason)) => (status, Some(reason)),
-            None => ("pass", None),
-        };
+        let (status, reason) = ("pass", None);
         let mut row = result(case, target, status, "emit", reason, None, started);
         row["timing_ms"]["emit"] = json!(emit_ms);
         return row;
@@ -1022,7 +864,6 @@ fn run_case(
         return result(case, target, "fail", "setup", Some(error), None, started);
     }
     let mut row = result(case, target, "fail", "build", None, None, started);
-    let mut stale_build_pin = false;
     row["emit_command"] = emit_command;
     row["timing_ms"]["emit"] = json!(emit_ms);
     if package_linked {
@@ -1037,49 +878,22 @@ fn run_case(
             Ok(item) => item,
             Err(reason) => {
                 row["reason"] = json!(reason);
-                lower_library_detour(case, faber, &mut row, !defer_emit_pin);
+                lower_library_detour(case, faber, &mut row, true);
                 return row;
             }
         };
         row["build_command"] = json!({"argv":argv,"cwd":case_dir});
-        // A build pin whose build now succeeds is stale: judging it here
-        // would read as an unexpected pass. Instead the run that follows
-        // decides the row (judge_stale_build_pin), which reports both the
-        // stale pin and the run's own outcome.
-        stale_build_pin = mode != "build"
-            && output.status.success()
-            && matches!(case.target.outcome, Outcome::KnownFail)
-            && case.target.phase.as_deref() == Some("build");
-        if (case.target.phase.as_deref() == Some("build") && !stale_build_pin)
-            || !output.status.success()
-        {
-            let (status, reason) = if defer_emit_pin {
-                (
-                    "fail",
-                    Some(format!(
-                        "emit pin is stale: emission now succeeds; build phase failed: {}{}",
-                        String::from_utf8_lossy(&output.stderr),
-                        String::from_utf8_lossy(&output.stdout)
-                    )),
-                )
-            } else {
-                judge_phase(case, "build", &output)
-            };
+        if !output.status.success() {
+            let (status, reason) = judge_phase(case, "build", &output);
             row["status"] = json!(status);
             row["reason"] = json!(reason);
             row["exit"] = json!(output.status.code());
-            lower_library_detour(case, faber, &mut row, !defer_emit_pin);
+            lower_library_detour(case, faber, &mut row, true);
             return row;
         }
-    } else if case.target.phase.as_deref() == Some("build") {
-        row["reason"] = json!("case expects build failure but target has no build step");
-        return row;
     }
     if mode == "build" {
-        let (status, reason) = match judge_unexecuted_pin(case, "build") {
-            Some((status, reason)) => (status, json!(reason)),
-            None => ("pass", Value::Null),
-        };
+        let (status, reason) = ("pass", Value::Null);
         row["status"] = json!(status);
         row["phase"] = json!("build");
         row["reason"] = reason;
@@ -1122,17 +936,11 @@ fn run_case(
     row["command"] = json!({"argv":argv,"cwd":case_dir});
     row["exit"] = json!(output.status.code());
     let comparing = Instant::now();
-    let (status, reason) = if defer_emit_pin {
-        judge_stale_emit_pin(case, &output)
-    } else if stale_build_pin {
-        judge_stale_build_pin(case, &output)
-    } else {
-        judge_phase(case, "run", &output)
-    };
+    let (status, reason) = judge_phase(case, "run", &output);
     let (status, reason) = file_output.judge(case, status, reason);
     row["status"] = json!(status);
     row["reason"] = json!(reason);
-    lower_library_detour(case, faber, &mut row, !defer_emit_pin && !stale_build_pin);
+    lower_library_detour(case, faber, &mut row, true);
     row["timing_ms"]["compare"] = json!(ms(comparing));
     row
 }
@@ -1185,7 +993,7 @@ fn replace_c_no_entry_main_with_empty(code: &str) -> Option<String> {
     Some(adjusted)
 }
 
-/// Re-judge an external result as library-shaped when the target pin says that successful checks
+/// Re-judge a native or external result as library-shaped when the target pin says that successful checks
 /// suffice, but only after the runner independently refuses the source for lacking an entry.
 /// Target emitters/build tools do not reliably preserve that MIR diagnostic; the runner's refusal
 /// is compiler-originated and precedes program execution for entry-less inputs. For inputs with
@@ -1194,14 +1002,8 @@ fn replace_c_no_entry_main_with_empty(code: &str) -> Option<String> {
 /// pin also opts a successful external run into the detour; case-wide `check_only` keeps the
 /// failure-only fallback so unrelated compile-only cases are not probed after every successful
 /// execution.
-fn lower_library_detour(case: &Case, faber: &Path, row: &mut Value, allowed: bool) {
-    let target_scoped_check_only = case
-        .target
-        .expect
-        .as_ref()
-        .is_some_and(|expect| expect.check_only == Some(true));
-    let should_probe =
-        row["status"] == "fail" || (target_scoped_check_only && row["status"] == "pass");
+pub(super) fn lower_library_detour(case: &Case, faber: &Path, row: &mut Value, allowed: bool) {
+    let should_probe = matches!(row["status"].as_str(), Some("fail" | "pass"));
     if !allowed || !should_probe || !is_check_only_library_candidate(case) {
         return;
     }
@@ -1377,7 +1179,7 @@ fn build_package_modules(
             }
         };
         commands.push(json!({"argv":argv,"cwd":set.case_dir}));
-        if case.target.phase.as_deref() == Some("build") || !output.status.success() {
+        if !output.status.success() {
             let (status, reason) = judge_phase(case, "build", &output);
             row["status"] = json!(status);
             row["reason"] = json!(reason);
@@ -1387,10 +1189,7 @@ fn build_package_modules(
         }
     }
     row["build_command"] = json!(commands);
-    let (status, reason) = match judge_unexecuted_pin(case, "build") {
-        Some((status, reason)) => (status, json!(reason)),
-        None => ("pass", Value::Null),
-    };
+    let (status, reason) = ("pass", Value::Null);
     row["status"] = json!(status);
     row["reason"] = reason;
     row
@@ -1417,190 +1216,41 @@ fn external_target(target: &str) -> Option<radix::module::Target> {
     })
 }
 
-/// Judge an in-process emit that produced no output. A case pinned later
-/// than `emit` fails outright (the failure arrived too early); a known-fail
-/// pinned at `emit` holds when the pinned fragment appears in the diagnostic
-/// summaries, which carry `code:issue` identity rather than bare prose;
-/// anything else fails with the diagnostics inline. Returned statuses use `expected-fail` even
-/// for tested rejections; `execute` applies the `rejected` label when collecting rows. A pass pin
-/// always fails here, including a pass pin that expected an emit rejection; this API judge does
-/// not compare a process exit code or emit stdout golden.
+/// Judge compiler failure by the case diagnostic oracle or a named target capability.
 fn judge_api_emit_failure(case: &Case, diagnostics: &str) -> (&'static str, Option<String>) {
-    if !case.target.reject_tokens.is_empty() {
-        // A header `diagnostics` oracle judges the refusal by its tokens alone,
-        // before the pin's own phase is consulted.
-        let missing: Vec<&str> = case
-            .target
-            .reject_tokens
-            .iter()
-            .map(String::as_str)
-            .filter(|token| !diagnostics.contains(*token))
-            .collect();
-        return if missing.is_empty() {
-            (case.relabel_expected_fail("expected-fail"), None)
-        } else {
-            (
-                "fail",
-                Some(format!(
-                    "reject diagnostic token(s) missing: {}",
-                    missing.join(", ")
-                )),
-            )
-        };
-    }
-    if case
-        .target
-        .phase
-        .as_deref()
-        .is_some_and(|phase| phase != "emit")
-    {
-        return (
-            "fail",
-            Some(format!(
-                "emit failed before expected {} phase: {diagnostics}",
-                case.target.phase.as_deref().unwrap_or("run")
-            )),
-        );
-    }
-    if matches!(case.target.outcome, Outcome::KnownFail) {
-        let fragment = match case.known_fragment() {
-            Ok(fragment) => fragment,
-            Err(reason) => return ("fail", Some(reason)),
-        };
-        return if diagnostics.contains(fragment) {
-            ("expected-fail", None)
-        } else {
-            (
-                "fail",
-                Some(format!("known failure diagnostic changed: {diagnostics}")),
-            )
-        };
-    }
-    (
-        "fail",
-        Some(format!("compiler produced no target output: {diagnostics}")),
-    )
+    super::judge_compile_failure(case, diagnostics)
 }
 
-/// Judge an in-process emit that produced output: a pass unless an emit known-failure went stale.
-///
-/// The caller uses this only for an emit-phase pin. Other pass-pin exit, diagnostic, and output
-/// assertions are not checked here; the API result supplies presence of output, not a child exit.
+/// A successful emit satisfies this phase unless the case requires rejection.
 fn judge_api_emit_success(case: &Case) -> (&'static str, Option<String>) {
-    if case.target.phase.as_deref() == Some("emit")
-        && matches!(case.target.outcome, Outcome::KnownFail)
-    {
-        return (
-            "fail",
-            Some("unexpected pass; update target expectation".to_owned()),
-        );
-    }
-    ("pass", None)
+    super::judge_reject_diagnostics(case, true, "", "").unwrap_or(("pass", None))
 }
 
-/// Judge one executed phase — `emit`, `build` or `run` — against the case's
-/// pin, from the child or tool output of that phase.
-///
-/// Any explicit phase pin must equal `phase`; a mismatch fails before examining output or oracles.
-/// The reason labels it as failure before the expected phase. For a known failure, the shared
-/// run-kind oracles are consulted first (including sanitizer checks); otherwise a successful step
-/// is unexpected and a failed step must carry the pinned diagnostic fragment in stderr plus stdout.
-///
-/// Passing cases at `emit` must match the expected exit (or succeed), still
-/// print any pinned `diagnostic_contains`, and — only when the expected exit
-/// is nonzero, since a successful emit prints the program rather than
-/// diagnostics — match an emit stdout golden byte for byte. At `build`, a
-/// failed build fails with the tool's output. `run` defers to
-/// `judge_run_output`. Returned expected failures are relabeled for rejection pins by `execute`;
-/// these judges do not update counters or print rows.
-fn judge_phase(case: &Case, phase: &str, output: &Output) -> (&'static str, Option<String>) {
+/// Compare runtime output, or report a compile/build step without a target outcome pin.
+pub(super) fn judge_phase(
+    case: &Case,
+    phase: &str,
+    output: &Output,
+) -> (&'static str, Option<String>) {
     if let Some(judged) = super::judge_reject_tokens(case, output) {
-        // A header `diagnostics` oracle judges any refusal that carries its tokens,
-        // whichever phase produced it, before the pin's own phase is consulted.
         return judged;
     }
-    if case
-        .target
-        .phase
-        .as_deref()
-        .is_some_and(|expected| expected != phase)
-    {
-        return (
-            "fail",
-            Some(format!(
-                "{phase} failed before expected {} phase",
-                case.target.phase.as_deref().unwrap_or("run")
-            )),
-        );
+    if phase == "run" {
+        return judge_run_output(case, output);
+    }
+    if output.status.success() {
+        return ("pass", None);
     }
     let diagnostics = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
     );
-    if matches!(case.target.outcome, Outcome::KnownFail) {
-        if let Some(judged) = super::judge_known_run_kind(case, output) {
-            return judged;
-        }
-        if output.status.success() {
-            return (
-                "fail",
-                Some("unexpected pass; update target expectation".to_owned()),
-            );
-        }
-        let fragment = match case.known_fragment() {
-            Ok(fragment) => fragment,
-            Err(reason) => return ("fail", Some(reason)),
-        };
-        return if diagnostics.contains(fragment) {
-            ("expected-fail", None)
-        } else {
-            (
-                "fail",
-                Some(format!("known failure diagnostic changed: {diagnostics}")),
-            )
-        };
-    }
-    let expected = case.expect.as_ref();
     if phase == "emit" {
-        if let Some(expected) = expected {
-            if !super::exit_matches(expected, &output.status) {
-                return (
-                    "fail",
-                    Some(format!(
-                        "emit exit mismatch: {}: {diagnostics}",
-                        super::render_exit_mismatch(expected, &output.status)
-                    )),
-                );
-            }
-        } else if !output.status.success() {
-            return ("fail", Some(format!("emit failed: {diagnostics}")));
-        }
-        if let Some(fragment) = case.target.diagnostic_contains.as_deref()
-            && !diagnostics.contains(fragment)
-        {
-            return ("fail", Some("expected emit diagnostic changed".to_owned()));
-        }
-        if let Some(fixture) = expected
-            .filter(|item| item.exit != 0)
-            .and_then(|item| item.stdout.as_ref())
-            && fixture.read().bytes() != output.stdout
-        {
-            return ("fail", Some("emit stdout mismatch".to_owned()));
-        }
-        return ("pass", None);
+        super::judge_compile_failure(case, &diagnostics)
+    } else {
+        ("fail", Some(format!("{phase} failed: {diagnostics}")))
     }
-    if phase == "build" {
-        return if output.status.success() {
-            (
-                "fail",
-                Some("unexpected pass; update target expectation".to_owned()),
-            )
-        } else {
-            ("fail", Some(format!("build failed: {diagnostics}")))
-        };
-    }
-    judge_run_output(case, output)
 }
 
 /// Compare a program run against the case's expected exit, goldens and
@@ -1616,7 +1266,10 @@ fn judge_phase(case: &Case, phase: &str, output: &Output) -> (&'static str, Opti
 /// `stderr_contains` pins the target's trap diagnostic. The `stdout_contains`/`stderr_contains`
 /// fragments compare lossily decoded text. A missing expectation is a case failure,
 /// never a panic.
-fn judge_run_output(case: &Case, output: &Output) -> (&'static str, Option<String>) {
+pub(super) fn judge_run_output(case: &Case, output: &Output) -> (&'static str, Option<String>) {
+    if super::sanitizer_report(&String::from_utf8_lossy(&output.stderr)) {
+        return ("fail", Some("sanitizer report on stderr".to_owned()));
+    }
     let diagnostics = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stderr),
@@ -1672,79 +1325,6 @@ fn judge_run_output(case: &Case, output: &Output) -> (&'static str, Option<Strin
         return ("fail", Some("stderr diagnostic mismatch".to_owned()));
     }
     ("pass", None)
-}
-
-/// A known-fail pinned at a phase the target mode never executes cannot be judged
-/// there: the executed phases all succeeded, so retain an expected-failure status with a reason
-/// naming the unchecked phase, instead of claiming success or reproduction of that failure.
-/// Returns `None` for pass pins, absent phases, and pins at or before `executed`. Callers supply
-/// the ordered vocabulary `emit`, `build`, `run`; this helper does not validate phase spellings.
-fn judge_unexecuted_pin(case: &Case, executed: &str) -> Option<(&'static str, String)> {
-    let pinned = case.target.phase.as_deref()?;
-    let rank = |phase: &str| ["emit", "build", "run"].iter().position(|p| *p == phase);
-    if matches!(case.target.outcome, Outcome::KnownFail) && rank(pinned) > rank(executed) {
-        return Some((
-            "expected-fail",
-            format!(
-                "known failure pinned at {pinned} phase; this mode executes through {executed} only"
-            ),
-        ));
-    }
-    None
-}
-
-/// A successful emit is only a stale pin, not proof that the program works. Report an
-/// unexpected pass only after execution matches the full oracle; a missing oracle or a failing
-/// run keeps the row failed without inviting an automatic unpin.
-fn judge_stale_emit_pin(case: &Case, run: &Output) -> (&'static str, Option<String>) {
-    match judge_run_output(case, run) {
-        ("pass", _) => (
-            "fail",
-            Some("unexpected pass; update target expectation".to_owned()),
-        ),
-        (_, reason) => (
-            "fail",
-            Some(format!(
-                "emit pin is stale: emission now succeeds; run phase failed: {}",
-                reason.unwrap_or_default()
-            )),
-        ),
-    }
-}
-
-/// A known-fail pinned at `build` whose build now succeeds: the pin is stale. Judge
-/// the run that follows to explain the divergence. Both a matching run and a failing run return
-/// `fail`: a stale build pin is never accepted as an expected run failure. If no output oracle is
-/// available, the run is checked for successful exit only.
-fn judge_stale_build_pin(case: &Case, run: &Output) -> (&'static str, Option<String>) {
-    let judged = if case.expect.is_some() {
-        judge_run_output(case, run)
-    } else if run.status.success() {
-        ("pass", None)
-    } else {
-        (
-            "fail",
-            Some(format!(
-                "exit {}: {}{}",
-                run.status,
-                String::from_utf8_lossy(&run.stderr),
-                String::from_utf8_lossy(&run.stdout)
-            )),
-        )
-    };
-    match judged {
-        ("pass", _) => (
-            "fail",
-            Some("unexpected pass; update target expectation".to_owned()),
-        ),
-        (_, reason) => (
-            "fail",
-            Some(format!(
-                "build pin is stale: build now succeeds; run phase failed: {}; re-pin at phase run",
-                reason.unwrap_or_default()
-            )),
-        ),
-    }
 }
 
 #[cfg(test)]

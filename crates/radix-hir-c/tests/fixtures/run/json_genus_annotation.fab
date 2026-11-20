@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
++++ faber
+# JSON genus annotations contribute field wire keys during C conversion.
+
+@ public
+@ json
+class Payload {
+    mut string name = "value"
+}
+
+main {
+    print "unreachable"
+}

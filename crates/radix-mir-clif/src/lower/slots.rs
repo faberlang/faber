@@ -4,9 +4,9 @@
 use super::{
     AbiParam, AbiTy, ClType, DataDescription, DataId, Decline, FuncId, FuncRef, FunctionLower,
     InstBuilder, Linkage, Lowered, MemFlagsData, MirConstant, MirFunctionId, MirOperand, MirPlace,
-    MirPlaceBase, MirProjection, MirType, Module, ModuleState, Primitive, Rep, RuntimeSymbol, Slot,
-    Type, TypeId, TypeTable, Value, Variable, abi, convert, cranelift_error, resolve, rounds_f32,
-    types,
+    MirPlaceBase, MirProjection, MirType, Module, ModuleState, NumericWidth, Primitive, Rep,
+    RuntimeSymbol, Slot, Type, TypeId, TypeTable, Value, Variable, abi, convert, cranelift_error,
+    resolve, rounds_f32, types,
 };
 
 /// Use the ISA pointer type for runtime pointer parameters.
@@ -319,7 +319,7 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Require a map and recover semantic key/value types.
+    /// Require a map or ledger and recover semantic key/value types.
     pub(super) fn map_types(&self, ty: MirType) -> Lowered<(MirType, MirType)> {
         match resolve(self.state.input.types, ty.semantic_id()) {
             Type::Map(key, value) | Type::Ledger(key, value) => {
@@ -466,6 +466,90 @@ impl FunctionLower<'_, '_> {
         Ok((index, field_ty))
     }
 
+    /// Resolve a variant field through the generic enum application that contains it.
+    pub(super) fn variant_slot_for_type(
+        &self,
+        parent: MirType,
+        variant: radix_hir::DefId,
+        name: radix_lexer::Symbol,
+    ) -> Lowered<(usize, MirType)> {
+        let (index, field_ty) = self.variant_slot(variant, name)?;
+        let Type::Applied(base, args) = resolve(self.state.input.types, parent.semantic_id())
+        else {
+            if matches!(
+                resolve(self.state.input.types, field_ty.semantic_id()),
+                Type::Param(_)
+            ) {
+                return Err(Decline::new("uninstantiated variant field"));
+            }
+            return Ok((index, field_ty));
+        };
+        let Type::Enum(enum_def) = resolve(self.state.input.types, *base) else {
+            if matches!(
+                resolve(self.state.input.types, field_ty.semantic_id()),
+                Type::Param(_)
+            ) {
+                return Err(Decline::new("uninstantiated variant field on non-enum"));
+            }
+            return Ok((index, field_ty));
+        };
+        if !self
+            .state
+            .input
+            .structs
+            .enum_variants
+            .get(enum_def)
+            .is_some_and(|variants| variants.contains(&variant))
+        {
+            if matches!(
+                resolve(self.state.input.types, field_ty.semantic_id()),
+                Type::Param(_)
+            ) {
+                return Err(Decline::new("variant does not belong to applied enum"));
+            }
+            return Ok((index, field_ty));
+        }
+        let params = self
+            .state
+            .input
+            .structs
+            .enum_type_params
+            .get(enum_def)
+            .ok_or_else(|| Decline::new("applied enum parameters missing"))?;
+        if params.len() != args.len() {
+            return Err(Decline::new("applied enum argument count mismatch"));
+        }
+        let mut bindings = radix_mir::MirGenericBindings::default();
+        let mut shapes = radix_mir::generic::MirShapeBindings::default();
+        for (param, arg) in params.iter().zip(args) {
+            match arg {
+                radix_types::AppliedArg::Type(id) => {
+                    bindings.insert(*param, MirType::semantic(*id));
+                }
+                radix_types::AppliedArg::Size(index) => {
+                    shapes.insert(*param, *index);
+                }
+            }
+        }
+        let field_ty = radix_mir::generic::instantiate_existing_generic_type_with_shapes(
+            self.state.input.types,
+            field_ty,
+            &bindings,
+            &shapes,
+            radix_lexer::Span::default(),
+        )
+        .map_err(|error| Decline::new(error.message))?;
+        if matches!(
+            resolve(self.state.input.types, field_ty.semantic_id()),
+            Type::Param(_)
+        ) {
+            return Err(Decline::new(
+                "uninstantiated variant field after substitution",
+            ));
+        }
+        Ok((index, field_ty))
+    }
+
     /// Recover projected type; tuple indices must be constant.
     pub(super) fn projected_type(
         &self,
@@ -476,6 +560,7 @@ impl FunctionLower<'_, '_> {
             MirProjection::Index(index) | MirProjection::ProvenIndex(index) => {
                 match resolve(self.state.input.types, ty.semantic_id()) {
                     Type::Map(_, value) | Type::Ledger(_, value) => Ok(MirType::semantic(*value)),
+                    Type::Tensor(element, _) => Ok(MirType::semantic(*element)),
                     Type::Tuple(_) => match radix_mir::ty::tuple_index_projection(
                         index,
                         ty,
@@ -492,7 +577,7 @@ impl FunctionLower<'_, '_> {
             }
             MirProjection::Field(name) => Ok(self.field_slot(ty, *name)?.1),
             MirProjection::VariantField { variant, field } => {
-                Ok(self.variant_slot(*variant, *field)?.1)
+                Ok(self.variant_slot_for_type(ty, *variant, *field)?.1)
             }
             MirProjection::ClosureCapture {
                 environment,
@@ -527,7 +612,7 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Runtime tag; tuples/functions share the list tag, unit declines.
+    /// Runtime tag; tuple handles retain a separate tag for typed recursive display.
     pub(super) fn element_tag(rep: Rep) -> Lowered<i64> {
         Ok(match rep {
             Rep::Int => abi::TAG_INT,
@@ -552,11 +637,24 @@ impl FunctionLower<'_, '_> {
 
     /// Narrow float tags preserve runtime display/ordering width.
     pub(super) fn cell_tag(table: &TypeTable, rep: Rep, ty: MirType) -> Lowered<i64> {
+        if rep == Rep::Int
+            && matches!(
+                resolve(table, ty.semantic_id()),
+                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                    | Type::ModularWord(NumericWidth::U64)
+                    | Type::SaturatingWord(NumericWidth::U64)
+            )
+        {
+            return Ok(abi::TAG_U64);
+        }
         if matches!(resolve(table, ty.semantic_id()), Type::Ledger(..)) {
             return Ok(abi::TAG_LEDGER);
         }
         Ok(match rep {
             Rep::Float if rounds_f32(table, ty) => abi::TAG_FLOAT32,
+            Rep::Tuple if matches!(resolve(table, ty.semantic_id()), Type::Tuple(_)) => {
+                abi::TAG_TUPLE
+            }
             rep => Self::element_tag(rep)?,
         })
     }

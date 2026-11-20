@@ -368,7 +368,7 @@ fn receivers_for_type_maps_semantic_families() {
         receivers_for_type(&bounded_stack),
         &[IntrinsicReceiver::Stack]
     );
-    assert!(receivers_for_type(&Type::Error).is_empty());
+    assert_eq!(receivers_for_type(&Type::Error), []);
 }
 
 #[test]
@@ -543,18 +543,22 @@ fn ratchet_registry_rows_are_codegen_only_and_unclassified() {
 }
 
 /// The MC4 ratchet rows (eleven at MC4; the LSR-W0 twins joined) are AIR-lane
-/// method surface, NOT catalog rows: the registry cannot own them on the
-/// Tensor receiver, so direction 3 (AIR/device allowlist → owner) is the only
-/// seam that can pin them. If one of these names gains a
-/// Tensor registry row, the module-lane bijection probe re-derives the gap
-/// set and this invariant forces the companion update.
+/// method surface, NOT catalog rows: direction 3 (AIR/device allowlist → owner)
+/// is the only seam that can pin them. Axis extrema are the exception: their
+/// scalar and axis methods now have catalog owners and lower through existing
+/// `TensorMax` / `TensorMin` operations.
 #[test]
 fn air_ratchet_rows_are_absent_from_the_tensor_catalog() {
+    for (name, expected) in [
+        ("maxima", MirCollectionOp::TensorMax),
+        ("minima", MirCollectionOp::TensorMin),
+    ] {
+        let entry = lookup_method(IntrinsicReceiver::Tensor, name, 0)
+            .unwrap_or_else(|| panic!("tensor extremum method {name} must be registered"));
+        assert_eq!(entry.mir_kind, IntrinsicMirKind::Collection(expected));
+    }
     for name in [
-        "maxima",
-        "minima",
-        // LSR-W0: twins own Lista rows only; the Tensor receiver stays
-        // without a row until the device lane admits them.
+        // LSR-W0: index twins own Lista rows only; Tensor arg-index methods remain absent.
         "argmaxima",
         "argminima",
         // K5 armed `exponentia`, `logarithmus` and `radix` as Tensor rows
@@ -890,16 +894,16 @@ fn synthetic_duplicates_return_none_and_first_match_keeps_catalog_position() {
     );
     assert!(std::ptr::eq(
         unique_bucket_row(&[1], catalog, |_| true).expect("unique row"),
-        &catalog[1]
+        std::ptr::addr_of!(catalog[1])
     ));
     assert!(std::ptr::eq(
         first_bucket_row(&[0, 1], catalog, |_| true).expect("first match"),
-        &catalog[0]
+        std::ptr::addr_of!(catalog[0])
     ));
     assert!(
         std::ptr::eq(
             first_bucket_row(&[1, 0], catalog, |_| true).expect("first match"),
-            &catalog[1]
+            std::ptr::addr_of!(catalog[1])
         ),
         "first match follows bucket (catalog) order, not row identity"
     );

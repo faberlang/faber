@@ -53,6 +53,20 @@ fn rejected_with(target: Target, body: &str, issue: &str) -> bool {
     issues(target, body).iter().any(|found| found == issue)
 }
 
+#[cfg(feature = "hir-ts")]
+fn emits_typescript(body: &str) -> bool {
+    let session = Session::new(
+        Config::default()
+            .with_latin_locale()
+            .with_target(Target::HirTypeScript)
+            .with_dev_locale_root(),
+    );
+    let source = format!("incipit {{\n{PRELUDE}{body}\n}}\n");
+    crate::driver::compile(&session, "<test>", &source, ModuleCompileRequest::default())
+        .output
+        .is_some()
+}
+
 const LIFTED: &[&str] = &[
     "sit vector<f32, magnitudo 3> r ← a * s",
     "sit vector<f32, magnitudo 3> r ← s * a",
@@ -185,11 +199,20 @@ fn faber_reemission_keeps_register_logic_and_select() {
 
 #[cfg(feature = "hir-ts")]
 #[test]
-fn typescript_rejects_the_lifted_register_forms() {
+fn typescript_emits_matrix_arithmetic_lifts_but_rejects_unimplemented_matrix_forms() {
     for body in LIFTED {
         assert!(rejected_with(Target::HirTypeScript, body, VECTOR_ISSUE), "`{body}`");
     }
-    for body in LIFTED_MATRIX {
+    let comparisons = LIFTED_MATRIX
+        .iter()
+        .position(|body| body.contains("matrix<bivalens"))
+        .expect("matrix comparison forms");
+    let (arithmetic, unsupported) = LIFTED_MATRIX.split_at(comparisons);
+    for body in arithmetic {
+        assert!(emits_typescript(body), "matrix arithmetic did not emit: `{body}`");
+        assert!(!rejected_with(Target::HirTypeScript, body, MATRIX_ISSUE), "`{body}`");
+    }
+    for body in unsupported {
         assert!(rejected_with(Target::HirTypeScript, body, MATRIX_ISSUE), "`{body}`");
     }
 }

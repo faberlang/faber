@@ -1960,18 +1960,30 @@ fn record_shadowed_marker(
 /// An `est`/`non est` target denotes a type, not an ordinary value path. A
 /// variant can denote its member type without appearing in the nominal type
 /// namespace. Resolution and HIR lowering share this classification: a bare
-/// name must identify one variant, and a qualified path must be recognized by
-/// `Resolver::qualified_variant_path`. Type arguments or any other type-expression
-/// shape yield `None`, as do missing, ambiguous, or unrecognized variant paths.
-/// This only classifies the target; it does not check the tested value's type, inspect
-/// the outer access/nullable flags, or record a namespace-use mark. The returned identity
-/// belongs to the resolver's variant index, not to an interned type arena.
+/// name must identify one variant, a two-segment path can name a local enum
+/// member, and a longer qualified path must resolve through an imported module.
+/// Type arguments or any other type-expression shape yield `None`, as do
+/// missing, ambiguous, or unrecognized variant paths. This only classifies the
+/// target; it does not check the tested value's type, inspect the outer access/
+/// nullable flags, or record a namespace-use mark. The returned identity belongs
+/// to the resolver's variant index, not to an interned type arena.
 pub(crate) fn est_target_variant(resolver: &Resolver, ty: &TypeExpr) -> Option<DefId> {
     match &ty.kind {
         TypeExprKind::Named(name, params) if params.is_empty() => {
             resolver.lookup_variant_bare(name.name).def_id()
         }
-        TypeExprKind::Qualified(path, params) if path.len() >= 2 && params.is_empty() => {
+        TypeExprKind::Qualified(path, params) if params.is_empty() && path.len() == 2 => {
+            let parent = resolver.lookup(path[0].name)?;
+            if resolver
+                .get_symbol(parent)
+                .is_some_and(|symbol| symbol.kind == SymbolKind::Enum)
+            {
+                resolver.variant_child(parent, path[1].name)
+            } else {
+                None
+            }
+        }
+        TypeExprKind::Qualified(path, params) if path.len() >= 3 && params.is_empty() => {
             match resolver
                 .qualified_variant_path(&path.iter().map(|ident| ident.name).collect::<Vec<_>>())
             {
@@ -2345,8 +2357,9 @@ fn resolve_figura_expr(
     errors: &mut Vec<SemanticError>,
 ) {
     match figura {
-        radix_syntax::FiguraExpr::Infer | radix_syntax::FiguraExpr::Literal(_) => {}
-        radix_syntax::FiguraExpr::Add(value, _)
+        FiguraExpr::Infer | FiguraExpr::Literal(_) => {}
+        FiguraExpr::Range(_) => {}
+        FiguraExpr::Add(value, _)
         | radix_syntax::FiguraExpr::Subtract(value, _)
         | radix_syntax::FiguraExpr::Divide(value, _) => {
             resolve_figura_expr(resolver, interner, value, errors);
@@ -2430,6 +2443,7 @@ fn generic_arg_span(arg: &GenericArgExpr) -> radix_lexer::Span {
         GenericArgExpr::Size(FiguraExpr::Infer | FiguraExpr::Literal(_)) => {
             radix_lexer::Span::default()
         }
+        GenericArgExpr::Size(FiguraExpr::Range(range)) => range.span,
         GenericArgExpr::Size(FiguraExpr::Var(ident)) | GenericArgExpr::Name(ident) => ident.span,
         GenericArgExpr::Range(range) => range.span,
         GenericArgExpr::Size(FiguraExpr::Lift(extent)) => lift_extent_span(extent),
@@ -2451,6 +2465,7 @@ fn generic_arg_span(arg: &GenericArgExpr) -> radix_lexer::Span {
 fn generic_figura_span(figura: &FiguraExpr) -> radix_lexer::Span {
     match figura {
         FiguraExpr::Infer | FiguraExpr::Literal(_) => radix_lexer::Span::default(),
+        FiguraExpr::Range(range) => range.span,
         FiguraExpr::Var(ident) => ident.span,
         FiguraExpr::Lift(extent) => lift_extent_span(extent),
         FiguraExpr::Add(value, _)
@@ -2603,7 +2618,8 @@ fn capacity_index_issue(
             radix_syntax::LiftExtent::Name(ident) => (ident, false),
             _ => return Some(ISSUE_BOUNDED_CAPACITY_NOT_NATURAL),
         },
-        GenericArgExpr::Size(FiguraExpr::Tuple(_)) | GenericArgExpr::Range(_) => {
+        GenericArgExpr::Size(FiguraExpr::Tuple(_) | FiguraExpr::Range(_))
+        | GenericArgExpr::Range(_) => {
             return Some(ISSUE_BOUNDED_CAPACITY_NOT_NATURAL);
         }
         GenericArgExpr::Type(TypeExpr {
@@ -4168,6 +4184,11 @@ fn type_lower_error_from_message(message: &str) -> TypeLowerError {
         crate::FIGURA_NOT_INDEX_PARAM_MSG => ISSUE_FIGURA_NOT_INDEX_PARAM,
         crate::FIGURA_TYPE_PARAM_IN_INDEX_MSG => ISSUE_FIGURA_TYPE_PARAM_IN_INDEX,
         crate::FIGURA_UNKNOWN_INDEX_MSG => ISSUE_FIGURA_UNKNOWN_INDEX,
+        WidthLowerIssue::RANGED_LIST_BOUND_NOT_CONSTANT => {
+            WidthLowerIssue::RANGED_LIST_BOUND_NOT_CONSTANT
+        }
+        WidthLowerIssue::RANGED_LIST_EMPTY => WidthLowerIssue::RANGED_LIST_EMPTY,
+        WidthLowerIssue::RANGED_LIST_BOUND_NEGATIVE => WidthLowerIssue::RANGED_LIST_BOUND_NEGATIVE,
         crate::MATRIX_SHAPE_TWO_DIM_MSG => ISSUE_MATRIX_SHAPE_TWO_DIM,
         crate::ATOMIC_ELEMENT_MSG => ISSUE_ATOMIC_ELEMENT,
         crate::VECTOR_WIDTH_SINGLE_DIM_MSG => ISSUE_VECTOR_WIDTH_SINGLE_DIM,

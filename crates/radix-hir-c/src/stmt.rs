@@ -194,6 +194,24 @@ impl Emitter<'_> {
         Ok(())
     }
 
+    /// Whether `expr` is a direct call to a collected finite async function.
+    ///
+    /// C's run-to-completion route represents that future by its resolved payload, but only
+    /// at an explicit await-binding. Imported calls, function values and async generators need
+    /// a deferred carrier and therefore do not satisfy this predicate.
+    fn local_finite_async_call(&self, expr: &HirExpression) -> Option<radix_hir::DefId> {
+        let HirExpressionKind::Call(callee, ..) = &expr.kind else {
+            return None;
+        };
+        let HirExpressionKind::Path(def_id) = &callee.kind else {
+            return None;
+        };
+        self.functions
+            .get(def_id)
+            .is_some_and(|function| function.is_async && function.receiver.is_none())
+            .then_some(*def_id)
+    }
+
     /// Declare and register a local from its resolved or initializer-inferred type.
     ///
     /// Await-related and unknown runtime-provided bindings are rejected. Initialized
@@ -216,8 +234,18 @@ impl Emitter<'_> {
             self.cli_bindings.insert(local.def_id, (0, var));
             return Ok(());
         }
-        if local.is_await || (local.runtime_provided && !entry_args) || local.await_store.is_some()
-        {
+        let awaited_async_function = if local.is_await {
+            Some(
+                local
+                    .init
+                    .as_ref()
+                    .and_then(|init| self.local_finite_async_call(init))
+                    .ok_or_else(|| unsupported("await without a local finite async call"))?,
+            )
+        } else {
+            None
+        };
+        if (local.runtime_provided && !entry_args) || local.await_store.is_some() {
             return Err(unsupported("await or runtime-provided binding"));
         }
         let Some(ty) = local
@@ -259,7 +287,13 @@ impl Emitter<'_> {
         };
         let value =
             if let (Ty::List(elem), HirExpressionKind::Array(elements)) = (class, &init.kind) {
-                self.list_literal_with_elem(init, elements, elem, !self.is_bounded_type(ty))?
+                self.list_literal_with_elem(init, elements, elem, !self.is_fixed_list_type(ty))?
+            } else if local.is_await {
+                let previous =
+                    std::mem::replace(&mut self.awaiting_async_function, awaited_async_function);
+                let result = self.expr(init);
+                self.awaiting_async_function = previous;
+                result?
             } else {
                 self.expr(init)?
             };
@@ -2004,6 +2038,13 @@ impl Emitter<'_> {
                             format!("faber_i128_text({}, (char[41]){{0}})", value.text),
                         )
                     }
+                    Value::Inf => {
+                        self.support.need(Helper::Magnus);
+                        (
+                            "%s",
+                            format!("faber_magnus_decimal(faber_a, {})", value.text),
+                        )
+                    }
                     Value::Text => ("%s", value.text),
                     Value::Valor => {
                         self.support.need(Helper::Valor);
@@ -2037,6 +2078,9 @@ impl Emitter<'_> {
                     Value::Tensor(_) => return Err(unsupported("printing a tensor")),
                     Value::Vector(element, width) => {
                         ("%s", self.vector_show(&value, element, width)?)
+                    }
+                    Value::Matrix(element, rows, columns) => {
+                        ("%s", self.matrix_show(&value, element, rows, columns))
                     }
                     Value::Genus(def_id) => ("%s", self.show_genus(&value.text, def_id)?),
                     Value::Record(_) => return Err(unsupported("printing a structural record")),

@@ -33,12 +33,14 @@
 
 use radix_runtime_contract::tensor::{
     ERR_ACCIPE_INVALID_INDEX, ERR_CREA_INVALID_SHAPE, ERR_ELEMENT_COUNT_OVERFLOW,
-    ERR_MATMUL_ARGUMENT_RANK, ERR_MATMUL_BATCH_DIMENSION, ERR_MATMUL_INNER_DIMENSION,
-    ERR_MATMUL_RECEIVER_RANK, ERR_PONDE_INVALID_INDEX, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH,
-    tensor_flat_offset, tensor_shape_element_count,
+    ERR_INDEX_OUT_OF_BOUNDS, ERR_MATMUL_ARGUMENT_RANK, ERR_MATMUL_BATCH_DIMENSION,
+    ERR_MATMUL_INNER_DIMENSION, ERR_MATMUL_RECEIVER_RANK, ERR_PONDE_INVALID_INDEX,
+    ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH, tensor_flat_offset, tensor_shape_element_count,
 };
 use radix_runtime_contract::trap::TrapKind;
-use radix_runtime_contract::trap::text::NUMERUS_OVERFLOW;
+use radix_runtime_contract::trap::text::{
+    NUMERUS_OVERFLOW, TENSOR_SHAPE_SCALAR_NEGATIVE, size_lift_negative,
+};
 
 use crate::arena_region::{
     RegionAllocator, RegionVec, append_copy, clone_copy, collect, from_fn, repeated,
@@ -52,6 +54,7 @@ use crate::{Arena, List, exit_trap, list_new_from, list_ref, text_new};
 const TAG_TENSOR: i32 = 19;
 /// Cell tag of an integer carrier (see `abi::TAG_INT`).
 const TAG_INT: i32 = 0;
+const TAG_U64: i32 = crate::TAG_U64;
 /// Cell tag of a binary64 carrier (see `abi::TAG_FLOAT`).
 const TAG_FLOAT: i32 = 1;
 /// Cell tag of a boolean carrier (see `abi::TAG_BOOL`).
@@ -159,7 +162,8 @@ impl Tensor {
             DenseKind::I32 if tag == TAG_INT => i32::try_from(bits)
                 .map(|narrow| u64::from(narrow as u32))
                 .map_err(|_| NUMERUS_OVERFLOW.to_owned()),
-            DenseKind::I64 | DenseKind::U64 if tag == TAG_INT => Ok(bits as u64),
+            DenseKind::I64 if tag == TAG_INT => Ok(bits as u64),
+            DenseKind::U64 if tag == TAG_U64 || tag == TAG_INT => Ok(bits as u64),
             DenseKind::U8 if tag == TAG_INT => u8::try_from(bits)
                 .map(u64::from)
                 .map_err(|_| NUMERUS_OVERFLOW.to_owned()),
@@ -202,6 +206,7 @@ impl Tensor {
         match self.kind {
             DenseKind::F32 | DenseKind::F64 => TAG_FLOAT,
             DenseKind::Bool => TAG_BOOL,
+            DenseKind::U64 => TAG_U64,
             _ => TAG_INT,
         }
     }
@@ -592,6 +597,30 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_get(
     }
 }
 
+/// Checked linear logical read, sharing the coordinate read's scalar carrier contract.
+/// No index list or shape decoding is needed for a scalar MIR projection.
+///
+/// # Safety
+///
+/// `arena` is live and `handle` names a registered tensor.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_index(
+    arena: *const Arena,
+    handle: i64,
+    index: i64,
+) -> i64 {
+    // SAFETY: the live arena owns the registry and tensor handle.
+    let tensor = unsafe { host(arena) }.get(handle);
+    let offset = usize::try_from(index)
+        .ok()
+        .filter(|&offset| offset < tensor.logical_len())
+        .unwrap_or_else(|| exit_trap(ERR_INDEX_OUT_OF_BOUNDS, TrapKind::ProgramLogic));
+    match tensor.lanes.as_ref() {
+        Some(lanes) => list_new_from(arena, &lanes[offset]) as i64,
+        None => tensor.load_cell(offset),
+    }
+}
+
 /// Optional read: a wrong-rank or out-of-range coordinate returns null.
 ///
 /// # Safety
@@ -713,6 +742,34 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_shape(
     list_new_from(arena, &cells)
 }
 
+/// Average a dense tensor's logical cells in binary64; empty input yields NaN.
+#[allow(clippy::cast_precision_loss)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_mean(arena: *const Arena, handle: i64) -> f64 {
+    // SAFETY: live arena; the handle names a registry tensor.
+    let tensor = unsafe { host(arena) }.get(handle);
+    if tensor.lanes.is_some() {
+        exit_trap(
+            "tensor numeric element type mismatch",
+            TrapKind::ProgramLogic,
+        );
+    }
+    let mut sum = 0.0;
+    for offset in 0..tensor.logical_len() {
+        let value = tensor
+            .float_at(offset)
+            .or_else(|| tensor.int_at(offset).map(|integer| integer as f64))
+            .unwrap_or_else(|| {
+                exit_trap(
+                    "tensor numeric element type mismatch",
+                    TrapKind::ProgramLogic,
+                )
+            });
+        sum += value;
+    }
+    sum / tensor.logical_len() as f64
+}
+
 /// Sum a dense tensor's logical cells using the scalar carrier of its element kind.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_tensor_sum(
@@ -775,6 +832,43 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_sum(
     }
 }
 
+/// Fold max/min in row-major order, using the optional identity only for empty tensors.
+///
+/// # Safety
+///
+/// `handle` names a live tensor; `identity` is null or a live optional float cell.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_extremum(
+    arena: *const Arena,
+    handle: i64,
+    maximum: i32,
+    identity: *const crate::Present,
+) -> *const crate::Present {
+    // SAFETY: live arena and tensor handle for the call.
+    let tensor = unsafe { host(arena) }.get(handle);
+    let number = |offset| {
+        tensor.float_at(offset).unwrap_or_else(|| {
+            #[allow(clippy::cast_precision_loss)]
+            tensor.int_at(offset).map_or_else(
+                || exit_trap("tensor extremum element type", TrapKind::ProgramLogic),
+                |value| value as f64,
+            )
+        })
+    };
+    if tensor.cells.is_empty() {
+        return identity;
+    }
+    let mut result = number(0);
+    for offset in 1..tensor.cells.len() {
+        result = if maximum != 0 {
+            result.max(number(offset))
+        } else {
+            result.min(number(offset))
+        };
+    }
+    crate::__faber_clif_v1_opt_some(arena, TAG_FLOAT, result.to_bits() as i64)
+}
+
 /// Copy a tensor's logical cells into a fresh list tagged for its element type.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_tensor_flatten(
@@ -808,8 +902,20 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_flat(
     flags: i32,
 ) -> i64 {
     let kind = kind_from_code(kind);
-    // SAFETY: live list handles for the call.
-    let shape = unsafe { index_list(shape) };
+    // Conversion extents have their own negative-size trap, not a coordinate-read failure.
+    // SAFETY: live shape list handle for the call.
+    let shape = unsafe { list_ref(shape).items.as_slice() }
+        .iter()
+        .map(|&(tag, extent)| match (tag, extent) {
+            (TAG_INT, extent) if extent >= 0 => extent,
+            (TAG_INT, extent) => exit_trap(&size_lift_negative(extent), TrapKind::ProgramLogic),
+            _ => exit_trap(
+                "tensor shape element is not numerus",
+                TrapKind::ProgramLogic,
+            ),
+        })
+        .collect::<Vec<_>>();
+    // SAFETY: live flat list handle for the call.
     let mut cells = unsafe { cells_of(flat) };
     let count = tensor_shape_element_count(&shape)
         .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
@@ -918,6 +1024,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_bytes(
 const LIFT_ADD: i64 = 0;
 const LIFT_SUB: i64 = 1;
 const LIFT_MUL: i64 = 2;
+const LIFT_DIV: i64 = 3;
 
 /// One lift operand: a broadcast scalar cell, or a tensor's owned data.
 enum Operand {
@@ -971,6 +1078,25 @@ unsafe fn operand(arena: *const Arena, tag: i32, bits: i64) -> Operand {
     }
 }
 
+/// Select a floating operator once, then walk the cells without per-cell opcode dispatch.
+fn lift_float_cells(
+    alloc: RegionAllocator,
+    kind: DenseKind,
+    left: &[f64],
+    right: &[f64],
+    count: usize,
+    operator: impl Fn(f64, f64) -> f64,
+) -> RegionVec<u64> {
+    from_fn(alloc, count, |index| {
+        let value = operator(left[index], right[index]);
+        match kind {
+            DenseKind::F32 => u64::from((value as f32).to_bits()),
+            DenseKind::F64 => value.to_bits(),
+            _ => exit_trap("tensor lift result kind", TrapKind::ProgramLogic),
+        }
+    })
+}
+
 /// Apply one elementwise operator over a tensor and a tensor or broadcast scalar.
 ///
 /// Two tensors must share one shape, as the interpreter's lift requires; a
@@ -992,7 +1118,9 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_lift(
     kind: i64,
 ) -> i64 {
     let kind = kind_from_code(kind);
-    if !matches!(op, LIFT_ADD | LIFT_SUB | LIFT_MUL) {
+    if !matches!(op, LIFT_ADD | LIFT_SUB | LIFT_MUL | LIFT_DIV)
+        || (op == LIFT_DIV && !DenseKind::is_float(kind))
+    {
         exit_trap("tensor lift operator", TrapKind::ProgramLogic);
     }
     // SAFETY: operand cells name live tensors for the call.
@@ -1025,19 +1153,12 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_lift(
     let cells = if float_domain {
         let left = float_series(&left, count);
         let right = float_series(&right, count);
-        from_fn(alloc, count, |index| {
-            let (a, b) = (left[index], right[index]);
-            let value = match op {
-                LIFT_ADD => a + b,
-                LIFT_SUB => a - b,
-                _ => a * b,
-            };
-            match kind {
-                DenseKind::F32 => u64::from((value as f32).to_bits()),
-                DenseKind::F64 => value.to_bits(),
-                _ => exit_trap("tensor lift result kind", TrapKind::ProgramLogic),
-            }
-        })
+        match op {
+            LIFT_ADD => lift_float_cells(alloc, kind, &left, &right, count, |a, b| a + b),
+            LIFT_SUB => lift_float_cells(alloc, kind, &left, &right, count, |a, b| a - b),
+            LIFT_MUL => lift_float_cells(alloc, kind, &left, &right, count, |a, b| a * b),
+            _ => lift_float_cells(alloc, kind, &left, &right, count, |a, b| a / b),
+        }
     } else {
         let left = int_series(&left, count);
         let right = int_series(&right, count);
@@ -1667,7 +1788,7 @@ fn shape_value(
         ShapeExpr::Literal(value) => Ok(*value),
         ShapeExpr::ScalarArgument(argument) => match arguments.get(*argument as usize) {
             Some(ShapeArgument::Scalar(value)) => {
-                u64::try_from(*value).map_err(|_| "tensor shape scalar is negative".to_owned())
+                u64::try_from(*value).map_err(|_| TENSOR_SHAPE_SCALAR_NEGATIVE.to_owned())
             }
             Some(_) => Err("tensor shape scalar argument is not an integer".to_owned()),
             None => Err("tensor shape expression argument is out of range".to_owned()),

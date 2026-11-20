@@ -1,6 +1,6 @@
-//! Visibility markers do not change C output; other annotation families stay refused.
+//! Visibility markers and JSON wire-key annotations are represented in C output; other annotation families stay refused.
 
-use crate::test_support::{inline, program, rejected_construct};
+use crate::test_support::{inline, program, run_c};
 use crate::{CCodegen, error::UNSUPPORTED_ISSUE};
 use radix_codegen_shared::Codegen;
 use radix_diagnostics::Span;
@@ -73,33 +73,27 @@ fn authored_english_hir_visibility_families_are_also_ignored() {
 }
 
 #[test]
-fn futura_annotations_are_refused_by_name() {
+fn finite_futura_annotations_run_to_completion_in_async_entries() {
     for annotation in ["@ future", "@ future { }"] {
-        let source = format!("{annotation}\nfn f() → void {{\n    return\n}}\nmain {{\n}}");
-        assert_eq!(
-            rejected_construct("futura.fab", &inline(&source)),
-            "futura annotation (async functions are not supported)"
+        let source = format!(
+            "{annotation}\nfn responde() → int {{\n    return 42\n}}\nasync_main {{\n    await_const int responsum ← responde()\n    print responsum\n}}"
         );
+        assert_eq!(run_c(&source), "42\n");
     }
 }
 
 #[test]
-fn async_entries_are_refused_by_name() {
-    assert_eq!(
-        rejected_construct("async_entry.fab", &inline("async_main {\n}")),
-        "async entry"
-    );
+fn async_entries_run_their_body_to_completion() {
+    assert_eq!(run_c("async_main {\n    print \"ready\"\n}"), "ready\n");
 }
 
 #[test]
-fn public_metadata_does_not_hide_meaningful_annotations() {
-    assert_eq!(
-        rejected_construct(
-            "json_annotation.fab",
-            include_str!("../tests/fixtures/reject/json_annotation.fab"),
-        ),
-        "annotation"
+fn json_genus_annotations_are_admitted_for_c_emission() {
+    let code = program(
+        "json_annotation.fab",
+        include_str!("../tests/fixtures/run/json_genus_annotation.fab"),
     );
+    assert!(code.contains("struct g_Payload"), "{code}");
 }
 
 #[test]
@@ -112,9 +106,14 @@ fn meaningful_and_unknown_annotations_keep_structured_refusals() {
             ("method", "method annotation"),
             ("entry", "entry annotation"),
         ] {
-            for family in ["json", "application_metadata"] {
-                assert_annotation_refusal(site, family, package, expected);
-            }
+            assert_annotation_refusal(site, "application_metadata", package, expected);
+        }
+        for (site, expected) in [
+            ("function", "annotation"),
+            ("method", "method annotation"),
+            ("entry", "entry annotation"),
+        ] {
+            assert_annotation_refusal(site, "json", package, expected);
         }
         // The entry guard is deliberately stricter, even for visibility metadata.
         for family in ["public", "publica"] {

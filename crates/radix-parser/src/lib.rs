@@ -170,6 +170,8 @@ pub struct Parser {
     /// file. This set is not a scope or resolver table: the scan can also capture annotation
     /// type-parameter names and does not validate declarations.
     declared_type_names: HashSet<String>,
+    /// Whether direct slots of the current tensor shape tuple may contain length ranges.
+    tensor_shape_range_context: bool,
     /// Local member or alias spellings found in selective imports, used as type candidates.
     ///
     /// Named/wildcard imports do not contribute their namespace bindings. The pre-scan reads
@@ -472,6 +474,7 @@ impl Parser {
                 .map(|key| ((*key).to_owned(), *key))
                 .collect(),
             declared_type_names: HashSet::new(),
+            tensor_shape_range_context: false,
             imported_type_names: HashSet::new(),
             nesting_depth: 0,
             folded_operators: 0,

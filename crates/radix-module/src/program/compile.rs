@@ -3283,6 +3283,19 @@ fn interface_index_snapshot(figura: &FiguraExpr, interner: &crate::lexer::Intern
             radix_syntax::LiftExtent::Negative { .. } | radix_syntax::LiftExtent::Shape(_) => None,
             radix_syntax::LiftExtent::Paren(inner) => interface_index_snapshot(inner, interner),
         },
+        FiguraExpr::Range(range) => {
+            let to_end = |bound: &crate::syntax::RangeBoundExpr| match bound {
+                crate::syntax::RangeBoundExpr::Literal { value, .. } => Some(radix_types::RangeEnd::Value(*value)),
+                crate::syntax::RangeBoundExpr::Unbounded { negative: true, .. } => Some(radix_types::RangeEnd::NegInf),
+                crate::syntax::RangeBoundExpr::Unbounded { negative: false, .. } => Some(radix_types::RangeEnd::PosInf),
+                crate::syntax::RangeBoundExpr::Name { .. } | crate::syntax::RangeBoundExpr::Affine { .. } => None,
+            };
+            let low = to_end(&range.lo)?;
+            let high = to_end(&range.hi)?;
+            let inclusive = matches!(range.kind, crate::syntax::RangeKind::Inclusive);
+            let (min, max) = radix_types::resolve_ranged_list(low, high, inclusive).ok()?;
+            Some(InterfaceIndexSnapshot::LengthRange { min, max, inclusive })
+        }
         FiguraExpr::Infer => None,
     }
 }

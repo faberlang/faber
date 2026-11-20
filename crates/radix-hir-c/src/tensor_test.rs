@@ -1,7 +1,7 @@
 //! The C tensor carrier admission boundary and generated family instantiations.
 
 use crate::helpers::{Helper, Support};
-use crate::test_support::{emitted, rejected_construct};
+use crate::test_support::{emitted, rejected_construct, rejected_shaped_lift};
 use crate::ty::{IntWidth, TensorElem};
 
 #[test]
@@ -99,16 +99,11 @@ fn tensor_methods_outside_the_carrier_subset_remain_named_refusals() {
 
 #[test]
 fn matrix_and_sparse_families_keep_their_own_rejection_names() {
-    for (type_name, expected) in [
-        ("matrix<f32, [1, 1]>", "matrix type"),
-        ("sparsa<f32, [1, 1]>", "sparsa type"),
-    ] {
-        let source = format!(
-            "+++ toml\nlocale = \"la\"\n+++ faber\nfunctio f({type_name} value) → numerus {{ redde 0 }}\nincipit {{}}\n"
-        );
-        let issue = rejected_construct("tensor_family.corpus.fab", &source);
-        assert!(issue.contains(expected), "expected {expected}, got {issue}");
-    }
+    let issue = rejected_construct(
+        "tensor_family.corpus.fab",
+        "+++ toml\nlocale = \"la\"\n+++ faber\nfunctio f(sparsa<f32, [1, 1]> value) → numerus { redde 0 }\nincipit {}\n",
+    );
+    assert!(issue.contains("sparsa type"), "{issue}");
 }
 
 #[test]
@@ -142,4 +137,14 @@ fn integer_tensor_arithmetic_stays_refused_by_name() {
         issue.contains("tensor arithmetic outside float elements"),
         "{issue}"
     );
+}
+
+#[test]
+fn integer_tensor_scalar_arithmetic_uses_the_shared_lift_refusal() {
+    let op = rejected_shaped_lift(
+        "tensor_int_mul.corpus.fab",
+        "main {\n    let tensor<int, [2]> a ← empty\n    let tensor<int, [2]> c ← a * 2\n    print c.length()\n}",
+        radix_codegen_shared::tensor_lift_gate::ISSUE,
+    );
+    assert_eq!(op, "*");
 }

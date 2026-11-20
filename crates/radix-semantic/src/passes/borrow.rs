@@ -479,8 +479,9 @@ struct BorrowChecker<'a> {
 
 /// Collect call-argument positions that can supply every explicit value return
 /// in a function body. Straight-line name bindings and rebindings are followed;
-/// control-flow rebindings and returns from other expressions leave the summary
-/// unavailable so call-site analysis keeps its conservative type-based fallback.
+/// fresh collection literals contribute no input source, while control-flow
+/// rebindings and other returns leave the summary unavailable so call-site
+/// analysis keeps its conservative type-based fallback.
 fn returned_parameter_indexes(func: &HirFunction) -> Option<FxHashSet<usize>> {
     let body = func.body.as_ref()?;
     let parameters = func
@@ -514,7 +515,8 @@ struct ReturnedParameterCollector {
     bindings: FxHashMap<DefId, FxHashSet<usize>>,
     sources: FxHashSet<usize>,
     saw_value_return: bool,
-    /// Every value return seen so far resolved to a tracked parameter source.
+    /// Every value return seen so far resolved to a tracked parameter source or
+    /// a known-fresh collection literal.
     complete: bool,
     /// Root function body is depth one; deeper blocks may execute conditionally.
     block_depth: usize,
@@ -522,8 +524,13 @@ struct ReturnedParameterCollector {
 
 impl ReturnedParameterCollector {
     fn expression_sources(&self, expression: &HirExpression) -> Option<FxHashSet<usize>> {
-        let root = BorrowChecker::root_def_id(expression)?;
-        self.bindings.get(&root).cloned()
+        if let Some(root) = BorrowChecker::root_def_id(expression) {
+            return self.bindings.get(&root).cloned();
+        }
+        // A collection literal allocates a new container. Its elements can be
+        // borrowed values, but the container itself does not alias a list
+        // argument passed to the function.
+        matches!(expression.kind, HirExpressionKind::Array(_)).then(FxHashSet::default)
     }
 
     fn update_binding(&mut self, binding: DefId, value: &HirExpression) {
@@ -1127,13 +1134,7 @@ impl<'a> BorrowChecker<'a> {
             // They have no local function declaration to index, and may have no
             // expression type, so recover the remapped contract from the resolver.
             HirExpressionKind::Field(namespace, member) => {
-                let HirExpressionKind::Path(namespace_def) = namespace.kind else {
-                    return None;
-                };
-                let namespace = self.resolver.get_symbol(namespace_def)?.name;
-                self.resolver
-                    .namespace_file_function_canonical(namespace, *member)
-                    .map(|sig| sig.params.clone())
+                self.namespace_function_params(namespace, *member)
             }
             _ => None,
         }
@@ -1174,6 +1175,23 @@ impl<'a> BorrowChecker<'a> {
             return Some(params.clone());
         }
         self.imported_method_params.get(&(class, method)).cloned()
+    }
+
+    /// Resolve an imported namespace function's signature using the canonical
+    /// resolver query also used by the call checker. Namespace calls lower to
+    /// `MethodCall`, not `Call`, so they do not pass through `call_params`.
+    fn namespace_function_params(
+        &self,
+        namespace: &HirExpression,
+        member: radix_lexer::Symbol,
+    ) -> Option<Vec<ParamType>> {
+        let HirExpressionKind::Path(namespace_def) = &namespace.kind else {
+            return None;
+        };
+        let namespace_name = self.resolver.get_symbol(*namespace_def)?.name;
+        self.resolver
+            .namespace_file_function_canonical(namespace_name, member)
+            .map(|sig| sig.params.clone())
     }
 
     /// Definition a receiver type names for method lookup: the genus behind
@@ -1429,6 +1447,25 @@ impl<'a> BorrowChecker<'a> {
             error = error.with_arg("binding", spelling);
         }
         self.errors.push(error);
+    }
+
+    /// Record an explicit call-site `mut` marker as a use of the argument
+    /// parameter's mutability. A call whose callee contract is unavailable
+    /// (a function value through `?` or `!`, an unresolved method, or a
+    /// provider kernel) still states at the call site that it writes the
+    /// argument, so WARN008 must not call that parameter's `mut` unused.
+    fn note_mut_forwarding(&mut self, args: &[HirCallArg]) {
+        for arg in args {
+            if !matches!(arg.marker, Some(radix_hir::HirArgMarker::Mut)) {
+                continue;
+            }
+            let Some(def_id) = Self::root_def_id(&arg.expr) else {
+                continue;
+            };
+            if let Some(usage) = self.param_usage.get_mut(&def_id) {
+                usage.facts.record(ParamUsageFacts::PASSED_IN_OR_EX);
+            }
+        }
     }
 
     /// Record parameter forwarding demand and reject read-only sources in
@@ -2017,15 +2054,17 @@ impl<'a> BorrowChecker<'a> {
     ///
     /// A paired argument can supply the result when its nonexclusive parameter
     /// has the same carrier type, ignoring access, aliases, and option wrappers.
-    /// For local functions and methods whose every explicit value return names
-    /// a parameter directly, that summary narrows the candidates. Other bodies
-    /// retain this type-based fallback. Move-mode and `copy`/`own` parameters are
-    /// excluded. Nested argument calls contribute their sources recursively.
+    /// For local functions and methods with a complete return-source summary,
+    /// only returned parameter positions are candidates; fresh collection
+    /// literals contribute no source. Other bodies retain this type-based
+    /// fallback. Move-mode and `copy`/`own` parameters are excluded. Nested
+    /// argument calls contribute their sources recursively.
     ///
     /// Missing signatures/types and non-call shapes return no sources. A spread
     /// ends the paired scan, leaving earlier sources intact; method receivers
-    /// are not treated as result sources. Empty means no provenance recognized
-    /// by this heuristic, not a guarantee that a call allocates fresh storage.
+    /// are not treated as result sources. An absent summary falls back to the
+    /// type heuristic; an empty summary proves no tracked parameter supplies the
+    /// returned value.
     fn call_result_sources(&self, call: &HirExpression) -> Vec<DefId> {
         let Some(result) = call.ty else {
             return Vec::new();
@@ -3305,9 +3344,15 @@ impl HirVisitor for BorrowChecker<'_> {
                 walk_expr(self, expr);
             }
             HirExpressionKind::Call(callee, _, args, _) => {
+                self.note_mut_forwarding(args);
                 self.visit_expr(callee);
                 self.check_call_args(callee, args);
                 self.check_closure_call(callee, expr.span);
+            }
+            HirExpressionKind::OptionalChain(_, radix_hir::HirOptionalChainKind::Call(args))
+            | HirExpressionKind::NonNull(_, radix_hir::HirNonNullKind::Call(args)) => {
+                self.note_mut_forwarding(args);
+                walk_expr(self, expr);
             }
             HirExpressionKind::Discerne {
                 scrutinees, arms, ..
@@ -3587,9 +3632,13 @@ impl HirVisitor for BorrowChecker<'_> {
                 }
                 // A declared class method is held to its parameter modes like
                 // a named function: a `mut` argument may not overlap another.
-                if let Some(params) = self.user_method_params(receiver, *method) {
+                if let Some(params) = self
+                    .user_method_params(receiver, *method)
+                    .or_else(|| self.namespace_function_params(receiver, *method))
+                {
                     self.check_args_against(&params, false, args);
                 } else {
+                    self.note_mut_forwarding(args);
                     for arg in args {
                         self.check_arg_expr(arg);
                     }

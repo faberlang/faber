@@ -146,6 +146,11 @@ fn map_tensor_edge_policy_table(wire: radix_hir_fhir::TensorEdgePolicyTableWire)
                 .map(|row| (row.lhs, row.rows))
                 .collect(),
         },
+        word_routes: wire
+            .word_routes
+            .into_iter()
+            .map(|row| (row.site, row.route))
+            .collect(),
     }
 }
 

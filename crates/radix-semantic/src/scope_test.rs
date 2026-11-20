@@ -1872,3 +1872,57 @@ fn ordinary_eligibility_contract_survives_resolver_snapshot() {
     );
     assert!(roundtrip.file_interfaces[0].1.device_contracts.is_empty());
 }
+
+#[test]
+fn imported_constant_text_payloads_are_interned_raw() {
+    use crate::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceConstValue, InterfaceTypeSnapshot,
+    };
+    use crate::types::{Primitive, TypeTable};
+    use radix_lexer::Interner;
+    use std::collections::BTreeMap;
+
+    let namespace = "constantia";
+    let member = "LABEL";
+    let payload = "½ x² …";
+    let interfaces = BTreeMap::from([(
+        namespace.to_owned(),
+        FileInterface {
+            identity: None,
+            exports: BTreeMap::from([(
+                member.to_owned(),
+                FileExport {
+                    name: member.to_owned(),
+                    kind: FileExportKind::Const(
+                        InterfaceTypeSnapshot::Primitive(Primitive::Textus),
+                        Some(InterfaceConstValue::Text(payload.to_owned())),
+                    ),
+                },
+            )]),
+            unavailable: BTreeMap::new(),
+            routes: BTreeMap::new(),
+        },
+    )]);
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let mut resolver = Resolver::new();
+
+    resolver
+        .set_file_interfaces_from_snapshots(&interfaces, &mut interner, &mut types)
+        .expect("text constant interface installs");
+
+    let symbol = interner
+        .lookup(payload)
+        .expect("raw imported payload is interned");
+    assert_eq!(interner.resolve(symbol), payload);
+    assert!(
+        interner.lookup("1⁄2 x2 ...").is_none(),
+        "payload must not be identifier-normalized"
+    );
+    let namespace_symbol = interner.intern(namespace);
+    let member_symbol = interner.intern(member);
+    assert_eq!(
+        resolver.namespace_file_const_value_canonical(namespace_symbol, member_symbol),
+        Some(&InterfaceConstValue::Text(payload.to_owned()))
+    );
+}

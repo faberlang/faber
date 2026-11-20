@@ -1,7 +1,7 @@
 use super::{
     BitsWidth, Block, Decline, FunctionLower, FxHashSet, InstBuilder, Lowered, MirConversion,
     MirIntrinsic, MirOperand, MirPlace, MirProgram, MirStatementKind, MirType, ModuleState,
-    Primitive, Rep, Type, TypeId, Value, abi, convert, resolve, types,
+    Primitive, Rep, Type, TypeId, Value, abi, convert, resolve, trap_text, types,
 };
 
 /// Use `SermoOpen` result types as conversation identities.
@@ -209,7 +209,8 @@ impl FunctionLower<'_, '_> {
                 (Some(_), None, Some(fallback)) => Some((fallback, Rep::List)),
                 _ => None,
             };
-            let failed = self.over_capacity(value, list_capacity)?;
+            let failed =
+                self.over_capacity(value, list_capacity, trap_text::LIST_TO_BOUNDED_FAILED)?;
             self.finish_conversion(value, failed, recovery, Rep::List, region)?
         } else {
             value

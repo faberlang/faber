@@ -265,6 +265,33 @@ fn output_mode_variants_are_distinct() {
     assert_ne!(OutputMode::Application, OutputMode::Library);
 }
 
+#[test]
+fn list_window_support_matches_the_declared_target_routes() {
+    let capable: Vec<Target> = Target::ALL
+        .iter()
+        .copied()
+        .filter(|target| target.supports_list_windows())
+        .collect();
+    assert_eq!(
+        capable,
+        [
+            Target::MirStepper,
+            Target::HirRust,
+            Target::HirTypeScript,
+            Target::HirGo,
+            Target::HirSwift,
+            Target::HirPython,
+            Target::HirC,
+            Target::HirFaber,
+            Target::MirWasm,
+            Target::MirLlvm,
+            Target::MirLlvmHost,
+            Target::MirClif,
+            Target::MirSexp,
+        ]
+    );
+}
+
 /// The CLI-entry capability is exactly Rust, TypeScript, Python, Go, Swift,
 /// C, wasm text, the CLIF object emitter, and the s-expression text emitter:
 /// the driver gate refuses every other target by name with

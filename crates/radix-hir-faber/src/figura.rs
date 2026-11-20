@@ -154,6 +154,7 @@ impl super::FaberCodegen<'_> {
             IndexExpr::Tuple(dims) => dims.iter().any(|dim| self.index_has_runtime(*dim)),
             IndexExpr::Literal(_)
             | IndexExpr::Param(_)
+            | IndexExpr::LengthRange { .. }
             | IndexExpr::Infer(_)
             | IndexExpr::Unspecified => false,
         }
@@ -172,6 +173,21 @@ impl super::FaberCodegen<'_> {
         match self.types.get_index(index_id) {
             IndexExpr::Literal(value) => value.to_string(),
             IndexExpr::Param(symbol) => self.interner.resolve(*symbol).to_owned(),
+            IndexExpr::LengthRange {
+                min,
+                max,
+                inclusive,
+            } => {
+                let glyph = if *inclusive { "…" } else { "‥" };
+                let high = max.map_or_else(
+                    || "∞".to_owned(),
+                    |value| {
+                        let endpoint = if *inclusive { value } else { value + 1 };
+                        endpoint.to_string()
+                    },
+                );
+                format!("{min} {glyph} {high}")
+            }
             IndexExpr::Affine { base, offset } => {
                 let base = self.format_figura_term(*base, surface);
                 if *offset < 0 {

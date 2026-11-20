@@ -660,6 +660,7 @@ fn concrete_index(index: IndexId, types: &TypeTable, seen: &mut FxHashSet<IndexI
         }
         IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Infer(_)
         | IndexExpr::Unspecified => false,
     };

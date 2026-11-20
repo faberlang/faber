@@ -392,7 +392,9 @@ pub use ranged_int_gate::{
     reject_ranged_int_type, reject_ranged_list_type, reject_unlowered_value_types,
 };
 /// Tensor-operation rejection, owned by [`tensor_lift_gate`].
-pub use tensor_lift_gate::reject_tensor_lift;
+pub use tensor_lift_gate::{
+    reject_emitter_owned_tensor_lift, reject_tensor_lift, reject_tensor_lift_with_emitter_policy,
+};
 /// Unbounded-integer rejection, owned by [`unbounded_gate`].
 pub use unbounded_gate::{big_literal_unsupported, reject_unbounded_integer};
 /// Recovery-expression checks, owned by [`validation`].

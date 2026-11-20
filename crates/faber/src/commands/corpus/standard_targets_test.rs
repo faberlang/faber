@@ -1,4 +1,4 @@
-use super::standard_targets::{default_recipe_in, has_default};
+use super::standard_targets::{default_recipe_in, has_default, require_runtime_tool_in};
 use std::fs;
 use std::path::PathBuf;
 
@@ -44,6 +44,40 @@ fn standard_mode_targets_carry_only_their_mode() {
         assert!(recipe.runtime.is_none());
         assert!(recipe.build.is_empty() && recipe.run.is_empty());
     }
+}
+
+#[test]
+fn wasm_default_recipe_assembles_then_runs_with_named_wasmtime_runtime() {
+    let recipe = default_recipe_in("wasm", None, None)
+        .expect("no error")
+        .expect("wasm default");
+    assert_eq!(recipe.runtime_tool.as_deref(), Some("wasmtime"));
+    assert_eq!(recipe.emit.as_deref(), Some("wasm-text"));
+    assert_eq!(recipe.build, ["wat2wasm", "{source}", "-o", "{artifact}"]);
+    assert_eq!(
+        recipe.run,
+        ["wasmtime", "run", "--invoke", "incipit", "{artifact}"]
+    );
+    assert!(
+        recipe.mode.is_none(),
+        "wasm cases must execute, not stop at build"
+    );
+}
+
+#[test]
+fn missing_wasm_runtime_refuses_by_the_runtime_name() {
+    let empty_path = tempfile::tempdir().expect("empty PATH directory");
+    let path = std::env::join_paths([empty_path.path()]).expect("PATH value");
+    let error = require_runtime_tool_in("wasmtime", Some(&path))
+        .expect_err("missing wasmtime must refuse before running cases");
+    assert!(
+        error.contains("wasmtime"),
+        "diagnostic names runtime: {error}"
+    );
+    assert!(
+        error.contains("not found on PATH"),
+        "named refusal: {error}"
+    );
 }
 
 #[test]

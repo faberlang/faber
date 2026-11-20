@@ -333,6 +333,8 @@ impl DeviceSelection {
 /// program or its context. Device fields are the product's manifest projection, not proof of a
 /// built device payload.
 pub struct PreparedPackageMir<'a> {
+    /// Wall nanoseconds in source package analysis. Reconstructed package routes report zero.
+    pub timing: MirPreparationTiming,
     /// Compilation authority from the effective config: explicit device declarations only, or
     /// additionally proved eligible functions. Independent of the requested execution backend.
     pub device_mode: radix_types::DeviceMode,
@@ -362,6 +364,19 @@ pub struct PreparedPackageMir<'a> {
     pub device_declared: bool,
     /// Tie the carrier to the driver's callback lifetime without borrowing a specific arena.
     _marker: std::marker::PhantomData<&'a ()>,
+}
+
+/// Source package-analysis and subsequent MIR preparation wall clocks.
+///
+/// `package_analysis_ns` covers package analysis before linking. `mir_lowering_ns` covers
+/// qualification, CLI planning, linking, HIR-to-MIR lowering, and MIR validation. Reconstructed
+/// package routes have no source-analysis interval and report zero for that field.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MirPreparationTiming {
+    /// Source package analysis time, or zero for reconstructed package inputs.
+    pub package_analysis_ns: u64,
+    /// Qualification/linking/lowering/validation time following analysis.
+    pub mir_lowering_ns: u64,
 }
 
 /// Compiler-owned device policy projected by a product manifest reader.
@@ -807,8 +822,6 @@ pub use routes::FmirImageRouteDecision;
 /// Loaded-HIR package execution, implemented in `routes`.
 #[cfg(feature = "hir-fhir")]
 pub use routes::run_package_mir_from_loaded;
-/// Interpreted CLI binding callback, implemented in `routes`.
-pub use routes::with_interpreted_bound_package_mir;
 /// Source-backed artifact/check/run APIs and started-run statistics, implemented in `routes`.
 #[allow(unused_imports)]
 pub use routes::{
@@ -823,6 +836,10 @@ pub use routes::{
     run_fmir_image_path, run_fmir_image_path_with_selection, run_package_fmir_built_image,
     run_package_fmir_image, run_package_fmir_image_with_selection, run_package_fmir_text_image,
     run_package_fmir_text_image_with_selection,
+};
+/// Interpreted CLI binding callback, implemented in `routes`.
+pub use routes::{
+    with_interpreted_bound_package_mir, with_interpreted_bound_package_mir_with_timing,
 };
 
 /// Decode-only artifact summaries for package tests; these do not establish execution admission.
@@ -862,6 +879,10 @@ mod generic_field_argument_link_tests;
 #[cfg(test)]
 #[path = "local_module_device_metadata_test.rs"]
 mod local_module_device_metadata_tests;
+
+#[cfg(test)]
+#[path = "imported_grouped_reduction_link_test.rs"]
+mod imported_grouped_reduction_link_tests;
 
 #[cfg(test)]
 #[path = "helper_order_device_test.rs"]

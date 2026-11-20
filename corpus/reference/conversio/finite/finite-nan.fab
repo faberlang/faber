@@ -27,11 +27,9 @@ locale = "en"
 #   • ±Inf shares exponent 0xFF with a zero fraction, so the same gate excludes
 #     both non-finite classes from finite().
 #
-# Known residual (pinned, current behavior): the runner seam re-canonicalizes
-# non-canonical NaN spellings (0xFE00 → 0x7E00 for f16, per the bits-f16 goal
-# ledger residual; bits-conversio.fab:20 precedent). This exemplum therefore
-# pins only the canonical quiet-NaN payload, which round-trips identically on
-# both lanes.
+# Note: the f16 slot keeps a NaN's sign and payload (0xFE00 stays 0xFE00, no
+# re-canonicalization); this exemplum still pins only the canonical quiet-NaN
+# payload, which round-trips identically on both lanes.
 #
 # Common mistakes:
 #   • NaN gate via `x ≢ x` — lane-dependent (NaN-total `≢` on the runner); read
@@ -89,8 +87,7 @@ main {
     print nan(quiet_nan)
 
     # The canonical quiet NaN payload survives the round trip bit-identically
-    # on both lanes (the 0xFE00→0x7E00 re-canonicalization residual only
-    # touches non-canonical spellings — see the header note).
+    # on both lanes (see the header note).
     let _ back ← (quiet_nan ↦ b32) ↦ u32
     print back
     print back ≡ 2143289344 ∷ u32

@@ -43,7 +43,7 @@ use super::{
     HirExpressionLoweringVisitor, HirId, HirIteraMode, HirVisitor, LocalBinding, LoweringFailure, LoweringProbe,
     MirBinOp, MirCollectionOp, MirConstant, MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand,
     MirPlace, MirPlaceBase, MirProjection, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueKind,
-    NumericWidth, OpenBlock, Primitive, Span, Symbol, TypeId, TypeTable,
+    NumericWidth, OpenBlock, Primitive, Span, Symbol, Type, TypeId, TypeTable,
 };
 use radix_codegen_shared::lane_region::{LaneRegionError, grid_reduction_from_expr, select_lane_region};
 
@@ -245,11 +245,12 @@ impl FunctionBuilder<'_> {
         )
     }
 
-    /// Lower a selected coalesce as a grid reduction with an inactive-lane identity operand.
+    /// Lower a coalesce over a device reduction as one reduction node whose identity operand is
+    /// the coalesce's right side: the selected grid region, or a reduction nested in a lane loop.
     ///
     /// `reduction` must be the direct reduction on the left, `identity` the right side, and `expr`
     /// the analyzed outer expression supplying the result type/span. Callers must supply an
-    /// ungrouped reduction: this constructs a grid request with no grouping keys. It is not an
+    /// ungrouped reduction: this constructs a request with no grouping keys. It is not an
     /// ordinary optional-value fallback evaluated after the node.
     /// Success returns the materialized node result.
     ///
@@ -261,6 +262,7 @@ impl FunctionBuilder<'_> {
         reduction: &HirExpression,
         identity: &HirExpression,
         expr: &HirExpression,
+        form: MirFilumForm,
     ) -> Option<MirOperand> {
         let HirExpressionKind::Reduction { op, source, coordinates, filum: Some(filum), binding, body, .. } =
             &reduction.kind
@@ -270,7 +272,7 @@ impl FunctionBuilder<'_> {
         self.lower_filum_reduce_expr(
             &super::control::FilumReduceLowering {
                 op: *op,
-                form: MirFilumForm::Grid,
+                form,
                 source,
                 group: None,
                 coordinates,
@@ -478,6 +480,27 @@ impl FunctionBuilder<'_> {
         read.projections.push(MirProjection::Index(lane));
         self.assign(MirPlace::local(element_local), MirOperand::Place(read), element_ty, span);
 
+        let previous_positive_params = self.lane_positive_size_params.clone();
+        let shape = match self.normalized_type(iter_ty) {
+            Type::Tensor(_, shape) => Some(*shape),
+            _ => None,
+        };
+        if let Some(shape) = shape {
+            let dimensions = match self.types.get_index(shape) {
+                radix_types::IndexExpr::Tuple(dimensions) => dimensions.clone(),
+                _ => vec![shape],
+            };
+            for dimension in dimensions {
+                if let radix_types::IndexExpr::Param(name) = self.types.get_index(dimension) {
+                    self.lane_positive_size_params.extend(
+                        self.size_params
+                            .iter()
+                            .filter_map(|(def_id, parameter)| (parameter == name).then_some(*def_id)),
+                    );
+                }
+            }
+        }
+
         // Break and continue both finish this invocation's single iteration. A normal fallthrough
         // joins them; there is no back-edge that would run another lane on the same invocation.
         self.breakables.push(BreakableContext {
@@ -487,6 +510,7 @@ impl FunctionBuilder<'_> {
             resource_depth: self.resource_scopes.len(),
         });
         self.visit_block(body);
+        self.lane_positive_size_params = previous_positive_params;
         self.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(done_id), span);
         self.switch_to(done_id);

@@ -1,6 +1,211 @@
 use super::*;
 
 #[test]
+fn inf_runtime_does_not_allow_possible_truncation() {
+    assert!(!include_str!("inf.rs").contains("clippy::cast_possible_truncation"));
+}
+
+#[test]
+fn unsigned_integer_tag_is_distinct_from_collection_tags() {
+    assert_ne!(TAG_U64, TAG_TENSOR_VALUE);
+    assert_ne!(TAG_U64, TAG_TUPLE);
+    assert_eq!(
+        element_text(TAG_U64, u64::MAX.cast_signed()),
+        u64::MAX.to_string()
+    );
+
+    let arena = crate::test_arena_ptr();
+    let tensor_cells = list_new_from(arena, &[(TAG_INT, 1), (TAG_INT, 2)]);
+    assert_eq!(
+        element_text(TAG_TENSOR_VALUE, tensor_cells as i64),
+        "[1, 2]"
+    );
+}
+
+#[allow(clippy::cast_possible_wrap)] // runtime handles are 64-bit pointer-shaped cell payloads
+#[test]
+fn dynamic_collection_conversions_are_strict_and_genus_values_become_objects() {
+    let arena = crate::test_arena_ptr();
+    let int_items = list_new_from(arena, &[(TAG_INT, 5), (TAG_INT, -2)]);
+    let boxed_list = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, int_items as i64) };
+    let floats = unsafe { __faber_clif_v1_dyn_scalar_list(arena, boxed_list, 1) };
+    assert_eq!(
+        unsafe { list_ref(floats) }.items.as_slice(),
+        &[
+            (TAG_FLOAT, 5.0_f64.to_bits().cast_signed()),
+            (TAG_FLOAT, (-2.0_f64).to_bits().cast_signed()),
+        ]
+    );
+    let strings = list_new_from(arena, &[(TAG_TEXT, text_new(arena, b"5") as i64)]);
+    assert!(unsafe { __faber_clif_v1_list_scalar_convert(arena, strings, 0) }.is_null());
+
+    let key = text_new(arena, b"count");
+    let map = arena.put(Map {
+        set: false,
+        ledger: false,
+        entries: ArenaBuf::from_slice(arena, &[(TAG_TEXT, key as i64, TAG_INT, 5)]),
+        slots: ArenaBuf::new(),
+        index_mask: 0,
+        indexed_len: 0,
+    });
+    let boxed_map = unsafe { __faber_clif_v1_dyn_box(arena, TAG_MAP, map as i64) };
+    let widened = unsafe { __faber_clif_v1_dyn_scalar_map(arena, boxed_map, 1) };
+    assert_eq!(
+        unsafe { &*widened }.entries.as_slice(),
+        &[(
+            TAG_TEXT,
+            key as i64,
+            TAG_FLOAT,
+            5.0_f64.to_bits().cast_signed()
+        )]
+    );
+    let converted = unsafe { __faber_clif_v1_map_scalar_convert(arena, map, 1) };
+    assert_eq!(
+        unsafe { &*converted }.entries.as_slice(),
+        &[(
+            TAG_TEXT,
+            key as i64,
+            TAG_FLOAT,
+            5.0_f64.to_bits().cast_signed()
+        )]
+    );
+
+    let flat = list_new_from(arena, &[(TAG_INT, 1), (TAG_INT, 2)]);
+    let tensor = unsafe { __faber_clif_v1_dyn_box(arena, TAG_TENSOR_VALUE, flat as i64) };
+    let boxed_tensor = unsafe { tensor.as_ref().expect("boxed tensor") };
+    assert_eq!(boxed_tensor.tag, TAG_TENSOR_VALUE);
+    assert_eq!(
+        unsafe { __faber_clif_v1_union_has_tag(arena, tensor, TAG_TENSOR) },
+        0
+    );
+    assert_eq!(
+        element_text_in(boxed_tensor.tag, boxed_tensor.bits, true),
+        "[1, 2]"
+    );
+
+    let record_name = text_new(arena, b"Punctum");
+    let field_name = text_new(arena, b"x");
+    let record = arena.put(Record {
+        name: record_name,
+        variant: false,
+        fields: ArenaBuf::from_slice(arena, &[(field_name, TAG_INT, 7)]),
+        display_order: ArenaBuf::from_slice(arena, &[0]),
+    });
+    let boxed_record = unsafe { __faber_clif_v1_dyn_box(arena, TAG_STRUCT, record as i64) };
+    let object = unsafe { boxed_record.as_ref().expect("boxed genus") };
+    assert_eq!(object.tag, TAG_STRUCT);
+    assert_eq!(
+        record_text_in(unsafe { &*(object.bits as *const Record) }, true),
+        "{\"x\": 7}"
+    );
+}
+
+#[test]
+fn typed_tuple_display_preserves_nested_tuple_identity() {
+    let arena = crate::test_arena_ptr();
+    let text = text_new(arena, b"a");
+    let nested = list_new_from(
+        arena,
+        &[(TAG_FLOAT, 0.5_f64.to_bits().cast_signed()), (TAG_BOOL, 1)],
+    );
+    let tuple = list_new_from(
+        arena,
+        &[(TAG_TEXT, text as i64), (TAG_TUPLE, nested as i64)],
+    );
+    assert_eq!(
+        element_text_in(TAG_TUPLE, tuple as i64, false),
+        "tuple [\"a\", tuple [0.5, true]]"
+    );
+}
+
+#[test]
+fn duplicate_preserves_optional_tuple_payloads() {
+    let arena = crate::test_arena_ptr();
+    let text = text_new(arena, b"kept");
+    let tuple = list_new_from(arena, &[(TAG_TEXT, text as i64)]);
+    let original = arena.put(Present {
+        tag: TAG_TUPLE,
+        bits: tuple as i64,
+    });
+    let copied = duplicate(arena, TAG_OPT, original as i64) as *const Present;
+    assert_ne!(unsafe { (*copied).bits }, tuple as i64);
+    assert_eq!(unsafe { (*copied).tag }, TAG_TUPLE);
+}
+
+#[test]
+fn inf_to_u64_checks_the_full_unsigned_range() {
+    let arena = crate::test_arena_ptr();
+    let maximum =
+        unsafe { inf::__faber_clif_v1_inf_digits(arena, text_new(arena, b"18446744073709551615")) };
+    let converted = unsafe { inf::__faber_clif_v1_inf_to_u64(arena, maximum) };
+    assert_eq!(u64::from_ne_bytes(converted.to_ne_bytes()), u64::MAX);
+    assert_eq!(PARSE_STATUS.load(std::sync::atomic::Ordering::Relaxed), 0);
+
+    for digits in [b"18446744073709551616".as_slice(), b"-1"] {
+        let value = unsafe { inf::__faber_clif_v1_inf_digits(arena, text_new(arena, digits)) };
+        assert_eq!(unsafe { inf::__faber_clif_v1_inf_to_u64(arena, value) }, 0);
+        assert_eq!(PARSE_STATUS.load(std::sync::atomic::Ordering::Relaxed), 6);
+    }
+}
+
+#[test]
+fn dynamic_list_failure_selects_the_whole_fallback() {
+    let arena = crate::test_arena_ptr();
+
+    let source_list = list_new_from(
+        arena,
+        &[
+            (TAG_INT, 1),
+            (TAG_TEXT, text_new(arena, b"not an integer") as i64),
+        ],
+    );
+    let fallback_list = list_new_from(arena, &[(TAG_INT, 9)]);
+    let converted_list =
+        unsafe { __faber_clif_v1_dyn_list_int_default(arena, source_list, fallback_list) };
+    assert_eq!(
+        unsafe { list_ref(converted_list) }.items.as_slice(),
+        &[(TAG_INT, 9)],
+        "one invalid item must recover the entire list"
+    );
+}
+
+#[test]
+fn dynamic_map_failure_selects_the_whole_fallback() {
+    let arena = crate::test_arena_ptr();
+    let source_map = __faber_clif_v1_map_new(arena, 0);
+    let fallback_map = __faber_clif_v1_map_new(arena, 0);
+    let good_key = text_new(arena, b"good");
+    let bad_key = text_new(arena, b"bad");
+    let fallback_key = text_new(arena, b"fallback");
+    unsafe {
+        __faber_clif_v1_map_set(arena, source_map, TAG_TEXT, good_key as i64, TAG_INT, 1);
+        __faber_clif_v1_map_set(
+            arena,
+            source_map,
+            TAG_TEXT,
+            bad_key as i64,
+            TAG_TEXT,
+            text_new(arena, b"not an integer") as i64,
+        );
+        __faber_clif_v1_map_set(
+            arena,
+            fallback_map,
+            TAG_TEXT,
+            fallback_key as i64,
+            TAG_INT,
+            9,
+        );
+    }
+    let converted_map =
+        unsafe { __faber_clif_v1_dyn_map_int_default(arena, source_map, fallback_map) };
+    assert_eq!(
+        unsafe { __faber_clif_v1_map_eq(arena, converted_map, fallback_map) },
+        1,
+        "one invalid value must recover the entire map"
+    );
+}
+
+#[test]
 fn inf_pack_formats_full_radix_payloads_and_rejects_negative_values() {
     let arena = crate::test_arena_ptr();
     let digits = text_new(arena, b"18446744073709551616");
@@ -18,7 +223,7 @@ fn inf_left_shift_accepts_unbounded_shift_counts() {
     let arena = crate::test_arena_ptr();
     let base = unsafe { inf::__faber_clif_v1_inf_digits(arena, text_new(arena, b"2")) };
     let shift = unsafe { inf::__faber_clif_v1_inf_digits(arena, text_new(arena, b"100")) };
-    let shifted = unsafe { inf::__faber_clif_v1_inf_binary(arena, base, shift, 5) };
+    let shifted = unsafe { inf::__faber_clif_v1_inf_shift(arena, base, shift, 0) };
     assert_eq!(
         unsafe { inf::text(shifted) },
         "2535301200456458802993406410752"
@@ -32,12 +237,17 @@ fn inf_list_sum_is_exact_and_handles_empty_input() {
     let large = unsafe {
         inf::__faber_clif_v1_inf_digits(arena, text_new(arena, b"1267650600228229401496703205376"))
     };
-    let items = [(TAG_INF, one as i64), (TAG_INF, large as i64)];
+    let items = [
+        (TAG_INT, 2),
+        (TAG_U64, 3),
+        (TAG_INF, one as i64),
+        (TAG_INF, large as i64),
+    ];
     let list = list_new_from(arena, &items);
     let total = unsafe { inf::__faber_clif_v1_list_sum_inf(arena, list) };
     assert_eq!(
         unsafe { inf::text(total) },
-        "1267650600228229401496703205377"
+        "1267650600228229401496703205382"
     );
 
     let empty = list_new_from(arena, &[]);
@@ -52,6 +262,17 @@ fn list_sum_u64_preserves_values_beyond_signed_i64() {
     let list = list_new_from(arena, &items);
     let total = unsafe { __faber_clif_v1_list_sum_u64(arena, list) };
     assert_eq!(u64::from_ne_bytes(total.to_ne_bytes()), u64::MAX - 1);
+}
+
+#[test]
+fn list_sum_wide_preserves_unsigned_payloads_above_i64() {
+    let arena = crate::test_arena_ptr();
+    let items = [(TAG_INT, i64::MIN), (TAG_INT, 7)];
+    let list = list_new_from(arena, &items);
+    let mode = 1;
+    let low = unsafe { __faber_clif_v1_list_sum_wide(arena, list, mode) };
+    let high = WIDE_HIGH.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(join_wide(low, high), i128::from(1_u64 << 63) + 7);
 }
 
 #[test]
@@ -508,6 +729,45 @@ fn text_concat_and_integer_text_keep_exact_bytes() {
 }
 
 #[test]
+fn inf_bitwise_and_wide_conversions_remain_exact() {
+    let arena = crate::test_arena_ptr();
+    let integer = |digits: &str| unsafe {
+        inf::__faber_clif_v1_inf_digits(arena, text_new(arena, digits.as_bytes()))
+    };
+    let large = integer("18446744073709551616");
+    let minus_one = integer("-1");
+    for (operation, expected) in [
+        (5, "18446744073709551616"),
+        (6, "-1"),
+        (7, "-18446744073709551617"),
+    ] {
+        let result = unsafe { inf::__faber_clif_v1_inf_binary(arena, large, minus_one, operation) };
+        assert_eq!(unsafe { inf::text(result) }, expected);
+    }
+
+    let maximum = integer("18446744073709551615");
+    assert_eq!(
+        u64::from_ne_bytes(
+            unsafe { inf::__faber_clif_v1_inf_to_u64(arena, maximum) }.to_ne_bytes()
+        ),
+        u64::MAX
+    );
+    assert_eq!(PARSE_STATUS.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(unsafe { inf::__faber_clif_v1_inf_to_u64(arena, large) }, 0);
+    assert_eq!(PARSE_STATUS.load(std::sync::atomic::Ordering::Relaxed), 6);
+
+    let decimal = arena
+        .put(dec::Dec {
+            carrier: (1_i128 << 64) * 10 + 5,
+            scale: 1,
+        })
+        .cast::<u8>();
+    let rounded = unsafe { dec::__faber_clif_v1_inf_from_dec(arena, decimal, 3) };
+    assert_eq!(unsafe { inf::text(rounded) }, "18446744073709551616");
+    assert_eq!(PARSE_STATUS.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+#[test]
 fn inf_shift_float_decimal_compare_and_radix_pack_match_exact_values() {
     let arena = crate::test_arena_ptr();
     let integer = |digits: &str| unsafe {
@@ -712,6 +972,41 @@ fn map_equality_distinguishes_ordered_ledgers_from_unordered_maps() {
         __faber_clif_v1_map_set(arena, right, TAG_TEXT, b_right as i64, TAG_INT, 2);
         assert_eq!(__faber_clif_v1_map_eq(arena, left, right), 1);
         assert_eq!(__faber_clif_v1_ledger_eq(arena, left, right), 0);
+    }
+}
+
+#[test]
+fn ledger_flag_preserves_dynamic_display_order_through_duplication() {
+    let arena = crate::test_arena_ptr();
+    let map = __faber_clif_v1_map_new(arena, 0);
+    let ledger = __faber_clif_v1_map_new(arena, 2);
+    unsafe {
+        for target in [map, ledger] {
+            __faber_clif_v1_map_set(
+                arena,
+                target,
+                TAG_TEXT,
+                text_new(arena, b"b") as i64,
+                TAG_INT,
+                2,
+            );
+            __faber_clif_v1_map_set(
+                arena,
+                target,
+                TAG_TEXT,
+                text_new(arena, b"a") as i64,
+                TAG_INT,
+                1,
+            );
+        }
+        assert!(!(*map).ledger);
+        assert!((*ledger).ledger);
+        assert_eq!(map_text_in(&*map, true), "{\"a\": 1, \"b\": 2}");
+        assert_eq!(map_text_in(&*ledger, true), "{\"b\": 2, \"a\": 1}");
+
+        let copied = duplicate(arena, TAG_LEDGER, ledger as i64) as *mut Map;
+        assert!((*copied).ledger);
+        assert_eq!(map_text_in(&*copied, true), "{\"b\": 2, \"a\": 1}");
     }
 }
 
@@ -1374,6 +1669,43 @@ fn text_index_reads_ascii_bytes_and_multibyte_scalars() {
 }
 
 #[test]
+fn unsigned_tensor_cells_keep_decimal_display_order_and_sum() {
+    let arena = crate::test_arena_ptr();
+    let high = (1_u64 << 63).cast_signed();
+    let list = list_new_from(arena, &[(TAG_U64, high), (TAG_U64, 7)]);
+    assert_eq!(
+        list_text(unsafe { list_ref(list) }),
+        "[9223372036854775808, 7]"
+    );
+    let sorted = unsafe { __faber_clif_v1_list_sorted(arena, list) };
+    assert_eq!(
+        list_text(unsafe { list_ref(sorted) }),
+        "[7, 9223372036854775808]"
+    );
+    assert_eq!(unsafe { __faber_clif_v1_list_get(arena, list, 0) }, high);
+    assert_eq!(
+        unsafe { __faber_clif_v1_list_sum_i64(arena, list) }.cast_unsigned(),
+        (1_u64 << 63) + 7
+    );
+    let tensor = unsafe {
+        tensor::__faber_clif_v1_tensor_from_flat(
+            arena,
+            list,
+            list_new_from(arena, &[(TAG_INT, 2)]),
+            6,
+            0,
+            0,
+            0,
+        )
+    };
+    let flat = unsafe { tensor::__faber_clif_v1_tensor_flatten(arena, tensor, TAG_U64) };
+    assert_eq!(
+        list_text(unsafe { list_ref(flat) }),
+        "[9223372036854775808, 7]"
+    );
+}
+
+#[test]
 fn maps_compare_without_order_but_ledgers_keep_insertion_order() {
     let arena = crate::test_arena_ptr();
     let first = __faber_clif_v1_map_new(arena, 0);
@@ -1403,24 +1735,164 @@ fn maps_compare_without_order_but_ledgers_keep_insertion_order() {
 }
 
 #[test]
+fn text_debug_uses_quoted_collection_display() {
+    let arena = crate::test_arena_ptr();
+    let text = text_new(arena, b"a \"b\"");
+    let rendered = unsafe { __faber_clif_v1_text_debug(arena, text) };
+    assert_eq!(text_str(unsafe { text_bytes(rendered) }), "\"a \\\"b\\\"\"");
+}
+
+#[test]
 fn native_frame_depth_is_arena_local_and_balanced() {
     let arena = Arena::new();
     let independent = Arena::new();
+    let arena_ptr = std::ptr::from_ref(&arena);
     for expected in 1..=10_000 {
         // SAFETY: the local arena is live and every entered frame leaves below.
-        unsafe { __faber_clif_v1_call_enter(&arena) };
+        unsafe { __faber_clif_v1_call_enter(arena_ptr) };
         assert_eq!(arena.call_depth.get(), expected);
         assert_eq!(independent.call_depth.get(), 0);
     }
     for expected in (0..10_000).rev() {
         // SAFETY: a matching call-enter was made above.
-        unsafe { __faber_clif_v1_call_leave(&arena) };
+        unsafe { __faber_clif_v1_call_leave(arena_ptr) };
         assert_eq!(arena.call_depth.get(), expected);
     }
     // SAFETY: demonstrate that returning from a deep call restores the full budget.
     unsafe {
-        __faber_clif_v1_call_enter(&arena);
-        __faber_clif_v1_call_leave(&arena);
+        __faber_clif_v1_call_enter(arena_ptr);
+        __faber_clif_v1_call_leave(arena_ptr);
     }
     assert_eq!(arena.call_depth.get(), 0);
+}
+
+#[test]
+fn unsigned_text_parsing_preserves_the_full_bit_pattern() {
+    let arena = crate::test_arena_ptr();
+    for (text, radix, expected) in [
+        ("0", 10, 0),
+        ("9223372036854775808", 10, 1_u64 << 63),
+        ("18446744073709551615", 10, u64::MAX),
+        ("ffffffffffffffff", 16, u64::MAX),
+        ("+255", 10, 255),
+    ] {
+        let text = text_new(arena, text.as_bytes());
+        let value = unsafe { __faber_clif_v1_parse_u64(arena, text, radix) };
+        assert_eq!(value.cast_unsigned(), expected);
+    }
+}
+
+#[test]
+fn dynamic_list_conversion_narrows_float_cells_and_rejects_wrong_kinds() {
+    let arena = crate::test_arena_ptr();
+    let value = 1.0 + 2.0_f64.powi(-25);
+    let list = list_new_from(arena, &[(TAG_FLOAT, value.to_bits().cast_signed())]);
+    let boxed = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, list as i64) };
+    let converted =
+        unsafe { __faber_clif_v1_dyn_list_convert(arena, boxed, TAG_FLOAT32, std::ptr::null()) };
+    assert!(!converted.is_null());
+    assert_eq!(
+        unsafe { list_ref(converted) }.items.as_slice(),
+        &[(TAG_FLOAT32, 1.0_f64.to_bits().cast_signed())]
+    );
+    assert_eq!(
+        unsafe { list_ref(list) }.items[0].1,
+        value.to_bits().cast_signed()
+    );
+    assert!(
+        unsafe { __faber_clif_v1_dyn_list_convert(arena, boxed, TAG_INT, std::ptr::null()) }
+            .is_null()
+    );
+    assert!(
+        unsafe {
+            __faber_clif_v1_dyn_list_convert(arena, std::ptr::null(), TAG_INT, std::ptr::null())
+        }
+        .is_null()
+    );
+}
+
+#[test]
+fn dynamic_map_conversion_checks_keys_and_values_without_mutating_the_source() {
+    let arena = crate::test_arena_ptr();
+    let key = text_new(arena, b"value") as i64;
+    let source = __faber_clif_v1_map_new(arena, 0);
+    let boxed_value = __faber_clif_v1_opt_some(arena, TAG_INT, 7);
+    unsafe { __faber_clif_v1_map_set(arena, source, TAG_TEXT, key, TAG_OPT, boxed_value as i64) };
+    let converted = unsafe { __faber_clif_v1_dyn_map_convert(arena, source, TAG_TEXT, TAG_FLOAT) };
+    assert!(!converted.is_null());
+    assert_eq!(
+        unsafe { &*converted }.entries.as_slice(),
+        &[(TAG_TEXT, key, TAG_FLOAT, 7.0_f64.to_bits().cast_signed())]
+    );
+    assert_eq!(unsafe { &*source }.entries[0].2, TAG_OPT);
+    let dynamic = unsafe { __faber_clif_v1_dyn_map_convert(arena, source, TAG_TEXT, TAG_OPT) };
+    assert!(!dynamic.is_null());
+    assert_eq!(
+        unsafe { &*dynamic }.entries.as_slice(),
+        &[(TAG_TEXT, key, TAG_INT, 7)]
+    );
+    let absent_key = text_new(arena, b"absent") as i64;
+    unsafe { __faber_clif_v1_map_set(arena, source, TAG_TEXT, absent_key, TAG_OPT, 0) };
+    let dynamic = unsafe { __faber_clif_v1_dyn_map_convert(arena, source, TAG_TEXT, TAG_OPT) };
+    assert!(!dynamic.is_null());
+    assert_eq!(
+        unsafe { &*dynamic }.entries.as_slice(),
+        &[
+            (TAG_TEXT, key, TAG_INT, 7),
+            (TAG_TEXT, absent_key, TAG_OPT, 0)
+        ]
+    );
+    assert!(unsafe { __faber_clif_v1_dyn_map_convert(arena, source, TAG_TEXT, TAG_INT) }.is_null());
+    assert!(
+        unsafe { __faber_clif_v1_dyn_map_convert(arena, source, TAG_INT, TAG_FLOAT) }.is_null()
+    );
+    assert!(
+        unsafe { __faber_clif_v1_dyn_map_convert(arena, source, TAG_TEXT, TAG_BOOL) }.is_null()
+    );
+    assert!(
+        unsafe { __faber_clif_v1_dyn_map_convert(arena, std::ptr::null(), TAG_TEXT, TAG_INT) }
+            .is_null()
+    );
+}
+
+#[test]
+fn json_record_collections_preserve_names_and_reject_missing_or_mistyped_fields() {
+    let arena = crate::test_arena_ptr();
+    let name = text_new(arena, b"Leaf");
+    let schema = text_new(arena, b"d0000000500000005ratioratio");
+    let ratio = text_new(arena, b"ratio") as i64;
+    let source = __faber_clif_v1_map_new(arena, 0);
+    unsafe { __faber_clif_v1_map_set(arena, source, TAG_TEXT, ratio, TAG_INT, 2) };
+    let rows = list_new_from(arena, &[(TAG_MAP, source as i64)]);
+    let boxed = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, rows as i64) };
+    let converted = unsafe { __faber_clif_v1_dyn_json_record_list(arena, boxed, name, schema) };
+    assert!(!converted.is_null());
+    let (tag, bits) = unsafe { list_ref(converted) }.items[0];
+    assert_eq!(tag, TAG_STRUCT);
+    let record = unsafe { &*(bits as *const Record) };
+    assert_eq!(unsafe { text_bytes(record.name) }, b"Leaf");
+    assert_eq!(record.fields[0].1, TAG_FLOAT);
+    assert_eq!(record.fields[0].2, 2.0_f64.to_bits().cast_signed());
+
+    let key = text_new(arena, b"k") as i64;
+    let index = __faber_clif_v1_map_new(arena, 0);
+    unsafe { __faber_clif_v1_map_set(arena, index, TAG_TEXT, key, TAG_MAP, source as i64) };
+    let index = unsafe { __faber_clif_v1_dyn_box(arena, TAG_MAP, index as i64) };
+    let converted = unsafe { __faber_clif_v1_dyn_json_record_map(arena, index, name, schema) };
+    assert!(!converted.is_null());
+    assert_eq!(unsafe { &*converted }.entries[0].0, TAG_TEXT);
+    assert_eq!(unsafe { &*converted }.entries[0].1, key);
+    assert_eq!(unsafe { &*converted }.entries[0].2, TAG_STRUCT);
+
+    let missing = text_new(arena, b"d0000000700000007missingmissing");
+    assert!(unsafe { __faber_clif_v1_dyn_json_record_list(arena, boxed, name, missing) }.is_null());
+    assert!(unsafe { __faber_clif_v1_dyn_json_record_map(arena, index, name, missing) }.is_null());
+    unsafe { __faber_clif_v1_map_set(arena, source, TAG_TEXT, ratio, TAG_BOOL, 1) };
+    let rows = list_new_from(arena, &[(TAG_MAP, source as i64)]);
+    let boxed = unsafe { __faber_clif_v1_dyn_box(arena, TAG_LIST, rows as i64) };
+    let index = __faber_clif_v1_map_new(arena, 0);
+    unsafe { __faber_clif_v1_map_set(arena, index, TAG_TEXT, key, TAG_MAP, source as i64) };
+    let index = unsafe { __faber_clif_v1_dyn_box(arena, TAG_MAP, index as i64) };
+    assert!(unsafe { __faber_clif_v1_dyn_json_record_list(arena, boxed, name, schema) }.is_null());
+    assert!(unsafe { __faber_clif_v1_dyn_json_record_map(arena, index, name, schema) }.is_null());
 }

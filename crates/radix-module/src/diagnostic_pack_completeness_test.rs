@@ -326,13 +326,12 @@ fn en_pack_has_base_message_for_every_catalogued_diagnostic_code() {
 #[test]
 fn locale_pack_completeness_translated_packs_own_requested_diagnostic_rows() {
     let en = owned_installed_pack("en");
-    // Vietnamese owns the full set; the other translated packs still have budgeted gaps.
-    for locale in ["vi"] {
+    // Inspect every raw installed document: parsing LocalePack permits implicit
+    // parents, and loading with fallbacks would hide missing translated rows.
+    for &locale in INSTALLED_LOCALES {
         let path = crate::locale::workspace_locale_pack_path(locale);
         let source =
             std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read installed {locale} pack: {err:?}"));
-        // Inspect the document itself: parsing LocalePack permits implicit parents
-        // with no message, and loading a pack with fallbacks would hide missing rows.
         let pack: toml::Value = toml::from_str(&source)
             .unwrap_or_else(|err| panic!("installed {locale} pack should be valid TOML: {err:?}"));
         for &code in REQUESTED_DIAGNOSTIC_CODES {

@@ -1,6 +1,6 @@
 //! Pinned-output tests for the integer methods and the bitwise operators.
 
-use crate::test_support::{emitted, rejected_construct};
+use crate::test_support::{emitted, rejected_construct, run_c};
 
 #[test]
 fn bitwise_operators_use_the_exact_helpers() {
@@ -35,6 +35,25 @@ fn bitwise_constant_folds_with_the_cap() {
     assert!(code.contains("INT64_C(16)"), "{code}");
     // A right shift past the width fills with the sign, not by truncating.
     assert!(code.contains("-INT64_C(1)"), "{code}");
+}
+
+// `shift-unmasked.fab` establishes that counts are not masked. A nonzero
+// left shift past the exact-integer cap instead faults at run time with
+// `numerus overflow`; the emitter must retain the helper call.
+#[test]
+fn overflowing_constant_shift_reaches_the_runtime_helper() {
+    let code =
+        emitted("main {\n    let int one ← 1\n    let int count ← 127\n    print one ⇐ count\n}");
+    assert!(code.contains("faber_shl("), "{code}");
+}
+
+// The complement is a constant fold too. `¬u64::MAX` falls below the exact
+// carrier cap, so it follows the same runner `numerus overflow` path as the
+// `max * max` oracle rather than being an emission-time refusal.
+#[test]
+fn out_of_cap_constant_complement_reaches_the_runtime_helper() {
+    let code = emitted("main {\n    let u64 full ← 18446744073709551615\n    print ¬ full\n}");
+    assert!(code.contains("faber_bit_not("), "{code}");
 }
 
 #[test]
@@ -159,12 +178,33 @@ fn division_checks_a_wide_wrapping_sum_before_using_it() {
 }
 
 #[test]
+fn nested_wrapping_stores_leave_checked_consumers_in_wide_mode() {
+    assert_eq!(
+        run_c(
+            "fn identity(wrapping<u64> value) → wrapping<u64> { return value }\nmain {\n    let wrapping<u64> full ← 18446744073709551615\n    print 0 + ((full * full + 7) ↦ wrapping<u64>)\n    print identity(full * full + 7) ≡ 8\n}",
+        ),
+        "8\ntrue\n"
+    );
+}
+
+#[test]
 fn wrapping_store_keeps_the_wide_intermediate_path() {
     let code = emitted(
         "main {\n    let wrapping<u64> full ← 18446744073709551615\n    let wrapping<u64> reduced ← full * full + 7\n    print reduced\n}",
     );
     assert!(code.contains("faber_mul_wide("), "{code}");
     assert!(code.contains("faber_add_wide("), "{code}");
+}
+
+#[test]
+fn checked_consumers_preserve_wide_arithmetic_for_wrapping_stores() {
+    let code = emitted(
+        "fn echo(wrapping<u64> value) → wrapping<u64> { return value }\nmain {\n    let wrapping<u64> full ← 18446744073709551615\n    print 8 ≡ ((full * full + 7) ↦ wrapping<u64>)\n    print 8 ≡ echo(full * full + 7)\n}",
+    );
+    assert_eq!(code.matches("faber_mul_wide(").count(), 2, "{code}");
+    assert_eq!(code.matches("faber_add_wide(").count(), 2, "{code}");
+    assert!(!code.contains("faber_mul("), "{code}");
+    assert!(!code.contains("faber_add("), "{code}");
 }
 
 #[test]

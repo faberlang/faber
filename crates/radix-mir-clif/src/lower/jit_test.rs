@@ -158,8 +158,111 @@ fn runtime_boundary_rejects_imported_multi_return_signature() {
         .declare_function("imported_multi_return", Linkage::Import, &signature)
         .expect("declare import");
 
-    let decline = check_runtime_boundary(&module).expect_err("must reject runtime multi-return");
+    let decline = check_runtime_boundary(&module, &FxHashSet::default())
+        .expect_err("must reject runtime multi-return");
     assert!(decline.shape.contains("runtime boundary multi-return"));
+}
+
+#[test]
+fn runtime_boundary_rejects_local_multi_return_address() {
+    let isa = host_isa(true).expect("host isa");
+    let builder = ObjectBuilder::new(isa, "local-address-boundary-test", default_libcall_names())
+        .expect("object builder");
+    let mut module = ObjectModule::new(builder);
+    let mut signature = module.make_signature();
+    signature.returns.push(AbiParam::new(types::I64));
+    signature.returns.push(AbiParam::new(types::I64));
+    let local = module
+        .declare_function("local_callback", Linkage::Local, &signature)
+        .expect("declare local callback");
+    let mut import_signature = module.make_signature();
+    import_signature
+        .params
+        .push(AbiParam::new(module.isa().pointer_type()));
+    let import = module
+        .declare_function(
+            "runtime_accept_callback",
+            Linkage::Import,
+            &import_signature,
+        )
+        .expect("declare runtime import");
+    define_address_passing_caller(&mut module, local, import);
+    let mut addresses = FxHashSet::default();
+    addresses.insert(local);
+
+    let decline = check_runtime_boundary(&module, &addresses)
+        .expect_err("a local callback passed to runtime must be rejected");
+    assert!(decline.shape.contains("runtime boundary multi-return"));
+}
+
+#[test]
+fn runtime_boundary_allows_unaddressed_local_multi_return_signature() {
+    let isa = host_isa(true).expect("host isa");
+    let builder = ObjectBuilder::new(isa, "local-multi-return-test", default_libcall_names())
+        .expect("object builder");
+    let mut module = ObjectModule::new(builder);
+    let mut signature = module.make_signature();
+    signature.returns.push(AbiParam::new(types::I64));
+    signature.returns.push(AbiParam::new(types::I64));
+    module
+        .declare_function("internal_multi_return", Linkage::Local, &signature)
+        .expect("declare local function");
+
+    check_runtime_boundary(&module, &FxHashSet::default())
+        .expect("internal multi-return functions remain supported");
+}
+
+#[test]
+fn runtime_boundary_allows_single_return_local_address() {
+    let isa = host_isa(true).expect("host isa");
+    let builder = ObjectBuilder::new(isa, "single-local-address-test", default_libcall_names())
+        .expect("object builder");
+    let mut module = ObjectModule::new(builder);
+    let mut signature = module.make_signature();
+    signature.returns.push(AbiParam::new(types::I64));
+    let local = module
+        .declare_function("single_return_entry", Linkage::Local, &signature)
+        .expect("declare local entry");
+    let mut import_signature = module.make_signature();
+    import_signature
+        .params
+        .push(AbiParam::new(module.isa().pointer_type()));
+    let import = module
+        .declare_function("runtime_accept_entry", Linkage::Import, &import_signature)
+        .expect("declare runtime import");
+    define_address_passing_caller(&mut module, local, import);
+    let mut addresses = FxHashSet::default();
+    addresses.insert(local);
+
+    check_runtime_boundary(&module, &addresses)
+        .expect("single-return runtime callback remains supported");
+}
+
+fn define_address_passing_caller(module: &mut ObjectModule, local: FuncId, import: FuncId) {
+    let signature = module.make_signature();
+    let caller = module
+        .declare_function("address_passing_caller", Linkage::Local, &signature)
+        .expect("declare caller");
+    let mut context = module.make_context();
+    context.func.signature = signature;
+    let mut builder_context = FunctionBuilderContext::new();
+    {
+        let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let block = builder.create_block();
+        builder.switch_to_block(block);
+        let local_ref = module.declare_func_in_func(local, builder.func);
+        let import_ref = module.declare_func_in_func(import, builder.func);
+        let address = builder
+            .ins()
+            .func_addr(module.isa().pointer_type(), local_ref);
+        builder.ins().call(import_ref, &[address]);
+        builder.ins().return_(&[]);
+        builder.seal_all_blocks();
+        builder.finalize(module.isa().frontend_config());
+    }
+    module
+        .define_function(caller, &mut context)
+        .expect("define address-passing caller");
 }
 
 fn round_trip_values(values: &[i64], position_independent: bool) {
@@ -240,5 +343,62 @@ fn round_trip_values(values: &[i64], position_independent: bool) {
     assert_eq!(
         actual, values,
         "position_independent={position_independent}"
+    );
+}
+
+#[derive(Default)]
+struct EmptyEntryProbe {
+    tokens_installed: bool,
+}
+
+unsafe extern "C" fn probe_tokens(
+    arena: *mut EmptyEntryProbe,
+    _true_bytes: *const u8,
+    _true_len: i64,
+    _false_bytes: *const u8,
+    _false_len: i64,
+    _none_bytes: *const u8,
+    _none_len: i64,
+    _tuple_bytes: *const u8,
+    _tuple_len: i64,
+) {
+    // SAFETY: the test supplies its live, exclusively borrowed probe as the hidden arena.
+    unsafe { (*arena).tokens_installed = true };
+}
+
+#[test]
+fn entryless_jit_image_marks_its_non_executable_shim() {
+    let types = TypeTable::new();
+    let interner = Interner::new();
+    let program = MirProgram {
+        functions: Vec::new(),
+    };
+    let structs = crate::StructMeta::default();
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: None,
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        device: None,
+    };
+    let symbols = [(
+        crate::abi::SET_DISPLAY_TOKENS.name,
+        probe_tokens as *const u8,
+    )];
+    let jit = lower_program_jit(&input, &symbols).expect("entryless image emits");
+    assert!(!jit.has_entry());
+    let mut probe = EmptyEntryProbe::default();
+    // SAFETY: the supplied token callback uses the hidden arena only as this live probe; the JIT
+    // remains alive and no MIR body can access an actual runtime arena.
+    assert_eq!(unsafe { (jit.incipit())((&raw mut probe).cast()) }, 0);
+    assert!(probe.tokens_installed);
+
+    let object = lower_program(&input).expect("entryless process object still emits");
+    assert!(
+        !object
+            .windows(crate::abi::TRAP.name.len())
+            .any(|bytes| bytes == crate::abi::TRAP.name.as_bytes())
     );
 }

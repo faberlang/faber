@@ -78,6 +78,44 @@ fn host_tensor_create_get_set_and_sum_matches_reference() {
     }
 }
 
+#[test]
+fn vector_to_tensor_conversion_matches_reference() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let path = dir.path().join("vector-tensor.fab");
+    fs::write(
+        &path,
+        r#"main {
+    let vf32[3] values ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>
+    let tf32[3] tensor ← values ↦ tensor<f32, [3]>
+    print tensor.flatten()
+}
+"#,
+    )
+    .expect("write vector-to-tensor program");
+    let reference = faber()
+        .args(["run", "--device", "reference"])
+        .arg(&path)
+        .output()
+        .expect("run reference");
+    let jit = faber()
+        .args(["run", "--target", "clif-jit", "--device", "cpu"])
+        .arg(&path)
+        .output()
+        .expect("run CLIF JIT");
+    assert!(
+        reference.status.success(),
+        "reference: {}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+    assert!(
+        jit.status.success(),
+        "CLIF JIT: {}",
+        String::from_utf8_lossy(&jit.stderr)
+    );
+    assert_eq!(reference.stdout, b"[1.0, 2.0, 3.0]\n");
+    assert_eq!(jit.stdout, reference.stdout);
+}
+
 /// BF16 cells must be rounded before the shared transport sees them. These values include
 /// both tie directions, values needing rounding, a signed value and an arithmetic store;
 /// exact dyadics alone (as in the GEMV proof) would hide an F32-only carrier bug.
@@ -317,6 +355,73 @@ fn tensor_quotients_keep_integer_zero_faults_and_ieee_float_behavior() {
                     String::from_utf8_lossy(&output.stderr).contains("numerus division failed"),
                     "{case}: {output:?}"
                 );
+            }
+        }
+    }
+}
+
+/// The eager-lift regression set runs unchanged against both engines, including
+/// cases whose specified result is a trap after preserving earlier output.
+#[test]
+fn eager_tensor_lifts_match_reference_corpus() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for case in [
+        "corpus/reference/operator-group/circled-divide/arithmetic-int-division.fab",
+        "corpus/reference/operator-group/tensor/equality-whole.fab",
+        "corpus/behavior/tensor-lift/a-zero-float-divisor-is-ieee/main.fab",
+        "corpus/behavior/tensor-lift/a-zero-integer-divisor-traps-with-numerus-division-failed/main.fab",
+        "corpus/behavior/tensor-lift/an-empty-tensor-lifts-to-an-empty-tensor/main.fab",
+        "corpus/behavior/tensor-lift/comparisons-produce-a-boolean-tensor/main.fab",
+        "corpus/behavior/tensor-lift/equality-compares-whole-tensors-to-one-verdict/main.fab",
+        "corpus/behavior/tensor-lift/logic-and-select-evaluate-both-sides/main.fab",
+        "corpus/behavior/tensor-lift/nan-compares-false-everywhere-and-unequal-to-itself/main.fab",
+        "corpus/behavior/tensor-lift/plus-minus-and-negation-lift-against-a-scalar/main.fab",
+        "corpus/behavior/tensor-lift/ranks-one-to-three-lift/main.fab",
+        "corpus/behavior/tensor-lift/select-takes-scalar-branches/main.fab",
+        "corpus/behavior/tensor-lift/times-split-and-remainder-lift-against-a-scalar/main.fab",
+        "corpus/behavior/tensor-lift/true-division-by-an-integer-zero-divisor-traps/main.fab",
+        "corpus/behavior/tensor-lift/true-division-takes-ruling-23-widths/main.fab",
+        "corpus/behavior/tensor-lift/unary-minus-on-u8-lanes-traps-at-the-store/main.fab",
+        "corpus/behavior/tensor-lift/whole-equality-differs-across-run-time-shapes-without-an-error/main.fab",
+        "corpus/reference/method/tensor/axis-builtins-la.fab",
+        "corpus/reference/method/tensor/axis-builtins.fab",
+        "corpus/reference/method/tensor/axis-int-mean.fab",
+        "corpus/behavior/reduction/axis-reduction-on-rank-three-sums-and-means-each-axis/main.fab",
+        "corpus/reference/exemplum/placement-execution-v1/placement-execution-v1.fab",
+        "corpus/behavior/axis-residual/integer-axis-mean-over-columns-prints-float-means/main.fab",
+        "corpus/behavior/axis-residual/integer-axis-mean-over-rows-prints-float-means/main.fab",
+    ] {
+        let path = root.join(case);
+        let source = fs::read_to_string(&path).expect("corpus source");
+        let expected = radix::module::driver::stream_section_text(
+            &source,
+            radix::module::driver::SectionStream::Stdout,
+        )
+        .unwrap_or_default();
+        for target in ["runner", "clif-jit"] {
+            let mut command = faber();
+            if target == "runner" {
+                command.args(["run", "--device", "reference"]);
+            } else {
+                command.args(["run", "--target", target, "--device", "cpu"]);
+            }
+            let output = command.arg(&path).output().expect("run tensor corpus");
+            assert_eq!(
+                output.stdout,
+                expected.as_bytes(),
+                "{case}: {target}: {output:?}"
+            );
+            if let Some(message) = source.lines().find_map(|line| {
+                line.strip_prefix("stderr_contains = \"")
+                    .and_then(|text| text.strip_suffix('"'))
+            }) {
+                assert!(!output.status.success(), "{case}: {target} must trap");
+                assert!(
+                    String::from_utf8_lossy(&output.stderr).contains(message),
+                    "{case}: {target}: {output:?}"
+                );
+            } else {
+                assert!(output.status.success(), "{case}: {target}: {output:?}");
             }
         }
     }

@@ -168,7 +168,7 @@ fn run_fmir_text_image_for_faber<H: Host + ?Sized>(
     radix::program::mir::run_package_fmir_text_image(image, &super::mir::faber_mir_seams(), host)
 }
 
-fn run_mir_for_faber<H: Host + ?Sized>(
+pub(super) fn run_mir_for_faber<H: Host + ?Sized>(
     config: &Config,
     input: &Path,
     host: &mut H,
@@ -1257,7 +1257,7 @@ fn text() → string {
     assert_eq!(first_manifest, second_manifest);
     assert_eq!(
         first_manifest,
-        r#"version = 11
+        r#"version = 12
 target = "scena"
 entry = "main.fab"
 entry_function = "run_entry"
@@ -1729,7 +1729,7 @@ fn package_fmir_text_image_rejects_bad_version_without_source_fallback() {
     assert!(diagnostics.iter().any(|diag| {
         diagnostic_has_issue(diag, "fmir_text_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "999")
-            && diagnostic_has_arg(diag, "expected", "11")
+            && diagnostic_has_arg(diag, "expected", "12")
     }));
     assert_eq!(host.stdout_lines, [] as [String; 0]);
 }
@@ -2168,7 +2168,7 @@ fn package_fmir_image_rejects_bad_version_without_source_fallback() {
     assert!(diagnostics.iter().any(|diag| {
         diagnostic_has_issue(diag, "fmir_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "99")
-            && diagnostic_has_arg(diag, "expected", "11")
+            && diagnostic_has_arg(diag, "expected", "12")
     }));
     assert_eq!(host.stdout_lines, [] as [String; 0]);
 }
@@ -13211,30 +13211,30 @@ main {
 // ---------------------------------------------------------------------------
 // R0 red artifact contract: FMIR text/binary artifact version
 //
-// FMIR version 11 is the clean-break schema for eligibility, mode identity,
-// and compiled device-function provenance.
+// FMIR version 12 is the clean-break schema for eligibility, mode identity,
+// compiled device-function provenance, and word-origin division routes.
 // ---------------------------------------------------------------------------
 
 fn rewrite_text_image_version(text: &str, version: u32) -> String {
     assert!(
-        text.contains("version = 11"),
-        "image text has no version 11 line:\n{text}"
+        text.contains("version = 12"),
+        "image text has no version 12 line:\n{text}"
     );
-    text.replacen("version = 11", &format!("version = {version}"), 1)
+    text.replacen("version = 12", &format!("version = {version}"), 1)
 }
 
 fn rewrite_binary_image_version(bytes: &mut [u8], version: u8) {
     assert_eq!(
         bytes.first(),
-        Some(&11),
-        "binary image must start with artifact version 11"
+        Some(&12),
+        "binary image must start with artifact version 12"
     );
     bytes[0] = version;
 }
 
 #[test]
-fn package_fmir_text_image_is_artifact_version_11() {
-    let dir = test_temp_dir("package-fmir-text-v11");
+fn package_fmir_text_image_is_artifact_version_12() {
+    let dir = test_temp_dir("package-fmir-text-v12");
     let entry = dir.join("main.fab");
     fs::write(&entry, "main { print \"v7\" }").expect("write entry");
 
@@ -13247,14 +13247,14 @@ fn package_fmir_text_image_is_artifact_version_11() {
     let image_text = fs::read_to_string(&image.image_path).expect("read image");
 
     assert!(
-        image_text.contains("version = 11"),
-        "fmir-text image must declare artifact version 11:\n{image_text}"
+        image_text.contains("version = 12"),
+        "fmir-text image must declare artifact version 12:\n{image_text}"
     );
 }
 
 #[test]
-fn package_fmir_image_is_artifact_version_11() {
-    let dir = test_temp_dir("package-fmir-v11");
+fn package_fmir_image_is_artifact_version_12() {
+    let dir = test_temp_dir("package-fmir-v12");
     let entry = dir.join("main.fab");
     fs::write(&entry, "main { print \"v7\" }").expect("write entry");
 
@@ -13268,8 +13268,8 @@ fn package_fmir_image_is_artifact_version_11() {
     let summary = fmir_image_test_summary(&bytes, &image.image_path).expect("summarize fmir image");
 
     assert_eq!(
-        summary.version, 11,
-        "fmir image must declare artifact version 11"
+        summary.version, 12,
+        "fmir image must declare artifact version 12"
     );
 }
 
@@ -13295,12 +13295,12 @@ fn package_fmir_text_image_rejects_version_2_images() {
 
     let mut host = BufferHost::default();
     let diagnostics = run_fmir_text_image_for_faber(&image, &mut host)
-        .expect_err("version-2 fmir-text images must fail closed under the version-11 schema");
+        .expect_err("version-2 fmir-text images must fail closed under the version-12 schema");
 
     assert!(diagnostics.iter().any(|diag| {
         diagnostic_has_issue(diag, "fmir_text_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "2")
-            && diagnostic_has_arg(diag, "expected", "11")
+            && diagnostic_has_arg(diag, "expected", "12")
     }));
     assert_eq!(host.stdout_lines, [] as [String; 0]);
 }
@@ -13332,7 +13332,7 @@ fn package_fmir_text_image_rejects_future_versions() {
     assert!(diagnostics.iter().any(|diag| {
         diagnostic_has_issue(diag, "fmir_text_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "999")
-            && diagnostic_has_arg(diag, "expected", "11")
+            && diagnostic_has_arg(diag, "expected", "12")
     }));
     assert_eq!(host.stdout_lines, [] as [String; 0]);
 }
@@ -13356,12 +13356,12 @@ fn package_fmir_image_rejects_version_2_images() {
 
     let mut host = BufferHost::default();
     let diagnostics = run_fmir_image_for_faber(&image, &mut host)
-        .expect_err("version-2 fmir images must fail closed under the version-11 schema");
+        .expect_err("version-2 fmir images must fail closed under the version-12 schema");
 
     assert!(diagnostics.iter().any(|diag| {
         diagnostic_has_issue(diag, "fmir_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "2")
-            && diagnostic_has_arg(diag, "expected", "11")
+            && diagnostic_has_arg(diag, "expected", "12")
     }));
     assert_eq!(host.stdout_lines, [] as [String; 0]);
 }
@@ -13390,7 +13390,7 @@ fn package_fmir_image_rejects_future_versions() {
     assert!(diagnostics.iter().any(|diag| {
         diagnostic_has_issue(diag, "fmir_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "99")
-            && diagnostic_has_arg(diag, "expected", "11")
+            && diagnostic_has_arg(diag, "expected", "12")
     }));
     assert_eq!(host.stdout_lines, [] as [String; 0]);
 }

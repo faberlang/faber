@@ -96,6 +96,7 @@ pub mod place;
 mod register_lift;
 /// Runtime intrinsic, provider, and synthetic-helper construction.
 pub mod runtime;
+mod runtime_size_carrier;
 mod scan;
 mod scan_device;
 mod stmt;
@@ -128,6 +129,7 @@ pub use package_instantiate::{
     instantiate_merged_generic_calls_with_tensor_edge_policy,
 };
 use runtime::SyntheticHelperKey;
+use runtime_size_carrier::ensure_runtime_scalar_parameter_indices;
 /// Portable tensor-policy carriers defined in `tensor_edge`, re-exported for package linking.
 // Keep these public paths stable; sibling modules also use the private converter imports below.
 pub use tensor_edge::{
@@ -562,6 +564,7 @@ pub fn lower_analyzed_unit(
     ensure_intervallum_iteration_array_types(unit.hir, &mut types);
     ensure_tensor_bracket_index_array_types(unit.hir, &mut types);
     ensure_runtime_extent_shape_array_type(&mut types);
+    ensure_runtime_scalar_parameter_indices(unit.hir, &mut types);
     ensure_applied_genus_self_types(unit.hir, &mut types);
     ensure_discerne_variant_member_types(unit.hir, &mut types);
     if options.kernel_lowering == KernelLowering::Device {
@@ -590,6 +593,7 @@ pub fn lower_analyzed_unit(
         take_out_of_range: interner.intern("take_out_of_range § §"),
         ranged_push_past_maximum: interner.intern("list length range: push past the maximum"),
         ranged_remove_below_minimum: interner.intern("list length range: removal below the minimum"),
+        bounded_push_past_capacity: interner.intern("bounded collection push at capacity"),
     };
     let kernel_lowering = options.kernel_lowering;
     let infer_kernel_helpers = options.infer_kernel_helpers;
@@ -1458,6 +1462,15 @@ fn ensure_tensor_bracket_index_array_types(hir: &radix_hir::HirModule, types: &m
                     && let Some(index_ty) = index.ty
                 {
                     self.elements.insert(index_ty);
+                } else if object_is_coordinate
+                    && !index_is_list
+                    && matches!(index.kind, HirExpressionKind::Literal(HirLiteral::Int(_)))
+                {
+                    // AIR unrolling synthesizes integer tensor coordinates without a HIR type
+                    // annotation. Their source kind fixes the ordinary `numerus` carrier, and
+                    // host TensorGet still needs its one-element coordinate-list type.
+                    self.elements
+                        .insert(self.types.primitive(Primitive::Numerus));
                 }
             }
             walk_expr(self, expr);
@@ -1509,6 +1522,8 @@ struct DiagnosticSymbols {
     ranged_push_past_maximum: Symbol,
     /// A removal below the minimum of a list length range.
     ranged_remove_below_minimum: Symbol,
+    /// A push at the fixed capacity of a bounded collection.
+    bounded_push_past_capacity: Symbol,
 }
 
 /// Whole-module coordinator; owns emitted functions/errors while borrowing lowering-owned arenas.
@@ -2012,6 +2027,15 @@ impl<'a> MirLowerer<'a> {
                 for param in &function.params {
                     builder.add_param(param.def_id, param.name, param.ty, param.mode, param.span);
                 }
+                if !function.is_kernel && !function.nucleum_fragment {
+                    builder.add_missing_size_carrier_params(
+                        &function.type_params,
+                        function
+                            .body
+                            .as_ref()
+                            .map_or(Span::default(), |body| body.span),
+                    );
+                }
                 if let Some(body) = function.body.as_ref() {
                     let errors_before = builder.errors.len();
                     builder.prepare_lane_region(body);
@@ -2333,7 +2357,7 @@ fn index_contains_extent(
         return false;
     }
     match types.get_index(index) {
-        IndexExpr::Runtime(_) => true,
+        IndexExpr::Runtime(_) | IndexExpr::LengthRange { .. } => true,
         IndexExpr::Param(_) => param_is_runtime,
         IndexExpr::Affine { base, .. } => index_contains_extent(types, *base, param_is_runtime, seen),
         IndexExpr::Divide { numerator, .. } => index_contains_extent(types, *numerator, param_is_runtime, seen),
@@ -2566,6 +2590,7 @@ pub struct FunctionBuilderContext<'a> {
     diagnostic_take_out_of_range: Symbol,
     diagnostic_ranged_push_past_maximum: Symbol,
     diagnostic_ranged_remove_below_minimum: Symbol,
+    diagnostic_bounded_push_past_capacity: Symbol,
     /// A `⇥` kernel exists in the unit: handled blocks emit the device fault-delivery markers.
     fault_delivery: bool,
     function_errors: Arc<FxHashMap<DefId, MirType>>,
@@ -2623,6 +2648,7 @@ pub struct FunctionBuilderContext<'a> {
     /// folded initializer, inlined by a `module.Tab.Z` read.
     imported_static_fields: Arc<FxHashMap<(DefId, Symbol), HirExpression>>,
     imported_constants: Arc<FxHashMap<(DefId, Symbol), InterfaceConstValue>>,
+    imported_constant_bindings: Arc<FxHashMap<DefId, InterfaceConstValue>>,
     provider_imports: Arc<FxHashMap<DefId, ProviderImport>>,
     imported_type_members: Arc<FxHashMap<(DefId, Symbol), MirType>>,
     method_targets: Arc<FxHashMap<(DefId, Symbol), MethodTarget>>,
@@ -2683,6 +2709,7 @@ impl<'a> FunctionBuilderContext<'a> {
             diagnostic_take_out_of_range: Symbol(0),
             diagnostic_ranged_push_past_maximum: Symbol(0),
             diagnostic_ranged_remove_below_minimum: Symbol(0),
+            diagnostic_bounded_push_past_capacity: Symbol(0),
             fault_delivery: false,
             function_errors: Arc::new(FxHashMap::default()),
             function_async: Arc::new(FxHashMap::default()),
@@ -2716,6 +2743,7 @@ impl<'a> FunctionBuilderContext<'a> {
             static_fields: Arc::new(FxHashMap::default()),
             imported_static_fields: Arc::new(FxHashMap::default()),
             imported_constants: Arc::new(FxHashMap::default()),
+            imported_constant_bindings: Arc::new(FxHashMap::default()),
             provider_imports: Arc::new(FxHashMap::default()),
             imported_type_members: Arc::new(FxHashMap::default()),
             method_targets: Arc::new(FxHashMap::default()),
@@ -2854,6 +2882,11 @@ pub struct FunctionBuilder<'a> {
     /// Enclosing callable's `magnitudo` parameters, def → name. A body path to one of these defs
     /// lowers to the symbolic size operand, never a runtime local.
     size_params: FxHashMap<DefId, Symbol>,
+    /// Immutable locals that directly preserve a size parameter's extent value.
+    size_parameter_aliases: FxHashMap<DefId, DefId>,
+    /// Size parameters known positive while lowering a lane body over a domain
+    /// carrying that extent.
+    lane_positive_size_params: FxHashSet<DefId>,
     /// Enclosing callable's contract-bound methods, keyed by `(type parameter, method)`: the
     /// contract method a `T` receiver call targets until monomorphization picks the witness's own
     /// method.
@@ -2936,6 +2969,8 @@ impl<'a> FunctionBuilder<'a> {
             shared_bindings: FxHashSet::default(),
             shared_cells: FxHashMap::default(),
             size_params: FxHashMap::default(),
+            size_parameter_aliases: FxHashMap::default(),
+            lane_positive_size_params: FxHashSet::default(),
             bound_methods: FxHashMap::default(),
             parent_function_id,
             device_role,
@@ -2989,7 +3024,7 @@ impl<'a> FunctionBuilder<'a> {
                 .size_param_source(*symbol)
                 .is_some_and(|source| self.body_index_contains_runtime_extent(source, seen, witnessed_size_params)),
             IndexExpr::Param(_) | IndexExpr::Literal(_) | IndexExpr::Infer(_) | IndexExpr::Unspecified => false,
-            IndexExpr::Runtime(_) => true,
+            IndexExpr::Runtime(_) | IndexExpr::LengthRange { .. } => true,
             IndexExpr::Affine { base, .. } => {
                 self.body_index_contains_runtime_extent(*base, seen, witnessed_size_params)
             }
@@ -3229,3 +3264,7 @@ fn scribe_kind_name(kind: HirScribeKind) -> &'static str {
         HirScribeKind::Scribe => "scribe before print/runtime intrinsic MIR lowering",
     }
 }
+
+#[cfg(test)]
+#[path = "lower/aggregate_test.rs"]
+mod aggregate_tests;

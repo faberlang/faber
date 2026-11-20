@@ -118,9 +118,32 @@ pub(crate) struct Field {
     /// Whether omission without a default yields none. This is distinct from an explicitly
     /// optional type: only the field's optional marker grants this omission behavior.
     pub(crate) sponte: bool,
+    /// JSON object key used when decoding dynamic values; defaults to the source field name.
+    pub(crate) json_key: String,
 }
 
 impl Emitter<'_> {
+    /// The first string value of a field's `@ json` annotation renames its input key.
+    /// All other annotations, including another family's `nomen`, leave the key unchanged.
+    fn json_wire_key(&self, annotations: &[radix_hir::HirAnnotation]) -> Option<String> {
+        let annotation = annotations
+            .iter()
+            .find(|annotation| self.names.resolve_symbol(annotation.family) == "json")?;
+        let first = annotation.fields.first()?;
+        match &first.value {
+            radix_hir::HirAnnotationValue::String(symbol) => {
+                Some(self.names.resolve_symbol(*symbol).to_owned())
+            }
+            radix_hir::HirAnnotationValue::Expr(expr) => match &expr.kind {
+                radix_hir::HirExpressionKind::Literal(radix_hir::HirLiteral::String(symbol)) => {
+                    Some(self.names.resolve_symbol(*symbol).to_owned())
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Emit deterministic typedefs for structural records in the type arena.
     /// Record IDs are assigned after their child types, so ascending arena order emits nested
     /// by-value records before their parents. Genus-list families are declared between the genus
@@ -227,11 +250,12 @@ impl Emitter<'_> {
                 let name = self.names.resolve_symbol(*symbol).to_owned();
                 let c_name = scope.claim(&format!("f_{name}"));
                 Ok(Field {
-                    name,
+                    name: name.clone(),
                     c_name,
                     ty: classify(self.types, *ty)?,
                     default: None,
                     sponte: false,
+                    json_key: name,
                 })
             })
             .collect()
@@ -328,6 +352,7 @@ impl Emitter<'_> {
             Elem::Float => "double".to_owned(),
             Elem::Float32 => "float".to_owned(),
             Elem::Decimal => "faber_dec".to_owned(),
+            Elem::Inf => "faber_magnus".to_owned(),
             Elem::Match => "faber_elem_match".to_owned(),
             Elem::Sized(width) | Elem::Modular(width) | Elem::Saturating(width) => {
                 width.c_type().to_owned()
@@ -363,6 +388,7 @@ impl Emitter<'_> {
             Elem::Float => "f64".to_owned(),
             Elem::Float32 => "f32".to_owned(),
             Elem::Decimal => "d64".to_owned(),
+            Elem::Inf => "magnus".to_owned(),
             Elem::Match => "match".to_owned(),
             Elem::Sized(width) | Elem::Modular(width) | Elem::Saturating(width) => {
                 width.marker().to_owned()
@@ -403,6 +429,9 @@ impl Emitter<'_> {
     /// pointer to a not-yet-declared struct is valid C).
     pub(crate) fn nested_list_family_declarations(&self) -> String {
         let mut out = String::new();
+        if self.support.has_magnus_list_family() {
+            out.push_str("FABER_LIST_FAMILY(magnus, faber_magnus, ((faber_magnus){0}))\n");
+        }
         for family in self.support.nested_list_families() {
             let Elem::Nested(packed) = family else {
                 continue;
@@ -447,6 +476,12 @@ impl Emitter<'_> {
         }
         if let Ty::Vector(elem, width) = ty {
             return Ok(crate::vector::carrier_name(elem.family(), width));
+        }
+        if let Ty::Matrix(elem, rows, columns) = ty {
+            return Ok(format!(
+                "{} *",
+                crate::matrix::carrier_name(elem, rows, columns)
+            ));
         }
         if let Ty::List(elem) | Ty::Set(elem) = ty {
             return self.elem_list_c_pointer(elem);
@@ -560,11 +595,10 @@ impl Emitter<'_> {
             if crate::ty::instans_precision(self.types, field.ty).is_some() {
                 return Err(unsupported("time instant type"));
             }
-            if field
-                .annotations
-                .iter()
-                .any(|a| !self.ignorable_annotation(a))
-            {
+            if field.annotations.iter().any(|a| {
+                !self.ignorable_annotation(a)
+                    && !matches!(self.names.resolve_symbol(a.family), "json" | "meta")
+            }) {
                 return Err(unsupported("field annotation"));
             }
             if field.is_static() {
@@ -605,12 +639,14 @@ impl Emitter<'_> {
             ) {
                 self.need_class(ty);
             }
+            let json_key = self.json_wire_key(&field.annotations);
             fields.push(Field {
                 c_name: members.claim(&format!("m_{field_name}")),
-                name: field_name,
+                name: field_name.clone(),
                 ty,
                 default: field.init.clone(),
                 sponte: field.sponte,
+                json_key: json_key.unwrap_or(field_name),
             });
         }
         let mut methods = Vec::with_capacity(genus.methods.len());
@@ -1320,6 +1356,7 @@ impl Emitter<'_> {
                 | Inner::Bool
                 | Inner::Float
                 | Inner::Float32
+                | Inner::Matrix(..)
                 | Inner::Modular(_)
                 | Inner::Bits(_) => read.to_owned(),
                 Inner::List(elem) => {

@@ -122,9 +122,10 @@ pub fn qualify_program(
             diagnostics.extend(errors);
         }
     }
-    if !diagnostics.is_empty() {
+    if diagnostics.iter().any(Diagnostic::is_error) {
         return Err(diagnostics);
     }
+    program.diagnostics.extend(diagnostics);
     #[cfg(feature = "runner")]
     evaluate_deferred_sites(program, config)?;
     Ok(())

@@ -15,14 +15,14 @@
 //! effective-binding lookup keeps it recording.
 
 use super::*;
-use radix_hir::{HirId, HirImportItem, HirModule, LibraryRegistry, TensorEdgePolicyTable};
+use radix_hir::{HirId, HirImport, HirImportItem, HirModule, LibraryRegistry, TensorEdgePolicyTable};
 use radix_mir::validate::{MirInterner, MirValidationContext, validate_program};
 use radix_mir::{MirCallee, MirFunction, MirFunctionId, MirLocal, MirProgram, MirTerminatorKind};
 use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_semantic::analyzed_application::PackageImportIdentities;
 use radix_semantic::file_interface::{
-    FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceMethodExport, InterfaceStructExport,
-    InterfaceTypeSnapshot,
+    FileExport, FileExportKind, FileInterface, InterfaceCallable, InterfaceConstValue, InterfaceMethodExport,
+    InterfaceStructExport, InterfaceTypeSnapshot,
 };
 use radix_semantic::passes::kernel_requirements::KernelRequirementsReport;
 use radix_semantic::{
@@ -143,6 +143,99 @@ fn import_unit(hir_name: &str, hir_alias: Option<&str>, binding: &str, decoy: bo
     };
 
     ImportUnit { interner, types, resolver, hir, identities, import_item_def_id }
+}
+
+#[test]
+fn selective_constant_is_recorded_under_its_import_binding() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let mut resolver = Resolver::new();
+    let module_path = interner.intern("./constantia");
+    let member = interner.intern("BASE");
+    let alias = interner.intern("origin");
+    let imported_def = DefId(60);
+    let interfaces = BTreeMap::from([(
+        "./constantia".to_owned(),
+        FileInterface {
+            identity: None,
+            exports: BTreeMap::from([(
+                "BASE".to_owned(),
+                FileExport {
+                    name: "BASE".to_owned(),
+                    kind: FileExportKind::Const(
+                        InterfaceTypeSnapshot::Primitive(Primitive::Numerus),
+                        Some(InterfaceConstValue::Int(5)),
+                    ),
+                },
+            )]),
+            unavailable: BTreeMap::new(),
+            routes: BTreeMap::new(),
+        },
+    )]);
+    resolver
+        .set_file_interfaces_from_snapshots(&interfaces, &mut interner, &mut types)
+        .expect("constant interface installs");
+    let hir = HirModule {
+        items: vec![HirItem {
+            id: HirId(1),
+            def_id: DefId(61),
+            annotations: Vec::new(),
+            kind: HirItemKind::Import(HirImport {
+                path: module_path,
+                visibility: Visibility::Privata,
+                items: vec![HirImportItem { def_id: imported_def, name: member, alias: Some(alias) }],
+                selective: true,
+                target: None,
+            }),
+            span: Span::default(),
+        }],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let libraries = LibraryRegistry::default();
+    let shape_obligations = ShapeObligationTable::default();
+    let kernel_requirements = KernelRequirementsReport::default();
+    let kernel_eligibility = radix_semantic::passes::kernel_eligibility::KernelEligibilityReport::default();
+    let edge_policies = TensorEdgePolicyTable::default();
+    let annotation_contracts = AnnotationContractMetadata::default();
+    let function_facts = FunctionFactTable::default();
+    let resolved_uses = ResolvedUseIndex::default();
+    let qualified_identities = QualifiedIdentityTable::default();
+    let provenance = FunctionProvenanceTable::default();
+    let radix_lanes = RadixLaneMetadata::default();
+    let display_tokens = DisplayTokens::latin();
+    let view = AnalyzedModuleApplicationView {
+        stamp: AnalysisStamp::from_persisted(1),
+        hir: &hir,
+        types: &types,
+        shape_obligations: &shape_obligations,
+        kernel_requirements: &kernel_requirements,
+        kernel_eligibility: &kernel_eligibility,
+        tensor_edge_policies: &edge_policies,
+        resolver: &resolver,
+        annotation_contracts: &annotation_contracts,
+        libraries: &libraries,
+        function_facts: &function_facts,
+        resolved_uses: &resolved_uses,
+        qualified_identities: &qualified_identities,
+        package_import_identities: None,
+        provenance: &provenance,
+        radix_lanes: &radix_lanes,
+        gpu_builtins: &[],
+        cli_program: None,
+        display_tokens: &display_tokens,
+        interner: &interner,
+    };
+
+    let maps = LoweringContextMaps::collect(view);
+
+    assert_eq!(
+        maps.frozen.imported_constant_bindings.get(&imported_def),
+        Some(&InterfaceConstValue::Int(5)),
+        "selective const values attach to the local import definition, including aliases",
+    );
 }
 
 /// Collected recording facts for the unit's single aliased import item.

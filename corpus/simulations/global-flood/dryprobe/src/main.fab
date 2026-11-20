@@ -3,6 +3,7 @@
 # The selected donor's updated depth and momentum must be copied to the ghost.
 
 import from "§gf/params" params
+
 import from "§gf/kernels" kernels
 
 main {

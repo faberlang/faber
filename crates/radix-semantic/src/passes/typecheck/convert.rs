@@ -4697,6 +4697,13 @@ impl TypeChecker<'_> {
             Type::Vector(elem_ty, width) => {
                 self.check_verte_vector_target(source, elem_ty, width, span);
             }
+            Type::Matrix(elem_ty, _) => {
+                // Matrix `verte` constructors carry nested rows. Give every synthesized zero
+                // the declared cell context, as vector constructors already do.
+                let row_ty = self.types.array(elem_ty);
+                let rows_ty = self.types.array(row_ty);
+                self.check_expr_with_expected(source, Some(rows_ty));
+            }
             Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }

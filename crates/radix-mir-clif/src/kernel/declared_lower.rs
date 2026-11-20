@@ -259,6 +259,7 @@ impl KernelLowerer<'_, '_> {
 /// # Safety
 /// `input` exposes `count` native-endian f32 cells (or count is zero), and `output`
 /// exposes one writable f64 disjoint from that input.
+#[allow(clippy::cast_ptr_alignment)] // The caller's snapshot may be unaligned; checked before the cast below.
 unsafe extern "C" fn dense_f32_sum(input: *const u8, count: usize, output: *mut f64) -> i32 {
     let mut sum = radix_mir::ExactF64Sum::default();
     if count != 0 {

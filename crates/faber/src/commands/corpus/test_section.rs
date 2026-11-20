@@ -119,7 +119,7 @@ pub(super) fn fold(row: &mut Value, run: Result<TestRun, String>) {
         return;
     };
     match row["status"].as_str() {
-        Some("pass" | "rejected") => {
+        Some("pass" | "refused") => {
             row["status"] = json!("fail");
             row["reason"] = json!(failure);
         }

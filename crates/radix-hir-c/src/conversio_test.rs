@@ -1,6 +1,6 @@
 //! Explicit conversions: the call chosen and where recovery goes.
 
-use crate::test_support::{emitted, run_c};
+use crate::test_support::{emitted, inline, program, run_c, run_c_code};
 
 #[test]
 fn ascii_byte_conversion_distinguishes_ascii_from_valid_utf8() {
@@ -9,6 +9,88 @@ fn ascii_byte_conversion_distinguishes_ascii_from_valid_utf8() {
     assert!(code.contains("faber_try_bytes_text(faber_a,"), "{code}");
     assert!(code.contains("faber_try_bytes_ascii(faber_a,"), "{code}");
     assert_eq!(run_c(source), "é\nn/a\n");
+}
+
+#[test]
+fn bounded_bytes_scalar_encoding_and_decoding_keep_the_endian_hint() {
+    let source = "main {\n    let u16 number ← 258\n    let list<b8, size 2> encoded ← number ↦ list<b8, size 2> via Be\n    let list<b8> raw ← encoded ↦ list<b8>\n    print encoded ↦ u16 via Be\n    print raw ↦ u16 via Be\n}";
+    let code = emitted(source);
+    assert!(
+        code.contains("faber_bits_from_bytes(faber_a, &faber_scalar_bytes"),
+        "{code}"
+    );
+    assert!(code.contains("faber_bytes_bits"), "{code}");
+    assert_eq!(run_c(source), "258\n258\n");
+}
+
+#[test]
+fn widening_bounded_bytes_copies_back_to_growable_storage() {
+    let source = "main {\n    let u16 number ← 258\n    let list<b8, size 2> bounded ← number ↦ list<b8, size 2> via Be\n    mut list<b8> raw ← bounded ↦ list<b8>\n    raw.append(3)\n    print raw.length()\n}";
+    let code = emitted(source);
+    assert!(code.contains("faber_list_b8_copy(faber_a"), "{code}");
+    assert_eq!(run_c(source), "3\n");
+}
+
+#[test]
+fn bounded_byte_conversion_keeps_the_unbounded_source_growable() {
+    let source = "main {\n    mut list<b8> raw ← |61 62|\n    let list<b8, size 8> bounded ← raw ↦ list<b8, size 8>\n    raw.append(99)\n    mut list<b8> widened ← bounded ↦ list<b8>\n    widened.append(100)\n    print raw.length()\n    print bounded.length()\n    print widened.length()\n}";
+    assert_eq!(run_c(source), "3\n2\n3\n");
+}
+
+#[test]
+fn bounded_bytes_all_scalar_widths_round_trip_in_both_orders() {
+    let source = "main {\n    let i16 signed16 ← -2\n    let list<b8, size 2> s16_le ← signed16 ↦ list<b8, size 2> via Le\n    let list<b8, size 2> s16_be ← signed16 ↦ list<b8, size 2> via Be\n    print s16_le ↦ i16 via Le\n    print s16_be ↦ i16 via Be\n    let u16 unsigned16 ← 65535\n    let list<b8, size 2> u16_le ← unsigned16 ↦ list<b8, size 2> via Le\n    let list<b8, size 2> u16_be ← unsigned16 ↦ list<b8, size 2> via Be\n    print u16_le ↦ u16 via Le\n    print u16_be ↦ u16 via Be\n    let i32 signed32 ← -123456\n    let list<b8, size 4> s32_le ← signed32 ↦ list<b8, size 4> via Le\n    let list<b8, size 4> s32_be ← signed32 ↦ list<b8, size 4> via Be\n    print s32_le ↦ i32 via Le\n    print s32_be ↦ i32 via Be\n    let u32 unsigned32 ← 4000000000\n    let list<b8, size 4> u32_le ← unsigned32 ↦ list<b8, size 4> via Le\n    let list<b8, size 4> u32_be ← unsigned32 ↦ list<b8, size 4> via Be\n    print u32_le ↦ u32 via Le\n    print u32_be ↦ u32 via Be\n    let i64 signed64 ← -9000000000000000000\n    let list<b8, size 8> s64_le ← signed64 ↦ list<b8, size 8> via Le\n    let list<b8, size 8> s64_be ← signed64 ↦ list<b8, size 8> via Be\n    print s64_le ↦ i64 via Le\n    print s64_be ↦ i64 via Be\n    let u64 unsigned64 ← 18000000000000000000\n    let list<b8, size 8> u64_le ← unsigned64 ↦ list<b8, size 8> via Le\n    let list<b8, size 8> u64_be ← unsigned64 ↦ list<b8, size 8> via Be\n    print u64_le ↦ u64 via Le\n    print u64_be ↦ u64 via Be\n    let f32 single ← 1.5\n    let list<b8, size 4> f32_le ← single ↦ list<b8, size 4> via Le\n    let list<b8, size 4> f32_be ← single ↦ list<b8, size 4> via Be\n    print f32_le ↦ f32 via Le\n    print f32_be ↦ f32 via Be\n    let f64 double ← -0.25\n    let list<b8, size 8> f64_le ← double ↦ list<b8, size 8> via Le\n    let list<b8, size 8> f64_be ← double ↦ list<b8, size 8> via Be\n    print f64_le ↦ f64 via Le\n    print f64_be ↦ f64 via Be\n}";
+    assert_eq!(
+        run_c(source),
+        "-2\n-2\n65535\n65535\n-123456\n-123456\n4000000000\n4000000000\n-9000000000000000000\n-9000000000000000000\n18000000000000000000\n18000000000000000000\n1.5\n1.5\n-0.25\n-0.25\n"
+    );
+}
+
+#[test]
+fn bounded_bytes_append_checks_its_type_capacity() {
+    let code = emitted(
+        "main {\n    let list<b8> raw ← ||\n    mut list<b8, size 2> bytes ← raw ↦ list<b8, size 2>\n    bytes.append(1)\n    bytes.append(2)\n    print bytes.length()\n}",
+    );
+    assert!(code.contains("->len >= 2"), "{code}");
+    assert!(
+        code.contains("bounded collection push at capacity"),
+        "{code}"
+    );
+    assert_eq!(
+        run_c(
+            "main {\n    let list<b8> raw ← ||\n    mut list<b8, size 2> bytes ← raw ↦ list<b8, size 2>\n    bytes.append(1)\n    bytes.append(2)\n    print bytes.length()\n}",
+        ),
+        "2\n"
+    );
+}
+
+#[test]
+fn bounded_byte_conversion_assignment_checks_before_storing() {
+    let source = "main {\n    mut list<b8, size 2> bounded ← |78| ↦ list<b8, size 2>\n    let list<b8> raw ← |61 62 63|\n    bounded ↤ raw ⊥ (|7a| ↦ list<b8, size 2>)\n    print bounded.length()\n}";
+    let code = emitted(source);
+    assert!(code.contains("->len <= 2"), "{code}");
+    assert!(
+        code.contains("list<b8> to bounded list<b8> conversion failed"),
+        "{code}"
+    );
+    assert_eq!(run_c(source), "1\n");
+}
+
+#[test]
+fn bounded_bytes_overflow_conversion_uses_the_carrier_failure_text() {
+    let code = emitted(
+        "main {\n    let list<b8> raw ← |61 62 63|\n    let list<b8, size 2> bounded ← raw ↦ list<b8, size 2>\n    print bounded.length()\n}",
+    );
+    assert!(
+        code.contains("list<b8> to bounded list<b8> conversion failed"),
+        "{code}"
+    );
+}
+
+#[test]
+fn bounded_bytes_overflow_recovery_returns_the_fallback_bytes() {
+    let source = "main {\n    let list<b8> raw ← |61 62 63|\n    let list<b8, size 2> bounded ← raw ↦ list<b8, size 2> ⊥ (|7a| ↦ list<b8, size 2>)\n    print bounded.length()\n}";
+    assert_eq!(run_c(source), "1\n");
 }
 
 #[test]
@@ -52,6 +134,69 @@ fn a_list_converts_to_a_fixed_bounded_copy() {
         code.contains("faber_list_i64_bounded(faber_a, l_d, 2,"),
         "{code}"
     );
+}
+
+#[test]
+fn inf_narrowing_falls_back_and_policy_conversions_keep_the_big_value() {
+    let source = "main {\n    let inf big ← 18446744073709551616\n    let u8 checked ← big ↦ u8 ⊥ 7\n    let wrapping<u8> wrapped ← big ↦ wrapping<u8>\n    let saturating<u8> clamped ← big ↦ saturating<u8>\n    print checked, wrapped, clamped\n}";
+    let code = emitted(source);
+    assert!(code.contains("faber_magnus_try_int("), "{code}");
+    assert!(code.contains("faber_magnus_mod("), "{code}");
+    assert!(code.contains("faber_magnus_clamp("), "{code}");
+    assert_eq!(run_c(source), "7 0 255\n");
+}
+
+#[test]
+fn inf_conversions_widen_parse_and_round_without_a_fixed_width_intermediate() {
+    let source = "main {\n    let inf widened ← 18446744073709551615 ↦ inf\n    let inf parsed ← \"123456789012345678901234567890\" ↦ inf ⊥ 0\n    let inf hex ← \"ff\" ↦ inf via Hex ⊥ 0\n    let inf floored ← -2.5 ↦ inf via Floor ⊥ 99\n    let d64 decimal ← -2.5\n    let inf truncated ← decimal ↦ inf via Trunc ⊥ 99\n    let inf invalid ← ∞ ↦ inf via Trunc ⊥ 7\n    let f64 back ← widened ↦ f64\n    print widened + 1, parsed, hex, floored, truncated, invalid, back\n}";
+    let code = emitted(source);
+    assert!(code.contains("faber_magnus_parse(faber_a"), "{code}");
+    assert!(code.contains("faber_magnus_from_double(faber_a"), "{code}");
+    assert!(code.contains("faber_magnus_f64(faber_a"), "{code}");
+    assert_eq!(
+        run_c(source),
+        "18446744073709551616 123456789012345678901234567890 255 -3 -2 7 18446744073709551616.0\n"
+    );
+}
+
+#[test]
+fn inf_to_decimal_checks_the_bounded_decimal_slot_and_recovers() {
+    let source = "main {\n    let inf fits ← 42\n    let inf too_large ← 92233720369\n    let d64 okay ← fits ↦ d64 ⊥ 0.5\n    let d64 fallback ← too_large ↦ d64 ⊥ 1.25\n    print okay, fallback\n}";
+    assert_eq!(run_c(source), "42 1.25\n");
+}
+
+#[test]
+fn inf_values_store_into_bounded_cells_through_the_full_magnitude_check() {
+    let source = "main {\n    let inf value ← 255\n    let u8 small ← value\n    print small\n}";
+    let code = emitted(source);
+    assert!(code.contains("faber_magnus_store(faber_a"), "{code}");
+    assert_eq!(run_c(source), "255\n");
+}
+
+#[test]
+fn inf_converts_to_and_from_endian_bytes_and_dynamic_values() {
+    let source = "main {\n    let inf positive ← 128\n    let list<b8> bytes ← positive ↦ list<b8> via Be\n    let u8 first ← bytes[0] ↦ u8\n    let u8 second ← bytes[1] ↦ u8\n    let inf decoded ← bytes ↦ inf via Be\n    let inf negative ← -129\n    let list<b8> negative_bytes ← negative ↦ list<b8> via Be\n    let inf decoded_negative ← negative_bytes ↦ inf via Be\n    let list<b8> little_bytes ← negative ↦ list<b8> via Le\n    let u8 little_low ← little_bytes[0] ↦ u8\n    let u8 little_high ← little_bytes[1] ↦ u8\n    let inf decoded_little ← little_bytes ↦ inf via Le\n    let value boxed ← positive ↦ value\n    let inf from_box ← boxed ↦ inf\n    let value small_box ← 7 ↦ value\n    let inf from_small_box ← small_box ↦ inf\n    let value float_box ← 1.5 ↦ value\n    let inf fallback ← float_box ↦ inf ⊥ 9\n    print bytes.length(), first, second, decoded, negative_bytes.length(), decoded_negative, little_low, little_high, decoded_little, from_box, from_small_box, fallback\n    print boxed\n}";
+    let code = emitted(source);
+    assert!(code.contains("faber_magnus_to_bytes("), "{code}");
+    assert!(code.contains("faber_magnus_from_bytes("), "{code}");
+    assert!(code.contains("faber_valor_magnus(faber_a"), "{code}");
+    assert!(code.contains("faber_valor_inf(faber_a"), "{code}");
+    assert_eq!(
+        run_c(source),
+        "2 0 128 128 2 -129 127 255 -129 128 7 9\n128\n"
+    );
+}
+
+#[test]
+fn inf_to_text_returns_a_counted_text_value() {
+    let source = "main {\n    let inf number ← 18446744073709551616\n    let string text ← number ↦ string\n    print text.length(), text\n}";
+    assert_eq!(run_c(source), "20 18446744073709551616\n");
+}
+
+#[test]
+fn inf_text_conversion_recovery_remains_lazy_and_class_correct() {
+    let source = "main {\n    let inf parsed ← \"not-a-number\" ↦ inf ⊥ 18446744073709551616\n    print parsed\n}";
+    assert_eq!(run_c(source), "18446744073709551616\n");
 }
 
 #[test]
@@ -165,6 +310,19 @@ fn a_bounded_text_conversion_checks_its_capacity() {
         "main {\n    let string raw ← \"ab\"\n    let string<size 8> t ← raw ↦ string<size 8>\n    print t\n}",
     );
     assert!(code.contains("faber_bounded_text(l_raw, 8)"), "{code}");
+}
+
+#[test]
+fn bounded_text_overflow_takes_the_authored_recovery() {
+    let source = r#"main {
+    let string raw ← "abcdef"
+    let string<size 4> a ← raw ↦ string<size 4> ⊥ ("fall" ↦ string<size 4>)
+    print a ↦ string
+}"#;
+    let code = program("bounded-textus.fab", &inline(source));
+    assert!(code.contains("faber_text_length(faber_v"), "{code}");
+    assert!(code.contains("? faber_v"), "{code}");
+    assert_eq!(run_c_code(&code), "fall\n");
 }
 
 #[test]

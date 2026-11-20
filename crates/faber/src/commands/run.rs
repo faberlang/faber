@@ -461,7 +461,25 @@ fn default_engine_route(
                                 partitions: u32::try_from(partitions).unwrap_or(u32::MAX),
                             }
                         });
-                        artifact = artifact.with_engine("clif-jit", None, kernel_engine);
+                        artifact = artifact
+                            .with_engine("clif-jit", None, kernel_engine)
+                            .with_cold_start(run_stats::ColdStartMetadata {
+                                host_compile_ns: device.host_compile_ns,
+                                package_analysis_ns: device.package_analysis_ns,
+                                mir_lowering_ns: device.mir_lowering_ns,
+                                image_kernel_construction_ns: device
+                                    .image_kernel_construction_ns
+                                    .clone(),
+                                image_build_ns: device.image_build_ns,
+                                image_kernel_count: device.image_kernel_count,
+                                image_build_ns_per_kernel: device.image_build_ns_per_kernel,
+                                emission_ns: device.image_emission_ns,
+                                ptx_compile_ns: device.image_ptx_compile_ns,
+                                metal_library_compile_ns: device.metal_library_compile_ns,
+                                metal_pipeline_compile_ns: device.metal_pipeline_compile_ns,
+                                module_compile_ns: device.module_compile_ns,
+                                execution_ns: device.execution_ns,
+                            });
                         artifact.device = Some(run_stats::DeviceMetadata::from_receipt(&device));
                         let launch_note = format!(
                             "device: launches cpu={} gpu={} total={}",
@@ -717,7 +735,22 @@ fn interpret_path(
                         elapsed_wall_ms(started),
                         exit,
                     )
-                    .with_engine(host_engine, None, None);
+                    .with_engine(host_engine, None, None)
+                    .with_cold_start(run_stats::ColdStartMetadata {
+                        host_compile_ns: 0,
+                        package_analysis_ns: outcome.timing.package_analysis_ns,
+                        mir_lowering_ns: outcome.timing.mir_lowering_ns,
+                        image_kernel_construction_ns: std::collections::BTreeMap::new(),
+                        image_build_ns: 0,
+                        image_kernel_count: 0,
+                        image_build_ns_per_kernel: 0,
+                        emission_ns: 0,
+                        ptx_compile_ns: 0,
+                        metal_library_compile_ns: 0,
+                        metal_pipeline_compile_ns: 0,
+                        module_compile_ns: 0,
+                        execution_ns: 0,
+                    });
                     if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {
                         drop(archive);
                         run_stats::exit_for_emit_error("run statistics", &error);
@@ -830,7 +863,22 @@ fn interpret_path(
                         elapsed_wall_ms(started),
                         exit,
                     )
-                    .with_engine(host_engine, None, None);
+                    .with_engine(host_engine, None, None)
+                    .with_cold_start(run_stats::ColdStartMetadata {
+                        host_compile_ns: 0,
+                        package_analysis_ns: outcome.timing.package_analysis_ns,
+                        mir_lowering_ns: outcome.timing.mir_lowering_ns,
+                        image_kernel_construction_ns: std::collections::BTreeMap::new(),
+                        image_build_ns: 0,
+                        image_kernel_count: 0,
+                        image_build_ns_per_kernel: 0,
+                        emission_ns: 0,
+                        ptx_compile_ns: 0,
+                        metal_library_compile_ns: 0,
+                        metal_pipeline_compile_ns: 0,
+                        module_compile_ns: 0,
+                        execution_ns: 0,
+                    });
                     if let Err(error) = run_stats::emit(&artifact, stats, stats_file) {
                         run_stats::exit_for_emit_error("run statistics", &error);
                     }
@@ -1565,10 +1613,45 @@ fn eprint_run_diagnostics(
     diagnostics_locale_pack: Option<&radix::module::locale::LocalePack>,
     compact: fn(&[Diagnostic]),
 ) {
+    if let Some(lines) = runner_trap_lines(diagnostics) {
+        for line in lines {
+            eprintln!("{line}");
+        }
+        return;
+    }
     faber_cli::postprocess::print_diagnostics_or_compact(
         diagnostics,
         mode,
         diagnostics_locale_pack,
         compact,
     );
+}
+
+/// Reduce package-wrapped runner traps to the shared one-line stderr contract.
+/// Other package diagnostics (including explicit abort reports) keep their renderer.
+fn runner_trap_lines(diagnostics: &[Diagnostic]) -> Option<Vec<String>> {
+    if diagnostics.is_empty() {
+        return None;
+    }
+    diagnostics
+        .iter()
+        .map(|diagnostic| {
+            let class = diagnostic
+                .args
+                .iter()
+                .find(|arg| arg.name == "exit_status")?
+                .value
+                .parse::<u8>()
+                .ok()?;
+            let is_trap_class = radix_runtime_contract::trap::TRAP_TABLE
+                .iter()
+                .any(|row| row.class == class);
+            (diagnostic.code == Some("PKG001")
+                && is_trap_class
+                && !diagnostic
+                    .message
+                    .starts_with(radix_runtime_contract::trap::ABORT_LINE_PREFIX))
+            .then(|| radix_runtime_contract::trap::trap_line(&diagnostic.message))
+        })
+        .collect()
 }

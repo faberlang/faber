@@ -17,7 +17,7 @@ fn decode(list<b8> raw) → u16 ⇥ string {
 }
 
 main {
-    let list<b8> short ← [0x34]
+    let list<b8> short ← [52]
     print short ↦ u16 via Le ⊥ 7
 
     do {

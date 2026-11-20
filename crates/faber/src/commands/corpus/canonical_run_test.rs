@@ -49,7 +49,6 @@ fn case(dir: &Path) -> Case {
         id: "nullable-list-type-test".to_owned(),
         category: None,
         domain: None,
-        inherits_suite_group_not_applicable: false,
         dir: dir.to_owned(),
         input: dir.join("main.fab"),
         args: Vec::new(),
@@ -64,7 +63,10 @@ fn case(dir: &Path) -> Case {
             stderr_contains: None,
             check_only: false,
         }),
-        target: toml::from_str("outcome = 'pass'\nphase = 'run'\n").expect("passing run pin"),
+        target: crate::commands::corpus::TargetExpectation {
+            phase: Some("run".to_owned()),
+            ..crate::commands::corpus::TargetExpectation::pass()
+        },
         timeout: Duration::from_secs(1),
         has_tests: false,
         test_only: false,

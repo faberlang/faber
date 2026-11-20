@@ -26,6 +26,7 @@
 
 use super::SuiteTarget;
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// The invocation-scoped standard target set: every target the harness can
@@ -119,11 +120,51 @@ pub(super) fn default_recipe_in(
     }
 }
 
+/// Return a named refusal when an external target runtime is not on PATH.
+pub(super) fn require_runtime_tool(runtime_tool: &str) -> Result<(), String> {
+    require_runtime_tool_in(runtime_tool, std::env::var_os("PATH").as_deref())
+}
+
+/// PATH-injected form used by the loader and its missing-tool regression test.
+pub(super) fn require_runtime_tool_in(
+    runtime_tool: &str,
+    path: Option<&OsStr>,
+) -> Result<(), String> {
+    let found = path
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .map(|directory| directory.join(runtime_tool))
+        .any(|candidate| {
+            if !candidate.is_file() {
+                return false;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                candidate
+                    .metadata()
+                    .is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
+            }
+            #[cfg(not(unix))]
+            {
+                true
+            }
+        });
+    if found {
+        Ok(())
+    } else {
+        Err(format!(
+            "{runtime_tool} runtime unavailable: required executable `{runtime_tool}` was not found on PATH"
+        ))
+    }
+}
+
 /// An empty recipe shell carrying only its runtime; per-target constructors
 /// fill the rest.
 fn shell(runtime: Option<PathBuf>) -> SuiteTarget {
     SuiteTarget {
         runtime,
+        runtime_tool: None,
         mode: None,
         emit: None,
         extension: None,
@@ -297,12 +338,14 @@ fn python_recipe() -> SuiteTarget {
     recipe
 }
 
-/// WebAssembly: build only (`wat2wasm`), never run — the full suite's shape.
+/// WebAssembly: assemble WAT and invoke the exported Faber entry through wasmtime.
 fn wasm_recipe() -> SuiteTarget {
-    let mut recipe = shell(None).with_mode("build");
+    let mut recipe = shell(None);
+    recipe.runtime_tool = Some("wasmtime".to_owned());
     recipe.emit = Some("wasm-text".to_owned());
     recipe.extension = Some("wat".to_owned());
     recipe.build = args(&["wat2wasm", "{source}", "-o", "{artifact}"]);
+    recipe.run = args(&["wasmtime", "run", "--invoke", "incipit", "{artifact}"]);
     recipe
 }
 

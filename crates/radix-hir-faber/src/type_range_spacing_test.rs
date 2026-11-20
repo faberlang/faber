@@ -257,6 +257,33 @@ fn authored_exclusive_and_named_bounds_print_space_padded() {
             .expect("renders"),
         "trapping<i32, 0 ‥ W>"
     );
+
+    let form = semantic_form(
+        TypeFormLevel::POLICY,
+        fx.trapping_cell,
+        vec![HirTypeFormArg::Range(HirRangeArgument {
+            lo: HirRangeBound::Literal("0".to_owned()),
+            hi: HirRangeBound::Affine {
+                name: w,
+                lifted: true,
+                offset: -1,
+            },
+            inclusive: false,
+        })],
+    );
+    let mut codegen = fx.codegen();
+    codegen.authored_type_forms.insert(declared_site(1), form);
+    assert_eq!(
+        codegen
+            .type_to_faber_at(
+                &declared_site(1),
+                fx.trapping_cell,
+                &FxHashMap::default(),
+                &EnSurface
+            )
+            .expect("renders"),
+        "trapping<i32, 0 ‥ size W - 1>"
+    );
 }
 
 /// A wrapping cell prints the third policy word with its padded half-open

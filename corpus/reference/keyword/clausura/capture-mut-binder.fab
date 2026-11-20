@@ -33,7 +33,7 @@ locale = "en"
 main {
     let list<int> xs ← [1, 2, 3]
     for from xs let mut x {
-        let (int) → int bump ← (int n) → int ∴ n + x
+        let (int) → int bump ← int n → int ∴ n + x
         x ← x + 1
         print bump(10)
     }

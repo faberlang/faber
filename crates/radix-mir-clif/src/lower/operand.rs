@@ -4,9 +4,9 @@
 
 use super::{
     Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirCaptureMode,
-    MirConstant, MirOperand, MirPlace, MirPlaceBase, MirProjection, MirType, MirValue,
-    MirValueKind, NumericWidth, Primitive, Rep, Slot, Type, Value, abi, rep_of, resolve,
-    rounds_f32, trap_text, types,
+    MirOperand, MirPlace, MirPlaceBase, MirProjection, MirType, MirValue, MirValueKind,
+    NumericWidth, Primitive, Rep, Slot, Type, Value, abi, rep_of, resolve, rounds_f32, trap_text,
+    types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -33,32 +33,63 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Fit typed elements, retaining bits patterns and float rounding.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "contextual integer literals round into the destination float cell"
+    )]
     pub(super) fn element_operand(
         &mut self,
         operand: &MirOperand,
         element: MirType,
     ) -> Lowered<(Value, Rep)> {
         let rep = rep_of(self.state.input.types, element)?;
-        if matches!(
-            resolve(self.state.input.types, element.semantic_id()),
-            Type::ModularWord(NumericWidth::U64)
-        ) && matches!(operand, MirOperand::Constant(MirConstant::UInt(_)))
-        {
-            return Ok((
-                self.bits_constant(match operand {
-                    MirOperand::Constant(constant) => constant,
-                    _ => unreachable!("matched constant above"),
-                })?,
-                rep,
-            ));
-        }
         if let (Rep::Bits(_), MirOperand::Constant(constant)) = (rep, operand) {
             return Ok((self.bits_constant(constant)?, rep));
         }
-        let (value, have) = self.scalar(operand)?;
+        if let Rep::Bits(width) = rep {
+            let (value, have) = self.scalar(operand)?;
+            if have == Rep::Int {
+                return Ok((self.mask_pattern(value, width), rep));
+            }
+            let value = self.coerce(value, have, rep)?;
+            return Ok((value, rep));
+        }
+        // MIR may use an integer literal for a numeric default or a bounds-fault sentinel.
+        // Only constants have contextual cross-family stores; named integer values still need
+        // an explicit conversion, so do not broaden `coerce`.
+        let contextual_float = match operand {
+            MirOperand::Constant(super::MirConstant::Int(value)) => Some(*value as f64),
+            MirOperand::Constant(super::MirConstant::UInt(value)) => Some(*value as f64),
+            _ => None,
+        };
+        let unsigned_u64 = matches!(
+            resolve(self.state.input.types, element.semantic_id()),
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                | Type::ModularWord(NumericWidth::U64)
+                | Type::SaturatingWord(NumericWidth::U64)
+        );
+        let wrapping_u64 = matches!(
+            resolve(self.state.input.types, element.semantic_id()),
+            Type::ModularWord(NumericWidth::U64)
+        );
+        let (value, have) = if rep == Rep::Float
+            && let Some(value) = contextual_float
+        {
+            (self.builder.ins().f64const(value), Rep::Float)
+        } else if unsigned_u64 {
+            self.scalar_wide(operand)?
+        } else {
+            self.scalar(operand)?
+        };
         let value = self.coerce(value, have, rep)?;
+        if rep == Rep::Int && unsigned_u64 && self.is_wide(value) {
+            if wrapping_u64 {
+                return Ok((self.builder.ins().ireduce(types::I64, value), rep));
+            }
+            return Ok((self.u64_pattern(value)?, rep));
+        }
         if rep == Rep::Float {
-            let value = self.round_float_cell(value, element);
+            let value = self.round_float_cell(value, element)?;
             return Ok((value, rep));
         }
         Ok((value, rep))
@@ -92,6 +123,18 @@ impl FunctionLower<'_, '_> {
                     .call_runtime(&abi::TEXT_INDEX, &[current, index])?
                     .ok_or_else(|| Decline::new("text index result"))?;
                 continue;
+            }
+            if let (MirProjection::Index(index) | MirProjection::ProvenIndex(index), Rep::List) =
+                (projection, current_rep)
+            {
+                let (index, index_rep) = self.scalar(index)?;
+                if index_rep == Rep::Tuple {
+                    current = self
+                        .call_runtime(&abi::LIST_RANGE, &[current, index])?
+                        .ok_or_else(|| Decline::new("list window result"))?;
+                    current_rep = Rep::List;
+                    continue;
+                }
             }
             let next = self.projected_type(ty, projection)?;
             let next_rep = match projection {
@@ -134,39 +177,26 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Round only narrow semantic float cells.
-    pub(super) fn round_float_cell(&mut self, value: Value, ty: MirType) -> Value {
+    pub(super) fn round_float_cell(&mut self, value: Value, ty: MirType) -> Lowered<Value> {
         match resolve(self.state.input.types, ty.semantic_id()) {
-            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F16) => self.round_f16(value),
+            Type::SizedNumeric(Primitive::Fractus, NumericWidth::F16)
+            | Type::PolicyFloat(_, NumericWidth::F16) => self.round_f16(value),
             Type::SizedNumeric(Primitive::Fractus, NumericWidth::BF16)
-            | Type::PolicyFloat(_, NumericWidth::BF16) => self.round_bf16(value),
-            _ if rounds_f32(self.state.input.types, ty) => self.round_f32(value),
-            _ => value,
+            | Type::PolicyFloat(_, NumericWidth::BF16) => Ok(self.round_bf16(value)),
+            _ if rounds_f32(self.state.input.types, ty) => Ok(self.round_f32(value)),
+            _ => Ok(value),
         }
     }
 
-    /// Round binary32 to binary16 by retaining its high ten fraction bits, with ties to even.
-    /// The f32 intermediate is exact for the source and the masked low thirteen bits implement
-    /// normal and subnormal binary16 rounding alike; quiet NaNs before masking their payload.
-    fn round_f16(&mut self, value: Value) -> Value {
-        let narrow = self.builder.ins().fdemote(types::F32, value);
+    /// Round through the runtime's exact binary16 encoding. The binary32 carrier cannot represent
+    /// binary16's smaller exponent range: masking its low thirteen significand bits alone leaves
+    /// overflow finite and values below the subnormal range nonzero.
+    fn round_f16(&mut self, value: Value) -> Lowered<Value> {
         let bits = self
-            .builder
-            .ins()
-            .bitcast(types::I32, MemFlagsData::new(), narrow);
-        let high = self.builder.ins().ushr_imm_u(bits, 13);
-        let odd = self.builder.ins().band_imm_u(high, 1);
-        let increment = self.builder.ins().iadd_imm_s(odd, 0x0fff);
-        let rounded = self.builder.ins().iadd(bits, increment);
-        let rounded = self.builder.ins().band_imm_s(rounded, -8192);
-        let quiet = self.builder.ins().bor_imm_u(bits, 0x0040_0000);
-        let quiet = self.builder.ins().band_imm_s(quiet, -8192);
-        let nan = self.builder.ins().fcmp(FloatCC::Unordered, narrow, narrow);
-        let stored = self.builder.ins().select(nan, quiet, rounded);
-        let stored = self
-            .builder
-            .ins()
-            .bitcast(types::F32, MemFlagsData::new(), stored);
-        self.builder.ins().fpromote(types::F64, stored)
+            .call_runtime(&abi::F16_TO_BITS, &[value])?
+            .ok_or_else(|| Decline::new("f16 pattern result"))?;
+        self.call_runtime(&abi::F16_FROM_BITS, &[bits])?
+            .ok_or_else(|| Decline::new("f16 value result"))
     }
 
     /// BF16 nearest-even store, matching the runner: binary32 first, then retain its high
@@ -195,15 +225,19 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Keep `f64`; reduced widths round at their own format or binary32.
-    pub(super) fn round_float_width(&mut self, value: Value, width: NumericWidth) -> Value {
+    pub(super) fn round_float_width(
+        &mut self,
+        value: Value,
+        width: NumericWidth,
+    ) -> Lowered<Value> {
         if width == NumericWidth::F64 {
-            value
+            Ok(value)
         } else if width == NumericWidth::F16 {
             self.round_f16(value)
         } else if width == NumericWidth::BF16 {
-            self.round_bf16(value)
+            Ok(self.round_bf16(value))
         } else {
-            self.round_f32(value)
+            Ok(self.round_f32(value))
         }
     }
 
@@ -212,6 +246,11 @@ impl FunctionLower<'_, '_> {
         let (value, rep) = self.scalar(operand)?;
         match rep {
             Rep::Float => Ok(value),
+            Rep::Dec => {
+                let wide = self.builder.ins().iconst(types::I32, 0);
+                self.call_runtime(&abi::DEC_TO_FLOAT, &[value, wide])?
+                    .ok_or_else(|| Decline::new("decimal approximate conversion"))
+            }
             Rep::Int => Ok(self.builder.ins().fcvt_from_sint(types::F64, value)),
             _ => Err(Decline::new("approximate operand")),
         }
@@ -254,13 +293,16 @@ impl FunctionLower<'_, '_> {
         }
     }
 
-    /// Reject unit; narrowing traps overflow or declines huge constants. A `wrapping<u64>` keeps
+    /// Reject unit; narrowing traps on overflow. A `wrapping<u64>` keeps
     /// its raw 64-bit pattern: it is a bit pattern in the `i64` carrier, not a signed value.
     pub(super) fn scalar(&mut self, operand: &MirOperand) -> Lowered<(Value, Rep)> {
         let (value, rep) = self.scalar_pattern(operand)?;
         if rep == Rep::Int {
             if self.u64_word_operand(operand) && self.is_wide(value) {
                 return Ok((self.builder.ins().ireduce(types::I64, value), rep));
+            }
+            if self.u64_sized_operand(operand) && self.is_wide(value) {
+                return Ok((self.u64_pattern(value)?, rep));
             }
             return Ok((self.narrow(value)?, rep));
         }
@@ -276,11 +318,22 @@ impl FunctionLower<'_, '_> {
             && !self.is_wide(value)
             && (self.u64_word_operand(operand)
                 || self.u64_sized_operand(operand)
+                || self.u64_saturating_operand(operand)
                 || self.pattern_param_operand(operand))
         {
             return Ok((self.builder.ins().uextend(types::I128, value), rep));
         }
         Ok((value, rep))
+    }
+
+    /// Whether the operand is statically a `saturating<u64>` value.
+    pub(super) fn u64_saturating_operand(&self, operand: &MirOperand) -> bool {
+        self.operand_type(operand).is_ok_and(|ty| {
+            matches!(
+                resolve(self.state.input.types, ty.semantic_id()),
+                Type::SaturatingWord(NumericWidth::U64)
+            )
+        })
     }
 
     /// Whether the operand reads a parameter that takes an exact `u64` as its pattern.

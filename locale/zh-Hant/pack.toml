@@ -168,6 +168,8 @@ quilibet = "任一"
 argmaxima = "最大值索引"
 argminima = "最小值索引"
 prima = "第一個"
+# Element-wise coalesce modifier (`vel singula v`): fill each none cell.
+singula = "逐項"
 # Sort expression surface (`ordinata via Dir ex source`).
 ordinata = "排序"
 ascendens = "升序"
@@ -1873,6 +1875,18 @@ help = "在產生可執行的 CLI 程式碼前，修正 CLI 註解契約"
 [diagnostics.SEM010]
 message = "型別不相符"
 help = "使運算式型別符合預期型別"
+
+[diagnostics.SEM010.issues.tensor_coalesce_requires_each]
+message = "{vel} 作用於整個值，而張量本身永遠不是 {nihil}"
+help = "用 `{vel} {singula} v` 填充張量中為 {nihil} 的單元"
+
+[diagnostics.SEM010.issues.coalesce_each_requires_tensor]
+message = "{vel} {singula} 填充單元可能為 {nihil} 的張量的單元"
+help = "對本身可能為 {nihil} 的值使用一般的 {vel}"
+
+[diagnostics.SEM010.issues.reducta_group_cells_may_be_empty]
+message = "分組的 {maxima} 或 {minima} 在沒有元素落入某個桶時，該桶沒有值"
+help = "用 `{vel} {singula} v` 填充空桶，或將結果的單元宣告為 `T ∪ {nihil}`"
 
 [diagnostics.SEM010.issues.sort_ref_requires_map]
 message = "`ref` 會排序映射的鍵，因此來源必須是映射"
@@ -3807,6 +3821,271 @@ help = "移除該邊界，或在其中呼叫可能失敗的內容"
 message = "此 {capta} 邊界內部沒有任何可能失敗的東西：它的錯誤通道為空"
 help = "移除該邊界，或在其中呼叫可能失敗的內容"
 
+
+[diagnostics.SEM060]
+message = "常數初始值無效"
+help = "將計算移入函式，或使用 `{praefixum}` 區塊進行建置期計算。"
+
+[diagnostics.SEM060.issues.constant_initializer_not_constant]
+message = "常數 `{name}` 的初始值不是編譯期常數"
+help = "將計算移入函式，或使用 `{praefixum}` 區塊進行建置期計算。"
+
+[diagnostics.SEM060.issues.constant_arithmetic_overflow]
+message = "常數 `{name}` 的初始值超出其型別範圍"
+help = "將計算移入函式，或使用 `{praefixum}` 區塊進行建置期計算。"
+
+[diagnostics.SEM060.issues.constant_division_by_zero]
+message = "常數 `{name}` 的初始值發生除以零"
+help = "將計算移入函式，或使用 `{praefixum}` 區塊進行建置期計算。"
+
+[diagnostics.SEM060.issues.constant_deferred]
+message = "常數初始值延後計算"
+help = "將計算移入函式，或使用 `{praefixum}` 區塊進行建置期計算。"
+
+[diagnostics.SEM060.issues.constant_dependency]
+message = "常數初始值依賴非常數值"
+help = "將計算移入函式，或使用 `{praefixum}` 區塊進行建置期計算。"
+
+[diagnostics.SEM061]
+message = "建置期嵌入無效"
+help = "嵌入套件內存在且可讀的檔案；UTF-8 使用 `textus`，原始位元組使用 `{lista}<b8>`。"
+
+[diagnostics.SEM061.issues.insere_file_missing]
+message = "嵌入檔案 `{path}` 不存在"
+help = "嵌入套件內存在且可讀的檔案；UTF-8 使用 `textus`，原始位元組使用 `{lista}<b8>`。"
+
+[diagnostics.SEM061.issues.insere_file_unreadable]
+message = "無法讀取嵌入檔案 `{path}`"
+help = "嵌入套件內存在且可讀的檔案；UTF-8 使用 `textus`，原始位元組使用 `{lista}<b8>`。"
+
+[diagnostics.SEM061.issues.insere_path_absolute]
+message = "嵌入路徑 `{path}` 是絕對路徑"
+help = "嵌入套件內存在且可讀的檔案；UTF-8 使用 `textus`，原始位元組使用 `{lista}<b8>`。"
+
+[diagnostics.SEM061.issues.insere_path_escapes_package]
+message = "嵌入路徑 `{path}` 超出套件目錄"
+help = "嵌入套件內存在且可讀的檔案；UTF-8 使用 `textus`，原始位元組使用 `{lista}<b8>`。"
+
+[diagnostics.SEM061.issues.insere_no_source_root]
+message = "沒有可用來解析嵌入路徑 `{path}` 的來源根目錄"
+help = "嵌入套件內存在且可讀的檔案；UTF-8 使用 `textus`，原始位元組使用 `{lista}<b8>`。"
+
+[diagnostics.SEM061.issues.insere_invalid_utf8]
+message = "嵌入檔案 `{path}` 不是有效的 UTF-8"
+help = "嵌入套件內存在且可讀的檔案；UTF-8 使用 `textus`，原始位元組使用 `{lista}<b8>`。"
+
+[diagnostics.SEM061.issues.insere_type_invalid]
+message = "`{insere}` 初始值必須宣告為 `textus` 或 `{lista}<b8>`"
+help = "嵌入套件內存在且可讀的檔案；UTF-8 使用 `textus`，原始位元組使用 `{lista}<b8>`。"
+
+[diagnostics.SEM061.issues.insere_type_required]
+message = "`{insere}` 初始值沒有可供推斷的 `textus` 或 `{lista}<b8>` 型別"
+help = "嵌入套件內存在且可讀的檔案；UTF-8 使用 `textus`，原始位元組使用 `{lista}<b8>`。"
+
+[diagnostics.SEM061.issues.insere_outside_constant]
+message = "`{insere}` 只能用於常數初始值或欄位預設值"
+help = "嵌入套件內存在且可讀的檔案；UTF-8 使用 `textus`，原始位元組使用 `{lista}<b8>`。"
+
+[diagnostics.SEM062]
+message = "頂層繫結無效"
+help = "將執行期值放入函式；模組層級只能宣告常數。"
+
+[diagnostics.SEM062.issues.top_level_binding]
+message = "頂層繫結 `{name}` 不能是可變狀態"
+help = "將執行期值放入函式；模組層級只能宣告常數。"
+
+[diagnostics.SEM063]
+message = "此處無法存取該成員"
+help = "透過型別允許的方法存取成員，或調整其可見性。"
+
+[diagnostics.SEM063.issues.member_private_read]
+message = "`{member}` 是 `{owner}` 的私有成員，無法在此讀取"
+help = "透過型別允許的方法存取成員，或調整其可見性。"
+
+[diagnostics.SEM063.issues.member_private_write]
+message = "`{member}` 是 `{owner}` 的私有成員，無法在此寫入"
+help = "透過型別允許的方法存取成員，或調整其可見性。"
+
+[diagnostics.SEM063.issues.member_private_call]
+message = "`{member}` 是 `{owner}` 的私有成員，無法在此呼叫"
+help = "透過型別允許的方法存取成員，或調整其可見性。"
+
+[diagnostics.SEM063.issues.member_interna_read]
+message = "`{owner}` 的 `{member}` 是套件內部成員，不能從其他套件讀取"
+help = "透過型別允許的方法存取成員，或調整其可見性。"
+
+[diagnostics.SEM063.issues.member_interna_write]
+message = "`{owner}` 的 `{member}` 是套件內部成員，不能從其他套件寫入"
+help = "透過型別允許的方法存取成員，或調整其可見性。"
+
+[diagnostics.SEM063.issues.member_interna_call]
+message = "`{owner}` 的 `{member}` 是套件內部成員，不能從其他套件呼叫"
+help = "透過型別允許的方法存取成員，或調整其可見性。"
+
+[diagnostics.SEM063.issues.union_member_visibility_differs]
+message = "union 成員對 `{member}` 宣告了不同的可見性：{detail}"
+help = "透過型別允許的方法存取成員，或調整其可見性。"
+
+[diagnostics.SEM064]
+message = "`{praefixum}` 初始值無效"
+help = "建置期程式碼應只執行純計算並傳回字面值。"
+
+[diagnostics.SEM064.issues.praefixum_outside_constant]
+message = "`{praefixum}` 只能用作常數初始值"
+help = "建置期程式碼應只執行純計算並傳回字面值。"
+
+[diagnostics.SEM064.issues.praefixum_captures_local]
+message = "`{name}` 的 `{praefixum}` 初始值讀取外層區域值 `{captured}`"
+help = "建置期程式碼應只執行純計算並傳回字面值。"
+
+[diagnostics.SEM064.issues.praefixum_type_parameter]
+message = "`{name}` 的 `{praefixum}` 初始值依賴型別參數 `{param}`"
+help = "建置期程式碼應只執行純計算並傳回字面值。"
+
+[diagnostics.SEM064.issues.praefixum_forbidden]
+message = "`{name}` 的 `{praefixum}` 初始值觸及禁止的副作用 `{effect}`"
+help = "建置期程式碼應只執行純計算並傳回字面值。"
+
+[diagnostics.SEM064.issues.praefixum_failed]
+message = "`{name}` 的 `{praefixum}` 建置期計算失敗：{message}"
+help = "建置期程式碼應只執行純計算並傳回字面值。"
+
+[diagnostics.SEM064.issues.praefixum_step_limit]
+message = "`{name}` 的 `{praefixum}` 初始值在 {limit} 步內未完成"
+help = "建置期程式碼應只執行純計算並傳回字面值。"
+
+[diagnostics.SEM064.issues.praefixum_no_result]
+message = "`{name}` 的 `{praefixum}` 初始值結束時沒有傳回值"
+help = "建置期程式碼應只執行純計算並傳回字面值。"
+
+[diagnostics.SEM064.issues.praefixum_result_not_literal]
+message = "`{name}` 的 `{praefixum}` 結果沒有字面值形式"
+help = "建置期程式碼應只執行純計算並傳回字面值。"
+
+[diagnostics.SEM064.issues.praefixum_unsupported]
+message = "`{name}` 的 `{praefixum}` 無法在建置期執行：{detail}"
+help = "建置期程式碼應只執行純計算並傳回字面值。"
+
+[diagnostics.SEM064.issues.praefixum_import_unavailable]
+message = "`{name}` 的 `{praefixum}` 初始值呼叫了建置期評估不可執行的匯入 `{callee}`"
+help = "建置期程式碼應只執行純計算並傳回字面值。"
+
+[diagnostics.WARN018]
+message = "長字串串接；建議使用字串範本"
+help = "長串接鏈請改用字串範本（\"…§…\"(args)）。"
+
+[diagnostics.WARN018.issues.prefer_string_template]
+message = "長字串串接；建議使用字串範本"
+help = "長串接鏈請改用字串範本（\"…§…\"(args)）。"
+
+[diagnostics.WARN019]
+message = "不建議使用區域 `mut` 變數；建議使用 `mut` 參數"
+help = "將獨占借用宣告為 `mut` 參數，而不是區域 `mut` 變數。"
+
+[diagnostics.WARN019.issues.mut_local]
+message = "不建議使用區域 `mut` 變數；建議使用 `mut` 參數"
+help = "將獨占借用宣告為 `mut` 參數，而不是區域 `mut` 變數。"
+
+[diagnostics.WARN021]
+message = "繫結名稱遮蔽了空集合標記"
+help = "需要空集合標記時，請為繫結選擇其他名稱。"
+
+[diagnostics.WARN021.issues.empty_marker_shadowing]
+message = "繫結名稱遮蔽了空集合標記"
+help = "需要空集合標記時，請為繫結選擇其他名稱。"
+
+[diagnostics.WARN021.issues.value_literal_shadowing]
+message = "繫結遮蔽了值字面值 `{keyword}`"
+help = "需要值字面值 `{keyword}` 時，請為繫結選擇其他名稱。"
+
+[diagnostics.WARN022]
+message = "無界 `textus` 純量索引會走訪 UTF-8，遇到非 ASCII 純量時可能陷阱"
+help = "轉換為 `textus<{magnitudo} N>` 以進行 O(1) 索引，或走訪純量。"
+
+[diagnostics.WARN022.issues.unbounded_textus_index]
+message = "無界 `textus` 純量索引會走訪 UTF-8，遇到非 ASCII 純量時可能陷阱"
+help = "轉換為 `textus<{magnitudo} N>` 以進行 O(1) 索引，或走訪純量。"
+
+[diagnostics.WARN023]
+message = "型別測試指定的 `{type}` 不是 `{union}` 的成員"
+help = "使用 union 宣告的成員縮窄型別，或修正受測型別。"
+
+[diagnostics.WARN023.issues.type_test_member_absent]
+message = "型別測試指定的 `{type}` 不是 `{union}` 的成員"
+help = "使用 union 宣告的成員縮窄型別，或修正受測型別。"
+
+[diagnostics.WARN025]
+message = "union `{union}` 沒有共同成員；縮窄前只能儲存"
+help = "先用 `{est}`/`{discerne}` 縮窄，再存取成員。"
+
+[diagnostics.WARN025.issues.union_no_common_members]
+message = "union `{union}` 沒有共同成員；縮窄前只能儲存"
+help = "先用 `{est}`/`{discerne}` 縮窄，再存取成員。"
+
+[diagnostics.WARN026]
+message = "方法 `{method}` 在 `{union}` 各成員中的簽章不一致"
+help = "統一各成員的方法簽章，或重新命名該方法。"
+
+[diagnostics.WARN026.issues.union_method_signature_shadowed]
+message = "方法 `{method}` 在 `{union}` 各成員中的簽章不一致"
+help = "統一各成員的方法簽章，或重新命名該方法。"
+
+[diagnostics.WARN027]
+message = "函式超出複雜度預算"
+help = "拆分函式，或提高此檢查的複雜度預算。"
+
+[diagnostics.WARN027.issues.complexity_budget_exceeded]
+message = "函式超出複雜度預算"
+help = "拆分函式，或提高此檢查的複雜度預算。"
+
+[diagnostics.WARN028]
+message = "成員上的 `{annotation}` 多餘；成員預設為公開"
+help = "移除註記；成員預設為公開。"
+
+[diagnostics.WARN028.issues.redundant_member_publica]
+message = "成員上的 `{annotation}` 多餘；成員預設為公開"
+help = "移除註記；成員預設為公開。"
+
+[diagnostics.WARN029]
+message = "無法檢查此 match 的涵蓋完整性"
+help = "新增 `{ceterum}` 分支，或拆分 match 以便檢查模式。"
+
+[diagnostics.WARN029.issues.coverage_unchecked]
+message = "無法檢查此 match 的涵蓋完整性"
+help = "新增 `{ceterum}` 分支，或拆分 match 以便檢查模式。"
+
+[diagnostics.WARN030]
+message = "識別字 `{name}` 的前置底線不符合 Faber 風格"
+help = "移除前置 `_`；未標記的頂層宣告本來就是私有的。"
+
+[diagnostics.WARN030.issues.leading_underscore]
+message = "識別字 `{name}` 的前置底線不符合 Faber 風格"
+help = "移除前置 `_`；未標記的頂層宣告本來就是私有的。"
+
+[diagnostics.WARN031]
+message = "`{type}.{field}` 可在參照循環中保存可關閉的值"
+help = "明確呼叫 `close()`，或打破參照循環。"
+
+[diagnostics.WARN031.issues.closable_in_cycle]
+message = "`{type}.{field}` 可在參照循環中保存可關閉的值"
+help = "明確呼叫 `close()`，或打破參照循環。"
+
+[diagnostics.WARN032]
+message = "參數 `{parameter}` 僅因為是尾端 `u32` 而被視為核心 `{kernel}` 的 lane id"
+help = "在 `{filum}` 迴圈中用 `{apud}` 繫結反覆運算座標。"
+
+[diagnostics.WARN032.issues.positional_lane_param]
+message = "參數 `{parameter}` 僅因為是尾端 `u32` 而被視為核心 `{kernel}` 的 lane id"
+help = "在 `{filum}` 迴圈中用 `{apud}` 繫結反覆運算座標。"
+
+[diagnostics.WARN033]
+message = "無法證明核心索引在範圍內，因此仍會執行檢查"
+help = "將索引轉換為 `x ↦ 0 ‥ N` 以攜帶範圍，或使用 `get` 讀取。"
+
+[diagnostics.WARN033.issues.unproven_kernel_index]
+message = "無法證明核心索引在範圍內，因此仍會執行檢查"
+help = "將索引轉換為 `x ↦ 0 ‥ N` 以攜帶範圍，或使用 `get` 讀取。"
+
 [llm]
 system_prompt_snippet = "Emit Traditional Chinese reader-locale Faber using Traditional Chinese keywords where the pack overrides Simplified Chinese rows, while preserving universal Faber glyph syntax. 當字串包含引號字元（\" 或 '）時，請用 «…» 書寫：法式引號無需任何轉義。"
 exemplars = ["./exemplars/salve-munde.zh-Hant.fab"]
@@ -3921,6 +4200,8 @@ forma = "重塑"
 addita_bias = "加偏置"
 matmul = "矩陣乘法"
 media = "平均值"
+maxima = "最大軸"
+minima = "最小軸"
 reple = "填充"
 crea = "建立"
 planata = "展平"
@@ -4796,3 +5077,4 @@ help = '請移除 `{vel}` 值；只有 `{maxima}`、`{minima}`、`{argmaxima}` �
 [diagnostics.SEM010.issues.reducta_identity_type_mismatch]
 message = '`{vel}` 值與歸約結果型別不相符'
 help = '請使用與歸約結果型別相符的 `{vel}` 值。'
+

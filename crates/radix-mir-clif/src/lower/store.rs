@@ -1,12 +1,14 @@
 //! Conversion entry points and store policy: `convert`, explicit conversions, optional
 //! boxing, and the integer and decimal store checks a destination applies.
 
+use super::convert::Failure;
 use super::{
     BitsWidth, Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MirConversion,
     MirOperand, MirPlace, MirType, NumericWidth, Primitive, Reduction, Rep, StorePolicy, TrapCode,
-    Type, Value, Variable, abi, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion,
-    numeric_conversion, rep_of, resolve, sequence_conversion, tensor_array_conversion,
-    tensor_integer_store, types, u64_to_trapping_int, wrapping_u64_to_u64,
+    Type, Value, Variable, abi, bytes_tensor_conversion, bytes_u64_read,
+    dynamic_collection_conversion, flat_tensor_conversion, numeric_conversion, rep_of, resolve,
+    sequence_conversion, tensor_array_conversion, tensor_bytes_conversion, tensor_integer_store,
+    types, u64_to_trapping_int, wrapping_u64_to_u64,
 };
 
 impl FunctionLower<'_, '_> {
@@ -32,6 +34,36 @@ impl FunctionLower<'_, '_> {
             let destination =
                 destination.ok_or_else(|| Decline::new("matrix conversion without destination"))?;
             return self.matrix_convert(destination, conversion, argument);
+        }
+        if conversion.store.is_none()
+            && let Some(plan) = tensor_bytes_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let Some(destination) = destination else {
+                return Err(Decline::new("conversion without destination"));
+            };
+            return self.tensor_bytes_convert(destination, conversion, argument, plan);
+        }
+        if conversion.store.is_none()
+            && shape.is_none()
+            && (super::tensor_identity_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            ) || super::numeric_tensor_retag(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            ))
+        {
+            let (handle, rep) = self.scalar(argument)?;
+            if rep != Rep::Tensor {
+                return Err(Decline::new("tensor identity source"));
+            }
+            return self.finish_collection(destination, (Some(handle), rep));
         }
         if conversion.store.is_none()
             && let Some(plan) = bytes_tensor_conversion(
@@ -199,6 +231,25 @@ impl FunctionLower<'_, '_> {
                 variable,
                 self.wide_slots.contains(&Self::base_slot(destination)),
             );
+        }
+        if let Some(plan) = sequence_conversion(
+            self.state.input.types,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        ) {
+            let (mut value, rep) = self.scalar_wide(argument)?;
+            if matches!(plan, super::convert::Seq::WriteScalar { .. })
+                && rep == Rep::Int
+                && self.is_wide(value)
+                && matches!(
+                    resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                    Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                )
+            {
+                value = self.u64_pattern(value)?;
+            }
+            let (variable, _) = self.place_slot(destination)?;
+            return self.sequence_convert(plan, conversion, value, variable);
         }
         if matches!(
             resolve(self.state.input.types, conversion.source_ty.semantic_id()),
@@ -416,7 +467,7 @@ impl FunctionLower<'_, '_> {
         if rep == Rep::Opt
             && slot_rep == Rep::List
             && matches!(source, Type::Primitive(Primitive::Valor))
-            && matches!(target, Type::Array(_))
+            && matches!(target, Type::Array(_) | Type::BoundedArray { .. })
         {
             return self.open_list_convert(conversion, value, variable);
         }
@@ -468,6 +519,62 @@ impl FunctionLower<'_, '_> {
                 return Err(Decline::new("dynamic collection result representation"));
             }
             self.builder.def_var(variable, converted);
+            return Ok(());
+        }
+        if let Some(kind) = dynamic_collection_conversion(
+            self.state.input.types,
+            conversion.source_ty.semantic_id(),
+            conversion.target_ty.semantic_id(),
+        ) {
+            let kind = self.builder.ins().iconst(types::I32, kind);
+            let region = self.recovery_region(conversion);
+            let recovery = match (&conversion.recovery, region) {
+                (Some(operand), None) => Some(self.scalar(operand)?),
+                _ => None,
+            };
+            let (collection, failure, result_rep) = match (rep, slot_rep) {
+                (Rep::List, Rep::List) => {
+                    let list = self
+                        .call_runtime(&abi::LIST_SCALAR_CONVERT, &[value, kind])?
+                        .ok_or_else(|| Decline::new("typed list conversion result"))?;
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    let failed = self.builder.ins().icmp(IntCC::Equal, list, zero);
+                    (list, failed, Rep::List)
+                }
+                (Rep::Map, Rep::Map) => {
+                    let map = self
+                        .call_runtime(&abi::MAP_SCALAR_CONVERT, &[value, kind])?
+                        .ok_or_else(|| Decline::new("typed map conversion result"))?;
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    let failed = self.builder.ins().icmp(IntCC::Equal, map, zero);
+                    (map, failed, Rep::Map)
+                }
+                _ => return Err(Decline::new("dynamic collection conversion representation")),
+            };
+            let message = if result_rep == Rep::List {
+                "valor to lista conversion failed"
+            } else {
+                "valor to tabula conversion failed"
+            };
+            let converted = self.finish_conversion(
+                collection,
+                Some((failure, Failure::Static(message))),
+                recovery,
+                result_rep,
+                region,
+            )?;
+            self.builder.def_var(variable, converted);
+            return Ok(());
+        }
+        if rep == Rep::Tensor
+            && slot_rep == Rep::Tensor
+            && super::tensor_identity_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            self.builder.def_var(variable, value);
             return Ok(());
         }
         if let Some(plan) = sequence_conversion(
@@ -540,12 +647,28 @@ impl FunctionLower<'_, '_> {
         let (value, rep) = self.scalar_wide(argument)?;
         let (variable, slot_rep) = self.place_slot(destination)?;
         if rep == Rep::Inf && slot_rep == Rep::Int {
-            return self.inf_int_store(site, conversion.target_ty, value, variable);
+            return self.inf_int_store(site, conversion.target_ty, value, variable, destination);
         }
         if rep == Rep::Int && slot_rep == Rep::Inf {
             let big = self.inf_operand(value, rep)?;
             self.builder.def_var(variable, big);
             return Ok(());
+        }
+        if matches!(rep, Rep::Bits(_))
+            && slot_rep == Rep::Int
+            && let Some(plan) = numeric_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            return self.numeric_convert(
+                plan,
+                conversion,
+                value,
+                variable,
+                self.wide_slots.contains(&Self::base_slot(destination)),
+            );
         }
         let wide_slot = self.wide_slots.contains(&Self::base_slot(destination));
         let (value, rep) = if rep == Rep::Int && slot_rep == Rep::Dec {
@@ -560,9 +683,59 @@ impl FunctionLower<'_, '_> {
         }
         let stored = match (rep, slot_rep) {
             (Rep::Int, Rep::Int) => self.int_store(site, conversion.target_ty, value, wide_slot)?,
+            (Rep::Int, Rep::Float) => {
+                let unsigned = matches!(
+                    resolve(self.state.input.types, conversion.source_ty.semantic_id()),
+                    Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                        | Type::ModularWord(NumericWidth::U64)
+                        | Type::SaturatingWord(NumericWidth::U64)
+                        | Type::RangedInt {
+                            width: NumericWidth::U64,
+                            ..
+                        }
+                );
+                let float = if unsigned {
+                    let integer = if self.is_wide(value) {
+                        self.builder.ins().ireduce(types::I64, value)
+                    } else {
+                        value
+                    };
+                    self.builder.ins().fcvt_from_uint(types::F64, integer)
+                } else {
+                    let integer = if self.is_wide(value) {
+                        self.narrow(value)?
+                    } else {
+                        value
+                    };
+                    self.builder.ins().fcvt_from_sint(types::F64, integer)
+                };
+                self.round_float_cell(float, conversion.target_ty)?
+            }
+            (Rep::Bits(from), Rep::Int) => {
+                let mask = self.builder.ins().iconst(
+                    types::I64,
+                    if from == BitsWidth::B64 {
+                        -1
+                    } else {
+                        (1_i64 << from.bits()) - 1
+                    },
+                );
+                self.builder.ins().band(value, mask)
+            }
+            (Rep::Int, Rep::Bits(to)) => {
+                let mask = self.builder.ins().iconst(
+                    types::I64,
+                    if to == BitsWidth::B64 {
+                        -1
+                    } else {
+                        (1_i64 << to.bits()) - 1
+                    },
+                );
+                self.builder.ins().band(value, mask)
+            }
             (Rep::Float, Rep::Float) => {
                 // Typed stores enforce declared precision.
-                let stored = self.round_float_cell(value, conversion.target_ty);
+                let stored = self.round_float_cell(value, conversion.target_ty)?;
                 if let Type::PolicyFloat(radix_types::FloatPolicy::Trapping, width) =
                     resolve(self.state.input.types, conversion.target_ty.semantic_id())
                 {
@@ -578,7 +751,8 @@ impl FunctionLower<'_, '_> {
             | (Rep::Map, Rep::Map)
             | (Rep::Set, Rep::Set)
             | (Rep::Func, Rep::Func)
-            | (Rep::Tuple, Rep::Tuple) => value,
+            | (Rep::Tuple, Rep::Tuple)
+            | (Rep::Tensor, Rep::Tensor) => value,
             (Rep::Bits(from), Rep::Bits(to)) if from == to => value,
             _ => return Err(Decline::new("conversion between representations")),
         };
@@ -650,26 +824,41 @@ impl FunctionLower<'_, '_> {
         target: MirType,
         value: Value,
         variable: Variable,
+        destination: &MirPlace,
     ) -> Lowered<()> {
         let width = match resolve(self.state.input.types, target.semantic_id()) {
             Type::Primitive(Primitive::Numerus) => NumericWidth::I64,
             Type::SizedNumeric(Primitive::Numerus, width) => *width,
             _ => return Err(Decline::new("inf store into a non-trapping integer slot")),
         };
-        let Some((low, high)) = width.integer_range() else {
-            return Err(Decline::new("inf store into an unbounded integer slot"));
+        let (converted, status) = if width == NumericWidth::U64 {
+            let converted = self
+                .call_runtime(&abi::INF_TO_U64, &[value])?
+                .ok_or_else(|| Decline::new("inf unsigned integer store result"))?;
+            (converted, self.parse_status()?)
+        } else {
+            let Some((low, high)) = width.integer_range() else {
+                return Err(Decline::new("inf store into an unbounded integer slot"));
+            };
+            let low = i64::try_from(low).map_err(|_| Decline::new("inf store range"))?;
+            let high = i64::try_from(high).map_err(|_| Decline::new("inf store range"))?;
+            let low = self.builder.ins().iconst(types::I64, low);
+            let high = self.builder.ins().iconst(types::I64, high);
+            let converted = self
+                .call_runtime(&abi::INF_TO_INT, &[value, low, high])?
+                .ok_or_else(|| Decline::new("inf integer store result"))?;
+            (converted, self.parse_status()?)
         };
-        let low = i64::try_from(low).map_err(|_| Decline::new("inf store range"))?;
-        let high = i64::try_from(high).map_err(|_| Decline::new("inf store range"))?;
-        let low = self.builder.ins().iconst(types::I64, low);
-        let high = self.builder.ins().iconst(types::I64, high);
-        let converted = self
-            .call_runtime(&abi::INF_TO_INT, &[value, low, high])?
-            .ok_or_else(|| Decline::new("inf integer store result"))?;
-        let status = self.parse_status()?;
         let zero = self.builder.ins().iconst(types::I32, 0);
         let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
         self.trap_inf_store_if(failed, value, site, width)?;
+        let converted = if width == NumericWidth::U64
+            && self.wide_slots.contains(&Self::base_slot(destination))
+        {
+            self.builder.ins().uextend(types::I128, converted)
+        } else {
+            converted
+        };
         self.builder.def_var(variable, converted);
         Ok(())
     }
@@ -832,6 +1021,11 @@ impl FunctionLower<'_, '_> {
             i64::try_from(high).map_err(|_| Decline::new("ranged integer upper bound"))?;
         }
         let wide = self.is_wide(value);
+        let high_bound = if wide && width == NumericWidth::U64 && ranged_bounds.is_none() {
+            self.wide_const(i128::from(u64::MAX))
+        } else {
+            self.bound_const(high, wide)
+        };
         match policy {
             StorePolicy::Trapping => {
                 if ranged_bounds.is_none() && width == NumericWidth::I64 && !wide {
@@ -841,41 +1035,27 @@ impl FunctionLower<'_, '_> {
                     let bound = self.bound_const(low, wide);
                     self.builder.ins().icmp(IntCC::SignedLessThan, value, bound)
                 };
-                let outside = if wide && width == NumericWidth::U64 && ranged_bounds.is_none() {
-                    let clif_limit = self.bound_const(i128::from(i64::MAX), true);
-                    let above_clif_limit =
-                        self.builder
-                            .ins()
-                            .icmp(IntCC::SignedGreaterThan, value, clif_limit);
-                    self.trap_if(
-                        above_clif_limit,
-                        "u64 value beyond 2^63 is not carried by the clif target",
-                    )?;
-                    below
-                } else if !wide && high > i128::from(i64::MAX) {
+                let outside = if !wide && high > i128::from(i64::MAX) {
+                    // Every signed i64 is below the unsigned u64 maximum.
                     below
                 } else {
-                    let bound = self.bound_const(high, wide);
-                    let above = self
-                        .builder
-                        .ins()
-                        .icmp(IntCC::SignedGreaterThan, value, bound);
+                    let above =
+                        self.builder
+                            .ins()
+                            .icmp(IntCC::SignedGreaterThan, value, high_bound);
                     self.builder.ins().bor(below, above)
                 };
                 self.trap_store_if(outside, value, site, width, ranged_type.as_deref())?;
-                self.narrow(value)
+                if wide && width == NumericWidth::U64 && ranged_bounds.is_none() {
+                    Ok(value)
+                } else {
+                    self.narrow(value)
+                }
             }
             StorePolicy::Saturating => {
                 let low_bound = self.bound_const(low, wide);
                 let raised = self.builder.ins().smax(value, low_bound);
-                let clamped = if !wide && high > i128::from(i64::MAX) {
-                    // Every signed i64 is below the unsigned u64 maximum. Avoid narrowing that
-                    // bound or interpreting the i64 input as an unsigned pattern here.
-                    raised
-                } else {
-                    let high_bound = self.bound_const(high, wide);
-                    self.builder.ins().smin(raised, high_bound)
-                };
+                let clamped = self.builder.ins().smin(raised, high_bound);
                 if keep_wide && wide {
                     Ok(clamped)
                 } else {

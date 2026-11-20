@@ -45,10 +45,24 @@ fn lower_range_walk(
     binder_ty: Option<TypeId>,
     i64_edges: bool,
 ) -> FunctionBuilder<'_> {
+    lower_range_walk_for_role(types, start, end, step, kind, binder_ty, i64_edges, Some(MirDeviceRole::Kernel))
+}
+
+fn lower_range_walk_for_role(
+    types: &TypeTable,
+    start: u64,
+    end: u64,
+    step: Option<u64>,
+    kind: HirRangeKind,
+    binder_ty: Option<TypeId>,
+    i64_edges: bool,
+    device_role: Option<MirDeviceRole>,
+) -> FunctionBuilder<'_> {
     let numerus = types.primitive(Primitive::Numerus);
     let vacuum = types.primitive(Primitive::Vacuum);
 
     let mut builder = FunctionBuilder::new(types);
+    builder.device_role = device_role;
     builder.context = FunctionBuilderContext { range_guard_i64_edges: i64_edges, ..builder.context };
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -655,6 +669,17 @@ fn range_increment_stops_before_out_of_bound() {
     // both carrier edges guard the add.
     let descending = lower_range_walk(&types, 8, 0, None, HirRangeKind::Inclusive, None, true);
     assert_guarded_walk(&descending);
+}
+
+#[test]
+fn ordinary_host_ranges_keep_the_general_signed_stride_walk() {
+    let types = TypeTable::new();
+    let walk = lower_range_walk_for_role(&types, 0, 4, None, HirRangeKind::Exclusive, None, true, None);
+    let (_, _, stride) = advance_block(&walk);
+    assert!(
+        tests_stride_sign(&walk, stride),
+        "direction-only specialization stays with kernel walks"
+    );
 }
 
 /// An exclusive ascending unit walk admits only counters below its bound, so
