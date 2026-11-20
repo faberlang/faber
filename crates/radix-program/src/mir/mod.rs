@@ -50,10 +50,10 @@ pub(crate) mod link;
 pub(crate) mod lower;
 /// Source-backed artifact metadata, trusted output paths, and filesystem writes.
 pub(crate) mod manifest;
-#[cfg(feature = "interpreter")]
+#[cfg(feature = "mir-clif")]
 /// Linked scratch-function execution for deferred imported compile-time initializers.
 pub(crate) mod praefixum_link;
-#[cfg(all(test, feature = "interpreter"))]
+#[cfg(all(test, feature = "mir-clif"))]
 #[path = "praefixum_link_test.rs"]
 mod praefixum_link_test;
 /// Program-text symbol translation into the merged interner.

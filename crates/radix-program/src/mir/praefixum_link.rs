@@ -5,15 +5,13 @@
 //! modules still holding deferred sites, after semantic admission. It asks the module driver to
 //! check imported effects, build each scratch evaluation function, and install successful values
 //! back into the analysis. This module clones and links the local closure per requested site,
-//! then delegates execution to `radix_module::driver::run_linked_function` under its basic-block
-//! visit budget and buffered host. Literal reconstruction and dependent-constant refolding remain
+//! then delegates execution to `radix_module::driver::run_linked_function` on the Cranelift JIT. Literal reconstruction and dependent-constant refolding remain
 //! module-driver responsibilities, not package-linker rewrites.
 //!
 //! Original package nodes remain unchanged; the supplied analysis and library cache may change.
-//! Library lookup/linking can load analysis through that cache. The shared evaluator temporarily
-//! replaces the process panic hook while trapping unwinds; callers must coordinate concurrent
-//! hook users. The budget is not a time limit, and buffered output is not a purity sandbox:
-//! imported-effect admission must precede execution. Link failures become semantic errors at
+//! Library lookup/linking can load analysis through that cache. The shared evaluator runs the
+//! linked MIR in this process; it has no step budget or purity sandbox, so imported-effect
+//! admission must precede execution. Link failures become semantic errors at
 //! the site span; module-level failures return diagnostics and must stop code generation.
 //! Per-site cloning avoids work for modules with no deferred sites; sharing a link across sites
 //! would require evidence that repeated closure construction is a significant cost.
@@ -24,7 +22,7 @@ use super::{
 };
 use crate::analyze::{AnalyzedProgram, ModuleGraph};
 use crate::discovery::PackageSpec;
-use radix_mir_interpreter::Value;
+use radix_mir_values::Value;
 use radix_module::driver::{AnalyzedModule, run_linked_function};
 use radix_module::file_interface::FileInterface;
 use radix_module::lexer::Span;
@@ -120,8 +118,8 @@ pub(crate) fn evaluate_deferred_module(
 /// # Errors
 ///
 /// A `SemanticError` carrying `praefixum_unsupported` when the closure cannot
-/// link; runner failures surface through `run_linked_function` as failure, unsupported operation,
-/// missing-result, or step-limit issues. This helper returns a value but does not install it.
+/// link; JIT refusals surface through `run_linked_function` as unsupported-operation or
+/// missing-result issues. This helper returns a value but does not install it.
 ///
 /// # Panics
 /// Panics if a successful linker callback omits the requested synthetic function from its

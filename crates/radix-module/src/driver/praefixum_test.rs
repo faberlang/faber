@@ -1,12 +1,13 @@
 //! Build-time evaluation of `praefixum` statics (DECISIONS D8.4–D8.6).
 //!
-//! Contract: analysis runs each `praefixum { … }` body on the MIR runner in
+//! Contract: analysis runs each `praefixum { … }` body on the Cranelift JIT in
 //! dependency order and replaces the initializer with a literal of the
 //! declared type, so no backend sees the body. `mori` and a propagated `⇥`
-//! are build errors carrying the message; an endless loop hits the step
-//! budget; a closure result has no literal form. Faber re-emission keeps the
-//! authored body.
-#![cfg(feature = "interpreter")]
+//! are build errors carrying the message (the evaluation runs in an isolated
+//! child, so a trap never ends the compiler); an endless loop hits the
+//! wall-clock budget; a closure result has no literal form. Faber re-emission
+//! keeps the authored body.
+#![cfg(feature = "mir-clif")]
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source};

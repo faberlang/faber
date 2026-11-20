@@ -5427,7 +5427,7 @@ message = "`{praefixum}` initializer of `{name}` failed at build time: {message}
 help = "Fix the operation or condition that caused the build-time computation to fail"
 
 [diagnostics.SEM064.issues.praefixum_step_limit]
-message = "`{praefixum}` initializer of `{name}` did not finish within {limit} steps"
+message = "`{praefixum}` initializer of `{name}` did not finish within {limit}"
 help = "Reduce the work, and check for an endless loop or runaway recursion"
 
 [diagnostics.SEM064.issues.praefixum_no_result]

@@ -82,7 +82,7 @@ pub use frontmatter::{
     StreamSection, TestSection, normalize_section_text, split_frontmatter, stream_section_text,
 };
 /// Linked build-time constant evaluation operations implemented in `praefixum`.
-#[cfg(feature = "interpreter")]
+#[cfg(feature = "mir-clif")]
 pub use praefixum::{evaluate_deferred, run_linked_function};
 /// Target qualification and authored-form policy implemented in `qualify`.
 pub use qualify::{evaluate_praefixum_for_importers, keeps_authored_form, qualify_for_target};

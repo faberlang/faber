@@ -39,6 +39,11 @@ pub(crate) enum EntryMode {
     Process,
     /// Emit only the incipit; the embedding host supplies runtime setup and the root arena.
     InProcess,
+    /// Emit only a value shim `(arena, out) -> i32` in place of the incipit: it installs the
+    /// display tokens, calls the entry and stores the entry's result as a tagged cell (an `i64`
+    /// tag, then the `i64` payload bits) at `out`. The embedding host supplies runtime setup and
+    /// the root arena, and reads the result before releasing that arena.
+    InProcessValue,
 }
 
 /// The host ISA with the flags both routes share. An object is position
@@ -133,6 +138,8 @@ pub struct JitProgram {
     incipit: FuncId,
     /// Whether MIR selected an executable entry, as distinct from the always-present host shim.
     has_entry: bool,
+    /// Whether `incipit` names the value shim of [`EntryMode::InProcessValue`].
+    value_shim: bool,
 }
 
 impl JitProgram {
@@ -164,6 +171,7 @@ impl JitProgram {
     /// The accessor itself is safe: successful image construction has finalized the incipit.
     #[must_use]
     pub fn incipit(&self) -> unsafe extern "C" fn(*const std::ffi::c_void) -> i32 {
+        assert!(!self.value_shim, "a value image has no incipit");
         let code = self.module.get_finalized_function(self.incipit);
         // SAFETY: `define_entry_shims` defines `faber_clif_incipit` as
         // `(arena pointer) -> i32` with the host's C calling convention, and construction finalized
@@ -173,6 +181,38 @@ impl JitProgram {
             std::mem::transmute::<*const u8, unsafe extern "C" fn(*const std::ffi::c_void) -> i32>(
                 code,
             )
+        }
+    }
+}
+
+impl JitProgram {
+    /// Return the value shim of an image built by [`lower_program_jit_value`], without
+    /// executing it.
+    ///
+    /// Calling it installs display tokens, runs the selected MIR function and stores its result
+    /// as two `i64` words at `out`: the runtime cell tag, then the payload bits (integer bits,
+    /// IEEE float bits, a zero-extended boolean, or the address of an arena object). It returns
+    /// zero. Object payloads live in the arena passed as the first argument and are valid only
+    /// until that arena is released. A runtime trap may terminate the process.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the image was not built with [`lower_program_jit_value`].
+    ///
+    /// # Safety of the returned pointer
+    ///
+    /// As [`JitProgram::incipit`], and `out` must address two writable `i64` words.
+    #[must_use]
+    pub fn value_entry(&self) -> unsafe extern "C" fn(*const std::ffi::c_void, *mut i64) -> i32 {
+        assert!(self.value_shim, "only a value image has a value entry");
+        let code = self.module.get_finalized_function(self.incipit);
+        // SAFETY: `define_entry_shims` defines the value shim as `(arena, out) -> i32` with the
+        // host's C calling convention, and construction finalized it before storing its ID.
+        unsafe {
+            std::mem::transmute::<
+                *const u8,
+                unsafe extern "C" fn(*const std::ffi::c_void, *mut i64) -> i32,
+            >(code)
         }
     }
 }
@@ -251,13 +291,35 @@ pub fn lower_program_jit(
     input: &ProgramInput<'_>,
     runtime: &[(&str, *const u8)],
 ) -> Result<JitProgram, Decline> {
+    lower_program_jit_mode(input, runtime, EntryMode::InProcess)
+}
+
+/// [`lower_program_jit`] with the entry exported as a value shim: `input.entry` is required, and
+/// the image answers [`JitProgram::value_entry`] instead of [`JitProgram::incipit`].
+///
+/// # Errors
+///
+/// As [`lower_program_jit`]; an absent entry or an entry that returns no value declines.
+pub fn lower_program_jit_value(
+    input: &ProgramInput<'_>,
+    runtime: &[(&str, *const u8)],
+) -> Result<JitProgram, Decline> {
+    lower_program_jit_mode(input, runtime, EntryMode::InProcessValue)
+}
+
+/// Shared JIT lowering over the in-process entry modes.
+fn lower_program_jit_mode(
+    input: &ProgramInput<'_>,
+    runtime: &[(&str, *const u8)],
+    mode: EntryMode,
+) -> Result<JitProgram, Decline> {
     let isa = host_isa(false)?;
     let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
     builder.symbols(jit_libcall_symbols());
     builder.symbols(runtime.iter().copied());
     let mut module = JITModule::new(builder);
     let has_entry = input.entry.is_some();
-    let incipit = lower_module(&mut module, input, EntryMode::InProcess)?;
+    let incipit = lower_module(&mut module, input, mode)?;
     let provided: FxHashSet<&str> = runtime
         .iter()
         .map(|(name, _)| *name)
@@ -280,6 +342,7 @@ pub fn lower_program_jit(
         module: Box::new(module),
         incipit,
         has_entry,
+        value_shim: mode == EntryMode::InProcessValue,
     })
 }
 

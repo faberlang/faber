@@ -402,3 +402,83 @@ fn entryless_jit_image_marks_its_non_executable_shim() {
             .any(|bytes| bytes == crate::abi::TRAP.name.as_bytes())
     );
 }
+
+/// A value image hands the entry's integer result back as a runtime cell (the integer tag, then
+/// the payload bits) and a unit entry declines by the named shape; the entry need not be an
+/// unreferenced program entry, and the shim replaces the incipit.
+#[test]
+fn value_image_stores_the_entry_result_as_a_tagged_cell() {
+    let types = TypeTable::new();
+    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let function = |ret: Option<MirOperand>, return_ty| MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: Vec::new(),
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(ret),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let interner = Interner::new();
+    let structs = crate::StructMeta::default();
+    unsafe extern "C" fn boundary(_arena: *const std::ffi::c_void) {}
+    let symbols = [
+        (
+            crate::abi::SET_DISPLAY_TOKENS.name,
+            probe_tokens as *const u8,
+        ),
+        (crate::abi::CALL_ENTER.name, boundary as *const u8),
+        (crate::abi::CALL_LEAVE.name, boundary as *const u8),
+    ];
+    let image = |program: &MirProgram| {
+        let input = ProgramInput {
+            structs: &structs,
+            program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            device: None,
+        };
+        lower_program_jit_value(&input, &symbols)
+    };
+
+    let program = MirProgram {
+        functions: vec![function(
+            Some(MirOperand::Constant(MirConstant::Int(-9))),
+            integer,
+        )],
+    };
+    let jit = image(&program).expect("an integer-returning entry emits a value image");
+    let mut probe = EmptyEntryProbe::default();
+    let mut cell = [0_i64; 2];
+    // SAFETY: the token callback uses the hidden arena only as this live probe, and `cell` has
+    // room for the two words the shim stores.
+    let status = unsafe { (jit.value_entry())((&raw mut probe).cast(), cell.as_mut_ptr()) };
+    assert_eq!(status, 0);
+    assert!(probe.tokens_installed);
+    assert_eq!(cell, [crate::abi::TAG_INT, -9]);
+
+    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let program = MirProgram {
+        functions: vec![function(None, unit)],
+    };
+    let Err(decline) = image(&program) else {
+        panic!("a unit entry has no value to hand back");
+    };
+    assert_eq!(decline.shape, crate::NO_VALUE_SHAPE);
+}

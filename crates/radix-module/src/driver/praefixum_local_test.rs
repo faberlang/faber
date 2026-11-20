@@ -1,12 +1,12 @@
 //! A block-level `fixum T x = praefixum { … }` is evaluated at build time
 //! (st1 R6/R7).
 //!
-//! Contract: the body runs on the MIR runner, the literal replaces the local's
+//! Contract: the body runs on the Cranelift JIT, the literal replaces the local's
 //! initializer wherever the local sits (function, method, entry, inside a
 //! callee reached by another constant), nested sites run innermost first, a
 //! failing body is SEM064 `praefixum_failed` naming the local, and Faber
 //! re-emission keeps the authored body.
-#![cfg(feature = "interpreter")]
+#![cfg(feature = "mir-clif")]
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source};

@@ -1395,7 +1395,9 @@ name = "radix-module"
 version = "0.84.0"
 dependencies = [
  "ariadne",
+ "faber-host-clif",
  "handroll",
+ "libc",
  "metal",
  "postcard",
  "radix-abi",
