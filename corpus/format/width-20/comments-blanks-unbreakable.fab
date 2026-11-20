@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ faber
+fn long_text() → string {
+    let string s ← "a very long string literal that cannot be split anywhere at all"
+    return s
+}
+
+fn noted(int alpha, int beta, int gamma, int delta) → int {
+    # a long remark that is wider than the limit
+
+    let int total ← alpha + beta + gamma + delta
+
+    return total
+}
+
+main {
+    print long_text()
+    print noted(1, 2, 3, 4)
+}

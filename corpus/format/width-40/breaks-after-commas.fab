@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ faber
+fn join(string a, string b, string c, string d, string e, string f) → string {
+    return a + b + c + d + e + f
+}
+
+main {
+    let string alpha ← "a"
+    let string beta ← "b"
+    let string joined ← join(alpha, beta, alpha, beta, alpha, beta)
+    let list<string> names ← ["alpha", "beta", "gamma", "delta", "epsilon"]
+    print joined
+    print names
+}
