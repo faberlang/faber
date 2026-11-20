@@ -664,6 +664,10 @@ struct KernelLowerer<'a, 'f> {
     status_ptr: Option<Value>,
     /// Entry shape of this function.
     entry_kind: EntryKind,
+    /// Whether the chunk is one sequential call with no lane identity, so a
+    /// read of a write target sees the call's own earlier writes (see
+    /// [`Self::cell_address_read`]). A lane grid keeps the launch snapshot.
+    reads_own_writes: bool,
     /// Compiled internal term functions by their MIR id.
     term_refs: FxHashMap<radix_mir::MirFunctionId, TermRef>,
     /// The libm imports available to this function's body.
@@ -858,6 +862,11 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             struct_fields: &request.validated.validation().struct_fields,
             present_reads: FxHashMap::default(),
             statement_values: FxHashMap::default(),
+            reads_own_writes: matches!(entry_kind, EntryKind::Chunk)
+                && !request
+                    .params
+                    .iter()
+                    .any(|seed| matches!(seed, ParamSeed::Lane { .. })),
             entry_kind,
             term_refs,
             libm,
@@ -2605,7 +2614,14 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     };
                     let a = self.eval_operand_as(lhs, want)?;
                     let b = self.eval_operand_as(rhs, want)?;
-                    let computed = self.extremum_float(a, b, take_greater);
+                    // The scalar method is the IEEE-754 minimum/maximum: a NaN
+                    // operand gives NaN and `-0.0` orders below `0.0`. (The
+                    // fold below keeps the reductions' number-beats-NaN law.)
+                    let computed = if take_greater {
+                        self.builder.ins().fmax(a, b)
+                    } else {
+                        self.builder.ins().fmin(a, b)
+                    };
                     return self.store_slot(destination, computed, want);
                 }
                 if a_carrier != b_carrier {
@@ -4479,10 +4495,23 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         }
     }
 
-    /// Address of cell `index` in the launch snapshot view.
+    /// Address of cell `index` in the launch snapshot view; in a whole-call
+    /// kernel, in the write target's scratch when the binding has one.
+    ///
+    /// A lane reads the launch snapshot because no other lane's writes are
+    /// visible to it. A whole call is one sequential body, so a read after a
+    /// write of the same cell must see the write: its scratch is seeded whole
+    /// from the snapshot (a whole call has no lane-write proof to window it), so
+    /// it holds every cell's current value. A read-only binding has no scratch
+    /// (a null pointer) and keeps the snapshot.
     fn cell_address_read(&mut self, binding: &TensorBinding, index: Value) -> Value {
-        let read_ptr = self.binding_read_ptr(binding.binding);
-        self.cell_address(read_ptr, binding.codec, index)
+        let mut base = self.binding_read_ptr(binding.binding);
+        if self.reads_own_writes {
+            let scratch = self.binding_scratch_ptr(binding.binding);
+            let none = self.builder.ins().icmp_imm_s(IntCC::Equal, scratch, 0);
+            base = self.builder.ins().select(none, base, scratch);
+        }
+        self.cell_address(base, binding.codec, index)
     }
 
     /// Address of cell `index` in the write target's scratch.
