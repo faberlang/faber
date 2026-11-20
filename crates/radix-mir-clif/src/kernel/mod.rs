@@ -79,6 +79,17 @@ impl CellCodec {
     }
 }
 
+/// One scalar field of a by-value genus parameter.
+#[derive(Clone, Copy, Debug)]
+pub struct GenusField {
+    /// The field's interned name, as a field projection names it.
+    pub name: radix_lexer::Symbol,
+    /// Byte offset of the field in the packed record.
+    pub offset: u32,
+    /// Cell codec of the field's bytes.
+    pub codec: CellCodec,
+}
+
 /// What one launch binding carries, in launch binding order.
 #[derive(Clone, Debug)]
 pub enum BindingFact {
@@ -94,6 +105,12 @@ pub enum BindingFact {
         codec: CellCodec,
         /// Binding index of each axis extent scalar.
         extent_args: Vec<usize>,
+    },
+    /// Inline by-value genus bytes: each scalar field sits at its byte offset in the packed
+    /// record, little-endian, like an inline scalar parameter's bytes.
+    Genus {
+        /// The record's scalar fields in declaration order.
+        fields: Vec<GenusField>,
     },
     /// The recoverable fault record binding (written by the runtime wrapper,
     /// never by compiled bodies).
@@ -118,6 +135,8 @@ pub enum ParamSeed {
     LaneZero { local: MirLocalId },
     /// Scalar parameter loaded once per chunk from its binding.
     Scalar { local: MirLocalId, binding: usize },
+    /// By-value genus parameter: its fields load once per chunk from the binding's bytes.
+    Genus { local: MirLocalId, binding: usize },
     /// Tensor parameter: its local is a place base resolved to a binding.
     Tensor { local: MirLocalId, binding: usize },
 }

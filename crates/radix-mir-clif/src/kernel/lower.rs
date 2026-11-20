@@ -641,6 +641,8 @@ struct KernelLowerer<'a, 'f> {
     tensor_values: FxHashMap<SlotKey, std::rc::Rc<tensor_lower::TensorExpression>>,
     /// Block-local scalarized aggregate fields, including index tuples.
     aggregates: FxHashMap<SlotKey, aggregate_lower::AggregateValue>,
+    /// Scalar fields of by-value genus parameters, loaded once at the chunk entry.
+    genus_params: FxHashMap<MirLocalId, Vec<(Symbol, Scalar)>>,
     text_values: FxHashMap<SlotKey, Symbol>,
     struct_fields: &'a FxHashMap<radix_hir::DefId, FxHashMap<Symbol, MirType>>,
     /// Proven-present tensor reads whose option wrapper has no physical representation.
@@ -840,6 +842,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             tensor_aliases: FxHashMap::default(),
             tensor_values: FxHashMap::default(),
             aggregates: FxHashMap::default(),
+            genus_params: FxHashMap::default(),
             text_values: FxHashMap::default(),
             struct_fields: &request.validated.validation().struct_fields,
             present_reads: FxHashMap::default(),
@@ -918,6 +921,28 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             };
             let value = self.coerce(value, carrier, slot_carrier)?;
             self.builder.def_var(variable, value);
+        }
+        let genus_seeds: Vec<(MirLocalId, usize)> = self
+            .params
+            .iter()
+            .filter_map(|seed| match *seed {
+                ParamSeed::Genus { local, binding } => Some((local, binding)),
+                _ => None,
+            })
+            .collect();
+        for (local, binding) in genus_seeds {
+            let BindingFact::Genus { fields } = &self.bindings[binding] else {
+                return Err("genus parameter binding is not a genus".to_owned());
+            };
+            let fields = fields.clone();
+            let base = self.binding_read_ptr(binding);
+            let mut values = Vec::with_capacity(fields.len());
+            for field in fields {
+                let address = self.builder.ins().iadd_imm_u(base, i64::from(field.offset));
+                let value = self.load_cell(field.codec, address);
+                values.push((field.name, (value, cell_carrier(field.codec))));
+            }
+            self.genus_params.insert(local, values);
         }
         let lane_start = params[0];
         let lane = self.builder.ins().uextend(types::I64, lane_start);
@@ -1006,7 +1031,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
                     let zero = self.builder.ins().iconst(types::I64, 0);
                     self.def_local(local, zero, Carrier::Int);
                 }
-                ParamSeed::Scalar { .. } | ParamSeed::Tensor { .. } => {}
+                ParamSeed::Scalar { .. } | ParamSeed::Genus { .. } | ParamSeed::Tensor { .. } => {}
             }
         }
         let lane = self.builder.use_var(self.lane);
@@ -3687,6 +3712,18 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
     }
 
     fn eval_place(&mut self, place: &MirPlace) -> Result<Scalar, String> {
+        if let MirPlaceBase::Local(local) = place.base
+            && let Some(fields) = self.genus_params.get(&local)
+        {
+            let [radix_mir::MirProjection::Field(name)] = place.projections.as_slice() else {
+                return Err("kernel genus parameter projection".to_owned());
+            };
+            return fields
+                .iter()
+                .find(|(field, _)| field == name)
+                .map(|(_, scalar)| *scalar)
+                .ok_or_else(|| "kernel genus parameter field".to_owned());
+        }
         if !place.projections.is_empty() && self.aggregates.contains_key(&Self::slot_key(place)) {
             return self.eval_aggregate_projection(place);
         }
