@@ -120,6 +120,7 @@ fn device_section(
         device_program: FmirDeviceProgramSection {
             v: WIRE_DEVICE_PROGRAM_VERSION,
             program,
+            kir: Vec::new(),
         },
         executor_plan: None,
         selection: FmirDeviceSelection::Auto,

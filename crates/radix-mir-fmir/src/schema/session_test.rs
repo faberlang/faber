@@ -227,6 +227,7 @@ fn device_section_with_session(session: Option<FmirSessionSection>) -> FmirDevic
         device_program: FmirDeviceProgramSection {
             v: WIRE_DEVICE_PROGRAM_VERSION,
             program: wire_program_fixture(),
+            kir: Vec::new(),
         },
         executor_plan: None,
         selection: FmirDeviceSelection::Auto,
@@ -604,7 +605,7 @@ fn session_section_version_ratchet_is_declared() {
     assert_eq!(EXECUTOR_PLAN_SECTION_VERSION, 2);
     assert_eq!(EXECUTOR_PLAN_V2_VERSION, 2);
     assert_eq!(LEGACY_EXECUTOR_PLAN_SECTION_VERSION, 1);
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 15);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 16);
     assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 12);
     assert_eq!(WIRE_DISTRIBUTED_SECTION_VERSION, 1);
 }

@@ -108,13 +108,15 @@ fn device_section_builder(
     let declared_steps = prepared
         .device_steps
         .unwrap_or(super::device::DEFAULT_TRAINING_STEPS);
-    let Some((program, semantics, step_count)) =
-        super::device::device_program_for_lowered_with_metadata(
+    let Some((program, semantics, step_count, emissions)) =
+        super::device::device_program_with_emissions(
             &lowered.validated,
             &lowered.interner,
             &lowered.companions,
             declared_steps,
             &lowered.device_function_metadata,
+            &radix_mir::device_program::DeviceProgramBuildOptions::default(),
+            None,
         )
         .map_err(|mut diagnostics| {
             super::device::attach_dependency_cycle_locations(
@@ -185,7 +187,21 @@ fn device_section_builder(
         None
     };
     let detected_arch = super::device::detected_ptx_target(false);
-    let section = super::device::device_section_for_program(
+    // Each kernel's emitted body, by entry: KIR lowering reads them.
+    #[cfg(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm")))]
+    let emissions: std::collections::BTreeMap<String, radix_mir::KernelEmission> = program
+        .kernels
+        .iter()
+        .map(|kernel| kernel.entry.clone())
+        .zip(emissions)
+        .collect();
+    #[cfg(not(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm"))))]
+    drop(emissions);
+    #[allow(
+        unused_mut,
+        reason = "only a build with KIR printers fills the KIR records"
+    )]
+    let mut section = super::device::device_section_for_program(
         &program,
         &semantics,
         &lowered.validated,
@@ -200,6 +216,24 @@ fn device_section_builder(
             device_function_metadata: &lowered.device_function_metadata,
         },
     )?;
+    // The class records of the kernels whose launch KIR owns, for every
+    // target a printer is built for (launch ownership).
+    #[cfg(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm")))]
+    {
+        section.device_program.kir = super::device::row_wire_records(
+            &program.kernels,
+            &emissions,
+            lowered.validated.validation().types.as_table(),
+            &lowered.device_function_metadata,
+        )
+        .map_err(|message| {
+            vec![mir_issue_diag(
+                diagnostic_path,
+                "device_kir_records",
+                message,
+            )]
+        })?;
+    }
     Ok(Some(section))
 }
 

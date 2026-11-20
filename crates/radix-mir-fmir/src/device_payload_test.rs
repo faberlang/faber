@@ -217,6 +217,7 @@ fn sample_device_section() -> FmirDeviceSection {
         device_program: FmirDeviceProgramSection {
             v: WIRE_VERSION,
             program: sample_wire_program(),
+            kir: Vec::new(),
         },
         executor_plan: None,
         selection: FmirDeviceSelection::Auto,
@@ -3396,7 +3397,7 @@ fn gi3_inference_recipe_plans_round_trip_on_the_wire() {
 /// semantic facts, no version bump.
 #[test]
 fn r_pack_packed_kernel_plans_round_trip_on_the_wire() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 15);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 16);
     let plans = [
         WireCollectionKernelPlan::QuantizedMatMul(WireQuantizedMatMulPlan {
             m: 8,
@@ -3453,7 +3454,7 @@ fn r_pack_packed_kernel_plans_round_trip_on_the_wire() {
 /// wire-10 un-ratcheted; the S2 clean break records it at wire 11.
 #[test]
 fn batched_matmul_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 15);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 16);
     let shared = || WireMatMulSharedMemory {
         shared_a: WireSharedMemoryLayout {
             element_byte_width: 4,
@@ -3567,7 +3568,7 @@ fn batched_matmul_wire_plan_batch_law_fails_closed() {
 /// records it at wire 11.
 #[test]
 fn batched_softmax_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 15);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 16);
     // Decode attention: scores [5,3,1,76] + declared-length mask [1,76].
     let decode = WireCollectionKernelPlan::BatchedRowSoftmax(WireBatchedRowSoftmaxPlan {
         axis: 3,
@@ -3640,7 +3641,7 @@ fn batched_softmax_wire_plan_batch_law_fails_closed() {
 /// records it at wire 11.
 #[test]
 fn batched_transpose_wire_plan_round_trips_with_batch_facts() {
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 15);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 16);
     // Decode attention: K [5,76,64] → Kᵀ [5,64,76] over the row-major
     // [76,320] arena.
     let decode = WireCollectionKernelPlan::BatchedTranspose(WireBatchedTransposePlan {
@@ -3721,4 +3722,182 @@ fn lane_grid_plan_round_trips_on_the_wire() {
         decoded.device.unwrap().device_program.program.kernels[0].plan,
         plan
     );
+}
+
+// ---------------------------------------------------------------------------
+// KIR class records (launch ownership)
+// ---------------------------------------------------------------------------
+
+/// One class record of a row kernel: a launch over extents, a split over the
+/// row window, one owned write, scratch and an extent map.
+fn kir_class(
+    name: &str,
+    target: &str,
+    selection: radix_kir::ClassPredicate,
+) -> radix_kir::DispatchRecord {
+    use radix_kir::{
+        Access, Binding, BindingSource, ExtentMap, Launch, OwnedWrite, Param, ScalarType, Scratch,
+        ScratchInit, Size, StageRecord, StageSpan, TargetId, Type, WriteTarget,
+    };
+    let rows = Size::extent("b0", 0);
+    let width = Size::extent("b0", 1);
+    DispatchRecord {
+        program: name.to_owned(),
+        target: TargetId::new(target),
+        selection,
+        stages: vec![StageRecord {
+            entry: format!("{name}_main"),
+            launch: Launch::linear(Size::lit(128), rows.clone()),
+            bindings: vec![
+                Binding {
+                    slot: 0,
+                    source: BindingSource::Param(Param::buffer(
+                        "b0",
+                        ScalarType::F32,
+                        Access::Read,
+                    )),
+                },
+                Binding {
+                    slot: 1,
+                    source: BindingSource::Param(Param::buffer(
+                        "b1",
+                        ScalarType::F32,
+                        Access::Write,
+                    )),
+                },
+                Binding {
+                    slot: 2,
+                    source: BindingSource::Param(Param::Range {
+                        name: "rows".to_owned(),
+                    }),
+                },
+                Binding {
+                    slot: 3,
+                    source: BindingSource::Scratch("partials".to_owned()),
+                },
+            ],
+            span: StageSpan::SplitWorkgroups {
+                range: "rows".to_owned(),
+                workgroups_per_unit: 1,
+                owned: vec![OwnedWrite {
+                    target: WriteTarget::Buffer("b1".to_owned()),
+                    bytes_per_unit: Size::Mul(Box::new(Size::lit(4)), Box::new(width.clone())),
+                    total_bytes: Size::Mul(
+                        Box::new(Size::lit(4)),
+                        Box::new(Size::Mul(Box::new(rows), Box::new(width))),
+                    ),
+                }],
+            },
+        }],
+        extent_map: ExtentMap::default().identity("b0", 0).identity("b0", 1),
+        scratch: vec![Scratch {
+            name: "partials".to_owned(),
+            elem: Type::Scalar(ScalarType::F32),
+            len: Size::lit(128),
+            init: ScratchInit::Zero,
+        }],
+    }
+}
+
+/// A narrow class chosen by width, then the always class, for two targets.
+fn kir_kernel() -> crate::schema::WireKirKernel {
+    use crate::schema::{WireKirClasses, WireKirKernel};
+    use radix_kir::{ClassPredicate, Size, ir::CompareOp};
+    let narrow = ClassPredicate::Compare {
+        lhs: Size::extent("b0", 1),
+        op: CompareOp::Lt,
+        rhs: Size::lit(1024),
+    };
+    let classes = |target: &str| WireKirClasses {
+        classes: vec![
+            kir_class("row_narrow", target, narrow.clone()),
+            kir_class("row_standard", target, ClassPredicate::Always),
+        ],
+    };
+    WireKirKernel {
+        entry: "addita".to_owned(),
+        function: 0,
+        targets: vec![classes("metal"), classes("nvptx-sm80")],
+    }
+}
+
+use radix_kir::DispatchRecord;
+
+fn section_with_kir(kir: Vec<crate::schema::WireKirKernel>) -> FmirDeviceSection {
+    let mut section = sample_device_section();
+    section.device_program.kir = kir;
+    section
+}
+
+/// Both codecs carry the class records: predicate, launch, bindings, split
+/// facts, extent map and scratch come back equal.
+#[test]
+fn kir_class_records_round_trip_through_both_codecs() {
+    let section = section_with_kir(vec![kir_kernel()]);
+    let text = encode_text_image(&text_image_with_device(Some(section.clone())))
+        .expect("encode text image");
+    let decoded = decode_text_image(&text, TOOLCHAIN).expect("decode text image");
+    assert_eq!(
+        decoded.device.expect("device section").device_program.kir,
+        section.device_program.kir
+    );
+    let bytes = encode_binary_image(&binary_image_with_device(Some(section.clone())))
+        .expect("encode binary image");
+    let decoded = decode_binary_image(&bytes, TOOLCHAIN).expect("decode binary image");
+    assert_eq!(
+        decoded.device.expect("device section").device_program.kir,
+        section.device_program.kir
+    );
+}
+
+fn kir_admission(kir: Vec<crate::schema::WireKirKernel>) -> Result<(), FmirImageError> {
+    crate::schema::admit_device_section_with_compat(
+        &section_with_kir(kir),
+        &crate::schema::default_compatibility_table(),
+    )
+}
+
+#[test]
+fn kir_class_records_admit_when_well_formed() {
+    kir_admission(vec![kir_kernel()]).expect("a checked class list per target admits");
+    kir_admission(Vec::new()).expect("no KIR kernel admits");
+}
+
+/// Admission refuses by name a record set the program does not declare, a
+/// duplicated kernel or target, an empty target list, and a class list that
+/// is not total.
+#[test]
+fn malformed_kir_class_records_fail_admission() {
+    let detail = |kir| match kir_admission(kir) {
+        Err(FmirImageError::WireProgramInvalid { detail }) => detail,
+        other => panic!("expected a wire program refusal, got {other:?}"),
+    };
+
+    let mut unknown = kir_kernel();
+    unknown.entry = "nowhere".to_owned();
+    assert!(detail(vec![unknown]).contains("does not declare"));
+
+    let mut wrong_function = kir_kernel();
+    wrong_function.function = 7;
+    assert!(detail(vec![wrong_function]).contains("does not declare"));
+
+    assert!(detail(vec![kir_kernel(), kir_kernel()]).contains("more than once"));
+
+    let mut empty = kir_kernel();
+    empty.targets.clear();
+    assert!(detail(vec![empty]).contains("no target"));
+
+    let mut twice = kir_kernel();
+    twice.targets[1] = twice.targets[0].clone();
+    assert!(detail(vec![twice]).contains("target `metal` more than once"));
+
+    // The last class must be `Always`.
+    let mut partial = kir_kernel();
+    partial.targets[0].classes.pop();
+    assert!(detail(vec![partial]).contains("not `always`"));
+
+    // One list, one target.
+    let mut mixed = kir_kernel();
+    mixed.targets[0].classes[0].target = radix_kir::TargetId::new("nvptx-sm80");
+    assert!(detail(vec![mixed]).contains("mixes targets"));
 }
