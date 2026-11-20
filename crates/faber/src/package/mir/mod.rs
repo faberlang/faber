@@ -1609,6 +1609,26 @@ on the CPU device",
             )
             .map_err(|message| vec![mir_diag(input, message)])?,
         );
+        // Matrix products the GEMV recipe did not take join them: tiled,
+        // one-row and batched, on the same class records.
+        let products = super::device::kir_product_units(
+            &units,
+            &emissions,
+            validated.validation().types.as_table(),
+            &lowered.device_function_metadata,
+            determinism,
+            device,
+            gpu_library.as_deref(),
+            &kir_units,
+            &mut sink,
+        )
+        .map_err(|message| vec![mir_diag(input, message)])?;
+        // A product kernel's form is named once, by the recipe that read it.
+        kir_units.not_yet.retain(|(entry, _)| {
+            !products.units.contains_key(entry)
+                && !products.not_yet.iter().any(|(named, _)| named == entry)
+        });
+        kir_units.absorb(products);
         // Scan kernels join the row kernels: their launch is KIR's too.
         let scans = super::device::kir_scan_units(
             &units,
