@@ -2,7 +2,7 @@
 //! the `numerus ∪ nihil` index shape on numeric list receivers, the `vel`
 //! composition that shape buys, and the numeric-element gate. The
 //! tie/NaN/empty execution laws are pinned by the owning runner tests
-//! (`radix-mir-runner/src/arg_extremum_test.rs`).
+//! (`radix-mir-interpreter/src/arg_extremum_test.rs`).
 
 use crate::Type;
 use crate::test_support::{analyze_ok_la, entry_local_tys};

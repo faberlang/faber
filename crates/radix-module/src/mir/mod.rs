@@ -316,7 +316,7 @@ pub use radix_mir_values::{
     BufferHost, Host, RUNNER_KERNEL_REFUSED_ISSUE, RunnerError, RunnerStats, StdioHost, Value, configure_shuffle_seed,
     reset_execution_state, serve_route,
 };
-/// Execution APIs: local source/analyzed orchestration plus the `radix-mir-runner` surface.
+/// Execution APIs: local source/analyzed orchestration plus the `radix-mir-interpreter` surface.
 ///
 /// `run_source` and analyzed-unit wrappers honor normal signed-integer entry returns via host
 /// exit; raw `run_entry` discards the result. Both can expose effects before a runtime error.

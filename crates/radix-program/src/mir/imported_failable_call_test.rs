@@ -9,7 +9,7 @@
 //! template names a helper of its own library.
 
 use super::*;
-use radix_mir_runner::BufferHost;
+use radix_mir_interpreter::BufferHost;
 
 const LOADER_UTIL: &str = r#"import from "norma:fault" fault
 

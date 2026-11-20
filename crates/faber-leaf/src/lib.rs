@@ -2,7 +2,7 @@
 //!
 //! This crate accepts route strings and positional [`Arg`] values, and returns owned [`Reply`]
 //! values or structured [`LeafError`] failures. No HIR/MIR nodes, arenas, or analysis tables cross
-//! this boundary. The interpreter adapter in `radix-mir-runner/src/routes.rs`, generated Rust
+//! this boundary. The interpreter adapter in `radix-mir-interpreter/src/routes.rs`, generated Rust
 //! adapter in `runtime/rust/src/leaf.rs`, and native conversation adapter in
 //! `runtime/clif/src/sermo.rs` own conversion to runtime values and conversation-frame delivery.
 //! Scheduling and cancellation policy belong to those hosts; the leaf modules own host resources.

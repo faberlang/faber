@@ -12,7 +12,7 @@
 //!
 //! WHY byte-identity is the contract: the interpreter computes narrow floats
 //! as operands rounded to binary32, the operation in f64, and the result
-//! rounded back (`radix-mir-runner` `float_binop`); integer arithmetic is
+//! rounded back (`radix-mir-interpreter` `float_binop`); integer arithmetic is
 //! exact in i64 with floor division and divisor-sign remainder. The lowering
 //! mirrors those laws statement for statement, so a compiled chunk and an
 //! interpreted chunk produce identical bytes, including reduction fold order

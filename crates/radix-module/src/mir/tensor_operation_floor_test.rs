@@ -156,7 +156,7 @@ fn tensor_operation_floor_rows_have_required_target_statuses() {
                 .unwrap_or_else(|| panic!("missing floor row for {family:?} on {target:?}"));
             assert_eq!(row.status, status);
             let cites_mir_evidence =
-                row.evidence.contains("crates/radix/src/mir") || row.evidence.contains("crates/radix-mir-runner");
+                row.evidence.contains("crates/radix/src/mir") || row.evidence.contains("crates/radix-mir-interpreter");
             let cites_stage_9_debt = row
                 .evidence
                 .contains("Stage 9 - Kernel And Systems Target Lowering");

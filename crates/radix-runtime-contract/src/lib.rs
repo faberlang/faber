@@ -20,7 +20,7 @@
 //! integers, `Option`s, and small structs. There is no I/O, no process
 //! spawning, no global mutable state, and no diagnostics system: a failure is
 //! a `None` return or a caller-visible sentinel, never a panic over data.
-//! The crate exists so compiler-side consumers (`radix-mir-runner`, the
+//! The crate exists so compiler-side consumers (`radix-mir-interpreter`, the
 //! Cranelift lowering, the Rust backend's emitted contract text) need no
 //! runtime dependency at build time. Generated Faber programs still *link*
 //! the public `faber` crate and call `faber::Valor`, `faber::Instans`, and so

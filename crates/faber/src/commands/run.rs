@@ -1511,7 +1511,7 @@ pub(super) fn cmd_eval(source: &str, device: Option<DeviceChoice>, args: Vec<Str
 /// would start on the interpreter is refused with `ENGINE001` and the unavailable exit status.
 /// Only an explicit `--device interpreter` request opens it again ([`open_interpreter`]).
 pub(super) fn close_interpreter() {
-    radix_mir_runner::close_program_execution(|| {
+    radix_mir_interpreter::close_program_execution(|| {
         faber_cli::engine_route::refuse_host_interpreter(
             &faber_cli::engine_route::HostFallback::Unrequested,
         );
@@ -1521,7 +1521,7 @@ pub(super) fn close_interpreter() {
 #[cfg(feature = "interpreter")]
 /// Open the gate: the command explicitly asked for the interpreter (`--device interpreter`).
 fn open_interpreter() {
-    radix_mir_runner::open_program_execution();
+    radix_mir_interpreter::open_program_execution();
 }
 
 #[cfg(feature = "interpreter")]

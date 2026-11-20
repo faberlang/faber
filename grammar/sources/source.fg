@@ -1743,7 +1743,7 @@ qualified_ident := IDENTIFIER ('.' IDENTIFIER)*
 # block-level body is evaluated like a module constant; an inner `praefixum`
 # constant runs before the one that contains it, and a cycle through a site is
 # `constant_cycle`. The body is a
-# `block_stmt` ending in a `redde`; it lowers to MIR and runs on `radix-mir-runner` during the build
+# `block_stmt` ending in a `redde`; it lowers to MIR and runs on `radix-mir-interpreter` during the build
 # under a step budget (10M steps), so an endless loop fails the build instead
 # of hanging it (`SEM064 praefixum_step_limit`), and `mori` or a propagated
 # `⇥` is a build error carrying its message (`praefixum_failed`). Allowed:

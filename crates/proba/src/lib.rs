@@ -1,7 +1,7 @@
 //! Inventory, selection, and MIR-interpreter execution of Faber `proba` cases.
 //!
 //! Available with the `runner` feature. HIR test metadata becomes an owned inventory;
-//! selected synthetic test functions run through `radix_mir_runner` and produce report rows
+//! selected synthetic test functions run through `radix_mir_interpreter` and produce report rows
 //! with captured console output and optional measurements. Parsing and semantic analysis belong
 //! to the module/program layers, HIR-to-MIR lowering to `radix_mir_lower`, and MIR validation
 //! to `radix_mir`. Package discovery/linking, CLI rendering, and exit status live outside this
@@ -28,7 +28,7 @@
 //! concurrent executions, shared-state users, and other hook changes, and avoid reentry.
 //! Step budgets and optional wall-clock deadlines are cooperative runner limits, not a hard
 //! bound on blocking host/device work. Source analysis may read imports through the program
-//! layer. See `faber`'s test command for product orchestration and `radix_mir_runner::Host`
+//! layer. See `faber`'s test command for product orchestration and `radix_mir_interpreter::Host`
 //! for the execution-effect boundary.
 
 #![cfg(feature = "interpreter")]
@@ -47,8 +47,8 @@ use radix::mir::{
 };
 use radix::module::{AnalyzedModule, Session};
 use radix::program::analyze_prepared_program_name;
-use radix_mir_runner::kernel_dispatch::ResidencyHook;
-use radix_mir_runner::{
+use radix_mir_interpreter::kernel_dispatch::ResidencyHook;
+use radix_mir_interpreter::{
     RUNNER_ISSUE_STEP_BUDGET_EXHAUSTED, RUNNER_ISSUE_WALL_CLOCK_TIMEOUT,
     run_function_with_limits_and_kernel_dispatcher,
 };

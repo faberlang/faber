@@ -5,7 +5,7 @@
 use super::{BufferHost, RunSourceError, run_source};
 use crate::codegen::Target;
 use crate::driver::{Config, Session};
-use radix_mir_runner::RUNNER_KERNEL_REFUSED_ISSUE;
+use radix_mir_interpreter::RUNNER_KERNEL_REFUSED_ISSUE;
 
 const MARKED_KERNEL_CALLED_FROM_MAIN: &str = r#"+++
 locale = "en"

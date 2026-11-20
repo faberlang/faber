@@ -18,7 +18,7 @@
 //! Argument and OS failures are returned, not rendered as compiler diagnostics. Captured output
 //! and paths use lossy UTF-8 conversion. No command deadline or output-size bound is imposed.
 //! Process exit belongs to the runtime host, not this module. See [`crate::serve`] for
-//! registration, `radix-mir-runner/src/routes.rs` for interpreter conversion, and
+//! registration, `radix-mir-interpreter/src/routes.rs` for interpreter conversion, and
 //! `runtime/rust/src/leaf.rs` for generated-runtime reply delivery. Async route spellings do not
 //! schedule work here.
 

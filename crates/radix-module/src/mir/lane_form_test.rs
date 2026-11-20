@@ -611,8 +611,8 @@ fn host_form_lines(source: &str) -> Vec<String> {
 }
 
 #[cfg(feature = "interpreter")]
-fn device_form_lanes(source: &str, args: Vec<radix_mir_runner::Value>, grid: u32) -> Vec<radix_mir_runner::Value> {
-    use radix_mir_runner::kernel_lanes::run_device_form_lanes;
+fn device_form_lanes(source: &str, args: Vec<radix_mir_interpreter::Value>, grid: u32) -> Vec<radix_mir_interpreter::Value> {
+    use radix_mir_interpreter::kernel_lanes::run_device_form_lanes;
     let unit = analyze(source);
     let options = MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..Default::default() };
     let lowered = lower_analyzed_unit(unit.application_view(), options)
@@ -638,20 +638,20 @@ fn device_form_lanes(source: &str, args: Vec<radix_mir_runner::Value>, grid: u32
 }
 
 #[cfg(feature = "interpreter")]
-fn tensor_argument(values: &[f32], shape: &[i64]) -> radix_mir_runner::Value {
-    use radix_mir_runner::value::TensorValue;
+fn tensor_argument(values: &[f32], shape: &[i64]) -> radix_mir_interpreter::Value {
+    use radix_mir_interpreter::value::TensorValue;
     let data = values
         .iter()
-        .map(|value| radix_mir_runner::Value::Float(f64::from(*value)))
+        .map(|value| radix_mir_interpreter::Value::Float(f64::from(*value)))
         .collect();
-    radix_mir_runner::Value::Tensor(std::rc::Rc::new(std::cell::RefCell::new(
+    radix_mir_interpreter::Value::Tensor(std::rc::Rc::new(std::cell::RefCell::new(
         TensorValue::try_contiguous(data, shape.to_vec()).expect("contiguous tensor"),
     )))
 }
 
 #[cfg(feature = "interpreter")]
-fn tensor_contents(argument: &radix_mir_runner::Value) -> Vec<f32> {
-    let radix_mir_runner::Value::Tensor(tensor) = argument else {
+fn tensor_contents(argument: &radix_mir_interpreter::Value) -> Vec<f32> {
+    let radix_mir_interpreter::Value::Tensor(tensor) = argument else {
         panic!("not a tensor");
     };
     tensor
@@ -660,7 +660,7 @@ fn tensor_contents(argument: &radix_mir_runner::Value) -> Vec<f32> {
         .to_values()
         .iter()
         .map(|element| match element {
-            radix_mir_runner::Value::Float(value) => *value as f32,
+            radix_mir_interpreter::Value::Float(value) => *value as f32,
             other => panic!("non-float element {other:?}"),
         })
         .collect()

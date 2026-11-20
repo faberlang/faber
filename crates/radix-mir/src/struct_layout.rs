@@ -19,7 +19,7 @@
 //! field arithmetic must fit `u32`; the size ceiling is checked only after packing. The resulting
 //! layout accompanies ABI resource reflection; resolving it alone does not admit a device program.
 //! Device layout admission uses it from `abi/resource.rs`, while record-row serialization lives
-//! in `radix-mir-runner/src/dense.rs` (`RecordLayout`). Neither consumer should infer field order
+//! in `radix-mir-interpreter/src/dense.rs` (`RecordLayout`). Neither consumer should infer field order
 //! from a map.
 
 use crate::{

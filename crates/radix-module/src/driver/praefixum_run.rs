@@ -27,7 +27,7 @@ use handroll::FxHashSet;
 use radix_hir::visit::{HirVisitor, walk_local};
 use radix_hir::{DefId, HirExpressionKind, HirFunction, HirItem, HirItemKind, HirLocal};
 use radix_lexer::Span;
-use radix_mir_runner::{BufferHost, EvaluationFailure, RunnerError, Value, evaluate_function};
+use radix_mir_interpreter::{BufferHost, EvaluationFailure, RunnerError, Value, evaluate_function};
 use radix_syntax::CallablePosture;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -262,7 +262,7 @@ pub fn run_linked_function(
                     value
                         .display(
                             interner,
-                            radix_mir_runner::FieldOrder::new(
+                            radix_mir_interpreter::FieldOrder::new(
                                 &context.struct_field_order,
                                 &context.variant_field_order,
                             )

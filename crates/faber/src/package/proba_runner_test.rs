@@ -360,7 +360,7 @@ test "double" {
                         false,
                         None,
                         false,
-                        proba::CaseKernels::Runner(radix_mir_runner::RunnerKernelPolicy::Refuse),
+                        proba::CaseKernels::Runner(radix_mir_interpreter::RunnerKernelPolicy::Refuse),
                     )
                     .results,
                 );
@@ -660,7 +660,7 @@ fn linked_package_report(package: radix::program::analyze::AnalyzedProgram) -> p
                         false,
                         None,
                         false,
-                        proba::CaseKernels::Runner(radix_mir_runner::RunnerKernelPolicy::Refuse),
+                        proba::CaseKernels::Runner(radix_mir_interpreter::RunnerKernelPolicy::Refuse),
                     )
                     .results,
                 );
@@ -792,7 +792,7 @@ fn no_package_single_file_route_cannot_resolve_in_package_import() {
 /// package route under the given lowering config and runner policy.
 fn run_kernel_test_package(
     config: &Config,
-    kernel_policy: radix_mir_runner::RunnerKernelPolicy,
+    kernel_policy: radix_mir_interpreter::RunnerKernelPolicy,
 ) -> proba::ProbaReport {
     let dir = test_temp_dir("runner-kernel-proba");
     write_minimal_lib_package(dir.path());
@@ -864,7 +864,7 @@ test "cpu" {
 fn test_case_calling_a_kernel_runs_under_host_kernels_and_execute() {
     let report = run_kernel_test_package(
         &Config::default().with_host_kernels(),
-        radix_mir_runner::RunnerKernelPolicy::Execute,
+        radix_mir_interpreter::RunnerKernelPolicy::Execute,
     );
     assert_eq!(report.passed(), 1, "{report:?}");
     assert_eq!(report.failed(), 0, "{report:?}");
@@ -875,7 +875,7 @@ fn test_case_calling_a_kernel_runs_under_host_kernels_and_execute() {
 fn test_case_calling_a_kernel_is_refused_on_the_default_route() {
     let report = run_kernel_test_package(
         &Config::default(),
-        radix_mir_runner::RunnerKernelPolicy::Refuse,
+        radix_mir_interpreter::RunnerKernelPolicy::Refuse,
     );
     assert_eq!(report.results.len(), 1, "{report:?}");
     assert!(

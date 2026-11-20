@@ -139,7 +139,7 @@ fn imported_generic_limes_resolves_builtin_and_custom_policy_before_mir_validati
 fn imported_generic_limes_dispatch_runs_for_builtin_and_custom_policy() {
     let dir = crate::test_support::test_temp_dir("tensor-edge-policy-link-run");
     let entry = write_edge_policy_package(dir.as_ref());
-    let mut host = radix_mir_runner::BufferHost::default();
+    let mut host = radix_mir_interpreter::BufferHost::default();
 
     run_package_mir(
         &Config::default(),

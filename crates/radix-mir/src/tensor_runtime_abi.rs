@@ -2,7 +2,7 @@
 //!
 //! Rows distinguish interpreter value carriage, execution, recoverable failures, and output
 //! from text-target import-name probes. Runtime values and operation dispatch live in
-//! `radix-mir-runner`; concrete host ABI symbols and signatures are owned elsewhere. Physical
+//! `radix-mir-interpreter`; concrete host ABI symbols and signatures are owned elsewhere. Physical
 //! kernel parameter and resource contracts live in `crate::abi`, not in these facet rows. An
 //! import row is not evidence that a generated program can link or execute tensor operations.
 //!

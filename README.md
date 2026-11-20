@@ -459,7 +459,7 @@ This repository is the open-source core of Faber:
 - **The compiler front end and middle** (`crates/radix-*`): lexer, parser,
   semantic analysis, the typed intermediate representations (HIR and MIR), and
   the checks that run on them.
-- **The MIR runner** (`crates/radix-mir-runner`): executes Faber programs
+- **The MIR runner** (`crates/radix-mir-interpreter`): executes Faber programs
   directly. It is the reference every other target is checked against.
 - **The C code generator** (`crates/radix-hir-c`, `runtime/c`): readable C
   (C11 plus a few GCC/Clang extensions) whose output matches the runner, checked

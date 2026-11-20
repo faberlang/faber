@@ -266,7 +266,7 @@ impl MirAtomicOp {
 /// semantic analysis and the device ABI contracts supply further restrictions. Dynamic bounds,
 /// lengths, and arithmetic failures remain the consumer's responsibility. In particular, a
 /// discriminant does not prove that every backend, or even the interpreter, implements it:
-/// `radix-mir-runner/src/runtime.rs` explicitly refuses several device-oriented categories.
+/// `radix-mir-interpreter/src/runtime.rs` explicitly refuses several device-oriented categories.
 ///
 /// Unless stated otherwise, transforms produce a result without replacing receiver storage;
 /// append, put, delete, removals, in-place reverse, and explicit stores/copies mutate it.
@@ -932,7 +932,7 @@ impl MirCollectionOp {
 
 /// Owned explanation of a target-classification rejection or an observed runner failure.
 ///
-/// Structural classifiers in `radix-mir-runner` and `radix-mir-clif` distinguish unsupported
+/// Structural classifiers in `radix-mir-interpreter` and `radix-mir-clif` distinguish unsupported
 /// operations, missing facts, and policy refusals. The runner's execution classifier also
 /// uses this carrier for errors, limits, and caught unexpected panics. A gap therefore needs
 /// its producer's context: it is not necessarily proof that emission is impossible.

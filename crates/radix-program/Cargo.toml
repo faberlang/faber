@@ -34,6 +34,7 @@ radix-mir-fmir = { path = "../radix-mir-fmir", optional = true }
 # matching radix-module leaf, so target-only lanes keep their small graph.
 radix-mir = { path = "../radix-mir", optional = true }
 radix-mir-lower = { path = "../radix-mir-lower", optional = true }
+radix-mir-interpreter = { path = "../radix-mir-interpreter", optional = true }
 radix-mir-clif = { path = "../radix-mir-clif", optional = true }
 # RP5: the moved package-MIR linker works with the shared semantic TypeId
 # surface directly (mirroring faber's own direct radix-types dependency).
@@ -60,7 +61,7 @@ hir-c = ["radix-module/hir-c"]
 hir-fhir = ["radix-module/hir-fhir", "dep:radix-mir-lower"]
 mir-fmir = ["package-mir", "radix-module/mir-fmir"]
 mir-clif = ["package-mir", "radix-module/mir-clif", "dep:radix-mir-clif"]
-interpreter = ["package-mir", "radix-module/interpreter"]
+interpreter = ["package-mir", "radix-module/interpreter", "dep:radix-mir-interpreter"]
 
 [lints]
 workspace = true

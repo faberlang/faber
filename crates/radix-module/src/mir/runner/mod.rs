@@ -1,6 +1,6 @@
 //! Analyze/lower orchestration for in-process execution, plus runner API re-exports.
 //!
-//! `radix-mir-runner` owns frames, values, intrinsic execution, hosts, and runtime failures.
+//! `radix-mir-interpreter` owns frames, values, intrinsic execution, hosts, and runtime failures.
 //! This adapter owns `run_source` and the analyzed-unit routes: prepare import contracts when
 //! starting from source, enforce interpreter target contracts, prepare optional backward-device
 //! data, lower to validated MIR, apply that data, then execute the explicit entry. There is no
@@ -25,12 +25,12 @@
 //! limits do not preempt arbitrary host work. Use the module driver for analysis without entry
 //! execution.
 
-/// Runtime execution, classification, host, value, and statistics APIs owned by `radix-mir-runner`.
+/// Runtime execution, classification, host, value, and statistics APIs owned by `radix-mir-interpreter`.
 ///
 /// Execution entry points borrow validated MIR, not analyzed source. Structural classification
 /// is distinct from `classify_run_tier`, which performs a bounded behavioral probe. State-reset
 /// and shuffle-configuration helpers retain their original scope and effects.
-pub use radix_mir_runner::{
+pub use radix_mir_interpreter::{
     RunnerDispatchStatus, RunnerKernelPolicy, RunnerRunOutcome, classify_run_tier, classify_runner_lowerability,
     run_entry, run_entry_with_kernel_policy, run_entry_with_process_exit, run_entry_with_stats,
     run_entry_with_stats_and_kernel_policy, run_function, run_function_with_kernel_policy, run_function_with_limits,

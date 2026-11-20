@@ -1890,7 +1890,7 @@ pub(crate) fn run_dispatched_device_session<H: radix_mir_values::Host + ?Sized>(
     // calls need the returned value; only a non-integer entry result uses the constant fallback.
     let execution_start = Instant::now();
     let outcome = if trace_kernels {
-        radix_mir_runner::run_function_with_kernel_trace(
+        radix_mir_interpreter::run_function_with_kernel_trace(
             validated,
             entry,
             host,
@@ -1904,7 +1904,7 @@ pub(crate) fn run_dispatched_device_session<H: radix_mir_values::Host + ?Sized>(
                 .collect::<Vec<_>>(),
         )
     } else {
-        radix_mir_runner::run_function_with_kernel_dispatcher_and_stats(
+        radix_mir_interpreter::run_function_with_kernel_dispatcher_and_stats(
             validated, entry, host, &hook,
         )
     }

@@ -1,7 +1,7 @@
 //! Shared parser, subject validator, and reference renderers for `¶` format specifications.
 //!
 //! Typechecking in `radix-semantic` classifies a type, parses the literal specification, then
-//! validates the permitted parts. Runtime consumers such as `radix-mir-runner` reuse the
+//! validates the permitted parts. Runtime consumers such as `radix-mir-interpreter` reuse the
 //! parser and renderers; target emitters own their output implementation. This module does
 //! not itself establish cross-target equivalence or emit diagnostics.
 //!

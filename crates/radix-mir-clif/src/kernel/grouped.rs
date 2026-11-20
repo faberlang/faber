@@ -1,7 +1,7 @@
 //! Bucket accumulators for a native grouped grid reduction.
 //!
 //! A grouped reduction folds every term into the bucket its keys name. The fold law is the
-//! interpreter's (`radix-mir-runner/src/filum_grid.rs`): a float `sum` bucket is the exact sum
+//! interpreter's (`radix-mir-interpreter/src/filum_grid.rs`): a float `sum` bucket is the exact sum
 //! of its terms rounded once (`radix_mir::ExactF64Sum`); an integer `sum` adds with overflow
 //! checks; `count` adds one per true term; `max`/`min` seed a bucket with its first term and keep
 //! the earlier value on ties, a number beating NaN. Exact float sums need arbitrary-precision bins,

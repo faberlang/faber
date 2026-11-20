@@ -238,7 +238,7 @@ fn package_mir_runs_symbolic_rank_two_pin_at_declared_shape() {
     let entry = write_pin_package(dir.as_ref(), PIN_MAIN);
     let config = Config::default();
 
-    let mut host = radix_mir_runner::BufferHost::default();
+    let mut host = radix_mir_interpreter::BufferHost::default();
     run_package_mir(
         &config,
         &entry,
@@ -260,7 +260,7 @@ fn package_mir_symbolic_pin_wrong_count_is_a_catchable_failure() {
     let entry = write_pin_package(dir.as_ref(), PIN_MAIN_WRONG_COUNT);
     let config = Config::default();
 
-    let mut host = radix_mir_runner::BufferHost::default();
+    let mut host = radix_mir_interpreter::BufferHost::default();
     run_package_mir(
         &config,
         &entry,

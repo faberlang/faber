@@ -23,8 +23,8 @@ use radix_hir::{
     HirObjectKey, HirUnOp,
 };
 use radix_lexer::Span;
-use radix_mir_runner::Value;
-use radix_mir_runner::value::MapKey;
+use radix_mir_interpreter::Value;
+use radix_mir_interpreter::value::MapKey;
 use radix_types::{Primitive, Type, TypeId};
 
 /// Stateful reconstruction context for one initializer and its matching semantic arenas.

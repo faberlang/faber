@@ -21,7 +21,7 @@ use crate::semantic::passes::visibility_annotation::VisibilityTier;
 use crate::semantic::{SemanticError, SemanticErrorKind};
 use radix_diagnostics::Diagnostic;
 use radix_lexer::Span;
-use radix_mir_runner::Value;
+use radix_mir_interpreter::Value;
 use std::collections::BTreeMap;
 
 /// Answers every import reference with one fixed answer, counting asks.

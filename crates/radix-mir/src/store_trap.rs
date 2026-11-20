@@ -5,7 +5,7 @@
 //! a runtime-formatted value; it does not test the value's range, resolve symbols, or raise a
 //! trap. Inference-origin wording comes from `HirStoreSite::inferred_origin`.
 //!
-//! The runner constructs its structured store error in `radix-mir-runner/src/store.rs`;
+//! The runner constructs its structured store error in `radix-mir-interpreter/src/store.rs`;
 //! `radix-mir-clif/src/lower.rs` uses this suffix for native runtime traps. Returning a string
 //! has no diagnostic or I/O effects and does not attach an error code or source span.
 

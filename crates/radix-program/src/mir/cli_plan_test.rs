@@ -57,7 +57,7 @@ fn run_cli_package(
     for (name, source) in files {
         std::fs::write(dir.join(name), source).expect("write package file");
     }
-    let mut host = radix_mir_runner::BufferHost::with_argumenta(
+    let mut host = radix_mir_interpreter::BufferHost::with_argumenta(
         argumenta
             .iter()
             .map(|argument| (*argument).to_owned())
@@ -350,7 +350,7 @@ main args a exit code() + 1 {
 fn package_mir_cli_dynamic_exit_expression_runs() {
     let dir = crate::test_support::test_temp_dir("cli-dynamic-exit-expression");
     std::fs::write(dir.join("main.fab"), DYNAMIC_EXIT_EXPRESSION_MAIN).expect("write package file");
-    let mut host = radix_mir_runner::BufferHost::default();
+    let mut host = radix_mir_interpreter::BufferHost::default();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         crate::mir::run_package_mir(
             &radix_module::driver::Config::default(),

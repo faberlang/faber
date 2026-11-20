@@ -163,7 +163,7 @@ use radix_mir_lower::lower::{
     MirTensorEdgePolicySelector, lower_analyzed_unit,
 };
 #[cfg(feature = "interpreter")]
-use radix_mir_runner::{run_entry_with_process_exit, run_entry_with_stats_and_kernel_policy};
+use radix_mir_interpreter::{run_entry_with_process_exit, run_entry_with_stats_and_kernel_policy};
 use radix_mir_values::{Host, RunnerError, RunnerKernelPolicy, RunnerStats};
 use radix_module::cli::{
     CliCommand, CliDefault, CliExit, CliMode, CliOperand, CliOption, CliProgram, CliType,

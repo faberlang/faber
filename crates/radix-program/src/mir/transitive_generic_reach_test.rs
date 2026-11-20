@@ -6,7 +6,7 @@
 //! callee was pruned (runner `missing MIR function` at run time).
 
 use super::*;
-use radix_mir_runner::BufferHost;
+use radix_mir_interpreter::BufferHost;
 
 const KERNELS: &str = r#"+++
 locale = "en"

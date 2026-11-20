@@ -69,7 +69,7 @@ mod evaluation {
         DefId, HirBlock, HirExpression, HirId, HirItemKind, HirLocal, HirOwnerRef, HirSourceAnchorId, HirStatement,
     };
     use radix_lexer::{Span, Symbol};
-    use radix_mir_runner::Value;
+    use radix_mir_interpreter::Value;
 
     /// Maximum MIR basic-block visits per initializer, including nested calls.
     ///

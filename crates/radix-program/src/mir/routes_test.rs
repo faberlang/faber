@@ -1,7 +1,7 @@
 //! Behavioural coverage for package MIR run/build routes.
 
 use super::*;
-use radix_mir_runner::BufferHost;
+use radix_mir_interpreter::BufferHost;
 use std::path::{Path, PathBuf};
 
 fn package(label: &str, source: &str) -> (crate::test_support::TestDir, PathBuf) {
@@ -105,7 +105,7 @@ fn interpreted_bound_route_binds_host_arguments_before_calling_the_consumer() {
         &crate::test_support::test_mir_seams(),
         |_lowered, validated, exit_code, host| {
             assert_eq!(exit_code, None);
-            radix_mir_runner::run_entry(validated, host).expect("run bound entry");
+            radix_mir_interpreter::run_entry(validated, host).expect("run bound entry");
             Ok(())
         },
     )

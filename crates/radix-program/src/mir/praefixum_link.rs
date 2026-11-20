@@ -24,7 +24,7 @@ use super::{
 };
 use crate::analyze::{AnalyzedProgram, ModuleGraph};
 use crate::discovery::PackageSpec;
-use radix_mir_runner::Value;
+use radix_mir_interpreter::Value;
 use radix_module::driver::{AnalyzedModule, run_linked_function};
 use radix_module::file_interface::FileInterface;
 use radix_module::lexer::Span;

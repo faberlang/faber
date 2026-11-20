@@ -13,7 +13,7 @@ use crate::codegen::Target;
 use crate::driver::{Config, Session};
 use crate::mir::lower_analyzed_unit;
 use crate::program::analyze_prepared_program_name;
-use radix_mir_runner::sermo::ConversationLedger;
+use radix_mir_interpreter::sermo::ConversationLedger;
 
 fn run(name: &str, source: &str) -> (Vec<String>, ConversationLedger) {
     let session = Session::new(Config::default().with_target(Target::HirRust));
@@ -22,7 +22,7 @@ fn run(name: &str, source: &str) -> (Vec<String>, ConversationLedger) {
     let lowered = lower_analyzed_unit(analysis.application_view(), crate::mir::MirLoweringOptions::default())
         .unwrap_or_else(|errors| panic!("{name} should lower: {errors:?}"));
     let mut host = BufferHost::default();
-    let outcome = radix_mir_runner::run_entry_with_stats(&lowered.validated, &mut host)
+    let outcome = radix_mir_interpreter::run_entry_with_stats(&lowered.validated, &mut host)
         .unwrap_or_else(|errors: Vec<RunnerError>| panic!("{name} should start: {errors:?}"));
     if let Err(errors) = outcome.result {
         panic!("{name} should run: {errors:?}");

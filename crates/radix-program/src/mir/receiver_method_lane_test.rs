@@ -6,7 +6,7 @@
 //! already green; this lock is the sibling-unit hole.
 
 use super::*;
-use radix_mir_runner::BufferHost;
+use radix_mir_interpreter::BufferHost;
 
 #[cfg(feature = "hir-rust")]
 #[test]
@@ -148,7 +148,7 @@ fn prove_same_unit_method() {
         |validated, function_ids| {
             let mut host = BufferHost::default();
             for function_id in function_ids.values() {
-                radix_mir_runner::run_function(validated, *function_id, &mut host)
+                radix_mir_interpreter::run_function(validated, *function_id, &mut host)
                     .expect("same-unit receiver methods must execute on the test-link lane");
             }
             host.stdout_lines

@@ -15,7 +15,7 @@
 
 use super::*;
 use radix_mir::{MirConversion, MirConversionFlavor};
-use radix_mir_runner::BufferHost;
+use radix_mir_interpreter::BufferHost;
 use radix_module::lexer::Span;
 use radix_module::semantic::Resolver;
 use std::path::PathBuf;
@@ -467,7 +467,7 @@ fn prove_linked_bodies() {
             );
             let mut host = BufferHost::default();
             for function_id in function_ids.values() {
-                radix_mir_runner::run_function(validated, *function_id, &mut host)
+                radix_mir_interpreter::run_function(validated, *function_id, &mut host)
                     .expect("linked Faber bodies must execute");
             }
             host.stdout_lines

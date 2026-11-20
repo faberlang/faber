@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::mir::{run_package_mir, with_interpreted_lowered_package_mir};
-use radix_mir_runner::BufferHost;
+use radix_mir_interpreter::BufferHost;
 use radix_module::driver::Config;
 use std::fs;
 

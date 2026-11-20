@@ -9,7 +9,7 @@
 //! A tag neither validates a call nor proves target support. MIR argument checks live in
 //! `validate/intrinsic.rs` and are partial, not a complete host ABI or handle-liveness proof.
 //! `radix-abi` owns runtime symbol names; consumers own ABI selection and failure handling.
-//! `crates/radix-mir-runner/src/runtime.rs` implements interpretation separately. No side tables
+//! `crates/radix-mir-interpreter/src/runtime.rs` implements interpretation separately. No side tables
 //! accompany these tags, and constructing or copying one has no allocation, diagnostics, or I/O.
 
 /// Operation family for a recognized gradient runtime call during backend dispatch.
