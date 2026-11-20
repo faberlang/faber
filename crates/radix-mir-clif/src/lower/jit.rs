@@ -98,8 +98,10 @@ fn host_isa(position_independent: bool) -> Result<std::sync::Arc<dyn TargetIsa>,
 /// dependent fraction of runs. With PIC those references are GOT loads; the JIT keeps a GOT entry
 /// per blob holding the absolute address, and calls out of range go through a veneer.
 ///
-/// Arm64 stays non-PIC: its JIT rejects `is_pic=true` and its non-PIC code already uses 8-byte
-/// absolute relocations, which reach every address.
+/// Arm64 stays non-PIC because its JIT rejects `is_pic=true`. It is not immune: a local data
+/// reference there is an `adrp` page-relative relocation (`Aarch64AdrPrelPgHi21`) with the same
+/// ±2 GiB reach, which `compiled_blob.rs` also unwraps. macOS keeps the mappings close enough that
+/// it has not been seen outside a forced far layout; a bounded arena memory provider would close it.
 fn jit_isa() -> Result<std::sync::Arc<dyn TargetIsa>, Decline> {
     host_isa(cfg!(target_arch = "x86_64"))
 }
