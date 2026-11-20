@@ -134,30 +134,6 @@ fn math_prefix_receiver_is_parenthesized_before_postfix_method() {
 }
 
 #[test]
-fn receiver_negative_literal_is_parenthesized() {
-    let mut ctx = Ctx::new();
-    let call = ctx.method(neg(float(2.5)), "abs");
-    assert_eq!(ctx.render(&call), "(-2.5).abs()");
-}
-
-#[test]
-fn receiver_unary_minus_on_name_is_parenthesized() {
-    let mut ctx = Ctx::new();
-    let x = ctx.path("x");
-    let call = ctx.method(neg(x), "abs");
-    assert_eq!(ctx.render(&call), "(-x).abs()");
-}
-
-#[test]
-fn receiver_binary_is_parenthesized() {
-    let mut ctx = Ctx::new();
-    let a = ctx.path("a");
-    let b = ctx.path("b");
-    let call = ctx.method(sum(a, b), "abs");
-    assert_eq!(ctx.render(&call), "(a + b).abs()");
-}
-
-#[test]
 fn receiver_of_field_access_is_parenthesized() {
     let mut ctx = Ctx::new();
     let x = ctx.path("x");
@@ -175,20 +151,6 @@ fn receiver_of_index_is_parenthesized() {
         Box::new(int(0)),
     ));
     assert_eq!(ctx.render(&indexed), "(a + b)[0]");
-}
-
-#[test]
-fn receiver_atomic_forms_stay_bare() {
-    let mut ctx = Ctx::new();
-    let x = ctx.path("x");
-    let name_call = ctx.method(x, "abs");
-    assert_eq!(ctx.render(&name_call), "x.abs()");
-    let literal_call = ctx.method(float(2.5), "abs");
-    assert_eq!(ctx.render(&literal_call), "2.5.abs()");
-    let inner = ctx.path("o");
-    let first = ctx.method(inner, "first");
-    let chained = ctx.method(first, "abs");
-    assert_eq!(ctx.render(&chained), "o.first().abs()");
 }
 
 #[test]

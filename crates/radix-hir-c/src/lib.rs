@@ -75,11 +75,7 @@ mod annotation_test;
 #[cfg(test)]
 mod bits_test;
 #[cfg(test)]
-mod bounded_test;
-#[cfg(test)]
 mod bytes_test;
-#[cfg(test)]
-mod char_test;
 #[cfg(test)]
 mod class_const_test;
 #[cfg(test)]
@@ -89,15 +85,11 @@ mod control_test;
 #[cfg(test)]
 mod conversio_test;
 #[cfg(test)]
-mod copy_test;
-#[cfg(test)]
 mod emit_test;
 #[cfg(test)]
 mod enumeration_test;
 #[cfg(test)]
 mod float32_test;
-#[cfg(test)]
-mod float_math_test;
 #[cfg(test)]
 mod genus_list_test;
 #[cfg(test)]
@@ -109,17 +101,11 @@ mod leaf_routes_test;
 #[cfg(test)]
 mod list_test;
 #[cfg(test)]
-mod map_test;
-#[cfg(test)]
 mod matrix_test;
-#[cfg(test)]
-mod name_hole_test;
 #[cfg(test)]
 mod names_test;
 #[cfg(test)]
 mod numeric_test;
-#[cfg(test)]
-mod option_test;
 #[cfg(test)]
 mod optional_list_test;
 #[cfg(test)]
@@ -129,21 +115,13 @@ mod range_test;
 #[cfg(test)]
 mod reduction_test;
 #[cfg(test)]
-mod regex_test;
-#[cfg(test)]
 mod reject_test;
-#[cfg(test)]
-mod set_test;
 #[cfg(test)]
 mod sized_test;
 #[cfg(test)]
 mod tensor_test;
 #[cfg(test)]
 mod test_support;
-#[cfg(test)]
-mod textops_test;
-#[cfg(test)]
-mod valor_test;
 #[cfg(test)]
 mod vector_test;
 

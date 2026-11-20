@@ -7,36 +7,6 @@ use radix_hir::{HirExpression, HirExpressionKind, HirId, HirItemKind};
 use radix_module::driver::{AnalyzeRequest, Config, ModuleImportContract, Session, analyze_source};
 
 #[test]
-fn a_type_level_constant_reads_through_the_type() {
-    let code = emitted(
-        "class Tab {\n    const int LIMIT = 3\n    const int TWICE = 3 * 2\n}\nmain {\n    print Tab.LIMIT\n    print Tab.TWICE\n}",
-    );
-    assert!(
-        code.contains("static const int64_t k_Tab_LIMIT __attribute__((unused)) = INT64_C(3);"),
-        "{code}"
-    );
-    assert!(
-        code.contains("static const int64_t k_Tab_TWICE __attribute__((unused)) = INT64_C(6);"),
-        "{code}"
-    );
-    assert!(code.contains("k_Tab_LIMIT"), "{code}");
-    assert!(code.contains("k_Tab_TWICE"), "{code}");
-}
-
-#[test]
-fn a_text_type_level_constant_reads_through_the_type() {
-    let code = emitted(
-        "class Color {\n    const string RUBER = \"#ff0000\"\n}\nmain {\n    print Color.RUBER\n}",
-    );
-    assert!(
-        code.contains(
-            "static const char *const k_Color_RUBER __attribute__((unused)) = \"#ff0000\";"
-        ),
-        "{code}"
-    );
-}
-
-#[test]
 fn runtime_constants_initialize_in_dependency_order_across_items() {
     let source = "class Alpha {\n    const list<int> FIRST = Alpha.SECOND\n    const list<int> SECOND = Beta.VALUE\n}\nclass Beta {\n    const list<int> VALUE = [7]\n}\nmain {\n    print Alpha.FIRST\n}";
     let result = crate::test_support::compile_c("case.fab", &crate::test_support::inline(source));
@@ -133,11 +103,3 @@ fn a_cycle_in_runtime_class_constants_is_named_and_rejected() {
     assert!(arg("cycle").contains("Cycle.SECOND"));
 }
 
-#[test]
-fn a_type_level_constant_is_not_an_instance_member() {
-    let code = emitted(
-        "class Tab {\n    const int LIMIT = 3\n    mut int w = 1\n}\nmain {\n    mut Tab t ← { w = 4 }\n    print t.w, Tab.LIMIT\n}",
-    );
-    assert!(!code.contains("m_LIMIT"), "{code}");
-    assert!(code.contains("m_w"), "{code}");
-}

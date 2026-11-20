@@ -233,6 +233,25 @@ fn device_section_builder(
                 message,
             )]
         })?;
+        section.device_program.kir.extend(
+            super::device::attention_wire_records(
+                &program.kernels,
+                &emissions,
+                lowered.validated.validation().types.as_table(),
+                &lowered.device_function_metadata,
+            )
+            .map_err(|message| {
+                vec![mir_issue_diag(
+                    diagnostic_path,
+                    "device_kir_records",
+                    message,
+                )]
+            })?,
+        );
+        section
+            .device_program
+            .kir
+            .sort_by(|a, b| a.entry.cmp(&b.entry));
     }
     Ok(Some(section))
 }
@@ -1430,7 +1449,32 @@ on the CPU device",
         })
         .collect();
     // The CPU lane image must resolve before the session compiles its token.
+    #[cfg(all(feature = "device", feature = "mir-clif"))]
+    let mut cpu_kir_units: Option<super::device::KirRowUnits> = None;
     if let Some(cpu) = &image.cpu {
+        // Row kernels whose launch KIR owns run through the Cranelift KIR printer's class
+        // programs: compiled into the image here, so the refusal check below sees them served.
+        #[cfg(all(feature = "device", feature = "mir-clif"))]
+        {
+            let units: Vec<radix_mir::KernelUnit> =
+                image.kernels.iter().map(|(_, unit)| unit.clone()).collect();
+            cpu_kir_units = Some(
+                super::device::cpu_row_units(
+                    &units,
+                    &image.emissions,
+                    validated.validation().types.as_table(),
+                    &lowered.device_function_metadata,
+                    if deterministic_kernels {
+                        radix_kir::Determinism::Deterministic
+                    } else {
+                        radix_kir::Determinism::Bounded
+                    },
+                    device.clone(),
+                    cpu,
+                )
+                .map_err(|message| vec![mir_diag(input, message)])?,
+            );
+        }
         // The CPU device runs lane kernels only natively: a kernel without a native executor is
         // refused by name before the session runs (operator rule, 2026-11-10: no interpreted lane
         // fallback).
@@ -1504,6 +1548,7 @@ on the CPU device",
     let identity_sums = std::mem::take(&mut image.identity_sums);
     let fusions = std::mem::take(&mut image.fusions);
     let emissions = std::mem::take(&mut image.emissions);
+    let kir_owned = std::mem::take(&mut image.kir_owned);
     let units: Vec<radix_mir::KernelUnit> =
         image.kernels.into_iter().map(|(_, unit)| unit).collect();
     // Row kernels whose launch KIR owns: printed for the opened device's
@@ -1523,6 +1568,9 @@ on the CPU device",
         } else {
             radix_kir::Determinism::Bounded
         };
+        // Every KIR kernel of the session (rows, GEMVs, scans) prints into
+        // one sink: all Metal kernels are one library.
+        let mut sink = super::device::ModuleSink::default();
         let mut kir_units = super::device::kir_row_units(
             &units,
             &emissions,
@@ -1531,6 +1579,7 @@ on the CPU device",
             determinism,
             device,
             gpu_library.as_deref(),
+            &mut sink,
         )
         .map_err(|message| vec![mir_diag(input, message)])?;
         kir_units.absorb(
@@ -1542,6 +1591,21 @@ on the CPU device",
                 determinism,
                 device,
                 gpu_library.as_deref(),
+                &mut sink,
+            )
+            .map_err(|message| vec![mir_diag(input, message)])?,
+        );
+        // Quantized products join them: their launch is KIR's too.
+        kir_units.absorb(
+            super::device::kir_quantized_units(
+                &units,
+                &emissions,
+                validated.validation().types.as_table(),
+                &lowered.device_function_metadata,
+                determinism,
+                device,
+                gpu_library.as_deref(),
+                &mut sink,
             )
             .map_err(|message| vec![mir_diag(input, message)])?,
         );
@@ -1554,11 +1618,24 @@ on the CPU device",
             &lowered.device_function_metadata,
             determinism,
             device,
+            &mut sink,
         )
         .map_err(|message| vec![mir_diag(input, message)])?;
-        kir_units.units.extend(scans.units);
-        kir_units.refused.extend(scans.refused);
-        kir_units.not_yet.extend(scans.not_yet);
+        kir_units.absorb(scans);
+        // Fused attention kernels join them.
+        kir_units.absorb(
+            super::device::kir_attention_units(
+                &units,
+                &emissions,
+                validated.validation().types.as_table(),
+                &lowered.device_function_metadata,
+                determinism,
+                device,
+                gpu_library.as_deref(),
+                &mut sink,
+            )
+            .map_err(|message| vec![mir_diag(input, message)])?,
+        );
         // Grid reductions join them too: two stages over a partials scratch.
         kir_units.absorb(
             super::device::kir_grid_units(
@@ -1570,9 +1647,11 @@ on the CPU device",
                 determinism,
                 device,
                 gpu_library.as_deref(),
+                &mut sink,
             )
             .map_err(|message| vec![mir_diag(input, message)])?,
         );
+        kir_units.modules = sink.finish();
         Some(kir_units)
     } else {
         None
@@ -1594,6 +1673,7 @@ on the CPU device",
         image.artifact,
         units,
         fused_entries,
+        &kir_owned,
         validated.validation().types.as_table(),
         records,
     )
@@ -1639,6 +1719,10 @@ on the CPU device",
     #[cfg(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm")))]
     if let Some(kir_units) = kir_units {
         dispatcher.borrow_mut().set_kir_units(kir_units);
+    }
+    #[cfg(all(feature = "device", feature = "mir-clif"))]
+    if let Some(units) = cpu_kir_units {
+        dispatcher.borrow_mut().set_kir_units(units);
     }
     if matches!(
         backend,

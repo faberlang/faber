@@ -414,6 +414,9 @@ impl<'a, 'm> Lane<'a, 'm> {
     /// A scalar parameter's value from its inline bytes.
     fn scalar_parameter(&mut self, read: Value, len: Value, ty: &Type) -> Result<Val, PrintError> {
         match ty {
+            Type::Scalar(ScalarType::U64) => Err(unsupported(
+                "u64 scalar parameters (the integer carrier is a signed 64-bit word)",
+            )),
             Type::Scalar(scalar) => {
                 scalar_carrier(*scalar)?;
                 self.require_len(len, i64::from(scalar.size_bytes()));

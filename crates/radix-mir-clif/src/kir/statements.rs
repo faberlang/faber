@@ -91,6 +91,7 @@ impl Lane<'_, '_> {
                 to,
                 step,
                 body,
+                ..
             } => {
                 let from = self.expr(from)?;
                 let to = self.expr(to)?;
@@ -155,7 +156,7 @@ impl Lane<'_, '_> {
             Stmt::Barrier => return Err(unsupported("barriers")),
             Stmt::Atomic { .. } => return Err(unsupported("atomics")),
             Stmt::Fence { .. } => return Err(unsupported("fences")),
-            Stmt::Fold(_) => return Err(unsupported("folds")),
+            Stmt::Fold(fold) => self.fold(fold)?,
             Stmt::Scan(_) => return Err(unsupported("scans")),
             Stmt::FragFill { .. }
             | Stmt::FragLoad { .. }

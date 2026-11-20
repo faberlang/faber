@@ -42,7 +42,11 @@
 //!
 //! Integers travel as exact `i64` (a result that leaves 64 bits is a fatal
 //! arithmetic status, never wrapped); width limits apply at a store or a
-//! `Convert`, with the destination's policy. `f32` and `f64` are native.
+//! `Convert`, with the destination's policy. A `u64` value is exact up to
+//! `2^63 - 1` (index and offset arithmetic); one above that has no carrier
+//! and is the same fatal status, and a conversion to `u64` of a negative
+//! value is fatal under every policy but saturating. `f32` and `f64` are
+//! native.
 //! `Math` is the host libm (`HostExact`). Cranelift never contracts
 //! `a * b + c`, so only an explicit `Fma` fuses, which satisfies both
 //! determinism modes. Loads always read the launch snapshot, so a lane does
@@ -51,13 +55,21 @@
 //!
 //! # Refused by name
 //!
-//! `u64` values and cells (the carrier is a signed 64-bit word), vector
-//! buffer elements and vector scalar parameters, packed elements, shared and
-//! private arrays, barriers, atomics, fences, folds, scans, matrix
-//! fragments, subgroup operations, `Erf`, `toward_zero` conversions to a
+//! `u64` cells and scalar parameters (the carrier is a signed 64-bit word),
+//! vector buffer elements and vector scalar parameters, packed elements, shared and
+//! private arrays, barriers, atomics, fences, folds other than the serial
+//! float ones below, scans, matrix fragments, subgroup operations, `Erf`, `toward_zero` conversions to a
 //! float, conversions to `bf16` as a value (a store narrows it), a store of
 //! `f64` into a `bf16` cell, a fault `detail`, raw-bits conversions, an
 //! integer `Dot`, and launches with more than one dimension.
+//!
+//! # Folds
+//!
+//! A serial fold (scope `Serial`, a defined order, `f32` or `f64`) of `Sum`,
+//! `Product`, `Max` or `Min` lowers in place: a lane that reaches it reduces
+//! the whole domain, in the order the node defines (module `fold`). A row
+//! statistic one lane per row is the use. A wider scope, a grid stage, a
+//! hardware order and every other operation are refused by name.
 //!
 //! # Records and `d64`
 //!
@@ -79,6 +91,7 @@ use std::collections::BTreeSet;
 use crate::kernel::{ChunkEntry, LaneKernelJit, define_error, host_isa};
 
 mod expressions;
+mod fold;
 mod lane;
 mod math;
 mod memory;
@@ -90,8 +103,14 @@ mod values;
 #[path = "kir/aggregate_test.rs"]
 mod aggregate_tests;
 #[cfg(test)]
+#[path = "kir/fold_test.rs"]
+mod fold_tests;
+#[cfg(test)]
 #[path = "kir/lane_test.rs"]
 mod lane_tests;
+#[cfg(test)]
+#[path = "kir/row_test.rs"]
+mod row_tests;
 
 const PRINTER: &str = "clif";
 

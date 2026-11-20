@@ -317,6 +317,50 @@ fn bf16_cells_widen_on_load_and_round_to_nearest_even_on_store() {
 // ---- integers and store policies ----------------------------------------------
 
 #[test]
+fn u64_values_are_exact_offsets_and_convert_like_the_oracle() {
+    let mut k = KernelBuilder::new("offsets");
+    k.lane_domain();
+    let rest = k.buffer("rest", ScalarType::U32, Access::Write);
+    let wide = k.buffer("wide", ScalarType::F64, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    // 3e9 * lane + 7 leaves u32 and stays exact in the 64-bit carrier.
+    let offset = k.bind(add(
+        mul(
+            convert(i.clone(), ScalarType::U64),
+            expr::lit_u64(3_000_000_000),
+        ),
+        expr::lit_u64(7),
+    ));
+    k.store(
+        rest.at(i.clone()),
+        convert(rem(offset.clone(), expr::lit_u64(1000)), ScalarType::U32),
+    );
+    k.store(wide.at(i), convert(offset, ScalarType::F64));
+    let program = one_stage(k.finish(), grid(4));
+    let memory = Memory::new()
+        .with_buffer("rest", Buffer::zeroed(ScalarType::U32, 4))
+        .with_buffer("wide", Buffer::zeroed(ScalarType::F64, 4));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+#[test]
+fn a_negative_value_does_not_become_a_u64() {
+    let mut k = KernelBuilder::new("negative");
+    k.lane_domain();
+    let out = k.buffer("out", ScalarType::I32, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let below = sub(convert(i.clone(), ScalarType::I32), lit_i32(2));
+    k.store(
+        out.at(i),
+        convert(convert(below, ScalarType::U64), ScalarType::I32),
+    );
+    let program = one_stage(k.finish(), grid(4));
+    let memory = Memory::new().with_buffer("out", Buffer::zeroed(ScalarType::I32, 4));
+    let got = native(&program, &memory, &whole(&program));
+    assert_eq!(got.status, [abi::STATUS_FATAL, 0, abi::FATAL_ARITHMETIC]);
+}
+
+#[test]
 fn integer_arithmetic_is_exact_and_floors_like_the_oracle() {
     let mut k = KernelBuilder::new("ints");
     k.lane_domain();
@@ -782,13 +826,18 @@ fn constructs_outside_the_subset_are_refused_by_name() {
     k.fault(1, Some(lit_u32(5)));
     assert!(refused(k.finish()).contains("fault detail"), "detail");
 
-    // A u64 value.
+    // A u64 cell.
     let mut k = KernelBuilder::new("wide_ints");
+    let out = k.buffer("out", ScalarType::U64, Access::Write);
+    k.store(out.at(lit_u32(0)), expr::lit_u64(5));
+    let message = refused(k.finish());
+    assert!(message.contains("u64"), "{message}");
+
+    // A u64 scalar parameter.
+    let mut k = KernelBuilder::new("wide_scalar");
     let out = k.buffer("out", ScalarType::U32, Access::Write);
-    k.store(
-        out.at(lit_u32(0)),
-        convert(expr::lit_u64(5), ScalarType::U32),
-    );
+    let n = k.scalar("n", ScalarType::U64);
+    k.store(out.at(lit_u32(0)), convert(n, ScalarType::U32));
     let message = refused(k.finish());
     assert!(message.contains("u64"), "{message}");
 
