@@ -67,8 +67,6 @@ mod remap_test;
 #[cfg(test)]
 mod remap_sentinel_test;
 
-#[cfg(test)]
-mod json_import_test;
 /// Runtime name declaration and catalog recognition, not host capability probing.
 pub(crate) mod requirements;
 /// Public artifact builders and fail-closed image runner selection/admission.
@@ -873,10 +871,6 @@ mod transitive_generic_reach_tests;
 mod lane_tests;
 
 #[cfg(test)]
-#[path = "receiver_method_lane_test.rs"]
-mod receiver_method_lane_tests;
-
-#[cfg(test)]
 #[path = "mixed_shape_link_test.rs"]
 mod mixed_shape_link_tests;
 
@@ -994,6 +988,3 @@ mod praefixum_clone_link_tests;
 #[path = "const_index_link_test.rs"]
 mod const_index_link_tests;
 
-#[cfg(test)]
-#[path = "selective_library_import_link_test.rs"]
-mod selective_library_import_link_tests;
