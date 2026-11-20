@@ -2588,6 +2588,32 @@ impl FunctionLower<'_, '_> {
                 self.finish_collection(destination, (Some(transposed), Rep::Tensor))
             }
             MirCollectionOp::TensorSliceNd => self.tensor_view(destination, op, args),
+            MirCollectionOp::TensorSlice => {
+                if !matches!(args.len(), 3 | 4) {
+                    return Err(Decline::new("tensor slice arity"));
+                }
+                let (handle, rep) = self.scalar(&args[0])?;
+                if rep != Rep::Tensor {
+                    return Err(Decline::new("tensor slice receiver"));
+                }
+                let mut bounds = Vec::with_capacity(4);
+                for operand in &args[1..] {
+                    let (value, rep) = self.scalar(operand)?;
+                    if rep != Rep::Int {
+                        return Err(Decline::new("tensor slice bound"));
+                    }
+                    bounds.push(value);
+                }
+                let step = bounds
+                    .get(2)
+                    .copied()
+                    .unwrap_or_else(|| self.builder.ins().iconst(types::I64, 1));
+                let view = self.call_runtime(
+                    &abi::device::TENSOR_SLICE,
+                    &[handle, bounds[0], bounds[1], step],
+                )?;
+                self.finish_collection(destination, (view, Rep::Tensor))
+            }
             MirCollectionOp::TensorCopyInto => {
                 let [destination, source] = args else {
                     return Err(Decline::new("tensor copy-into arity"));
@@ -3053,6 +3079,7 @@ impl FunctionLower<'_, '_> {
         &mut self,
         destination: Option<&MirPlace>,
         op: MirCollectionOp,
+        call: &MirRuntimeCall,
         args: &[MirOperand],
     ) -> Lowered<()> {
         let Some(receiver) = args.first() else {
@@ -3068,6 +3095,10 @@ impl FunctionLower<'_, '_> {
             MirCollectionOp::TensorRmsNorm if args.len() == 4 => 2,
             MirCollectionOp::TensorLayerNorm if (3..=5).contains(&args.len()) => 3,
             MirCollectionOp::TensorCruxEntropia if args.len() == 2 => 4,
+            MirCollectionOp::TensorNorm if args.len() == 1 => 5,
+            MirCollectionOp::TensorGather if args.len() == 2 => 6,
+            MirCollectionOp::TensorRope if args.len() == 4 => 7,
+            MirCollectionOp::TensorRopeHalf if args.len() == 4 => 8,
             _ => return Err(Decline::new("tensor row operation arity")),
         };
         let mut axis = self.builder.ins().iconst(types::I64, -1);
@@ -3083,8 +3114,21 @@ impl FunctionLower<'_, '_> {
             if let Some(argument) = args.get(4) {
                 (beta, _) = self.scalar(argument)?;
             }
-        } else if code == 4 {
-            (gamma, _) = self.scalar(&args[1])?;
+        } else if matches!(code, 4 | 6) {
+            let (peer, peer_rep) = self.scalar(&args[1])?;
+            if peer_rep != Rep::Tensor {
+                return Err(Decline::new("tensor row peer"));
+            }
+            gamma = peer;
+        } else if matches!(code, 7 | 8) {
+            // The rotated width rides `axis`; the position operand is not read by the host.
+            let (width, width_rep) = self.scalar(&args[2])?;
+            let (table, table_rep) = self.scalar(&args[3])?;
+            if width_rep != Rep::Int || table_rep != Rep::Tensor {
+                return Err(Decline::new("tensor rope operands"));
+            }
+            axis = width;
+            gamma = table;
         }
         let operation = self.builder.ins().iconst(types::I64, code);
         let result = self
@@ -3093,7 +3137,22 @@ impl FunctionLower<'_, '_> {
                 &[handle, operation, axis, epsilon, gamma, beta],
             )?
             .ok_or_else(|| Decline::new("tensor row result"))?;
-        if code == 4 {
+        if code == 5 {
+            // The norm crosses as binary64 bits; an integer tensor's norm truncates to its
+            // integer result, as the runner's does.
+            let norm = self
+                .builder
+                .ins()
+                .bitcast(types::F64, MemFlagsData::new(), result);
+            match rep_of(self.state.input.types, call.return_ty)? {
+                Rep::Float => self.finish_collection(destination, (Some(norm), Rep::Float)),
+                Rep::Int => {
+                    let whole = self.builder.ins().fcvt_to_sint_sat(types::I64, norm);
+                    self.finish_collection(destination, (Some(whole), Rep::Int))
+                }
+                _ => Err(Decline::new("tensor norm result representation")),
+            }
+        } else if code == 4 {
             let result = self
                 .builder
                 .ins()

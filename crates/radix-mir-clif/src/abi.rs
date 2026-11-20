@@ -2046,7 +2046,10 @@ pub mod device {
     };
     /// Row operations: (handle, op, axis, epsilon, gamma/target handle, beta handle)
     /// -> tensor handle, or binary64 bits for cross entropy. Ops: 0 softmax, 1 causal
-    /// softmax, 2 RMS normalization, 3 layer normalization, 4 cross entropy.
+    /// softmax, 2 RMS normalization, 3 layer normalization, 4 cross entropy, 5 Euclidean
+    /// norm (binary64 bits), 6 row gather (`gamma` is the id tensor), 7 and 8 rotary
+    /// embedding of consecutive and half-split pairs (`axis` is the rotated width, `gamma`
+    /// the cosine/sine table).
     pub const TENSOR_ROWS: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_rows",
         params: &[I64, I64, I64, F64, I64, I64],
@@ -2073,6 +2076,14 @@ pub mod device {
     pub const TENSOR_EMPTY: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_empty",
         params: &[],
+        ret: Some(I64),
+    };
+    /// Embedder-only symbol (not part of the object runtime table).
+    /// Storage-sharing axis-zero window: (tensor, start, end, step) -> handle. The caller has
+    /// checked `0 <= start <= end <= extent` and a positive step.
+    pub const TENSOR_SLICE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_slice",
+        params: &[I64, I64, I64, I64],
         ret: Some(I64),
     };
     /// Embedder-only symbol (not part of the object runtime table).
@@ -2334,6 +2345,7 @@ pub mod device {
             TENSOR_TRANSPOSE.name,
             TENSOR_MATERIALIZE.name,
             TENSOR_SLICE_ND.name,
+            TENSOR_SLICE.name,
             DEVICE_CALL.name,
             DEVICE_TRY_CALL.name,
         ]

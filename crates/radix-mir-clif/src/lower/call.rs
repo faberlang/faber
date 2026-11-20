@@ -1168,6 +1168,7 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorMean
                 | MirCollectionOp::TensorMaterialize
                 | MirCollectionOp::TensorSliceNd
+                | MirCollectionOp::TensorSlice
                 | MirCollectionOp::TensorShape
                 | MirCollectionOp::TensorRank
                 | MirCollectionOp::SparseGet
@@ -1201,8 +1202,12 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorCausalMaskedSoftmax
                 | MirCollectionOp::TensorRmsNorm
                 | MirCollectionOp::TensorLayerNorm
-                | MirCollectionOp::TensorCruxEntropia),
-            ) => self.tensor_rows(destination, *op, &call.args),
+                | MirCollectionOp::TensorCruxEntropia
+                | MirCollectionOp::TensorNorm
+                | MirCollectionOp::TensorGather
+                | MirCollectionOp::TensorRope
+                | MirCollectionOp::TensorRopeHalf),
+            ) => self.tensor_rows(destination, *op, call, &call.args),
             MirIntrinsic::Collection(MirCollectionOp::TensorMath(
                 radix_types::vocabulary::MirMathFunction::Abs,
             )) => self.tensor_absolute(destination, call, &call.args),

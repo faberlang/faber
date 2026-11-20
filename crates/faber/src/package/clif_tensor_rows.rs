@@ -58,6 +58,16 @@ pub(super) unsafe extern "C" fn tensor_rows(
             .logical_values()
             .unwrap_or_else(|| trap(arena, "tensor row layout is invalid"));
         drop(source);
+        // These take their own shapes (a norm over an empty tensor is zero; a gather may select
+        // no rows), so they run before the positive-dimension requirement of the row operations.
+        match operation {
+            5 => return norm(arena, &values),
+            6 => return gather(arena, state, &shape, &values, kind, gamma),
+            7 | 8 => {
+                return rope(arena, state, (&shape, &values, kind), operation == 8, axis, gamma);
+            }
+            _ => {}
+        }
         if shape.is_empty() || shape.iter().any(|extent| *extent <= 0) {
             trap(arena, "tensor row operation requires positive dimensions");
         }
@@ -185,4 +195,143 @@ pub(super) unsafe extern "C" fn tensor_rows(
             Err(error) => trap(arena, &error.message),
         }
     })
+}
+
+/// The Euclidean norm of every logical cell, accumulated in binary64, as its bits.
+fn norm(arena: &Arena, values: &[Value]) -> i64 {
+    let mut sum = 0.0;
+    for value in values {
+        let cell = number(arena, value);
+        sum += cell * cell;
+    }
+    i64::from_ne_bytes(sum.sqrt().to_bits().to_ne_bytes())
+}
+
+/// Copy the rows of a rank-two table named by a rank-one integer id tensor, in id order.
+fn gather(
+    arena: &Arena,
+    state: &mut super::BridgeState,
+    shape: &[i64],
+    table: &[Value],
+    kind: Option<DenseKind>,
+    ids: i64,
+) -> i64 {
+    if shape.len() != 2 {
+        trap(arena, "tensor gather requires a rank-2 table receiver");
+    }
+    let rows = shape[0];
+    let columns = usize::try_from(shape[1]).unwrap_or(0);
+    let ids = lookup_tensor(arena, state, ids);
+    let ids = ids.borrow();
+    if ids.shape.len() != 1 {
+        trap(arena, "tensor gather ids must be a rank-1 tensor");
+    }
+    let id_values = ids
+        .logical_values()
+        .unwrap_or_else(|| trap(arena, "tensor gather ids layout is invalid"));
+    drop(ids);
+    let mut output = Vec::with_capacity(id_values.len() * columns);
+    for value in &id_values {
+        let Value::Int(id) = value else {
+            trap(arena, &format!("tensor gather id is not numerus: {value:?}"));
+        };
+        let row = usize::try_from(*id)
+            .ok()
+            .filter(|_| *id < rows)
+            .unwrap_or_else(|| {
+                trap(
+                    arena,
+                    &format!("tensor gather id {id} is out of range for table rows {rows}"),
+                )
+            });
+        output.extend(table[row * columns..(row + 1) * columns].iter().cloned());
+    }
+    let result_shape = vec![
+        i64::try_from(id_values.len()).unwrap_or_else(|_| trap(arena, "tensor gather overflow")),
+        shape[1],
+    ];
+    result_handle(arena, state, output, kind, result_shape)
+}
+
+/// Rotate the leading `dim` cells of every row of a rank-one or rank-two tensor by the angles a
+/// `[rows, dim / 2, 3]` table stores as (angle, cosine, sine). Consecutive pairs rotate for the
+/// norm form, half-split pairs for the half form; cells past `dim` pass through.
+fn rope(
+    arena: &Arena,
+    state: &mut super::BridgeState,
+    (shape, values, kind): (&[i64], &[Value], Option<DenseKind>),
+    half_split: bool,
+    dim: i64,
+    table: i64,
+) -> i64 {
+    if shape.is_empty() || shape.len() > 2 {
+        trap(arena, "tensor rope requires rank 1 or 2");
+    }
+    let last = usize::try_from(shape[shape.len() - 1]).unwrap_or(0);
+    let width = usize::try_from(dim).ok().filter(|width| *width > 0 && width % 2 == 0 && *width <= last);
+    let Some(width) = width else {
+        trap(
+            arena,
+            &format!("tensor rope dim {dim} must be even and within the last-axis extent {last}"),
+        );
+    };
+    if values.is_empty() {
+        trap(arena, "tensor rope requires non-empty tensor");
+    }
+    let batch = values.len() / last;
+    let table = lookup_tensor(arena, state, table);
+    let table = table.borrow();
+    let half = width / 2;
+    let expected = vec![
+        i64::try_from(batch).unwrap_or(0),
+        i64::try_from(half).unwrap_or(0),
+        3,
+    ];
+    if table.shape != expected {
+        trap(
+            arena,
+            &format!(
+                "tensor rope table shape {:?} must be {expected:?}",
+                table.shape
+            ),
+        );
+    }
+    let entries = table
+        .logical_values()
+        .unwrap_or_else(|| trap(arena, "tensor rope table layout is invalid"));
+    drop(table);
+    let mut output: Vec<Value> = values.to_vec();
+    for row in 0..batch {
+        let base = row * last;
+        for k in 0..half {
+            let entry = (row * half + k) * 3;
+            let cosine = number(arena, &entries[entry + 1]);
+            let sine = number(arena, &entries[entry + 2]);
+            let (first, second) = if half_split {
+                (base + k, base + k + half)
+            } else {
+                (base + 2 * k, base + 2 * k + 1)
+            };
+            let x0 = number(arena, &output[first]);
+            let x1 = number(arena, &output[second]);
+            output[first] = Value::Float(x0 * cosine - x1 * sine);
+            output[second] = Value::Float(x0 * sine + x1 * cosine);
+        }
+    }
+    result_handle(arena, state, output, kind, shape.to_vec())
+}
+
+/// Register a result tensor of the source's dense kind.
+fn result_handle(
+    arena: &Arena,
+    state: &mut super::BridgeState,
+    values: Vec<Value>,
+    kind: Option<DenseKind>,
+    shape: Vec<i64>,
+) -> i64 {
+    match tensor_value_kind(values, kind, shape, Span::default()) {
+        Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+        Ok(_) => trap(arena, "tensor row result carrier"),
+        Err(error) => trap(arena, &error.message),
+    }
 }

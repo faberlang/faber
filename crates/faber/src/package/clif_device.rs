@@ -1563,6 +1563,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_RANK.name, tensor_rank as *const u8),
         (device::TENSOR_SHAPE.name, tensor_shape as *const u8),
         (device::TENSOR_SLICE_ND.name, tensor_slice_nd as *const u8),
+        (device::TENSOR_SLICE.name, tensor_slice as *const u8),
         (
             device::TENSOR_SHAPE_CHECK.name,
             tensor_shape_check as *const u8,
@@ -4055,6 +4056,46 @@ unsafe extern "C" fn tensor_slice_nd(
             &inclusives,
         )
         .unwrap_or_else(|message| trap(arena, message));
+        tensor_handle(state, &Rc::new(RefCell::new(view)))
+    })
+}
+
+/// A storage-sharing window over axis zero: `[start, end)` stepped by `step`.
+///
+/// The generated caller has checked the bounds and the step; an empty window keeps the source
+/// offset, so a window at the end of the axis reads nothing past the backing.
+///
+/// # Safety
+/// `handle` is a bridge tensor and `arena` is the run's live root arena.
+unsafe extern "C" fn tensor_slice(
+    arena: *const Arena,
+    handle: i64,
+    start: i64,
+    end: i64,
+    step: i64,
+) -> i64 {
+    // SAFETY: the running image owns this arena throughout the call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        collect_if_due(arena, state, &[handle]);
+        let tensor = lookup_tensor(arena, state, handle);
+        let borrow = tensor.borrow();
+        let rank = borrow.shape.len();
+        if rank == 0 {
+            trap(arena, "tensor slice requires rank at least one");
+        }
+        let (start, end) = if start == end { (0, 0) } else { (start, end) };
+        let mut starts = vec![0; rank];
+        let mut ends = borrow.shape.clone();
+        let mut steps = vec![1; rank];
+        starts[0] = start;
+        ends[0] = end;
+        steps[0] = step;
+        let keeps = vec![true; rank];
+        let inclusives = vec![false; rank];
+        let view = slice_tensor_view(&borrow, &starts, &ends, &steps, &keeps, &inclusives)
+            .unwrap_or_else(|message| trap(arena, message));
+        drop(borrow);
         tensor_handle(state, &Rc::new(RefCell::new(view)))
     })
 }
