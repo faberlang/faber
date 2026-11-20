@@ -441,6 +441,9 @@ fn register_python_imports(r#gen: &mut PythonCodegen<'_>, analysis: &AnalyzedMod
     // bindingless walk below must not clobber them with the bare member name.
     let mut registered: std::collections::HashSet<radix::module::hir::DefId> =
         std::collections::HashSet::new();
+    // The namespace binding each imported type export is reached through, so a
+    // variant of an imported enum spells qualified like its parent.
+    let mut enum_bindings = std::collections::HashMap::new();
     for item in &analysis.hir.items {
         let radix::module::hir::HirItemKind::Import(import) = &item.kind else {
             continue;
@@ -466,6 +469,7 @@ fn register_python_imports(r#gen: &mut PythonCodegen<'_>, analysis: &AnalyzedMod
                     format!("{}.{}", spelling(binding), spelling(canonical)),
                 );
                 registered.insert(export.def_id);
+                enum_bindings.insert(export.def_id, binding);
             }
         }
         // A selective import binds no namespace: its interface is keyed by
@@ -499,6 +503,28 @@ fn register_python_imports(r#gen: &mut PythonCodegen<'_>, analysis: &AnalyzedMod
                 r#gen.register_imported_def(export.def_id, spelling(binding));
                 registered.insert(export.def_id);
             }
+        }
+    }
+    for (enum_def, _, variants) in resolver.imported_file_enums() {
+        let Some(binding) = enum_bindings.get(&enum_def) else {
+            continue;
+        };
+        let commune: Vec<_> = resolver
+            .commune_fields(enum_def)
+            .iter()
+            .map(|field| field.name)
+            .collect();
+        for variant in variants {
+            let fields = commune
+                .iter()
+                .copied()
+                .chain(variant.fields.iter().map(|field| field.name))
+                .collect();
+            r#gen.register_imported_variant(
+                variant.def_id,
+                format!("{}.{}", spelling(*binding), spelling(variant.name)),
+                fields,
+            );
         }
     }
     // Transitive library leaves (no consumer HIR binding) keep their
