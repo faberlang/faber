@@ -109,10 +109,10 @@ locale = "en"
     assert_ne!(not_yet[0]["entry"], launches[0]["entry"], "{kir}");
 }
 
-/// A kernel in a wrapping integer word stays on the old path: the printer's integers are exact
-/// 64-bit values, and the ring product of two 32-bit words leaves them.
+/// A kernel in a wrapping integer word launches through KIR and gives the reference hash: the
+/// ring product of two 32-bit words is reduced at the store, so the result is the wrapped word.
 #[test]
-fn a_wrapping_word_kernel_stays_native_and_gives_the_reference_hash() {
+fn a_wrapping_word_kernel_launches_through_kir_and_gives_the_reference_hash() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
     let case = root.join("reference/kernel/wrapping-u32-lane-hash.fab");
     let directory = tempfile::tempdir().expect("create stats directory");
@@ -137,18 +137,16 @@ fn a_wrapping_word_kernel_stays_native_and_gives_the_reference_hash() {
     let artifact: serde_json::Value =
         serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
     let kir = &artifact["device"]["kir"];
-    assert!(
-        kir["launches"].as_array().is_none_or(Vec::is_empty),
-        "{kir}"
-    );
-    let form = kir["not_yet"][0]["form"].as_str().expect("form");
-    assert!(form.contains("wrapping"), "{kir}");
+    let launches = kir["launches"].as_array().expect("KIR launches");
+    assert_eq!(launches.len(), 1, "{kir}");
+    assert_eq!(launches[0]["target"], "cranelift", "{kir}");
+    assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
 }
 
-/// An unsigned 32-bit product can pass `2^63 - 1`, which the printer's signed carrier cannot
-/// hold: the kernel stays on the old path and computes it.
+/// An unsigned 32-bit product can pass `2^63 - 1`: the kernel launches through KIR and still
+/// computes the exact wide product, not a wrapped one.
 #[test]
-fn an_unsigned_product_kernel_stays_native_and_computes_the_wide_product() {
+fn an_unsigned_product_kernel_launches_through_kir_and_computes_the_wide_product() {
     let source = r#"@ kernel
 @ public
 fn umul(tensor<u32, [4]> a, mut tensor<f32, [4]> o) → void {
@@ -192,16 +190,18 @@ main args args {
         output.status.success(),
         "stdout={stdout:?} stderr={stderr:?}"
     );
-    assert!(stdout.contains("\n9.0\n"), "stdout={stdout:?}");
+    // 4294967295 squared is 2^64 - 2^33 + 1: about 1.8446744e19 as an f32, not a wrapped word.
+    assert!(
+        stdout.ends_with("9.0\n18446744000000000000.0\n"),
+        "stdout={stdout:?}"
+    );
     let artifact: serde_json::Value =
         serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
     let kir = &artifact["device"]["kir"];
-    assert!(
-        kir["launches"].as_array().is_none_or(Vec::is_empty),
-        "{kir}"
-    );
-    let form = kir["not_yet"][0]["form"].as_str().expect("form");
-    assert!(form.contains("unsigned product"), "{kir}");
+    let launches = kir["launches"].as_array().expect("KIR launches");
+    assert_eq!(launches.len(), 1, "{kir}");
+    assert_eq!(launches[0]["target"], "cranelift", "{kir}");
+    assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
 }
 
 /// A record built in the lane (field writes, a nested record, an integer field) runs through KIR
