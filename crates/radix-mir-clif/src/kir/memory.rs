@@ -61,7 +61,18 @@ impl Lane<'_, '_> {
             bad = self.b.ins().bor(bad, none);
         }
         self.fatal_if(bad, self.fatal_bounds);
-        let base = if write { row.scratch } else { row.read };
+        let base = if write {
+            row.scratch
+        } else if self.sequential {
+            // One sequential lane: a read after a write of the same cell must see the
+            // write. The scratch is seeded whole from the snapshot, so it holds every
+            // cell's current value; a read-only row has none and keeps the snapshot.
+            let zero = self.b.ins().iconst(self.pointer, 0);
+            let none = self.b.ins().icmp(IntCC::Equal, row.scratch, zero);
+            self.b.ins().select(none, row.read, row.scratch)
+        } else {
+            row.read
+        };
         let offset = self.b.ins().imul_imm_s(index, i64::from(row.cell.size()));
         let address = self.b.ins().iadd(base, offset);
         Ok((address, row.cell))

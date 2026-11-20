@@ -986,3 +986,26 @@ fn another_target_kind_is_not_implemented_and_an_invalid_program_is_invalid() {
         Err(PrintError::Invalid(_))
     ));
 }
+
+// ---- one lane ------------------------------------------------------------------
+
+/// A one-lane stage is one sequential call: a read after a write of the same cell sees the
+/// write, as it does in the oracle and on a device. (A grid of lanes keeps the launch snapshot.)
+#[test]
+fn a_read_after_a_write_in_a_one_lane_stage_sees_the_write() {
+    let mut k = KernelBuilder::new("chain");
+    let t = k.buffer("t", ScalarType::F32, Access::ReadWrite);
+    k.store(t.at(lit_u32(0)), lit_f32(5.0));
+    k.store(t.at(lit_u32(1)), add(t.load(lit_u32(0)), lit_f32(1.0)));
+    k.store(t.at(lit_u32(2)), mul(t.load(lit_u32(1)), lit_f32(2.0)));
+    k.store(t.at(lit_u32(3)), add(t.load(lit_u32(2)), t.load(lit_u32(3))));
+    let program = one_stage(k.finish(), Launch::linear(Size::lit(1), Size::lit(1)));
+    let memory = Memory::new().with_buffer("t", f32_buffer(&[9.0, 9.0, 9.0, 0.5]));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+    let got = native(&program, &memory, &whole(&program));
+    let t: Vec<f32> = got.buffers["t"]
+        .chunks(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    assert_eq!(t, [5.0, 6.0, 12.0, 12.5]);
+}

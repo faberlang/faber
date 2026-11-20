@@ -76,6 +76,10 @@ pub(super) struct Lane<'a, 'm> {
     pub ranges: BTreeMap<String, Val>,
     /// The launch's workgroup size (a nonzero `i64`).
     pub workgroup: Value,
+    /// Whether the launch is one lane (a one-thread, one-group grid): the stage is a
+    /// single sequential call, so a read of a write target sees the call's own earlier
+    /// writes (see `cell_address`). A grid of lanes reads the launch snapshot.
+    pub sequential: bool,
     pub locals: HashMap<VarId, Local>,
     pub breaks: Vec<Block>,
     pub bindings: Vec<Binding>,
@@ -207,6 +211,8 @@ impl<'a, 'm> Lane<'a, 'm> {
             scalars: BTreeMap::new(),
             ranges: BTreeMap::new(),
             workgroup: zero,
+            sequential: matches!(stage.launch.workgroup[0], Size::Literal(1))
+                && matches!(stage.launch.grid[0], Size::Literal(1)),
             locals: HashMap::new(),
             breaks: Vec::new(),
             bindings: Vec::new(),
