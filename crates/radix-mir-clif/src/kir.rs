@@ -113,6 +113,9 @@ mod fold_tests;
 #[path = "kir/lane_test.rs"]
 mod lane_tests;
 #[cfg(test)]
+#[path = "kir/numeric_test.rs"]
+mod numeric_tests;
+#[cfg(test)]
 #[path = "kir/row_test.rs"]
 mod row_tests;
 

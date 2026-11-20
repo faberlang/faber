@@ -243,6 +243,17 @@ impl Lane<'_, '_> {
         self.fatal_if(out, self.fatal_arith);
         let exact = if is_u64(to) && policy != StorePolicy::Wrapping {
             self.b.ins().fcvt_to_uint_sat(types::I64, truncated)
+        } else if policy == StorePolicy::Wrapping {
+            // From 2^63 up to 2^64 the word is the unsigned conversion's: the
+            // same 64 bits two's complement reads as the wrapped value.
+            let high = self.b.ins().fcvt_to_uint_sat(types::I64, truncated);
+            let low = self.b.ins().fcvt_to_sint_sat(types::I64, truncated);
+            let two_63 = self.b.ins().f64const(TWO_63);
+            let from_two_63 = self
+                .b
+                .ins()
+                .fcmp(FloatCC::GreaterThanOrEqual, truncated, two_63);
+            self.b.ins().select(from_two_63, high, low)
         } else {
             self.b.ins().fcvt_to_sint_sat(types::I64, truncated)
         };
@@ -255,13 +266,14 @@ impl Lane<'_, '_> {
     }
 }
 
+const TWO_63: f64 = 9_223_372_036_854_775_808.0;
+
 /// The integer range of `to` as floats: the lowest value, and the first value
 /// above the highest (both exact powers of two or zero). A wrapping conversion
-/// is bounded by the 64-bit carrier instead.
+/// is bounded by the 64-bit word instead: from `-2^63` to below `2^64`.
 fn float_range(to: ScalarType, carrier: bool) -> Option<(f64, f64)> {
-    const TWO_63: f64 = 9_223_372_036_854_775_808.0;
     if carrier {
-        return Some((-TWO_63, TWO_63));
+        return Some((-TWO_63, 2.0 * TWO_63));
     }
     Some(match to {
         ScalarType::I8 => (-128.0, 128.0),
