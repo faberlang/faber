@@ -1605,6 +1605,7 @@ on the CPU device",
                 determinism,
                 device,
                 gpu_library.as_deref(),
+                &mut sink,
             )
             .map_err(|message| vec![mir_diag(input, message)])?,
         );
