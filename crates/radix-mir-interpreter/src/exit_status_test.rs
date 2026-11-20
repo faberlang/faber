@@ -28,6 +28,13 @@ fn the_message_wording_never_picks_the_class() {
 }
 
 #[test]
+fn a_device_out_of_memory_refusal_exits_69() {
+    let mut error = RunnerError::internal(Span::default(), "device out of memory");
+    error.issue = "E_DEVICE_OUT_OF_MEMORY".to_owned();
+    assert_eq!(error.exit_status(), 69);
+}
+
+#[test]
 fn a_conversion_failure_exits_65() {
     let error = RunnerError::conversion(Span::default(), "text to bivalens conversion failed");
     assert_eq!(error.exit_status(), 65);
