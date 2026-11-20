@@ -1,6 +1,6 @@
-//! Runner-backed proba runner tests (shipped `proba` leaf + package analysis).
+//! JIT-backed proba runner tests (shipped `proba` leaf + package analysis).
 //!
-//! Proves `faber test` definition: MIR interpretation, not Cargo/Rust harness.
+//! Proves `faber test` definition: each case runs on the Cranelift JIT, not through Cargo/Rust.
 
 #![cfg(feature = "run")]
 
@@ -57,12 +57,149 @@ fn load_with_faber_seams(
         &seams(),
     )
 }
-use proba::{
-    CaseOutcome, TestSelection, run_proba_on_analyzed, run_proba_on_validated_with_function_ids,
-    run_proba_source,
-};
+use super::{CaseDeviceSession, JitCaseExecutor, run_test_case};
+use proba::{CaseOutcome, CaseRunOptions, ProbaCase, ProbaReport, TestSelection, run_proba_cases};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// Run `cases` (all from one module) on the JIT against validated MIR whose functions are named
+/// by `function_for`, one forked process per case.
+fn run_cases_on_jit(
+    validated: &radix::module::mir::ValidatedMir<'_>,
+    unit_path: &Path,
+    cases: &[ProbaCase],
+    selection: &TestSelection,
+    harness_filter: Option<&str>,
+    exact: bool,
+    include_ignored: bool,
+    default_timeout_secs: Option<u64>,
+    function_for: impl Fn(&ProbaCase) -> Option<radix::module::mir::MirFunctionId>,
+) -> ProbaReport {
+    let interner = validated
+        .validation()
+        .interner
+        .as_interner()
+        .expect("validated MIR carries its interner");
+    let mut executor = JitCaseExecutor::new(function_for, |function| {
+        run_test_case(validated, interner, function, &CaseDeviceSession::Absent)
+    });
+    run_proba_cases(
+        unit_path,
+        cases,
+        &CaseRunOptions {
+            selection,
+            harness_filter,
+            exact,
+            include_ignored,
+            default_timeout_secs,
+        },
+        &mut executor,
+    )
+}
+
+/// Run a linked package's cases, resolving each through the linker's function map.
+fn run_proba_on_validated_with_function_ids(
+    validated: &radix::module::mir::ValidatedMir<'_>,
+    module_path: &Path,
+    cases: &[ProbaCase],
+    function_ids: &radix::program::mir::TestFunctionIds,
+    selection: &TestSelection,
+    harness_filter: Option<&str>,
+    exact: bool,
+    include_ignored: bool,
+    default_timeout_secs: Option<u64>,
+) -> ProbaReport {
+    run_cases_on_jit(
+        validated,
+        module_path,
+        cases,
+        selection,
+        harness_filter,
+        exact,
+        include_ignored,
+        default_timeout_secs,
+        |case| {
+            function_ids
+                .get(&(module_path.to_path_buf(), case.def_id))
+                .copied()
+        },
+    )
+}
+
+/// Lower an analyzed module and run its cases; single-module MIR keeps original source IDs.
+fn run_proba_on_analyzed(
+    unit: &mut radix::module::AnalyzedModule,
+    selection: &TestSelection,
+    harness_filter: Option<&str>,
+    exact: bool,
+    include_ignored: bool,
+    default_timeout_secs: Option<u64>,
+) -> Result<ProbaReport, String> {
+    let cases = proba::inventory_cases(&unit.hir, &unit.interner);
+    radix::module::mir::prepare_mir_lowering_interner(&mut unit.interner);
+    let lowered = radix::module::mir::lower_analyzed_unit(
+        unit.application_view(),
+        radix::module::mir::MirLoweringOptions::default(),
+    )
+    .map_err(|errors| {
+        errors
+            .into_iter()
+            .map(|error| error.message)
+            .collect::<Vec<_>>()
+            .join("; ")
+    })?;
+    let program = lowered.validated.program();
+    Ok(run_cases_on_jit(
+        &lowered.validated,
+        Path::new(""),
+        &cases,
+        selection,
+        harness_filter,
+        exact,
+        include_ignored,
+        default_timeout_secs,
+        |case| {
+            program
+                .functions
+                .iter()
+                .find(|function| function.source == Some(case.def_id))
+                .map(|function| function.id)
+        },
+    ))
+}
+
+/// Analyze `source` under `session` and run its cases; analysis and lowering failures are `Err`.
+fn run_proba_source(
+    session: &Session,
+    name: &str,
+    source: &str,
+    selection: &TestSelection,
+    harness_filter: Option<&str>,
+    exact: bool,
+    include_ignored: bool,
+    default_timeout_secs: Option<u64>,
+) -> Result<ProbaReport, String> {
+    let mut unit = radix::program::analyze_prepared_program_name(session, name, source)
+        .map_err(|diagnostics| {
+            diagnostics
+                .iter()
+                .map(|diagnostic| diagnostic.message.clone())
+                .collect::<Vec<_>>()
+                .join("; ")
+        })?;
+    let mut report = run_proba_on_analyzed(
+        &mut unit,
+        selection,
+        harness_filter,
+        exact,
+        include_ignored,
+        default_timeout_secs,
+    )?;
+    for row in &mut report.results {
+        row.unit_path = PathBuf::from(name);
+    }
+    Ok(report)
+}
 
 /// The product-default English code pack (en = authority). The loader-level
 /// and runner-level tests below call `load_package_with_config` /
@@ -138,7 +275,6 @@ test "skip" skip "later" {
         false,
         false,
         None,
-        false,
     )
     .expect("run");
     assert_eq!(report.passed(), 1);
@@ -284,7 +420,6 @@ test "identity holds" {
             false,
             false,
             None,
-            false,
         )
         .expect("run unit");
         if !report.results.is_empty() {
@@ -359,8 +494,6 @@ test "double" {
                         false,
                         false,
                         None,
-                        false,
-                        proba::CaseKernels::Runner(radix_mir_interpreter::RunnerKernelPolicy::Refuse),
                     )
                     .results,
                 );
@@ -396,7 +529,6 @@ probandum "suite_b" {
         false,
         false,
         None,
-        false,
     )
     .expect("run");
     assert_eq!(by_name.results.len(), 1);
@@ -415,7 +547,6 @@ probandum "suite_b" {
         false,
         false,
         None,
-        false,
     )
     .expect("run");
     assert_eq!(by_suite.results.len(), 1);
@@ -529,7 +660,6 @@ test "math ok" {
             false,
             false,
             None,
-            false,
         )
         .expect("run unit");
         passed += report.passed();
@@ -659,8 +789,6 @@ fn linked_package_report(package: radix::program::analyze::AnalyzedProgram) -> p
                         false,
                         false,
                         None,
-                        false,
-                        proba::CaseKernels::Runner(radix_mir_interpreter::RunnerKernelPolicy::Refuse),
                     )
                     .results,
                 );
@@ -776,7 +904,6 @@ fn no_package_single_file_route_cannot_resolve_in_package_import() {
         false,
         false,
         None,
-        false,
     );
     if let Ok(report) = result {
         assert!(
@@ -788,12 +915,9 @@ fn no_package_single_file_route_cannot_resolve_in_package_import() {
     }
 }
 
-/// One `@ kernel` function called from a `.proba` case, run through the linked
-/// package route under the given lowering config and runner policy.
-fn run_kernel_test_package(
-    config: &Config,
-    kernel_policy: radix_mir_interpreter::RunnerKernelPolicy,
-) -> proba::ProbaReport {
+/// One `@ kernel` function called from a `.proba` case, run through the linked package route:
+/// on a CPU device session per case, or with no session at all.
+fn run_kernel_test_package(cpu_session: bool) -> proba::ProbaReport {
     let dir = test_temp_dir("runner-kernel-proba");
     write_minimal_lib_package(dir.path());
     fs::write(
@@ -817,8 +941,9 @@ test "cpu" {
     )
     .expect("k.proba");
 
+    let config = Config::default();
     let package =
-        analyze_tests_with_faber_seams(config, dir.path(), None).expect("analyze kernel package");
+        analyze_tests_with_faber_seams(&config, dir.path(), None).expect("analyze kernel package");
     let mut functions = Vec::new();
     let mut test_units = Vec::new();
     for unit in package.nodes.values() {
@@ -830,26 +955,44 @@ test "cpu" {
         test_units.push((unit.path.clone(), cases));
     }
     let scope = radix::program::mir::TestPackageScope::for_program(&package, functions);
-    crate::package::mir::with_linked_test_package_mir(
+    crate::package::mir::cpu_proba::with_linked_test_package_lowered_mir(
         package,
         &scope,
-        config,
-        |validated, function_ids| {
+        &config,
+        |lowered, function_ids| {
+            let validated = &lowered.validated;
+            let interner = validated
+                .validation()
+                .interner
+                .as_interner()
+                .expect("validated MIR carries its interner");
+            let session = if cpu_session {
+                CaseDeviceSession::Cpu {
+                    input: dir.path(),
+                    lowered,
+                    workers: None,
+                }
+            } else {
+                CaseDeviceSession::Absent
+            };
             let mut report = proba::ProbaReport::default();
             for (path, cases) in &test_units {
+                let mut executor = JitCaseExecutor::new(
+                    |case| function_ids.get(&(path.clone(), case.def_id)).copied(),
+                    |function| run_test_case(validated, interner, function, &session),
+                );
                 report.results.extend(
-                    run_proba_on_validated_with_function_ids(
-                        validated,
+                    run_proba_cases(
                         path,
                         cases,
-                        function_ids,
-                        &TestSelection::default(),
-                        None,
-                        false,
-                        false,
-                        None,
-                        false,
-                        proba::CaseKernels::Runner(kernel_policy),
+                        &CaseRunOptions {
+                            selection: &TestSelection::default(),
+                            harness_filter: None,
+                            exact: false,
+                            include_ignored: false,
+                            default_timeout_secs: None,
+                        },
+                        &mut executor,
                     )
                     .results,
                 );
@@ -861,27 +1004,21 @@ test "cpu" {
 }
 
 #[test]
-fn test_case_calling_a_kernel_runs_under_host_kernels_and_execute() {
-    let report = run_kernel_test_package(
-        &Config::default().with_host_kernels(),
-        radix_mir_interpreter::RunnerKernelPolicy::Execute,
-    );
+fn test_case_calling_a_kernel_runs_on_the_cpu_device_session() {
+    let report = run_kernel_test_package(true);
     assert_eq!(report.passed(), 1, "{report:?}");
     assert_eq!(report.failed(), 0, "{report:?}");
     assert_eq!(report.blocked(), 0, "{report:?}");
 }
 
 #[test]
-fn test_case_calling_a_kernel_is_refused_on_the_default_route() {
-    let report = run_kernel_test_package(
-        &Config::default(),
-        radix_mir_interpreter::RunnerKernelPolicy::Refuse,
-    );
+fn test_case_calling_a_kernel_is_refused_without_a_device_session() {
+    let report = run_kernel_test_package(false);
     assert_eq!(report.results.len(), 1, "{report:?}");
     assert!(
-        matches!(report.results[0].outcome, CaseOutcome::Failed { .. }),
-        "{report:?}"
+        matches!(report.results[0].outcome, CaseOutcome::Blocked { .. }),
+        "a device-form kernel with no session is refused by name: {report:?}"
     );
     assert_eq!(report.passed(), 0, "{report:?}");
-    assert_eq!(report.blocked(), 0, "{report:?}");
+    assert_eq!(report.failed(), 0, "{report:?}");
 }

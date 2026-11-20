@@ -109,8 +109,8 @@ hir-c = ["radix/hir-c"]
 hir-fhir = ["radix/hir-fhir"]
 mir-fmir = ["radix/mir-fmir"]
 mir-clif = ["radix/mir-clif", "dep:faber-host-clif", "dep:radix-mir-clif"]
-run = ["mir-clif"]
-interpreter = ["run", "radix/interpreter", "dep:radix-mir-interpreter", "dep:proba", "proba/interpreter"]
+run = ["mir-clif", "dep:proba"]
+interpreter = ["run", "radix/interpreter", "dep:radix-mir-interpreter"]
 
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }

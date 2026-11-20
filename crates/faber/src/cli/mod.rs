@@ -281,7 +281,7 @@ pub enum Command {
     /// Interactive runner REPL (accumulating cells, re-lowers each line); requires `--device interpreter`
     Repl(ReplArgs),
 
-    /// Run test cases on the MIR runner (no Cargo / rustc on the package); requires `--device interpreter`
+    /// Run test cases on the Cranelift JIT (no Cargo / rustc on the package)
     Test(TestArgs),
 
     /// Internal FMIR image runner used by generated executable bundles
@@ -1339,9 +1339,9 @@ pub enum TestOutputFormat {
     Json,
 }
 
-/// Arguments for `faber test`, whose handler executes selected cases through MIR services.
+/// Arguments for `faber test`, whose handler runs each selected case on the Cranelift JIT.
 ///
-/// Package/source discovery, filtering, lowering, and runner/device effects occur in the handler;
+/// Package/source discovery, filtering, lowering, and execution effects occur in the handler;
 /// this grammar does not launch Cargo or rustc on the tested package. Empty selection options add
 /// no constraint. Clap rejects zero timeouts and `ignored`/`include_ignored` together, but other
 /// unsupported harness options are refused later by the runner adapter.
@@ -1369,11 +1369,12 @@ pub struct TestArgs {
     #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
     pub diagnostics_locale: Option<String>,
 
-    /// Device selection. Every test runs on the MIR interpreter, so executing
-    /// tests requires `--device interpreter` on the command line: kernels then
-    /// run in host form, in sequence, on the MIR runner (the oracle). Without
-    /// it, or with any other device, the run is refused (`ENGINE001`) before a
-    /// test runs; `--list` executes nothing and needs no device.
+    /// Device selection. Every case runs on the Cranelift JIT, in its own
+    /// process. `cpu` dispatches its kernels through a CPU device session, as
+    /// `faber run --device cpu` does; `auto` opens none and refuses a case that
+    /// reaches a kernel by name. `interpreter` and the GPU devices
+    /// are refused before a test runs; `--list` executes nothing and needs no
+    /// device.
     #[arg(long = "device", value_enum, value_name = "DEVICE")]
     pub device: Option<DeviceChoice>,
 
@@ -1465,11 +1466,11 @@ pub struct TestArgs {
     #[arg(long)]
     pub nocapture: bool,
 
-    /// Reserved (serial execution only; ignored by the runner)
+    /// Reserved (cases run serially; ignored)
     #[arg(long, value_name = "N")]
     pub test_threads: Option<usize>,
 
-    /// Not supported on the runner (exits with an error)
+    /// Not supported (exits with an error)
     #[arg(long, conflicts_with = "include_ignored")]
     pub ignored: bool,
 
@@ -1477,7 +1478,7 @@ pub struct TestArgs {
     #[arg(long, conflicts_with = "ignored")]
     pub include_ignored: bool,
 
-    /// Interpret a single `.fab` / `.proba` file without package analysis
+    /// Test a single `.fab` / `.proba` file without package analysis
     #[arg(long = "no-package")]
     pub no_package: bool,
 
@@ -1486,17 +1487,10 @@ pub struct TestArgs {
     pub allow_no_tests: bool,
 
     /// Wall-clock timeout (seconds) applied to every test case that has no
-    /// per-test `timeout` modifier. 0 is rejected fail-closed.
+    /// per-test `temporis` modifier; an overrun case is killed. 0 is rejected
+    /// fail-closed.
     #[arg(long = "test-timeout", value_name = "SECONDS", value_parser = parse_test_timeout_secs)]
     pub test_timeout: Option<u64>,
-
-    /// Emit diagnostic runner statistics after the test report.
-    #[arg(long)]
-    pub stats: bool,
-
-    /// Write diagnostic runner statistics to a JSON file.
-    #[arg(long = "stats-file", value_name = "PATH")]
-    pub stats_file: Option<PathBuf>,
 }
 
 /// Parse whole positive seconds for `--test-timeout`, with no I/O or duration conversion.

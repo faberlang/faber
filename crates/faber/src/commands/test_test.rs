@@ -1,11 +1,10 @@
-//! Companion tests for `faber test` (runner proba runner).
+//! Companion tests for `faber test` (the JIT case runner).
 //!
 //! WHY: the hygiene ratchet bans inline `#[cfg(test)] mod tests` in production
 //! sources; tests live in dedicated `*_test.rs` files.
 
 #![cfg(feature = "run")]
 
-use proba::{TestSelection, run_proba_source};
 use radix::module::driver::{Config, Session};
 use std::fs;
 use std::path::PathBuf;
@@ -31,15 +30,12 @@ proba "pass case" {
     .expect("write");
     let session = Session::new(Config::default().with_latin_locale());
     let source = fs::read_to_string(&path).expect("read");
-    let report = run_proba_source(
+    let (report, _metadata) = super::run_source_with_options(
         &session,
         &path.to_string_lossy(),
         &source,
-        &TestSelection::default(),
-        None,
+        &super::TestRunOptions::default(),
         false,
-        false,
-        None,
         false,
     )
     .expect("run");
@@ -62,15 +58,12 @@ proba "the broken one" {
     .expect("write");
     let session = Session::new(Config::default().with_latin_locale());
     let source = fs::read_to_string(&path).expect("read");
-    let report = run_proba_source(
+    let (report, _metadata) = super::run_source_with_options(
         &session,
         &path.to_string_lossy(),
         &source,
-        &TestSelection::default(),
-        None,
+        &super::TestRunOptions::default(),
         false,
-        false,
-        None,
         false,
     )
     .expect("run");
@@ -100,8 +93,8 @@ fn cmd_test_source_has_no_cargo_or_rust_executor() {
         "cmd_test must not emit a generated test crate"
     );
     assert!(
-        production.contains("run_proba_on_validated"),
-        "cmd_test must drive the runner proba runner"
+        production.contains("run_proba_cases") && production.contains("run_test_case"),
+        "cmd_test must run each case through proba and the JIT case runner"
     );
 }
 
@@ -515,18 +508,15 @@ fn cmd_test_json_report_emits_blocked_census() {
 
 #[test]
 fn empty_selection_json_is_not_success_without_changing_exit_policy() {
-    let report = run_proba_source(
+    let (report, _metadata) = super::run_source_with_options(
         &Session::new(Config::default().with_latin_locale()),
         "empty_selection.fab",
         r#"proba "one equals one" { adfirma 1 ≡ 1 }"#,
-        &TestSelection {
+        &super::TestRunOptions {
             name: Some("not selected".to_owned()),
-            ..TestSelection::default()
+            ..super::TestRunOptions::default()
         },
-        None,
         false,
-        false,
-        None,
         false,
     )
     .expect("analyze and run fixture");

@@ -137,14 +137,18 @@ fn prepare(
     interner: &Interner,
     device: Option<&DeviceRoute>,
     object_runtime: bool,
+    entry_override: Option<radix_mir::MirFunctionId>,
 ) -> Result<Prepared, ClifError> {
     let program = validated.program();
     let types = validated.validation().types.as_table();
     // Use explicit-entry selection, not the naming API's fallback to an arbitrary unit function:
-    // a library with no synthetic entry must not execute one of its ordinary functions.
-    let entry = MirNames::new(program, types, interner)
-        .explicit_entry_function()
-        .map(|function| function.id);
+    // a library with no synthetic entry must not execute one of its ordinary functions. A caller
+    // that runs a chosen function (a test case) names it, and only what it reaches is classified.
+    let entry = entry_override.or_else(|| {
+        MirNames::new(program, types, interner)
+            .explicit_entry_function()
+            .map(|function| function.id)
+    });
     let lowerability = if object_runtime {
         classify_clif_reachable_for_object(validated, entry, interner, device)
     } else {
@@ -274,7 +278,7 @@ pub fn emit_object(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
 ) -> Result<ClifObject, ClifError> {
-    let prepared = prepare(validated, interner, None, true)?;
+    let prepared = prepare(validated, interner, None, true, None)?;
     emit_program(
         validated.program(),
         &prepared.table,
@@ -306,7 +310,7 @@ pub fn emit_object_with_device(
     interner: &Interner,
     device: &crate::capability::DeviceRoute,
 ) -> Result<ClifObject, ClifError> {
-    let prepared = prepare(validated, interner, Some(device), true)?;
+    let prepared = prepare(validated, interner, Some(device), true, None)?;
     emit_program_with_device(
         validated.program(),
         &prepared.table,
@@ -357,7 +361,7 @@ pub fn emit_jit(
     interner: &Interner,
     runtime: &[(&str, *const u8)],
 ) -> Result<JitProgram, ClifError> {
-    emit_jit_inner(validated, interner, runtime, None)
+    emit_jit_inner(validated, interner, runtime, None, None)
 }
 
 /// [`emit_jit`] with an embedder-installed device-session route.
@@ -378,7 +382,28 @@ pub fn emit_jit_with_device(
     runtime: &[(&str, *const u8)],
     device: &DeviceRoute,
 ) -> Result<JitProgram, ClifError> {
-    emit_jit_inner(validated, interner, runtime, Some(device))
+    emit_jit_inner(validated, interner, runtime, Some(device), None)
+}
+
+/// [`emit_jit`] (or [`emit_jit_with_device`] when `device` is given) with `function` as the entry
+/// instead of the program's synthetic entry.
+///
+/// `function` must be parameterless with the program-entry return convention (unit or integer
+/// status). Only what it reaches is classified and lowered, so a refusal names a shape that
+/// function can actually execute; the rest of the program is not examined. This is how a test
+/// case runs: each case is one image entered at its own body.
+///
+/// # Errors
+///
+/// As [`emit_jit`]; a function that is missing or takes parameters declines by name.
+pub fn emit_jit_function(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    runtime: &[(&str, *const u8)],
+    device: Option<&DeviceRoute>,
+    function: radix_mir::MirFunctionId,
+) -> Result<JitProgram, ClifError> {
+    emit_jit_inner(validated, interner, runtime, device, Some(function))
 }
 
 /// Shared JIT emission over an optional device route; see the public entries above.
@@ -387,8 +412,9 @@ fn emit_jit_inner(
     interner: &Interner,
     runtime: &[(&str, *const u8)],
     device: Option<&DeviceRoute>,
+    entry_override: Option<radix_mir::MirFunctionId>,
 ) -> Result<JitProgram, ClifError> {
-    let prepared = prepare(validated, interner, device, false)?;
+    let prepared = prepare(validated, interner, device, false, entry_override)?;
     // Lowering consumes borrowed metadata synchronously; the finished image owns its emitted
     // code and data, so these preparation-owned types and strings need not escape this call.
     let input = ProgramInput {

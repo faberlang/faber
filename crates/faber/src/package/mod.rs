@@ -43,8 +43,13 @@ mod cargo;
 /// Native object/runtime linking for the Cranelift build route.
 pub(crate) mod clif_build;
 
+#[cfg(all(feature = "mir-clif", feature = "run"))]
+mod clif_cases;
 #[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
 mod clif_device;
+#[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
+/// Per-case JIT image routing for `faber test`, owned by `clif_device`.
+pub use clif_device::{CaseDeviceSession, run_test_case};
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 mod clif_jit;
 #[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
@@ -157,6 +162,9 @@ pub(crate) use cargo::{
 #[cfg(test)]
 /// Test access to default generated-crate emission owned by `cargo`.
 pub use cargo::emit_generated_crate;
+#[cfg(all(feature = "mir-clif", feature = "run"))]
+/// Forked per-case JIT execution of `faber test`, owned by `clif_cases`.
+pub use clif_cases::{JitCaseExecutor, run_image_or_refuse};
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 /// JIT execution and pre-execution fallback policy owned by `clif_jit`.
 pub use clif_jit::{
@@ -936,7 +944,7 @@ mod frontmatter_integration_test;
 #[cfg(test)]
 mod proba_integration_test;
 
-#[cfg(all(feature = "interpreter", test))]
+#[cfg(all(feature = "run", test))]
 mod proba_runner_test;
 
 #[cfg(all(feature = "interpreter", test))]

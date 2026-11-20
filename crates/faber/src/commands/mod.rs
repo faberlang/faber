@@ -104,13 +104,8 @@ mod source;
 mod span_a2_hw_test;
 /// Display target capabilities reported by the current binary.
 pub(crate) mod targets;
-#[cfg(feature = "interpreter")]
+#[cfg(feature = "run")]
 mod test;
-#[cfg(feature = "interpreter")]
-mod test_stats;
-#[cfg(all(feature = "interpreter", feature = "hir-faber", test))]
-#[path = "test_stats_test.rs"]
-mod test_stats_test;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "type_range_format_test.rs"]
 mod type_range_format_test;
@@ -149,7 +144,7 @@ use run::cmd_run;
 use run::{cmd_eval, cmd_fmir_run_image, cmd_repl};
 use source::read_source;
 use targets::cmd_targets;
-#[cfg(feature = "interpreter")]
+#[cfg(feature = "run")]
 use test::cmd_test;
 use update::{cmd_uninstall, cmd_update, cmd_versions};
 
@@ -566,10 +561,10 @@ fn dispatch(command: Command) {
         Command::Repl(args) => cmd_repl(args),
         #[cfg(not(feature = "interpreter"))]
         Command::Repl(_) => exit_interpreter_feature_unavailable("repl"),
-        #[cfg(feature = "interpreter")]
+        #[cfg(feature = "run")]
         Command::Test(args) => cmd_test(&args),
-        #[cfg(not(feature = "interpreter"))]
-        Command::Test(_) => exit_interpreter_feature_unavailable("test"),
+        #[cfg(not(feature = "run"))]
+        Command::Test(_) => exit_runner_feature_unavailable("test"),
         Command::Debug(args) => dispatch_debug_command(args.command),
         Command::Lex(args) => cmd_inspect_lex(&args.input),
         Command::Parse(args) => cmd_inspect_parse(&args.input),

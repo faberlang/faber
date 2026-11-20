@@ -1107,7 +1107,6 @@ version = "0.1.0"
 dependencies = [
  "radix",
  "radix-hygiene",
- "radix-mir-interpreter",
 ]
 
 [[package]]
