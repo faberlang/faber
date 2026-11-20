@@ -1787,6 +1787,15 @@ fn cell_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64) -> Value 
         }
         t if t == abi::TAG_TENSOR as i32 => Value::Tensor(lookup_tensor(arena, state, bits)),
         t if t == abi::TAG_UNIT as i32 => Value::Unit,
+        // A register vector is a list of lane cells, each its own carrier.
+        t if t == abi::TAG_LIST as i32 => {
+            // SAFETY: the stored vector's lane list is live for the call.
+            let lanes = unsafe { list_cells(arena, bits as *mut List) }
+                .into_iter()
+                .map(|(lane_tag, lane_bits)| cell_value(arena, state, lane_tag, lane_bits))
+                .collect();
+            Value::Vector(Rc::new(RefCell::new(lanes)))
+        }
         _ => trap(arena, "device bridge cell tag"),
     }
 }
