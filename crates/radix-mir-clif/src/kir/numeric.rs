@@ -24,6 +24,9 @@ impl Lane<'_, '_> {
         if to == ScalarType::I64 {
             return x;
         }
+        if to == ScalarType::U64 {
+            return self.fit_u64(x, policy);
+        }
         let (Ok(low), Ok(high)) = (i64::try_from(low), i64::try_from(high)) else {
             return x;
         };
@@ -57,6 +60,20 @@ impl Lane<'_, '_> {
                 x
             }
         }
+    }
+
+    /// The exact integer `x` as a `u64`. The carrier is a signed word, so a
+    /// `u64` above `2^63 - 1` has no value here: every value that fits is
+    /// non-negative, and a negative one is clamped (saturating) or a fatal
+    /// status (every other policy, wrapping included).
+    fn fit_u64(&mut self, x: Value, policy: StorePolicy) -> Value {
+        let zero = self.b.ins().iconst(types::I64, 0);
+        if policy == StorePolicy::Saturating {
+            return self.b.ins().smax(x, zero);
+        }
+        let negative = self.b.ins().icmp(IntCC::SignedLessThan, x, zero);
+        self.fatal_if(negative, self.fatal_arith);
+        x
     }
 
     /// A float of precision `from` as precision `to` (nearest even).
@@ -208,6 +225,8 @@ fn float_range(to: ScalarType, carrier: bool) -> Option<(f64, f64)> {
         ScalarType::U8 => (0.0, 256.0),
         ScalarType::U16 => (0.0, 65_536.0),
         ScalarType::U32 => (0.0, 4_294_967_296.0),
+        // The carrier holds a `u64` only up to `2^63 - 1`.
+        ScalarType::U64 => (0.0, TWO_63),
         _ => return None,
     })
 }

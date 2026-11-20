@@ -1,7 +1,8 @@
 //! Values of the KIR lowering: a KIR type and the Cranelift values that carry it.
 //!
 //! * integers and raw bits: one `i64` (the exact value, or the masked bit
-//!   pattern);
+//!   pattern); a `u64` value is exact in it up to `2^63 - 1`, and a result
+//!   above that is a fatal arithmetic status;
 //! * `f32` and `f64`: one native float;
 //! * `bool`: one `i8` holding 0 or 1;
 //! * a vector: one carrier per lane;
@@ -70,9 +71,6 @@ pub(super) fn scalar_carrier(ty: ScalarType) -> Result<types::Type, PrintError> 
         ScalarType::F64 => Ok(types::F64),
         ScalarType::Bool => Ok(types::I8),
         ScalarType::Bf16 => Err(unsupported("a bf16 value (bf16 is storage only)")),
-        ScalarType::U64 => Err(unsupported(
-            "u64 values (the integer carrier is a signed 64-bit word)",
-        )),
         _ => Ok(types::I64),
     }
 }

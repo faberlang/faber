@@ -42,7 +42,11 @@
 //!
 //! Integers travel as exact `i64` (a result that leaves 64 bits is a fatal
 //! arithmetic status, never wrapped); width limits apply at a store or a
-//! `Convert`, with the destination's policy. `f32` and `f64` are native.
+//! `Convert`, with the destination's policy. A `u64` value is exact up to
+//! `2^63 - 1` (index and offset arithmetic); one above that has no carrier
+//! and is the same fatal status, and a conversion to `u64` of a negative
+//! value is fatal under every policy but saturating. `f32` and `f64` are
+//! native.
 //! `Math` is the host libm (`HostExact`). Cranelift never contracts
 //! `a * b + c`, so only an explicit `Fma` fuses, which satisfies both
 //! determinism modes. Loads always read the launch snapshot, so a lane does
@@ -51,8 +55,8 @@
 //!
 //! # Refused by name
 //!
-//! `u64` values and cells (the carrier is a signed 64-bit word), vector
-//! buffer elements and vector scalar parameters, packed elements, shared and
+//! `u64` cells and scalar parameters (the carrier is a signed 64-bit word),
+//! vector buffer elements and vector scalar parameters, packed elements, shared and
 //! private arrays, barriers, atomics, fences, folds other than the serial
 //! float ones below, scans, matrix fragments, subgroup operations, `Erf`, `toward_zero` conversions to a
 //! float, conversions to `bf16` as a value (a store narrows it), a store of
@@ -104,6 +108,9 @@ mod fold_tests;
 #[cfg(test)]
 #[path = "kir/lane_test.rs"]
 mod lane_tests;
+#[cfg(test)]
+#[path = "kir/row_test.rs"]
+mod row_tests;
 
 const PRINTER: &str = "clif";
 
