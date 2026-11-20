@@ -1548,6 +1548,7 @@ on the CPU device",
     let identity_sums = std::mem::take(&mut image.identity_sums);
     let fusions = std::mem::take(&mut image.fusions);
     let emissions = std::mem::take(&mut image.emissions);
+    let kir_owned = std::mem::take(&mut image.kir_owned);
     let units: Vec<radix_mir::KernelUnit> =
         image.kernels.into_iter().map(|(_, unit)| unit).collect();
     // Row kernels whose launch KIR owns: printed for the opened device's
@@ -1567,6 +1568,9 @@ on the CPU device",
         } else {
             radix_kir::Determinism::Bounded
         };
+        // Every KIR kernel of the session (rows, GEMVs, scans) prints into
+        // one sink: all Metal kernels are one library.
+        let mut sink = super::device::ModuleSink::default();
         let mut kir_units = super::device::kir_row_units(
             &units,
             &emissions,
@@ -1575,6 +1579,7 @@ on the CPU device",
             determinism,
             device,
             gpu_library.as_deref(),
+            &mut sink,
         )
         .map_err(|message| vec![mir_diag(input, message)])?;
         kir_units.absorb(
@@ -1586,6 +1591,7 @@ on the CPU device",
                 determinism,
                 device,
                 gpu_library.as_deref(),
+                &mut sink,
             )
             .map_err(|message| vec![mir_diag(input, message)])?,
         );
@@ -1598,11 +1604,10 @@ on the CPU device",
             &lowered.device_function_metadata,
             determinism,
             device,
+            &mut sink,
         )
         .map_err(|message| vec![mir_diag(input, message)])?;
-        kir_units.units.extend(scans.units);
-        kir_units.refused.extend(scans.refused);
-        kir_units.not_yet.extend(scans.not_yet);
+        kir_units.absorb(scans);
         // Fused attention kernels join them.
         kir_units.absorb(
             super::device::kir_attention_units(
@@ -1613,9 +1618,11 @@ on the CPU device",
                 determinism,
                 device,
                 gpu_library.as_deref(),
+                &mut sink,
             )
             .map_err(|message| vec![mir_diag(input, message)])?,
         );
+        kir_units.modules = sink.finish();
         Some(kir_units)
     } else {
         None
@@ -1637,6 +1644,7 @@ on the CPU device",
         image.artifact,
         units,
         fused_entries,
+        &kir_owned,
         validated.validation().types.as_table(),
         records,
     )
