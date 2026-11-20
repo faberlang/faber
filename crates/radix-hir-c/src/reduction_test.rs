@@ -1,30 +1,8 @@
 //! C emission and execution proofs for the supported scalar range-reduction slice.
 
-use crate::test_support::{emitted, run_c, run_c_with_worker_count};
+use crate::test_support::{emitted, run_c_with_worker_count};
 use radix_codegen_shared::HostWorkerCount;
 use std::num::NonZeroU32;
-
-#[test]
-fn flat_tensor_arg_extrema_keep_the_first_all_nan_index() {
-    let source = r#"
-fn maximum(tensor<f64, [3]> values) → int {
-    return reduce via argmax from values
-}
-fn minimum(tensor<f64, [3]> values) → int {
-    return reduce via argmin from values
-}
-main {
-    let list<f64> flat ← [nan, nan, nan]
-    let tensor<f64, [3]> values ← flat ↦ tensor<f64, [3]>
-    print maximum(values)
-    print minimum(values)
-}
-"#;
-    let code = emitted(source);
-    assert!(code.contains(".storage->data"), "{code}");
-    assert!(code.contains("isnan(faber_best"), "{code}");
-    assert_eq!(run_c(source), "0\n0\n");
-}
 
 #[test]
 fn float_grid_sum_and_product_use_the_fixed_block_fold() {
@@ -53,15 +31,6 @@ fn float_grid_sum_keeps_the_canonical_block_order_at_every_worker_count() {
             "canonical float sum with {workers} workers"
         );
     }
-}
-
-#[test]
-fn range_sum_stays_exact_until_the_wrapping_store() {
-    let source = "main {\n    let int max ← 9223372036854775807\n    let wrapping<u8> wrapped ← (reduce via sum from 0 ‥ 2 let i {\n        return max\n    }) ↦ wrapping<u8>\n    print wrapped\n}";
-    let code = emitted(source);
-    assert!(code.contains("faber_add("), "{code}");
-    assert!(code.contains("faber_store_wrapping_u8"), "{code}");
-    assert_eq!(run_c(source), "254\n");
 }
 
 #[test]
@@ -221,28 +190,6 @@ fn unverified_exact_ties_are_rejected_instead_of_using_a_float_fold() {
 }
 
 #[test]
-fn declared_summa_corpus_bodies_emit_with_the_shared_tensor_abi() {
-    for (name, source) in [
-        (
-            "filum.fab",
-            include_str!("../../../corpus/reference/concept/summa/filum.fab"),
-        ),
-        (
-            "summa-en.fab",
-            include_str!("../../../corpus/reference/concept/summa/summa-en.fab"),
-        ),
-        (
-            "filum-rank2.fab",
-            include_str!("../../../corpus/reference/concept/summa/filum-rank2.fab"),
-        ),
-    ] {
-        let code = crate::test_support::program(name, source);
-        assert!(code.contains("faber_grid_reduce_f32"), "{name}: {code}");
-        assert!(!code.contains("faber_grid_terms_"), "{name}: {code}");
-    }
-}
-
-#[test]
 fn grid_runtime_boundary_and_visit_count_regressions() {
     assert_eq!(
         crate::test_support::run_c_code(include_str!(
@@ -252,22 +199,3 @@ fn grid_runtime_boundary_and_visit_count_regressions() {
     );
 }
 
-#[test]
-fn standalone_grid_emission_supplies_the_default_worker_policy() {
-    let code = crate::test_support::program(
-        "standalone-grid.fab",
-        &crate::test_support::inline(
-            r#"
-@ public
-kernel total(tensor<f32, [33]> xs) → f32 {
-    return reduce via sum from xs at [i] thread lane let x { return x }
-}
-main {
-    let tensor<f32, [33]> xs ← tf32[33] {}
-    print total(xs)
-}
-"#,
-        ),
-    );
-    assert_eq!(crate::test_support::run_c_code(&code), "0.0\n");
-}

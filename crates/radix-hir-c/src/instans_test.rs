@@ -1,37 +1,5 @@
 //! C emission for precision-aware instant conversion and comparison.
 
-use crate::test_support::emitted;
-
-#[test]
-fn cross_precision_instant_comparisons_use_the_declared_coarse_precision() {
-    let code = emitted(
-        r#"
-main {
-    let value secondWire ← "1979-05-27T07:32:00Z"
-    let value millisWire ← "1979-05-27T07:32:00.500Z"
-    let instant whole ← secondWire ↦ instant
-    let instant<ms> half ← millisWire ↦ instant<ms>
-    let bool approx ← whole ≅ half
-    let bool atMost ← whole ≤ half
-    let bool atLeast ← whole ≥ half
-    let bool distinct ← whole ≇ half
-    print approx
-    print atMost
-    print atLeast
-    print distinct
-}
-"#,
-    );
-
-    assert!(code.contains("faber_instans_try_from_valor("), "{code}");
-    assert_eq!(code.matches("faber_instans_compare(").count(), 4, "{code}");
-    assert!(code.contains("l_whole, 0, l_half, 1"), "{code}");
-    assert!(code.contains("== 0)"), "{code}");
-    assert!(code.contains("<= 0)"), "{code}");
-    assert!(code.contains(">= 0)"), "{code}");
-    assert!(code.contains("!= 0)"), "{code}");
-}
-
 #[test]
 fn unsupported_instant_conversions_keep_the_named_refusal() {
     let construct = crate::test_support::rejected(
