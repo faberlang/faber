@@ -696,6 +696,7 @@ fn register_cross_file_defids(
     resolver: &crate::semantic::Resolver,
     libraries: &crate::hir::LibraryRegistry,
 ) {
+    let mut enum_bindings = std::collections::HashMap::new();
     for item in &hir.items {
         let crate::hir::HirItemKind::Import(import) = &item.kind else {
             continue;
@@ -708,6 +709,7 @@ fn register_cross_file_defids(
             for export in resolver.imported_file_type_exports(binding) {
                 let canonical = resolver.imported_export_canonical_name(binding, export.member);
                 r#gen.register_external_def(export.def_id, canonical, binding);
+                enum_bindings.insert(export.def_id, binding);
             }
         }
     }
@@ -718,6 +720,28 @@ fn register_cross_file_defids(
             }
             let canonical = resolver.imported_export_canonical_name(namespace, export.member);
             r#gen.register_named_def(export.def_id, canonical);
+        }
+    }
+    // The variants of every imported enum: a qualified variant pattern or
+    // constructor names a variant def the exporting unit owns.
+    for (enum_def, _, variants) in resolver.imported_file_enums() {
+        let commune: Vec<_> = resolver
+            .commune_fields(enum_def)
+            .iter()
+            .map(|field| field.name)
+            .collect();
+        for variant in variants {
+            let fields = commune
+                .iter()
+                .copied()
+                .chain(variant.fields.iter().map(|field| field.name))
+                .collect();
+            r#gen.register_external_variant(
+                variant.def_id,
+                variant.name,
+                fields,
+                enum_bindings.get(&enum_def).copied(),
+            );
         }
     }
     // A `ns.f(..)` call to an imported failable function: the importing
