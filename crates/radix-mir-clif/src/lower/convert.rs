@@ -435,7 +435,7 @@ pub(crate) enum Seq {
     Retag { tag: i64, capacity: Option<u64> },
     /// A list regrouped at another element width through its bytes, in the
     /// byte order of the conversion's `via` hint; `kind` is the target
-    /// element kind (0 raw bits, 1 unsigned, 2 signed). `from` and `to` are widths in bits.
+    /// element kind (0 raw bits, 1 unsigned, 2 signed, 3 IEEE float). `from` and `to` are widths in bits.
     Rewidth { from: u32, to: u32, kind: i64 },
     /// A list of bytes read as one scalar in the byte order of the
     /// conversion's `via` hint; the list must hold exactly `bytes` bytes.
@@ -888,10 +888,22 @@ fn bits_cell(table: &TypeTable, id: TypeId) -> Option<(u32, i64)> {
     })
 }
 
+/// A regrouped element's width in bits and kind: [`bits_cell`]'s kinds, plus a 64-bit unsigned
+/// (kind 1, tagged as a `u64` cell) and the IEEE floats (kind 3). Only a target element may be
+/// one of these extras: a read of their cells would not give back the byte pattern.
+fn bits_target_cell(table: &TypeTable, id: TypeId) -> Option<(u32, i64)> {
+    match resolve(table, id) {
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64) => Some((64, 1)),
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => Some((32, 3)),
+        Type::SizedNumeric(Primitive::Fractus, NumericWidth::F64) => Some((64, 3)),
+        _ => bits_cell(table, id),
+    }
+}
+
 /// A width change between element kinds where one side is raw bits.
 fn rewidth(table: &TypeTable, source: TypeId, target_element: TypeId) -> Option<Seq> {
     let (from, from_kind) = bits_cell(table, list_element(table, source)?)?;
-    let (to, kind) = bits_cell(table, target_element)?;
+    let (to, kind) = bits_target_cell(table, target_element)?;
     (from != to && (from_kind == 0 || kind == 0)).then_some(Seq::Rewidth { from, to, kind })
 }
 

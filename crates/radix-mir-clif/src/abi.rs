@@ -1033,7 +1033,7 @@ pub const LIST_TO_SET: RuntimeSymbol = RuntimeSymbol {
 /// the byte string they spell: (list, from bits, to bits, flags) -> list, or
 /// null when the bytes do not divide into whole target elements. Flag 1 is
 /// big-endian; bits 1 and 2 give the target kind (0 raw bits, 1 unsigned, 2
-/// signed). Both widths must be one of 8, 16, 32 or 64; invalid widths can panic
+/// signed, 3 IEEE float at 32 or 64 bits). Both widths must be one of 8, 16, 32 or 64; invalid widths can panic
 /// inside the runtime rather than produce a conversion refusal.
 pub const LIST_REWIDTH: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_rewidth",
