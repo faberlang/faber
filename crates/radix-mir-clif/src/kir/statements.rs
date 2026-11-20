@@ -148,9 +148,17 @@ impl Lane<'_, '_> {
                         "a fault detail value (the CPU status record has no word for it)",
                     ));
                 }
-                let code = self.b.ins().iconst(types::I64, i64::from(record.code));
-                self.b.def_var(self.detail, code);
-                self.b.ins().jump(self.recoverable, &[]);
+                // A fatal class has no recoverable site: it ends the chunk as the same
+                // fatal status an implicit bounds or arithmetic check does.
+                if record.code == radix_kir::FAULT_FATAL_BOUNDS {
+                    self.b.ins().jump(self.fatal_bounds, &[]);
+                } else if record.code == radix_kir::FAULT_FATAL_ARITHMETIC {
+                    self.b.ins().jump(self.fatal_arith, &[]);
+                } else {
+                    let code = self.b.ins().iconst(types::I64, i64::from(record.code));
+                    self.b.def_var(self.detail, code);
+                    self.b.ins().jump(self.recoverable, &[]);
+                }
                 self.after_exit();
             }
             Stmt::Barrier => return Err(unsupported("barriers")),
