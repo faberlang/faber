@@ -765,8 +765,18 @@ impl Emitter<'_> {
                 Operand::new(format!("faber_bits_read_i64({})", value.text), Value::Int)
             }
             (Value::Int | Value::Exact, Ty::Sized(width)) if matches!(source_class, Some(Ty::Bits(bits)) if int_width_for_class(Ty::Sized(width)) == Some(bits_width(bits))) => {
+                // The read returns the width's own C type; the carrier is the wide one.
+                let carrier = if matches!(Value::from(class), Value::Exact) {
+                    "faber_i128"
+                } else {
+                    "int64_t"
+                };
                 Operand::new(
-                    format!("faber_bits_read_{}({})", width.marker(), value.text),
+                    format!(
+                        "(({carrier})faber_bits_read_{}({}))",
+                        width.marker(),
+                        value.text
+                    ),
                     Value::from(class),
                 )
             }
