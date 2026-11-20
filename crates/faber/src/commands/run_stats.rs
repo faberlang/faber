@@ -297,6 +297,29 @@ pub(crate) struct DeviceKirMetadata {
     /// body.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) not_yet: Vec<DeviceKirNotYetMetadata>,
+    /// Session launches the stages of KIR calls made: a call launches one per stage of its
+    /// class program. With each old-path row's `launches`, this covers `runtime.launch_count`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) stage_launches: u64,
+    /// Kernel calls whose launch was not KIR's: the entry, the device, the calls, the session
+    /// launches they made and why. A kernel on the existing body because KIR declined its
+    /// form also appears in `not_yet`; this list covers every other way to an older body.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) old_path: Vec<DeviceOldPathMetadata>,
+}
+
+/// Calls of one kernel whose launch ran an older body instead of a KIR class program.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeviceOldPathMetadata {
+    pub(crate) entry: String,
+    pub(crate) target: String,
+    /// Kernel calls that ran the older body.
+    pub(crate) calls: u64,
+    /// Session launches those calls made; one call can make several (stages) or none (a
+    /// reduction fused into its producer's launch).
+    pub(crate) launches: u64,
+    pub(crate) reason: String,
 }
 
 /// Calls of one kernel that KIR launched through one class program.
@@ -321,7 +344,10 @@ impl DeviceKirMetadata {
     /// The block of a receipt, or `None` when it had no KIR launch and no
     /// not-yet-lowered row kernel.
     fn from_receipt(receipt: &faber_cli::package::mir::DeviceRunReceipt) -> Option<Self> {
-        if receipt.kir_launches.is_empty() && receipt.kir_not_yet.is_empty() {
+        if receipt.kir_launches.is_empty()
+            && receipt.kir_not_yet.is_empty()
+            && receipt.old_path.is_empty()
+        {
             return None;
         }
         Some(Self {
@@ -341,6 +367,18 @@ impl DeviceKirMetadata {
                 .map(|row| DeviceKirNotYetMetadata {
                     entry: row.entry.clone(),
                     form: row.form.clone(),
+                })
+                .collect(),
+            stage_launches: receipt.kir_stage_launches,
+            old_path: receipt
+                .old_path
+                .iter()
+                .map(|row| DeviceOldPathMetadata {
+                    entry: row.entry.clone(),
+                    target: row.target.clone(),
+                    calls: row.calls,
+                    launches: row.launches,
+                    reason: row.reason.clone(),
                 })
                 .collect(),
         })

@@ -4852,6 +4852,8 @@ fn emit_jit_device_stats(
         span_avoidable: Vec::new(),
         kir_launches: crate::package::mir::kir_launches(&receipt),
         kir_not_yet: crate::package::mir::kir_not_yet(&receipt),
+        kir_stage_launches: receipt.kir_stage_launches,
+        old_path: crate::package::mir::old_path(&receipt),
     };
     reporter(device_receipt, None, exit);
 }

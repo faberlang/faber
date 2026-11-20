@@ -1493,9 +1493,37 @@ fn the_kir_launch_block_round_trips() {
             calls: 2,
         }],
         not_yet: Vec::new(),
+        stage_launches: 0,
+        old_path: Vec::new(),
     };
     let text = serde_json::to_string(&kir).unwrap();
     assert!(!text.contains("not_yet"), "{text}");
+    assert!(!text.contains("old_path"), "{text}");
+    assert!(!text.contains("stage_launches"), "{text}");
     let back: run_stats::DeviceKirMetadata = serde_json::from_str(&text).unwrap();
     assert_eq!(back, kir);
+}
+
+/// The old-path rows round-trip beside the KIR launches, and a block written before they
+/// existed still reads.
+#[test]
+fn the_old_path_rows_round_trip() {
+    let kir = run_stats::DeviceKirMetadata {
+        launches: Vec::new(),
+        not_yet: Vec::new(),
+        stage_launches: 3,
+        old_path: vec![run_stats::DeviceOldPathMetadata {
+            entry: "k0".into(),
+            target: "cpu".into(),
+            calls: 4,
+            launches: 4,
+            reason: "the CPU device runs matrix product kernels on their native body".into(),
+        }],
+    };
+    let text = serde_json::to_string(&kir).unwrap();
+    let back: run_stats::DeviceKirMetadata = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, kir);
+    let before: run_stats::DeviceKirMetadata =
+        serde_json::from_str(r#"{"launches":[]}"#).unwrap();
+    assert!(before.old_path.is_empty() && before.stage_launches == 0);
 }
