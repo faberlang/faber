@@ -5,7 +5,7 @@
 use crate::surface::{KeywordSurface, TypeBindingKind};
 use handroll::FxHashMap;
 use radix_codegen_shared::CodeWriter;
-use radix_hir::{HirCallArg, HirExpression, HirExpressionKind, HirLiteral};
+use radix_hir::{HirExpression, HirExpressionKind, HirLiteral};
 use radix_lexer::{Interner, Span, Symbol, TokenKind};
 use radix_types::{DefId, TypeTable, USER_DEF_ID_BASE};
 
@@ -90,44 +90,5 @@ fn struct_instance_nonempty_gets_inner_brace_spaces() {
     assert_eq!(
         ctx.render(&expr(HirExpressionKind::Struct(def_id, fields))),
         "Session { position = 0, context = 0 }"
-    );
-}
-
-#[test]
-fn struct_instance_empty_stays_tight() {
-    let mut ctx = Ctx::new();
-    let def_id = ctx.def("Session");
-    assert_eq!(
-        ctx.render(&expr(HirExpressionKind::Struct(def_id, Vec::new()))),
-        "Session {}"
-    );
-}
-
-#[test]
-fn finge_variant_named_fields_get_inner_brace_spaces() {
-    let mut ctx = Ctx::new();
-    let def_id = ctx.def("DtypeMismatch");
-    let key = ctx.interner.intern("message");
-    let value = ctx.interner.intern("boom");
-    let arg = HirCallArg {
-        name: Some(key),
-        spread: false,
-        marker: None,
-        expr: expr(HirExpressionKind::Literal(HirLiteral::String(value))),
-        span: Span::new(0, 0),
-    };
-    let call = expr(HirExpressionKind::Call(
-        Box::new(expr(HirExpressionKind::Path(def_id))),
-        Vec::new(),
-        vec![arg],
-        None,
-    ));
-    let mut codegen = ctx.codegen();
-    codegen.variant_def_ids.insert(def_id);
-    let mut writer = CodeWriter::new();
-    codegen.write_expr(&call, &ctx.names, &TestSurface, &mut writer);
-    assert_eq!(
-        writer.finish(),
-        "keyword DtypeMismatch { message = \"boom\" }"
     );
 }

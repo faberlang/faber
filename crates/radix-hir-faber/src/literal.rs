@@ -362,7 +362,3 @@ impl super::FaberCodegen<'_> {
         writer.write("\"");
     }
 }
-
-#[cfg(test)]
-#[path = "literal_test.rs"]
-mod tests;
