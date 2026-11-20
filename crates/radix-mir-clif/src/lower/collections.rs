@@ -29,6 +29,9 @@ impl FunctionLower<'_, '_> {
         let MirAggregateFields::Ordered(items) = &aggregate.fields else {
             return Err(Decline::new("list fields"));
         };
+        if aggregate.kind == MirAggregateKind::Matrix {
+            self.matrix_construct_cells(aggregate.ty, items)?;
+        }
         let list = self
             .call_runtime(&abi::LIST_NEW, &[])?
             .ok_or_else(|| Decline::new("list new result"))?;

@@ -3,7 +3,8 @@
 //! conversions need a carrier here. Unlike tensors these values need no device session.
 
 use super::{
-    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirConversion, MirOperand, MirPlace,
+    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirAggregateItem, MirConversion,
+    MirOperand, MirPlace,
     MirType, Rep, Type, TypeId, TypeTable, Value, abi, resolve, types,
 };
 
@@ -45,6 +46,26 @@ pub(crate) fn matrix_conversion(table: &TypeTable, source: TypeId, target: TypeI
 }
 
 impl FunctionLower<'_, '_> {
+    /// A matrix literal carries exactly one operand per cell of its literal shape; a
+    /// different count would build a list the cell projections index out of bounds.
+    pub(super) fn matrix_construct_cells(
+        &self,
+        ty: MirType,
+        items: &[MirAggregateItem],
+    ) -> Lowered<()> {
+        let (rows, columns) = shape(self.state.input.types, ty.semantic_id())
+            .ok_or_else(|| Decline::new("nonliteral matrix shape"))?;
+        let cells = usize::from(rows) * usize::from(columns);
+        if items.len() != cells
+            || items
+                .iter()
+                .any(|item| !matches!(item, MirAggregateItem::Operand(_)))
+        {
+            return Err(Decline::new("matrix construct cell count"));
+        }
+        Ok(())
+    }
+
     /// Resolve a validated literal cell into its row-major list offset.
     pub(super) fn matrix_cell_index(&mut self, ty: MirType, row: u8, column: u8) -> Lowered<Value> {
         let (rows, columns) = shape(self.state.input.types, ty.semantic_id())
