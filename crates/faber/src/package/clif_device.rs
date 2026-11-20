@@ -2264,7 +2264,7 @@ unsafe extern "C" fn tensor_create_lanes(
         )));
         let count = tensor_shape_element_count(&shape)
             .unwrap_or_else(|| trap(arena, ERR_ELEMENT_COUNT_OVERFLOW));
-        match tensor_value_kind(vec![fill; count], None, shape, Span::default()) {
+        match tensor_value_kind(fill.repeated_stores(count), None, shape, Span::default()) {
             Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
             Ok(_) => trap(arena, "tensor create result carrier"),
             Err(error) => trap(arena, &error.message),

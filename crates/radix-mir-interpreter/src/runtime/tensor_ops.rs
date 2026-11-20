@@ -311,14 +311,19 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     Ok(fill_data
                         .iter()
                         .flat_map(|v| std::iter::repeat_n(v, repeats))
-                        .cloned()
+                        .map(|v| v.clone().copied_register_class())
                         .collect())
                 } else {
                     // Other shapes tile the whole block, without a suffix-shape check.
-                    Ok(fill_data.iter().cycle().take(count).cloned().collect())
+                    Ok(fill_data
+                        .iter()
+                        .cycle()
+                        .take(count)
+                        .map(|v| v.clone().copied_register_class())
+                        .collect())
                 }
             }
-            _ => Ok(vec![value; count]),
+            _ => Ok(value.repeated_stores(count)),
         }
     }
 
@@ -336,7 +341,13 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         let fill = self.eval_operand(fill, span)?;
         let count = tensor_element_count(&shape, span)?;
         let element = self.tensor_element_type(return_ty);
-        tensor_value_typed(self.types, vec![fill; count], element, shape, span)
+        tensor_value_typed(
+            self.types,
+            fill.repeated_stores(count),
+            element,
+            shape,
+            span,
+        )
     }
 
     /// Construct from a list with exact count, or pad with an explicit fill operand. Literal result

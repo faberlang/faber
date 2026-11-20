@@ -1073,14 +1073,15 @@ impl FunctionLower<'_, '_> {
             }
             other => other,
         };
-        let computed = if place.projections.is_empty()
-            && matches!(
-                resolve(
-                    self.state.input.types,
-                    self.place_type(place)?.semantic_id()
-                ),
-                Type::Vector(..) | Type::Matrix(..)
-            ) {
+        // A register-class vector or matrix is stored by copy into any place of its type
+        // (a local, a list element, a genus field), so two slots never share lanes.
+        let computed = if matches!(
+            resolve(
+                self.state.input.types,
+                self.place_type(place)?.semantic_id()
+            ),
+            Type::Vector(..) | Type::Matrix(..)
+        ) {
             let Some(value) = computed else {
                 return Err(Decline::new("unit vector assignment"));
             };

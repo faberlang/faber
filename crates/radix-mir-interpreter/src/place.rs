@@ -217,6 +217,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         assigned: Value,
         span: Span,
     ) -> Result<Value, RunnerError> {
+        // An element, field or entry store owns its storage: a register-class vector or matrix
+        // is copied, so two slots never share lanes. Scalars pass through untouched.
+        let assigned = assigned.copied_register_class();
         match projection {
             // A proven list element write: the checker showed
             // `0 <= index < live length`, so the slot is written without the
