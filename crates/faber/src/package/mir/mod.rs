@@ -1449,7 +1449,32 @@ on the CPU device",
         })
         .collect();
     // The CPU lane image must resolve before the session compiles its token.
+    #[cfg(all(feature = "device", feature = "mir-clif"))]
+    let mut cpu_kir_units: Option<super::device::KirRowUnits> = None;
     if let Some(cpu) = &image.cpu {
+        // Row kernels whose launch KIR owns run through the Cranelift KIR printer's class
+        // programs: compiled into the image here, so the refusal check below sees them served.
+        #[cfg(all(feature = "device", feature = "mir-clif"))]
+        {
+            let units: Vec<radix_mir::KernelUnit> =
+                image.kernels.iter().map(|(_, unit)| unit.clone()).collect();
+            cpu_kir_units = Some(
+                super::device::cpu_row_units(
+                    &units,
+                    &image.emissions,
+                    validated.validation().types.as_table(),
+                    &lowered.device_function_metadata,
+                    if deterministic_kernels {
+                        radix_kir::Determinism::Deterministic
+                    } else {
+                        radix_kir::Determinism::Bounded
+                    },
+                    device.clone(),
+                    cpu,
+                )
+                .map_err(|message| vec![mir_diag(input, message)])?,
+            );
+        }
         // The CPU device runs lane kernels only natively: a kernel without a native executor is
         // refused by name before the session runs (operator rule, 2026-11-10: no interpreted lane
         // fallback).
@@ -1657,6 +1682,10 @@ on the CPU device",
     #[cfg(all(feature = "device", any(feature = "mir-metal", feature = "mir-llvm")))]
     if let Some(kir_units) = kir_units {
         dispatcher.borrow_mut().set_kir_units(kir_units);
+    }
+    #[cfg(all(feature = "device", feature = "mir-clif"))]
+    if let Some(units) = cpu_kir_units {
+        dispatcher.borrow_mut().set_kir_units(units);
     }
     if matches!(
         backend,
