@@ -43,7 +43,6 @@ fn every_host_fallback_has_a_distinct_one_line_detail() {
         HostFallback::JitDeclined("runtime call X\nmore".to_owned()),
         HostFallback::KernelHostDeclined("provider call Y".to_owned()),
         HostFallback::Unrequested,
-        HostFallback::Tests,
         HostFallback::Script,
         HostFallback::FmirImage,
     ];
@@ -70,7 +69,6 @@ fn every_host_route_to_the_interpreter_is_refused_with_reference_guidance() {
         HostFallback::JitDeclined("optional parameter omission".to_owned()),
         HostFallback::KernelHostDeclined("unsupported host call".to_owned()),
         HostFallback::Unrequested,
-        HostFallback::Tests,
         HostFallback::Script,
         HostFallback::FmirImage,
     ] {

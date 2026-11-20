@@ -189,7 +189,7 @@ locale = "en"
 
 +++ faber
 main { print 1 }'                    # one-liner through the runner (reads en unless the frontmatter says otherwise)
-faber test --device interpreter <file-or-package>  # test cases on the runner (`--device interpreter` required): a file's `+++ faber test` section, test-only `.fab` files, and `.proba` files alike
+faber test <file-or-package>       # test cases on the Cranelift JIT, one process per case: a file's `+++ faber test` section, test-only `.fab` files, and `.proba` files alike; `--device cpu` runs kernels on a CPU device session
 faber parse <file>                   # parse-only AST JSON (`faber lex|hir|mir|emit` likewise)
 faber init <dir>                     # scaffold: faber.toml ([package], [paths], [build] kind = "bin") + src/main.fab
 faber doctor                         # resolved library home and per-library availability (`norma:*` is embedded in the binary)
@@ -218,7 +218,7 @@ faber run <package> --device cpu --threads 4   # package kernels on CPU workers 
 faber check <package> --device cpu|metal|cuda  # build the device image without running; INFO001 placement advice, not an error
 faber run <package> --safe                     # lower every kernel to the default tier (also `build --safe`, `[device] safe = true`)
 faber run <package>                            # never falls back: a run that would land on the MIR interpreter (JIT decline, `--stats` on a kernel-free program, `--shuffle-seed`, archive, `--cluster`) is refused with `ENGINE001`, a CPU kernel without a native executor with `ENGINE002` (exit 69); `--device interpreter` is the interpreter by request
-faber test <package> --device interpreter         # tests run on the MIR interpreter, so `--device interpreter` is required (refused with `ENGINE001` otherwise); `--only-in <environment>`; `--solum-in` is retired
+faber test <package>                            # every case runs on the Cranelift JIT in its own process; a case the JIT declines is blocked by name, never passed; `--device interpreter` and the GPU devices are refused; `--test-timeout <s>` kills an overrun case; `--only-in <environment>`; `--solum-in` is retired
 faber --device interpreter -c '<source>'          # command strings and `faber repl --device interpreter` run only on the interpreter and require it
 ```
 

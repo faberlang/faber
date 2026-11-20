@@ -84,7 +84,6 @@ fn success_and_warnings_alone_exit_zero() {
     assert_eq!(code, Some(0), "a warning alone is success:\n{stderr}");
 }
 
-#[cfg(feature = "interpreter")]
 #[test]
 fn source_with_error_diagnostics_exits_65_on_every_source_command() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -92,8 +91,7 @@ fn source_with_error_diagnostics_exits_65_on_every_source_command() {
     let mut commands = vec![
         vec!["check", &bad],
         vec!["run", &bad],
-        // Tests run on the MIR interpreter, which `faber test` must be asked for by name.
-        vec!["test", "--device", "interpreter", &bad],
+        vec!["test", &bad],
         vec!["format", &bad],
         vec!["verify", &bad],
     ];
@@ -115,7 +113,6 @@ fn source_with_error_diagnostics_exits_65_on_every_source_command() {
     }
 }
 
-#[cfg(feature = "interpreter")]
 #[test]
 fn package_source_errors_exit_65() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -125,7 +122,7 @@ fn package_source_errors_exit_65() {
         &["check"][..],
         &["build"][..],
         &["run"][..],
-        &["test", "--device", "interpreter"][..],
+        &["test"][..],
     ] {
         let mut args = command.to_vec();
         args.push(root);
@@ -178,7 +175,6 @@ fn help_and_version_still_exit_zero() {
     }
 }
 
-#[cfg(feature = "interpreter")]
 #[test]
 fn bad_manifest_key_exits_78() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -193,7 +189,7 @@ fn bad_manifest_key_exits_78() {
         &["check"][..],
         &["build"][..],
         &["run"][..],
-        &["test", "--device", "interpreter"][..],
+        &["test"][..],
     ] {
         let mut args = command.to_vec();
         args.push(root);

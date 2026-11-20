@@ -887,8 +887,20 @@ fn has_reachable_kernels(validated: &radix_mir::ValidatedMir<'_>) -> bool {
 
 /// Whether kernel-free MIR constructs a tensor that needs the host bridge.
 fn has_host_tensors(validated: &radix_mir::ValidatedMir<'_>) -> bool {
+    has_host_tensors_in(validated, None)
+}
+
+/// [`has_host_tensors`] restricted to the functions in `reachable`, or the whole program for
+/// `None`: a test case needs the bridge only for tensors its own body can reach.
+fn has_host_tensors_in(
+    validated: &radix_mir::ValidatedMir<'_>,
+    reachable: Option<&handroll::FxHashSet<MirFunctionId>>,
+) -> bool {
     let types = validated.validation().types.as_table();
     validated.program().functions.iter().any(|function| {
+        if reachable.is_some_and(|set| !set.contains(&function.id)) {
+            return false;
+        }
         let tensor_parameter = function.params.iter().any(|parameter| {
             matches!(
                 types.get(parameter.ty.semantic_id()),
@@ -1062,6 +1074,150 @@ fn run_bound_cli_host(
     }
     // `run_image` never returns, so no `Ran` outcome is ever built.
     run_device_image(&image, args)
+}
+
+/// How a `faber test` case reaches device work from its forked child.
+pub enum CaseDeviceSession<'a, 'mir> {
+    /// No device session. A kernel call is refused by name; tensors run over the host bridge.
+    Absent,
+    /// A fresh CPU device session per case, built over the linked test package: the same session
+    /// and dispatcher `faber run --device cpu` opens, so kernels launch on its workers.
+    Cpu {
+        /// Package path, used as diagnostic context for admission and image construction.
+        input: &'a Path,
+        /// The linked package lowering the session's device image is built from.
+        lowered: &'a radix::module::mir::LoweredMirUnit<'mir>,
+        /// Worker count; `None` takes the runtime default.
+        workers: Option<std::num::NonZeroU32>,
+    },
+}
+
+/// The forked child's work for one `faber test` case: build the JIT image that enters `function`
+/// and run it, or end the process refusing by name. Never returns.
+///
+/// Only what `function` reaches decides the route. A body with no kernels and no host tensors
+/// takes the plain host JIT. Host tensors run over the bridge with no session. Kernels dispatch
+/// through the CPU session when one is supplied, and are refused by name when it is not.
+pub fn run_test_case(
+    validated: &radix_mir::ValidatedMir<'_>,
+    interner: &radix::module::lexer::Interner,
+    function: MirFunctionId,
+    session: &CaseDeviceSession<'_, '_>,
+) -> Infallible {
+    super::clif_cases::run_image_or_refuse(|| {
+        emit_test_case(validated, interner, function, session)
+    })
+}
+
+/// Choose the route for one case's reachable body and emit its image; see [`run_test_case`].
+fn emit_test_case(
+    validated: &radix_mir::ValidatedMir<'_>,
+    interner: &radix::module::lexer::Interner,
+    function: MirFunctionId,
+    session: &CaseDeviceSession<'_, '_>,
+) -> Result<radix_mir_clif::JitProgram, String> {
+    let program = validated.program();
+    let reachable = radix_mir_clif::capability::reachable_from(program, Some(function));
+    let has_kernels = program.functions.iter().any(|candidate| {
+        reachable.contains(&candidate.id)
+            && candidate.shader_stage == Some(radix_mir::MirKernelShaderStage::Compute)
+    });
+    let tensors = has_host_tensors_in(validated, Some(&reachable));
+    // A native effect leaf the JIT's runtime does not serve is a target-capability refusal, named
+    // as `faber run` names it, not a failure when the body reaches the leaf.
+    let routes =
+        radix_mir_clif::capability::sermo_opened_routes_in(validated, interner, Some(&reachable));
+    radix_codegen_shared::reject_unsupported_leaf(&routes, radix::module::codegen::Target::MirClif)
+        .map_err(|error| error.message)?;
+    let mut symbols = faber_rt_clif::runtime_symbols();
+    let refusal = |error: radix_mir_clif::ClifError| error.message;
+    if !has_kernels && !tensors {
+        return radix_mir_clif::emit_jit_function(validated, interner, &symbols, None, function)
+            .map_err(refusal);
+    }
+    symbols.extend(bridge_symbols());
+    let rendering = FailureRendering {
+        mode: radix::services::DiagnosticMode::Diagnostics,
+        pack: None,
+    };
+    // A session is for authored kernels. Elementwise tensor operations also lower to compute
+    // functions, but the bridge serves them on the host with no session, as `faber run` does.
+    let session_kernels = match session {
+        CaseDeviceSession::Cpu {
+            input,
+            lowered,
+            workers,
+        } if has_kernels && crate::package::mir::lowered_declares_kernels(lowered) => {
+            Some((input, lowered, workers))
+        }
+        _ => None,
+    };
+    let Some((input, lowered, workers)) = session_kernels else {
+        // Host tensors over the bridge with no session; a kernel call stays a named refusal.
+        install_host_tensors(Vec::new(), PathBuf::new(), rendering);
+        return radix_mir_clif::emit_jit_function(
+            validated,
+            interner,
+            &symbols,
+            Some(&radix_mir_clif::capability::DeviceRoute::default()),
+            function,
+        )
+        .map_err(refusal);
+    };
+    let diagnostics_text = |diagnostics: Vec<Diagnostic>| {
+        diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.message.clone())
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let workers = workers.or_else(crate::package::mir::default_cpu_workers);
+    let shape = CpuDeviceShape {
+        workers,
+        partitions: std::num::NonZeroU32::MIN,
+    };
+    let mut registry = crate::package::mir::cpu_device_registry(workers);
+    let admitted = crate::package::mir::open_device_session(
+        input,
+        DeviceSelection::Cpu,
+        &mut registry,
+        shape,
+    )
+    .map_err(diagnostics_text)?;
+    let dispatcher = crate::package::mir::session_dispatcher(input, admitted, lowered, validated)
+        .map_err(diagnostics_text)?;
+    let targets = dispatcher
+        .dispatcher
+        .borrow()
+        .dispatch_targets()
+        .into_iter()
+        .collect::<handroll::FxHashSet<_>>();
+    let declined = dispatcher
+        .dispatcher
+        .borrow()
+        .declined()
+        .into_iter()
+        .collect::<handroll::FxHashMap<_, _>>();
+    let device_route = radix_mir_clif::capability::DeviceRoute {
+        dispatch_targets: targets.clone(),
+        declined,
+    };
+    let specs = DispatchValueSpecs {
+        genus: genus_cell_specs(validated, &targets),
+        vectors: vector_param_specs(validated, &targets),
+    };
+    install(
+        Rc::clone(&dispatcher.dispatcher),
+        Vec::new(),
+        false,
+        input.to_path_buf(),
+        rendering,
+        None,
+        specs,
+        JitBuildPhases::default(),
+    );
+    radix_mir_clif::emit_jit_function(validated, interner, &symbols, Some(&device_route), function)
+        .map_err(refusal)
 }
 
 /// Render one Cranelift emission refusal with the driver's codegen envelope.

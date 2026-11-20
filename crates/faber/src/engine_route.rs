@@ -69,8 +69,6 @@ pub enum HostFallback {
     KernelHostDeclined(String),
     /// A route reached the MIR interpreter without `--device interpreter` (the execution gate).
     Unrequested,
-    /// `faber test` runs every test on the MIR interpreter.
-    Tests,
     /// `faber -c` and `faber repl` evaluate source on the MIR interpreter.
     Script,
     /// A built FMIR image runs on the MIR interpreter.
@@ -111,7 +109,6 @@ impl HostFallback {
                 "this route reached the MIR interpreter, which only an explicit request may use"
                     .to_owned()
             }
-            Self::Tests => "faber test runs every test on the MIR interpreter".to_owned(),
             Self::Script => "command strings and the REPL run on the MIR interpreter".to_owned(),
             Self::FmirImage => "FMIR images run on the MIR interpreter".to_owned(),
         }

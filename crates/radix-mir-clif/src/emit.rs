@@ -144,7 +144,8 @@ fn prepare(
     let program = validated.program();
     let types = validated.validation().types.as_table();
     // Use explicit-entry selection, not the naming API's fallback to an arbitrary unit function:
-    // a library with no synthetic entry must not execute one of its ordinary functions.
+    // a library with no synthetic entry must not execute one of its ordinary functions. A caller
+    // that runs a chosen function (a test case) names it, and only what it reaches is classified.
     let entry = explicit_entry.or_else(|| {
         MirNames::new(program, types, interner)
             .explicit_entry_function()
@@ -362,7 +363,7 @@ pub fn emit_jit(
     interner: &Interner,
     runtime: &[(&str, *const u8)],
 ) -> Result<JitProgram, ClifError> {
-    emit_jit_inner(validated, interner, runtime, None)
+    emit_jit_inner(validated, interner, runtime, None, None)
 }
 
 /// [`emit_jit`] with an embedder-installed device-session route.
@@ -383,7 +384,28 @@ pub fn emit_jit_with_device(
     runtime: &[(&str, *const u8)],
     device: &DeviceRoute,
 ) -> Result<JitProgram, ClifError> {
-    emit_jit_inner(validated, interner, runtime, Some(device))
+    emit_jit_inner(validated, interner, runtime, Some(device), None)
+}
+
+/// [`emit_jit`] (or [`emit_jit_with_device`] when `device` is given) with `function` as the entry
+/// instead of the program's synthetic entry.
+///
+/// `function` must be parameterless with the program-entry return convention (unit or integer
+/// status). Only what it reaches is classified and lowered, so a refusal names a shape that
+/// function can actually execute; the rest of the program is not examined. This is how a test
+/// case runs: each case is one image entered at its own body.
+///
+/// # Errors
+///
+/// As [`emit_jit`]; a function that is missing or takes parameters declines by name.
+pub fn emit_jit_function(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    runtime: &[(&str, *const u8)],
+    device: Option<&DeviceRoute>,
+    function: radix_mir::MirFunctionId,
+) -> Result<JitProgram, ClifError> {
+    emit_jit_inner(validated, interner, runtime, device, Some(function))
 }
 
 /// Shared JIT emission over an optional device route; see the public entries above.
@@ -392,8 +414,9 @@ fn emit_jit_inner(
     interner: &Interner,
     runtime: &[(&str, *const u8)],
     device: Option<&DeviceRoute>,
+    entry_override: Option<radix_mir::MirFunctionId>,
 ) -> Result<JitProgram, ClifError> {
-    let prepared = prepare(validated, interner, device, false, None)?;
+    let prepared = prepare(validated, interner, device, false, entry_override)?;
     // Lowering consumes borrowed metadata synchronously; the finished image owns its emitted
     // code and data, so these preparation-owned types and strings need not escape this call.
     let input = ProgramInput {

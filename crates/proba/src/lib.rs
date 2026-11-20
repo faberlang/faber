@@ -1,37 +1,23 @@
-//! Inventory, selection, and MIR-interpreter execution of Faber `proba` cases.
+//! Inventory, selection, planning, and reporting of Faber `proba` cases.
 //!
-//! Available with the `runner` feature. HIR test metadata becomes an owned inventory;
-//! selected synthetic test functions run through `radix_mir_interpreter` and produce report rows
-//! with captured console output and optional measurements. Parsing and semantic analysis belong
-//! to the module/program layers, HIR-to-MIR lowering to `radix_mir_lower`, and MIR validation
-//! to `radix_mir`. Package discovery/linking, CLI rendering, and exit status live outside this
-//! crate; no code-generation backend or Cargo test harness is involved in case execution.
+//! HIR test metadata becomes an owned inventory. Selected cases are handed, one attempt at a time,
+//! to a [`CaseExecutor`] supplied by the product layer, and each attempt's outcome becomes a report
+//! row with captured console output. This crate runs no code itself: parsing and semantic analysis
+//! belong to the module/program layers, lowering and validation to the MIR crates, and execution to
+//! the executor (`faber test` runs each case on the Cranelift JIT in its own process). Package
+//! discovery/linking, CLI rendering, and exit status live outside this crate.
 //!
-//! Inventory requires the HIR's matching interner, not necessarily a fully analyzed module.
-//! Execution instead requires coherent analyzed state or a `ValidatedMir` token carrying its
-//! program and context. Single-module lookup uses original source `DefId`s; linked execution
-//! requires the caller's `(module path, original DefId)` to MIR-function map. Inventory and
-//! execution borrow compiler data without modifying it and preserve the supplied case order.
+//! Inventory requires the HIR's matching interner, not necessarily a fully analyzed module. Case
+//! order is preserved.
 //!
-//! Frontend and lowering failures return `RunSourceError` before any case runs. Per-case
-//! capability gaps and missing identities are blocked; invalid execution modifiers, wall-clock
-//! timeouts, and step-budget stops fail closed. Strict expected failures invert ordinary runner
-//! failures, not blocked, timeout, or step-budget outcomes. Source skips remain skips even when
-//! `include_ignored` is enabled. Repetitions produce one row, retaining only the last attempted
-//! execution's output and measurements.
+//! Invalid execution modifiers and wall-clock timeouts fail closed. An attempt the executor
+//! refuses to run (a shape the backend declines, a missing function) is blocked, never passed.
+//! Strict expected failures invert ordinary body failures, not blocked or timed-out attempts.
+//! Source skips remain skips even when `include_ignored` is enabled. Repetitions produce one row,
+//! retaining only the last attempted execution's output.
 //!
-//! Runner output is buffered, not printed or rendered as compiler diagnostics here. Buffering
-//! is not a sandbox: native routes and dispatchers may perform filesystem, process, or other
-//! external effects, which are not rolled back. Each attempt resets shared runner execution
-//! state; runner calls temporarily silence the process panic hook while catching unwinds.
-//! The hook mutex coordinates only this crate's hook replacements; callers must coordinate
-//! concurrent executions, shared-state users, and other hook changes, and avoid reentry.
-//! Step budgets and optional wall-clock deadlines are cooperative runner limits, not a hard
-//! bound on blocking host/device work. Source analysis may read imports through the program
-//! layer. See `faber`'s test command for product orchestration and `radix_mir_interpreter::Host`
-//! for the execution-effect boundary.
-
-#![cfg(feature = "interpreter")]
+//! Executor output is captured, not printed or rendered as compiler diagnostics here. Capture is
+//! not a sandbox: a body may perform filesystem, process, or other external effects.
 
 #[cfg(test)]
 #[path = "mod_test.rs"]
@@ -39,54 +25,8 @@ mod tests;
 
 use radix::hir::{DefId, HirItemKind, HirModule, HirTestMetadata, HirTestModifier};
 use radix::lexer::Interner;
-use radix::mir::{
-    BufferHost, KernelLowering, MirFunctionId, MirLoweringOptions, RunSourceError, RunnerError,
-    RunnerKernelPolicy, RunnerStats, ValidatedMir, lower_analyzed_unit, reset_execution_state,
-    run_function_with_limits_and_kernel_policy,
-    run_function_with_stats_and_limits_and_kernel_policy,
-};
-use radix::module::{AnalyzedModule, Session};
-use radix::program::analyze_prepared_program_name;
-use radix_mir_interpreter::kernel_dispatch::ResidencyHook;
-use radix_mir_interpreter::{
-    RUNNER_ISSUE_STEP_BUDGET_EXHAUSTED, RUNNER_ISSUE_WALL_CLOCK_TIMEOUT,
-    run_function_with_limits_and_kernel_dispatcher,
-};
-use std::collections::HashMap;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
-
-// Only hook replacement and the trapped runner call are serialized. The reset and dispatcher
-// opener happen before this lock, so it is not an execution-state isolation mechanism.
-static PANIC_HOOK_LOCK: Mutex<()> = Mutex::new(());
-
-/// Kernel-call route shared by every execution attempt in a case batch.
-///
-/// The route must match how kernels were lowered in the supplied MIR. Choosing a policy does
-/// not establish device availability; dispatchers and their resources are supplied by the caller.
-#[derive(Clone, Copy)]
-pub enum CaseKernels<'a> {
-    /// Run without installing a dispatcher, using the supplied runner policy.
-    ///
-    /// Use `Refuse` to reject compute-stage calls or `Execute` for sequential host-form kernels
-    /// (the reference route, not a device launch). A `Dispatch` policy here supplies no hook;
-    /// use the other variant when calls must reach a dispatcher.
-    Runner(RunnerKernelPolicy),
-    /// Open a dispatcher for each attempted execution, including each repetition.
-    ///
-    /// The returned hook must understand this validated program's function IDs and remain usable
-    /// through runner completion. A fresh session is needed when the runner's end-of-program
-    /// `finish` tears down the previous one. Kernel calls, and plain calls claimed by the hook,
-    /// use the dispatch route. Opening happens even if the body makes no kernel calls.
-    ///
-    /// An opener error becomes a blocked reason with no captured output or stats, before
-    /// expected-failure handling. The opener is outside the unwind catcher and deadline;
-    /// its panics propagate and it must not reenter case execution.
-    Dispatch(&'a dyn Fn() -> Result<ResidencyHook, String>),
-}
-
+use std::time::Duration;
 /// Conjunctive, case-sensitive language-level filters supplied by the package or CLI layer.
 ///
 /// `None` disables a field's constraint; the default leaves all three unconstrained. Values
@@ -137,8 +77,8 @@ pub struct ProbaCase {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProbaModifierView {
     /// Require each attempted body to fail: a clean completion fails the case.
-    /// Ordinary runner failures and any caught runner unwind satisfy this marker; missing
-    /// functions, dispatcher-open errors, capability gaps, timeouts, and step-budget stops do not.
+    /// A body that aborts or traps satisfies this marker; a refused attempt (missing function,
+    /// declined shape) and a timeout do not.
     Erratur,
 
     /// Skip without executing, carrying the authored reason (which may be empty).
@@ -177,7 +117,7 @@ pub enum CaseOutcome {
         /// Human-readable detail, not a stable diagnostic identity; may be empty for empty errors.
         message: String,
     },
-    /// Execution could not establish a verdict because an identity, dispatcher, or runner
+    /// Execution could not establish a verdict because an identity, backend, or setup
     /// capability was unavailable. This is not an assertion failure or a successful skip.
     Blocked {
         /// Human-readable missing-capability or setup detail, preserved from the failing route.
@@ -190,9 +130,9 @@ pub enum CaseOutcome {
     },
 }
 
-/// Report row for one case, with output and optional measurements from its last attempt.
+/// Report row for one case, with the output of its last attempt.
 ///
-/// Repetition does not accumulate output or stats: the first non-pass, or the final successful
+/// Repetition does not accumulate output: the first non-pass, or the final successful
 /// attempt, supplies this row. Constructors accept caller-provided identities without checking
 /// that the name, path, and outcome correspond to compiler data.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,12 +151,7 @@ pub struct CaseResult {
     /// Empty means no captured stdout, not necessarily that the body never ran.
     pub stdout: Vec<String>,
     /// Buffered stderr diagnostic entries, without added newline characters.
-    /// Panic-hook output is suppressed during runner execution, not captured here.
     pub stderr: Vec<String>,
-    /// Interpreter meter snapshot when requested and returned by the runner, including on
-    /// recorded runtime failures. `None` also covers setup failures and caught unwinds, even
-    /// when execution began; skipped, rejected, and output-free constructed rows have none.
-    pub stats: Option<RunnerStats>,
 }
 
 /// One attempt's captured data, before the caller attaches source and display identity.
@@ -225,17 +160,15 @@ struct CaseExecution {
     outcome: CaseOutcome,
     stdout: Vec<String>,
     stderr: Vec<String>,
-    stats: Option<RunnerStats>,
 }
 
 impl CaseExecution {
-    /// Preserve a planning/setup verdict without suggesting that a runner meter was produced.
+    /// Preserve a planning/setup verdict that ran nothing.
     fn without_output(outcome: CaseOutcome) -> Self {
         Self {
             outcome,
             stdout: Vec::new(),
             stderr: Vec::new(),
-            stats: None,
         }
     }
 }
@@ -243,7 +176,7 @@ impl CaseExecution {
 impl CaseResult {
     /// Construct a row from caller-owned identity and verdict, without running anything.
     ///
-    /// Output vectors are empty and stats are `None`. Paths and names are stored verbatim;
+    /// Output vectors are empty. Paths and names are stored verbatim;
     /// an empty unit path or suite is permitted and the outcome is not validated.
     #[must_use]
     pub fn reported(
@@ -259,7 +192,6 @@ impl CaseResult {
             outcome,
             stdout: Vec::new(),
             stderr: Vec::new(),
-            stats: None,
         }
     }
 
@@ -281,7 +213,7 @@ fn join_suite_path(suite_path: &str, name: &str) -> String {
     }
 }
 
-/// Attach inventory identity to a skip without opening a dispatcher or creating a runner host.
+/// Attach inventory identity to a skip without running anything.
 fn skipped_result(unit_path: &Path, case: &ProbaCase, reason: String) -> CaseResult {
     CaseResult::reported(
         unit_path.to_path_buf(),
@@ -355,7 +287,7 @@ impl ProbaReport {
 ///
 /// Supply the interner that owns every symbol in `hir`. Functions without test metadata and
 /// nonfunction items are ignored; no body traversal, semantic analysis, modifier validation,
-/// or MIR lowering occurs. Source-lowered item order is retained, including nested suite paths
+/// or lowering occurs. Source-lowered item order is retained, including nested suite paths
 /// already flattened into metadata. No test functions yields an empty vector.
 ///
 /// # Panics
@@ -519,7 +451,6 @@ enum ExecutionPlan {
     /// Validated scheduling controls for invoking the resolved test function.
     Run {
         /// Per-test timeout in seconds, else the caller default, else no wall-clock deadline.
-        /// A deadline outside `Instant`'s range is later treated as absent; the step guard remains.
         timeout_secs: Option<u64>,
         /// Positive total attempt count, defaulting to one.
         repeats: u64,
@@ -666,304 +597,99 @@ pub fn is_harness_filter_match(case: &ProbaCase, filter: Option<&str>, exact: bo
         path.contains(filter) || case.name.contains(filter)
     }
 }
-
-/// Analyze supplied Faber source, lower the whole unit, and report its selected test cases.
+/// What one attempt of a case body did, before expected-failure handling.
 ///
-/// `session` supplies reader/analysis configuration. `name` is both the diagnostic name and
-/// the report's source-unit path label; it need not name an existing file. When it does, program
-/// preparation discovers import contracts and may read dependencies from disk. The source text
-/// itself comes from `source`. Lowering occurs before selection, even for an empty inventory.
-///
-/// Host-form kernel lowering uses sequential `Execute`; device-form lowering uses `Refuse`.
-/// This route never opens a device dispatcher. Filtering, repeats, timeouts, stats, and execution
-/// effects follow [`run_proba_on_validated`]; in particular, `Ok` does not mean all cases passed.
-///
-/// # Errors
-///
-/// Returns `RunSourceError::Frontend` for preparation or semantic-analysis diagnostics, or
-/// `RunSourceError::Mir` for whole-unit lowering/validation errors. No case runs on either error.
-/// Runner errors are represented in report verdicts, not `RunSourceError::Stepper`.
-pub fn run_proba_source(
-    session: &Session,
-    name: &str,
-    source: &str,
-    selection: &TestSelection,
-    harness_filter: Option<&str>,
-    exact: bool,
-    include_ignored: bool,
-    default_timeout_secs: Option<u64>,
-    collect_stats: bool,
-) -> Result<ProbaReport, RunSourceError> {
-    let mut analysis =
-        analyze_prepared_program_name(session, name, source).map_err(RunSourceError::Frontend)?;
-    // The session's kernel lowering names the route: host-form kernels are the
-    // CPU oracle route and run under `Execute`; device-form kernels stay
-    // refused by the runner.
-    let kernel_lowering = session.config.kernel_lowering;
-    let kernel_policy = match kernel_lowering {
-        KernelLowering::Host => RunnerKernelPolicy::Execute,
-        KernelLowering::Device => RunnerKernelPolicy::Refuse,
-    };
-    run_proba_on_analyzed_with_unit_path(
-        &mut analysis,
-        Path::new(name),
-        &CaseRunOptions {
-            selection,
-            harness_filter,
-            exact,
-            include_ignored,
-            default_timeout_secs,
-            collect_stats,
-            kernels: CaseKernels::Runner(kernel_policy),
-        },
-        kernel_lowering,
-    )
+/// The executor classifies by how the body ended, never by parsing its output. A body that was not
+/// run at all is `Refused`: the report calls that blocked, which is neither a pass nor a failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttemptVerdict {
+    /// The body returned normally.
+    Completed,
+    /// The body aborted or trapped; carries the failure message (assertion text, trap line).
+    Failed(String),
+    /// The body exceeded its wall-clock deadline and was stopped.
+    TimedOut,
+    /// The body could not be run: the backend declined its shape, its function was missing, or the
+    /// attempt could not be set up. Carries the named reason.
+    Refused(String),
 }
 
-/// Lower an already-analyzed module in device form and run its selected cases, refusing kernels.
-///
-/// `unit` must carry coherent HIR, interner, type arena, and analysis side tables from the same
-/// analysis. Despite the mutable parameter, this route only borrows the module's application view
-/// and does not change it. The entire unit is lowered before case filtering. Result rows have an
-/// empty source-unit path because no path is supplied; suite/name identity is retained.
-///
-/// Filtering and execution controls follow [`run_proba_on_validated`]. Use [`run_proba_source`]
-/// when lowering should follow a session's kernel configuration instead of this fixed route.
-///
-/// # Errors
-///
-/// Returns `RunSourceError::Mir` for lowering or validation failure, before any case runs.
-/// Per-case runner setup and runtime errors become report verdicts rather than outer errors.
-pub fn run_proba_on_analyzed(
-    unit: &mut AnalyzedModule,
-    selection: &TestSelection,
-    harness_filter: Option<&str>,
-    exact: bool,
-    include_ignored: bool,
-    default_timeout_secs: Option<u64>,
-    collect_stats: bool,
-) -> Result<ProbaReport, RunSourceError> {
-    run_proba_on_analyzed_with_unit_path(
-        unit,
-        Path::new(""),
-        &CaseRunOptions {
-            selection,
-            harness_filter,
-            exact,
-            include_ignored,
-            default_timeout_secs,
-            collect_stats,
-            kernels: CaseKernels::Runner(RunnerKernelPolicy::Refuse),
-        },
-        KernelLowering::Device,
-    )
+/// One attempt's verdict with the console output the body produced before it ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attempt {
+    /// How the body ended.
+    pub verdict: AttemptVerdict,
+    /// Captured stdout entries, one per line; empty when the body printed nothing.
+    pub stdout: Vec<String>,
+    /// Captured stderr entries, one per line, without the failure line carried by the verdict.
+    pub stderr: Vec<String>,
 }
 
-/// Options shared by the internal case-selection and execution pipeline.
-struct CaseRunOptions<'a> {
-    selection: &'a TestSelection,
-    harness_filter: Option<&'a str>,
-    exact: bool,
-    include_ignored: bool,
-    default_timeout_secs: Option<u64>,
-    collect_stats: bool,
-    kernels: CaseKernels<'a>,
+impl Attempt {
+    /// An attempt that produced no output, such as a refusal before anything ran.
+    #[must_use]
+    pub fn without_output(verdict: AttemptVerdict) -> Self {
+        Self {
+            verdict,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        }
+    }
 }
 
-/// Preserve inventory IDs before lowering, then keep the validated token and its context alive
-/// for the whole run. Lower before filtering so selection cannot mask a whole-unit lowering error.
-fn run_proba_on_analyzed_with_unit_path(
-    unit: &mut AnalyzedModule,
-    unit_path: &Path,
-    options: &CaseRunOptions<'_>,
-    kernel_lowering: KernelLowering,
-) -> Result<ProbaReport, RunSourceError> {
-    let cases = inventory_cases(&unit.hir, &unit.interner);
-    let lowered = lower_analyzed_unit(
-        unit.application_view(),
-        MirLoweringOptions {
-            kernel_lowering,
-            ..Default::default()
-        },
-    )
-    .map_err(RunSourceError::Mir)?;
-    Ok(run_proba_on_validated_with_unit_path(
-        &lowered.validated,
-        unit_path,
-        &cases,
-        options,
-    ))
+/// The product layer's way of running one argumentless case body.
+///
+/// Each call is an independent attempt: the executor owns isolation between attempts, the
+/// deadline, and output capture. An executor must not report a body it did not run as completed.
+pub trait CaseExecutor {
+    /// Run `case`'s body once, stopping it when `timeout` elapses.
+    fn run_attempt(&mut self, case: &ProbaCase, timeout: Option<Duration>) -> Attempt;
 }
 
-/// Execute cases against validated single-module MIR with original source definition IDs.
+/// Selection and planning inputs shared by every case in one run.
+#[derive(Debug, Clone, Copy)]
+pub struct CaseRunOptions<'a> {
+    /// Language-level name/suite/tag constraints; mismatches are omitted unless `include_ignored`.
+    pub selection: &'a TestSelection,
+    /// Harness filter matched against the display path or bare name; see
+    /// [`is_harness_filter_match`]. Mismatches are always omitted.
+    pub harness_filter: Option<&'a str>,
+    /// Require whole-path matches for `harness_filter`.
+    pub exact: bool,
+    /// Keep language-selection mismatches as skipped rows instead of omitting them. Source skips
+    /// are skipped either way and never run.
+    pub include_ignored: bool,
+    /// Per-attempt wall-clock timeout for cases without a `temporis` modifier; `None` for none.
+    pub default_timeout_secs: Option<u64>,
+}
+
+/// Select, plan, and run `cases` in order through `executor`, producing one row per reported case.
 ///
-/// `cases` must originate from the module represented by `validated`, whose validation context
-/// must include the matching interner and type information. Each case must identify an
-/// argumentless test body; normal return values are discarded. Each `def_id` is resolved by finding
-/// a MIR function whose `source` is that original ID, not by casting it to a MIR ID. Missing
-/// functions yield blocked rows. For linked programs with rewritten IDs, use
-/// [`run_proba_on_validated_with_function_ids`] instead. No lowering or revalidation occurs here.
-///
-/// # Selection and results
-///
-/// Cases are processed in slice order, without sorting or deduplication. Focus (`solum`) is
-/// computed over this whole slice, before the harness filter. `harness_filter` and `exact` follow
-/// [`is_harness_filter_match`]; mismatches are omitted. Then [`TestSelection`] and focus apply.
-/// `include_ignored` retains those mismatches as skipped rows instead of omitting them; it never
-/// forces source-skipped cases to run. Source skips precede execution-plan checks, then environment
-/// gates apply. Empty input, or filtering away every case, returns an empty report.
-///
-/// Each remaining case produces one row with an empty source-unit path. Invalid execution
-/// modifiers fail; missing functions and runner capability gaps block. Runner errors and caught
-/// runner unwinds become verdicts, not a returned `Result`. Strict `erratur` handling accepts
-/// ordinary runner failures or caught runner unwinds, but not timeout/step-budget stops or
-/// blocking. Other errors, including setup/internal errors outside those classifications, remain
-/// eligible expected failures. See [`ProbaReport::success`] rather than assuming a report implies
-/// success.
-///
-/// # Execution controls and effects
-///
-/// `default_timeout_secs` is the per-attempt wall-clock timeout unless a valid `temporis`
-/// overrides it. `None` supplies no deadline; `Some(0)` is accepted as an immediate deadline.
-/// An unrepresentable deadline is treated as absent. The runner's default test step budget
-/// applies in all cases; limits are cooperative and do not cancel blocking host work.
-/// `kernel_policy` installs no dispatcher: use `Refuse` or host-form `Execute` here.
-///
-/// `repete` stops at the first non-pass and retains only the last attempted execution's output
-/// and stats. Every runner invocation uses a fresh [`BufferHost`] after shared execution state is
-/// reset. `collect_stats` requests the interpreter meter, but setup errors and caught unwinds leave
-/// stats absent. Runtime errors returned normally can retain stats. Console output is buffered,
-/// while native-route effects are not sandboxed or rolled back. A temporary process panic hook
-/// suppresses runner unwind output and is restored afterward. Callers must coordinate concurrent
-/// shared-state executions and hook changes, and must not reenter execution from runner callbacks.
+/// Focus (`solum`) is computed over this whole slice before the harness filter. Selection skips
+/// precede source skips, which precede execution planning (invalid modifiers fail, environment
+/// gates skip). Every remaining case runs `repete` attempts, stopping at the first non-pass.
+/// Rows carry `unit_path` as supplied. Empty input, or filtering away every case, returns an empty
+/// report. See [`ProbaReport::success`] rather than assuming a report implies success.
 #[must_use]
-pub fn run_proba_on_validated(
-    validated: &ValidatedMir<'_>,
-    cases: &[ProbaCase],
-    selection: &TestSelection,
-    harness_filter: Option<&str>,
-    exact: bool,
-    include_ignored: bool,
-    default_timeout_secs: Option<u64>,
-    collect_stats: bool,
-    kernel_policy: RunnerKernelPolicy,
-) -> ProbaReport {
-    run_proba_on_validated_with_unit_path(
-        validated,
-        Path::new(""),
-        cases,
-        &CaseRunOptions {
-            selection,
-            harness_filter,
-            exact,
-            include_ignored,
-            default_timeout_secs,
-            collect_stats,
-            kernels: CaseKernels::Runner(kernel_policy),
-        },
-    )
-}
-
-/// Adapt original source-ID lookup to the shared case loop while retaining a report path label.
-fn run_proba_on_validated_with_unit_path(
-    validated: &ValidatedMir<'_>,
+pub fn run_proba_cases(
     unit_path: &Path,
     cases: &[ProbaCase],
     options: &CaseRunOptions<'_>,
+    executor: &mut dyn CaseExecutor,
 ) -> ProbaReport {
-    run_proba_cases(validated, unit_path, cases, options, |case| {
-        mir_function_id_from_def(validated, case.def_id)
-    })
-}
-
-/// Execute one source module's cases against a linked, validated MIR program.
-///
-/// `cases` retain their original module-local HIR IDs. Supply the linker's `function_ids` map
-/// for this exact program, keyed by `(module_path, original DefId)`. Paths are used as supplied,
-/// without canonicalization; the same path must identify both inventory and map entries. Each
-/// mapped MIR ID must name the corresponding argumentless test function in `validated`.
-/// Missing map entries block rather than falling back to source-ID or name lookup. An invalid
-/// mapped MIR ID reaches runner setup and is reported according to its runner error identity.
-///
-/// Report rows use `module_path`; focus is scoped only to the supplied case slice, not every
-/// module in the linked program. Filtering, timeouts, repetitions, capture, and shared-state
-/// coordination follow [`run_proba_on_validated`]. `kernels` chooses either a runner policy or
-/// a per-attempt dispatcher opener; the dispatcher must belong to this linked program.
-/// Opener errors block before body/expected-failure handling. Every case is processed despite
-/// earlier failures; no package linking, discovery, or fail-fast policy is performed here.
-///
-/// # Panics
-///
-/// A panic from a `CaseKernels::Dispatch` opener propagates: opening occurs outside the runner's
-/// unwind catcher. Runner unwinds are caught and classified as described above.
-#[must_use]
-pub fn run_proba_on_validated_with_function_ids(
-    validated: &ValidatedMir<'_>,
-    module_path: &Path,
-    cases: &[ProbaCase],
-    function_ids: &HashMap<(PathBuf, DefId), MirFunctionId>,
-    selection: &TestSelection,
-    harness_filter: Option<&str>,
-    exact: bool,
-    include_ignored: bool,
-    default_timeout_secs: Option<u64>,
-    collect_stats: bool,
-    kernels: CaseKernels<'_>,
-) -> ProbaReport {
-    let module_path = module_path.to_path_buf();
-    run_proba_cases(
-        validated,
-        &module_path,
-        cases,
-        &CaseRunOptions {
-            selection,
-            harness_filter,
-            exact,
-            include_ignored,
-            default_timeout_secs,
-            collect_stats,
-            kernels,
-        },
-        |case| {
-            function_ids
-                .get(&(module_path.clone(), case.def_id))
-                .copied()
-        },
-    )
-}
-
-/// Shared selection-to-report boundary; identity lookup is injected so linked IDs are never
-/// guessed from module-local IDs. Selection/source skips precede planning and function lookup,
-/// allowing intentionally skipped or unsupported-plan cases to report without executable MIR.
-fn run_proba_cases(
-    validated: &ValidatedMir<'_>,
-    unit_path: &Path,
-    cases: &[ProbaCase],
-    options: &CaseRunOptions<'_>,
-    function_id_for_case: impl Fn(&ProbaCase) -> Option<MirFunctionId>,
-) -> ProbaReport {
-    let CaseRunOptions {
-        selection,
-        harness_filter,
-        exact,
-        include_ignored,
-        default_timeout_secs,
-        collect_stats,
-        kernels,
-    } = options;
     let has_solum = has_solum_cases(cases);
     let mut results = Vec::with_capacity(cases.len());
 
     for case in cases {
-        if !is_harness_filter_match(case, *harness_filter, *exact) {
+        if !is_harness_filter_match(case, options.harness_filter, options.exact) {
             continue;
         }
 
-        if let Some(reason) = selection_skip_reason(case, selection, has_solum) {
+        if let Some(reason) = selection_skip_reason(case, options.selection, has_solum) {
             // Selection skips are omitted from the report (not counted as skipped)
             // unless include_ignored is set — matching language-level selection,
             // not Cargo's “ignored suite”.
-            if *include_ignored {
+            if options.include_ignored {
                 results.push(skipped_result(unit_path, case, reason));
             }
             continue;
@@ -974,7 +700,7 @@ fn run_proba_cases(
             continue;
         }
 
-        let execution = match execution_plan(&case.modifiers, *default_timeout_secs) {
+        let execution = match execution_plan(&case.modifiers, options.default_timeout_secs) {
             ExecutionPlan::Reject { reason } => {
                 CaseExecution::without_output(CaseOutcome::Failed { message: reason })
             }
@@ -985,23 +711,13 @@ fn run_proba_cases(
                 timeout_secs,
                 repeats,
                 erratur,
-            } => match function_id_for_case(case) {
-                Some(function_id) => execute_case_repeated(
-                    validated,
-                    function_id,
-                    timeout_secs,
-                    repeats,
-                    erratur,
-                    *collect_stats,
-                    *kernels,
-                ),
-                None => CaseExecution::without_output(CaseOutcome::Blocked {
-                    reason: format!(
-                        "proba case {:?} has no lowered MIR function (def #{})",
-                        case.name, case.def_id.0
-                    ),
-                }),
-            },
+            } => execute_repeated(repeats, || {
+                // Apply erratur inside each execution so a passing expected-error run
+                // does not trip the repeat loop's non-Passed short-circuit.
+                let attempt =
+                    executor.run_attempt(case, timeout_secs.map(Duration::from_secs));
+                execution_from_attempt(attempt, erratur)
+            }),
         };
         results.push(CaseResult {
             unit_path: unit_path.to_path_buf(),
@@ -1010,47 +726,10 @@ fn run_proba_cases(
             outcome: execution.outcome,
             stdout: execution.stdout,
             stderr: execution.stderr,
-            stats: execution.stats,
         });
     }
 
     ProbaReport { results }
-}
-
-/// Find the first MIR function retaining this original source ID; `None` blocks the case.
-/// Only valid before package source identities have been rewritten; no numeric-ID cast is safe.
-fn mir_function_id_from_def(validated: &ValidatedMir<'_>, def_id: DefId) -> Option<MirFunctionId> {
-    validated
-        .program()
-        .functions
-        .iter()
-        .find(|function| function.source == Some(def_id))
-        .map(|function| function.id)
-}
-
-/// Give each repetition independent runner state, host capture, limits, and expected-failure
-/// handling. Execution planning guarantees a positive repeat count before entering this wrapper.
-fn execute_case_repeated(
-    validated: &ValidatedMir<'_>,
-    function_id: MirFunctionId,
-    timeout_secs: Option<u64>,
-    repeats: u64,
-    erratur: bool,
-    collect_stats: bool,
-    kernels: CaseKernels<'_>,
-) -> CaseExecution {
-    execute_repeated(repeats, || {
-        // Apply erratur inside each execution so a passing expected-error run
-        // does not trip the repeat loop's non-Passed short-circuit.
-        execute_case(
-            validated,
-            function_id,
-            timeout_secs,
-            erratur,
-            collect_stats,
-            kernels,
-        )
-    })
 }
 
 /// Retain only the last attempt, stopping on any non-pass rather than retrying failures.
@@ -1066,220 +745,30 @@ fn execute_repeated(repeats: u64, mut execute: impl FnMut() -> CaseExecution) ->
     last
 }
 
-/// Run one argumentless test body, converting both runner diagnostics and caught unwinds into
-/// report data. The validated context and function ID must describe the same executable program.
-/// Reset and dispatcher opening occur before the hook lock/catcher; neither is protected by it.
-fn execute_case(
-    validated: &ValidatedMir<'_>,
-    function_id: MirFunctionId,
-    timeout_secs: Option<u64>,
-    erratur: bool,
-    collect_stats: bool,
-    kernels: CaseKernels<'_>,
-) -> CaseExecution {
-    // Each attempt is an independent program: reset shared native execution resources, not just
-    // entropy. This happens outside the hook lock, so concurrent users must coordinate externally.
-    reset_execution_state();
-    // A device route opens its dispatcher before the case starts; a device
-    // that cannot open blocks the case, naming why.
-    let dispatcher = match kernels {
-        CaseKernels::Runner(_) => None,
-        CaseKernels::Dispatch(open) => match open() {
-            Ok(dispatcher) => Some(dispatcher),
-            Err(reason) => {
-                return CaseExecution::without_output(CaseOutcome::Blocked { reason });
-            }
-        },
-    };
-    let kernel_policy = match kernels {
-        CaseKernels::Runner(policy) => policy,
-        CaseKernels::Dispatch(_) => RunnerKernelPolicy::Dispatch,
-    };
-    let mut host = BufferHost::default();
-    // Wall-clock deadline from the resolved timeout (per-test temporis, else
-    // the CLI default). A horizon past `Instant`'s representable range cannot
-    // form a deadline; the runner's default step budget still applies as a
-    // backstop via the `None` step-budget argument.
-    let deadline =
-        timeout_secs.and_then(|secs| Instant::now().checked_add(Duration::from_secs(secs)));
-    // BufferHost abort/exit unwind instead of terminating the process. The catcher also captures
-    // other runner panics; it cannot distinguish an assertion unwind from an internal panic.
-    // Silence the global hook so intercepted failures do not print uncaptured backtraces, and
-    // restore it before interpreting the result. Only this crate's hook changes share the lock.
-    let panic_hook_guard = PANIC_HOOK_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let previous_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let trapped = catch_unwind(AssertUnwindSafe(|| {
-        if let Some(dispatcher) = &dispatcher {
-            match run_function_with_limits_and_kernel_dispatcher(
-                validated,
-                function_id,
-                &mut host,
-                None,
-                deadline,
-                collect_stats,
-                dispatcher,
-            ) {
-                Ok(outcome) => (outcome.result, collect_stats.then_some(outcome.stats)),
-                Err(errors) => (Err(errors), None),
-            }
-        } else if collect_stats {
-            match run_function_with_stats_and_limits_and_kernel_policy(
-                validated,
-                function_id,
-                &mut host,
-                None,
-                deadline,
-                kernel_policy,
-            ) {
-                Ok(outcome) => (outcome.result, Some(outcome.stats)),
-                Err(errors) => (Err(errors), None),
-            }
-        } else {
-            (
-                run_function_with_limits_and_kernel_policy(
-                    validated,
-                    function_id,
-                    &mut host,
-                    None,
-                    deadline,
-                    kernel_policy,
-                ),
-                None,
-            )
-        }
-    }));
-    std::panic::set_hook(previous_hook);
-    drop(panic_hook_guard);
-    let (run_result, stats) = match trapped {
-        Ok(pair) => pair,
-        Err(payload) => {
-            let outcome = if erratur {
-                CaseOutcome::Passed
-            } else if let Some(reason) = host.last_abort.clone() {
-                CaseOutcome::Failed { message: reason }
-            } else {
-                let message = abort_message_from_payload(payload.as_ref())
-                    .unwrap_or_else(|| "proba case aborted".to_owned());
-                CaseOutcome::Failed { message }
-            };
-            return CaseExecution {
-                outcome,
-                stdout: captured_stdout(&host),
-                stderr: host.stderr_lines,
-                stats: None,
-            };
-        }
-    };
-    CaseExecution {
-        outcome: outcome_from_run_result(run_result, erratur),
-        stdout: captured_stdout(&host),
-        stderr: host.stderr_lines,
-        stats,
-    }
-}
-
-/// Keep unfinished raw stdout visible even when the body aborts before a line-closing scribe.
-/// Entries preserve `BufferHost`'s grouping rather than splitting raw text on embedded newlines.
-fn captured_stdout(host: &BufferHost) -> Vec<String> {
-    let mut stdout = host.stdout_lines.clone();
-    if !host.pending_stdout.is_empty() {
-        stdout.push(host.pending_stdout.clone());
-    }
-    stdout
-}
-
-/// Apply strict expected-failure handling after structured runner-error classification.
-/// A clean expected-failure body fails; capability gaps and explicit timeout/step-budget issues
-/// cannot satisfy it. Classification uses identity, never wording that could change in rendering.
-fn outcome_from_run_result(result: Result<(), Vec<RunnerError>>, erratur: bool) -> CaseOutcome {
-    match result {
+/// Turn one attempt into a row verdict, applying strict expected-failure handling.
+///
+/// A clean `erratur` body fails; a failed one passes; a timeout or a refusal cannot satisfy it.
+fn execution_from_attempt(attempt: Attempt, erratur: bool) -> CaseExecution {
+    let outcome = match attempt.verdict {
         // Strict-xfail: an erratur case that completes cleanly is a suite
         // failure, not a silently accepted pass.
-        Ok(()) if erratur => CaseOutcome::Failed {
+        AttemptVerdict::Completed if erratur => CaseOutcome::Failed {
             message: "faber: erratur expected the test body to fail, but it completed cleanly"
                 .to_owned(),
         },
-        Ok(()) => CaseOutcome::Passed,
-        Err(errors) => {
-            let outcome = case_outcome_from_runner_errors(&errors);
-            if erratur && !errors.iter().any(is_execution_limit) {
-                match outcome {
-                    CaseOutcome::Failed { .. } => CaseOutcome::Passed,
-                    other => other,
-                }
-            } else {
-                outcome
-            }
-        }
-    }
-}
-
-/// Only these two execution-limit identities are excluded from expected-failure inversion here.
-fn is_execution_limit(error: &RunnerError) -> bool {
-    error.issue == RUNNER_ISSUE_WALL_CLOCK_TIMEOUT
-        || error.issue == RUNNER_ISSUE_STEP_BUDGET_EXHAUSTED
-}
-
-/// Classify by timeout, step budget, unsupported code, then ordinary failure, in that order.
-/// Multiple diagnostics are joined only for display; an empty list still yields a failed verdict.
-fn case_outcome_from_runner_errors(errors: &[RunnerError]) -> CaseOutcome {
-    // Verdicts consume runner identity; prose is only report detail. Preserve
-    // timeout/budget precedence when an execution reports several errors.
-    let message = format_runner_errors(errors);
-    if errors
-        .iter()
-        .any(|error| error.issue == RUNNER_ISSUE_WALL_CLOCK_TIMEOUT)
-    {
-        CaseOutcome::Failed {
+        AttemptVerdict::Completed => CaseOutcome::Passed,
+        AttemptVerdict::Failed(_) if erratur => CaseOutcome::Passed,
+        AttemptVerdict::Failed(message) => CaseOutcome::Failed { message },
+        AttemptVerdict::TimedOut => CaseOutcome::Failed {
             message: "faber: test exceeded its wall-clock timeout".to_owned(),
-        }
-    } else if errors
-        .iter()
-        .any(|error| error.issue == RUNNER_ISSUE_STEP_BUDGET_EXHAUSTED)
-    {
-        CaseOutcome::Failed {
-            message: format!("temporis: {message}"),
-        }
-    } else if errors
-        .iter()
-        .any(|error| error.code == "runner_unsupported")
-    {
-        CaseOutcome::Blocked { reason: message }
-    } else {
-        CaseOutcome::Failed { message }
+        },
+        AttemptVerdict::Refused(reason) => CaseOutcome::Blocked { reason },
+    };
+    CaseExecution {
+        outcome,
+        stdout: attempt.stdout,
+        stderr: attempt.stderr,
     }
-}
-
-/// Preserve runner diagnostic order in human-readable detail; empty input produces empty text.
-fn format_runner_errors(errors: &[RunnerError]) -> String {
-    errors
-        .iter()
-        .map(|error| error.message.clone())
-        .collect::<Vec<_>>()
-        .join("; ")
-}
-
-/// Recognize Rust's common string panic payloads; opaque payloads use the caller's fallback.
-/// A recorded `BufferHost` abort reason takes precedence over this payload-derived detail.
-fn abort_message_from_payload(payload: &(dyn std::any::Any + Send)) -> Option<String> {
-    if let Some(message) = payload.downcast_ref::<String>() {
-        return Some(strip_abort_prefix(message));
-    }
-    if let Some(message) = payload.downcast_ref::<&str>() {
-        return Some(strip_abort_prefix(message));
-    }
-    None
-}
-
-/// Hide the `BufferHost` abort wrapper while leaving exit and unrelated panic messages unchanged.
-fn strip_abort_prefix(message: &str) -> String {
-    message
-        .strip_prefix("runner abort: ")
-        .unwrap_or(message)
-        .to_owned()
 }
 
 /// Build one human-readable CLI summary, without printing or appending a newline.

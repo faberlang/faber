@@ -94,7 +94,7 @@ immediate run.
 
 `check`, `build`, `run`, `test`, `emit`, `format` and `convert` show diagnostic message and help by default; use `--no-diagnostics` for compact text (`--diagnostics` is removed; JSON output is unchanged). Byte-list/tensor diagnostic filters use `list_b8_to_tensor_*` and `tensor_to_list_b8_*`, target-prefixed forms included; the old names have no aliases.
 
-`faber test --only-in NAME` is the flag (`--solum-in` is retired). Package kernel tests take `--device cpu --threads N` or sequential `--device interpreter`; Metal and CUDA are not served by `faber test`.
+`faber test --only-in NAME` is the flag (`--solum-in` is retired). Kernel tests take `--device cpu --threads N` (a CPU device session per case); `--device interpreter`, Metal and CUDA are not served by `faber test`.
 
 Tool failure statuses are 64 bad arguments, 65 source errors, 66 missing input, 69 unavailable support, 70 internal failure, 73 unwritable output, 78 bad configuration; failed tests and formatting drift return 1 and a program's own status passes through. Runner and Cranelift traps use their failure class, and Rust traps no longer use panic status 101.
 

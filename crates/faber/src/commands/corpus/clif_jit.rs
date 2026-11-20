@@ -1,7 +1,9 @@
 //! Isolated native JIT corpus execution with bounded children and ordered JSON reports.
 //!
 //! Every case invokes `faber run --target clif-jit --device cpu`; invocation options can
-//! supply device admission, arguments, and a timeout but never an outcome. Case stream,
+//! supply device admission, arguments, and a timeout but never an outcome. A case carrying a
+//! `+++ faber test` section then runs it with `faber test` (also on the JIT); a test-only case
+//! runs nothing else. Case stream,
 //! exit, and file oracles use the parent's ordinary judges. Diagnostic oracles and named
 //! target capability refusals are reported as `refused`; runtime divergences fail.
 //! Check-only libraries can use the shared no-entry/check-lower probe, never an interpreter
@@ -188,6 +190,19 @@ fn run_case(case: &Case, faber: &Path) -> Value {
             "timing_ms": {"read": 0.0, "run": 0.0, "compare": 0.0, "total": ms(started)}
         });
     };
+    // The test step follows a passing pin only: a known-fail pin judges the program's own pinned
+    // failure, and a refused case cannot carry tests (refused at load).
+    let run_tests = case.has_tests && matches!(outcome, Judged::Pass);
+    if case.test_only && run_tests {
+        // A test-only case has no program to run: its tests are the whole case.
+        let mut row = json!({
+            "schema": 1, "type": "case", "case": case.id, "target": "clif-jit",
+            "status": "pass", "reason": null, "phase": "test",
+        });
+        super::test_section::fold(&mut row, super::test_section::run(case, faber));
+        row["timing_ms"] = json!({"total": ms(started)});
+        return row;
+    }
     let reading = Instant::now();
     let expected_stdout = case
         .expect
@@ -266,6 +281,9 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     });
     // Only ordinary cases can take the library detour; a rejection oracle must be judged itself.
     super::external::lower_library_detour(case, faber, &mut row, matches!(outcome, Judged::Pass));
+    if run_tests {
+        super::test_section::fold(&mut row, super::test_section::run(case, faber));
+    }
     row["timing_ms"]["total"] = json!(ms(started));
     row
 }

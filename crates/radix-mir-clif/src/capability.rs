@@ -2030,11 +2030,29 @@ impl MirVisitor for ClifCapability<'_> {
 /// An out-of-range string symbol panics in interner lookup; the supplied interner must match MIR.
 #[must_use]
 pub fn sermo_opened_routes(validated: &ValidatedMir<'_>, interner: &Interner) -> Vec<String> {
+    sermo_opened_routes_in(validated, interner, None)
+}
+
+/// [`sermo_opened_routes`] restricted to the functions in `reachable`, or the whole program for
+/// `None`. A test case is gated on the routes its own body can open, not on its unit's others.
+///
+/// # Panics
+///
+/// As [`sermo_opened_routes`].
+#[must_use]
+pub fn sermo_opened_routes_in(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    reachable: Option<&FxHashSet<MirFunctionId>>,
+) -> Vec<String> {
     use radix_mir::{MirConstant, MirOperand, MirStatementKind};
 
     let mut routes: Vec<String> = Vec::new();
     let mut seen: FxHashSet<String> = FxHashSet::default();
     for function in &validated.program().functions {
+        if reachable.is_some_and(|set| !set.contains(&function.id)) {
+            continue;
+        }
         for block in &function.blocks {
             for statement in &block.statements {
                 let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
