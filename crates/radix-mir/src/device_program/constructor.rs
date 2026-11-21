@@ -38,9 +38,9 @@ use crate::abi::{
 use crate::device::{MirCompanionMap, MirDeviceFunctionMetadataMap};
 use crate::device_plan_compiler::LibraryOperation;
 use crate::device_program_plans::{
-    elementwise_subchain_signature_for_emission, explicit_output_subchain_signature,
+    elementwise_only_subchain_signature, explicit_output_subchain_signature,
     is_transformer_recipe_op, kernel_plan_for_function, scan_plan,
-    subchain_has_runtime_shaped_buffer, subchain_signature_for_emission_with_source,
+    subchain_signature_for_emission_with_source,
     transformer_subchain_signature_for_emission_with_source,
 };
 use crate::device_semantics::{
@@ -1359,8 +1359,9 @@ impl<'a> KernelBuilder<'a> {
     /// Whether `function` is built with its products and row operations split from the
     /// computation around them: the option is on, the split grouping differs from the plain one,
     /// and every group of it has an emission signature. A body whose split groups the ABI cannot
-    /// express (an elementwise group whose input and output counts differ, a broadcast of a
-    /// scalar) keeps its fused grouping.
+    /// express keeps its fused grouping. An elementwise group that broadcasts (a scalar tail
+    /// `fill(z, dy / n)`) and one that stores into an explicit output parameter both have
+    /// signatures, so neither keeps a body fused.
     fn splits_recipes(&self, function: &MirFunction) -> bool {
         if !self.split_recipes {
             return false;
@@ -1385,15 +1386,6 @@ impl<'a> KernelBuilder<'a> {
             return false;
         };
         if split.subchains.len() == plain.subchains.len() {
-            return false;
-        }
-        // An elementwise group that stores into an explicit output parameter is an indexed-view
-        // kernel the emitters write per index; the whole-tensor store of a fused epilogue is
-        // theirs only inside the recipe's own kernel.
-        if split.subchains.iter().any(|subchain| {
-            subchain.output_param.is_some()
-                && matches!(subchain.plan, CollectionKernelPlan::Elementwise)
-        }) {
             return false;
         }
         let Ok(mut types) = TypeTable::from_snapshot(self.validation.types.snapshot()) else {
@@ -1495,33 +1487,18 @@ impl<'a> KernelBuilder<'a> {
                     // `RUNTIME_SHAPED_ELEMENT_COUNT` marker instead.
                     // The SOURCE function rides both seam calls so
                     // cross-kernel unification sees one shape per local.
-                    let mut signature = if subchain_has_runtime_shaped_buffer(
+                    let mut signature = elementwise_only_subchain_signature(
                         synthetic,
-                        &subchain.outputs,
                         subchain_validation,
-                    ) {
-                        elementwise_subchain_signature_for_emission(
-                            synthetic,
-                            subchain_validation,
-                            &subchain.outputs,
-                        )
-                        .map_err(|error| {
-                            DeviceProgramBuildError::KernelAbi {
-                                function: function.id,
-                                detail: error.message,
-                            }
-                        })?
-                    } else {
-                        MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
-                            synthetic,
-                            subchain_validation,
-                            self.interner,
-                        )
-                        .map_err(|error| DeviceProgramBuildError::KernelAbi {
-                            function: function.id,
-                            detail: error.message,
-                        })?
-                    };
+                        self.interner,
+                        &subchain.outputs,
+                        // Only a consumer that splits recipes lowers broadcasting groups.
+                        self.split_recipes,
+                    )
+                    .map_err(|detail| DeviceProgramBuildError::KernelAbi {
+                        function: function.id,
+                        detail,
+                    })?;
                     // A plain return carries no param identity, so the
                     // ABI leaves the output slot's source local unset —
                     // stamp the subchain's declared output local so the
