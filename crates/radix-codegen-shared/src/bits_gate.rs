@@ -63,14 +63,14 @@ pub fn reject_bits_type(types: &TypeTable, target: Target) -> Result<(), Codegen
     let Some(marker) = types.first_authored_bits().map(BitsWidth::faber_marker) else {
         return Ok(());
     };
-    Err(CodegenError {
-        message: format!("the raw-bits type `{marker}` has no carrier on the {target:?} target"),
-        args: vec![
+    Err(CodegenError::not_yet(
+        format!("the raw-bits type `{marker}` has no carrier on the {target:?} target"),
+        vec![
             DiagnosticArg::new("issue", ISSUE),
             DiagnosticArg::new("type", marker),
             DiagnosticArg::new("target", format!("{target:?}")),
         ],
-    })
+    ))
 }
 
 const LIST_DECODE_ISSUE: &str = "bits_conversion_unsupported_on_target";
@@ -168,18 +168,18 @@ pub fn reject_list_width_decode(
     let Some((from, to)) = list_width_change(types, source, target) else {
         return Ok(());
     };
-    Err(CodegenError {
-        message: format!(
+    Err(CodegenError::not_yet(
+        format!(
             "the conversion `{from}` to `{to}` through a byte order (`via Le` or `via Be`) \
              is not supported on the {backend} target yet"
         ),
-        args: vec![
+        vec![
             DiagnosticArg::new("issue", LIST_DECODE_ISSUE),
             DiagnosticArg::new("from", from),
             DiagnosticArg::new("to", to),
             DiagnosticArg::new("target", backend),
         ],
-    })
+    ))
 }
 
 /// Label a conversion between an unbounded raw-bits list and text, either way.
@@ -251,18 +251,18 @@ pub fn reject_list_text_conversion(
     let Some((from, to)) = list_text_conversion(types, source, target) else {
         return Ok(());
     };
-    Err(CodegenError {
-        message: format!(
+    Err(CodegenError::not_yet(
+        format!(
             "the conversion `{from}` to `{to}` (UTF-8, UTF-16 or UTF-32 text) \
              is not supported on the {backend} target yet"
         ),
-        args: vec![
+        vec![
             DiagnosticArg::new("issue", LIST_DECODE_ISSUE),
             DiagnosticArg::new("from", from),
             DiagnosticArg::new("to", to),
             DiagnosticArg::new("target", backend),
         ],
-    })
+    ))
 }
 
 #[cfg(test)]

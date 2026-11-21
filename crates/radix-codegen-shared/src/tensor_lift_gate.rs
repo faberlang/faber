@@ -254,28 +254,28 @@ pub fn reject_emitter_owned_tensor_lift(
 
 fn lift_error(family: Family, label: String, operands: Operands, target: Target) -> CodegenError {
     match family {
-        Family::TensorEquality => CodegenError {
-            message: format!(
+        Family::TensorEquality => CodegenError::not_yet(
+            format!(
                 "tensor {label} is not supported on the {target:?} target: \
                  whole-tensor equality has only the MIR runner as its executor"
             ),
-            args: vec![
+            vec![
                 DiagnosticArg::new("issue", EQUALITY_ISSUE),
                 DiagnosticArg::new("op", label),
                 DiagnosticArg::new("target", format!("{target:?}")),
             ],
-        },
-        Family::Tensor => CodegenError {
-            message: format!(
+        ),
+        Family::Tensor => CodegenError::not_yet(
+            format!(
                 "tensor elementwise {label} is not supported on the {target:?} target: \
                  the lifted operator has only the MIR runner as its executor"
             ),
-            args: vec![
+            vec![
                 DiagnosticArg::new("issue", ISSUE),
                 DiagnosticArg::new("op", label),
                 DiagnosticArg::new("target", format!("{target:?}")),
             ],
-        },
+        ),
         family @ (Family::Vector | Family::Matrix) => {
             let (name, plural, issue) = if matches!(family, Family::Vector) {
                 ("vector", "vectors", VECTOR_ISSUE)
@@ -287,17 +287,17 @@ fn lift_error(family: Family, label: String, operands: Operands, target: Target)
                 Operands::Scalar => " against a scalar".to_owned(),
                 Operands::Single => String::new(),
             };
-            CodegenError {
-                message: format!(
+            CodegenError::not_yet(
+                format!(
                     "{name} {label}{operands} is not supported on the {target:?} target: \
                      the lanes are unrolled only on MIR-backed targets"
                 ),
-                args: vec![
+                vec![
                     DiagnosticArg::new("issue", issue),
                     DiagnosticArg::new("op", label),
                     DiagnosticArg::new("target", format!("{target:?}")),
                 ],
-            }
+            )
         }
     }
 }

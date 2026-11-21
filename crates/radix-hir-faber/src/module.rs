@@ -889,10 +889,11 @@ fn item_has_rendered_annotations(item: &HirItem) -> bool {
 /// context-dependent await/yield ambiguity.
 fn reject_unsupported_legacy_hir(hir: &HirModule) -> Result<(), CodegenError> {
     if let Some((issue, message, span)) = find_unsupported_legacy_expr_in_program(hir) {
-        return Err(CodegenError {
-            message: format!("cannot emit {message} at span {}..{}", span.start, span.end),
-            args: vec![DiagnosticArg::new("issue", issue)],
-        });
+        // language: legacy context-dependent cede HIR is retired; source cede lowers to Yield and await forms
+        return Err(CodegenError::impossible(
+            format!("cannot emit {message} at span {}..{}", span.start, span.end),
+            vec![DiagnosticArg::new("issue", issue)],
+        ));
     }
     Ok(())
 }

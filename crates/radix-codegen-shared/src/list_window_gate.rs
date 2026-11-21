@@ -129,16 +129,16 @@ pub fn reject_list_window(
     if !gate.found {
         return Ok(());
     }
-    Err(CodegenError {
-        message: format!(
+    Err(CodegenError::not_yet(
+        format!(
             "the list window `xs[lo ‥ hi]` is not supported on the {target:?} target: \
              this target has no list-window lowering"
         ),
-        args: vec![
+        vec![
             DiagnosticArg::new("issue", ISSUE),
             DiagnosticArg::new("target", format!("{target:?}")),
         ],
-    })
+    ))
 }
 
 #[cfg(test)]
