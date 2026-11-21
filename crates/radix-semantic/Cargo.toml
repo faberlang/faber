@@ -57,7 +57,7 @@ radix-hygiene = { path = "../radix-hygiene" }
 # CC-U4 census harness (tests/complexity_census.rs): in-process analysis
 # entries (driver single-unit + radix-program library cache). Dev-only edge,
 # so the leaf keeps its normal dependency direction.
-radix = { path = "../radix" }
+radix = { path = "../radix", default-features = false }
 
 [features]
 hir-fhir = ["dep:radix-hir-fhir"]
