@@ -1,10 +1,10 @@
 //! Lane kernels on the CPU device run through KIR when KIR takes them, and the run stats name
 //! the path each kernel took (design unit 9b).
 //!
-//! The package has two lane kernels. `fill` is plain: it lowers to KIR, so its calls appear in
-//! `device.kir.launches`. `floor_all` declares an error channel, so it has a fault record, which
-//! a KIR stage on the CPU does not write: it stays on the MIR-to-Cranelift path and is named in
-//! `device.kir.not_yet`. Both give the program's own output.
+//! The package has two lane kernels. `fill` is plain. `floor_all` declares an error channel, so it
+//! has a fault record, which its KIR stage writes. Both launch through KIR, so their calls appear
+//! in `device.kir.launches`, and the CPU device names no kernel as left to another path. Both give
+//! the program's own output.
 
 #![cfg(all(feature = "device-runtime", feature = "run", feature = "mir-clif"))]
 
@@ -49,7 +49,7 @@ main args args {
 "#;
 
 #[test]
-fn a_plain_lane_kernel_launches_through_kir_and_a_faulting_one_stays_native() {
+fn a_plain_lane_kernel_and_a_faulting_one_both_launch_through_kir() {
     let directory = tempfile::tempdir().expect("create package");
     let source = directory.path().join("src");
     fs::create_dir_all(&source).expect("create source directory");
@@ -95,18 +95,22 @@ locale = "en"
         serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
     let kir = &artifact["device"]["kir"];
     let launches = kir["launches"].as_array().expect("KIR launches");
-    assert_eq!(launches.len(), 1, "{kir}");
-    assert_eq!(launches[0]["target"], "cranelift", "{kir}");
-    // `fill` ran three rounds and once more for the out-of-range value.
-    assert_eq!(launches[0]["calls"], 4, "{kir}");
-    let not_yet = kir["not_yet"].as_array().expect("not-yet kernels");
-    assert_eq!(not_yet.len(), 1, "{kir}");
-    let form = not_yet[0]["form"].as_str().expect("form");
+    assert_eq!(launches.len(), 2, "{kir}");
     assert!(
-        form.contains("native_clif") && form.contains("fault record"),
+        launches
+            .iter()
+            .all(|launch| launch["target"] == "cranelift"),
         "{kir}"
     );
-    assert_ne!(not_yet[0]["entry"], launches[0]["entry"], "{kir}");
+    // `fill` ran three rounds and once more for the out-of-range value; `floor_all` ran twice,
+    // the second time through the fault record the program catches.
+    let mut calls: Vec<u64> = launches
+        .iter()
+        .map(|launch| launch["calls"].as_u64().expect("calls"))
+        .collect();
+    calls.sort_unstable();
+    assert_eq!(calls, [2, 4], "{kir}");
+    assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
 }
 
 /// A kernel in a wrapping integer word launches through KIR and gives the reference hash: the
