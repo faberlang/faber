@@ -172,15 +172,61 @@ fn what_a_serial_fold_does_not_cover_is_refused_by_name() {
         FoldOrder::defined(128),
     );
     assert!(refusal(&mean).contains("mean"), "{}", refusal(&mean));
-    let hardware = fold_program(
-        FoldOp::Sum,
-        ScalarType::F32,
-        Size::lit(4),
-        FoldOrder::Target,
-    );
-    assert!(
-        refusal(&hardware).contains("hardware-ordered"),
-        "{}",
-        refusal(&hardware)
-    );
+}
+
+#[test]
+fn integer_and_hardware_ordered_folds_match_the_oracle() {
+    use radix_kir::build::expr::lit_u32;
+    // Hardware-ordered (FoldOrder::Target) f32 sum matches the oracle.
+    let hardware = fold_program(FoldOp::Sum, ScalarType::F32, Size::lit(8), FoldOrder::Target);
+    let fvals: Vec<f32> = (0..16).map(|i| (i as f32) * 0.5 - 3.0).collect();
+    let memory = Memory::new()
+        .with_buffer("x", Buffer::from_f32(&fvals))
+        .with_buffer("out", Buffer::zeroed(ScalarType::F32, 2));
+    assert_matches_oracle(&hardware, &memory, &[(0, 2)]);
+
+    // Integer Sum, Product, Max, Min, ArgMax, ArgMin match the oracle bit for bit.
+    let ivals: Vec<i32> = vec![-3, 5, 2, 5, -1, 4, -3, 0, 1, -2, 7, 7, 3, -4, 2, 1];
+    for op in [FoldOp::Sum, FoldOp::Product, FoldOp::Max, FoldOp::Min] {
+        let mut k = KernelBuilder::new("ifold");
+        let x = k.buffer("x", ScalarType::I32, Access::Read);
+        let out = k.buffer("out", ScalarType::I64, Access::Write);
+        let lane = k.bind(thread_x());
+        let base = k.bind(mul(lane.clone(), lit_u32(8)));
+        let total = k.fold(
+            op,
+            ScalarType::I64,
+            FoldScope::Serial,
+            FoldOrder::defined(4),
+            Size::lit(8),
+            |i| x.load(add(base.clone(), i)),
+        );
+        k.store(out.at(lane), total);
+        let program = one_stage(k.finish(), Launch::linear(Size::lit(2), Size::lit(1)));
+        let memory = Memory::new()
+            .with_buffer("x", Buffer::from_i32(&ivals))
+            .with_buffer("out", Buffer::zeroed(ScalarType::I64, 2));
+        assert_matches_oracle(&program, &memory, &[(0, 2)]);
+    }
+    for op in [FoldOp::ArgMax, FoldOp::ArgMin] {
+        let mut k = KernelBuilder::new("iarg");
+        let x = k.buffer("x", ScalarType::I32, Access::Read);
+        let out = k.buffer("out", ScalarType::U32, Access::Write);
+        let lane = k.bind(thread_x());
+        let base = k.bind(mul(lane.clone(), lit_u32(8)));
+        let idx = k.fold(
+            op,
+            ScalarType::U32,
+            FoldScope::Serial,
+            FoldOrder::defined(4),
+            Size::lit(8),
+            |i| x.load(add(base.clone(), i)),
+        );
+        k.store(out.at(lane), idx);
+        let program = one_stage(k.finish(), Launch::linear(Size::lit(2), Size::lit(1)));
+        let memory = Memory::new()
+            .with_buffer("x", Buffer::from_i32(&ivals))
+            .with_buffer("out", Buffer::zeroed(ScalarType::U32, 2));
+        assert_matches_oracle(&program, &memory, &[(0, 2)]);
+    }
 }

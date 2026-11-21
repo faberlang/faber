@@ -25,9 +25,10 @@
 //! subgroup, a hardware-ordered fold, a type that is not `f32` or `f64`, more than
 //! [`MAX_PARTIALS`] partials, and an operation other than the four above.
 
+use super::expressions::Overflow;
 use super::lane::{Lane, Local};
+use super::values::{Val, is_integer, is_u64};
 use super::{impossible, not_yet};
-use super::values::Val;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
     BlockArg, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, Value, types,
@@ -53,26 +54,32 @@ impl Lane<'_, '_> {
         // A fold that carries grid-stage data is the lower stage of a whole-grid fold: it folds
         // its own domain, the slot's elements, in the plain defined order. The slots and their
         // combine are the program's other stages, so the data does not change this statement.
+        // A hardware-ordered fold on CPU (`subgroup_width == 1`) folds in one
+        // ascending pass, matching the oracle.
         let partials = match &fold.order {
             FoldOrder::Defined { partials, .. } => *partials,
-            FoldOrder::Target => return Err(not_yet("a hardware-ordered fold")),
+            FoldOrder::Target => 1,
         };
         if partials > MAX_PARTIALS {
             return Err(impossible(format!(
                 "a fold of {partials} partials (at most {MAX_PARTIALS})"
             )));
         }
-        let carrier_of = |ty: ScalarType| match ty {
+        let float_carrier = |ty: ScalarType| match ty {
             ScalarType::F32 => Ok(types::F32),
             ScalarType::F64 => Ok(types::F64),
             _ => Err(not_yet("a fold over a type that is not f32 or f64")),
         };
         let result = match fold.op {
-            FoldOp::Sum | FoldOp::Product => {
-                self.algebraic_fold(fold, partials, carrier_of(fold.ty)?)?
+            FoldOp::Sum | FoldOp::Product if is_integer(fold.ty) => {
+                self.int_algebraic_fold(fold)?
             }
-            FoldOp::Max | FoldOp::Min => self.extremum_fold(fold, carrier_of(fold.ty)?)?,
-            // The result is the winner's coordinate, an unsigned index; the elements are floats.
+            FoldOp::Sum | FoldOp::Product => {
+                self.algebraic_fold(fold, partials, float_carrier(fold.ty)?)?
+            }
+            FoldOp::Max | FoldOp::Min if is_integer(fold.ty) => self.int_extremum_fold(fold)?,
+            FoldOp::Max | FoldOp::Min => self.extremum_fold(fold, float_carrier(fold.ty)?)?,
+            // The result is the winner's coordinate, an unsigned index; the elements are floats or integers.
             FoldOp::ArgMax | FoldOp::ArgMin => {
                 if !matches!(
                     fold.ty,
@@ -85,7 +92,11 @@ impl Lane<'_, '_> {
                 let element = self.peek_scalar(&fold.domain.elem).ok_or_else(|| {
                     impossible("an arg fold element of a type the printer cannot read")
                 })?;
-                self.arg_fold(fold, carrier_of(element)?)?
+                if is_integer(element) {
+                    self.int_arg_fold(fold, element)?
+                } else {
+                    self.arg_fold(fold, float_carrier(element)?)?
+                }
             }
             other => return Err(not_yet(format!("a serial {} fold", other.name()))),
         };
@@ -120,10 +131,13 @@ impl Lane<'_, '_> {
         );
         let element = self.expr(&fold.domain.elem)?;
         let expected = if matches!(fold.op, FoldOp::ArgMax | FoldOp::ArgMin) {
-            // An arg fold's type is its result's: its elements are the floats it ranks.
+            // An arg fold's type is its result's: its elements are the numbers it ranks.
             element
                 .scalar_type()
-                .filter(|ty| matches!(ty, ScalarType::F32 | ScalarType::F64))
+                .filter(|ty| matches!(ty, ScalarType::F32 | ScalarType::F64) || is_integer(*ty))
+        } else if is_integer(fold.ty) {
+            // Integer elements of any width widen to exact i64 in the ether.
+            element.scalar_type().filter(|ty| is_integer(*ty))
         } else {
             Some(fold.ty)
         };
@@ -215,6 +229,7 @@ impl Lane<'_, '_> {
                 let row = match from {
                     radix_kir::ir::Place::Buffer { param, .. } => self.buffers.get(param),
                     radix_kir::ir::Place::Scratch { name, .. } => self.scratch.get(name),
+                    radix_kir::ir::Place::Private { array, .. } => self.private.get(array),
                     _ => None,
                 }?;
                 match row.cell {
@@ -311,5 +326,93 @@ impl Lane<'_, '_> {
             lane.b.def_var(seen, now_seen);
         })?;
         Ok(self.b.use_var(best))
+    }
+
+    /// Integer `Sum` or `Product`: exact and associative, so one checked
+    /// accumulator walks the domain ascending.
+    fn int_algebraic_fold(&mut self, fold: &Fold) -> Result<Value, PrintError> {
+        let product = fold.op == FoldOp::Product;
+        let unsigned = is_u64(fold.ty);
+        let acc = self.b.declare_var(types::I64);
+        let init = self.b.ins().iconst(types::I64, i64::from(product));
+        self.b.def_var(acc, init);
+        self.each_element(fold, |lane, _counter, element| {
+            let cur = lane.b.use_var(acc);
+            let next = if unsigned {
+                let (val, overflow) = if product {
+                    lane.b.ins().umul_overflow(cur, element)
+                } else {
+                    lane.b.ins().uadd_overflow(cur, element)
+                };
+                lane.fatal_if(overflow, lane.fatal_arith);
+                val
+            } else {
+                let op = if product { Overflow::Mul } else { Overflow::Add };
+                lane.checked(op, cur, element)
+            };
+            lane.b.def_var(acc, next);
+        })?;
+        Ok(self.b.use_var(acc))
+    }
+
+    /// Integer `Max` or `Min` with one accumulator.
+    fn int_extremum_fold(&mut self, fold: &Fold) -> Result<Value, PrintError> {
+        let best = self.b.declare_var(types::I64);
+        let seen = self.b.declare_var(types::I8);
+        let zero = self.b.ins().iconst(types::I64, 0);
+        let unseen = self.b.ins().iconst(types::I8, 0);
+        self.b.def_var(best, zero);
+        self.b.def_var(seen, unseen);
+        let better = match (fold.op, is_u64(fold.ty)) {
+            (FoldOp::Max, true) => IntCC::UnsignedGreaterThan,
+            (FoldOp::Max, false) => IntCC::SignedGreaterThan,
+            (_, true) => IntCC::UnsignedLessThan,
+            (_, false) => IntCC::SignedLessThan,
+        };
+        self.each_element(fold, |lane, _counter, element| {
+            let held = lane.b.use_var(best);
+            let was_seen = lane.b.use_var(seen);
+            let unset = lane.b.ins().bxor_imm_s(was_seen, 1);
+            let beats = lane.b.ins().icmp(better, element, held);
+            let take = lane.b.ins().bor(unset, beats);
+            let chosen = lane.b.ins().select(take, element, held);
+            lane.b.def_var(best, chosen);
+            let now_seen = lane.b.ins().iconst(types::I8, 1);
+            lane.b.def_var(seen, now_seen);
+        })?;
+        Ok(self.b.use_var(best))
+    }
+
+    /// Integer `ArgMax` or `ArgMin`: ties keep the earliest index.
+    fn int_arg_fold(&mut self, fold: &Fold, elem_ty: ScalarType) -> Result<Value, PrintError> {
+        let best = self.b.declare_var(types::I64);
+        let best_at = self.b.declare_var(types::I64);
+        let seen = self.b.declare_var(types::I8);
+        let zero = self.b.ins().iconst(types::I64, 0);
+        let unseen = self.b.ins().iconst(types::I8, 0);
+        self.b.def_var(best, zero);
+        self.b.def_var(best_at, zero);
+        self.b.def_var(seen, unseen);
+        let better = match (fold.op, is_u64(elem_ty)) {
+            (FoldOp::ArgMax, true) => IntCC::UnsignedGreaterThan,
+            (FoldOp::ArgMax, false) => IntCC::SignedGreaterThan,
+            (_, true) => IntCC::UnsignedLessThan,
+            (_, false) => IntCC::SignedLessThan,
+        };
+        self.each_element(fold, |lane, counter, element| {
+            let held = lane.b.use_var(best);
+            let held_at = lane.b.use_var(best_at);
+            let was_seen = lane.b.use_var(seen);
+            let unset = lane.b.ins().bxor_imm_s(was_seen, 1);
+            let beats = lane.b.ins().icmp(better, element, held);
+            let take = lane.b.ins().bor(unset, beats);
+            let chosen = lane.b.ins().select(take, element, held);
+            let chosen_at = lane.b.ins().select(take, counter, held_at);
+            lane.b.def_var(best, chosen);
+            lane.b.def_var(best_at, chosen_at);
+            let now_seen = lane.b.ins().iconst(types::I8, 1);
+            lane.b.def_var(seen, now_seen);
+        })?;
+        Ok(self.b.use_var(best_at))
     }
 }

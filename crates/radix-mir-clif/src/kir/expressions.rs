@@ -3,7 +3,7 @@
 
 use super::lane::{Lane, Local};
 use super::numeric::mask_bits;
-use super::{impossible, not_yet};
+use super::impossible;
 use super::values::{Val, bits_mask, is_bits, is_integer, is_u64, scalar_carrier};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value, types};
@@ -116,19 +116,42 @@ impl Lane<'_, '_> {
                 let DotOrder::Target = order;
                 let (a, b) = (self.expr(a)?, self.expr(b)?);
                 let Type::Vector { elem, .. } = a.ty else {
-                    return Err(not_yet("a dot of values that are not vectors"));
+                    return Err(impossible("a dot of values that are not vectors"));
                 };
-                if !elem.is_float() {
-                    return Err(not_yet("an integer dot product"));
-                }
-                // Ascending fused multiply-adds: the order a printer without a
-                // native dot writes.
                 let lanes = width.lanes() as usize;
-                let mut acc = self.b.ins().fmul(a.parts[0], b.parts[0]);
-                for lane in 1..lanes {
-                    acc = self.b.ins().fma(a.parts[lane], b.parts[lane], acc);
+                if elem.is_float() {
+                    // Ascending fused multiply-adds: the order a printer without a
+                    // native dot writes.
+                    let mut acc = self.b.ins().fmul(a.parts[0], b.parts[0]);
+                    for lane in 1..lanes {
+                        acc = self.b.ins().fma(a.parts[lane], b.parts[lane], acc);
+                    }
+                    return Ok(Val::scalar(elem, acc));
                 }
-                Ok(Val::scalar(elem, acc))
+                if !is_integer(elem) {
+                    return Err(impossible("a dot of non-numeric vectors"));
+                }
+                let mut acc = if is_u64(elem) {
+                    let (prod, overflow) = self.b.ins().umul_overflow(a.parts[0], b.parts[0]);
+                    self.fatal_if(overflow, self.fatal_arith);
+                    prod
+                } else {
+                    self.checked(Overflow::Mul, a.parts[0], b.parts[0])
+                };
+                for lane in 1..lanes {
+                    if is_u64(elem) {
+                        let (prod, mul_ov) =
+                            self.b.ins().umul_overflow(a.parts[lane], b.parts[lane]);
+                        self.fatal_if(mul_ov, self.fatal_arith);
+                        let (sum, add_ov) = self.b.ins().uadd_overflow(acc, prod);
+                        self.fatal_if(add_ov, self.fatal_arith);
+                        acc = sum;
+                    } else {
+                        let prod = self.checked(Overflow::Mul, a.parts[lane], b.parts[lane]);
+                        acc = self.checked(Overflow::Add, acc, prod);
+                    }
+                }
+                Ok(Val::int(elem, acc))
             }
             Expr::PackedLoad { from, width } => self.packed_load(from, *width),
             Expr::IntDot {
@@ -172,12 +195,22 @@ impl Lane<'_, '_> {
                     ))
                 }),
             Expr::RangeOf(name) => self.ranges.get(name).cloned().ok_or_else(|| {
-                not_yet(format!("range `{name}`, which the kernel does not declare"))
+                impossible(format!("range `{name}`, which the kernel does not declare"))
             }),
-            Expr::SubgroupLane => Err(not_yet("subgroup lane")),
-            Expr::SubgroupWidth => Err(not_yet("subgroup width")),
-            Expr::SubgroupBroadcast { .. } => Err(not_yet("subgroup broadcast")),
-            Expr::SubgroupShuffle { .. } => Err(not_yet("subgroup shuffle")),
+            // On CPU (`Target::cranelift().subgroup_width == 1`), every subgroup is a single lane.
+            Expr::SubgroupLane => Ok(Val::int(ScalarType::U32, self.b.ins().iconst(types::I64, 0))),
+            Expr::SubgroupWidth => {
+                Ok(Val::int(ScalarType::U32, self.b.ins().iconst(types::I64, 1)))
+            }
+            Expr::SubgroupBroadcast { value, lane }
+            | Expr::SubgroupShuffle {
+                value,
+                src_lane: lane,
+            } => {
+                let value = self.expr(value)?;
+                let _ = self.expr(lane)?;
+                Ok(value)
+            }
         }
     }
 

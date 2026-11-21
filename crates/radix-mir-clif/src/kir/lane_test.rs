@@ -1417,3 +1417,76 @@ fn packed_load_int_dot_and_float_from_bits_match_the_oracle() {
         .with_buffer("out_f", Buffer::zeroed(ScalarType::F32, 4));
     assert_matches_oracle(&program, &memory, &whole(&program));
 }
+
+#[test]
+fn integer_dot_and_private_arrays_match_the_oracle() {
+    let mut k = KernelBuilder::new("idot_priv");
+    let a = k.buffer("a", ScalarType::I32, Access::Read);
+    let b = k.buffer("b", ScalarType::I32, Access::Read);
+    let out = k.buffer("out", ScalarType::I32, Access::Write);
+    let scratch = k.private("tmp", ScalarType::I32, Size::lit(4));
+    let lane = k.bind(thread_x());
+    let base = k.bind(mul(lane.clone(), lit_u32(4)));
+    let va = k.bind(expr::load_wide(
+        a.at(base.clone()),
+        AccessWidth::W4,
+        radix_kir::AlignFact::Element,
+    ));
+    let vb = k.bind(expr::load_wide(
+        b.at(base),
+        AccessWidth::W4,
+        radix_kir::AlignFact::Element,
+    ));
+    let dp = k.bind(expr::dot(va, vb, AccessWidth::W4));
+    // Store into private array slots and read them back within each lane.
+    k.store(scratch.at(lit_u32(0)), dp);
+    k.store(scratch.at(lit_u32(1)), convert(lane.clone(), ScalarType::I32));
+    k.store(
+        out.at(lane),
+        add(scratch.load(lit_u32(0)), scratch.load(lit_u32(1))),
+    );
+
+    let program = one_stage(k.finish(), Launch::linear(Size::lit(3), Size::lit(1)));
+    let memory = Memory::new()
+        .with_buffer(
+            "a",
+            Buffer::from_i32(&[1, 2, 3, 4, -2, 5, -1, 3, 10, 0, -5, 2]),
+        )
+        .with_buffer(
+            "b",
+            Buffer::from_i32(&[5, 6, 7, 8, 4, -3, 2, 1, 3, 9, -2, 4]),
+        )
+        .with_buffer("out", Buffer::zeroed(ScalarType::I32, 3));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+#[test]
+fn subgroup_ops_run_with_width_one() {
+    let mut k = KernelBuilder::new("sg");
+    let out_u = k.buffer("out_u", ScalarType::U32, Access::Write);
+    let out_f = k.buffer("out_f", ScalarType::F32, Access::Write);
+    let lane = k.bind(expr::subgroup_lane());
+    let width = k.bind(expr::subgroup_width());
+    let bcast = k.bind(expr::subgroup_broadcast(lit_f32(3.25), lit_u32(0)));
+    let shuf = k.bind(expr::subgroup_shuffle(bcast, lane.clone()));
+    k.store(out_u.at(lit_u32(0)), lane);
+    k.store(out_u.at(lit_u32(1)), width);
+    k.store(out_f.at(lit_u32(0)), shuf);
+
+    let program = one_stage(k.finish(), grid(1));
+    let memory = Memory::new()
+        .with_buffer("out_u", Buffer::zeroed(ScalarType::U32, 2))
+        .with_buffer("out_f", Buffer::zeroed(ScalarType::F32, 1));
+    let result = native(&program, &memory, &whole(&program));
+    assert_eq!(result.status[0], abi::STATUS_OK);
+    let out_u: Vec<u32> = result.buffers["out_u"]
+        .chunks_exact(4)
+        .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    let out_f: Vec<f32> = result.buffers["out_f"]
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    assert_eq!(out_u, vec![0, 1]);
+    assert_eq!(out_f, vec![3.25]);
+}
