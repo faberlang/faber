@@ -2363,17 +2363,44 @@ main {}
 }
 
 #[test]
-fn stepped_range_and_divisor_proofs_stay_conservative_without_lane_facts() {
+fn a_run_time_range_step_keeps_the_unit_step_bounds() {
     let fixture = analyze_en(
         r"
 @ kernel
 @ public
-fn bad_step<size K>(tensor<f32, [K]> input, i32 step) → void {
+fn run_time_step<size K>(tensor<f32, [K]> input, i32 step) → void {
     for range 0 ‥ K step step let k {
         let f32 value ← input[[k]]
     }
 }
+main {}
+",
+    );
+    // A non-positive step fails the range's run-time check before the first
+    // iteration, so the binder keeps the unit-step bounds for any step.
+    let step = target_row(&fixture, "run_time_step", Target::MirMetal);
+    assert!(
+        !step.failures.iter().any(|failure| matches!(
+            failure,
+            KernelRequirementFailure::UnsupportedIntegerRange { .. }
+        )),
+        "a run-time step does not leave the binder unbounded: {:?}",
+        step.failures
+    );
+    assert!(
+        !fixture
+            .diagnostics
+            .iter()
+            .any(|error| error.issue() == Some("nucleum_extent_unproven")),
+        "a run-time step is not an unproven extent: {:?}",
+        fixture.diagnostics
+    );
+}
 
+#[test]
+fn end_and_divisor_proofs_stay_conservative_without_lane_facts() {
+    let fixture = analyze_en(
+        r"
 @ kernel
 @ public
 fn bad_end<size K>(tensor<f32, [K]> input, i32 p) → void {
@@ -2392,14 +2419,6 @@ fn bad_divisor<size H>(tensor<f32, [H]> input, i32 qd) → i32 {
 main {}
 ",
     );
-    assert!(
-        fixture
-            .diagnostics
-            .iter()
-            .any(|error| error.issue() == Some("nucleum_extent_unproven")),
-        "dynamic signed step remains unproven: {:?}",
-        fixture.diagnostics
-    );
     let index_warnings = fixture
         .diagnostics
         .iter()
@@ -2409,15 +2428,6 @@ main {}
         index_warnings >= 1,
         "the end-past-tensor index retains WARN033: {:?}",
         fixture.diagnostics
-    );
-    let step = target_row(&fixture, "bad_step", Target::MirMetal);
-    assert!(
-        step.failures.iter().any(|failure| matches!(
-            failure,
-            KernelRequirementFailure::UnsupportedIntegerRange { .. }
-        )),
-        "a signed i32 step may be zero or negative: {:?}",
-        step.failures
     );
     let divisor = target_row(&fixture, "bad_divisor", Target::MirMetal);
     assert!(

@@ -3227,10 +3227,13 @@ impl BodyFacts<'_> {
         }
     }
 
-    /// The bounds a counted range gives its binder. An explicit step must be
-    /// proven positive: `a ‥ b step s` then visits a subset of the unit-step
-    /// interval. A positive lane-domain size extent supplies that proof inside
-    /// its lane body; any other unproven dynamic step yields unknown.
+    /// The bounds a counted range gives its binder. A written step must be
+    /// positive: one that is not fails the range's run-time check before the
+    /// first iteration (the lowering emits that check unless it proves the
+    /// step positive), and a positive step only skips values, so
+    /// `a ‥ b step s` visits a subset of what `a ‥ b` visits and the
+    /// unit-step bounds hold for any run-time step. A literal step that is not
+    /// positive can never run the body, so it gives no bounds.
     fn range_binding(&self, expr: &HirExpression) -> AbstractRange {
         let HirExpressionKind::Intervallum {
             start,
@@ -3243,7 +3246,8 @@ impl BodyFacts<'_> {
         };
         if step
             .as_deref()
-            .is_some_and(|step| !self.proves_positive(step))
+            .and_then(crate::passes::const_int_value)
+            .is_some_and(|step| step <= 0)
         {
             return AbstractRange::unknown();
         }
@@ -3262,17 +3266,6 @@ impl BodyFacts<'_> {
             minimum: start.minimum,
             maximum,
         }))
-    }
-
-    /// Whether a value is strictly positive from its interval or from the
-    /// fact that its associated extent is nonzero in the active lane body.
-    fn proves_positive(&self, expr: &HirExpression) -> bool {
-        let range = self.peek_range(expr);
-        range.0.as_ref().is_some_and(|range| {
-            symbolic_bounds(&range.minimum)
-                .minimum
-                .is_some_and(|min| min > 0)
-        }) || self.positive_lane_extent(&range).is_some()
     }
 
     /// An extent-derived value is positive inside a lane domain only when the
