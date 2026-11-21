@@ -934,8 +934,8 @@ impl<'a> ClifCapability<'a> {
             | MirConstant::Regex { .. }
             | MirConstant::Nil
             | MirConstant::Function(_)
-            | MirConstant::Magnus(_) => None,
-            MirConstant::Octeti(_) => Some(Gap::Subset("byte constant".to_owned())),
+            | MirConstant::Magnus(_)
+            | MirConstant::Octeti(_) => None,
             MirConstant::ShapeSize { .. } => Some(Gap::Policy("device constant".to_owned())),
         }
     }

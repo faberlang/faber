@@ -210,8 +210,8 @@ impl FunctionLower<'_, '_> {
             .builder
             .ins()
             .bitcast(types::I64, MemFlagsData::new(), value);
-        let low = self.builder.ins().band_imm(bits, 0x1fff_ffff);
-        let low_clear = self.builder.ins().icmp_imm(IntCC::Equal, low, 0);
+        let low = self.builder.ins().band_imm_u(bits, 0x1fff_ffff);
+        let low_clear = self.builder.ins().icmp_imm_u(IntCC::Equal, low, 0);
         let nan = self.builder.ins().fcmp(FloatCC::Unordered, value, value);
         let keep = self.builder.ins().band(nan, low_clear);
         self.builder.ins().select(keep, value, rounded)
