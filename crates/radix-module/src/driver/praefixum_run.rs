@@ -224,10 +224,6 @@ fn lower_and_run(unit: &AnalyzedModule, span: Span) -> Result<Value, SemanticErr
 /// Runs are serialized process-wide: the CLIF runtime keeps process-global execution state. Each
 /// runs in a forked child, so a trap or an endless body cannot take the compiler down.
 ///
-/// # Panics
-///
-/// Panics if the evaluation lock was poisoned by a panicking evaluation on another thread.
-///
 /// # Errors
 ///
 /// Returns `praefixum_failed` (with the trap or abort text as `message`) when the child ends in a
@@ -265,7 +261,10 @@ pub fn run_linked_function(
     })?;
     // The runtime's execution state is process-global, so concurrent evaluations queue here.
     static EVALUATION: Mutex<()> = Mutex::new(());
-    let _serial = EVALUATION.lock().expect("evaluation lock");
+    // A poisoned lock only means an earlier evaluation panicked; it guards no state, so recover it.
+    let _serial = EVALUATION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let entry = image.value_entry();
     // The run is isolated: a runtime trap exits the process and nothing else interrupts an endless
     // body, so the child runs the image and the parent classifies how it ended.
@@ -282,10 +281,13 @@ pub fn run_linked_function(
             })
         };
         let mut wire = Vec::new();
-        match decoded {
-            Ok(value) => {
+        match decoded.and_then(|value| {
+            let mut payload = Vec::new();
+            super::value::encode(&value, &mut payload).map(|()| payload)
+        }) {
+            Ok(payload) => {
                 wire.push(super::value::WIRE_VALUE);
-                super::value::encode(&value, &mut wire);
+                wire.extend_from_slice(&payload);
             }
             Err(reason) => {
                 wire.push(super::value::WIRE_REFUSED);

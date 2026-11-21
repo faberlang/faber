@@ -162,14 +162,17 @@ pub(super) const WIRE_VALUE: u8 = 0;
 pub(super) const WIRE_REFUSED: u8 = 1;
 
 /// Encode `value` for the pipe from the isolated evaluation child. Only the shapes `decode`
-/// produces are representable; anything else is a programming error in the decoder.
-pub(super) fn encode(value: &Value, out: &mut Vec<u8>) {
-    fn length(out: &mut Vec<u8>, len: usize) {
-        out.extend_from_slice(
-            &u32::try_from(len)
-                .expect("wire length fits u32")
-                .to_le_bytes(),
-        );
+/// produces are representable.
+///
+/// # Errors
+///
+/// Returns a description of a value without a wire form: a shape `decode` never produces, or a
+/// collection whose length does not fit the wire's `u32` prefix.
+pub(super) fn encode(value: &Value, out: &mut Vec<u8>) -> Result<(), String> {
+    fn length(out: &mut Vec<u8>, len: usize) -> Result<(), String> {
+        let len = u32::try_from(len).map_err(|_| format!("wire length {len} does not fit the wire format"))?;
+        out.extend_from_slice(&len.to_le_bytes());
+        Ok(())
     }
     match value {
         Value::Nil => out.push(0),
@@ -191,41 +194,46 @@ pub(super) fn encode(value: &Value, out: &mut Vec<u8>) {
         }
         Value::Str(text) => {
             out.push(5);
-            length(out, text.as_str().len());
+            length(out, text.as_str().len())?;
             out.extend_from_slice(text.as_str().as_bytes());
         }
         Value::Array(cells) => {
             out.push(6);
             let cells = cells.borrow();
-            length(out, cells.len());
-            cells.iter().for_each(|cell| encode(cell, out));
+            length(out, cells.len())?;
+            for cell in cells.iter() {
+                encode(cell, out)?;
+            }
         }
         Value::Tuple(cells) => {
             out.push(7);
-            length(out, cells.len());
-            cells.iter().for_each(|cell| encode(cell, out));
+            length(out, cells.len())?;
+            for cell in cells.iter() {
+                encode(cell, out)?;
+            }
         }
         Value::Map(entries) => {
             out.push(8);
             let entries = entries.borrow();
-            length(out, entries.len());
+            length(out, entries.len())?;
             for (key, value) in entries.iter() {
-                encode(&key.to_value(), out);
-                encode(value, out);
+                encode(&key.to_value(), out)?;
+                encode(value, out)?;
             }
         }
         Value::Struct(def, fields) => {
             out.push(9);
             out.extend_from_slice(&def.0.to_le_bytes());
             let fields = fields.borrow();
-            length(out, fields.len());
+            length(out, fields.len())?;
             for (symbol, value) in fields.iter() {
                 out.extend_from_slice(&symbol.0.to_le_bytes());
-                encode(value, out);
+                encode(value, out)?;
             }
         }
-        other => unreachable!("decode never produces {other:?}"),
+        other => return Err(format!("no wire form for {other:?}")),
     }
+    Ok(())
 }
 
 /// Decode a value written by [`encode`].
@@ -252,19 +260,27 @@ fn take<'a>(cursor: &mut &'a [u8], count: usize) -> Result<&'a [u8], String> {
     Ok(head)
 }
 
+fn take_array<const N: usize>(cursor: &mut &[u8]) -> Result<[u8; N], String> {
+    let Some((head, tail)) = cursor.split_first_chunk::<N>() else {
+        return Err("truncated evaluation result".to_owned());
+    };
+    *cursor = tail;
+    Ok(*head)
+}
+
 fn take_u32(cursor: &mut &[u8]) -> Result<u32, String> {
-    Ok(u32::from_le_bytes(take(cursor, 4)?.try_into().expect("four bytes")))
+    Ok(u32::from_le_bytes(take_array(cursor)?))
 }
 
 fn take_u64(cursor: &mut &[u8]) -> Result<u64, String> {
-    Ok(u64::from_le_bytes(take(cursor, 8)?.try_into().expect("eight bytes")))
+    Ok(u64::from_le_bytes(take_array(cursor)?))
 }
 
 fn read_wire(cursor: &mut &[u8]) -> Result<Value, String> {
     let tag = take(cursor, 1)?[0];
     Ok(match tag {
         0 => Value::Nil,
-        1 => Value::Int(i64::from_le_bytes(take(cursor, 8)?.try_into().expect("eight bytes"))),
+        1 => Value::Int(i64::from_le_bytes(take_array(cursor)?)),
         2 => Value::UInt(take_u64(cursor)?),
         3 => Value::Float(f64::from_bits(take_u64(cursor)?)),
         4 => Value::Bool(take(cursor, 1)?[0] != 0),
