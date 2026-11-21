@@ -341,7 +341,8 @@ pub(super) fn cmd_run(args: &RunArgs) {
     }
     #[cfg(not(feature = "interpreter"))]
     {
-        let _ = workers;
+        // Without the interpreter no route consumes the worker count.
+        let _workers = workers;
         eprintln!("error: this faber build has no interpreter; rebuild with feature `interpreter`");
         exit_status::exit_unavailable();
     }

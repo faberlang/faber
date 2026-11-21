@@ -1512,16 +1512,16 @@ fn parse_case(
 fn resolve_case(
     spec: CaseSpec,
     target: &str,
-    expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
-    suite_group: Option<&str>,
+    _expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
+    _suite_group: Option<&str>,
 ) -> Result<Case, String> {
     let CaseSpec {
         id,
         input,
         dir,
-        rooted,
+        rooted: _,
         single_file,
-        group,
+        group: _,
         category,
         domain,
         args,
@@ -1532,7 +1532,6 @@ fn resolve_case(
         sections,
     } = spec;
     // Target options affect invocation only. Every case uses its own oracle.
-    let _ = (group, expectations, suite_group);
     let mut expectation = targets
         .remove(target)
         .or_else(|| {
@@ -1559,7 +1558,6 @@ fn resolve_case(
     validate_file_oracles(&id, &mut file_oracles)?;
     let case_args = expectation.args.clone().unwrap_or(args);
     validate_file_arguments(&id, &case_args, &file_oracles)?;
-    let _ = rooted;
     let expect = Some(Expected {
         exit: base_values.exit.unwrap_or(0),
         exit_nonzero: base_values.exit_nonzero.unwrap_or(false),

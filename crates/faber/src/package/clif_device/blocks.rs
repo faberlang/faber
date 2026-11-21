@@ -198,10 +198,9 @@ pub(super) unsafe extern "C" fn device_block_exit(
     let arena = unsafe { &*arena };
     with_bridge(arena, |state| {
         let base = usize::try_from(base).unwrap_or(0);
-        if state.blocks.open.len() <= base {
+        let Some(top) = state.blocks.open.get(base..).and_then(|open| open.last()) else {
             return 0;
-        }
-        let top = state.blocks.open.last().expect("a block above the base");
+        };
         let (id, omnia) = (top.id, top.omnia);
         if error_edge != 0 {
             // The handler is running: the block is closed. Complete its launches and discard
