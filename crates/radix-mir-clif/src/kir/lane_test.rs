@@ -1204,19 +1204,6 @@ fn constructs_outside_the_subset_are_refused_by_name() {
     let mut k = KernelBuilder::new("shared");
     k.shared("tile", ScalarType::F32, Size::lit(4));
     assert!(refused(k.finish()).contains("shared"), "shared");
-
-    // A launch with more than one dimension.
-    let k = KernelBuilder::new("grid2");
-    let launch = Launch {
-        workgroup: [Size::lit(4), Size::lit(2), Size::lit(1)],
-        grid: [Size::lit(1), Size::lit(1), Size::lit(1)],
-    };
-    let program = one_stage(k.finish(), launch);
-    let error = ClifPrinter
-        .print(&program, &Target::cranelift())
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("more than one dimension"), "{error}");
 }
 
 #[test]
@@ -1489,4 +1476,79 @@ fn subgroup_ops_run_with_width_one() {
         .collect();
     assert_eq!(out_u, vec![0, 1]);
     assert_eq!(out_f, vec![3.25]);
+}
+
+#[test]
+fn multidimensional_launch_matches_the_oracle() {
+    use radix_kir::ir::Axis;
+    let mut k = KernelBuilder::new("nd");
+    let out = k.buffer("out", ScalarType::U32, Access::Write);
+    let tx = k.bind(expr::thread_id(Axis::X));
+    let ty = k.bind(expr::thread_id(Axis::Y));
+    let tz = k.bind(expr::thread_id(Axis::Z));
+    let gx = k.bind(expr::group_id(Axis::X));
+    let gy = k.bind(expr::group_id(Axis::Y));
+    let gz = k.bind(expr::group_id(Axis::Z));
+    let sx = k.bind(expr::group_size(Axis::X));
+    let sy = k.bind(expr::group_size(Axis::Y));
+    let sz = k.bind(expr::group_size(Axis::Z));
+    // Pack unique lane coordinate into one u32 and write to linear slot.
+    let tid_lin = k.bind(add(tx.clone(), mul(sx.clone(), add(ty.clone(), mul(sy.clone(), tz.clone())))));
+    let wg_size = k.bind(mul(mul(sx.clone(), sy.clone()), sz.clone()));
+    let gid_lin = k.bind(add(gx.clone(), mul(lit_u32(2), add(gy.clone(), mul(lit_u32(2), gz.clone())))));
+    let slot = k.bind(add(mul(gid_lin, wg_size), tid_lin));
+    let code = k.bind(add(
+        add(add(tx, mul(ty, lit_u32(10))), mul(tz, lit_u32(100))),
+        add(
+            add(mul(gx, lit_u32(1000)), mul(gy, lit_u32(10_000))),
+            add(
+                mul(gz, lit_u32(100_000)),
+                add(mul(sx, lit_u32(1_000_000)), add(mul(sy, lit_u32(10_000_000)), mul(sz, lit_u32(100_000_000)))),
+            ),
+        ),
+    ));
+    k.store(out.at(slot), code);
+
+    let launch = Launch {
+        workgroup: [Size::lit(2), Size::lit(3), Size::lit(2)],
+        grid: [Size::lit(2), Size::lit(2), Size::lit(2)],
+    };
+    let total = 2 * 3 * 2 * 2 * 2 * 2;
+    let program = one_stage(k.finish(), launch);
+    let memory = Memory::new().with_buffer("out", Buffer::zeroed(ScalarType::U32, total));
+    assert_matches_oracle(&program, &memory, &[(0, total as u32)]);
+}
+
+#[test]
+fn fence_and_atomics_execute_cleanly() {
+    use radix_kir::ir::{AtomicOp, MemoryOrder, Scope};
+    let mut k = KernelBuilder::new("fence_atom");
+    let sum = k.buffer("sum", ScalarType::U32, Access::ReadWrite);
+    let hi = k.buffer("hi", ScalarType::I64, Access::ReadWrite);
+    let lane = k.bind(thread_x());
+    k.fence(Scope::Device, MemoryOrder::Acquire);
+    k.atomic(
+        AtomicOp::Add,
+        sum.at(lit_u32(0)),
+        add(lane.clone(), lit_u32(1)),
+        Scope::Device,
+        MemoryOrder::Relaxed,
+    );
+    k.atomic(
+        AtomicOp::Max,
+        hi.at(lit_u32(0)),
+        convert(add(lane, lit_u32(10)), ScalarType::I64),
+        Scope::Device,
+        MemoryOrder::Relaxed,
+    );
+    let program = one_stage(k.finish(), Launch::linear(Size::lit(4), Size::lit(1)));
+    let memory = Memory::new()
+        .with_buffer("sum", Buffer::from_u32(&[0]))
+        .with_buffer("hi", Buffer::zeroed(ScalarType::I64, 1));
+    let result = native(&program, &memory, &[(0, 4)]);
+    assert_eq!(result.status[0], abi::STATUS_OK);
+    let got_sum = u32::from_le_bytes(result.buffers["sum"][..4].try_into().unwrap());
+    let got_hi = i64::from_le_bytes(result.buffers["hi"][..8].try_into().unwrap());
+    assert_eq!(got_sum, 10);
+    assert_eq!(got_hi, 13);
 }
