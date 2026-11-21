@@ -728,7 +728,7 @@ use cli_values::{
     cli_option_is_nullable, cli_option_value, cli_record_type, command_has_unsupported_options,
     command_in_unit, command_unit_id, has_unsupported_package_mir_operands,
     is_package_mir_supported_option, matching_cli_command, package_mir_cli_exit_code,
-    plan_cli_command_records, push_cli_option_default_diagnostic, unsupported_cli_diagnostic,
+    plan_cli_command_records, push_cli_option_default_diagnostic, not_yet_cli_diagnostic,
 };
 #[cfg_attr(not(feature = "interpreter"), allow(unused_imports))]
 use diag::{

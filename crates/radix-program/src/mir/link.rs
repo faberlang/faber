@@ -866,7 +866,7 @@ fn link_library_import_site(
     };
     let Ok(interface) = library_cached_file_interface(&import, library_resolver, library_cache)
     else {
-        push_library_import_unsupported(
+        push_library_import_not_yet(
             &mut links.diagnostics,
             &site.caller_path,
             &site.import_path,
@@ -877,7 +877,7 @@ fn link_library_import_site(
     // One cached analysis feeds both the function and const tables; a second
     // query would be a pure cache hit with the same fail-closed branch.
     let Ok(analysis) = library_cached_analysis(&import, library_resolver, library_cache) else {
-        push_library_import_unsupported(
+        push_library_import_not_yet(
             &mut links.diagnostics,
             &site.caller_path,
             &site.import_path,
@@ -1120,7 +1120,7 @@ fn link_nested_library_imports(
         library_index += 1;
         let Ok(sites) = nested_library_import_sites(&library, library_resolver, library_cache)
         else {
-            push_library_import_unsupported(
+            push_library_import_not_yet(
                 &mut links.diagnostics,
                 &library.module.interface_path,
                 &library.module.package,
@@ -1139,7 +1139,7 @@ fn link_nested_library_imports(
                         library_cache,
                     );
                 }
-                Ok(None) | Err(_) => push_library_import_unsupported(
+                Ok(None) | Err(_) => push_library_import_not_yet(
                     &mut links.diagnostics,
                     &site.caller_path,
                     &site.import_path,
@@ -1339,12 +1339,12 @@ fn link_library_method_targets(
     }
 }
 
-/// Append an unsupported-library diagnostic only for an interpreted consumer.
+/// A valid library import package MIR has not implemented yet: append its diagnostic only for an interpreted consumer.
 ///
 /// Adds `PKG001` with issue `package_mir_library_imports_unsupported`, the displayed caller file,
 /// and the original `import` argument. External-target consumers leave `diagnostics` unchanged; the
 /// helper does not print or terminate execution.
-pub(super) fn push_library_import_unsupported(
+pub(super) fn push_library_import_not_yet(
     diagnostics: &mut Vec<Diagnostic>,
     unit_path: &Path,
     import_path: &str,
