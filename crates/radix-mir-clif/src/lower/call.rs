@@ -616,7 +616,13 @@ impl FunctionLower<'_, '_> {
             );
             if !matches!(
                 rep,
-                Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor | Rep::Unit | Rep::List
+                Rep::Int
+                    | Rep::Float
+                    | Rep::Bool
+                    | Rep::Tensor
+                    | Rep::Record
+                    | Rep::Unit
+                    | Rep::List
             ) || (rep == Rep::List && !vector_param)
             {
                 return Err(Decline::new("device call argument representation"));
@@ -626,6 +632,10 @@ impl FunctionLower<'_, '_> {
             }
             if rep == Rep::Unit && param.mode == MirParamMode::MutRef {
                 return Err(Decline::new("device call mutable unit argument"));
+            }
+            // As for a plain device call: a by-value genus crosses as one record cell.
+            if matches!(rep, Rep::Record) && param.mode == MirParamMode::MutRef {
+                return Err(Decline::new("device call mutable genus argument"));
             }
             if param.mode == MirParamMode::MutRef && !matches!(arg, MirOperand::Place(_)) {
                 return Err(Decline::new("device call mutable argument place"));

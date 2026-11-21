@@ -42,6 +42,7 @@ mod kernel_tier_test;
 mod library_home_dispatch_test;
 mod locale_lanes_test;
 mod manifest_check_test;
+mod metal_a2_flood_kir_test;
 mod metal_lane_gaps_kir_test;
 mod metal_tensor_kernel_kir_test;
 mod norma_examples_check_test;

@@ -83,6 +83,10 @@ pub(super) fn native(program: &Program, memory: &Memory, chunks: &[(u32, u32)]) 
                 false,
                 None,
             ),
+            BindingSource::Param(Param::Scalar {
+                name,
+                ty: Type::Record(_),
+            }) => (memory.records[name].clone(), false, None),
             BindingSource::Param(Param::Scalar { name, ty }) => {
                 (scalar_bytes(&memory.scalars[name], ty), false, None)
             }
@@ -219,6 +223,82 @@ fn a_guarded_lane_copy_with_fma_matches_the_oracle_across_chunks() {
     assert_matches_oracle(&program, &memory, &[(0, 12)]);
     assert_matches_oracle(&program, &memory, &[(0, 5), (5, 12)]);
     assert_matches_oracle(&program, &memory, &[(0, 1), (1, 7), (7, 7), (7, 12)]);
+}
+
+/// One packed record argument carries every field, each read at its byte
+/// offset: a field of each width, none of them a binding of its own.
+#[test]
+fn a_record_parameter_is_one_packed_argument_read_by_field_offset() {
+    let layout = radix_kir::types::Record {
+        name: "scales".to_owned(),
+        size: 16,
+        align: 8,
+        fields: vec![
+            radix_kir::types::Field {
+                name: "gain".to_owned(),
+                offset: 0,
+                ty: Type::Scalar(ScalarType::F32),
+            },
+            radix_kir::types::Field {
+                name: "steps".to_owned(),
+                offset: 4,
+                ty: Type::Scalar(ScalarType::U32),
+            },
+            radix_kir::types::Field {
+                name: "bias".to_owned(),
+                offset: 8,
+                ty: Type::Scalar(ScalarType::F64),
+            },
+        ],
+    };
+    assert!(layout.is_consistent());
+    let mut k = KernelBuilder::new("scaled");
+    k.lane_domain();
+    let x = k.buffer("x", ScalarType::F32, Access::Read);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    k.scalar("p", Type::Record(layout));
+    let n = k.extent(&out, 0);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    k.if_then(lt(i.clone(), n), |k| {
+        let steps = convert(expr::field_of("p", "steps"), ScalarType::F32);
+        let bias = convert(expr::field_of("p", "bias"), ScalarType::F32);
+        let v = add(
+            fma(expr::field_of("p", "gain"), x.load(i.clone()), bias),
+            steps,
+        );
+        k.store(out.at(i), v);
+    });
+    let program = one_stage(k.finish(), grid(12));
+    // The record's bytes, laid out as its fields say.
+    let mut bytes = Vec::new();
+    bytes.extend(2.5_f32.to_le_bytes());
+    bytes.extend(7_u32.to_le_bytes());
+    bytes.extend(0.125_f64.to_le_bytes());
+    let memory = Memory::new()
+        .with_buffer("x", f32_buffer(&f32_ramp(10)))
+        .with_buffer("out", Buffer::zeroed(ScalarType::F32, 10))
+        .with_extent("out", 0, 10)
+        .with_record("p", bytes);
+    // One binding for the record, whatever its field count.
+    let stage = compile_lane_stage(&program, &Target::cranelift(), 0).expect("prints");
+    let records = stage
+        .stage
+        .bindings
+        .iter()
+        .filter(|binding| {
+            matches!(
+                &binding.source,
+                BindingSource::Param(Param::Scalar { ty: Type::Record(_), .. })
+            )
+        })
+        .count();
+    assert_eq!(records, 1);
+    assert_matches_oracle(&program, &memory, &[(0, 12)]);
+    assert_matches_oracle(&program, &memory, &[(0, 5), (5, 12)]);
+    let got = native(&program, &memory, &[(0, 12)]);
+    let out = &got.buffers["out"];
+    let first = f32::from_le_bytes(out[0..4].try_into().unwrap());
+    assert_eq!(first, 2.5_f32.mul_add(f32_ramp(10)[0], 0.125) + 7.0);
 }
 
 #[test]

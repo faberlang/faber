@@ -14,6 +14,29 @@ use radix_kir::semantics::bits_width;
 use radix_kir::types::{ScalarType, Type};
 
 impl Lane<'_, '_> {
+    /// A scalar field of a record-typed scalar parameter: a load at the
+    /// field's byte offset from the packed bytes the parameter row points at.
+    fn record_field(&mut self, param: &str, field: &str) -> Result<Val, PrintError> {
+        let record = self
+            .scalars
+            .get(param)
+            .ok_or_else(|| unsupported(format!("record `{param}`, which the kernel does not declare")))?;
+        let (Type::Record(layout), Some(&base)) = (&record.ty, record.parts.first()) else {
+            return Err(unsupported(format!("`{param}` is not a record parameter")));
+        };
+        let layout = layout
+            .fields
+            .iter()
+            .find(|f| f.name == field)
+            .ok_or_else(|| unsupported(format!("record `{param}` has no field `{field}`")))?;
+        let Type::Scalar(scalar) = layout.ty else {
+            return Err(unsupported("a record field that is not a scalar"));
+        };
+        scalar_carrier(scalar)?;
+        let at = self.b.ins().iadd_imm_s(base, i64::from(layout.offset));
+        Ok(self.load_scalar(scalar, at))
+    }
+
     pub fn expr(&mut self, expr: &Expr) -> Result<Val, PrintError> {
         match expr {
             Expr::Const(constant) => self.constant(constant),
@@ -35,6 +58,7 @@ impl Lane<'_, '_> {
                     "scalar `{name}`, which the kernel does not declare"
                 ))
             }),
+            Expr::FieldOf { param, field } => self.record_field(param, field),
             Expr::Unary(op, a) => {
                 let a = self.expr(a)?;
                 self.unary(*op, &a)
