@@ -4320,9 +4320,9 @@ fn summa(tf32[2] x) → f32 {
     );
 }
 
-/// `faber build` of a `[device]` package always emits the Metal artifact, so a
-/// kernel Metal's requirement row refuses (a `u32` product of up to 64 bits,
-/// past the signed 64-bit carrier) stops the build by name before any emission.
+/// `faber build` of a `[device]` package requires Metal-compatible kernels, so
+/// a kernel Metal's requirement row refuses (a `u32` product of up to 64 bits,
+/// past the signed 64-bit carrier) stops the build by name before any records.
 #[cfg(feature = "device-runtime")]
 #[test]
 fn package_fmir_image_refuses_a_kernel_the_metal_row_refuses() {
