@@ -717,32 +717,6 @@ pub fn plan_elementwise(
     })
 }
 
-/// Rebuild a plan and return its human-readable summary, or format its first barrier.
-///
-/// Uses the same inputs, preconditions, and type-equality cache effects as [`plan_elementwise`].
-/// Success reports reachable producer count (excluding pure forwards), distinct external input
-/// count, and output local ID. A refusal becomes an `"elementwise barrier: ..."` string, not an
-/// emitted diagnostic. Use the structured planner result rather than parsing this display text.
-///
-/// # Panics
-///
-/// Invalid arena IDs can panic as described for [`plan_elementwise`].
-#[must_use]
-pub fn elementwise_plan_summary(
-    function: &MirFunction,
-    validation: &MirValidationContext<'_>,
-) -> String {
-    match plan_elementwise(function, validation) {
-        Ok(plan) => format!(
-            "elementwise plan: {} ops, {} inputs, output local {}",
-            plan.provenance.len(),
-            plan.inputs.len(),
-            plan.output.local.0
-        ),
-        Err(error) => format!("elementwise barrier: {error}"),
-    }
-}
-
 /// Keep recipe admission separate from expression naming, returning the supplied statement span
 /// on refusal. An absent recipe is not sufficient evidence that an operation is elementwise;
 /// even an admitted operation needs a supported expression name.
