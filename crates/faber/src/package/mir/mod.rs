@@ -1770,10 +1770,6 @@ on the CPU device",
         records,
     )
     .map_err(|error| vec![host_error_diagnostic(&error)])?;
-    let (metal_library_compile_ns, metal_pipeline_compile_ns) =
-        dispatcher.borrow().module_compile_timing();
-    let module_compile_ns = elapsed_nanoseconds(dispatcher_start.elapsed())
-        .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
     // Emission may omit/refuse only some kernels. Keep their source-facing names so reaching
     // such a call fails explicitly instead of treating it as an undispatched host function.
     dispatcher.borrow_mut().set_omissions(omissions);
@@ -1819,6 +1815,11 @@ on the CPU device",
     if let Some(units) = cpu_kir_units {
         dispatcher.borrow_mut().set_kir_units(units);
     }
+    // The KIR modules compile in `set_kir_units`, so the compile timing is read after it.
+    let (metal_library_compile_ns, metal_pipeline_compile_ns) =
+        dispatcher.borrow().module_compile_timing();
+    let module_compile_ns = elapsed_nanoseconds(dispatcher_start.elapsed())
+        .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
     // Metal launches only through KIR: a reachable kernel it cannot launch refuses the run here,
     // before any launch, rather than at its first call.
     if matches!(

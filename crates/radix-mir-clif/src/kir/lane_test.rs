@@ -1235,3 +1235,30 @@ fn a_lane_reads_the_snapshot_of_a_cell_it_does_not_store_to() {
         assert_eq!(t, [2.0, 3.0, 4.0, 5.0, 5.0], "{chunks:?}");
     }
 }
+
+/// Two stages whose kernel names print to the same stem still get the entries the printer gave
+/// them: compiling stage `n` alone must name the entry stage `n` has in the printed program.
+#[test]
+fn a_stage_compiles_under_the_entry_the_printer_gave_it_when_stems_repeat() {
+    let target = Target::cranelift();
+    let stage_named = |name: &str| {
+        let mut k = KernelBuilder::new(name);
+        k.lane_domain();
+        let out = k.buffer("out", ScalarType::F32, Access::Write);
+        let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+        k.store(out.at(i), lit_f32(1.0));
+        k.finish()
+    };
+    let mut p = ProgramBuilder::new("t", &target, KernelTier::Default);
+    for name in ["a.b", "a_b", "a-b"] {
+        p.stage(stage_named(name), grid(4));
+    }
+    let program = p.build();
+    let printed = ClifPrinter.print(&program, &target).unwrap();
+    let entries: Vec<&str> = printed.stages.iter().map(|stage| stage.entry.as_str()).collect();
+    assert_eq!(entries, ["kir_a_b", "kir_a_b_2", "kir_a_b_3"]);
+    for (index, entry) in entries.iter().enumerate() {
+        let compiled = compile_lane_stage(&program, &target, index).unwrap();
+        assert_eq!(compiled.stage.entry, *entry, "stage {index}");
+    }
+}

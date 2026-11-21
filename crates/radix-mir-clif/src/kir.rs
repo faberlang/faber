@@ -199,7 +199,12 @@ pub fn compile_lane_stage(
         )));
     }
     let mut module = new_module()?;
-    let entry = unique_entry(&program.stages[stage].kernel.name, &mut BTreeSet::new());
+    // The entry the printer gave the stage: unique among the stages before it.
+    let mut taken = BTreeSet::new();
+    let mut entry = String::new();
+    for earlier in &program.stages[..=stage] {
+        entry = unique_entry(&earlier.kernel.name, &mut taken);
+    }
     let mut lowered = lane::lower_stage(&mut module, program, stage, &entry)?;
     module
         .define_function(lowered.id, &mut lowered.context)
