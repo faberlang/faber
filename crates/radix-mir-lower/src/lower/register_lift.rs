@@ -462,7 +462,7 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let Some((rows, columns)) = radix_semantic::literal_matrix_shape(shape, self.types) else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 span,
                 "matrix lift with non-literal shape before MIR lowering",
             ));
@@ -470,7 +470,7 @@ impl FunctionBuilder<'_> {
         };
         if rows > 4 || columns > 4 {
             self.errors
-                .push(MirError::unsupported(span, "matrix lift exceeds 4x4 CPU subset"));
+                .push(MirError::not_yet(span, "matrix lift exceeds 4x4 CPU subset"));
             return None;
         }
         Some((element, rows, columns))

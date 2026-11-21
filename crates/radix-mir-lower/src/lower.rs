@@ -243,6 +243,16 @@ impl MirError {
         }
     }
 
+    /// A feature this crate will never support (language rule, target or ABI limit, or operator ruling).
+    fn impossible(span: Span, what: impl Into<String>) -> Self {
+        Self::unsupported(span, what)
+    }
+
+    /// A valid feature this crate has not implemented yet.
+    fn not_yet(span: Span, what: impl Into<String>) -> Self {
+        Self::unsupported(span, what)
+    }
+
     /// Missing semantic fact; lowering must not invent a replacement type.
     fn missing_type(span: Span, what: impl Into<String>) -> Self {
         let what = what.into();

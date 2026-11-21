@@ -213,7 +213,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<(MirPlace, MirType)> {
         let (place, ty, writebacks) = self.lower_assignment_place_writeback(expr, fallback_ty)?;
         if !writebacks.is_empty() {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "in-place mutation through a record tensor element is not lowered; assign the field or the whole element",
             ));
@@ -273,7 +273,7 @@ impl FunctionBuilder<'_> {
                     return Some((place, ty));
                 }
                 let Some(binding) = self.bindings.get(def_id).copied() else {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         expr.span,
                         "assignment target that does not resolve to a local",
                     ));
@@ -298,7 +298,7 @@ impl FunctionBuilder<'_> {
                 Some((place, ty))
             }
             _ => {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     expr.span,
                     "assignment target that is not an addressable place",
                 ));

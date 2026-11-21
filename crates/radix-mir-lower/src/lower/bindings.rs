@@ -260,7 +260,8 @@ impl FunctionBuilder<'_> {
         }
         if !self.materializing_consts.insert(item_def_id) {
             self.errors
-                .push(MirError::unsupported(span, "recursive top-level const before MIR lowering"));
+                // language: a top-level const cannot depend on itself
+                .push(MirError::impossible(span, "recursive top-level const before MIR lowering"));
             return None;
         }
 

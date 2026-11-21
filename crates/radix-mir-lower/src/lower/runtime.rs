@@ -571,7 +571,7 @@ impl FunctionBuilder<'_> {
         }
 
         let Some(op) = self.collection_method_op(receiver, method, args, expr.span) else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "method call before runtime/provider MIR lowering",
             ));
@@ -900,7 +900,7 @@ impl FunctionBuilder<'_> {
         if let Some(callee_operand) = value_callee {
             if !type_args.is_empty() {
                 self.errors
-                    .push(MirError::unsupported(expr.span, "call-site type arguments on callable values"));
+                    .push(MirError::not_yet(expr.span, "call-site type arguments on callable values"));
                 return None;
             }
             let lowered_args = self.lower_positional_call_args(args)?;
@@ -923,7 +923,7 @@ impl FunctionBuilder<'_> {
         }
 
         let HirExpressionKind::Path(def_id) = &callee.kind else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "call through a callee that is not a path or value callee",
             ));

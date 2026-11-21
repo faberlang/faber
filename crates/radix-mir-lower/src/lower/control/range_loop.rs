@@ -178,7 +178,7 @@ impl FunctionBuilder<'_> {
         let ty = self.expr_ty(expr)?;
         if !self.is_vacuum(ty) {
             self.errors
-                .push(MirError::unsupported(expr.span, "itera expression with non-vacuum result"));
+                .push(MirError::not_yet(expr.span, "itera expression with non-vacuum result"));
             return None;
         }
         if ranges.len() != bindings.len() || ranges.is_empty() {
@@ -194,7 +194,7 @@ impl FunctionBuilder<'_> {
         let mut members = Vec::with_capacity(ranges.len());
         for range in ranges {
             let HirExpressionKind::Intervallum { start, end, step, kind } = &range.kind else {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     range.span,
                     "itera range product member before range MIR lowering",
                 ));

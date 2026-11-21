@@ -102,7 +102,7 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if recovery.is_some() {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "interval clamp recovery before interval MIR lowering",
             ));
@@ -527,7 +527,7 @@ impl FunctionBuilder<'_> {
                     return None;
                 };
                 let HirExpressionKind::Path(def_id) = &callee.kind else {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         expr.span,
                         "enum construction from indirect variant before aggregate MIR lowering",
                     ));
@@ -555,7 +555,7 @@ impl FunctionBuilder<'_> {
             _ => {
                 if entries.is_some() {
                     self.errors
-                        .push(MirError::unsupported(expr.span, "verte cast before aggregate MIR lowering"));
+                        .push(MirError::not_yet(expr.span, "verte cast before aggregate MIR lowering"));
                     return None;
                 }
                 let operand = self.lower_expr_value(source)?;
@@ -671,7 +671,7 @@ impl FunctionBuilder<'_> {
             let name = match &entry.key {
                 HirObjectKey::Ident(name) | HirObjectKey::String(name) => *name,
                 HirObjectKey::Computed(expr) => {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         expr.span,
                         "computed struct keys before aggregate MIR lowering",
                     ));
@@ -708,7 +708,7 @@ impl FunctionBuilder<'_> {
             let name = match &entry.key {
                 HirObjectKey::Ident(name) | HirObjectKey::String(name) => *name,
                 HirObjectKey::Computed(expr) | HirObjectKey::Spread(expr) => {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         expr.span,
                         "computed or spread record keys before aggregate MIR lowering",
                     ));
@@ -904,7 +904,7 @@ impl FunctionBuilder<'_> {
                 HirObjectKey::Computed(expr) => self.lower_expr_value(expr)?,
                 HirObjectKey::Spread(expr) => {
                     self.errors
-                        .push(MirError::unsupported(expr.span, "map spread before aggregate MIR lowering"));
+                        .push(MirError::not_yet(expr.span, "map spread before aggregate MIR lowering"));
                     return None;
                 }
             };

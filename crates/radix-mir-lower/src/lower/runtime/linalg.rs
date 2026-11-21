@@ -130,11 +130,11 @@ impl FunctionBuilder<'_> {
     ) -> Option<Vec<u8>> {
         let Some(interner) = self.context.interner else {
             self.errors
-                .push(MirError::unsupported(expr.span, "vector swizzle interner before MIR lowering"));
+                .push(MirError::not_yet(expr.span, "vector swizzle interner before MIR lowering"));
             return None;
         };
         let HirExpressionKind::Literal(HirLiteral::String(pattern)) = &pattern_expr.kind else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 pattern_expr.span,
                 "vector swizzle literal before MIR lowering",
             ));
@@ -146,7 +146,7 @@ impl FunctionBuilder<'_> {
             .map(vector_swizzle_lane)
             .collect::<Option<Vec<_>>>();
         if lanes.is_none() {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 pattern_expr.span,
                 "vector swizzle lane before MIR lowering",
             ));
@@ -175,14 +175,14 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let Some((rows, columns)) = radix_semantic::literal_matrix_shape(shape, self.types) else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "matrix method with non-literal shape before MIR lowering",
             ));
             return None;
         };
         if rows > 4 || columns > 4 {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "matrix register method exceeds 4x4 CPU subset",
             ));
@@ -230,7 +230,7 @@ impl FunctionBuilder<'_> {
                 return None;
             };
             let Some((rhs_rows, rhs_columns)) = radix_semantic::literal_matrix_shape(peer_shape, self.types) else {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     expr.span,
                     "matrix matmul peer with non-literal shape before MIR lowering",
                 ));
@@ -254,7 +254,7 @@ impl FunctionBuilder<'_> {
             let peer_width = if let IndexExpr::Literal(w @ 1..=4) = self.types.get_index(width) {
                 *w as u8
             } else {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     expr.span,
                     "matrix applica vector width before MIR lowering",
                 ));
@@ -287,7 +287,7 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if rows > 4 || columns > 4 {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "matrix register materialize exceeds 4x4 CPU subset",
             ));
@@ -303,7 +303,7 @@ impl FunctionBuilder<'_> {
         let mut fields = Vec::with_capacity(usize::from(rows) * usize::from(columns));
         for row in elements {
             let HirArrayElement::Expr(row_expr) = row else {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     expr.span,
                     "matrix materialize forbids spreads before MIR lowering",
                 ));
@@ -325,7 +325,7 @@ impl FunctionBuilder<'_> {
             }
             for cell in cells {
                 let HirArrayElement::Expr(cell_expr) = cell else {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         expr.span,
                         "matrix materialize forbids spreads before MIR lowering",
                     ));
@@ -359,14 +359,14 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let Some(lanes) = radix_semantic::literal_vector_width(width, self.types) else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "vector·matrix vector width before MIR lowering",
             ));
             return None;
         };
         let Some((rows, columns)) = radix_semantic::literal_matrix_shape(shape, self.types) else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "vector·matrix with non-literal matrix shape before MIR lowering",
             ));
@@ -374,7 +374,7 @@ impl FunctionBuilder<'_> {
         };
         if rows > 4 || columns > 4 {
             self.errors
-                .push(MirError::unsupported(expr.span, "vector·matrix exceeds 4x4 CPU subset"));
+                .push(MirError::not_yet(expr.span, "vector·matrix exceeds 4x4 CPU subset"));
             return None;
         }
         if lanes != rows {
@@ -524,7 +524,7 @@ impl FunctionBuilder<'_> {
             2 => self.lower_matrix_inversa_2x2(matrix, elem_ty, matrix_ty, option_ty, expr),
             4 => self.lower_matrix_inversa_affine_4x4(matrix, elem_ty, matrix_ty, option_ty, expr),
             _ => {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     expr.span,
                     "matrix inversa CPU subset admits only 2x2 and affine 4x4",
                 ));
@@ -923,7 +923,7 @@ impl FunctionBuilder<'_> {
             _ => None,
         };
         if !matches!(declared, Some((r, c)) if r == rows && c == rhs_columns) {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "matrix matmul result shape before MIR lowering",
             ));
@@ -935,7 +935,7 @@ impl FunctionBuilder<'_> {
         }
         if rows > 4 || rhs_columns > 4 {
             self.errors
-                .push(MirError::unsupported(expr.span, "matrix matmul result exceeds 4x4 CPU subset"));
+                .push(MirError::not_yet(expr.span, "matrix matmul result exceeds 4x4 CPU subset"));
             return self.assign_temp(
                 MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
                 elem_ty,

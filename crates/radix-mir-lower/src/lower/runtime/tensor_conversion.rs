@@ -142,7 +142,7 @@ impl FunctionBuilder<'_> {
         };
         let Some(lanes) = radix_semantic::literal_vector_width(width, self.types) else {
             self.errors
-                .push(MirError::unsupported(span, "vector width before MIR lowering"));
+                .push(MirError::not_yet(span, "vector width before MIR lowering"));
             return None;
         };
         let Some(flat_ty) = self.types.find_array(element) else {
@@ -186,7 +186,7 @@ impl FunctionBuilder<'_> {
         };
         let Some((rows, columns)) = radix_semantic::literal_matrix_shape(shape, self.types) else {
             self.errors
-                .push(MirError::unsupported(span, "matrix shape before MIR lowering"));
+                .push(MirError::not_yet(span, "matrix shape before MIR lowering"));
             return None;
         };
         let Some(flat_ty) = self.types.find_array(element) else {
@@ -475,7 +475,7 @@ impl FunctionBuilder<'_> {
                                 ) {
                                     Ok(expression) => expression,
                                     Err(message) => {
-                                        self.errors.push(MirError::unsupported(span, message));
+                                        self.errors.push(MirError::not_yet(span, message));
                                         return None;
                                     }
                                 };

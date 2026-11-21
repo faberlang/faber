@@ -106,7 +106,7 @@ impl FunctionBuilder<'_> {
         // Device coordinate access needs a scalar storage index. A range denotes a slice, for which
         // this path has no lowering; treating it as an index would change the operation.
         if self.is_device_lowering() && object_is_coordinate && tensor_bracket_index_has_range(index) {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 index.span,
                 "kernel bracket range slice is not lowered on the device path",
             ));
@@ -175,7 +175,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let HirExpressionKind::Intervallum { start, end, step, kind } = &index.kind else {
             self.errors
-                .push(MirError::unsupported(index.span, "vector bracket range needs literal bounds"));
+                .push(MirError::not_yet(index.span, "vector bracket range needs literal bounds"));
             return None;
         };
         let lanes = self.literal_range_coordinates(
@@ -624,7 +624,7 @@ impl FunctionBuilder<'_> {
         }
         let Some(value) = radix_semantic::passes::const_int_value(slot) else {
             self.errors
-                .push(MirError::unsupported(span, "matrix bracket slot needs a literal coordinate"));
+                .push(MirError::not_yet(span, "matrix bracket slot needs a literal coordinate"));
             return None;
         };
         let Ok(value) = u8::try_from(value) else {
@@ -657,18 +657,18 @@ impl FunctionBuilder<'_> {
             radix_semantic::passes::const_int_value(end),
             step,
         ) else {
-            self.errors.push(MirError::unsupported(span, bounds_error));
+            self.errors.push(MirError::not_yet(span, bounds_error));
             return None;
         };
         let Some(coordinates) = enumerate_literal_range(start, end, step, inclusive) else {
-            self.errors.push(MirError::unsupported(span, bounds_error));
+            self.errors.push(MirError::not_yet(span, bounds_error));
             return None;
         };
         let mut indices = Vec::with_capacity(coordinates.len());
         for coordinate in coordinates {
             let Ok(coordinate) = u8::try_from(coordinate) else {
                 self.errors
-                    .push(MirError::unsupported(span, coordinate_error));
+                    .push(MirError::not_yet(span, coordinate_error));
                 return None;
             };
             indices.push(coordinate);
@@ -874,7 +874,7 @@ impl FunctionBuilder<'_> {
                     return Some(self.adapt_narrowed_place(place, storage_ty, expr));
                 }
                 let Some(binding) = self.bindings.get(def_id).copied() else {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         expr.span,
                         "projection base that does not resolve to a local value",
                     ));

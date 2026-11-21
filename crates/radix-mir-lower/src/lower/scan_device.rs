@@ -64,12 +64,12 @@ impl FunctionBuilder<'_> {
         };
         let Some(scan_op) = scan_mir_reduce_op(*op) else {
             self.errors
-                .push(MirError::unsupported(expr.span, "scan_operator_unsupported"));
+                .push(MirError::not_yet(expr.span, "scan_operator_unsupported"));
             return None;
         };
         if *total == HirScanTotal::Exclusive && matches!(op, HirReductionOp::Max | HirReductionOp::Min) {
             self.errors
-                .push(MirError::unsupported(expr.span, "scan_exclusive_extremum_unsupported"));
+                .push(MirError::not_yet(expr.span, "scan_exclusive_extremum_unsupported"));
             return None;
         }
         if !scan_device_term_is_total(body) {
@@ -83,7 +83,7 @@ impl FunctionBuilder<'_> {
             Type::Tensor(element, _) => *element,
             Type::Matrix(_, _) => {
                 self.errors
-                    .push(MirError::unsupported(span, "scan_matrix_source_device_unsupported"));
+                    .push(MirError::not_yet(span, "scan_matrix_source_device_unsupported"));
                 return None;
             }
             _ => {
@@ -127,7 +127,7 @@ impl FunctionBuilder<'_> {
             // check separately requires recognized tensor reads to use matching source axes.
             if !super::control::grouped_key_tensor_reads_are_proven(self.types, source, coordinates, group) {
                 self.errors
-                    .push(MirError::unsupported(group.span, "scan_group_key_index_unproven"));
+                    .push(MirError::not_yet(group.span, "scan_group_key_index_unproven"));
                 return None;
             }
             let keys = radix_hir::reduction_group_keys(group);
@@ -141,12 +141,12 @@ impl FunctionBuilder<'_> {
                 let key_ty = MirType::semantic(key.ty?);
                 let Some((min, extent)) = scan_device_key_domain(*domain) else {
                     self.errors
-                        .push(MirError::unsupported(key.span, "scan_group_domain_too_large_for_device"));
+                        .push(MirError::not_yet(key.span, "scan_group_domain_too_large_for_device"));
                     return None;
                 };
                 if extent == 0 {
                     self.errors
-                        .push(MirError::unsupported(key.span, "scan_group_domain_empty_for_device"));
+                        .push(MirError::not_yet(key.span, "scan_group_domain_empty_for_device"));
                     return None;
                 }
                 let excluded = coordinates.iter().map(|(def_id, _)| *def_id).collect();
@@ -158,7 +158,7 @@ impl FunctionBuilder<'_> {
                     .any(|capture| capture.mode == MirCaptureMode::Shared)
                 {
                     self.errors
-                        .push(MirError::unsupported(key.span, "scan_group_key_captures_shared_state"));
+                        .push(MirError::not_yet(key.span, "scan_group_key_captures_shared_state"));
                     return None;
                 }
                 let function = self.lower_scan_group_key_function(key, group, coordinates, &captures, key_ty, span)?;
@@ -183,13 +183,13 @@ impl FunctionBuilder<'_> {
                 || summary_count.is_none_or(|count| count > u64::from(u32::MAX))
             {
                 self.errors
-                    .push(MirError::unsupported(span, "scan_group_domain_too_large_for_device"));
+                    .push(MirError::not_yet(span, "scan_group_domain_too_large_for_device"));
                 return None;
             }
             Some(MirScanGroupOp { axes })
         } else if group.is_some() {
             self.errors
-                .push(MirError::unsupported(span, "scan_group_domain_unbounded"));
+                .push(MirError::not_yet(span, "scan_group_domain_unbounded"));
             return None;
         } else {
             None
@@ -242,7 +242,7 @@ impl FunctionBuilder<'_> {
             .any(|capture| capture.mode == MirCaptureMode::Shared)
         {
             self.errors
-                .push(MirError::unsupported(span, "scan_term_captures_shared_state"));
+                .push(MirError::not_yet(span, "scan_term_captures_shared_state"));
             return None;
         }
         let id = scan_synthetic_function_id(self)?;

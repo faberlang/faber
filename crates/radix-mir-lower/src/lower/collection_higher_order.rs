@@ -160,7 +160,7 @@ impl FunctionBuilder<'_> {
             return None;
         };
         if self.collection_element_ty(receiver_ty).is_none() {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 receiver.span,
                 "mappata receiver is not a supported collection type",
             ));
@@ -172,7 +172,7 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let Some(result_element_ty) = self.collection_element_ty(result_ty) else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "mappata result is not a supported collection type",
             ));
@@ -210,7 +210,7 @@ impl FunctionBuilder<'_> {
             self.normalized_type(receiver_ty),
             Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
         ) {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 receiver.span,
                 "collection reduce before array MIR lowering",
             ));
@@ -250,7 +250,7 @@ impl FunctionBuilder<'_> {
             self.normalized_type(receiver_ty),
             Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
         ) {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 receiver.span,
                 "collection cumulata before array MIR lowering",
             ));
@@ -258,7 +258,7 @@ impl FunctionBuilder<'_> {
         }
         let result_ty = self.expr_ty(expr)?;
         let Some(accumulator_ty) = self.collection_element_ty(result_ty.semantic_id()) else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "collection cumulata result before array MIR lowering",
             ));
@@ -305,7 +305,7 @@ impl FunctionBuilder<'_> {
         };
         if !is_array(self, receiver_ty) || !is_array(self, source_ty) {
             self.errors
-                .push(MirError::unsupported(expr.span, "collection extend before array MIR lowering"));
+                .push(MirError::not_yet(expr.span, "collection extend before array MIR lowering"));
             return None;
         }
         let result_ty = self.expr_ty(expr)?;
@@ -322,7 +322,7 @@ impl FunctionBuilder<'_> {
             // receiver, so the receiver's own type is that target.
             let list_ty = self.types.peel_access_marker(receiver_ty).1;
             if !matches!(self.normalized_type(list_ty), Type::Array(_)) {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     expr.span,
                     "collection extend of a bounded byte buffer into a non-list receiver",
                 ));
@@ -436,7 +436,7 @@ impl FunctionBuilder<'_> {
             self.normalized_type(receiver_ty),
             Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
         ) {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 receiver.span,
                 "collection predicate before array MIR lowering",
             ));
@@ -580,7 +580,7 @@ impl FunctionBuilder<'_> {
             Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. } => None,
             Type::Set(item) => Some(*item),
             _ => {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     receiver.span,
                     "collection transform before array MIR lowering",
                 ));
@@ -651,7 +651,7 @@ impl FunctionBuilder<'_> {
             Type::Array(item) => (MirType::semantic(*item), MirAggregateKind::Array),
             Type::Set(item) => (MirType::semantic(*item), MirAggregateKind::Set),
             _ => {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     span,
                     "collection transform result before array MIR lowering",
                 ));
@@ -846,7 +846,7 @@ impl FunctionBuilder<'_> {
             self.normalized_type(receiver_ty),
             Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
         ) {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 receiver.span,
                 "ordina key receiver before array MIR lowering",
             ));
@@ -926,7 +926,7 @@ impl FunctionBuilder<'_> {
             Type::Set(_) => (true, false),
             Type::Map(_, _) | Type::Ledger(_, _) => (false, true),
             _ => {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     source.span,
                     "sort expression source before collection MIR lowering",
                 ));
@@ -1013,7 +1013,7 @@ impl FunctionBuilder<'_> {
                 };
                 let Type::Array(element) = self.normalized_type(list_ty.semantic_id()) else {
                     self.errors
-                        .push(MirError::unsupported(span, "sort expression result before list MIR lowering"));
+                        .push(MirError::not_yet(span, "sort expression result before list MIR lowering"));
                     return None;
                 };
                 let element = *element;
