@@ -52,10 +52,10 @@ main {
     # --- Device-resident state -----------------------------------------------
     # a: the state; b: stage 1. Stage 2 updates a in place, so a and b never
     # swap.
-    let tensor<vector<f32, size 4>, [H, W]> a ← tensor<vector<f32, size 4>, [H, W]> {}
-    let tensor<vector<f32, size 4>, [H, W]> b ← tensor<vector<f32, size 4>, [H, W]> {}
-    let tensor<f32, [24]> clock ← tf32[24] {}
-    let tensor<f32, [H, W]> depth ← tf32[H, W] {}
+    mut tensor<vector<f32, size 4>, [H, W]> a ← tensor<vector<f32, size 4>, [H, W]> {}
+    mut tensor<vector<f32, size 4>, [H, W]> b ← tensor<vector<f32, size 4>, [H, W]> {}
+    mut tensor<f32, [24]> clock ← tf32[24] {}
+    mut tensor<f32, [H, W]> depth ← tf32[H, W] {}
 
     # --- Launch graph ----------------------------------------------------------
     # The same graph as the acceptance program: the clock is seeded by
