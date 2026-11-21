@@ -330,7 +330,7 @@ impl FunctionBuilder<'_> {
         };
         if matches!(&collection_kind, CollectionIteraKind::Unsupported) {
             let is_map = matches!(self.normalized_type(iter_ty), Type::Map(_, _) | Type::Ledger(_, _));
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 iter.iter.span,
                 if matches!(iter.mode, HirIteraMode::Ex) && is_map {
                     "itera ex over tabula before map value iteration MIR lowering"
@@ -461,7 +461,7 @@ impl FunctionBuilder<'_> {
             }
             // Shaped kinds returned above; unsupported kinds must not reach index emission.
             CollectionIteraKind::Shaped { .. } | CollectionIteraKind::Unsupported => {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     iter.iter.span,
                     "itera collection before iterator MIR lowering",
                 ));
@@ -694,7 +694,7 @@ impl FunctionBuilder<'_> {
         let ty = self.expr_ty(expr)?;
         if !self.is_vacuum(ty) {
             self.errors
-                .push(MirError::unsupported(expr.span, "itera expression with non-vacuum result"));
+                .push(MirError::not_yet(expr.span, "itera expression with non-vacuum result"));
             return None;
         }
         let numerus = MirType::semantic(self.types.primitive(Primitive::Numerus));
@@ -716,7 +716,7 @@ impl FunctionBuilder<'_> {
                 | Type::BoundedArray { element: inner, .. }
                 | Type::RangedArray { element: inner, .. } => *inner,
                 _ => {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         source.span,
                         "itera lockstep source before lista MIR lowering",
                     ));
@@ -877,14 +877,14 @@ impl FunctionBuilder<'_> {
     ) -> Option<()> {
         let Some((accumulator, identity, reduction)) = bounded_kernel_reduction_identity(iter, binding_ty, self.types)
         else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 iter.span,
                 "device bounded-list iteration requires a supported pure reduction body",
             ));
             return None;
         };
         if text || !(0..=10).contains(&capacity) {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 iter.span,
                 "device bounded-list reduction capacity must be between 0 and 10",
             ));

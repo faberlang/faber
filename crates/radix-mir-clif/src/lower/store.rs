@@ -178,13 +178,13 @@ impl FunctionLower<'_, '_> {
         argument: &MirOperand,
     ) -> Lowered<()> {
         if self.recovery_region(conversion).is_some() {
-            return Err(Decline::new(
+            return Err(Decline::not_yet(
                 "conversion with a lazy recovery into an optional",
             ));
         }
         let target = rep_of(self.state.input.types, conversion.target_ty)?;
         let Some(cl) = target.cl_type() else {
-            return Err(Decline::new("conversion into an optional"));
+            return Err(Decline::not_yet("conversion into an optional"));
         };
         let slot = Self::base_slot(destination);
         let (stored, stored_rep) = self.slot(slot)?;
@@ -261,7 +261,7 @@ impl FunctionLower<'_, '_> {
             // The pattern's upper half does not fit the `i64` carrier, so the value is
             // zero-extended into an exact slot, which only a plan-checked flow may own.
             if !self.bit_pattern_ok || !self.wide_slots.contains(&Self::base_slot(destination)) {
-                return Err(Decline::new("b64 to u64 conversion"));
+                return Err(Decline::not_yet("b64 to u64 conversion"));
             }
             let (pattern, _) = self.scalar(argument)?;
             let exact = self.builder.ins().uextend(types::I128, pattern);
@@ -496,7 +496,7 @@ impl FunctionLower<'_, '_> {
         };
         if dynamic_integer_collection && conversion.recovery.is_some() {
             if self.recovery_region(conversion).is_some() {
-                return Err(Decline::new("lazy dynamic collection fallback"));
+                return Err(Decline::not_yet("lazy dynamic collection fallback"));
             }
             let fallback = conversion
                 .recovery
@@ -598,7 +598,7 @@ impl FunctionLower<'_, '_> {
             );
         }
         if slot_rep != Rep::Text || rep == Rep::Unit {
-            return Err(Decline::new("explicit conversion"));
+            return Err(Decline::not_yet("explicit conversion"));
         }
         self.refuse_nested_tuple_display(argument)?;
         let narrow = self.float_narrow(argument);
@@ -840,8 +840,8 @@ impl FunctionLower<'_, '_> {
             let Some((low, high)) = width.integer_range() else {
                 return Err(Decline::new("inf store into an unbounded integer slot"));
             };
-            let low = i64::try_from(low).map_err(|_| Decline::new("inf store range"))?;
-            let high = i64::try_from(high).map_err(|_| Decline::new("inf store range"))?;
+            let low = i64::try_from(low).map_err(|_| Decline::not_yet("inf store range"))?;
+            let high = i64::try_from(high).map_err(|_| Decline::not_yet("inf store range"))?;
             let low = self.builder.ins().iconst(types::I64, low);
             let high = self.builder.ins().iconst(types::I64, high);
             let converted = self
@@ -1078,7 +1078,7 @@ impl FunctionLower<'_, '_> {
                     NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 => {
                         let mask = self.builder.ins().iconst(
                             types::I64,
-                            i64::try_from(high).map_err(|_| Decline::new("store range"))?,
+                            i64::try_from(high).map_err(|_| Decline::not_yet("store range"))?,
                         );
                         Ok(self.builder.ins().band(value, mask))
                     }

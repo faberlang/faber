@@ -213,7 +213,7 @@ impl FunctionBuilder<'_> {
         }
         let Some(mir_op) = mir_bin_op(op) else {
             self.errors
-                .push(MirError::unsupported(expr.span, "binary operator without a MIR primitive"));
+                .push(MirError::not_yet(expr.span, "binary operator without a MIR primitive"));
             return None;
         };
         let word_route = self
@@ -632,7 +632,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let tuple_ty = lhs.ty?;
         if radix_types::ordering::builtin_ordering_kind(self.types, tuple_ty).is_none() {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "tuple ordering over a genus element is not lowered on MIR",
             ));

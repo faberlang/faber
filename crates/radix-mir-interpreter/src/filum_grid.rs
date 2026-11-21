@@ -215,7 +215,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 }
             };
             let unsupported = || {
-                RunnerError::unsupported(
+                RunnerError::not_yet(
                     span,
                     &format!("intrinsic FilumReduce(grid, {})", op.op.name()),
                 )
@@ -322,7 +322,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     self.execute_statement_inner(statement, false, false, None)?,
                     super::StatementOutcome::FrameReturned
                 ) {
-                    return Err(RunnerError::unsupported(
+                    return Err(RunnerError::not_yet(
                         statement.span,
                         "control transfer in inline FilumReduce term body",
                     ));
@@ -384,7 +384,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             || group.keys.is_empty()
             || group.keys.len() != group.dimensions.len()
         {
-            return Err(RunnerError::unsupported(
+            return Err(RunnerError::not_yet(
                 span,
                 &format!("intrinsic FilumReduce(grid, grouped {})", op.op.name()),
             ));
@@ -472,7 +472,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             None if op.term_body.is_empty() => None,
             None => {
-                return Err(RunnerError::unsupported(
+                return Err(RunnerError::not_yet(
                     span,
                     "intrinsic FilumReduce(grid, flat term body)",
                 ));
@@ -650,7 +650,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             let combined = match op.op {
                 MirReduceOp::Sum => combine(MirReduceOp::Sum, previous, term_value, round_f32)
                     .ok_or_else(|| {
-                        RunnerError::unsupported(span, "intrinsic FilumReduce(grid, sum)")
+                        RunnerError::not_yet(span, "intrinsic FilumReduce(grid, sum)")
                     })?,
                 MirReduceOp::Max | MirReduceOp::Min if !seen[bucket] => {
                     seen[bucket] = true;
@@ -658,7 +658,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 }
                 MirReduceOp::Max | MirReduceOp::Min => {
                     combine(op.op, previous, term_value, round_f32).ok_or_else(|| {
-                        RunnerError::unsupported(
+                        RunnerError::not_yet(
                             span,
                             "intrinsic FilumReduce(grid, grouped max/min)",
                         )
@@ -666,7 +666,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 }
                 MirReduceOp::Count => match term_value {
                     Value::Bool(true) => count_one(&previous).ok_or_else(|| {
-                        RunnerError::unsupported(span, "intrinsic FilumReduce(grid, count)")
+                        RunnerError::not_yet(span, "intrinsic FilumReduce(grid, count)")
                     })?,
                     Value::Bool(false) => previous,
                     _ => {
@@ -677,7 +677,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     }
                 },
                 _ => {
-                    return Err(RunnerError::unsupported(
+                    return Err(RunnerError::not_yet(
                         span,
                         "intrinsic FilumReduce(grid) supports sum, count, max and min",
                     ));

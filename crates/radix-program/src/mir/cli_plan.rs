@@ -35,7 +35,7 @@ use super::{
     command_has_unsupported_options, command_in_unit, command_unit_id,
     has_unsupported_package_mir_operands, is_package_mir_supported_option, matching_cli_command,
     package_mir_cli_exit_code, plan_cli_command_records, push_cli_option_default_diagnostic,
-    unsupported_cli_diagnostic,
+    not_yet_cli_diagnostic,
 };
 use radix_module::driver::AnalyzedModule;
 use radix_module::file_interface::{FileExportKind, FileInterface};
@@ -166,7 +166,7 @@ pub(super) fn plan_cli_package(
         }
         CliMode::Subcommand => {
             if mode == CliPlanningMode::FmirTextRuntime {
-                diagnostics.push(unsupported_cli_diagnostic(
+                diagnostics.push(not_yet_cli_diagnostic(
                     &package.spec.entry,
                     "fmir-text runtime CLI subcommand dispatch",
                 ));
@@ -215,7 +215,7 @@ pub(super) fn plan_fmir_text_runtime_cli_root_entry(
 ) -> Option<(CliRecordFieldsByType, FmirTextCliSection, Option<i32>)> {
     let diagnostic_count = diagnostics.len();
     if !cli_program.commands.is_empty() {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "fmir-text runtime CLI subcommand dispatch",
         ));
@@ -227,7 +227,7 @@ pub(super) fn plan_fmir_text_runtime_cli_root_entry(
         .next()
         .is_some()
     {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "fmir-text runtime CLI options",
         ));
@@ -242,7 +242,7 @@ pub(super) fn plan_fmir_text_runtime_cli_root_entry(
     if operands.iter().enumerate().any(|(index, operand)| {
         !is_fmir_text_runtime_supported_operand(operand, index + 1 == operands.len())
     }) {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "fmir-text runtime CLI operands beyond required scalars and a final rest textus list",
         ));
@@ -264,7 +264,7 @@ pub(super) fn plan_fmir_text_runtime_cli_root_entry(
                 exit_code,
             ));
         }
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "CLI argument records",
         ));
@@ -290,7 +290,7 @@ pub(super) fn plan_fmir_text_runtime_cli_root_entry(
         HashMap::from([(record_ty, fields)])
     } else {
         if !fields.is_empty() {
-            diagnostics.push(unsupported_cli_diagnostic(
+            diagnostics.push(not_yet_cli_diagnostic(
                 &unit.path,
                 "CLI argument records",
             ));
@@ -429,7 +429,7 @@ pub(super) fn plan_cli_root_entry(
 ) -> Option<(CliRecordFieldsByType, Option<i32>)> {
     let diagnostic_count = diagnostics.len();
     if !cli_program.commands.is_empty() {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "CLI subcommand dispatch",
         ));
@@ -440,7 +440,7 @@ pub(super) fn plan_cli_root_entry(
         .chain(&cli_program.options)
         .any(|option| !is_package_mir_supported_option(option))
     {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "CLI options beyond root boolean flags and scalar values",
         ));
@@ -451,7 +451,7 @@ pub(super) fn plan_cli_root_entry(
         .chain(&cli_program.operands)
         .collect::<Vec<_>>();
     if has_unsupported_package_mir_operands(declared_operands.iter().copied()) {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "CLI operands beyond supported positional values",
         ));
@@ -493,7 +493,7 @@ pub(super) fn plan_cli_root_entry_check(
 ) -> Option<(CliRecordFieldsByType, Option<i32>)> {
     let diagnostic_count = diagnostics.len();
     if !cli_program.commands.is_empty() {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "CLI subcommand dispatch",
         ));
@@ -504,7 +504,7 @@ pub(super) fn plan_cli_root_entry_check(
         .chain(&cli_program.options)
         .any(|option| !is_package_mir_supported_option(option))
     {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "CLI options beyond root boolean flags and scalar values",
         ));
@@ -515,7 +515,7 @@ pub(super) fn plan_cli_root_entry_check(
         .chain(&cli_program.operands)
         .collect::<Vec<_>>();
     if has_unsupported_package_mir_operands(declared_operands.iter().copied()) {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "CLI operands beyond supported positional values",
         ));
@@ -559,7 +559,7 @@ fn finish_cli_root_entry(
     let args_name = unit.analysis.hir.entry_args_name;
     let Some(record_ty) = entry_cli_args_type(unit) else {
         if !fields.is_empty() {
-            diagnostics.push(unsupported_cli_diagnostic(
+            diagnostics.push(not_yet_cli_diagnostic(
                 &unit.path,
                 "CLI argument records",
             ));
@@ -1103,7 +1103,7 @@ fn subcommand_cli_surface_supported(
         .iter()
         .any(|option| !is_package_mir_supported_option(option))
     {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             entry_path,
             "CLI global options beyond boolean flags and scalar values",
         ));
@@ -1111,7 +1111,7 @@ fn subcommand_cli_surface_supported(
     // Dispatch invokes a command rather than the root body, so root-local fields and a root exit
     // cannot be supplied by this command-record path.
     if !cli_program.options.is_empty() {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             entry_path,
             "root-local CLI options in subcommand mode",
         ));
@@ -1124,19 +1124,19 @@ fn subcommand_cli_surface_supported(
                 .chain(command.operands.iter()),
         )
     }) {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             entry_path,
             "CLI command operands beyond supported positional values",
         ));
     }
     if !cli_program.operands.is_empty() {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             entry_path,
             "root-local CLI operands in subcommand mode",
         ));
     }
     if cli_program.exit.is_some() {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             entry_path,
             "CLI exit expressions",
         ));
@@ -1146,7 +1146,7 @@ fn subcommand_cli_surface_supported(
         .iter()
         .any(command_has_unsupported_options)
     {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             entry_path,
             "CLI command options beyond boolean flags and scalar values",
         ));

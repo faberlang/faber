@@ -449,7 +449,7 @@ impl FunctionBuilder<'_> {
             HirExpressionKind::Block(block) => self.lower_block_to_destination(block, destination, ty, expr.span),
             HirExpressionKind::Si { cond, then_block, then_catch, else_block } => {
                 if then_catch.is_some() {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         expr.span,
                         "expression-valued si with cape before handler value MIR lowering",
                     ));
@@ -584,7 +584,7 @@ impl FunctionBuilder<'_> {
         }
 
         if then_catch.is_some() {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "expression-valued si with cape before handler value MIR lowering",
             ));
@@ -610,7 +610,7 @@ impl FunctionBuilder<'_> {
         let ty = self.expr_ty(expr)?;
         if !self.is_vacuum(ty) {
             self.errors
-                .push(MirError::unsupported(expr.span, "dum expression with non-vacuum result"));
+                .push(MirError::not_yet(expr.span, "dum expression with non-vacuum result"));
             return None;
         }
 
@@ -650,7 +650,7 @@ impl FunctionBuilder<'_> {
         let ty = self.expr_ty(expr)?;
         if !self.is_vacuum(ty) {
             self.errors
-                .push(MirError::unsupported(expr.span, "itera expression with non-vacuum result"));
+                .push(MirError::not_yet(expr.span, "itera expression with non-vacuum result"));
             return None;
         }
         match mode {
@@ -681,7 +681,7 @@ impl FunctionBuilder<'_> {
                     };
                     let Some(element) = interval_element else {
                         self.errors
-                            .push(MirError::unsupported(iter.span, "itera ab source before range MIR lowering"));
+                            .push(MirError::not_yet(iter.span, "itera ab source before range MIR lowering"));
                         return None;
                     };
                     let array_ty = self.require_array(element, iter.span, "itera ab interval source list")?;
@@ -766,7 +766,7 @@ impl FunctionBuilder<'_> {
                 self.assign(destination, MirOperand::Constant(MirConstant::Unit), ty, span);
                 return Some(());
             }
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 block.span,
                 "breakable block with value destination requires redde or a tail expression after epilogue",
             ));
@@ -789,7 +789,7 @@ impl FunctionBuilder<'_> {
                 self.assign(destination, MirOperand::Constant(MirConstant::Unit), ty, span);
                 return Some(());
             }
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 block.span,
                 "expression-valued block without a tail expression",
             ));
@@ -811,7 +811,7 @@ impl FunctionBuilder<'_> {
         let ty = self.expr_ty(expr)?;
         if !self.is_vacuum(ty) {
             self.errors
-                .push(MirError::unsupported(expr.span, "loop expression with non-vacuum result"));
+                .push(MirError::not_yet(expr.span, "loop expression with non-vacuum result"));
             return None;
         }
 

@@ -114,7 +114,7 @@ impl FunctionBuilder<'_> {
             .any(|pattern| matches!(pattern, HirPattern::TypeTest { .. }))
         {
             let [scrutinee] = scrutinees else {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     expr.span,
                     "multi-subject type-test discerne before MIR lowering",
                 ));
@@ -124,7 +124,7 @@ impl FunctionBuilder<'_> {
         }
         let ty = self.expr_ty(expr)?;
         if !self.is_vacuum(ty) {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "value-producing discerne before switch MIR lowering",
             ));
@@ -278,7 +278,7 @@ impl FunctionBuilder<'_> {
 
         for arm in arms {
             let [pattern] = arm.patterns.as_slice() else {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     arm.span,
                     "multi-pattern type-test discerne arm before MIR lowering",
                 ));
@@ -473,7 +473,7 @@ impl FunctionBuilder<'_> {
                     return None;
                 }
                 _ => {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         arm.span,
                         "non-literal discerne pattern before switch MIR lowering",
                     ));
@@ -564,7 +564,7 @@ impl FunctionBuilder<'_> {
                         hits.push((pattern, place, *ty));
                     }
                     _ => {
-                        self.errors.push(MirError::unsupported(
+                        self.errors.push(MirError::not_yet(
                             arm.span,
                             "non-variant pattern in multi-subject discerne before MIR lowering",
                         ));
@@ -615,7 +615,7 @@ impl FunctionBuilder<'_> {
     /// not reject an `Or` pattern: its alternatives still occupy one subject column.
     fn discerne_switch_arm_pattern<'a>(&mut self, arm: &'a HirCasuArm) -> Option<&'a HirPattern> {
         let [pattern] = arm.patterns.as_slice() else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 arm.span,
                 "multi-pattern discerne arm before switch MIR lowering",
             ));
@@ -829,7 +829,7 @@ impl FunctionBuilder<'_> {
                 }
                 HirPattern::Wildcard => {}
                 _ => {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         span,
                         "nested variant payload patterns before MIR lowering",
                     ));
@@ -1007,7 +1007,7 @@ impl FunctionBuilder<'_> {
             HirLiteral::BigInt(digits) => Some(super::inf_literal_constant(digits)),
             HirLiteral::Octeti(_) | HirLiteral::JsonValor(_) | HirLiteral::Regex(_, _) => {
                 self.errors
-                    .push(MirError::unsupported(span, "literal pattern before switch MIR lowering"));
+                    .push(MirError::not_yet(span, "literal pattern before switch MIR lowering"));
                 None
             }
         }

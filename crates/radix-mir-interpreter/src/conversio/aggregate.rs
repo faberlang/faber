@@ -697,7 +697,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 )?;
                 Ok(Value::Array(Rc::new(RefCell::new(items))))
             }
-            other => Err(RunnerError::unsupported(
+            other => Err(RunnerError::not_yet(
                 span,
                 &format!("runtime conversio to queue/stack from {other:?}"),
             )),

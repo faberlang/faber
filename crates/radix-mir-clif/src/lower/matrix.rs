@@ -61,7 +61,7 @@ impl FunctionLower<'_, '_> {
                 .iter()
                 .any(|item| !matches!(item, MirAggregateItem::Operand(_)))
         {
-            return Err(Decline::new("matrix construct cell count"));
+            return Err(Decline::not_yet("matrix construct cell count"));
         }
         Ok(())
     }

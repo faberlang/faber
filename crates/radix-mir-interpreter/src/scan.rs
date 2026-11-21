@@ -71,7 +71,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         if op.total == MirScanTotal::Exclusive
             && matches!(op.op, MirReduceOp::Max | MirReduceOp::Min)
         {
-            return Err(RunnerError::unsupported(
+            return Err(RunnerError::not_yet(
                 span,
                 "scan_exclusive_extremum_unsupported",
             ));

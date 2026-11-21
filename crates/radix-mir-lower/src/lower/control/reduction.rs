@@ -100,7 +100,7 @@ impl FunctionBuilder<'_> {
             }
         }
         if self.is_device_lowering() && filum.is_some() && group.is_some() {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 if grouped_grid_op {
                     "grouped grid reduction must be the top-level lane region"
@@ -152,7 +152,7 @@ impl FunctionBuilder<'_> {
             Type::Tensor(element, shape) => (*element, *shape, false),
             Type::Matrix(element, shape) => (*element, *shape, true),
             _ => {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     source.span,
                     "reduction source before tensor or matrix MIR lowering",
                 ));
@@ -266,7 +266,7 @@ impl FunctionBuilder<'_> {
         };
         let dynamic_group = group.is_some() && literal_group_dims.is_none();
         if dynamic_group && op != Op::Sum {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "dynamic grouped reduction currently supports sum",
             ));
@@ -285,14 +285,14 @@ impl FunctionBuilder<'_> {
             for key in keys {
                 let radix_hir::HirExpressionKind::Path(id) = &key.kind else {
                     self.errors
-                        .push(MirError::unsupported(key.span, "dynamic reduction key must be a coordinate"));
+                        .push(MirError::not_yet(key.span, "dynamic reduction key must be a coordinate"));
                     return None;
                 };
                 let Some(axis) = coordinates
                     .iter()
                     .position(|(coordinate, _)| *coordinate == *id)
                 else {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         key.span,
                         "dynamic reduction key is not a source coordinate",
                     ));
@@ -816,7 +816,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<()> {
         if axis >= coordinates.len() {
             self.errors
-                .push(MirError::unsupported(span, "reducta_rank_zero_not_lowered"));
+                .push(MirError::not_yet(span, "reducta_rank_zero_not_lowered"));
             return None;
         }
         let coordinate = coordinates[axis];
@@ -1057,7 +1057,7 @@ impl FunctionBuilder<'_> {
                 for (key, coordinate) in keys.iter().zip(coordinates) {
                     let Ok(coordinate) = i64::try_from(coordinate) else {
                         self.errors
-                            .push(MirError::unsupported(span, "reduction coordinate exceeds integer range"));
+                            .push(MirError::not_yet(span, "reduction coordinate exceeds integer range"));
                         return;
                     };
                     let matches = self.binary_temp(

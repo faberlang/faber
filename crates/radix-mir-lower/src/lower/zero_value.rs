@@ -118,7 +118,7 @@ impl FunctionBuilder<'_> {
             }
             Type::Primitive(Primitive::Octeti) => Some(MirOperand::Constant(MirConstant::Octeti(Vec::new()))),
             Type::Primitive(Primitive::Regex) => {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     span,
                     "regex type zero-init before MIR lowering completed",
                 ));
@@ -126,7 +126,7 @@ impl FunctionBuilder<'_> {
             }
             Type::Primitive(Primitive::Match) => {
                 self.errors
-                    .push(MirError::unsupported(span, "regex match type zero-init"));
+                    .push(MirError::not_yet(span, "regex match type zero-init"));
                 None
             }
             Type::Union(members) => {
@@ -169,7 +169,7 @@ impl FunctionBuilder<'_> {
             Type::Enum(def_id) => self.type_zero_enum_operand(*def_id, mir_ty, span),
             _ => {
                 self.errors
-                    .push(MirError::unsupported(span, "type zero-init before MIR lowering completed"));
+                    .push(MirError::not_yet(span, "type zero-init before MIR lowering completed"));
                 None
             }
         }

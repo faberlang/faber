@@ -2367,7 +2367,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     }
                 }
                 MirTerminatorKind::ReturnThread => {
-                    self.fail(RunnerError::unsupported(
+                    self.fail(RunnerError::not_yet(
                         terminator.span,
                         "return_thread terminator is not executable before lane lowering",
                     ));
@@ -2477,7 +2477,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                     }
                 },
                 MirTerminatorKind::Unreachable => {
-                    self.fail(RunnerError::unsupported(
+                    self.fail(RunnerError::not_yet(
                         terminator.span,
                         &format!("terminator {:?}", terminator.kind),
                     ));

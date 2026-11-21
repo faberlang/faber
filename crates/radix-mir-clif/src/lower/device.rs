@@ -193,7 +193,7 @@ impl FunctionLower<'_, '_> {
         aggregate: &MirAggregate,
     ) -> Lowered<()> {
         if !matches!(&aggregate.fields, MirAggregateFields::Ordered(items) if items.is_empty()) {
-            return Err(Decline::new("tensor construct with elements"));
+            return Err(Decline::not_yet("tensor construct with elements"));
         }
         let handle = self
             .call_runtime(&abi::device::TENSOR_EMPTY, &[])?
@@ -211,12 +211,12 @@ impl FunctionLower<'_, '_> {
         use radix_types::{IndexExpr, Primitive};
 
         if !matches!(&aggregate.fields, MirAggregateFields::Ordered(items) if items.is_empty()) {
-            return Err(Decline::new("sparse tensor construct with elements"));
+            return Err(Decline::not_yet("sparse tensor construct with elements"));
         }
         let Type::Sparsa(element, shape) =
             resolve(self.state.input.types, aggregate.ty.semantic_id())
         else {
-            return Err(Decline::new("sparse tensor construct type"));
+            return Err(Decline::not_yet("sparse tensor construct type"));
         };
         let kind = super::tensor_kind_code(self.state.input.types, *element)
             .ok_or_else(|| Decline::new("sparse tensor element"))?;
@@ -318,7 +318,7 @@ impl FunctionLower<'_, '_> {
         let Some(base) = self.device_blocks.as_ref().map(|blocks| blocks.base) else {
             return match op {
                 MirDeviceBlockOp::Enter { omnia: true, .. } => {
-                    Err(Decline::new("omnia device block"))
+                    Err(Decline::not_yet("omnia device block"))
                 }
                 MirDeviceBlockOp::Enter { omnia: false, .. }
                 | MirDeviceBlockOp::Exit { .. }

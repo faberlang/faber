@@ -176,7 +176,7 @@ impl FunctionBuilder<'_> {
         };
         let span = expr.span;
         if signature.is_async || signature.is_generator || !signature.type_params.is_empty() {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 span,
                 "async, generator, or generic function used as a value",
             ));
@@ -350,11 +350,11 @@ impl FunctionBuilder<'_> {
             }
             if signature.err.is_some() {
                 self.errors
-                    .push(MirError::unsupported(closure.span, FAILABLE_CALLBACK_MESSAGE));
+                    .push(MirError::not_yet(closure.span, FAILABLE_CALLBACK_MESSAGE));
                 return None;
             }
             if signature.is_async || signature.is_generator || !signature.type_params.is_empty() {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     closure.span,
                     "async, generator, or generic collection callbacks are unsupported",
                 ));
@@ -368,7 +368,7 @@ impl FunctionBuilder<'_> {
         };
         if err_ty.is_some() {
             self.errors
-                .push(MirError::unsupported(closure.span, FAILABLE_CALLBACK_MESSAGE));
+                .push(MirError::not_yet(closure.span, FAILABLE_CALLBACK_MESSAGE));
             return None;
         }
         if params.len() != expected_params {

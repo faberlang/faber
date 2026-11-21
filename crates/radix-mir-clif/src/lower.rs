@@ -97,6 +97,11 @@ impl Decline {
             shape: shape.into(),
         }
     }
+
+    /// A valid feature this host has not implemented yet; do not emit diagnostics.
+    pub(crate) fn not_yet(shape: impl Into<String>) -> Self {
+        Self::new(shape)
+    }
 }
 
 /// Internal result channel; failures carry no partial artifact.
@@ -301,7 +306,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::Union(members) => union_rep(table, members),
         Type::Option(inner) => {
             if matches!(resolve(table, *inner), Type::Option(_)) {
-                return Err(Decline::new("nested optional value"));
+                return Err(Decline::not_yet("nested optional value"));
             }
             rep_of(table, MirType::semantic(*inner))?;
             Ok(Rep::Opt)
@@ -332,7 +337,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::Ref(SemanticMutability::Mutable, inner) => {
             match rep_of(table, MirType::semantic(*inner))? {
                 rep @ (Rep::List | Rep::Record | Rep::Map | Rep::Set) => Ok(rep),
-                _ => Err(Decline::new("reference value")),
+                _ => Err(Decline::not_yet("reference value")),
             }
         }
         // Async calls complete eagerly; promises and read-only borrows carry their payload.
@@ -365,7 +370,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             | NumericWidth::U64 => Ok(Rep::Int),
             NumericWidth::D64 => Ok(Rep::Dec),
             NumericWidth::Inf => Ok(Rep::Inf),
-            _ => Err(Decline::new("sized integer value")),
+            _ => Err(Decline::not_yet("sized integer value")),
         },
         Type::ModularWord(NumericWidth::Inf) | Type::SaturatingWord(NumericWidth::Inf) => {
             Ok(Rep::Inf)
@@ -377,7 +382,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         }
         Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => Ok(Rep::Float),
         Type::PolicyFloat(_, width) if width.is_float() => Ok(Rep::Float),
-        Type::SizedNumeric(Primitive::Fractus, _) => Err(Decline::new("narrow float value")),
+        Type::SizedNumeric(Primitive::Fractus, _) => Err(Decline::not_yet("narrow float value")),
         // A scalar tensor is a bridge registry handle; the element selects the storage
         // kind both the creation call and the bridge agree on (BF16 stays boxed). A vector element whose lanes
         // are one dense scalar is also a bridge handle: the storage keeps boxed vectors, as
@@ -509,7 +514,7 @@ fn union_rep(table: &TypeTable, members: &[TypeId]) -> Lowered<Rep> {
                 | Type::Bits(_)
                 | Type::Union(_)
         ) {
-            return Err(Decline::new("union member"));
+            return Err(Decline::not_yet("union member"));
         }
         rep_of(table, MirType::semantic(*member))?;
     }
@@ -519,7 +524,7 @@ fn union_rep(table: &TypeTable, members: &[TypeId]) -> Lowered<Rep> {
 /// Refuse generic/async/generator signatures or unsupported components.
 fn function_rep(table: &TypeTable, signature: &radix_types::FuncSig) -> Lowered<Rep> {
     if !signature.type_params.is_empty() || signature.is_async || signature.is_generator {
-        return Err(Decline::new("function value"));
+        return Err(Decline::not_yet("function value"));
     }
     for param in &signature.params {
         rep_of(table, MirType::semantic(param_value_type(table, param.ty)))?;
@@ -608,7 +613,7 @@ pub(super) fn lower_module(
                 .find(|function| function.id == id)
                 .ok_or_else(|| Decline::new("missing entry function"))?;
             if !entry_function.params.is_empty() {
-                return Err(Decline::new("entry with parameters"));
+                return Err(Decline::not_yet("entry with parameters"));
             }
             Some(state.function_id(id)?)
         }
@@ -646,7 +651,7 @@ fn check_runtime_boundary(
         let crosses_runtime =
             declaration.linkage != Linkage::Local || runtime_addresses.contains(&id);
         if crosses_runtime && declaration.signature.returns.len() > 1 {
-            return Err(Decline::new(format!(
+            return Err(Decline::not_yet(format!(
                 "runtime boundary multi-return {}",
                 declaration.linkage_name(id)
             )));
@@ -811,7 +816,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
         .get(&function.id)
         .ok_or_else(|| Decline::new("function not declared"))?;
     if function.is_generator && function.error_ty.is_some() {
-        return Err(Decline::new("failable generator function"));
+        return Err(Decline::not_yet("failable generator function"));
     }
     let ret_rep = rep_of(state.input.types, function.return_ty)?;
     let return_rounding =
@@ -1309,7 +1314,7 @@ impl FunctionLower<'_, '_> {
                 Ok(())
             }
             MirTerminatorKind::ReturnThread => {
-                Err(Decline::new("return_thread lowering is pending"))
+                Err(Decline::not_yet("return_thread lowering is pending"))
             }
             MirTerminatorKind::ReturnError(operand) => {
                 let Some(error_rep) = self.error_rep else {

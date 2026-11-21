@@ -845,7 +845,8 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
             };
             if self.static_field_stack.contains(&(*def_id, name)) {
                 self.errors
-                    .push(MirError::unsupported(expr.span, "class constant that depends on itself"));
+                    // language: a class constant cannot depend on itself
+                    .push(MirError::impossible(expr.span, "class constant that depends on itself"));
                 return None;
             }
             self.static_field_stack.push((*def_id, name));
@@ -1221,7 +1222,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
 
     fn visit_unsupported_expr(&mut self, kind: &HirExpressionKind, expr: &HirExpression) -> Option<MirOperand> {
         self.errors
-            .push(MirError::unsupported(expr.span, unsupported_expr_kind_name(kind)));
+            .push(MirError::not_yet(expr.span, unsupported_expr_kind_name(kind)));
         None
     }
 }

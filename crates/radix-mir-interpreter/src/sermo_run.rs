@@ -440,7 +440,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         match (&conversation.incoming_terminal, conversation.tier) {
             (Some(SermoTerminal::Done) | None, _) => Ok(items),
             (Some(SermoTerminal::Error(_)), Some(SermoTier::Unrouted)) => {
-                Err(RunnerError::unsupported(
+                Err(RunnerError::not_yet(
                     span,
                     &format!(
                         "sermo route {} before runner provider runtime",

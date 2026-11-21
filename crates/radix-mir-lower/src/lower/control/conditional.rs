@@ -188,7 +188,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<()> {
         let Some(else_block) = else_block else {
             self.errors
-                .push(MirError::unsupported(span, "expression-valued si without secus destination"));
+                .push(MirError::not_yet(span, "expression-valued si without secus destination"));
             return None;
         };
 

@@ -132,7 +132,7 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         let Some(op) = self.collection_method_op(receiver, method, args, expr.span) else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 format!("{method_name} method is not admitted for this receiver"),
             ));
@@ -383,7 +383,7 @@ impl FunctionBuilder<'_> {
 
     /// Record unsupported shaped arithmetic instead of inventing a replacement intrinsic.
     pub(super) fn glyph_fail_closed(&mut self, detail: &str, span: Span) {
-        self.errors.push(MirError::unsupported(
+        self.errors.push(MirError::not_yet(
             span,
             format!("{detail} is not supported on the MIR target"),
         ));
@@ -431,21 +431,21 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let Some(rows) = radix_semantic::literal_vector_width(lhs_width, self.types) else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "outer product with non-literal width before MIR lowering",
             ));
             return None;
         };
         let Some(columns) = radix_semantic::literal_vector_width(rhs_width, self.types) else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "outer product with non-literal width before MIR lowering",
             ));
             return None;
         };
         if rows > 4 || columns > 4 {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "outer product matrix register exceeds 4x4 CPU subset",
             ));

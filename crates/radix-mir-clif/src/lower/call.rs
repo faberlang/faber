@@ -92,7 +92,7 @@ impl ModuleState<'_> {
         }
         for (index, param) in function.params.iter().enumerate() {
             if crate::capability::is_mut_union(self.input.types, param) {
-                return Err(Decline::new("mutable union parameter"));
+                return Err(Decline::not_yet("mutable union parameter"));
             }
             // An optional parameter crosses as its box (the override type); a by-address slot
             // would need the caller's place to hold a box too, which no caller provides.
@@ -103,7 +103,7 @@ impl ModuleState<'_> {
                 .contains_key(&(function.id, index))
                 && pointer_param(self.input.types, function, index)
             {
-                return Err(Decline::new("optional parameter omission"));
+                return Err(Decline::not_yet("optional parameter omission"));
             }
             if !matches!(
                 param.mode,
@@ -122,7 +122,7 @@ impl ModuleState<'_> {
                 self.param_type(function.id, index, param.ty),
             )?;
             let Some(cl) = rep.cl_type() else {
-                return Err(Decline::new("unit parameter"));
+                return Err(Decline::not_yet("unit parameter"));
             };
             if pointer_param(self.input.types, function, index) {
                 signature.params.push(AbiParam::new(types::I64));
@@ -156,7 +156,7 @@ impl ModuleState<'_> {
         // bridge before ever reaching here, so arriving means a non-call reference
         // (a function constant or the entry) tried to make the device body a host value.
         if self.device_target(id) {
-            return Err(Decline::new("device function as host value"));
+            return Err(Decline::not_yet("device function as host value"));
         }
         let function = self
             .input
@@ -216,7 +216,7 @@ impl FunctionLower<'_, '_> {
                 environment = Some(record);
                 closure.function
             }
-            MirCallee::Definition { .. } => return Err(Decline::new("indirect call")),
+            MirCallee::Definition { .. } => return Err(Decline::not_yet("indirect call")),
         };
         // Dispatch targets route through the device-session bridge, never a local body.
         if self.state.device_target(id) {
@@ -263,7 +263,7 @@ impl FunctionLower<'_, '_> {
             .iter()
             .any(|function| function.id == id && function.is_generator)
         {
-            return Err(Decline::new("direct call of a generator"));
+            return Err(Decline::not_yet("direct call of a generator"));
         }
         let mut values = Vec::with_capacity(args.len() + 2);
         values.push(self.arena.expect("arena entry parameter"));
@@ -312,7 +312,7 @@ impl FunctionLower<'_, '_> {
                     _ => return Err(Decline::new("ambiguous definition call")),
                 }
             }
-            _ => return Err(Decline::new("optional chain direct call")),
+            _ => return Err(Decline::not_yet("optional chain direct call")),
         };
         let function = self
             .state
@@ -326,7 +326,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("failable call outside a try"));
         }
         if function.is_generator {
-            return Err(Decline::new("direct call of a generator"));
+            return Err(Decline::not_yet("direct call of a generator"));
         }
         let params: Vec<Rep> = function
             .params
@@ -389,7 +389,7 @@ impl FunctionLower<'_, '_> {
         // A failable kernel is launched without waiting only under an omnia region, whose
         // fault the bridge queues for the region's handler.
         if callee.error_ty.is_some() && self.device_blocks.is_none() {
-            return Err(Decline::new("failable device call"));
+            return Err(Decline::not_yet("failable device call"));
         }
         // Lane parameters are launch builtins the dispatcher seeds, never call
         // arguments; the interpreter filters them the same way before dispatch.
@@ -422,16 +422,16 @@ impl FunctionLower<'_, '_> {
                 return Err(Decline::new("device call argument representation"));
             }
             if rep == Rep::List && param.mode == MirParamMode::MutRef {
-                return Err(Decline::new("device call mutable vector argument"));
+                return Err(Decline::not_yet("device call mutable vector argument"));
             }
             if rep == Rep::Unit && param.mode == MirParamMode::MutRef {
-                return Err(Decline::new("device call mutable unit argument"));
+                return Err(Decline::not_yet("device call mutable unit argument"));
             }
             // A by-value struct (genus) parameter crosses as one record cell; the bridge
             // rebuilds the struct value from the run route's field metadata. Its mutable
             // form would need record write-back, which the bridge does not marshal.
             if matches!(rep, Rep::Record) && param.mode == MirParamMode::MutRef {
-                return Err(Decline::new("device call mutable genus argument"));
+                return Err(Decline::not_yet("device call mutable genus argument"));
             }
             if param.mode == MirParamMode::MutRef && !matches!(arg, MirOperand::Place(_)) {
                 return Err(Decline::new("device call mutable argument place"));
@@ -628,14 +628,14 @@ impl FunctionLower<'_, '_> {
                 return Err(Decline::new("device call argument representation"));
             }
             if rep == Rep::List && param.mode == MirParamMode::MutRef {
-                return Err(Decline::new("device call mutable vector argument"));
+                return Err(Decline::not_yet("device call mutable vector argument"));
             }
             if rep == Rep::Unit && param.mode == MirParamMode::MutRef {
-                return Err(Decline::new("device call mutable unit argument"));
+                return Err(Decline::not_yet("device call mutable unit argument"));
             }
             // As for a plain device call: a by-value genus crosses as one record cell.
             if matches!(rep, Rep::Record) && param.mode == MirParamMode::MutRef {
-                return Err(Decline::new("device call mutable genus argument"));
+                return Err(Decline::not_yet("device call mutable genus argument"));
             }
             if param.mode == MirParamMode::MutRef && !matches!(arg, MirOperand::Place(_)) {
                 return Err(Decline::new("device call mutable argument place"));
@@ -766,7 +766,7 @@ impl FunctionLower<'_, '_> {
             .iter()
             .filter(|function| function.source == Some(callee));
         let (Some(target), None) = (matches.next(), matches.next()) else {
-            return Err(Decline::new("ambiguous generator"));
+            return Err(Decline::not_yet("ambiguous generator"));
         };
         if !target.is_generator {
             return Err(Decline::new("cursor stream of a non-generator"));
@@ -981,7 +981,7 @@ impl FunctionLower<'_, '_> {
                 environment = Some(record);
                 closure.function
             }
-            _ => return Err(Decline::new("indirect call")),
+            _ => return Err(Decline::not_yet("indirect call")),
         };
         let target = self
             .state
@@ -1038,7 +1038,7 @@ impl FunctionLower<'_, '_> {
                 MirType::semantic(param_value_type(types_table, param.ty)),
             )?;
             let Some(cl) = rep.cl_type() else {
-                return Err(Decline::new("unit parameter"));
+                return Err(Decline::not_yet("unit parameter"));
             };
             let cl = if flags.get(position).copied().unwrap_or(false) {
                 types::I64
@@ -1306,7 +1306,7 @@ impl FunctionLower<'_, '_> {
                         stream.callee,
                     )
                 {
-                    return Err(Decline::new("stepped cursor stream"));
+                    return Err(Decline::not_yet("stepped cursor stream"));
                 }
                 let Some(destination) = destination else {
                     return Err(Decline::new("cursor stream without destination"));
@@ -1339,7 +1339,7 @@ impl FunctionLower<'_, '_> {
                 Ok(())
             }
             MirIntrinsic::DeviceBlock(op) => self.device_block_marker(*op),
-            _ => Err(Decline::new("runtime call")),
+            _ => Err(Decline::not_yet("runtime call")),
         }
     }
 
@@ -1360,7 +1360,7 @@ impl FunctionLower<'_, '_> {
         );
         let handler = self.state.input.structs.handler_targets.get(&text).copied();
         if self.state.input.structs.handler_routes.contains(&text) && handler.is_none() {
-            return Err(Decline::new(
+            return Err(Decline::not_yet(
                 "Faber handler conversation route (no CLIF handler dispatch table)",
             ));
         }
@@ -1475,7 +1475,7 @@ impl FunctionLower<'_, '_> {
             )
         };
         if is_generator {
-            return Err(Decline::new("ad handler generator"));
+            return Err(Decline::not_yet("ad handler generator"));
         }
         if params.len() > 1 || params.len() != usize::from(opener.is_some()) {
             return Err(Decline::new("ad handler opener shape"));
@@ -1486,7 +1486,7 @@ impl FunctionLower<'_, '_> {
                 matches!(operand, MirOperand::Place(_) | MirOperand::Temp(_))
             })
         {
-            return Err(Decline::new("ad handler mutable opener"));
+            return Err(Decline::not_yet("ad handler mutable opener"));
         }
         let param_reps = params
             .iter()
@@ -1739,7 +1739,7 @@ impl FunctionLower<'_, '_> {
                     };
                     self.define_slot(variable, value);
                 }
-                _ => return Err(Decline::new("reference argument")),
+                _ => return Err(Decline::not_yet("reference argument")),
             }
         }
         Ok(())

@@ -75,7 +75,7 @@ pub(super) fn plan_cli_command_records(
     )?);
     let Some(_args_binding) = &command.args_binding else {
         if !fields.is_empty() {
-            diagnostics.push(unsupported_cli_diagnostic(
+            diagnostics.push(not_yet_cli_diagnostic(
                 &unit.path,
                 "CLI argument records",
             ));
@@ -84,7 +84,7 @@ pub(super) fn plan_cli_command_records(
         return Some(CliCommandRecordPlan::NoRecord);
     };
     let Some(record_ty) = command_cli_args_type(unit, command) else {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "CLI argument records",
         ));
@@ -135,7 +135,7 @@ pub(super) fn plan_cli_command_records_check(
     )?);
     let Some(_args_binding) = &command.args_binding else {
         if !fields.is_empty() {
-            diagnostics.push(unsupported_cli_diagnostic(
+            diagnostics.push(not_yet_cli_diagnostic(
                 &unit.path,
                 "CLI argument records",
             ));
@@ -144,7 +144,7 @@ pub(super) fn plan_cli_command_records_check(
         return Some(CliCommandRecordPlan::NoRecord);
     };
     let Some(record_ty) = command_cli_args_type(unit, command) else {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "CLI argument records",
         ));
@@ -229,7 +229,7 @@ pub(super) fn cli_operand_record_fields(
         });
     }
     if argumenta.get(index).is_some() {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "CLI argument parsing",
         ));
@@ -928,12 +928,12 @@ pub(super) fn text_literal_payload(text: &str) -> String {
     escaped
 }
 
-/// Construct, but do not emit, a file-scoped unsupported CLI-surface error.
+/// A valid CLI surface package MIR has not implemented yet: construct, but do not emit, a file-scoped error.
 ///
 /// The package error code is `PKG001`; named arguments contain issue
 /// `package_mir_cli_surface_unsupported` and the supplied `surface`. The path is display text only:
 /// no file read, source span, or MIR phase is added. An empty surface is retained unchanged.
-pub(super) fn unsupported_cli_diagnostic(path: &Path, surface: &str) -> Diagnostic {
+pub(super) fn not_yet_cli_diagnostic(path: &Path, surface: &str) -> Diagnostic {
     crate::package_diagnostic_error(format!(
         "package MIR does not yet support {surface}; use compiled package execution for this surface"
     ))

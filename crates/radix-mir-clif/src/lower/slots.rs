@@ -242,7 +242,7 @@ impl FunctionLower<'_, '_> {
                 let text = radix_lexer::ascii_literal::decode_ascii_literal(
                     self.state.input.interner.resolve(*symbol),
                 )
-                .map_err(|_| Decline::new("ascii literal escape"))?;
+                .map_err(|_| Decline::not_yet("ascii literal escape"))?;
                 (Some(self.text_literal(text.as_bytes())?), Rep::Text)
             }
             MirConstant::Octeti(bytes) => {
@@ -256,7 +256,7 @@ impl FunctionLower<'_, '_> {
                 }
                 (Some(list), Rep::List)
             }
-            _ => return Err(Decline::new("constant")),
+            _ => return Err(Decline::not_yet("constant")),
         })
     }
 
@@ -265,7 +265,7 @@ impl FunctionLower<'_, '_> {
         let pattern = match constant {
             MirConstant::Int(literal) => *literal,
             MirConstant::UInt(literal) => i64::from_ne_bytes(literal.to_ne_bytes()),
-            _ => return Err(Decline::new("bits constant")),
+            _ => return Err(Decline::not_yet("bits constant")),
         };
         Ok(self.builder.ins().iconst(types::I64, pattern))
     }
@@ -458,7 +458,7 @@ impl FunctionLower<'_, '_> {
             match found {
                 None => found = Some((position, field_ty)),
                 Some((seen, _)) if seen == position => {}
-                Some(_) => return Err(Decline::new("shared field at differing positions")),
+                Some(_) => return Err(Decline::not_yet("shared field at differing positions")),
             }
         }
         found.ok_or_else(|| Decline::new("unknown field"))

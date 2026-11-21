@@ -60,7 +60,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let ty = self.expr_ty(expr)?;
         if !self.is_vacuum(ty) {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "expression-valued cape handler before value-join MIR lowering",
             ));

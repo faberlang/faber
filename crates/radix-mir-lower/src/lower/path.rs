@@ -73,7 +73,7 @@ impl FunctionBuilder<'_> {
                     ) {
                         Ok(expression) => expression,
                         Err(message) => {
-                            self.errors.push(MirError::unsupported(expr.span, message));
+                            self.errors.push(MirError::not_yet(expr.span, message));
                             return None;
                         }
                     };
@@ -123,7 +123,7 @@ impl FunctionBuilder<'_> {
             }
             if !self.context.function_params.contains_key(&def_id) {
                 self.errors
-                    .push(MirError::unsupported(expr.span, "path that does not resolve to a local value"));
+                    .push(MirError::not_yet(expr.span, "path that does not resolve to a local value"));
             }
             return None;
         };

@@ -160,7 +160,7 @@ impl FunctionBuilder<'_> {
                 Ok(expression) => expression,
                 Err(message) => {
                     self.errors
-                        .push(MirError::unsupported(binding.span, message));
+                        .push(MirError::not_yet(binding.span, message));
                     return None;
                 }
             };
@@ -177,7 +177,7 @@ impl FunctionBuilder<'_> {
                 Ok(expression) => expression,
                 Err(message) => {
                     self.errors
-                        .push(MirError::unsupported(relation.span, message));
+                        .push(MirError::not_yet(relation.span, message));
                     return None;
                 }
             };
@@ -191,7 +191,7 @@ impl FunctionBuilder<'_> {
                 Ok(expression) => expression,
                 Err(message) => {
                     self.errors
-                        .push(MirError::unsupported(relation.span, message));
+                        .push(MirError::not_yet(relation.span, message));
                     return None;
                 }
             };

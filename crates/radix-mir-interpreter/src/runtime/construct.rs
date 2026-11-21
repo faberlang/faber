@@ -166,7 +166,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 };
                 let Some(width) = radix_mir::vector_width::literal_vector_width(*width, self.types)
                 else {
-                    return Err(RunnerError::unsupported(
+                    return Err(RunnerError::not_yet(
                         span,
                         "vector construct non-literal width",
                     ));
@@ -194,7 +194,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 let Some((rows, columns)) =
                     radix_mir::matrix_shape::literal_matrix_shape(*shape, self.types)
                 else {
-                    return Err(RunnerError::unsupported(
+                    return Err(RunnerError::not_yet(
                         span,
                         "matrix construct non-literal shape",
                     ));

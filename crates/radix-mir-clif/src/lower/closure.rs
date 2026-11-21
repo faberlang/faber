@@ -80,7 +80,7 @@ impl ModuleState<'_> {
         }
         // A function value is called through paths that read its result as a signed `i64`.
         if self.patterns.returns(function) {
-            return Err(Decline::new("function value of a u64 pattern"));
+            return Err(Decline::not_yet("function value of a u64 pattern"));
         }
         // The optional-parameter boxes are inferred from direct calls only; a call through a
         // function value could pass none to a parameter that inference left plain.
@@ -91,7 +91,7 @@ impl ModuleState<'_> {
             .keys()
             .any(|(callee, _)| *callee == function)
         {
-            return Err(Decline::new("function value with an optional parameter"));
+            return Err(Decline::not_yet("function value with an optional parameter"));
         }
         let target = self
             .input
@@ -289,7 +289,7 @@ impl FunctionLower<'_, '_> {
         for (position, param) in signature.params.iter().enumerate() {
             let rep = rep_of(table, MirType::semantic(param_value_type(table, param.ty)))?;
             let Some(cl) = rep.cl_type() else {
-                return Err(Decline::new("unit parameter"));
+                return Err(Decline::not_yet("unit parameter"));
             };
             let cl = if flags.get(position).copied().unwrap_or(false) {
                 types::I64

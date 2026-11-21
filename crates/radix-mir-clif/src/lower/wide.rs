@@ -985,7 +985,7 @@ impl FunctionLower<'_, '_> {
             return Ok(value);
         }
         if self.huge.contains(&value) {
-            return Err(Decline::new("integer constant beyond i64"));
+            return Err(Decline::not_yet("integer constant beyond i64"));
         }
         // The value fits exactly when re-extending the low half reproduces it.
         let low = self.builder.ins().ireduce(types::I64, value);
@@ -1102,7 +1102,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::BitXor => self.builder.ins().bxor(a, b),
             MirBinOp::Shl => return self.wide_shift_left(a, b),
             MirBinOp::Shr => return self.wide_shift_right(a, b),
-            _ => return Err(Decline::new("integer operation")),
+            _ => return Err(Decline::not_yet("integer operation")),
         };
         self.range_guard(result)?;
         Ok(result)

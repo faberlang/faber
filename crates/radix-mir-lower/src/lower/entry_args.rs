@@ -18,7 +18,7 @@ impl FunctionBuilder<'_> {
             self.lower_cli_record_initializer(id, param.ty, mir_ty, param.span);
         } else {
             self.errors
-                .push(MirError::unsupported(param.span, "non-record CLI argument binding"));
+                .push(MirError::not_yet(param.span, "non-record CLI argument binding"));
         }
         self.bindings
             .insert(param.def_id, LocalBinding { local: id, ty: mir_ty });

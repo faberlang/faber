@@ -65,7 +65,7 @@ impl FunctionBuilder<'_> {
             Type::Primitive(Primitive::Bivalens) if device_form => {}
             Type::Tensor(_, _) if grid && group.is_some() && matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min) => {}
             _ => {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     expr.span,
                     "filum reduce before numeric scalar MIR lowering",
                 ));
@@ -80,7 +80,7 @@ impl FunctionBuilder<'_> {
         let element_ty = if let Type::Tensor(element, _) = self.normalized_type(source_ty) {
             *element
         } else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 source.span,
                 "filum reduce source before tensor MIR lowering",
             ));
@@ -231,14 +231,14 @@ impl FunctionBuilder<'_> {
         let (result_element_ty, shape) = if let Type::Tensor(element, shape) = self.normalized_type(result_ty) {
             (*element, *shape)
         } else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 span,
                 "grouped grid reduction result before tensor lowering",
             ));
             return None;
         };
         let Some(literal_dimensions) = i64s_from_literal_index(shape, self.types) else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 span,
                 "grouped grid reduction requires literal result extents",
             ));
@@ -249,7 +249,7 @@ impl FunctionBuilder<'_> {
             .map(u64::try_from)
             .collect::<Result<Vec<_>, _>>()
         else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 span,
                 "grouped grid reduction result extent is outside u64",
             ));
@@ -278,7 +278,7 @@ impl FunctionBuilder<'_> {
             .any(|capture| capture.mode == MirCaptureMode::Shared)
         {
             self.errors
-                .push(MirError::unsupported(span, "grouped grid reduction key captures shared state"));
+                .push(MirError::not_yet(span, "grouped grid reduction key captures shared state"));
             return None;
         }
         let mut args = Vec::new();
@@ -443,7 +443,7 @@ impl FunctionBuilder<'_> {
             .any(|capture| capture.mode == MirCaptureMode::Shared)
         {
             self.errors
-                .push(MirError::unsupported(span, "filum reduce term capturing a shared binding"));
+                .push(MirError::not_yet(span, "filum reduce term capturing a shared binding"));
             return None;
         }
         #[expect(
