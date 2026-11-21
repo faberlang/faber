@@ -56,11 +56,6 @@ mod target_policy;
 // paths keep resolving.
 #[cfg(feature = "device")]
 mod air_backward;
-/// The retired Metal text lane's emitter, read by its own and the export seam's tests and the
-/// `test-support` harness.
-#[cfg(all(feature = "mir-metal", any(test, feature = "test-support")))]
-#[path = "metal_text_probe_test.rs"]
-pub(crate) mod metal_text_probe;
 #[cfg(feature = "mir-wgsl")]
 mod wgsl_output;
 #[cfg(feature = "device")]
@@ -4343,24 +4338,9 @@ mod rope_norm_intrinsic_tests;
 mod rope_half_intrinsic_tests;
 
 #[cfg(test)]
-#[cfg(feature = "mir-metal")]
-#[path = "rope_half_metal_reachability_test.rs"]
-mod rope_half_metal_reachability_tests;
-
-#[cfg(test)]
-#[cfg(all(feature = "device", feature = "mir-metal"))]
-#[path = "causal_softmax_metal_reachability_test.rs"]
-mod causal_softmax_metal_reachability_tests;
-
-#[cfg(test)]
 #[cfg(feature = "mir-llvm")]
 #[path = "causal_softmax_nvvm_reachability_test.rs"]
 mod causal_softmax_nvvm_reachability_tests;
-
-#[cfg(test)]
-#[cfg(all(feature = "device", feature = "mir-metal"))]
-#[path = "batched_matmul_metal_reachability_test.rs"]
-mod batched_matmul_metal_reachability_tests;
 
 #[cfg(test)]
 #[cfg(feature = "mir-llvm")]

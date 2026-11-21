@@ -187,20 +187,6 @@ fn nvvm_grid_term_helpers_guard_reads_and_return_before_the_access() {
 }
 
 #[test]
-#[cfg(feature = "mir-metal")]
-fn metal_grid_key_helpers_use_the_checker_proof_even_with_a_guarded_term() {
-    let text =
-        crate::mir::test_support::compile_metal_text(&grid_helper_source(true)).expect("Metal grouped helper text");
-    let key = helper_text(&text, "_group_0(");
-    assert!(!key.contains("atomic_compare_exchange"), "proven key read: {key}");
-    assert!(!key.contains("gr_fault_lane"), "no key fault inputs: {key}");
-    assert!(!key.contains("_count"), "no key count: {key}");
-    let term = helper_text(&text, "_term(");
-    assert!(term.contains("atomic_compare_exchange"), "unproven term read: {term}");
-    assert!(term.contains("gr_fault_lane + 1u"), "{term}");
-}
-
-#[test]
 fn nvvm_grid_proven_term_reads_need_no_fault_inputs() {
     let source = grid_helper_source(false).replace("return t[[k]]", "return t[[0]]");
     let text = llvm_text(
