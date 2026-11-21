@@ -65,15 +65,19 @@ impl TypeChecker<'_> {
         SCALAR_INTERVAL_METHODS.contains(&interner.resolve(method_name))
     }
 
-    /// Arm or clear the one-shot flag for the next checked closure's first parameter.
-    ///
-    /// `method` must be a symbol in this checker's interner. A recognized helper name arms the
-    /// flag; any other name, or no interner, clears it. `call.rs` invokes this before checking
-    /// arguments, and `aggregate.rs` clears it after inserting the next closure's parameters.
-    /// The flag is checker-wide, not attached to an argument: this setter does not ensure that
-    /// such a closure exists or save and restore an enclosing context.
-    pub fn set_chorda_scalar_closure_context(&mut self, method: Symbol) {
-        self.mark_chorda_scalar_closure_param = self.marks_scalar_predicate_context(method);
+    /// Run `body` with the one-shot scalar-predicate closure flag armed for
+    /// `method`, always restoring the enclosing value on exit so a non-closure
+    /// argument cannot leak the armed flag into a later unrelated closure.
+    pub fn with_chorda_scalar_closure_context<T>(
+        &mut self,
+        method: Symbol,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let armed = self.marks_scalar_predicate_context(method);
+        let prev = std::mem::replace(&mut self.mark_chorda_scalar_closure_param, armed);
+        let result = body(self);
+        self.mark_chorda_scalar_closure_param = prev;
+        result
     }
 
     /// Decide whether a function parameter receives the helper's single-scalar text evidence.

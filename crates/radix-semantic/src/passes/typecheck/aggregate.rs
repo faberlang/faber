@@ -300,50 +300,34 @@ impl TypeChecker<'_> {
         let explicit_err = err.as_ref().map(|ty| **ty);
         let expected_ret = explicit_ret.or_else(|| expected_sig.as_ref().map(|sig| sig.ret));
 
-        // A closure must not inherit the enclosing function's exit or suspension permissions:
-        // even a statement body with an expected signature needs its own authored channels.
-        let prev_return = self.current_return;
-        let prev_error = self.current_error;
-        let prev_main_frame = std::mem::take(&mut self.in_main_frame);
-        let prev_await_context = self.current_await_context;
-        let prev_await_return_context = self.current_await_return_context;
-        let prev_inferred = self.inferred_return;
-        let prev_allow_inferred = self.allow_inferred_return;
+        // A closure must not inherit the enclosing function's exit, generator,
+        // device/shader, trap, or suspension permissions: even a statement body
+        // with an expected signature needs its own authored channels.
         let body_uses_statement_returns = matches!(
             body.kind,
             HirExpressionKind::Block(_)
                 | HirExpressionKind::Handled { .. }
                 | HirExpressionKind::Loop(_)
         );
-        self.current_return = if body_uses_statement_returns {
-            explicit_ret
-        } else {
-            expected_ret
-        };
-        self.current_error = explicit_err.map(ErrorSink::Function);
-        self.current_await_context = false;
-        self.current_await_return_context = false;
-        self.inferred_return = None;
-        self.allow_inferred_return = !body_uses_statement_returns;
-
-        let body_ty = match (body_uses_statement_returns, expected_ret) {
-            (true, _) => self.check_expr(body),
-            (false, Some(ret_slot)) => {
-                self.check_store_expr(body, ret_slot, StoreSite::new(HirStoreKind::Return))
-            }
-            (false, None) => self.check_expr_with_expected(body, None),
-        };
-        let inferred_return = self.inferred_return.take();
-
-        // Restore the enclosing exit channels before assembling the closure's signature;
-        // the local copies above retain the closure's own authored and inferred result types.
-        self.current_return = prev_return;
-        self.current_error = prev_error;
-        self.in_main_frame = prev_main_frame;
-        self.current_await_context = prev_await_context;
-        self.current_await_return_context = prev_await_return_context;
-        self.inferred_return = prev_inferred;
-        self.allow_inferred_return = prev_allow_inferred;
+        let (body_ty, inferred_return) = self.with_body_frame(
+            super::BodyFrame {
+                current_return: if body_uses_statement_returns {
+                    explicit_ret
+                } else {
+                    expected_ret
+                },
+                current_error: explicit_err.map(ErrorSink::Function),
+                allow_inferred_return: !body_uses_statement_returns,
+                ..super::BodyFrame::default()
+            },
+            |tc| match (body_uses_statement_returns, expected_ret) {
+                (true, _) => tc.check_expr(body),
+                (false, Some(ret_slot)) => {
+                    tc.check_store_expr(body, ret_slot, StoreSite::new(HirStoreKind::Return))
+                }
+                (false, None) => tc.check_expr_with_expected(body, None),
+            },
+        );
 
         let ret_ty = match ret {
             Some(ty) => {
