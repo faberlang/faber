@@ -1095,7 +1095,7 @@ fn validate_dependencies_and_dispatch(
 
     if !manifest.dispatch.providers.is_empty() && manifest.build.target.as_deref() != Some("rust") {
         return Err(Box::new(
-            crate::package_diagnostic_error(
+            crate::package_not_yet(
                 "faber.toml [dispatch] is only supported for the Rust package target",
             )
             .with_file(path.display().to_string())
@@ -1194,7 +1194,7 @@ fn validate_package_identity(manifest: &FaberManifest, path: &Path) -> Result<()
         "src" | "." => {}
         unsupported => {
             return Err(Box::new(
-                crate::package_diagnostic_error(format!(
+                crate::package_not_yet(format!(
                     "faber.toml paths.source '{unsupported}' is not supported: only \"src\" (the default) and \".\" (the package root) are allowed until a usage contract for custom source roots is decided"
                 ))
                 .with_file(path.display().to_string())

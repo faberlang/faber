@@ -68,6 +68,19 @@ pub fn package_diagnostic_error(
     radix::module::diagnostics::Diagnostic::error(message).with_code(PACKAGE_DIAGNOSTIC_CODE)
 }
 
+/// A package diagnostic for a feature this crate will never support (language
+/// rule, target or ABI limit, or operator ruling). Built exactly as
+/// [`package_diagnostic_error`] builds it.
+pub fn package_impossible(message: impl Into<String>) -> radix::module::diagnostics::Diagnostic {
+    package_diagnostic_error(message)
+}
+
+/// A package diagnostic for a valid feature this crate has not implemented yet.
+/// Built exactly as [`package_diagnostic_error`] builds it.
+pub fn package_not_yet(message: impl Into<String>) -> radix::module::diagnostics::Diagnostic {
+    package_diagnostic_error(message)
+}
+
 #[cfg(test)]
 mod diagnostic_explain_test;
 #[cfg(all(test, feature = "hir-faber"))]
