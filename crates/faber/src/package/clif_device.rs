@@ -1176,13 +1176,9 @@ fn emit_test_case(
         partitions: std::num::NonZeroU32::MIN,
     };
     let mut registry = crate::package::mir::cpu_device_registry(workers);
-    let admitted = crate::package::mir::open_device_session(
-        input,
-        DeviceSelection::Cpu,
-        &mut registry,
-        shape,
-    )
-    .map_err(diagnostics_text)?;
+    let admitted =
+        crate::package::mir::open_device_session(input, DeviceSelection::Cpu, &mut registry, shape)
+            .map_err(diagnostics_text)?;
     let dispatcher = crate::package::mir::session_dispatcher(input, admitted, lowered, validated)
         .map_err(diagnostics_text)?;
     let targets = dispatcher
