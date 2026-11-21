@@ -251,6 +251,17 @@ Short form of the "Numeric model" in `grammar/EBNF.md`:
   division and yields a float. Writing `let f64 avg ← a / b` with integer operands is
   `integer_quotient_to_float_requires_true_division`; write `a ÷ b`.
 - Crossing number families (integer, `d64`, float) always needs `↦`.
+- Integer intermediates are exact inside the 64-bit envelope `[−2^63, 2^64−1]` and trap outside
+  it (ruling 17); `↦ inf` lifts the cap. `d64` intermediates are as exact as possible, with limits
+  only at the store.
+- Floats differ between host and kernels (ruling 2026-11-21). On the host a float expression
+  computes in `f64` and rounds once where it is stored; `f64` is the ceiling, so `f64` arithmetic
+  rounds per operation, and literal-only expressions fold exactly. In kernels (every device,
+  `--device cpu` included) floats round at their width after each operation, fused multiply-add and
+  reduction reordering are allowed at the default tier (`--deterministic` pins both), and results
+  are judged within the tolerance policy. A kernel result can differ from the host result for the
+  same expression in the last bits: test it with a tolerance, not a byte-exact expected output.
+  Host `f32` widening is not built yet (host `f32` still rounds per operation).
 
 ```fab
 main {

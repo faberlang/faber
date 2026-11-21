@@ -282,9 +282,26 @@ expectation, never something to silence.
   Lowering a budget is fine; raising one needs a stated reason.
 - Fix the phase that is wrong. A later phase compensating for an earlier one is
   a defect.
-- Width limits apply only at the store: arithmetic runs unbounded, and a
-  `wrapping`, `saturating` or `trapping` policy is applied once where the value
-  lands in a sized cell. Never clamp or trap per operation.
+- Width limits apply only at the store: integer arithmetic is exact inside the
+  64-bit envelope `[−2^63, 2^64−1]` (ruling 17; leaving it traps, `inf` lifts
+  it), and a `wrapping`, `saturating` or `trapping` policy is applied once where
+  the value lands in a sized cell. Never clamp or trap per operation.
+- Float rounding differs between host and kernels (operator ruling
+  2026-11-21):
+  - **Host lowering** computes float expressions in `f64` and rounds once at
+    the store. `f64` is the ceiling: `f64` arithmetic rounds per operation, no
+    software double-double or `f128`. Literal-only expressions fold exactly
+    (ruling 31). Host `f32` widening is **not built yet** (Cranelift host
+    rounds `f32` per operation as of 2026-11-21); building it is open work.
+  - **Kernels** (every printer and device, the CPU device included) round
+    floats at their declared width per operation. Fused multiply-add and
+    reduction reordering are allowed at the default tier; `--deterministic`
+    pins the defined order and forbids contraction. Results are judged by the
+    tolerance policy, so kernel and host answers may differ in the last bits.
+  - **Tests:** a kernel's float output is checked within tolerance (a
+    self-checking case prints its verdict), never byte-compared against a
+    host-semantics value. Byte-exact expected output is for host semantics or
+    for `--deterministic` kernels on one target.
 - The `size` type is the exact naturals, including zero. Runtime `int` to
   `size` conversion is always an explicit lift at its checked store
   (`let size N ← n`, or `size n` in a tensor extent); a negative value is a
