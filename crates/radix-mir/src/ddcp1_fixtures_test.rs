@@ -11,6 +11,7 @@
 //! and mutation-tests the materialized program (Stage 3R G6 precedent:
 //! mutations fail at the oracle, never at the schema).
 
+use crate::kernel_plan::PlanEpsilon;
 use crate::abi::{
     CollectionOpContract, MatMulDispatch, MirKernelDispatchSize, MirKernelResource,
     MirKernelResourceAccess, MirKernelResourceKind, MirKernelResourceRole, MirKernelSignature,
@@ -1321,7 +1322,7 @@ fn whole_recipe_rms_normalization_row_and_logits() {
                 width: N_EMBD,
             },
             axis: 0,
-            epsilon_bits: f32::to_bits(1e-5),
+            epsilon: PlanEpsilon::F32(f32::to_bits(1e-5)),
             width: N_EMBD,
         });
         plan.validate()

@@ -828,15 +828,34 @@ pub struct WireGatherPlan {
     pub id_count: u64,
 }
 
+/// A normalization epsilon on the wire, the mirror of `kernel_plan::PlanEpsilon`: dynamic, or a
+/// literal in the precision the program computes in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", tag = "precision", deny_unknown_fields)]
+pub enum WireEpsilon {
+    /// A scalar operand bound at launch.
+    Dynamic,
+    /// A literal in `f32`, as bits.
+    F32 {
+        /// The IEEE-754 binary32 bits.
+        bits: u32,
+    },
+    /// A literal in `f64`, as bits.
+    F64 {
+        /// The IEEE-754 binary64 bits.
+        bits: u64,
+    },
+}
+
 /// Root-mean-square-normalization recipe plan, the wire mirror of
-/// `kernel_plan::RmsNormalizationPlan`. The epsilon rides as f32 bits.
+/// `kernel_plan::RmsNormalizationPlan`. The epsilon rides at the program's precision.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WireRmsNormalizationPlan {
     /// Normalization axis (from the trailing const operand).
     pub axis: u64,
-    /// Epsilon as f32 bits.
-    pub epsilon_bits: u32,
+    /// The epsilon, dynamic or a literal at the program's precision.
+    pub epsilon: WireEpsilon,
     /// Normalization dimension width.
     pub width: u64,
 }
