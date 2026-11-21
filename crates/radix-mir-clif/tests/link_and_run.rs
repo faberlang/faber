@@ -2480,6 +2480,175 @@ fn json_struct_decode_validates_ascii_and_character_fields() {
     );
 }
 
+/// A genus conversion reads its source through a map. A `value` root holding a scalar, and a
+/// nested genus field whose payload is another kind, take the conversion recovery; neither
+/// payload is dereferenced as a map handle.
+#[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
+fn json_struct_decode_recovers_from_non_map_payloads() {
+    let (mut program, mut types) = fixture(vec![], vec![]);
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let json = MirType::semantic(types.primitive(Primitive::Json));
+    let value = MirType::semantic(types.primitive(Primitive::Valor));
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let child_def = DefId(74);
+    let parent_def = DefId(75);
+    let child = MirType::semantic(types.intern(Type::Struct(child_def)));
+    let parent = MirType::semantic(types.intern(Type::Struct(parent_def)));
+    let mut interner = Interner::new();
+    let amount = interner.intern("value");
+    let nested = interner.intern("child");
+    let place = |id| MirPlace::local(MirLocalId(id));
+
+    let mut locals = vec![local(0, child), local(1, parent)];
+    let mut statements = vec![
+        statement(MirStatementKind::Construct {
+            destination: place(0),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Struct(child_def),
+                ty: child,
+                fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                    name: amount,
+                    value: MirOperand::Constant(MirConstant::Int(7)),
+                }]),
+            },
+        }),
+        statement(MirStatementKind::Construct {
+            destination: place(1),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Struct(parent_def),
+                ty: parent,
+                fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                    name: nested,
+                    value: MirOperand::Place(place(0)),
+                }]),
+            },
+        }),
+    ];
+
+    // Two parsed documents whose nested genus field carries a payload of another kind, then a
+    // `value` root that holds a scalar instead of an object.
+    let sources = [
+        MirOperand::Constant(MirConstant::Bool(true)),
+        MirOperand::Constant(MirConstant::Int(5)),
+    ];
+    for (index, payload) in sources.into_iter().enumerate() {
+        let document_id = u32::try_from(index * 2 + 2).expect("local id");
+        let decoded_id = document_id + 1;
+        locals.push(local(document_id, json));
+        locals.push(local(decoded_id, parent));
+        statements.push(statement(MirStatementKind::Construct {
+            destination: place(document_id),
+            aggregate: MirAggregate {
+                kind: MirAggregateKind::Map,
+                ty: json,
+                fields: MirAggregateFields::Keyed(vec![MirKeyValueOperand {
+                    key: MirOperand::Constant(MirConstant::String(nested)),
+                    value: payload,
+                }]),
+            },
+        }));
+        statements.push(statement(MirStatementKind::RuntimeCall {
+            destination: Some(place(decoded_id)),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: json,
+                    target_ty: parent,
+                    params: Vec::new(),
+                    recovery: Some(MirOperand::Place(place(1))),
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Place(place(document_id))],
+                return_ty: parent,
+            },
+        }));
+        statements.push(nota(
+            MirOperand::Place(MirPlace {
+                base: MirPlaceBase::Local(MirLocalId(decoded_id)),
+                projections: vec![MirProjection::Field(nested), MirProjection::Field(amount)],
+            }),
+            vacuum,
+        ));
+    }
+
+    locals.push(local(6, value));
+    locals.push(local(7, parent));
+    statements.push(statement(MirStatementKind::RuntimeCall {
+        destination: Some(place(6)),
+        call: MirRuntimeCall {
+            intrinsic: MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty: number,
+                target_ty: value,
+                params: Vec::new(),
+                recovery: None,
+                struct_defaults: Vec::new(),
+            }),
+            args: vec![MirOperand::Constant(MirConstant::Int(42))],
+            return_ty: value,
+        },
+    }));
+    statements.push(statement(MirStatementKind::RuntimeCall {
+        destination: Some(place(7)),
+        call: MirRuntimeCall {
+            intrinsic: MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty: value,
+                target_ty: parent,
+                params: Vec::new(),
+                recovery: Some(MirOperand::Place(place(1))),
+                struct_defaults: Vec::new(),
+            }),
+            args: vec![MirOperand::Place(place(6))],
+            return_ty: parent,
+        },
+    }));
+    statements.push(nota(
+        MirOperand::Place(MirPlace {
+            base: MirPlaceBase::Local(MirLocalId(7)),
+            projections: vec![MirProjection::Field(nested), MirProjection::Field(amount)],
+        }),
+        vacuum,
+    ));
+
+    program.functions[1].locals = locals;
+    program.functions[1].blocks[0].statements.extend(statements);
+
+    let mut structs = radix_mir_clif::StructMeta::default();
+    structs.order.insert(child_def, vec![amount]);
+    structs
+        .fields
+        .insert(child_def, [(amount, number)].into_iter().collect());
+    structs.names.insert(child_def, "Child".to_owned());
+    structs.order.insert(parent_def, vec![nested]);
+    structs
+        .fields
+        .insert(parent_def, [(nested, child)].into_iter().collect());
+    structs.names.insert(parent_def, "Parent".to_owned());
+
+    let output = build_and_run_with_structs(
+        "json-non-map-payloads",
+        &program,
+        &types,
+        &mut interner,
+        false,
+        &structs,
+    );
+    assert!(
+        output.status.success(),
+        "native execution failed: {}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "3628800\n1.5\ntrue\n7\n7\n7\n",
+    );
+}
+
 /// Register lanes already have the list ABI carrier; exercise their bulk conversion with
 /// the archive's tensor implementation as well as the corpus's in-process device bridge.
 fn vector_to_tensor_program(
