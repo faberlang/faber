@@ -8,7 +8,7 @@
 //! high half of an `f32`, and widens `f16` through `radix_kir::semantics::half_to_f32`.
 
 use super::lane::{Cell, Lane};
-use super::unsupported;
+use super::impossible;
 use super::values::Val;
 use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, Value, types};
 use cranelift_frontend::FunctionBuilder;
@@ -36,16 +36,16 @@ impl Lane<'_, '_> {
         width: AccessWidth,
     ) -> Result<Val, PrintError> {
         let Place::Buffer { .. } = from else {
-            return Err(unsupported("a packed load outside a buffer parameter"));
+            return Err(impossible("a packed load outside a buffer parameter"));
         };
         let (address, cell) = self.cell_address(from, width, false)?;
         let Cell::Scalar(ScalarType::U8) = cell else {
-            return Err(unsupported("a packed load on a buffer that is not packed"));
+            return Err(impossible("a packed load on a buffer that is not packed"));
         };
         let mut word: Option<Value> = None;
         for byte in 0..width.lanes() {
             let offset =
-                i32::try_from(byte).map_err(|_| unsupported("an access offset beyond 2^31"))?;
+                i32::try_from(byte).map_err(|_| impossible("an access offset beyond 2^31"))?;
             let loaded = self
                 .b
                 .ins()
@@ -60,7 +60,7 @@ impl Lane<'_, '_> {
                 Some(low) => self.b.ins().bor(low, placed),
             });
         }
-        let word = word.ok_or_else(|| unsupported("a packed load of no bytes"))?;
+        let word = word.ok_or_else(|| impossible("a packed load of no bytes"))?;
         Ok(Val::int(ScalarType::U32, word))
     }
 
@@ -75,7 +75,7 @@ impl Lane<'_, '_> {
             || b.scalar_type() != Some(ScalarType::U32)
             || acc.scalar_type() != Some(ScalarType::I32)
         {
-            return Err(unsupported(
+            return Err(impossible(
                 "an integer dot of anything but u32 words and an i32 accumulator",
             ));
         }
@@ -112,7 +112,7 @@ impl Lane<'_, '_> {
     ) -> Result<Val, PrintError> {
         let bits = self.expr(bits)?;
         if bits.scalar_type() != Some(ScalarType::U32) {
-            return Err(unsupported("a float widened from anything but a u32 word"));
+            return Err(impossible("a float widened from anything but a u32 word"));
         }
         let raw = bits.one();
         let value = match format {

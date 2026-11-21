@@ -9,7 +9,7 @@
 //! (`IsBad`), as is the low mantissa word (`Mantissa`).
 
 use super::lane::Lane;
-use super::unsupported;
+use super::impossible;
 use super::values::Val;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, Value, types};
@@ -143,7 +143,7 @@ impl Lane<'_, '_> {
                     &[self.pointer, self.pointer],
                     &[values[0].one(), values[1].one()],
                 );
-                let order = order.ok_or_else(|| unsupported("a decimal compare with no result"))?;
+                let order = order.ok_or_else(|| impossible("a decimal compare with no result"))?;
                 let zero = self.b.ins().iconst(types::I32, 0);
                 let code = match compare {
                     CompareOp::Eq => IntCC::Equal,

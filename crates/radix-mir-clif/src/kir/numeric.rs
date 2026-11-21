@@ -4,7 +4,7 @@
 //! conversion.
 
 use super::lane::Lane;
-use super::unsupported;
+use super::impossible;
 use super::values::{Val, bits_mask, is_bits, is_integer, is_u64, scalar_carrier};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value, types};
@@ -164,7 +164,7 @@ impl Lane<'_, '_> {
         rounding: Rounding,
     ) -> Result<Val, PrintError> {
         let Some(from) = value.scalar_type() else {
-            return Err(unsupported("a conversion of a value that is not a scalar"));
+            return Err(impossible("a conversion of a value that is not a scalar"));
         };
         scalar_carrier(to)?;
         let x = value.one();
@@ -172,13 +172,13 @@ impl Lane<'_, '_> {
             return if from == to {
                 Ok(value)
             } else {
-                Err(unsupported(
+                Err(impossible(
                     "a conversion between raw bits and numbers or widths",
                 ))
             };
         }
         if policy == StorePolicy::Wrapping && to.is_float() {
-            return Err(unsupported("a wrapping conversion to a float"));
+            return Err(impossible("a wrapping conversion to a float"));
         }
         if is_integer(to) {
             return if is_integer(from) {
@@ -186,12 +186,12 @@ impl Lane<'_, '_> {
             } else if from.is_float() {
                 self.float_to_integer(x, from, to, policy)
             } else {
-                Err(unsupported("a conversion of this type to an integer"))
+                Err(impossible("a conversion of this type to an integer"))
             };
         }
         // A float destination.
         if rounding == Rounding::TowardZero {
-            return Err(unsupported("a toward_zero conversion to a float"));
+            return Err(impossible("a toward_zero conversion to a float"));
         }
         let landed = if is_u64(from) {
             self.b.ins().fcvt_from_uint(float_carrier(to), x)
@@ -200,7 +200,7 @@ impl Lane<'_, '_> {
         } else if from.is_float() {
             self.float_as(x, from, to)
         } else {
-            return Err(unsupported("a conversion of this type to a float"));
+            return Err(impossible("a conversion of this type to a float"));
         };
         if policy == StorePolicy::Trapping {
             self.require_finite(landed, to);
@@ -228,7 +228,7 @@ impl Lane<'_, '_> {
         // Wrapping reduces the exact truncated value, which must be exact in
         // the 64-bit carrier; every other policy bounds it by the type.
         let Some((low, above)) = float_range(to, policy == StorePolicy::Wrapping) else {
-            return Err(unsupported("a conversion to a non-integer"));
+            return Err(impossible("a conversion to a non-integer"));
         };
         let truncated = self.b.ins().trunc(wide);
         let low_float = self.b.ins().f64const(low);
@@ -296,15 +296,15 @@ pub(super) fn cell_float(
     policy: StorePolicy,
 ) -> Result<Value, PrintError> {
     let Some(source) = value.scalar_type().filter(|ty| ty.is_float()) else {
-        return Err(unsupported("a store that crosses number families"));
+        return Err(impossible("a store that crosses number families"));
     };
     if policy == StorePolicy::Wrapping {
-        return Err(unsupported("a wrapping store into a float cell"));
+        return Err(impossible("a wrapping store into a float cell"));
     }
     let x = value.one();
     if cell == ScalarType::Bf16 {
         if source != ScalarType::F32 {
-            return Err(unsupported(
+            return Err(impossible(
                 "a store of f64 into a bf16 cell (convert to f32 first)",
             ));
         }

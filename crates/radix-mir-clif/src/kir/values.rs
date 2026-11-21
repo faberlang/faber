@@ -10,7 +10,7 @@
 //! * a record or `Decimal128`: one pointer to its bytes (a snapshot cell, an
 //!   argument, or a stack slot).
 
-use super::unsupported;
+use super::impossible;
 use cranelift_codegen::ir::{Value, types};
 use radix_kir::printer::PrintError;
 use radix_kir::semantics::{bits_width, integer_range};
@@ -76,7 +76,7 @@ pub(super) fn scalar_carrier(ty: ScalarType) -> Result<types::Type, PrintError> 
         ScalarType::F32 => Ok(types::F32),
         ScalarType::F64 => Ok(types::F64),
         ScalarType::Bool => Ok(types::I8),
-        ScalarType::Bf16 => Err(unsupported("a bf16 value (bf16 is storage only)")),
+        ScalarType::Bf16 => Err(impossible("a bf16 value (bf16 is storage only)")),
         _ => Ok(types::I64),
     }
 }

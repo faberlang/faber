@@ -26,7 +26,7 @@
 //! [`MAX_PARTIALS`] partials, and an operation other than the four above.
 
 use super::lane::{Lane, Local};
-use super::unsupported;
+use super::{impossible, not_yet};
 use super::values::Val;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
@@ -45,7 +45,7 @@ impl Lane<'_, '_> {
         // The target's subgroup is one lane (width 1), so the subgroup a lane folds with is the
         // lane alone: a subgroup fold is the serial fold of the same order.
         if !matches!(fold.scope, FoldScope::Serial | FoldScope::Subgroup) {
-            return Err(unsupported(format!(
+            return Err(not_yet(format!(
                 "a {} scope fold (only serial and subgroup folds)",
                 fold.scope.name()
             )));
@@ -55,17 +55,17 @@ impl Lane<'_, '_> {
         // combine are the program's other stages, so the data does not change this statement.
         let partials = match &fold.order {
             FoldOrder::Defined { partials, .. } => *partials,
-            FoldOrder::Target => return Err(unsupported("a hardware-ordered fold")),
+            FoldOrder::Target => return Err(not_yet("a hardware-ordered fold")),
         };
         if partials > MAX_PARTIALS {
-            return Err(unsupported(format!(
+            return Err(impossible(format!(
                 "a fold of {partials} partials (at most {MAX_PARTIALS})"
             )));
         }
         let carrier_of = |ty: ScalarType| match ty {
             ScalarType::F32 => Ok(types::F32),
             ScalarType::F64 => Ok(types::F64),
-            _ => Err(unsupported("a fold over a type that is not f32 or f64")),
+            _ => Err(not_yet("a fold over a type that is not f32 or f64")),
         };
         let result = match fold.op {
             FoldOp::Sum | FoldOp::Product => {
@@ -78,16 +78,16 @@ impl Lane<'_, '_> {
                     fold.ty,
                     ScalarType::U32 | ScalarType::U64 | ScalarType::I32 | ScalarType::I64
                 ) {
-                    return Err(unsupported(
+                    return Err(impossible(
                         "an arg fold that does not give an integer index",
                     ));
                 }
                 let element = self.peek_scalar(&fold.domain.elem).ok_or_else(|| {
-                    unsupported("an arg fold element of a type the printer cannot read")
+                    impossible("an arg fold element of a type the printer cannot read")
                 })?;
                 self.arg_fold(fold, carrier_of(element)?)?
             }
-            other => return Err(unsupported(format!("a serial {} fold", other.name()))),
+            other => return Err(not_yet(format!("a serial {} fold", other.name()))),
         };
         self.locals
             .insert(fold.result, Local::Value(Val::scalar(fold.ty, result)));
@@ -128,7 +128,7 @@ impl Lane<'_, '_> {
             Some(fold.ty)
         };
         if element.scalar_type().is_none() || element.scalar_type() != expected {
-            return Err(unsupported(
+            return Err(impossible(
                 "a fold whose elements are not of the fold's type",
             ));
         }
