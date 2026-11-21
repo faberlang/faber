@@ -34,7 +34,7 @@
 //! discard the failed emission. No files are read or written and no tools are launched.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{impossible, not_yet, unsupported};
 use crate::genus::Shape;
 use crate::helpers::Helper;
 use crate::items::Omission;
@@ -354,7 +354,7 @@ impl Emitter<'_> {
                         self.asserted_index(unwrapped, index)
                     }
                     radix_hir::HirNonNullKind::Call(_) => {
-                        Err(unsupported("non-null assertion followed by a call"))
+                        Err(not_yet("non-null assertion followed by a call"))
                     }
                 }
             }
@@ -400,7 +400,7 @@ impl Emitter<'_> {
                 if classify(self.types, *target)? == Ty::Regex && *failable {
                     self.regex_conversion(source, recovery.as_deref())
                 } else {
-                    Err(unsupported("registered conversion function"))
+                    Err(not_yet("registered conversion function"))
                 }
             }
             HirExpressionKind::Conversio {
@@ -606,7 +606,7 @@ impl Emitter<'_> {
                 if base.ty.is_some_and(|ty| {
                     classify(self.types, ty).is_ok_and(|class| class == Ty::Valor)
                 }) {
-                    return Err(unsupported("indexing a valor value"));
+                    return Err(not_yet("indexing a valor value"));
                 }
                 if let Some(Ty::Tensor(elem)) =
                     base.ty.map(|ty| classify(self.types, ty)).transpose()?
@@ -630,19 +630,19 @@ impl Emitter<'_> {
                     self.copy_value(value)
                 }
                 radix_hir::HirArgMarker::Own => self.expr(expr),
-                _ => Err(unsupported("value-side copy or own marker")),
+                _ => Err(not_yet("value-side copy or own marker")),
             },
             HirExpressionKind::Format { value, .. } => {
                 let value_class = value.ty.map(|ty| classify(self.types, ty)).transpose()?;
                 if matches!(value_class, Some(Ty::Decimal)) {
-                    Err(unsupported("decimal format operator"))
+                    Err(not_yet("decimal format operator"))
                 } else {
-                    Err(unsupported("format operator"))
+                    Err(not_yet("format operator"))
                 }
             }
             HirExpressionKind::MethodCall(receiver, method, type_args, args, arm) => {
                 if !type_args.is_empty() || arm.is_some() {
-                    return Err(unsupported("generic or propagating method call"));
+                    return Err(not_yet("generic or propagating method call"));
                 }
                 self.method_expression(expr, receiver, *method, args)
             }
@@ -683,7 +683,7 @@ impl Emitter<'_> {
                 Ty::Genus(def_id) => self.construct_entries(def_id, entries),
                 Ty::Record(id) => self.construct_record(id, entries),
                 Ty::Map(k, v) => self.map_entries(k, v, entries),
-                _ => Err(unsupported("object literal that is not a genus")),
+                _ => Err(not_yet("object literal that is not a genus")),
             },
             // `value ∷ T`: the value, checked against the type it is given.
             HirExpressionKind::Verte {
@@ -713,7 +713,7 @@ impl Emitter<'_> {
             HirExpressionKind::Field(base, name) => self.field_read(base, *name),
             HirExpressionKind::Call(callee, type_args, args, arm) => {
                 if arm.is_some() {
-                    return Err(unsupported("generic or propagating call"));
+                    return Err(not_yet("generic or propagating call"));
                 }
                 if type_args.is_empty() {
                     self.call(callee, args)
@@ -728,7 +728,7 @@ impl Emitter<'_> {
                 self.call_default(body, default, expr)
             }
             HirExpressionKind::Ad { route, opener } => self.ad_route(*route, opener.as_deref()),
-            other => Err(unsupported(construct_name(other))),
+            other => Err(not_yet(construct_name(other))),
         }
     }
 
@@ -801,17 +801,17 @@ impl Emitter<'_> {
                 return self.invoke_imported(import.clone(), args);
             }
             if self.module_bindings.contains(&binding) {
-                return Err(unsupported(
+                return Err(not_yet(
                     "member of an imported module that is not a plain function",
                 ));
             }
         }
         let class = receiver.ty.map(|ty| classify(self.types, ty)).transpose()?;
         if matches!(class, Some(Ty::Valor)) {
-            return Err(unsupported("valor method outside the conversion subset"));
+            return Err(not_yet("valor method outside the conversion subset"));
         }
         if matches!(class, Some(Ty::Decimal)) {
-            return Err(unsupported("decimal numeric method"));
+            return Err(not_yet("decimal numeric method"));
         }
         if let Some(Ty::Genus(_)) = class {
             let receiver = self.expr(receiver)?;
@@ -886,7 +886,7 @@ impl Emitter<'_> {
             }
         }
         let (Some(then_expr), Some(else_expr)) = (arm(then_block), arm(else_block)) else {
-            return Err(unsupported("conditional with statements in a branch"));
+            return Err(not_yet("conditional with statements in a branch"));
         };
         let Some(ty) = expr.ty else {
             return Err(unsupported("conditional without a resolved type"));
@@ -922,12 +922,10 @@ impl Emitter<'_> {
     /// Select a lane from a stable vector operand and expose its scalar C read carrier.
     fn vector_lane(value: &Operand, lane: u8) -> Result<Operand, CodegenError> {
         let Value::Vector(element, width) = value.value else {
-            return Err(unsupported("vector lane projection from a scalar"));
+            return Err(not_yet("vector lane projection from a scalar"));
         };
         if lane >= width {
-            return Err(unsupported(
-                "vector lane projection outside the fixed carrier",
-            ));
+            return Err(not_yet("vector lane projection outside the fixed carrier"));
         }
         let text = format!("({}).lanes[{lane}]", value.text);
         let (text, carrier) = match element {
@@ -1027,9 +1025,7 @@ impl Emitter<'_> {
             | HirBinOp::LtEq
             | HirBinOp::GtEq => self.comparison(op, left, right),
             HirBinOp::And | HirBinOp::Or => Self::logical(op, &left, &right),
-            _ => Err(unsupported(
-                "vector lane operator outside the C carrier subset",
-            )),
+            _ => Err(not_yet("vector lane operator outside the C carrier subset")),
         }
     }
 
@@ -1058,7 +1054,7 @@ impl Emitter<'_> {
             HirBinOp::Eq | HirBinOp::NotEq | HirBinOp::StrictEq | HirBinOp::StrictNotEq
         ) {
             let (Some(width), Some(right_width)) = (left_width, right_width) else {
-                return Err(unsupported("whole-vector equality with a scalar"));
+                return Err(not_yet("whole-vector equality with a scalar"));
             };
             if width != right_width {
                 return Err(unsupported("whole-vector equality with mismatched widths"));
@@ -1113,10 +1109,10 @@ impl Emitter<'_> {
                 | HirBinOp::And
                 | HirBinOp::Or
         ) {
-            return Err(unsupported(binary_name(op)));
+            return Err(not_yet(binary_name(op)));
         }
         if matches!(left.value, Value::Tensor(_)) || matches!(right.value, Value::Tensor(_)) {
-            return Err(unsupported("mixed tensor and vector lane lift"));
+            return Err(not_yet("mixed tensor and vector lane lift"));
         }
         let (element, result_width) = self.vector_result_type(result_ty)?;
         let width = left_width.or(right_width).unwrap_or(result_width);
@@ -1179,7 +1175,7 @@ impl Emitter<'_> {
             return Err(unsupported("unary vector lift with mismatched widths"));
         }
         if !matches!(op, HirUnOp::Neg | HirUnOp::Not) {
-            return Err(unsupported(
+            return Err(not_yet(
                 "unary vector operator outside the C carrier subset",
             ));
         }
@@ -1204,7 +1200,7 @@ impl Emitter<'_> {
                 }
                 HirUnOp::Not => return Err(unsupported("logical not of a non-boolean vector")),
                 HirUnOp::BitNot => {
-                    return Err(unsupported(
+                    return Err(not_yet(
                         "unary vector operator outside the C carrier subset",
                     ));
                 }
@@ -1237,9 +1233,7 @@ impl Emitter<'_> {
             }
         }
         let (Some(then_expr), Some(else_expr)) = (arm(then_block), arm(else_block)) else {
-            return Err(unsupported(
-                "vector conditional with statements in a branch",
-            ));
+            return Err(not_yet("vector conditional with statements in a branch"));
         };
         let Value::Vector(mask_element, width) = condition.value else {
             return Err(unsupported("vector selection with a scalar condition"));
@@ -1315,7 +1309,7 @@ impl Emitter<'_> {
         let maximum = match name {
             "maximus" => true,
             "minimus" => false,
-            _ => return Err(unsupported("vector method outside the C carrier subset")),
+            _ => return Err(not_yet("vector method outside the C carrier subset")),
         };
         let [arg] = args else {
             return Err(unsupported("vector extremum method arity"));
@@ -1407,7 +1401,7 @@ impl Emitter<'_> {
         expr: &HirExpression,
     ) -> Result<Operand, CodegenError> {
         if !body.statements.is_empty() {
-            return Err(unsupported("call default body with statements"));
+            return Err(not_yet("call default body with statements"));
         }
         let Some(call_expr) = body.expr.as_deref() else {
             return Err(unsupported("call default without a call"));
@@ -1480,24 +1474,24 @@ impl Emitter<'_> {
         args: &[radix_hir::HirCallArg],
     ) -> Result<Operand, CodegenError> {
         let HirExpressionKind::Path(def_id) = &callee.kind else {
-            return Err(unsupported("generic call through a value"));
+            return Err(not_yet("generic call through a value"));
         };
         let def_id = *def_id;
         let Some(function) = self.generic_functions.get(&def_id).cloned() else {
             if self.generics.contains(&def_id) {
-                return Err(unsupported("generic function"));
+                return Err(not_yet("generic function"));
             }
             return Err(unsupported("call to a function outside the program"));
         };
         if !Self::is_identity_generic(&function, self.types) {
-            return Err(unsupported("generic or propagating call"));
+            return Err(not_yet("generic or propagating call"));
         }
         if type_args.len() != 1 {
-            return Err(unsupported("generic or propagating call"));
+            return Err(not_yet("generic or propagating call"));
         }
         let class = classify(self.types, type_args[0])?;
         if returns(self.types, type_args[0])? != Some(class) {
-            return Err(unsupported("generic identity with a void-like type"));
+            return Err(not_yet("generic identity with a void-like type"));
         }
         let key = (def_id, type_args[0]);
         let name = if let Some(name) = self.generic_instance_names.get(&key) {
@@ -1570,7 +1564,7 @@ impl Emitter<'_> {
         args: &[radix_hir::HirCallArg],
     ) -> Result<Operand, CodegenError> {
         let HirExpressionKind::Path(def_id) = &callee.kind else {
-            return Err(unsupported("call through a value"));
+            return Err(not_yet("call through a value"));
         };
         // A call through a function-value local is an indirect call.
         if let Some(local) = self.locals.get(def_id)
@@ -1614,18 +1608,18 @@ impl Emitter<'_> {
         let mut operands = Vec::with_capacity(params.len() + 1);
         for (arg, param) in args.iter().zip(&params) {
             if arg.name.is_some() || arg.spread {
-                return Err(unsupported("named or spread argument"));
+                return Err(not_yet("named or spread argument"));
             }
             let class = classify(self.types, param.ty)?;
             let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
             match arg.marker {
                 Some(radix_hir::HirArgMarker::Ref | radix_hir::HirArgMarker::Mut) if !shared => {
-                    return Err(unsupported(
+                    return Err(not_yet(
                         "access marker on an argument that is not a list or genus",
                     ));
                 }
                 Some(radix_hir::HirArgMarker::Axis) => {
-                    return Err(unsupported(
+                    return Err(not_yet(
                         "access marker on an argument that is not a list or genus",
                     ));
                 }
@@ -1723,16 +1717,16 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         let route = self.names.resolve_symbol(route).to_owned();
         let Some((prefix, _name)) = route.split_once(':') else {
-            return Err(unsupported("stream route"));
+            return Err(not_yet("stream route"));
         };
         let Some(symbol) = leaf_routes::route_symbol(&route) else {
-            return Err(unsupported("stream route"));
+            return Err(not_yet("stream route"));
         };
         if !leaf_routes::declared(prefix) {
-            return Err(unsupported("stream route"));
+            return Err(not_yet("stream route"));
         }
         let Some(header) = leaf_routes::declared_prefix(prefix) else {
-            return Err(unsupported("stream route"));
+            return Err(not_yet("stream route"));
         };
         self.support.need(Helper::LeafHeader(header));
         // The wrapper's first argument is the arena every `faber_route_*`
@@ -1757,9 +1751,7 @@ impl Emitter<'_> {
             return Err(unsupported("input read without a resolved type"));
         };
         if classify(self.types, ty)? != Ty::Opt(Inner::Text) {
-            return Err(unsupported(
-                "input read into a slot that is not string ∪ none",
-            ));
+            return Err(not_yet("input read into a slot that is not string ∪ none"));
         }
         self.support.need(Helper::Arena);
         let call = if line {
@@ -1779,7 +1771,7 @@ impl Emitter<'_> {
         match &expr.kind {
             HirExpressionKind::Path(def_id) => {
                 let Some(local) = self.locals.get(def_id) else {
-                    return Err(unsupported("ref or mut argument that is not a local"));
+                    return Err(not_yet("ref or mut argument that is not a local"));
                 };
                 if self.ref_params.contains(def_id) {
                     return Ok(local.name.clone());
@@ -1791,7 +1783,7 @@ impl Emitter<'_> {
                 let field = self.field_of(&base, *name)?;
                 Ok(format!("(&({}->{}))", base.text, field.c_name))
             }
-            _ => Err(unsupported("ref or mut argument that is not a plain local")),
+            _ => Err(not_yet("ref or mut argument that is not a plain local")),
         }
     }
 
@@ -1817,7 +1809,7 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         let Some(function) = self.functions.get(&def_id) else {
             if self.generics.contains(&def_id) {
-                return Err(unsupported("generic function"));
+                return Err(not_yet("generic function"));
             }
             return Err(unsupported("call to a function outside the program"));
         };
@@ -1831,7 +1823,7 @@ impl Emitter<'_> {
             function.is_async,
         );
         if is_async && self.awaiting_async_function != Some(def_id) {
-            return Err(unsupported("async call without await-binding"));
+            return Err(not_yet("async call without await-binding"));
         }
         // A call from a function to itself is no use: a function only it
         // calls is as unused as one nothing calls.
@@ -1858,10 +1850,10 @@ impl Emitter<'_> {
         args: &[radix_hir::HirCallArg],
     ) -> Result<Operand, CodegenError> {
         if let Some(reason) = import.unsupported_reason {
-            return Err(unsupported(reason));
+            return Err(not_yet(reason));
         }
         if import.err.is_some() {
-            return Err(unsupported("imported function with an error channel"));
+            return Err(not_yet("imported function with an error channel"));
         }
         let mut params = Vec::with_capacity(import.params.len());
         let pointees = import
@@ -1869,7 +1861,7 @@ impl Emitter<'_> {
             .iter()
             .map(|param| {
                 if param.optional {
-                    return Err(unsupported("imported function with an optional parameter"));
+                    return Err(not_yet("imported function with an optional parameter"));
                 }
                 let borrowed = matches!(
                     param.mode,
@@ -1897,12 +1889,10 @@ impl Emitter<'_> {
                             | Ty::Opt(Inner::Genus(_))
                     )
                 {
-                    return Err(unsupported("borrowed parameter without a scalar class"));
+                    return Err(not_yet("borrowed parameter without a scalar class"));
                 }
                 if crate::ty::mentions_genus(class) {
-                    return Err(unsupported(
-                        "imported function with a genus-typed parameter",
-                    ));
+                    return Err(not_yet("imported function with a genus-typed parameter"));
                 }
                 self.need_class(class);
                 params.push(class);
@@ -1916,7 +1906,7 @@ impl Emitter<'_> {
             .flatten();
         if let Some(class) = ret {
             if crate::ty::mentions_genus(class) {
-                return Err(unsupported("imported function with a genus-typed return"));
+                return Err(not_yet("imported function with a genus-typed return"));
             }
             self.need_class(class);
         }
@@ -1976,7 +1966,7 @@ impl Emitter<'_> {
             let (expr, marker) = match args.get(index) {
                 Some(arg) => {
                     if arg.name.is_some() || arg.spread {
-                        return Err(unsupported("named or spread argument"));
+                        return Err(not_yet("named or spread argument"));
                     }
                     (Some(&arg.expr), arg.marker)
                 }
@@ -2076,12 +2066,12 @@ impl Emitter<'_> {
             Some(radix_hir::HirArgMarker::Ref | radix_hir::HirArgMarker::Mut)
                 if !shared && !pointer =>
             {
-                return Err(unsupported(
+                return Err(not_yet(
                     "access marker on an argument that is not a list or genus",
                 ));
             }
             Some(radix_hir::HirArgMarker::Axis) => {
-                return Err(unsupported(
+                return Err(not_yet(
                     "access marker on an argument that is not a list or genus",
                 ));
             }
@@ -2142,7 +2132,8 @@ impl Emitter<'_> {
             operand = self.settle(operand, param)?;
         } else if operand.value == Value::Exact && param == Ty::Int {
             if operand.constant.is_some() {
-                return Err(unsupported("integer constant beyond i64"));
+                // ruling: integers are capped at 64 bits (ruling 17)
+                return Err(impossible("integer constant beyond i64"));
             }
             operand.text = self.store_exact(&operand, "\"argument\"");
             operand.value = Value::Int;
@@ -2348,7 +2339,8 @@ impl Emitter<'_> {
     /// Rejects values outside the inclusive representation cap.
     pub(crate) fn int(&mut self, value: i128) -> Result<Operand, CodegenError> {
         if !(CAP_MIN..=CAP_MAX).contains(&value) {
-            return Err(unsupported(
+            // ruling: integers are capped at 64 bits (ruling 17)
+            return Err(impossible(
                 "integer constant beyond the 64-bit representation cap",
             ));
         }
@@ -2455,7 +2447,8 @@ impl Emitter<'_> {
             &decoded,
             radix_types::NumericWidth::D64,
         ) else {
-            return Err(unsupported("decimal literal outside the d64 range"));
+            // language: d64 is a 64-bit decimal with a fixed range
+            return Err(impossible("decimal literal outside the d64 range"));
         };
         self.support.need(Helper::Decimal);
         self.support.need_ints();
@@ -2489,7 +2482,7 @@ impl Emitter<'_> {
                 )
                 .with_effect(value.effect))
             }
-            _ => Err(unsupported("decimal operation on a non-numeric value")),
+            _ => Err(not_yet("decimal operation on a non-numeric value")),
         }
     }
 
@@ -2539,7 +2532,7 @@ impl Emitter<'_> {
                 let call = format!("(faber_dec_cmp({}, {}) {glyph} 0)", l.text, r.text);
                 return Ok(Operand::new(wrap(&prelude, &call), Value::Truth).with_effect(effect));
             }
-            other => return Err(unsupported(binary_name(other))),
+            other => return Err(not_yet(binary_name(other))),
         };
         let call = format!("{name}({}, {})", l.text, r.text);
         Ok(Operand::new(wrap(&prelude, &call), Value::Decimal).with_effect(effect))
@@ -2576,7 +2569,7 @@ impl Emitter<'_> {
                 .get(&def_id)
                 .is_some_and(|genus| matches!(&genus.shape, Shape::Enum { .. }));
             if !is_enum {
-                return Err(unsupported("membership on a list of genus"));
+                return Err(not_yet("membership on a list of genus"));
             }
             self.need_class(Ty::List(list_elem));
             // The loop reads both operands repeatedly. Stabilize them even when their HIR
@@ -2602,10 +2595,10 @@ impl Emitter<'_> {
             return Ok(Operand::new(wrap(&prelude, &text), Value::Truth).with_effect(effect));
         }
         if matches!(list_elem, Elem::Nested(_)) {
-            return Err(unsupported("membership on a nested list"));
+            return Err(not_yet("membership on a nested list"));
         }
         if list_elem == Elem::OptionalInt {
-            return Err(unsupported("membership on a list of optionals"));
+            return Err(not_yet("membership on a list of optionals"));
         }
         self.need_class(Ty::List(list_elem));
         let call = format!(
@@ -2662,12 +2655,12 @@ impl Emitter<'_> {
             let (list_elem, left_is_list) = match (left_elem, right_elem) {
                 (Some(elem), None) => (elem, true),
                 (None, Some(elem)) => (elem, false),
-                _ => return Err(unsupported("membership without one list operand")),
+                _ => return Err(not_yet("membership without one list operand")),
             };
             return self.list_membership(op == HirBinOp::NotBetween, list_elem, left_is_list, l, r);
         }
         let Some(elem) = left_elem.or(right_elem) else {
-            return Err(unsupported("elementwise operator without a list operand"));
+            return Err(not_yet("elementwise operator without a list operand"));
         };
         // Raw-bits lists are not numbers: they take no lifted arithmetic, only whole-list
         // equality, which compares their patterns.
@@ -2681,7 +2674,7 @@ impl Emitter<'_> {
             Elem::Float => "f64".to_owned(),
             Elem::Float32 => "f32".to_owned(),
             Elem::Bits(_) if bits_equality => self.elem_suffix(elem)?,
-            _ => return Err(unsupported("elementwise operator on a non-numeric list")),
+            _ => return Err(not_yet("elementwise operator on a non-numeric list")),
         };
         let suffix = suffix.as_str();
         let result_is_list = ty.is_some_and(|ty| {
@@ -2725,7 +2718,7 @@ impl Emitter<'_> {
             HirBinOp::GtEq => "ge",
             HirBinOp::ApproxEq => "eq",
             HirBinOp::ApproxNotEq => "ne",
-            _ => return Err(unsupported(binary_name(op))),
+            _ => return Err(not_yet(binary_name(op))),
         };
         let side = match (left_elem.is_some(), right_elem.is_some()) {
             (true, true) => "pair",
@@ -2781,7 +2774,7 @@ impl Emitter<'_> {
             }
             None => self
                 .unit_variant(def_id)
-                .ok_or_else(|| unsupported("reference to a name that is not a local")),
+                .ok_or_else(|| not_yet("reference to a name that is not a local")),
         }
     }
 
@@ -2868,7 +2861,8 @@ impl Emitter<'_> {
                 if *value { "(1)" } else { "(0)" }.to_owned(),
                 Value::Truth,
             )),
-            HirLiteral::BigInt(_) => Err(unsupported("integer literal beyond u64")),
+            // ruling: integers are capped at 64 bits (ruling 17)
+            HirLiteral::BigInt(_) => Err(impossible("integer literal beyond u64")),
             HirLiteral::Float(value) | HirLiteral::FloatText { value, .. } => {
                 Ok(self.float_literal(*value))
             }
@@ -2876,7 +2870,7 @@ impl Emitter<'_> {
             // validated the hex payload, so the bytes decode here and are
             // stored faithfully as a fresh byte list.
             HirLiteral::Octeti(symbol) => self.bytes_literal(*symbol),
-            HirLiteral::JsonValor(_) => Err(unsupported("json literal")),
+            HirLiteral::JsonValor(_) => Err(not_yet("json literal")),
             HirLiteral::Regex(pattern, flags) => self.regex_literal(*pattern, *flags),
             // `null` against the `none` type: the only value, carried as a
             // dummy 0 that prints as the locale's none word.
@@ -3131,7 +3125,7 @@ impl Emitter<'_> {
                 && (Self::narrow_width(self.types, left.ty)
                     || Self::narrow_width(self.types, right.ty))
             {
-                return Err(unsupported("true division of 8- or 16-bit operands (f32)"));
+                return Err(not_yet("true division of 8- or 16-bit operands (f32)"));
             }
             return self.float_binary(op, l, r);
         }
@@ -3182,7 +3176,7 @@ impl Emitter<'_> {
             | HirBinOp::StrictEq
             | HirBinOp::StrictNotEq => self.comparison(op, l, r),
             HirBinOp::And | HirBinOp::Or => Self::logical(op, &l, &r),
-            other => Err(unsupported(binary_name(other))),
+            other => Err(not_yet(binary_name(other))),
         }
     }
 
@@ -3237,11 +3231,11 @@ impl Emitter<'_> {
             HirBinOp::GtEq => ">=",
             HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::ApproxEq => "==",
             HirBinOp::NotEq | HirBinOp::StrictNotEq | HirBinOp::ApproxNotEq => "!=",
-            other => return Err(unsupported(binary_name(other))),
+            other => return Err(not_yet(binary_name(other))),
         };
         let mut operands = [self.expr(left)?, self.expr(right)?];
         if operands.iter().any(|operand| operand.value != Value::Int) {
-            return Err(unsupported("comparison of non-instant carriers"));
+            return Err(not_yet("comparison of non-instant carriers"));
         }
         let effect = operands.iter().any(|operand| operand.effect);
         let prelude = self.sequence(&mut operands)?;
@@ -3281,7 +3275,8 @@ impl Emitter<'_> {
         ) {
             crate::ty::refuse_bits_operand(self.types, left.ty, "arithmetic on raw bits")?;
             crate::ty::refuse_bits_operand(self.types, right.ty, "arithmetic on raw bits")?;
-            return Err(unsupported("arithmetic on raw bits"));
+            // language: bN has no arithmetic, and its operators take one width with no mixing
+            return Err(impossible("arithmetic on raw bits"));
         }
 
         let shift = matches!(op, HirBinOp::Shl | HirBinOp::Shr);
@@ -3295,16 +3290,19 @@ impl Emitter<'_> {
                         )
                     });
                     if !count_is_integer {
-                        return Err(unsupported("bitwise operator on raw bits"));
+                        // language: bN has no arithmetic, and its operators take one width with no mixing
+                        return Err(impossible("bitwise operator on raw bits"));
                     }
                     width
                 }
-                _ => return Err(unsupported("bitwise operator on raw bits")),
+                // language: bN has no arithmetic, and its operators take one width with no mixing
+                _ => return Err(impossible("bitwise operator on raw bits")),
             }
         } else {
             match (left_width, right_width) {
                 (Some(left), Some(right)) if left == right => left,
-                _ => return Err(unsupported("bitwise operator on raw bits")),
+                // language: bN has no arithmetic, and its operators take one width with no mixing
+                _ => return Err(impossible("bitwise operator on raw bits")),
             }
         };
 
@@ -3321,7 +3319,8 @@ impl Emitter<'_> {
                 | HirBinOp::GtEq
         );
         if !shift && !bitwise && !comparison {
-            return Err(unsupported("bitwise operator on raw bits"));
+            // language: bN has no arithmetic, and its operators take one width with no mixing
+            return Err(impossible("bitwise operator on raw bits"));
         }
 
         let mut operands = [self.expr(left)?, self.expr(right)?];
@@ -3352,7 +3351,7 @@ impl Emitter<'_> {
             HirBinOp::Gt => format!("({} > {})", l.text, r.text),
             HirBinOp::LtEq => format!("({} <= {})", l.text, r.text),
             HirBinOp::GtEq => format!("({} >= {})", l.text, r.text),
-            _ => return Err(unsupported("bitwise operator on raw bits")),
+            _ => return Err(not_yet("bitwise operator on raw bits")),
         };
         let value = if comparison {
             Value::Truth
@@ -3389,14 +3388,15 @@ impl Emitter<'_> {
         wide: bool,
     ) -> Result<Operand, CodegenError> {
         if !l.is_integer() || !r.is_integer() {
-            return Err(unsupported("arithmetic on text or a boolean"));
+            // language: text and truth have no arithmetic
+            return Err(impossible("arithmetic on text or a boolean"));
         }
         if l.value == Value::Inf || r.value == Value::Inf {
             let name = match op {
                 HirBinOp::Add => "faber_magnus_add",
                 HirBinOp::Sub => "faber_magnus_sub",
                 HirBinOp::Mul => "faber_magnus_mul",
-                other => return Err(unsupported(binary_name(other))),
+                other => return Err(not_yet(binary_name(other))),
             };
             let effect = l.effect || r.effect;
             let mut operands = [l, r];
@@ -3417,7 +3417,7 @@ impl Emitter<'_> {
             HirBinOp::Mul => (i128::checked_mul, Helper::Mul, "faber_mul"),
             HirBinOp::Div => (floor_div, Helper::Div, "faber_div"),
             HirBinOp::Mod => (floor_mod, Helper::Rem, "faber_rem"),
-            other => return Err(unsupported(binary_name(other))),
+            other => return Err(not_yet(binary_name(other))),
         };
         let (helper, name) = if wide {
             let name = match op {
@@ -3470,10 +3470,10 @@ impl Emitter<'_> {
             kind,
         } = &range.kind
         else {
-            return Err(unsupported("membership over a value that is not a range"));
+            return Err(not_yet("membership over a value that is not a range"));
         };
         if step.is_some() {
-            return Err(unsupported("range membership with a step"));
+            return Err(not_yet("range membership with a step"));
         }
         let mut operands = [self.expr(value)?, self.expr(start)?, self.expr(end)?];
         if operands
@@ -3510,7 +3510,7 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         if l.value == Value::Inf || r.value == Value::Inf {
             if !l.is_integer() || !r.is_integer() {
-                return Err(unsupported("approximate equality between inf and float"));
+                return Err(not_yet("approximate equality between inf and float"));
             }
             let effect = l.effect || r.effect;
             let mut operands = [l, r];
@@ -3588,7 +3588,7 @@ impl Emitter<'_> {
         wide: bool,
     ) -> Result<Operand, CodegenError> {
         if !l.is_integer() || !r.is_integer() {
-            return Err(unsupported(binary_name(op)));
+            return Err(not_yet(binary_name(op)));
         }
         let name = match op {
             HirBinOp::BitAnd if wide => "faber_bit_and_wide",
@@ -3601,7 +3601,7 @@ impl Emitter<'_> {
             HirBinOp::Shr if wide => "faber_shr_wide",
             HirBinOp::Shl => "faber_shl",
             HirBinOp::Shr => "faber_shr",
-            other => return Err(unsupported(binary_name(other))),
+            other => return Err(not_yet(binary_name(other))),
         };
         let (Some(a), Some(b)) = (l.constant, r.constant) else {
             self.support.need(Helper::Bitwise);
@@ -3727,7 +3727,8 @@ impl Emitter<'_> {
             return Ok(value);
         }
         if value.constant.is_some() {
-            return Err(unsupported("integer constant beyond i64"));
+            // ruling: integers are capped at 64 bits (ruling 17)
+            return Err(impossible("integer constant beyond i64"));
         }
         self.support.need(Helper::FitI64);
         let exact = format!("faber_fit_i64({})", value.text);
@@ -3852,10 +3853,10 @@ impl Emitter<'_> {
             HirBinOp::GtEq => ">=",
             HirBinOp::Eq | HirBinOp::StrictEq | HirBinOp::ApproxEq => "==",
             HirBinOp::NotEq | HirBinOp::StrictNotEq | HirBinOp::ApproxNotEq => "!=",
-            other => return Err(unsupported(binary_name(other))),
+            other => return Err(not_yet(binary_name(other))),
         };
         if truth_pair && !matches!(glyph, "==" | "!=") {
-            return Err(unsupported("ordering of booleans"));
+            return Err(not_yet("ordering of booleans"));
         }
         let effect = l.effect || r.effect;
         let mut operands = [l, r];
@@ -4087,7 +4088,7 @@ impl Emitter<'_> {
                 operand.stored = Some(Ty::Decimal);
                 Ok(operand)
             }
-            _ => Err(unsupported("conversion between value classes")),
+            _ => Err(not_yet("conversion between value classes")),
         }
     }
 
@@ -4111,7 +4112,7 @@ impl Emitter<'_> {
             ..
         } = &expression.kind
         else {
-            return Err(unsupported("tensor arg-extremum outside its reduction"));
+            return Err(not_yet("tensor arg-extremum outside its reduction"));
         };
         if !matches!(
             op,
@@ -4123,11 +4124,11 @@ impl Emitter<'_> {
             || body.is_some()
             || identity.is_some()
         {
-            return Err(unsupported("tensor arg-extremum outside the flat C subset"));
+            return Err(not_yet("tensor arg-extremum outside the flat C subset"));
         }
         let mut tensor = self.expr(source)?;
         let Value::Tensor(elem @ (TensorElem::Float | TensorElem::Float32)) = tensor.value else {
-            return Err(unsupported("tensor arg-extremum outside f32/f64"));
+            return Err(not_yet("tensor arg-extremum outside f32/f64"));
         };
         let result = expression
             .ty
@@ -4138,9 +4139,7 @@ impl Emitter<'_> {
             Ty::Int => false,
             Ty::Opt(Inner::Int) => true,
             _ => {
-                return Err(unsupported(
-                    "tensor arg-extremum result outside integer index",
-                ));
+                return Err(not_yet("tensor arg-extremum result outside integer index"));
             }
         };
 
@@ -4199,7 +4198,7 @@ impl Emitter<'_> {
             mutable,
         } = &expression.kind
         else {
-            return Err(unsupported("reduction outside the C range-sum subset"));
+            return Err(not_yet("reduction outside the C range-sum subset"));
         };
         if *op != radix_hir::HirReductionOp::Sum
             || !coordinates.is_empty()
@@ -4207,18 +4206,18 @@ impl Emitter<'_> {
             || filum.is_some()
             || identity.is_some()
         {
-            return Err(unsupported("reduction outside the C range-sum subset"));
+            return Err(not_yet("reduction outside the C range-sum subset"));
         }
         let (Some(binding), Some(body)) = (*binding, body.as_ref()) else {
-            return Err(unsupported("range sum without an element body"));
+            return Err(not_yet("range sum without an element body"));
         };
         let term = match (body.statements.as_slice(), body.expr.as_deref()) {
             ([], Some(term)) => term,
             ([statement], None) => match &statement.kind {
                 radix_hir::HirStatementKind::Redde(Some(term)) => term,
-                _ => return Err(unsupported("range-sum term outside a single return")),
+                _ => return Err(not_yet("range-sum term outside a single return")),
             },
-            _ => return Err(unsupported("range-sum term outside a single return")),
+            _ => return Err(not_yet("range-sum term outside a single return")),
         };
 
         let accumulator = format!("faber_t{}", self.temps);
@@ -4647,7 +4646,7 @@ pub(crate) fn c_string(text: &str) -> Result<String, CodegenError> {
     let mut out = String::from("\"");
     for byte in text.bytes() {
         match byte {
-            0 => return Err(unsupported("text containing a NUL character")),
+            0 => return Err(not_yet("text containing a NUL character")),
             b'"' => out.push_str("\\\""),
             b'\\' => out.push_str("\\\\"),
             b'?' => out.push_str("\\?"),

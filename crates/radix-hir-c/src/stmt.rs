@@ -21,7 +21,7 @@
 //! abandon both. This module performs no I/O or process execution; emitted printing,
 //! traps, arena operations, and error-channel transfers happen in the C program.
 
-use crate::error::unsupported;
+use crate::error::{not_yet, unsupported};
 use crate::expr::{Operand, Value, construct_name, wrap};
 use crate::helpers::{Helper, ListOp};
 use crate::items::Returns;
@@ -124,7 +124,7 @@ impl Emitter<'_> {
             HirStatementKind::Local(local) => self.local(out, local),
             HirStatementKind::Expr(expr) => self.expr_statement(out, expr),
             HirStatementKind::Redde(value) => self.redde(out, value.as_ref()),
-            HirStatementKind::ReddeFilum(_) => Err(unsupported("return_thread_lowering_pending")),
+            HirStatementKind::ReddeFilum(_) => Err(not_yet("return_thread_lowering_pending")),
             HirStatementKind::Rumpe => self.loop_jump(out, "break;"),
             HirStatementKind::Perge => self.loop_jump(out, "continue;"),
             HirStatementKind::Tacet => Ok(()),
@@ -240,13 +240,13 @@ impl Emitter<'_> {
                     .init
                     .as_ref()
                     .and_then(|init| self.local_finite_async_call(init))
-                    .ok_or_else(|| unsupported("await without a local finite async call"))?,
+                    .ok_or_else(|| not_yet("await without a local finite async call"))?,
             )
         } else {
             None
         };
         if (local.runtime_provided && !entry_args) || local.await_store.is_some() {
-            return Err(unsupported("await or runtime-provided binding"));
+            return Err(not_yet("await or runtime-provided binding"));
         }
         let Some(ty) = local
             .ty
@@ -502,7 +502,7 @@ impl Emitter<'_> {
             HirExpressionKind::Adfirma(cond, message) => {
                 self.assertion(out, cond, message.as_deref())
             }
-            other => Err(unsupported(construct_name(other))),
+            other => Err(not_yet(construct_name(other))),
         }
     }
 
@@ -556,7 +556,7 @@ impl Emitter<'_> {
                     prelude,
                 )
             }
-            _ => return Err(unsupported("sink into a place that is not a list or a set")),
+            _ => return Err(not_yet("sink into a place that is not a list or a set")),
         };
         self.line(out, &wrap(&prelude, &call));
         Ok(())
@@ -744,7 +744,7 @@ impl Emitter<'_> {
     /// rejected because this statement path has no loop-result storage.
     fn loop_block(&mut self, out: &mut String, block: &HirBlock) -> Result<(), CodegenError> {
         if block.expr.is_some() {
-            return Err(unsupported("loop with a value"));
+            return Err(not_yet("loop with a value"));
         }
         let test = block.statements.split_last().and_then(|(last, rest)| {
             let HirStatementKind::Expr(HirExpression {
@@ -836,12 +836,12 @@ impl Emitter<'_> {
         inc_dec: &radix_hir::HirIncDec,
     ) -> Result<(), CodegenError> {
         let HirExpressionKind::Path(def_id) = &inc_dec.target.kind else {
-            return Err(unsupported(
+            return Err(not_yet(
                 "increment or decrement of a place that is not a local",
             ));
         };
         let Some(local) = self.locals.get(def_id) else {
-            return Err(unsupported(
+            return Err(not_yet(
                 "increment or decrement of a name that is not a local",
             ));
         };
@@ -931,7 +931,7 @@ impl Emitter<'_> {
             Value::List(elem) | Value::Set(elem) => {
                 self.itera_de_list(out, (binding, binding_name), &source, elem, body, mutable)
             }
-            _ => Err(unsupported(
+            _ => Err(not_yet(
                 "de iteration over a value without a list or map carrier",
             )),
         }
@@ -1141,7 +1141,7 @@ impl Emitter<'_> {
             );
         }
         if coordinates.len() > 1 {
-            return Err(unsupported("collection iteration with several coordinates"));
+            return Err(not_yet("collection iteration with several coordinates"));
         }
         if let Value::Map(k, v) = list.value {
             return self.itera_map(
@@ -1166,9 +1166,7 @@ impl Emitter<'_> {
             );
         }
         let Value::List(elem) = list.value else {
-            return Err(unsupported(
-                "iteration over a value that is not a list or text",
-            ));
+            return Err(not_yet("iteration over a value that is not a list or text"));
         };
         let Some(kind) = self.names.binding_kind(binding) else {
             return Err(unsupported(
@@ -1259,7 +1257,7 @@ impl Emitter<'_> {
         mutable: bool,
     ) -> Result<(), CodegenError> {
         if coordinates.len() > 1 {
-            return Err(unsupported("text iteration with several coordinates"));
+            return Err(not_yet("text iteration with several coordinates"));
         }
         let Some(kind) = self.names.binding_kind(binding) else {
             return Err(unsupported(
@@ -1597,14 +1595,14 @@ impl Emitter<'_> {
             ));
         }
         if coordinates.len() > 1 {
-            return Err(unsupported("lockstep iteration with several coordinates"));
+            return Err(not_yet("lockstep iteration with several coordinates"));
         }
         let coordinate = coordinates.first();
         let mut lists = Vec::with_capacity(sources.len());
         for source in sources {
             let value = self.expr(source)?;
             let Value::List(elem) = value.value else {
-                return Err(unsupported("lockstep source that is not a list"));
+                return Err(not_yet("lockstep source that is not a list"));
             };
             lists.push((value.text, elem, self.list_element_class(source.ty, elem)?));
         }
@@ -1852,10 +1850,10 @@ impl Emitter<'_> {
             return Ok(());
         }
         let HirExpressionKind::Path(def_id) = &place.kind else {
-            return Err(unsupported("assignment to a place that is not a local"));
+            return Err(not_yet("assignment to a place that is not a local"));
         };
         let Some(local) = self.locals.get(def_id) else {
-            return Err(unsupported("assignment to a name that is not a local"));
+            return Err(not_yet("assignment to a name that is not a local"));
         };
         let (name, class) = (local.name.clone(), local.ty);
         let value = self.expr(value)?;
@@ -1888,12 +1886,12 @@ impl Emitter<'_> {
         };
         let value = self.conversion(source, ty, params, recovery)?;
         let HirExpressionKind::Path(def_id) = &target.kind else {
-            return Err(unsupported(
+            return Err(not_yet(
                 "conversion assignment to a place that is not a local",
             ));
         };
         let Some(local) = self.locals.get(def_id) else {
-            return Err(unsupported("assignment to a name that is not a local"));
+            return Err(not_yet("assignment to a name that is not a local"));
         };
         let (name, class) = (local.name.clone(), local.ty);
         let value = self.settle(value, class)?;
@@ -1985,7 +1983,7 @@ impl Emitter<'_> {
             arg.ty
                 .is_some_and(|ty| crate::ty::instans_precision(self.types, ty).is_some())
         }) {
-            return Err(unsupported("printing an instant"));
+            return Err(not_yet("printing an instant"));
         }
         let mut operands = Vec::with_capacity(args.len());
         for arg in args {
@@ -2072,10 +2070,10 @@ impl Emitter<'_> {
                         };
                         ("%s", display.replacen("{}", &value.text, 1))
                     }
-                    Value::Map(..) => return Err(unsupported("printing a map")),
+                    Value::Map(..) => return Err(not_yet("printing a map")),
                     Value::Regex => ("%s", self.show(&value)?),
-                    Value::Match => return Err(unsupported("printing a regex match value")),
-                    Value::Tensor(_) => return Err(unsupported("printing a tensor")),
+                    Value::Match => return Err(not_yet("printing a regex match value")),
+                    Value::Tensor(_) => return Err(not_yet("printing a tensor")),
                     Value::Vector(element, width) => {
                         ("%s", self.vector_show(&value, element, width)?)
                     }
@@ -2083,7 +2081,7 @@ impl Emitter<'_> {
                         ("%s", self.matrix_show(&value, element, rows, columns))
                     }
                     Value::Genus(def_id) => ("%s", self.show_genus(&value.text, def_id)?),
-                    Value::Record(_) => return Err(unsupported("printing a structural record")),
+                    Value::Record(_) => return Err(not_yet("printing a structural record")),
                     Value::Opt(inner) => ("%s", self.show_option(&value.text, inner)?),
                     Value::Float => (
                         "%s",
@@ -2105,7 +2103,7 @@ impl Emitter<'_> {
                     }
                     // A bare `none` prints the locale's none word.
                     Value::None => ("%s", self.text_literal(&tokens.none)?),
-                    Value::Func(_) => return Err(unsupported("printing a function value")),
+                    Value::Func(_) => return Err(not_yet("printing a function value")),
                     Value::Void => return Err(unsupported("printing a call with no result")),
                 }
             };

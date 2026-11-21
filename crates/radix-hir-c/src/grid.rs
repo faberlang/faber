@@ -5,7 +5,7 @@
 //! those have a verified launch protocol. Local declarations and structured control flow use the
 //! ordinary statement/return emitter, not an expression-only approximation of the term body.
 
-use crate::error::unsupported;
+use crate::error::{not_yet, unsupported};
 use crate::expr::{Operand, Value};
 use crate::helpers::Helper;
 use crate::items::Returns;
@@ -132,7 +132,7 @@ impl Emitter<'_> {
             ..
         } = &expression.kind
         else {
-            return Err(unsupported("grid reduction outside the C floating subset"));
+            return Err(not_yet("grid reduction outside the C floating subset"));
         };
         if !matches!(op, HirReductionOp::Sum | HirReductionOp::Product)
             || group.is_some()
@@ -140,17 +140,17 @@ impl Emitter<'_> {
             || identity.is_some()
             || coordinates.is_empty()
         {
-            return Err(unsupported("grid reduction outside the C floating subset"));
+            return Err(not_yet("grid reduction outside the C floating subset"));
         }
         let (Some(binding), Some(body)) = (*binding, body.as_ref()) else {
-            return Err(unsupported("grid reduction without an element body"));
+            return Err(not_yet("grid reduction without an element body"));
         };
         let mut facts = TermFacts::default();
         facts.declared.insert(binding.0);
         facts.declared.extend(coordinates.iter().map(|(id, _)| *id));
         facts.visit_block(body);
         if facts.unsupported || !facts.written.is_subset(&facts.declared) {
-            return Err(unsupported(
+            return Err(not_yet(
                 "grid term without a verified read-only execution plan",
             ));
         }
@@ -159,7 +159,7 @@ impl Emitter<'_> {
                 classify(self.types, *ty)?,
                 Ty::Float | Ty::Float32 | Ty::Int | Ty::Sized(_) | Ty::Bool
             ) {
-                return Err(unsupported(
+                return Err(not_yet(
                     "grid term local without a non-allocating scalar carrier",
                 ));
             }
@@ -167,7 +167,7 @@ impl Emitter<'_> {
         let source_value = self.expr(source)?;
         let Value::Tensor(elem @ (TensorElem::Float | TensorElem::Float32)) = source_value.value
         else {
-            return Err(unsupported("grid reduction source outside f32/f64"));
+            return Err(not_yet("grid reduction source outside f32/f64"));
         };
         let result_ty = expression
             .ty
@@ -227,9 +227,7 @@ impl Emitter<'_> {
                     Ty::Float | Ty::Float32 | Ty::Int | Ty::Sized(_) | Ty::Bool | Ty::Tensor(_)
                 )
             {
-                return Err(unsupported(
-                    "grid capture without a by-value read-only carrier",
-                ));
+                return Err(not_yet("grid capture without a by-value read-only carrier"));
             }
             let field = format!("capture_{}", def_id.0);
             writeln!(
@@ -344,7 +342,7 @@ pub(crate) fn admit_kernel(function: &HirFunction) -> Result<(), CodegenError> {
         facts.visit_block(body);
     }
     if function.err_ty.is_some() || facts.grids == 0 || facts.unverified {
-        return Err(unsupported(
+        return Err(not_yet(
             "kernel without a verified C grid-reduction execution plan",
         ));
     }

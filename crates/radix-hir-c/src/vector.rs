@@ -6,7 +6,7 @@
 //! remain outside this module.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{not_yet, unsupported};
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::{Helper, ListOp};
 use crate::ty::{Elem, TensorElem, Ty, classify};
@@ -109,9 +109,7 @@ impl Emitter<'_> {
         let mut operands = Vec::with_capacity(elements.len());
         for entry in elements {
             let HirArrayElement::Expr(expr) = entry else {
-                return Err(unsupported(
-                    "vector literal with spread or inferred elements",
-                ));
+                return Err(not_yet("vector literal with spread or inferred elements"));
             };
             let value = self.expr(expr)?;
             let value = self.settle(value, element.ty())?;
@@ -148,15 +146,13 @@ impl Emitter<'_> {
         }
         let position = self.expr(index)?;
         if position.effect {
-            return Err(unsupported("vector lane index with effects"));
+            return Err(not_yet("vector lane index with effects"));
         }
         let Some(lane) = position.constant.and_then(|n| u8::try_from(n).ok()) else {
-            return Err(unsupported(
-                "vector lane read requiring a runtime bounds trap",
-            ));
+            return Err(not_yet("vector lane read requiring a runtime bounds trap"));
         };
         if lane >= width {
-            return Err(unsupported("vector lane read outside the fixed carrier"));
+            return Err(not_yet("vector lane read outside the fixed carrier"));
         }
         let effect = vector.effect || position.effect;
         let mut operands = [vector, position];
@@ -193,17 +189,15 @@ impl Emitter<'_> {
         }
         let position = self.expr(index)?;
         if position.effect {
-            return Err(unsupported("vector lane index with effects"));
+            return Err(not_yet("vector lane index with effects"));
         }
         let Some(lane) = position.constant.and_then(|n| u8::try_from(n).ok()) else {
-            return Err(unsupported(
+            return Err(not_yet(
                 "vector lane assignment requiring a runtime bounds trap",
             ));
         };
         if lane >= width {
-            return Err(unsupported(
-                "vector lane assignment outside the fixed carrier",
-            ));
+            return Err(not_yet("vector lane assignment outside the fixed carrier"));
         }
         let value = self.expr(value)?;
         let value = self.settle(value, element.ty())?;
@@ -216,7 +210,7 @@ impl Emitter<'_> {
             .count()
             > 1
         {
-            return Err(unsupported(
+            return Err(not_yet(
                 "vector lane assignment with calls on multiple sides",
             ));
         }
@@ -262,12 +256,10 @@ impl Emitter<'_> {
             capacity,
         } = peeled_type(self.types, source_ty)
         else {
-            return Err(unsupported(
-                "bounded list to vector requires a bounded list",
-            ));
+            return Err(not_yet("bounded list to vector requires a bounded list"));
         };
         let Some(source_capacity) = literal_capacity(self.types, *capacity) else {
-            return Err(unsupported(
+            return Err(not_yet(
                 "bounded list to vector with an unresolved capacity",
             ));
         };
@@ -308,9 +300,7 @@ impl Emitter<'_> {
         width: u8,
     ) -> Result<Operand, CodegenError> {
         if !is_bridge(source_element, target_element) {
-            return Err(unsupported(
-                "vector bridge element pair outside the C subset",
-            ));
+            return Err(not_yet("vector bridge element pair outside the C subset"));
         }
         let mut vector = self.expr(source)?;
         if vector.value != Value::Vector(source_element, width) {
@@ -349,12 +339,10 @@ impl Emitter<'_> {
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
         if recovery.is_some() {
-            return Err(unsupported("octeti to vector conversion with recovery"));
+            return Err(not_yet("octeti to vector conversion with recovery"));
         }
         let Some(be) = self.endian_hint(params) else {
-            return Err(unsupported(
-                "octeti to vector conversion without endian hint",
-            ));
+            return Err(not_yet("octeti to vector conversion without endian hint"));
         };
         let (element, width) = target;
         let list_elem = match element {
@@ -367,9 +355,7 @@ impl Emitter<'_> {
                 | radix_types::BitsWidth::B64,
             ) => list_element(element),
             _ => {
-                return Err(unsupported(
-                    "octeti to vector element outside the byte decoder",
-                ));
+                return Err(not_yet("octeti to vector element outside the byte decoder"));
             }
         };
         let mut bytes = self.expr(source)?;
@@ -458,7 +444,7 @@ impl Emitter<'_> {
                 self.byte_list_to_vector(source, target, params, recovery)
             }
             Ty::List(_) => self.bounded_list_to_vector(source, target, source_ty),
-            _ => Err(unsupported("conversion to vector from this value")),
+            _ => Err(not_yet("conversion to vector from this value")),
         }
     }
 }

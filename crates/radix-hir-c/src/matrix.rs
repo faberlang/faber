@@ -7,7 +7,7 @@
 //! transpose, and analytic 2x2 inverse.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{not_yet, unsupported};
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
 use crate::ty::{Inner, TensorElem, Ty, classify};
@@ -85,29 +85,27 @@ impl Emitter<'_> {
         if !matches!(element, TensorElem::Float | TensorElem::Float32)
             || elements.len() != usize::from(rows)
         {
-            return Err(unsupported(
-                "matrix literal shape outside the C carrier subset",
-            ));
+            return Err(not_yet("matrix literal shape outside the C carrier subset"));
         }
         let mut cells = Vec::with_capacity(usize::from(rows) * usize::from(columns));
         for row in elements {
             let HirArrayElement::Expr(row) = row else {
-                return Err(unsupported("matrix literal with a spread row"));
+                return Err(not_yet("matrix literal with a spread row"));
             };
             let HirExpressionKind::Array(row) = &row.kind else {
-                return Err(unsupported("matrix literal with a non-literal row"));
+                return Err(not_yet("matrix literal with a non-literal row"));
             };
             if row.len() != usize::from(columns) {
                 return Err(unsupported("matrix literal row width mismatch"));
             }
             for cell in row {
                 let HirArrayElement::Expr(cell) = cell else {
-                    return Err(unsupported("matrix literal with a spread cell"));
+                    return Err(not_yet("matrix literal with a spread cell"));
                 };
                 let value = self.expr(cell)?;
                 let value = self.settle(value, element.ty())?;
                 if value.value != Value::from(element.ty()) {
-                    return Err(unsupported("matrix cell stored without a float conversion"));
+                    return Err(not_yet("matrix cell stored without a float conversion"));
                 }
                 cells.push(value);
             }
@@ -129,7 +127,7 @@ impl Emitter<'_> {
             if value.value == Value::Matrix(element, rows, columns) {
                 Ok(value)
             } else {
-                Err(unsupported("conversion to matrix from this value"))
+                Err(not_yet("conversion to matrix from this value"))
             }
         }
     }
@@ -281,7 +279,7 @@ impl Emitter<'_> {
                 );
                 Ok(Operand::new(wrap(&prelude, &text), Value::Truth).with_effect(effect))
             }
-            _ => Err(unsupported(
+            _ => Err(not_yet(
                 "matrix glyph operation outside the C carrier subset",
             )),
         }
@@ -300,15 +298,13 @@ impl Emitter<'_> {
             ));
         };
         let Ty::Matrix(element, rows, columns) = classify(self.types, receiver_ty)? else {
-            return Err(unsupported("matrix method receiver type"));
+            return Err(not_yet("matrix method receiver type"));
         };
         if args
             .iter()
             .any(|arg| arg.name.is_some() || arg.spread || arg.marker.is_some())
         {
-            return Err(unsupported(
-                "named, spread, or marked matrix method argument",
-            ));
+            return Err(not_yet("named, spread, or marked matrix method argument"));
         }
         let name = self.names.resolve_symbol(method);
         let mut matrix = self.expr(receiver)?;
@@ -394,7 +390,7 @@ impl Emitter<'_> {
                 matrix.effect = effect;
                 self.matrix_inverse(expr, &matrix, element, rows, columns, &receiver_prelude)
             }
-            _ => Err(unsupported("matrix method outside the C carrier subset")),
+            _ => Err(not_yet("matrix method outside the C carrier subset")),
         }
     }
 
@@ -408,7 +404,7 @@ impl Emitter<'_> {
         prelude: &str,
     ) -> Result<Operand, CodegenError> {
         if rows != 2 || columns != 2 {
-            return Err(unsupported("matrix inverse outside the C 2x2 subset"));
+            return Err(not_yet("matrix inverse outside the C 2x2 subset"));
         }
         let Some(result_ty) = expr.ty else {
             return Err(unsupported("matrix inverse without a result type"));

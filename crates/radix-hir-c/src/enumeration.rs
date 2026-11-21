@@ -24,7 +24,7 @@
 //! are effects of the generated program, not of running the emitter.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{impossible, not_yet, unsupported};
 use crate::expr::{Operand, Value, c_int64};
 use crate::genus::{Field, Genus, Shape, Variant};
 use crate::helpers::Helper;
@@ -58,10 +58,10 @@ impl Emitter<'_> {
         declaration: &HirEnum,
     ) -> Result<(), CodegenError> {
         if !declaration.type_params.is_empty() {
-            return Err(unsupported("generic union"));
+            return Err(not_yet("generic union"));
         }
         if !declaration.commune_fields.is_empty() {
-            return Err(unsupported("union with shared (commune) fields"));
+            return Err(not_yet("union with shared (commune) fields"));
         }
         let name = self.names.resolve_symbol(declaration.name).to_owned();
         let c_name = self.items_scope.claim(&format!("g_{name}"));
@@ -72,7 +72,8 @@ impl Emitter<'_> {
         // fact: the `↦` route carries each member's resolved value.
         for (index, variant) in declaration.variants.iter().enumerate() {
             let tag = i64::try_from(index)
-                .map_err(|_| unsupported("union with more variants than i64"))?;
+                // target: variant tags are i64
+                .map_err(|_| impossible("union with more variants than i64"))?;
             let variant_name = self.names.resolve_symbol(variant.name).to_owned();
             let mut own = Vec::with_capacity(variant.fields.len());
             for field in &variant.fields {
@@ -243,7 +244,7 @@ impl Emitter<'_> {
         let mut given = Vec::with_capacity(args.len());
         for (position, arg) in args.iter().enumerate() {
             if arg.spread || arg.marker.is_some() {
-                return Err(unsupported("spread or marked variant argument"));
+                return Err(not_yet("spread or marked variant argument"));
             }
             let name = match (arg.name, declared.get(position)) {
                 (Some(name), _) => self.names.resolve_symbol(name).to_owned(),
@@ -371,7 +372,7 @@ impl Emitter<'_> {
                 .get(&def_id)
                 .ok_or_else(|| unsupported("union outside the program"))?;
             let Shape::Enum { variants } = &genus.shape else {
-                return Err(unsupported("comparison of genus values"));
+                return Err(not_yet("comparison of genus values"));
             };
             (genus.c_name.clone(), variants.clone())
         };
@@ -440,7 +441,7 @@ impl Emitter<'_> {
                     .get(&def_id)
                     .ok_or_else(|| unsupported("union outside the program"))?;
                 let Shape::Enum { variants } = &genus.shape else {
-                    return Err(unsupported("comparison of genus values"));
+                    return Err(not_yet("comparison of genus values"));
                 };
                 (genus.c_name.clone(), variants.clone())
             };
@@ -491,14 +492,12 @@ impl Emitter<'_> {
                 self.support.need_stdio();
                 Ok(format!("(strcmp({a}, {b}) == 0)"))
             }
-            Ty::Regex => Err(unsupported("equality of a union with a regex payload")),
-            Ty::Match => Err(unsupported(
-                "equality of a union with a regex match payload",
-            )),
+            Ty::Regex => Err(not_yet("equality of a union with a regex payload")),
+            Ty::Match => Err(not_yet("equality of a union with a regex match payload")),
             Ty::Genus(def_id) => self.enum_equal(def_id, &a, &b),
-            Ty::Tensor(_) => Err(unsupported("equality of a union with a tensor payload")),
-            Ty::Vector(..) => Err(unsupported("equality of a union with a vector payload")),
-            Ty::Matrix(..) => Err(unsupported("equality of a union with a matrix payload")),
+            Ty::Tensor(_) => Err(not_yet("equality of a union with a tensor payload")),
+            Ty::Vector(..) => Err(not_yet("equality of a union with a vector payload")),
+            Ty::Matrix(..) => Err(not_yet("equality of a union with a matrix payload")),
             Ty::Float
             | Ty::Float32
             | Ty::Opt(_)
@@ -511,9 +510,7 @@ impl Emitter<'_> {
             | Ty::Saturating(_)
             | Ty::Bits(_)
             | Ty::Record(_)
-            | Ty::Func(_) => Err(unsupported(
-                "equality of a union with a payload of this class",
-            )),
+            | Ty::Func(_) => Err(not_yet("equality of a union with a payload of this class")),
         }
     }
 }
@@ -565,7 +562,7 @@ impl Emitter<'_> {
                         self.text_literal(&raw)?
                     } else {
                         let Some(number) = member.value else {
-                            return Err(unsupported("ordo member without a numeric discriminant"));
+                            return Err(not_yet("ordo member without a numeric discriminant"));
                         };
                         self.support.need_ints();
                         c_int64(number)
@@ -573,7 +570,7 @@ impl Emitter<'_> {
                     arms.push((position, result));
                 }
                 let Some((_, last)) = arms.pop() else {
-                    return Err(unsupported("conversion of an enumeration with no members"));
+                    return Err(not_yet("conversion of an enumeration with no members"));
                 };
                 let mut chain = last;
                 for (position, result) in arms.into_iter().rev() {
@@ -613,7 +610,7 @@ impl Emitter<'_> {
                         continue;
                     };
                     let Some(object) = self.unit_variant(member.variant) else {
-                        return Err(unsupported("ordo member that is not a unit variant"));
+                        return Err(not_yet("ordo member that is not a unit variant"));
                     };
                     if let Value::Genus(enum_def) = object.value {
                         def = Some(enum_def);
@@ -626,7 +623,7 @@ impl Emitter<'_> {
                     );
                 }
                 let Some(def) = def else {
-                    return Err(unsupported("conversion to an enumeration with no members"));
+                    return Err(not_yet("conversion to an enumeration with no members"));
                 };
                 self.support.need(Helper::Types);
                 let body = format!(
@@ -635,7 +632,7 @@ impl Emitter<'_> {
                 );
                 Ok(Operand::new(body, Value::Genus(def)).with_effect(effect))
             }
-            _ => Err(unsupported("ordo conversion between these value classes")),
+            _ => Err(not_yet("ordo conversion between these value classes")),
         }
     }
 }

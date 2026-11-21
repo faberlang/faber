@@ -25,7 +25,7 @@
 //! hidden arena parameter.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{impossible, not_yet, unsupported};
 use crate::expr::{AT_OUT_OF_RANGE, Narrow, Operand, Value, wrap};
 use crate::helpers::{Helper, ListOp};
 use crate::ty::{Elem, Inner, IntWidth, Ty, classify};
@@ -92,7 +92,7 @@ impl Emitter<'_> {
         };
         match classify(self.types, ty)? {
             Ty::List(elem) => Ok(elem),
-            _ => Err(unsupported("collection that is not a list")),
+            _ => Err(not_yet("collection that is not a list")),
         }
     }
 
@@ -123,12 +123,11 @@ impl Emitter<'_> {
             Type::BoundedOcteti { capacity } => {
                 let radix_types::IndexExpr::Literal(capacity) = self.types.get_index(*capacity)
                 else {
-                    return Err(unsupported(
-                        "bounded byte list with a capacity not known here",
-                    ));
+                    return Err(not_yet("bounded byte list with a capacity not known here"));
                 };
                 let capacity = i64::try_from(*capacity).map_err(|_| {
-                    unsupported("bounded byte list capacity outside the C list range")
+                    // target: C list capacities are i64
+                    impossible("bounded byte list capacity outside the C list range")
                 })?;
                 Ok(Some(capacity))
             }
@@ -175,7 +174,7 @@ impl Emitter<'_> {
         let text = if self.is_fixed(expr) {
             let capacity = expr.ty.and_then(|ty| self.list_capacity(ty));
             let Some(capacity) = capacity else {
-                return Err(unsupported("bounded list with a capacity not known here"));
+                return Err(not_yet("bounded list with a capacity not known here"));
             };
             format!(
                 "faber_list_{}_new_fixed(faber_a, {capacity})",
@@ -257,7 +256,7 @@ impl Emitter<'_> {
             let text = if !force_growable && self.is_fixed(expr) {
                 let capacity = expr.ty.and_then(|ty| self.list_capacity(ty));
                 let Some(capacity) = capacity else {
-                    return Err(unsupported("bounded list with a capacity not known here"));
+                    return Err(not_yet("bounded list with a capacity not known here"));
                 };
                 format!(
                     "faber_list_{}_new_fixed(faber_a, {capacity})",
@@ -277,7 +276,7 @@ impl Emitter<'_> {
         let mut operands = Vec::with_capacity(elements.len());
         for element in elements {
             let HirArrayElement::Expr(value) = element else {
-                return Err(unsupported("spread or inferred list element"));
+                return Err(not_yet("spread or inferred list element"));
             };
             let operand = self.element(value, elem)?;
             operands.push(operand);
@@ -353,7 +352,7 @@ impl Emitter<'_> {
                 HirArrayElement::Spread(value) => {
                     let list = self.expr(value)?;
                     let Value::List(inner) = list.value else {
-                        return Err(unsupported("spread of a value that is not a list"));
+                        return Err(not_yet("spread of a value that is not a list"));
                     };
                     if inner != elem {
                         return Err(unsupported("spread of a list of another element class"));
@@ -366,7 +365,7 @@ impl Emitter<'_> {
                     .ok();
                 }
                 HirArrayElement::Infer(_) => {
-                    return Err(unsupported("spread or inferred list element"));
+                    return Err(not_yet("spread or inferred list element"));
                 }
             }
         }
@@ -458,7 +457,7 @@ impl Emitter<'_> {
             return self.text_index(list, index);
         }
         let Value::List(elem) = list.value else {
-            return Err(unsupported("index access on a value that is not a list"));
+            return Err(not_yet("index access on a value that is not a list"));
         };
         if matches!(index.kind, HirExpressionKind::Intervallum { .. }) {
             return self.list_window(list, elem, index);
@@ -542,7 +541,7 @@ impl Emitter<'_> {
             kind,
         } = &index.kind
         else {
-            return Err(unsupported("list window with a non-interval index"));
+            return Err(not_yet("list window with a non-interval index"));
         };
         let from = self.expr(start)?;
         let to = self.expr(end)?;
@@ -802,9 +801,7 @@ impl Emitter<'_> {
     ) -> Result<String, CodegenError> {
         let list = self.expr(base)?;
         let Value::List(elem) = list.value else {
-            return Err(unsupported(
-                "indexed assignment on a value that is not a list",
-            ));
+            return Err(not_yet("indexed assignment on a value that is not a list"));
         };
         let position = self.expr(index)?;
         if !matches!(position.value, Value::Int | Value::Exact) {
@@ -820,7 +817,7 @@ impl Emitter<'_> {
             .count()
             > 1
         {
-            return Err(unsupported(
+            return Err(not_yet(
                 "indexed assignment with calls on more than one side",
             ));
         }
@@ -863,7 +860,7 @@ impl Emitter<'_> {
         let Some(entry) =
             radix_intrinsics::lookup_method_for_type_id(receiver_ty, self.types, &name, args.len())
         else {
-            return Err(unsupported("method call"));
+            return Err(not_yet("method call"));
         };
         let list = self.expr(receiver)?;
         let Value::List(elem) = list.value else {
@@ -875,7 +872,7 @@ impl Emitter<'_> {
                 IntrinsicMirKind::Collection(MirCollectionOp::Length | MirCollectionOp::IsEmpty)
             )
         {
-            return Err(unsupported(
+            return Err(not_yet(
                 "regex match list method outside length and emptiness",
             ));
         }
@@ -891,13 +888,13 @@ impl Emitter<'_> {
                 IntrinsicMirKind::Collection(MirCollectionOp::Index)
             ) && entry.return_kind == IntrinsicReturnKind::OptionInner)
         {
-            return Err(unsupported("list method outside genus-list storage"));
+            return Err(not_yet("list method outside genus-list storage"));
         }
         if args
             .iter()
             .any(|arg| arg.name.is_some() || arg.spread || arg.marker.is_some())
         {
-            return Err(unsupported("named, spread, or marked argument"));
+            return Err(not_yet("named, spread, or marked argument"));
         }
         // The failable reads (`apud`, `sectio`, `prima`) fault the channel with
         // the MIR lowering's payload instead of trapping, so a handler or a
@@ -1003,7 +1000,7 @@ impl Emitter<'_> {
             // the catalog marks codegen-only (it has no MIR kind).
             _ if name == "ordina" && args.is_empty() => {
                 if elem == Elem::OptionalInt {
-                    return Err(unsupported("sorting a list of optionals"));
+                    return Err(not_yet("sorting a list of optionals"));
                 }
                 self.support.need(Helper::List(elem, ListOp::At));
                 Ok(Operand::new(
@@ -1012,7 +1009,7 @@ impl Emitter<'_> {
                 )
                 .with_effect(true))
             }
-            _ => Err(unsupported("list method outside the subset")),
+            _ => Err(not_yet("list method outside the subset")),
         }
     }
 
@@ -1049,7 +1046,7 @@ impl Emitter<'_> {
             Ty::Int => Elem::Int,
             Ty::Text => Elem::Text,
             _ => {
-                return Err(unsupported(
+                return Err(not_yet(
                     "keyed sort key outside the integer and text subset",
                 ));
             }
@@ -1136,7 +1133,7 @@ impl Emitter<'_> {
         }
         for arg in args {
             if arg.name.is_some() || arg.spread || arg.marker.is_some() {
-                return Err(unsupported("named, spread, or marked argument"));
+                return Err(not_yet("named, spread, or marked argument"));
             }
         }
         let function = self.expr(&args[0].expr)?;
@@ -1295,7 +1292,7 @@ impl Emitter<'_> {
                 };
                 (result_class, text)
             }
-            _ => return Err(unsupported("list method outside the subset")),
+            _ => return Err(not_yet("list method outside the subset")),
         };
         // Bind the receiver before its callback argument, then reuse both values in the loop.
         let text = format!(
@@ -1350,13 +1347,13 @@ impl Emitter<'_> {
             }
             Ty::Text => true,
             _ => {
-                return Err(unsupported(
+                return Err(not_yet(
                     "keyed sort key outside the integer and text subset",
                 ));
             }
         };
         if matches!(elem, Elem::Nested(_)) {
-            return Err(unsupported("keyed sort of a nested list"));
+            return Err(not_yet("keyed sort of a nested list"));
         }
 
         let param_type = classify(self.types, element_type)?;
@@ -1377,7 +1374,7 @@ impl Emitter<'_> {
             span: body.span,
         };
         if self.has_closure_capture(std::slice::from_ref(&param), &callback_body) {
-            return Err(unsupported("capturing closure"));
+            return Err(not_yet("capturing closure"));
         }
         let ret = crate::ty::returns(self.types, key_type)?
             .ok_or_else(|| unsupported("keyed sort key without a return class"))?;
@@ -1477,13 +1474,13 @@ impl Emitter<'_> {
             _ => return Err(unsupported("sort of a value that is not a list")),
         };
         if matches!(elem, Elem::Genus(_)) {
-            return Err(unsupported("sorting a list of genus"));
+            return Err(not_yet("sorting a list of genus"));
         }
         if matches!(elem, Elem::Nested(_)) {
-            return Err(unsupported("sorting a nested list"));
+            return Err(not_yet("sorting a nested list"));
         }
         if elem == Elem::OptionalInt {
-            return Err(unsupported("sorting a list of optionals"));
+            return Err(not_yet("sorting a list of optionals"));
         }
         self.support.need(Helper::List(elem, ListOp::New));
         let sorted = format!(
@@ -1520,7 +1517,7 @@ impl Emitter<'_> {
             && !(op == MirCollectionOp::Index
                 && entry.return_kind == IntrinsicReturnKind::OptionInner)
         {
-            return Err(unsupported("optional query on a list of genus"));
+            return Err(not_yet("optional query on a list of genus"));
         }
         // A nested list carries only the family-template queries: an indexed
         // read. The order- and membership-based queries would call the
@@ -1529,13 +1526,13 @@ impl Emitter<'_> {
             && !(op == MirCollectionOp::Index
                 && entry.return_kind != IntrinsicReturnKind::OptionInner)
         {
-            return Err(unsupported("nested list method outside the subset"));
+            return Err(not_yet("nested list method outside the subset"));
         }
         if elem == Elem::OptionalInt
             && !(op == MirCollectionOp::Index
                 && entry.return_kind == IntrinsicReturnKind::OptionInner)
         {
-            return Err(unsupported("list method outside the subset"));
+            return Err(not_yet("list method outside the subset"));
         }
         // Only the optional reads (an end, an indexed element, a removed
         // end) need the element's optional form; a query that returns the
@@ -1589,7 +1586,7 @@ impl Emitter<'_> {
                 }
             }
             (_, []) => {}
-            _ => return Err(unsupported("list method outside the subset")),
+            _ => return Err(not_yet("list method outside the subset")),
         }
         // A method that changes the list is an effect: where it runs
         // relative to its siblings shows in what they read.
@@ -1665,7 +1662,7 @@ impl Emitter<'_> {
                 let call = format!("faber_list_{suffix}_remove_last({}, &{slot})", o(0));
                 self.optional_call(elem, inner, &slot, &call)?
             }
-            _ => return Err(unsupported("optional read outside the optional reads")),
+            _ => return Err(not_yet("optional read outside the optional reads")),
         })
     }
 
@@ -1843,7 +1840,7 @@ impl Emitter<'_> {
                     Value::Exact,
                 )
             }
-            _ => return Err(unsupported("list method outside the subset")),
+            _ => return Err(not_yet("list method outside the subset")),
         })
     }
 
@@ -1893,16 +1890,16 @@ impl Emitter<'_> {
     /// Rejects genus, nested, or optional-element lists and propagates element-spelling or display-token literal errors.
     pub(crate) fn show_list(&mut self, text: &str, elem: Elem) -> Result<String, CodegenError> {
         if elem == Elem::Match {
-            return Err(unsupported("display of a list of regex matches"));
+            return Err(not_yet("display of a list of regex matches"));
         }
         if matches!(elem, Elem::Genus(_)) {
-            return Err(unsupported("display of a list of genus"));
+            return Err(not_yet("display of a list of genus"));
         }
         if matches!(elem, Elem::Nested(_)) {
-            return Err(unsupported("display of a nested list"));
+            return Err(not_yet("display of a nested list"));
         }
         if elem == Elem::OptionalInt {
-            return Err(unsupported("display of a list of optionals"));
+            return Err(not_yet("display of a list of optionals"));
         }
         if elem == Elem::Inf {
             self.support.need(Helper::Magnus);

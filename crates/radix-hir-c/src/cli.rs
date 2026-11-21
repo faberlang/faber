@@ -28,7 +28,8 @@ const ISSUE_OPERAND_DEFAULT: &str = "c_cli_operand_default_unsupported";
 const ISSUE_EXIT: &str = "c_cli_exit_unsupported";
 const ISSUE_MOUNTED: &str = "c_cli_mounted_command_unsupported";
 
-fn unsupported(issue: &'static str) -> crate::CodegenError {
+/// A valid CLI surface this emitter has not implemented yet.
+fn not_yet(issue: &'static str) -> crate::CodegenError {
     crate::CodegenError {
         message: format!("C CLI surface is not supported yet: {issue}"),
         args: vec![DiagnosticArg::new("issue", issue)],
@@ -93,7 +94,7 @@ impl CliField {
             CliType::ListaTextus => Ty::List(Elem::Text),
             CliType::ListaNumerus => Ty::List(Elem::Int),
             CliType::Octeti | CliType::Ignotum => {
-                return Err(unsupported(ISSUE_OPERAND_TYPE));
+                return Err(not_yet(ISSUE_OPERAND_TYPE));
             }
         })
     }
@@ -258,7 +259,7 @@ fn plan_field(
     rest: bool,
 ) -> Result<CliField, crate::CodegenError> {
     if is_expr_default(default) {
-        return Err(unsupported(ISSUE_OPERAND_DEFAULT));
+        return Err(not_yet(ISSUE_OPERAND_DEFAULT));
     }
     // A rest operand captures a list whatever its element tag spells; a
     // `lista` tag is already a list (the MIR lowering's rule).
@@ -327,7 +328,7 @@ pub fn build_cli_plan(
     let mut commands = Vec::with_capacity(program.commands.len());
     for (index, command) in program.commands.iter().enumerate() {
         if command.module_path.is_some() {
-            return Err(unsupported(ISSUE_MOUNTED));
+            return Err(not_yet(ISSUE_MOUNTED));
         }
         let mut command_options: Vec<&CliOption> = program.global_options.iter().collect();
         command_options.extend(command.options.iter());
@@ -343,7 +344,7 @@ pub fn build_cli_plan(
             fields,
         });
         commands.push(CliCommandPlan {
-            def_id: command_def(command).ok_or_else(|| unsupported(ISSUE_MOUNTED))?,
+            def_id: command_def(command).ok_or_else(|| not_yet(ISSUE_MOUNTED))?,
             path: command.path.clone(),
             aliases: command.aliases.clone(),
             index: index + 1,
@@ -352,7 +353,7 @@ pub fn build_cli_plan(
     }
     match program.exit {
         None | Some(CliExit::Fixed(_) | CliExit::Binding(_) | CliExit::Field { .. }) => {}
-        Some(CliExit::Unsupported) => return Err(unsupported(ISSUE_EXIT)),
+        Some(CliExit::Unsupported) => return Err(not_yet(ISSUE_EXIT)),
     }
     Ok(CliPlan {
         name: program.name.clone(),
@@ -977,7 +978,7 @@ fn emit_dispatcher(
          if (faber_words_len == 0) { faber_cli_help(); exit(2); }\n",
     );
     for command in &commands {
-        let symbol = command_symbol(command.def_id).ok_or_else(|| unsupported(ISSUE_MOUNTED))?;
+        let symbol = command_symbol(command.def_id).ok_or_else(|| not_yet(ISSUE_MOUNTED))?;
         let mut paths = vec![command.path.clone()];
         for alias in &command.aliases {
             paths.push(

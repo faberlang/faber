@@ -125,7 +125,7 @@ mod test_support;
 #[cfg(test)]
 mod vector_test;
 
-use crate::error::unsupported;
+use crate::error::{not_yet, unsupported};
 use crate::helpers::Support;
 use crate::items::{Function, Returns};
 use crate::names::Namer;
@@ -876,7 +876,7 @@ impl Emitter<'_> {
         // Finite async entries use the ordinary C `main` ABI. Awaited local finite-async calls
         // are emitted synchronously at their binding site, so no entry wrapper or scheduler is needed.
         if !hir.entry_annotations.is_empty() && self.cli.is_none() {
-            return Err(unsupported("entry annotation"));
+            return Err(not_yet("entry annotation"));
         }
         // Every imported function's C symbol is a file-scope name of this
         // unit: the `extern` prototype declares it. A local private function
@@ -922,9 +922,7 @@ impl Emitter<'_> {
         if self.module_only && !body.is_empty() {
             // The initializer would run in no translation unit's `main`: a
             // module constant this target cannot carry statically refuses.
-            return Err(unsupported(
-                "run-time constant initializer without an entry",
-            ));
+            return Err(not_yet("run-time constant initializer without an entry"));
         }
         // The CLI support text needs the command definitions' claimed C
         // symbols, so it generates after the items collected their signatures.

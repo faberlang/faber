@@ -21,7 +21,7 @@
 //! helpers allocate.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{not_yet, unsupported};
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::{Helper, ListOp};
 use crate::ty::{Elem, Inner, Ty, classify};
@@ -91,7 +91,7 @@ impl Emitter<'_> {
         for entry in entries {
             let key = self.map_key(&entry.key, k)?;
             let Some(value) = &entry.value else {
-                return Err(unsupported("shorthand value in a map literal"));
+                return Err(not_yet("shorthand value in a map literal"));
             };
             let value = self.element(value, v)?;
             write!(
@@ -123,10 +123,10 @@ impl Emitter<'_> {
         value: &radix_syntax::JsonValue,
     ) -> Result<Operand, CodegenError> {
         if k != Elem::Text {
-            return Err(unsupported("non-text key in a map literal"));
+            return Err(not_yet("non-text key in a map literal"));
         }
         let radix_syntax::JsonValue::Object(members) = value else {
-            return Err(unsupported("json literal that is not an object"));
+            return Err(not_yet("json literal that is not an object"));
         };
         let map = self.empty_map(k, v)?;
         let target = format!("faber_t{}", self.temps);
@@ -165,7 +165,7 @@ impl Emitter<'_> {
                 let decoded = radix_codegen_shared::unescape_faber_text(raw);
                 Ok(Operand::new(self.text_literal(&decoded)?, Value::Text))
             }
-            _ => Err(unsupported("json value outside the map value class")),
+            _ => Err(not_yet("json value outside the map value class")),
         }
     }
 
@@ -178,14 +178,14 @@ impl Emitter<'_> {
         match key {
             HirObjectKey::String(symbol) | HirObjectKey::Ident(symbol) => {
                 if k != Elem::Text {
-                    return Err(unsupported("non-text key in a map literal"));
+                    return Err(not_yet("non-text key in a map literal"));
                 }
                 let raw = self.names.resolve_symbol(*symbol);
                 let decoded = radix_codegen_shared::unescape_faber_text(raw);
                 Ok(Operand::new(self.text_literal(&decoded)?, Value::Text))
             }
             HirObjectKey::Computed(expr) => self.element(expr, k),
-            HirObjectKey::Spread(_) => Err(unsupported("spread in a map literal")),
+            HirObjectKey::Spread(_) => Err(not_yet("spread in a map literal")),
         }
     }
 
@@ -327,7 +327,7 @@ impl Emitter<'_> {
         let Some(entry) =
             radix_intrinsics::lookup_method_for_type_id(receiver_ty, self.types, &name, args.len())
         else {
-            return Err(unsupported("method call"));
+            return Err(not_yet("method call"));
         };
         let map = self.expr(receiver)?;
         let Value::Map(k, v) = map.value else {
@@ -337,7 +337,7 @@ impl Emitter<'_> {
             .iter()
             .any(|arg| arg.name.is_some() || arg.spread || arg.marker.is_some())
         {
-            return Err(unsupported("named, spread, or marked argument"));
+            return Err(not_yet("named, spread, or marked argument"));
         }
         let suffix = self.map_suffix(k, v)?;
         match entry.mir_kind {
@@ -399,7 +399,7 @@ impl Emitter<'_> {
                 let call = format!("(faber_map_{suffix}_delete({}, {}))", map.text, key.text);
                 Ok(Operand::new(wrap(&prelude, &call), Value::Truth).with_effect(true))
             }
-            _ => Err(unsupported("map method outside the subset")),
+            _ => Err(not_yet("map method outside the subset")),
         }
     }
 

@@ -22,7 +22,7 @@
 //! detection here.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{not_yet, unsupported};
 use crate::expr::{Operand, Value};
 use crate::helpers::{Helper, ListOp};
 use crate::names::Namer;
@@ -279,7 +279,7 @@ impl Emitter<'_> {
             match &entry.key {
                 radix_hir::HirObjectKey::Ident(symbol) => {
                     let Some(value) = &entry.value else {
-                        return Err(unsupported("shorthand field in a record literal"));
+                        return Err(not_yet("shorthand field in a record literal"));
                     };
                     let name = self.names.resolve_symbol(*symbol);
                     let field = fields
@@ -326,7 +326,7 @@ impl Emitter<'_> {
                         }
                     }
                 }
-                _ => return Err(unsupported("record literal key that is not a field name")),
+                _ => return Err(not_yet("record literal key that is not a field name")),
             }
         }
         if fields.iter().any(|field| !assigned.contains(&field.name)) {
@@ -502,7 +502,7 @@ impl Emitter<'_> {
             return Ok(format!("faber_record_{id}"));
         }
         let Ty::Genus(def_id) = ty else {
-            return Err(unsupported("type without a C spelling"));
+            return Err(not_yet("type without a C spelling"));
         };
         match self.genera.get(&def_id) {
             Some(genus) => Ok(format!("{} *", genus.c_name)),
@@ -584,7 +584,7 @@ impl Emitter<'_> {
         genus: &HirStruct,
     ) -> Result<(), CodegenError> {
         if !genus.type_params.is_empty() {
-            return Err(unsupported("generic genus"));
+            return Err(not_yet("generic genus"));
         }
         let name = self.names.resolve_symbol(genus.name).to_owned();
         let c_name = self.items_scope.claim(&format!("g_{name}"));
@@ -593,19 +593,19 @@ impl Emitter<'_> {
         let mut consts = Vec::new();
         for field in &genus.fields {
             if crate::ty::instans_precision(self.types, field.ty).is_some() {
-                return Err(unsupported("time instant type"));
+                return Err(not_yet("time instant type"));
             }
             if field.annotations.iter().any(|a| {
                 !self.ignorable_annotation(a)
                     && !matches!(self.names.resolve_symbol(a.family), "json" | "meta")
             }) {
-                return Err(unsupported("field annotation"));
+                return Err(not_yet("field annotation"));
             }
             if field.is_static() {
                 // Type-level constants need separate file-scope storage, not a slot in every
                 // instance. Defer their initializer emission until method signatures are known.
                 let Some(init) = &field.init else {
-                    return Err(unsupported("class constant without a value"));
+                    return Err(not_yet("class constant without a value"));
                 };
                 let field_name = self.names.resolve_symbol(field.name).to_owned();
                 let ty = classify(self.types, field.ty)?;
@@ -627,7 +627,7 @@ impl Emitter<'_> {
                 match crate::ty::Inner::from_ty(declared) {
                     Some(inner) => Ty::Opt(inner),
                     None => {
-                        return Err(unsupported("optional field of a sized integer or optional"));
+                        return Err(not_yet("optional field of a sized integer or optional"));
                     }
                 }
             } else {
@@ -656,7 +656,7 @@ impl Emitter<'_> {
                 .iter()
                 .any(|a| !self.ignorable_annotation(a))
             {
-                return Err(unsupported("method annotation"));
+                return Err(not_yet("method annotation"));
             }
             let method_name = self.names.resolve_symbol(method.func.name).to_owned();
             methods.push((method_name, method.def_id));
@@ -831,7 +831,7 @@ impl Emitter<'_> {
             .map(|(_, def)| *def);
         if let Some(hook) = hook {
             let Some(function) = self.functions.get(&hook) else {
-                return Err(unsupported(
+                return Err(not_yet(
                     "construction with a creo hook before its signature is known",
                 ));
             };
@@ -867,13 +867,13 @@ impl Emitter<'_> {
             match &entry.key {
                 radix_hir::HirObjectKey::Ident(symbol) => {
                     let Some(value) = &entry.value else {
-                        return Err(unsupported("shorthand field in an object literal"));
+                        return Err(not_yet("shorthand field in an object literal"));
                     };
                     given.push((*symbol, value));
                 }
                 // `Genus { … } from source`: every omitted field is copied.
                 radix_hir::HirObjectKey::Spread(source) => base = Some(source),
-                _ => return Err(unsupported("object literal key that is not a field name")),
+                _ => return Err(not_yet("object literal key that is not a field name")),
             }
         }
         self.construct(def_id, &given, base)
@@ -1114,7 +1114,7 @@ impl Emitter<'_> {
         // This emission path has no temporary-based sequencing for two effectful operands;
         // accepting both would expose C's unspecified assignment-operand evaluation order.
         if base.effect && value.effect {
-            return Err(unsupported("field assignment with calls on both sides"));
+            return Err(not_yet("field assignment with calls on both sides"));
         }
         let access = if matches!(base.value, Value::Record(_)) {
             format!("({}).{}", base.text, field.c_name)
@@ -1337,7 +1337,7 @@ impl Emitter<'_> {
         Ok(match ty {
             Ty::List(elem) => {
                 if matches!(elem, Elem::Genus(_)) {
-                    return Err(unsupported("copy of a list of genus field"));
+                    return Err(not_yet("copy of a list of genus field"));
                 }
                 self.support.need(Helper::List(elem, ListOp::Of));
                 format!(
@@ -1361,7 +1361,7 @@ impl Emitter<'_> {
                 | Inner::Bits(_) => read.to_owned(),
                 Inner::List(elem) => {
                     if matches!(elem, Elem::Genus(_)) {
-                        return Err(unsupported("copy of an optional list of genus field"));
+                        return Err(not_yet("copy of an optional list of genus field"));
                     }
                     self.support.need(Helper::List(elem, ListOp::Of));
                     format!(
@@ -1375,7 +1375,7 @@ impl Emitter<'_> {
                 }
                 // A deep copy of a map field needs a map copy family this
                 // subset does not emit; reject by name rather than alias.
-                Inner::Map(..) => return Err(unsupported("copy of an optional map field")),
+                Inner::Map(..) => return Err(not_yet("copy of an optional map field")),
             },
             _ => read.to_owned(),
         })

@@ -37,13 +37,12 @@
 //! partial C. No files are written, external tools launched, or runtime conversions executed here.
 
 use crate::Emitter;
-use crate::error::{UNSUPPORTED_ISSUE, unsupported};
+use crate::error::{impossible, not_yet, unsupported};
 use crate::expr::{Operand, Value};
 use crate::helpers::{Helper, ListOp};
 use crate::ty::{Elem, IntWidth, Ty, classify};
 use radix_codegen_shared::CodegenError;
 use radix_codegen_shared::hints::{self, EndianHint};
-use radix_diagnostics::DiagnosticArg;
 use radix_hir::HirExpression;
 use radix_lexer::Symbol;
 use radix_types::{BitsWidth, NumericWidth, Primitive, Type, TypeId};
@@ -181,15 +180,9 @@ fn int_target(class: Ty) -> Option<(i128, i128, bool)> {
 /// Width-changing-list failures use this common description for missing hints, unsupported
 /// element families, recovery, or incompatible shapes rather than falling back to a C cast.
 fn list_width_refusal(from: &str, to: &str) -> CodegenError {
-    let construct = format!("width-changing list conversion from {from} to {to}");
-    CodegenError {
-        message: format!("unsupported on target c: {construct}"),
-        args: vec![
-            DiagnosticArg::new("issue", UNSUPPORTED_ISSUE),
-            DiagnosticArg::new("construct", construct),
-            DiagnosticArg::new("target", "c"),
-        ],
-    }
+    not_yet(&format!(
+        "width-changing list conversion from {from} to {to}"
+    ))
 }
 
 /// Find an unbounded array's element ID after peeling aliases and access markers.
@@ -380,7 +373,7 @@ impl Emitter<'_> {
             .and_then(|ty| crate::ty::instans_precision(self.types, ty));
         let target_precision = crate::ty::instans_precision(self.types, target);
         if source_precision.is_some() && target_precision.is_none() {
-            return Err(unsupported("time instant type"));
+            return Err(not_yet("time instant type"));
         }
         if let Some(precision) = target_precision {
             return self.instans_conversion(source, precision, source_precision, recovery);
@@ -394,14 +387,12 @@ impl Emitter<'_> {
         let target_is_tensor = matches!(classify(self.types, target), Ok(Ty::Tensor(_)));
         if target_is_tensor && !source_is_tensor {
             let Ty::Tensor(elem) = classify(self.types, target)? else {
-                return Err(unsupported("tensor conversion target"));
+                return Err(not_yet("tensor conversion target"));
             };
             return self.tensor_from_list(source, target, elem);
         }
         if source_is_tensor || target_is_tensor {
-            return Err(unsupported(
-                "tensor conversion outside the C carrier subset",
-            ));
+            return Err(not_yet("tensor conversion outside the C carrier subset"));
         }
         if let Ok(Ty::Vector(element, width)) = classify(self.types, target) {
             return self.vector_conversion(source, (element, width), params, recovery);
@@ -430,7 +421,7 @@ impl Emitter<'_> {
         if let Some((element, capacity)) = self.bounded_list_target(target) {
             let value = self.expr(source)?;
             let Value::List(elem) = value.value else {
-                return Err(unsupported("conversion to a bounded list from a non-list"));
+                return Err(not_yet("conversion to a bounded list from a non-list"));
             };
             if classify(self.types, element)? != elem.ty() {
                 return Err(unsupported(
@@ -443,7 +434,7 @@ impl Emitter<'_> {
         // visible here. An inference hole cannot be treated as an unconstrained text conversion.
         if self.is_bounded_ascii(target) {
             let Some(capacity) = self.ascii_capacity(target) else {
-                return Err(unsupported(
+                return Err(not_yet(
                     "bounded ascii with a capacity that is not a literal",
                 ));
             };
@@ -454,7 +445,7 @@ impl Emitter<'_> {
             if value.value == Value::Text {
                 return self.ascii_resize(&value, capacity, recovery);
             }
-            return Err(unsupported("conversion to bounded ascii from this value"));
+            return Err(not_yet("conversion to bounded ascii from this value"));
         }
         // Text uses UTF-8 bytes. A UTF-16/UTF-32 list cannot become text by a cast or by showing
         // its elements, so reject those pairs rather than silently changing the encoding.
@@ -476,7 +467,7 @@ impl Emitter<'_> {
                 };
             }
             if radix_codegen_shared::list_text_conversion(self.types, source_ty, target).is_some() {
-                return Err(unsupported("list of raw bits and text"));
+                return Err(not_yet("list of raw bits and text"));
             }
             let float_bits_view = source.ty.is_some_and(|source_ty| {
                 let source_elem = list_element_type(self.types, source_ty);
@@ -556,9 +547,7 @@ impl Emitter<'_> {
                 .any(|param| radix_types::is_code_point_hint(self.names.resolve_symbol(*param)))
             {
                 if class != Ty::Sized(IntWidth::U32) {
-                    return Err(unsupported(
-                        "character code-point conversion to a non-u32 type",
-                    ));
+                    return Err(not_yet("character code-point conversion to a non-u32 type"));
                 }
                 let mut operand = value;
                 operand.stored = Some(class);
@@ -567,7 +556,8 @@ impl Emitter<'_> {
             return self.character_to_int(&value, class, recovery);
         }
         if let Some(construct) = bits_conversion_width_mismatch(source_class, class) {
-            return Err(unsupported(construct));
+            // language: bN conversions are explicit and exact-width, with no mixing
+            return Err(impossible(construct));
         }
         let source_effect = value.effect;
         // A character is already a validated Unicode scalar. Its text conversion encodes
@@ -626,11 +616,11 @@ impl Emitter<'_> {
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
         if recovery.is_some() {
-            return Err(unsupported("regex conversion with recovery"));
+            return Err(not_yet("regex conversion with recovery"));
         }
         let value = self.expr(source)?;
         if value.value != Value::Text {
-            return Err(unsupported("conversion to regex from this value"));
+            return Err(not_yet("conversion to regex from this value"));
         }
         self.support.need(Helper::Regex);
         let n = self.temps;
@@ -681,7 +671,7 @@ impl Emitter<'_> {
         let value = self.expr(source)?;
         if let Some(_source_precision) = source_precision {
             if value.value != Value::Int {
-                return Err(unsupported("instant conversion from a non-instant carrier"));
+                return Err(not_yet("instant conversion from a non-instant carrier"));
             }
             self.support.need_ints();
             return Ok(Operand::new(
@@ -698,7 +688,7 @@ impl Emitter<'_> {
             let failure = if let Some(recovery) = recovery {
                 let fallback = self.expr(recovery)?;
                 if fallback.value != Value::Int {
-                    return Err(unsupported("time instant recovery value"));
+                    return Err(not_yet("time instant recovery value"));
                 }
                 format!("{temp} = {};", fallback.text)
             } else {
@@ -714,7 +704,7 @@ impl Emitter<'_> {
             .with_effect(true));
         }
         if value.value != Value::Text && value.value != Value::Valor {
-            return Err(unsupported("time instant type"));
+            return Err(not_yet("time instant type"));
         }
         self.support.need_ints();
         Ok(Operand::new(
@@ -764,7 +754,8 @@ impl Emitter<'_> {
             {
                 Operand::new(format!("faber_bits_read_i64({})", value.text), Value::Int)
             }
-            (Value::Int | Value::Exact, Ty::Sized(width)) if matches!(source_class, Some(Ty::Bits(bits)) if int_width_for_class(Ty::Sized(width)) == Some(bits_width(bits))) => {
+            (Value::Int | Value::Exact, Ty::Sized(width)) if matches!(source_class, Some(Ty::Bits(bits)) if int_width_for_class(Ty::Sized(width)) == Some(bits_width(bits))) =>
+            {
                 // The read returns the width's own C type; the carrier is the wide one.
                 let carrier = if matches!(Value::from(class), Value::Exact) {
                     "faber_i128"
@@ -1316,7 +1307,7 @@ impl Emitter<'_> {
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
         let Some((_, _, wide)) = int_target(class) else {
-            return Err(unsupported("conversion to a non-integer class"));
+            return Err(not_yet("conversion to a non-integer class"));
         };
         self.support.need(Helper::Conv);
         self.support.need(Helper::Types);
@@ -1416,8 +1407,8 @@ impl Emitter<'_> {
             (Value::Truth, Ty::Float32) => {
                 Operand::new(format!("(({}) ? 1.0f : 0.0f)", value.text), Value::Float32)
             }
-            _ if class == Ty::Char => return Err(unsupported("character type")),
-            _ => return Err(unsupported("conversion between these value classes")),
+            _ if class == Ty::Char => return Err(not_yet("character type")),
+            _ => return Err(not_yet("conversion between these value classes")),
         };
         Ok(operand)
     }
@@ -1485,7 +1476,7 @@ impl Emitter<'_> {
             }
         }
         if radix == 10 {
-            return Err(unsupported("ascii pack without a Hex, Bin, or Oct hint"));
+            return Err(not_yet("ascii pack without a Hex, Bin, or Oct hint"));
         }
         let n = self.temps;
         self.temps += 1;
@@ -1785,7 +1776,7 @@ impl Emitter<'_> {
         params: &[Symbol],
     ) -> Result<Operand, CodegenError> {
         let Some((c_type, width)) = byte_scalar_representation(source_class) else {
-            return Err(unsupported(
+            return Err(not_yet(
                 "scalar to bounded octeti conversion from this type",
             ));
         };
@@ -1793,7 +1784,7 @@ impl Emitter<'_> {
             return Err(unsupported("scalar to bounded octeti capacity mismatch"));
         }
         let Some(be) = self.endian_hint(params) else {
-            return Err(unsupported("scalar to bounded octeti without endian hint"));
+            return Err(not_yet("scalar to bounded octeti without endian hint"));
         };
         let endian = if be { "true" } else { "false" };
         let elem = Elem::Bits(BitsWidth::B8);
@@ -1822,19 +1813,19 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         let class = classify(self.types, target)?;
         let Some((width, _)) = byte_scalar_decode(class, "faber_bytes_bits") else {
-            return Err(unsupported(
+            return Err(not_yet(
                 "byte list to scalar conversion outside endian widths",
             ));
         };
         let Some(be) = self.endian_hint(params) else {
-            return Err(unsupported(
+            return Err(not_yet(
                 "byte list to scalar conversion without endian hint",
             ));
         };
         let endian = if be { "true" } else { "false" };
         let mut value = self.expr(source)?;
         if value.value != Value::List(Elem::Bits(BitsWidth::B8)) {
-            return Err(unsupported("endian scalar conversion from a non-byte list"));
+            return Err(not_yet("endian scalar conversion from a non-byte list"));
         }
         let prelude = self.bind(&mut value)?;
         self.support.need(Helper::Trap);
@@ -1846,7 +1837,7 @@ impl Emitter<'_> {
             format!("faber_bytes_shift{n}"),
         );
         let Some((_, decoded)) = byte_scalar_decode(class, &bits) else {
-            return Err(unsupported(
+            return Err(not_yet(
                 "byte list to scalar conversion outside endian widths",
             ));
         };
@@ -2140,7 +2131,7 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         let endian = self
             .inf_endian(params)
-            .ok_or_else(|| unsupported("inf to list<b8> conversion without a byte-order hint"))?;
+            .ok_or_else(|| not_yet("inf to list<b8> conversion without a byte-order hint"))?;
         let elem = Elem::Bits(BitsWidth::B8);
         let suffix = self.elem_suffix(elem)?;
         let pointer = self.elem_list_c_pointer(elem)?;
@@ -2172,7 +2163,7 @@ impl Emitter<'_> {
     ) -> Result<Operand, CodegenError> {
         let endian = self
             .inf_endian(params)
-            .ok_or_else(|| unsupported("list<b8> to inf conversion without a byte-order hint"))?;
+            .ok_or_else(|| not_yet("list<b8> to inf conversion without a byte-order hint"))?;
         self.support.need(Helper::Magnus);
         let mut source = value.clone();
         let prelude = self.bind(&mut source)?;
@@ -2217,7 +2208,7 @@ impl Emitter<'_> {
                 _ => {}
             }
         }
-        Err(unsupported(
+        Err(not_yet(
             "float to integer conversion without a rounding hint",
         ))
     }
@@ -2254,7 +2245,7 @@ impl Emitter<'_> {
                 .with_effect(value.effect))
             }
             Ty::Sized(width) => Ok(self.store_sized(&rounded, width, "conversion")),
-            _ => Err(unsupported("decimal conversion to a non-integer class")),
+            _ => Err(not_yet("decimal conversion to a non-integer class")),
         }
     }
 
@@ -2271,7 +2262,7 @@ impl Emitter<'_> {
                 "Bin" => radix = 2,
                 "Oct" => radix = 8,
                 "Be" | "Le" | "Code" => {
-                    return Err(unsupported("byte-order or code conversion hint"));
+                    return Err(not_yet("byte-order or code conversion hint"));
                 }
                 _ => {}
             }
@@ -2326,7 +2317,7 @@ impl Emitter<'_> {
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
         let Some((low, high, wide)) = int_target(class) else {
-            return Err(unsupported("conversion to a non-integer class"));
+            return Err(not_yet("conversion to a non-integer class"));
         };
         self.support.need(Helper::Conv);
         self.support.need(Helper::Types);
@@ -2357,9 +2348,9 @@ impl Emitter<'_> {
                 value.text,
                 mode.unwrap_or(0)
             ),
-            Kind::TextFloat => return Err(unsupported("conversion to a non-integer class")),
+            Kind::TextFloat => return Err(not_yet("conversion to a non-integer class")),
             Kind::CharInt => {
-                return Err(unsupported("character conversion is not an integer parse"));
+                return Err(not_yet("character conversion is not an integer parse"));
             }
         };
         let (cast, form) = if wide {
