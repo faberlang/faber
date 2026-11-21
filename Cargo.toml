@@ -32,33 +32,40 @@ members = [
 ]
 resolver = "2"
 
-# Package-selection freeze (destination-map §10.3.3): bare `cargo build` /
-# `cargo check` stay compiler-cheap. The default set is the compiler crates
-# including the `radix` library façade; the product (faber / corpus-matrix /
-# faber-hir-rust) is never a default member and is reached only via explicit
-# `-p` selection.
+# Default members are the Cranelift path, not the whole workspace. Derive the
+# list from `cargo tree -p faber -e normal,dev --prefix none`: it is the
+# workspace part of faber's default-feature dependency and test-support
+# closure, minus the crates that only emit or drive another target —
+# radix-hir-* other than radix-hir, radix-mir-{llvm,metal,wgsl,wasm,fmir,sexp},
+# radix-kir-ptx, and the GPU device runtimes (metal, cuda, amd). The CPU route
+# keeps radix-device-core, -cpu and -cluster. Re-derive after changing a
+# feature or dependency. `cargo test` at the root then exercises this set;
+# `cargo test --workspace` still covers every member.
 default-members = [
     "crates/radix-hygiene",
     "runtime/clif",
     "crates/handroll",
+    "crates/faber-leaf",
     "crates/radix",
     "crates/radix-module",
     "crates/radix-codegen-shared",
-    "crates/radix-hir-faber",
     "crates/radix-mir",
     "crates/radix-mir-lower",
-    "crates/radix-mir-fmir",
     "crates/radix-mir-clif",
-    "crates/radix-mir-interpreter",
+    "crates/radix-program",
+    "crates/proba",
     "crates/radix-parser",
     "crates/radix-abi",
     "crates/radix-runtime-contract",
     "crates/radix-diagnostics",
     "crates/radix-hir",
-    "crates/radix-hir-fhir",
     "crates/radix-lexer",
     "crates/radix-syntax",
     "crates/radix-types",
+    "crates/radix-target",
+    "crates/radix-intrinsics",
+    "crates/radix-semantic",
+    "crates/faber",
 ]
 
 # Workspace-wide clippy enforcement. Every crate inherits this via
