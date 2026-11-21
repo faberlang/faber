@@ -855,6 +855,36 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Check an await-spelled discard binding (`figendum T _ ← future`).
+    ///
+    /// The declaration keeps no local, so its initializer is an expression
+    /// statement. Check the future as an ordinary expression, take its success
+    /// payload through the same alternate-channel rules as a named await
+    /// binding, and compare only that payload with the authored annotation.
+    /// The discarded value is never stored, so no `await_store` witness is
+    /// recorded.
+    fn check_await_discard(&mut self, expr: &mut HirExpression) -> TypeId {
+        if !self.current_await_context {
+            self.error_issue(
+                SemanticErrorKind::TypeMismatch,
+                ISSUE_AWAIT_BIND_REQUIRES_ASYNC_CONTEXT,
+                expr.span,
+            );
+        }
+        let future_ty = self.check_expr(expr);
+        let awaited =
+            self.await_success_type(future_ty, expr.span, ISSUE_AWAIT_BIND_REQUIRES_PROMISSUM);
+        if let Some(slot_ty) = self.discard_binding_types.get(&expr.id).copied() {
+            self.unify_assign_issue(
+                awaited,
+                slot_ty,
+                expr.span,
+                ISSUE_INITIALIZER_ANNOTATION_MISMATCH,
+            );
+        }
+        awaited
+    }
+
     /// The success payload of a promissum type, reporting `issue` when the
     /// type awaits nothing.
     ///
@@ -956,25 +986,26 @@ impl TypeChecker<'_> {
             }
             HirStatementKind::Expr(expr) => {
                 self.mark_read_only_itera_binder(expr);
-                let expr_ty =
-                    if let Some(slot_ty) = self.discard_binding_types.get(&expr.id).copied() {
-                        let prev_store_expr = self.current_store_expr.replace(expr.id);
-                        let init_ty = self.check_store_expr(
-                            expr,
-                            slot_ty,
-                            StoreSite::new(HirStoreKind::Declaration),
-                        );
-                        self.unify_carrier_assign(
-                            init_ty,
-                            slot_ty,
-                            expr.span,
-                            ISSUE_INITIALIZER_ANNOTATION_MISMATCH,
-                        );
-                        self.current_store_expr = prev_store_expr;
-                        slot_ty
-                    } else {
-                        self.check_expr(expr)
-                    };
+                let expr_ty = if self.discard_binding_awaits.contains(&expr.id) {
+                    self.check_await_discard(expr)
+                } else if let Some(slot_ty) = self.discard_binding_types.get(&expr.id).copied() {
+                    let prev_store_expr = self.current_store_expr.replace(expr.id);
+                    let init_ty = self.check_store_expr(
+                        expr,
+                        slot_ty,
+                        StoreSite::new(HirStoreKind::Declaration),
+                    );
+                    self.unify_carrier_assign(
+                        init_ty,
+                        slot_ty,
+                        expr.span,
+                        ISSUE_INITIALIZER_ANNOTATION_MISMATCH,
+                    );
+                    self.current_store_expr = prev_store_expr;
+                    slot_ty
+                } else {
+                    self.check_expr(expr)
+                };
                 // An `adfirma` whose condition narrows a binding holds
                 // for the rest of the block (failure aborts before control
                 // continues), so register the override after checking it.
