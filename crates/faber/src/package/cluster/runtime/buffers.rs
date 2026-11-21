@@ -19,8 +19,8 @@
 //! worker storage into coordinator address space; mapped buffers remain unsupported.
 
 use super::{
-    ClusterRuntime, DeviceHandle, DeviceHandleKind, Distributed, HostError, HostResult,
-    LogicalBuffer, Physical, RangeVersion, failure, plan, wire,
+    BufferBacking, ClusterRuntime, DeviceHandle, DeviceHandleKind, Distributed, HostError,
+    HostResult, LogicalBuffer, Physical, RangeVersion, failure, plan, wire,
 };
 
 impl ClusterRuntime {
@@ -64,8 +64,7 @@ impl ClusterRuntime {
             id,
             LogicalBuffer {
                 handle: handle.clone(),
-                staging: Some(staging),
-                distributed: None,
+                backing: BufferBacking::Staging(staging),
             },
         );
         Ok(handle)
@@ -133,7 +132,7 @@ impl ClusterRuntime {
                     "typed element facts differ from logical buffer extent",
                 ));
             }
-            if let Some(distributed) = &mut buffer.distributed {
+            if let Some(distributed) = buffer.distributed_mut() {
                 if distributed.width != width
                     || distributed.elements != elements
                     || distributed.ownership.is_some() != sharded
@@ -145,15 +144,14 @@ impl ClusterRuntime {
                 }
             }
             let needs_growth = buffer
-                .distributed
-                .as_ref()
+                .distributed()
                 .is_some_and(|distributed| radius > distributed.radius);
             if needs_growth {
                 self.grow_private_layout(&mut buffer, radius, fault)?;
                 grew = true;
                 return Ok(());
             }
-            if let Some(distributed) = &mut buffer.distributed {
+            if let Some(distributed) = buffer.distributed_mut() {
                 distributed.fault |= fault;
                 return Ok(());
             }
@@ -192,7 +190,7 @@ impl ClusterRuntime {
                 let used = self
                     .buffers
                     .values()
-                    .filter_map(|buffer| buffer.distributed.as_ref())
+                    .filter_map(|buffer| buffer.distributed())
                     .flat_map(|distributed| &distributed.physical)
                     .filter(|physical| physical.partition == partition)
                     .try_fold(0u64, |used, physical| used.checked_add(physical.bytes))
@@ -231,7 +229,7 @@ impl ClusterRuntime {
                 self.endpoints[worker]
                     .allocate(partition, remote, len)
                     .map_err(failure)?;
-                if let Some(staging) = &buffer.staging {
+                if let Some(staging) = buffer.staging() {
                     let start = usize::try_from(origin).map_err(failure)?;
                     let end = usize::try_from(
                         origin
@@ -264,8 +262,7 @@ impl ClusterRuntime {
                     }],
                 });
             }
-            buffer.staging = None;
-            buffer.distributed = Some(Distributed {
+            buffer.backing = BufferBacking::Distributed(Distributed {
                 width,
                 elements,
                 ownership,
@@ -311,7 +308,7 @@ impl ClusterRuntime {
         radius: u64,
         fault: bool,
     ) -> HostResult<()> {
-        let Some(distributed) = buffer.distributed.as_mut() else {
+        let Some(distributed) = buffer.distributed_mut() else {
             return Err(failure("logical buffer is not materialized"));
         };
         let Some(ownership) = distributed.ownership.clone() else {
@@ -342,7 +339,7 @@ impl ClusterRuntime {
             let peer_bytes = self
                 .buffers
                 .values()
-                .filter_map(|buffer| buffer.distributed.as_ref())
+                .filter_map(|buffer| buffer.distributed())
                 .flat_map(|distributed| &distributed.physical)
                 .filter(|physical| physical.partition == partition)
                 .try_fold(0u64, |used, physical| used.checked_add(physical.bytes))
@@ -382,8 +379,7 @@ impl ClusterRuntime {
             return Err(error);
         }
         let distributed = buffer
-            .distributed
-            .as_mut()
+            .distributed_mut()
             .ok_or_else(|| failure("logical buffer is not materialized"))?;
         distributed.physical = grown;
         distributed.radius = radius;
@@ -400,8 +396,7 @@ impl ClusterRuntime {
             // coordinator's metadata, proving the old windows were actually freed and
             // nothing allocated behind the runtime's back during the growth.
             let grown = buffer
-                .distributed
-                .as_ref()
+                .distributed()
                 .ok_or_else(|| failure("logical buffer is not materialized"))?
                 .physical
                 .clone();
@@ -414,7 +409,7 @@ impl ClusterRuntime {
                 for physical in self
                     .buffers
                     .values()
-                    .filter_map(|buffer| buffer.distributed.as_ref())
+                    .filter_map(|buffer| buffer.distributed())
                     .flat_map(|distributed| &distributed.physical)
                     .filter(|physical| physical.worker == index)
                 {
@@ -532,15 +527,14 @@ impl ClusterRuntime {
             .remove(&handle.id)
             .ok_or_else(|| failure("logical buffer is absent"))?;
         let result = (|| {
-            if let Some(staging) = &mut buffer.staging {
-                let start = usize::try_from(offset).map_err(failure)?;
-                staging[start..start + data.len()].copy_from_slice(data);
-                return Ok(());
-            }
-            let distributed = buffer
-                .distributed
-                .as_mut()
-                .ok_or_else(|| failure("logical store is absent"))?;
+            let distributed = match &mut buffer.backing {
+                BufferBacking::Staging(staging) => {
+                    let start = usize::try_from(offset).map_err(failure)?;
+                    staging[start..start + data.len()].copy_from_slice(data);
+                    return Ok(());
+                }
+                BufferBacking::Distributed(distributed) => distributed,
+            };
             let next = distributed
                 .version
                 .checked_add(1)
@@ -623,17 +617,16 @@ impl ClusterRuntime {
             .buffers
             .get(&handle.id)
             .ok_or_else(|| failure("logical buffer is absent"))?;
-        if let Some(staging) = &buffer.staging {
-            let start = usize::try_from(offset).map_err(failure)?;
-            let count = usize::try_from(bytes).map_err(failure)?;
-            let output = staging[start..start + count].to_vec();
-            self.stats.device_to_host_bytes += bytes;
-            return Ok(output);
-        }
-        let distributed = buffer
-            .distributed
-            .as_ref()
-            .ok_or_else(|| failure("logical store is absent"))?;
+        let distributed = match &buffer.backing {
+            BufferBacking::Staging(staging) => {
+                let start = usize::try_from(offset).map_err(failure)?;
+                let count = usize::try_from(bytes).map_err(failure)?;
+                let output = staging[start..start + count].to_vec();
+                self.stats.device_to_host_bytes += bytes;
+                return Ok(output);
+            }
+            BufferBacking::Distributed(distributed) => distributed,
+        };
         let replicas = distributed.ownership.is_none();
         let fault = distributed.fault;
         let physical = distributed.physical.clone();
@@ -752,8 +745,7 @@ impl ClusterRuntime {
             .get(&id)
             .ok_or_else(|| failure("logical buffer is absent"))?;
         let distributed = buffer
-            .distributed
-            .as_ref()
+            .distributed()
             .ok_or_else(|| failure("buffer is not materialized"))?;
         let Some(ownership) = &distributed.ownership else {
             return Ok(vec![]);
@@ -897,8 +889,7 @@ impl ClusterRuntime {
                     .get_mut(&job.buffer)
                     .ok_or_else(|| failure("logical buffer vanished"))?;
                 let distributed = buffer
-                    .distributed
-                    .as_mut()
+                    .distributed_mut()
                     .ok_or_else(|| failure("private store vanished"))?;
                 distributed.valid.push(plan::VersionedRange::new(
                     job.destination_store,
@@ -960,7 +951,7 @@ impl ClusterRuntime {
             .buffers
             .remove(&id)
             .ok_or_else(|| failure("unknown logical buffer"))?;
-        if let Some(distributed) = buffer.distributed {
+        if let BufferBacking::Distributed(distributed) = buffer.backing {
             for physical in distributed.physical {
                 self.endpoints
                     .get_mut(physical.worker)

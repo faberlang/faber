@@ -101,17 +101,48 @@ struct Distributed {
     fault: bool,
 }
 
-/// Coordinator handle plus pre-layout staging or materialized private-store metadata.
+/// Explicit two-state backing of a logical buffer: either coordinator staging
+/// bytes before materialization, or materialized private-store metadata.
 ///
-/// Allocation begins with zeroed staging and no distribution. Successful materialization
-/// discards staging only after initial uploads complete.
+/// Makes both "neither staging nor distributed" and "both at once"
+/// unrepresentable.
+enum BufferBacking {
+    Staging(Vec<u8>),
+    Distributed(Distributed),
+}
+
+/// Coordinator handle plus its explicit staging or materialized backing.
+///
+/// Allocation begins in [`BufferBacking::Staging`]. Successful materialization
+/// transitions to [`BufferBacking::Distributed`] only after initial uploads
+/// complete.
 struct LogicalBuffer {
     /// Exact coordinator handle checked by host I/O; its extent remains the logical byte length.
     handle: DeviceHandle,
-    /// `Some` before materialization; `None` once initial contents are uploaded.
-    staging: Option<Vec<u8>>,
-    /// `None` until typed private layout has been established.
-    distributed: Option<Distributed>,
+    backing: BufferBacking,
+}
+
+impl LogicalBuffer {
+    fn staging(&self) -> Option<&[u8]> {
+        match &self.backing {
+            BufferBacking::Staging(bytes) => Some(bytes),
+            BufferBacking::Distributed(_) => None,
+        }
+    }
+
+    fn distributed(&self) -> Option<&Distributed> {
+        match &self.backing {
+            BufferBacking::Staging(_) => None,
+            BufferBacking::Distributed(distributed) => Some(distributed),
+        }
+    }
+
+    fn distributed_mut(&mut self) -> Option<&mut Distributed> {
+        match &mut self.backing {
+            BufferBacking::Staging(_) => None,
+            BufferBacking::Distributed(distributed) => Some(distributed),
+        }
+    }
 }
 
 /// Prepared artifact identity and name-to-entry indices shared by all admitted endpoints.

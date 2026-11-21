@@ -10,8 +10,7 @@ fn private_lane_bindings_trim_reused_halos_to_current_radius() {
         .materialize(handle.id, 4, 12, true, 2, false)
         .expect("allocate the widest private windows once");
     let physical = runtime.buffers[&handle.id]
-        .distributed
-        .as_ref()
+        .distributed()
         .expect("distributed")
         .physical
         .clone();
@@ -138,8 +137,7 @@ fn private_lane_relayout_grows_reused_halos_to_a_wider_proven_radius() {
         .materialize(handle.id, 4, 12, true, 13, false)
         .expect("grow to a radius wider than the established layout");
     let physical = runtime.buffers[&handle.id]
-        .distributed
-        .as_ref()
+        .distributed()
         .expect("distributed")
         .physical
         .clone();
@@ -252,8 +250,7 @@ fn private_lane_relayout_refuses_growth_that_exceeds_the_partition_budget() {
         .expect_err("the peak footprint exceeds the shrunken budget");
     assert_eq!(error.code, radix_device_core::error::E_DEVICE_OUT_OF_MEMORY);
     let distributed = runtime.buffers[&handle.id]
-        .distributed
-        .as_ref()
+        .distributed()
         .expect("distributed");
     assert_eq!(distributed.radius, 1, "the established radius is unchanged");
     assert_eq!(

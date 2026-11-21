@@ -87,23 +87,37 @@ impl ClusterRuntime {
             ),
             placements,
         )?;
-        for worker in &self.config.workers {
-            if self.config.local {
-                self.endpoints.push(Endpoint::Local(Box::new(
-                    LocalClient::new(worker.clone()).map_err(failure)?,
-                )));
-            } else {
-                if self.config.spawn_local {
-                    self.processes
-                        .push(WorkerProcess::spawn(worker).map_err(failure)?);
+        let mut endpoints = Vec::with_capacity(self.config.workers.len());
+        let mut processes = Vec::new();
+        let open_result: HostResult<()> = (|| {
+            for worker in &self.config.workers {
+                if self.config.local {
+                    endpoints.push(Endpoint::Local(Box::new(
+                        LocalClient::new(worker.clone()).map_err(failure)?,
+                    )));
+                } else {
+                    if self.config.spawn_local {
+                        processes.push(WorkerProcess::spawn(worker).map_err(failure)?);
+                    }
+                    endpoints.push(Endpoint::Remote(Box::new(
+                        WorkerClient::connect(worker.clone(), &self.config.coordinator)
+                            .map_err(failure)?,
+                    )));
                 }
-                self.endpoints.push(Endpoint::Remote(Box::new(
-                    WorkerClient::connect(worker.clone(), &self.config.coordinator)
-                        .map_err(failure)?,
-                )));
             }
+            Ok(())
+        })();
+        if let Err(error) = open_result {
+            for mut endpoint in endpoints {
+                let _ = endpoint.close();
+            }
+            drop(processes);
+            return Err(error);
         }
-        // An active runtime must never expose placement before every worker is reachable.
+        // An active runtime must never expose placement, endpoints, or processes
+        // before every worker is reachable.
+        self.endpoints = endpoints;
+        self.processes = processes;
         self.partitions = partitions.to_vec();
         self.placement = Some(placement);
         self.stats.span = Some(SpanStats {
