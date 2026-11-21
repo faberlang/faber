@@ -56,8 +56,9 @@ fn reader_locale_example_root(locale: &str) -> PathBuf {
 
 /// Target for the reader-locale input-shape rejection tests. The rejection happens before any
 /// target-specific work, so it holds for every target; the test names a target the build has
-/// (the generated-Rust default where the full build carries it, otherwise `c`) so that a public
-/// build reaches the shape check instead of refusing the target first (`target_not_in_this_build`).
+/// (generated Rust when `hir-rust` is enabled, else `c` when only `hir-c` is, else the default
+/// `clif`) so that a public build reaches the shape check instead of refusing the target first
+/// (`target_not_in_this_build`).
 fn reader_locale_reject_target() -> &'static str {
     if cfg!(feature = "hir-rust") {
         "rust"
