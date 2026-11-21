@@ -226,6 +226,11 @@ impl Lane<'_, '_> {
             Expr::RangeOf(name) => self.ranges.get(name).cloned().ok_or_else(|| {
                 internal(format!("range `{name}`, which the kernel does not declare"))
             }),
+            Expr::SlabOriginOf(buffer) => self.slab_origins.get(buffer).cloned().ok_or_else(|| {
+                internal(format!(
+                    "slab origin `{buffer}`, which the kernel does not declare"
+                ))
+            }),
             // On CPU (`Target::cranelift().subgroup_width == 1`), every subgroup is a single lane.
             Expr::SubgroupLane => Ok(Val::int(ScalarType::U32, self.b.ins().iconst(types::I64, 0))),
             Expr::SubgroupWidth => {

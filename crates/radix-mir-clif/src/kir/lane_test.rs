@@ -96,6 +96,12 @@ pub(super) fn native(program: &Program, memory: &Memory, chunks: &[(u32, u32)]) 
                 bytes.extend(end.to_le_bytes());
                 (bytes, false, None)
             }
+            BindingSource::Param(Param::SlabOrigin { buffer }) => {
+                let (origin, stride) = memory.slab_origins.get(buffer).copied().unwrap_or((0, 0));
+                let mut bytes = origin.to_le_bytes().to_vec();
+                bytes.extend(stride.to_le_bytes());
+                (bytes, false, None)
+            }
             // A stage that reports a fault site binds the record; the body never touches it
             // (the native boundary writes it from the status).
             BindingSource::FaultRecord => (vec![0u8; 16], false, None),

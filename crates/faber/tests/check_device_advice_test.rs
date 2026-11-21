@@ -146,9 +146,12 @@ fn a_metal_check_prints_no_sync_audit() {
 }
 
 /// The placement table (need, S4) names every multi-element buffer of
-/// the KIR launch image. KIR prints a globally addressed kernel and states no
-/// slab origin, so no binding proposes a slab: every buffer is a replica and
-/// none is forced by a whole-buffer reader.
+/// the KIR launch image. A split lane grid's write-only output is a slab
+/// candidate when the image states its slab origin; it is cut along axis 0 and
+/// stays a replica while it fits the per-partition budget. Any binding that
+/// needs the buffer whole keeps it a replica and names the forcing binding:
+/// here `t` is written by the lane grid `fill_lane` but read and written whole
+/// by the single-lane kernel `bump`, so it is forced by that binding.
 #[test]
 fn a_cuda_check_prints_the_placement_table() {
     let (stderr, code) = faber_check(
@@ -168,8 +171,8 @@ fn a_cuda_check_prints_the_placement_table() {
         vec![
             "a: replica",
             "o: replica",
-            "t: replica",
-            "u: replica",
+            "t: replica, forced_by bump (binding 1, single-lane)",
+            "u: slab axis 0 align 1 (replica while within per-partition budget)",
             "w: replica",
             "x: replica",
         ],
