@@ -14,12 +14,14 @@
 //!
 //! ## The trap line
 //!
-//! A Faber-raised failure prints exactly one line on stderr, `error: <text>`
-//! (see `trap_line`), then exits with its class from `TRAP_TABLE`. The
-//! explicit program abort (`mori`, a failed `adfirma`, an unhandled failable
-//! call in `main`) keeps its own `abort: <text>` line and exits with the class
-//! its reason selects (see `abort_exit_class`). Output written before the
-//! failure is kept.
+//! The prefix says who stopped the program. `abort: <text>` is only for
+//! `mori` and a failed `adfirma`; every failure the language raises, including
+//! the compiler-generated checks lowered as MIR aborts (a range step, a map
+//! changed during iteration, a negative exponent) and an unhandled failable
+//! call reaching `main`, prints `error: <text>` (see [`Trap::line`] and
+//! `trap_line`). The explicit aborts exit with the class their reason selects
+//! (see `abort_exit_class`); every other failure takes its class from
+//! `TRAP_TABLE`. Output written before the failure is kept.
 //!
 //! When per-issue codes land the trap line becomes `error[F####]: <text>`.
 //! The code travels on stderr and never in the exit status: a POSIX exit
@@ -67,6 +69,18 @@ pub fn trap_line(text: &str) -> String {
 /// byte-identical across routes. The strings are the whole visible surface —
 /// no route may reword, re-case, or append to one.
 pub mod text {
+    /// A value that cannot be converted `from` one type `to` another.
+    #[must_use]
+    pub fn conversion_failed(from: &str, to: &str) -> String {
+        format!("{from} to {to} conversion failed")
+    }
+
+    /// A converted value that does not fit the `to` type.
+    #[must_use]
+    pub fn conversion_out_of_range(from: &str, to: &str) -> String {
+        format!("{from} to {to} conversion out of range")
+    }
+
     /// A text value that cannot be parsed as a numeric value.
     pub const TEXTUS_TO_NUMERUS_CONVERSION_FAILED: &str = "textus to numerus conversion failed";
 
@@ -106,6 +120,15 @@ pub mod text {
 
     /// A failed assertion without a custom message.
     pub const ASSERTION_FAILED: &str = "assertion failed";
+
+    /// A stepped range has a zero or negative step.
+    pub const RANGE_STEP: &str = "range step must be positive";
+
+    /// A map's size changed while a loop walked it.
+    pub const MAP_CHANGED_DURING_ITERATION: &str = "map changed size during iteration";
+
+    /// An integer power was given a negative exponent.
+    pub const NEGATIVE_EXPONENT: &str = "numerus potentia failed: negative exponent";
 
     /// An exact intermediate or a checked operation left its range.
     pub const NUMERUS_OVERFLOW: &str = "numerus overflow";
@@ -204,6 +227,163 @@ pub mod text {
     #[must_use]
     pub fn text_window_outside(start: i128, end: i128, len: usize) -> String {
         format!("text range {start}‥{end} outside 0‥{len}")
+    }
+}
+
+/// A Faber-raised language failure whose stderr line this module fixes.
+///
+/// The variant is the failure kind; [`Trap::prefix`] follows the operator
+/// ruling (only `mori` and a failed `adfirma` abort), and [`Trap::text`] is
+/// the one stable wording every target uses. A variant that carries data
+/// (a window's bounds, an authored abort reason, a failure value) keeps its
+/// stable part here and never lets a route reword the line. `TrapKind` is a
+/// different axis: the sysexits class the process exits with.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Trap {
+    /// Integer floor division or remainder by zero.
+    NumerusDivisionByZero,
+    /// An exact intermediate or a checked operation left its range.
+    NumerusOverflow,
+    /// A modular-word division by zero.
+    ModulusDivisionByZero,
+    /// A shift count below zero.
+    NegativeShiftCount,
+    /// A positive shift count that leaves the exact integer range. The
+    /// language reports that check with the overflow text, not a separate
+    /// shift-count wording.
+    ShiftCountTooLarge,
+    /// An integer power with a negative exponent.
+    NegativeExponent,
+    /// A negative index or window bound.
+    NegativeIndex,
+    /// A scalar list index past the last item.
+    ListIndexOutOfBounds,
+    /// A list window that does not lie fully inside the list.
+    ListWindowOutOfBounds { start: i128, end: i128, len: usize },
+    /// A scalar text index past the last character.
+    TextIndexOutOfBounds,
+    /// A text window that does not lie fully inside the text.
+    TextWindowOutOfBounds { start: i128, end: i128, len: usize },
+    /// A byte-list index that is out of range.
+    BytesIndexOutOfBounds,
+    /// A keyed read of an absent map (or ledger) key.
+    MapMissingKey,
+    /// A map's size changed while a loop walked it.
+    MapChangedDuringIteration,
+    /// A push into a bounded collection that is already at capacity.
+    BoundedCollectionPushAtCapacity,
+    /// A stepped range with a zero or negative step.
+    RangeStep,
+    /// A stepped interval with a zero or negative step.
+    IntervalStep,
+    /// An unstepped interval whose bounds are reversed.
+    IntervalBoundsMonotonic,
+    /// Clamping produced no interval members.
+    IntervalClampEmpty,
+    /// A non-null assertion was made on `nihil`.
+    UnwrapOfNihil,
+    /// A failed `adfirma`; `None` uses the default assertion text.
+    FailedAssertion(Option<String>),
+    /// A conversion that failed or whose value does not fit.
+    Conversion(ConversionTrap),
+    /// An unhandled failable call reaching `main`; the text is its failure value.
+    UnhandledFailable(String),
+    /// An explicit `mori` with its authored reason.
+    Mori(String),
+}
+
+/// The two conversion failure texts: the conversion did not parse, or the
+/// parsed value does not fit the destination type.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ConversionTrap {
+    /// The source value cannot be converted.
+    Failed { from: String, to: String },
+    /// The converted value does not fit the destination type.
+    OutOfRange { from: String, to: String },
+}
+
+impl ConversionTrap {
+    /// A conversion that failed from `from` to `to`.
+    #[must_use]
+    pub fn failed(from: impl Into<String>, to: impl Into<String>) -> Self {
+        Self::Failed {
+            from: from.into(),
+            to: to.into(),
+        }
+    }
+
+    /// A conversion from `from` to `to` whose value is out of range.
+    #[must_use]
+    pub fn out_of_range(from: impl Into<String>, to: impl Into<String>) -> Self {
+        Self::OutOfRange {
+            from: from.into(),
+            to: to.into(),
+        }
+    }
+
+    /// The stable text of the failed conversion.
+    #[must_use]
+    pub fn text(&self) -> String {
+        match self {
+            Self::Failed { from, to } => text::conversion_failed(from, to),
+            Self::OutOfRange { from, to } => text::conversion_out_of_range(from, to),
+        }
+    }
+}
+
+impl Trap {
+    /// The line prefix: `abort: ` only for `mori` and a failed `adfirma`,
+    /// `error: ` for every other language failure.
+    #[must_use]
+    pub fn prefix(&self) -> &'static str {
+        match self {
+            Self::Mori(_) | Self::FailedAssertion(_) => ABORT_LINE_PREFIX,
+            _ => TRAP_LINE_PREFIX,
+        }
+    }
+
+    /// The failure text after the prefix.
+    #[must_use]
+    pub fn text(&self) -> String {
+        match self {
+            Self::NumerusDivisionByZero => text::NUMERUS_DIVISION_FAILED.to_owned(),
+            Self::NumerusOverflow | Self::ShiftCountTooLarge => text::NUMERUS_OVERFLOW.to_owned(),
+            Self::ModulusDivisionByZero => text::MODULUS_DIVISION_FAILED.to_owned(),
+            Self::NegativeShiftCount => text::NEGATIVE_SHIFT_COUNT.to_owned(),
+            Self::NegativeExponent => text::NEGATIVE_EXPONENT.to_owned(),
+            Self::NegativeIndex => text::NEGATIVE_INDEX.to_owned(),
+            Self::ListIndexOutOfBounds => text::LIST_INDEX_OUT_OF_BOUNDS.to_owned(),
+            Self::ListWindowOutOfBounds { start, end, len } => {
+                text::list_window_outside(*start, *end, *len)
+            }
+            Self::TextIndexOutOfBounds => text::TEXT_INDEX_OUT_OF_BOUNDS.to_owned(),
+            Self::TextWindowOutOfBounds { start, end, len } => {
+                text::text_window_outside(*start, *end, *len)
+            }
+            Self::BytesIndexOutOfBounds => text::BYTES_INDEX_TRAP.to_owned(),
+            Self::MapMissingKey => text::MAP_MISSING_KEY.to_owned(),
+            Self::MapChangedDuringIteration => text::MAP_CHANGED_DURING_ITERATION.to_owned(),
+            Self::BoundedCollectionPushAtCapacity => {
+                text::BOUNDED_COLLECTION_PUSH_AT_CAPACITY.to_owned()
+            }
+            Self::RangeStep => text::RANGE_STEP.to_owned(),
+            Self::IntervalStep => text::INTERVAL_STEP.to_owned(),
+            Self::IntervalBoundsMonotonic => text::INTERVAL_BOUNDS_MONOTONIC.to_owned(),
+            Self::IntervalClampEmpty => text::INTERVAL_CLAMP_EMPTY.to_owned(),
+            Self::UnwrapOfNihil => text::UNWRAP_OF_NIHIL.to_owned(),
+            Self::FailedAssertion(message) => message
+                .clone()
+                .unwrap_or_else(|| text::ASSERTION_FAILED.to_owned()),
+            Self::Conversion(conversion) => conversion.text(),
+            Self::UnhandledFailable(error) => error.clone(),
+            Self::Mori(reason) => reason.clone(),
+        }
+    }
+
+    /// The complete stderr line (without the newline) of the failure.
+    #[must_use]
+    pub fn line(&self) -> String {
+        format!("{}{}", self.prefix(), self.text())
     }
 }
 
