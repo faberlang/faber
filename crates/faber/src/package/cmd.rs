@@ -1174,7 +1174,9 @@ pub fn use_package_compiler_for_build_with_locale(
 ///
 /// Rust retains package discovery for a lone file with any declared import, including selective
 /// imports from sibling and `norma:` modules whose emitted `crate::...` paths need package module
-/// assembly. FHIR, Metal text, and Wasm text retain their direct single-file lane.
+/// assembly. FHIR and Wasm text retain their direct single-file lane. Metal text always takes the
+/// package lane: its single-file route was the old Metal emitter's lane, and the merged consumer
+/// is the one that joins imported concrete device registrations before emission.
 /// Explicit `--package`, directories, and manifest inputs retain package routing. All other target
 /// decisions continue through [`use_package_compiler_from_args`].
 pub fn use_package_compiler_for_emit_from_args(
@@ -1184,10 +1186,7 @@ pub fn use_package_compiler_for_emit_from_args(
 ) -> bool {
     if !force_package && !input.is_empty() && input[0] != "-" {
         let path = super::absolutize_path(std::path::Path::new(&input[0]));
-        let direct_file_target = matches!(
-            target.as_str(),
-            "rust" | "fhir" | "metal-text" | "wasm-text"
-        );
+        let direct_file_target = matches!(target.as_str(), "rust" | "fhir" | "wasm-text");
         if direct_file_target
             && !path.is_dir()
             && path.extension().is_some_and(|extension| extension == "fab")

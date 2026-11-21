@@ -58,9 +58,6 @@ pub mod cli;
 pub mod cli_descriptor;
 /// Analyzed-HIR output dispatch, target adapters, and shared rejection gates.
 pub mod codegen;
-#[cfg(feature = "mir-metal")]
-/// Concrete device-source exports, reflection sidecars, and optional disk caching.
-pub mod device_export;
 /// Diagnostic transport, phase conversion, catalog access, and rendering.
 pub mod diagnostics;
 /// Module analysis, qualification, warning policy, and target-output orchestration.

@@ -56,6 +56,10 @@ mod target_policy;
 // paths keep resolving.
 #[cfg(feature = "device")]
 mod air_backward;
+/// The retired Metal text lane's emitter, read by its own tests and the `test-support` harness.
+#[cfg(all(feature = "mir-metal", any(test, feature = "test-support")))]
+#[path = "metal_text_probe_test.rs"]
+pub(crate) mod metal_text_probe;
 #[cfg(feature = "mir-wgsl")]
 mod wgsl_output;
 #[cfg(feature = "device")]
@@ -1021,12 +1025,16 @@ fn generate_output(
                 Err(error.into())
             }
         }
+        // A Metal launch goes only through KIR, and the old Metal emitter is
+        // reserved for the product's inspection route. This driver lane
+        // produced that emitter's MSL text alone and nothing launches it, so
+        // it is retired here rather than kept as a second Metal front end.
         #[cfg(feature = "mir-metal")]
-        Target::MirMetal => {
-            reject_kernel_target_requirements(analysis, "Metal text", Target::MirMetal)?;
-            reject_saturating_word_target(analysis, "Metal text")?;
-            generate_metal_text_output(analysis, no_fuse, device_mode)
-        }
+        Target::MirMetal => Err(codegen::not_yet(
+            "the radix driver no longer emits Metal text: a Metal launch goes only through KIR, and `faber emit --target metal-text` is the product's inspection route",
+            "metal_text_emit_lane_retired",
+        )
+        .into()),
         #[cfg(not(feature = "mir-metal"))]
         Target::MirMetal => Err(unavailable_target_spanned(Target::MirMetal)),
         #[cfg(feature = "mir-wgsl")]
@@ -1504,40 +1512,6 @@ pub fn partition_record_json(session: &Session, name: &str, source: &str) -> Res
             error.to_string(),
         )]
     })
-}
-
-/// Lower a compute module and return source plus reflection from the same entry-role map.
-#[cfg(feature = "mir-metal")]
-fn generate_metal_text_output(
-    analysis: &mut AnalyzedModule,
-    no_fuse: bool,
-    device_mode: DeviceMode,
-) -> Result<crate::Output, SpannedCodegenError> {
-    prepare_mir_lowering_interner(analysis);
-    let local_device_roles = crate::mir::device_entry_roles_from_hir(&analysis.hir, &analysis.interner);
-    let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
-    // KPC-EMIT target-role handoff: concrete imported registrations join
-    // the local entry map before the probe — the spike-3 zero-entry red
-    // is the omission this merge removes.
-    let device_roles =
-        merged_target_entry_roles(local_device_roles, &mir).map_err(|error| imported_entry_error_spanned(&error))?;
-    let output = radix_mir_metal::emit_metal_text_probe_with_reflection_and_function_metadata(
-        &device_roles,
-        &mir.device_function_metadata,
-        &mir.validated,
-        &mir.interner,
-    )
-    .map_err(|error| codegen::CodegenError {
-        message: error.message,
-        args: vec![
-            DiagnosticArg::new("issue", error.issue),
-            DiagnosticArg::new("shape", error.shape),
-        ],
-    })?;
-    Ok(crate::Output::MetalText(crate::MetalTextOutput {
-        code: output.source,
-        reflection: Some(output.reflection),
-    }))
 }
 
 /// Lower validated MIR and return a textual listing; this does not invoke an interpreter.

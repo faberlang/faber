@@ -21,10 +21,10 @@
 //!   is not a plan setting — `CausalMaskedSoftmaxPlan` is only `rows`/`cols`
 //!   — and continuation decode rides the T=1 generic contract.
 
-use super::compile;
+use super::metal_text_probe::compile_metal_text_probe;
 use crate::codegen::Target;
 use crate::diagnostics::Diagnostic;
-use crate::driver::{Config, ModuleCompileRequest, Session};
+use crate::driver::{Config, Session};
 
 fn metal_session() -> Session {
     Session::new(
@@ -65,7 +65,7 @@ fn issue_facts(diagnostics: &[Diagnostic]) -> Vec<String> {
 /// Compile one probe to Metal text, failing with diagnostic identity facts.
 fn compile_metal(rows: u64, cols: u64) -> String {
     let source = csm_source(rows, cols);
-    let result = compile(&metal_session(), "csm.fab", &source, ModuleCompileRequest::default());
+    let result = compile_metal_text_probe(&metal_session(), "csm.fab", &source);
     if !result.success() {
         panic!(
             "softmax_causal [{rows}, {cols}] should emit Metal text; issues={:?}",
