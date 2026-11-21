@@ -3,7 +3,7 @@
 
 use super::lane::{Cell, Lane, Row};
 use super::numeric::cell_float;
-use super::unsupported;
+use super::{impossible, not_yet};
 use super::values::{Val, is_bits, is_integer, scalar_carrier};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
@@ -22,11 +22,11 @@ impl Lane<'_, '_> {
         let found = match place {
             Place::Buffer { param, .. } => self.buffers.get(param),
             Place::Scratch { name, .. } => self.scratch.get(name),
-            Place::Shared { .. } => return Err(unsupported("shared arrays")),
-            Place::Private { .. } => return Err(unsupported("private arrays")),
+            Place::Shared { .. } => return Err(not_yet("shared arrays")),
+            Place::Private { .. } => return Err(not_yet("private arrays")),
         };
         found.cloned().ok_or_else(|| {
-            unsupported(format!(
+            impossible(format!(
                 "a place `{}` the stage does not bind",
                 place.name()
             ))
@@ -85,7 +85,7 @@ impl Lane<'_, '_> {
         match cell {
             Cell::Aggregate(ty) => {
                 if width != AccessWidth::W1 {
-                    return Err(unsupported("wide access to a record or decimal element"));
+                    return Err(impossible("wide access to a record or decimal element"));
                 }
                 Ok(Val {
                     ty,
@@ -100,7 +100,7 @@ impl Lane<'_, '_> {
                 let lane_ty = widened_load_type(scalar);
                 for lane in 0..width.lanes() {
                     let offset = i32::try_from(lane * scalar.size_bytes())
-                        .map_err(|_| unsupported("an access offset beyond 2^31"))?;
+                        .map_err(|_| impossible("an access offset beyond 2^31"))?;
                     let at = self.b.ins().iadd_imm_s(address, i64::from(offset));
                     parts.push(self.load_scalar(scalar, at).one());
                 }
@@ -181,7 +181,7 @@ impl Lane<'_, '_> {
         match cell {
             Cell::Aggregate(ty) => {
                 if !value.is_aggregate() || width != AccessWidth::W1 {
-                    return Err(unsupported(
+                    return Err(impossible(
                         "a store that is not one whole record or decimal",
                     ));
                 }
@@ -206,14 +206,14 @@ impl Lane<'_, '_> {
                         value.clone()
                     } else {
                         let Type::Vector { elem, .. } = &value.ty else {
-                            return Err(unsupported(
+                            return Err(impossible(
                                 "a wide store of a value that is not a vector",
                             ));
                         };
                         Val::scalar(*elem, value.parts[lane as usize])
                     };
                     let offset = i32::try_from(lane * scalar.size_bytes())
-                        .map_err(|_| unsupported("an access offset beyond 2^31"))?;
+                        .map_err(|_| impossible("an access offset beyond 2^31"))?;
                     let at = self.b.ins().iadd_imm_s(address, i64::from(offset));
                     self.store_cell(scalar, at, &part, policy)?;
                 }
@@ -231,7 +231,7 @@ impl Lane<'_, '_> {
         policy: StorePolicy,
     ) -> Result<(), PrintError> {
         let Some(source) = value.scalar_type() else {
-            return Err(unsupported("a store of a value that is not a scalar"));
+            return Err(impossible("a store of a value that is not a scalar"));
         };
         scalar_carrier(source)?;
         let flags = MemFlagsData::new();

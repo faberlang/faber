@@ -2,7 +2,7 @@
 //! lane loop and the status exits.
 
 use super::values::{Val, carriers, scalar_carrier};
-use super::{Lowered, unsupported};
+use super::{Lowered, impossible, not_yet};
 use crate::kernel::abi::{self, PackedArgRepr};
 use crate::kernel::descriptor_flags;
 use cranelift_codegen::ir::condcodes::IntCC;
@@ -114,7 +114,7 @@ pub(super) fn lower_stage(
     ];
     let id = module
         .declare_function(entry, Linkage::Export, &signature)
-        .map_err(|error| unsupported(format!("declaring `{entry}`: {error}")))?;
+        .map_err(|error| impossible(format!("declaring `{entry}`: {error}")))?;
     let mut context = module.make_context();
     context.func.signature = signature;
     let mut builder_context = FunctionBuilderContext::new();
@@ -179,13 +179,13 @@ fn admit_stage(stage: &Stage) -> Result<(), PrintError> {
     .into_iter()
     .all(one)
     {
-        return Err(unsupported("a launch with more than one dimension"));
+        return Err(not_yet("a launch with more than one dimension"));
     }
     if !stage.kernel.shared.is_empty() {
-        return Err(unsupported("shared arrays"));
+        return Err(not_yet("shared arrays"));
     }
     if !stage.kernel.private.is_empty() {
-        return Err(unsupported("private arrays"));
+        return Err(not_yet("private arrays"));
     }
     Ok(())
 }
@@ -200,7 +200,7 @@ fn cell_of(ty: &ElemType) -> Result<Cell, PrintError> {
 fn cell_of_type(ty: &Type) -> Result<Cell, PrintError> {
     match ty {
         Type::Scalar(scalar) => Ok(Cell::Scalar(*scalar)),
-        Type::Vector { .. } => Err(unsupported("vector buffer elements")),
+        Type::Vector { .. } => Err(not_yet("vector buffer elements")),
         Type::Record(_) | Type::Decimal128 => Ok(Cell::Aggregate(ty.clone())),
     }
 }
@@ -321,7 +321,7 @@ impl<'a, 'm> Lane<'a, 'm> {
 
         for (slot, param) in kernel.params.iter().enumerate() {
             self.bindings.push(Binding {
-                slot: u32::try_from(slot).map_err(|_| unsupported("more than 2^32 parameters"))?,
+                slot: u32::try_from(slot).map_err(|_| impossible("more than 2^32 parameters"))?,
                 source: BindingSource::Param(param.clone()),
             });
             let row = self.load_row(args, slot);
@@ -375,11 +375,11 @@ impl<'a, 'm> Lane<'a, 'm> {
                 .scratch
                 .iter()
                 .find(|s| s.name == name)
-                .ok_or_else(|| unsupported(format!("scratch `{name}` is not declared")))?;
+                .ok_or_else(|| impossible(format!("scratch `{name}` is not declared")))?;
             let cell = cell_of_type(&declaration.elem)?;
             let slot = self.bindings.len();
             self.bindings.push(Binding {
-                slot: u32::try_from(slot).map_err(|_| unsupported("more than 2^32 parameters"))?,
+                slot: u32::try_from(slot).map_err(|_| impossible("more than 2^32 parameters"))?,
                 source: BindingSource::Scratch(name.clone()),
             });
             let row = self.load_row(args, slot);
@@ -390,7 +390,7 @@ impl<'a, 'm> Lane<'a, 'm> {
         // reads it: a status names the site, and the native boundary writes the record.
         if self.stage.kernel.reports_site() {
             let slot = u32::try_from(self.bindings.len())
-                .map_err(|_| unsupported("more than 2^32 parameters"))?;
+                .map_err(|_| impossible("more than 2^32 parameters"))?;
             self.bindings.push(Binding {
                 slot,
                 source: BindingSource::FaultRecord,
@@ -478,7 +478,7 @@ impl<'a, 'm> Lane<'a, 'm> {
                     parts: vec![read],
                 })
             }
-            Type::Vector { .. } => Err(unsupported("vector scalar parameters")),
+            Type::Vector { .. } => Err(not_yet("vector scalar parameters")),
         }
     }
 
