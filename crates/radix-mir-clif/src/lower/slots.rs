@@ -245,6 +245,17 @@ impl FunctionLower<'_, '_> {
                 .map_err(|_| Decline::new("ascii literal escape"))?;
                 (Some(self.text_literal(text.as_bytes())?), Rep::Text)
             }
+            MirConstant::Octeti(bytes) => {
+                let list = self
+                    .call_runtime(&abi::LIST_NEW, &[])?
+                    .ok_or_else(|| Decline::new("octeti list"))?;
+                let tag = self.builder.ins().iconst(types::I32, abi::TAG_BITS);
+                for &byte in bytes {
+                    let bits = self.builder.ins().iconst(types::I64, i64::from(byte));
+                    self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+                }
+                (Some(list), Rep::List)
+            }
             _ => return Err(Decline::new("constant")),
         })
     }

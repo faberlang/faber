@@ -4136,16 +4136,16 @@ impl FunctionLower<'_, '_> {
                 .builder
                 .ins()
                 .bitcast(types::I64, MemFlagsData::new(), value);
-            let sign = self.builder.ins().ushr_imm(wide, 32);
-            let sign = self.builder.ins().band_imm(sign, 0x8000_0000);
-            let significand = self.builder.ins().ushr_imm(wide, 29);
-            let significand = self.builder.ins().band_imm(significand, 0x007f_ffff);
+            let sign = self.builder.ins().ushr_imm_u(wide, 32);
+            let sign = self.builder.ins().band_imm_u(sign, 0x8000_0000);
+            let significand = self.builder.ins().ushr_imm_u(wide, 29);
+            let significand = self.builder.ins().band_imm_u(significand, 0x007f_ffff);
             // A significand that shifts to zero would read as infinity; keep the quiet bit.
-            let empty = self.builder.ins().icmp_imm(IntCC::Equal, significand, 0);
+            let empty = self.builder.ins().icmp_imm_u(IntCC::Equal, significand, 0);
             let quiet = self.builder.ins().iconst(types::I64, 0x0040_0000);
             let significand = self.builder.ins().select(empty, quiet, significand);
             let fields = self.builder.ins().bor(sign, significand);
-            let moved = self.builder.ins().bor_imm(fields, 0x7f80_0000);
+            let moved = self.builder.ins().bor_imm_u(fields, 0x7f80_0000);
             let nan = self.builder.ins().fcmp(FloatCC::Unordered, value, value);
             self.builder.ins().select(nan, moved, rounded)
         } else {
@@ -4171,13 +4171,13 @@ impl FunctionLower<'_, '_> {
                 .ins()
                 .bitcast(types::F32, MemFlagsData::new(), bits);
             let promoted = self.builder.ins().fpromote(types::F64, narrow);
-            let low = self.builder.ins().band_imm(value, 0xffff_ffff);
-            let sign = self.builder.ins().band_imm(low, 0x8000_0000);
-            let sign = self.builder.ins().ishl_imm(sign, 32);
-            let significand = self.builder.ins().band_imm(low, 0x007f_ffff);
-            let significand = self.builder.ins().ishl_imm(significand, 29);
+            let low = self.builder.ins().band_imm_u(value, 0xffff_ffff);
+            let sign = self.builder.ins().band_imm_u(low, 0x8000_0000);
+            let sign = self.builder.ins().ishl_imm_u(sign, 32);
+            let significand = self.builder.ins().band_imm_u(low, 0x007f_ffff);
+            let significand = self.builder.ins().ishl_imm_u(significand, 29);
             let fields = self.builder.ins().bor(sign, significand);
-            let moved = self.builder.ins().bor_imm(fields, 0x7ff0_0000_0000_0000);
+            let moved = self.builder.ins().bor_imm_u(fields, 0x7ff0_0000_0000_0000);
             let moved = self
                 .builder
                 .ins()
