@@ -1103,6 +1103,9 @@ struct KernelBuilder<'a> {
     /// Companion gradient buffers registered so far, keyed by source `DefId` and full-result
     /// tuple slot. Consumers built too early have no explicit alias to consult.
     gradient_buffers: BTreeMap<(u32, u32), BufferId>,
+    /// The buffer each kernel source local was first bound to, by whichever join resolved it.
+    /// Later slots of the same local in the same function join this buffer.
+    local_buffers: BTreeMap<(MirFunctionId, MirLocalId), BufferId>,
     /// Unified identities in first-allocation order, retained when launch order changes.
     buffers: Vec<ProgramBuffer>,
     /// Starts at 1 and saturates at `u32::MAX`; duplicate identities are not reusable capacity.
@@ -1173,6 +1176,7 @@ impl<'a> KernelBuilder<'a> {
             gradient_links,
             companion_gradient_slots,
             gradient_buffers: BTreeMap::new(),
+            local_buffers: BTreeMap::new(),
             buffers: Vec::new(),
             next_buffer_id: 1,
             builds: Vec::new(),
@@ -1758,6 +1762,9 @@ impl<'a> KernelBuilder<'a> {
                 reads: resource.access == MirKernelResourceAccess::Read,
                 cross_kernel: false,
             };
+            let local_buffer = resource
+                .source_local
+                .and_then(|local| self.local_buffers.get(&(kernel_source.id, local)).copied());
             // Explicit alias facts precede compatibility-based joins. Role compatibility is
             // only an access guard, not evidence that two logical values share storage.
             let buffer_id = if let Some(alias) = alias_param {
@@ -1775,20 +1782,15 @@ impl<'a> KernelBuilder<'a> {
                 alias
             } else if let Some(entry) = self.buffers.iter_mut().find(|entry| {
                 // Forward-save identity: when the slot carries a source
-                // local, the (function, local) origin fact joins the
-                // producing and consuming decomposition subchains even when
-                // the role-based fallback names differ. The role guard keeps
-                // the join honest exactly as it guards the name+shape wiring.
-                let same_local_identity = resource.source_local.is_some_and(|local| {
-                    matches!(
-                        entry.origin,
-                        SemanticValueOrigin::MirLocal {
-                            function: origin_function,
-                            local: origin_local,
-                        } if origin_function == kernel_source.id && origin_local == local.0
-                    )
-                });
-                same_local_identity && unify_roles(entry.role, role)
+                // local, the buffer an earlier slot of this function bound
+                // that local to joins the producing and consuming
+                // decomposition subchains even when the role-based fallback
+                // names differ. The binding is recorded for every resolution
+                // path, so a local first joined to another function's buffer
+                // by name still keeps one buffer across its units. The role
+                // guard keeps the join honest exactly as it guards the
+                // name+shape wiring.
+                local_buffer == Some(entry.id) && unify_roles(entry.role, role)
             }) {
                 merge_slot_facts(entry, role, resource, shape.as_deref(), is_param_input);
                 entry.id
@@ -1863,6 +1865,11 @@ impl<'a> KernelBuilder<'a> {
                 });
                 id
             };
+            if let Some(local) = resource.source_local {
+                self.local_buffers
+                    .entry((kernel_source.id, local))
+                    .or_insert(buffer_id);
+            }
             if is_param_input && let Some(local) = resource.source_local {
                 param_buffer_by_local.insert(local, buffer_id);
             }

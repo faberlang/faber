@@ -3976,3 +3976,87 @@ fn a_back_edge_over_a_long_chain_closes_the_exact_cycle() {
     let expected: Vec<LaunchId> = (CYCLE_START..LENGTH).map(cycle_launch).collect();
     assert_eq!(cycle, expected);
 }
+
+/// A source local keeps one program buffer across the units of its function,
+/// even when the first unit reached that buffer through another function's
+/// same-named slot. The parameter `w` has no name, so its slot name is the
+/// binding-based fallback: `input_1` in the first unit and `input_0` in the
+/// second. The second function's first unit joins the first function's
+/// `input_1` buffer by name; its second unit asks for `input_0`, which no
+/// buffer carries, and must still resolve to the buffer its local is bound to
+/// rather than mint a fresh one that no earlier unit produces.
+#[test]
+fn a_local_joined_by_name_keeps_one_buffer_across_its_function_units() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let square = rank2_tensor_ty(&mut types, [2, 2]);
+    let function_with_unnamed_w = |id: u32, interner: &mut Interner| {
+        let mut function = device_function(
+            id,
+            interner,
+            "twice",
+            &[
+                (0, "x", square),
+                (1, "w", square),
+                (2, "c", square),
+                (3, "e", square),
+            ],
+            &[0, 1],
+            vec![
+                collection_statement(MirCollectionOp::TensorMatMul, &[0, 1], 2, square),
+                collection_statement(MirCollectionOp::TensorMatMul, &[1, 2], 3, square),
+            ],
+            Some(MirOperand::Place(MirPlace::local(MirLocalId(3)))),
+            Vec::new(),
+            square,
+            true,
+        );
+        function.params[1].name = None;
+        function.locals[1].name = None;
+        function
+    };
+    let first = function_with_unnamed_w(1, &mut interner);
+    let second = function_with_unnamed_w(2, &mut interner);
+    let validated = validated(&types, vec![first, second]);
+    let facts = DeviceTrainingFacts {
+        step_count: 1,
+        ..DeviceTrainingFacts::default()
+    };
+
+    let (program, semantics, _) = build_device_program(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        Some(&facts),
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+    )
+    .expect("two decomposed functions build");
+
+    for function in [MirFunctionId(1), MirFunctionId(2)] {
+        let w_buffers: BTreeSet<BufferId> = program
+            .kernels
+            .iter()
+            .filter(|kernel| kernel.function == function)
+            .flat_map(|kernel| {
+                kernel
+                    .resources
+                    .iter()
+                    .filter(|resource| {
+                        resource.access == MirKernelResourceAccess::Read
+                            && resource.buffer.name.starts_with("input_")
+                    })
+                    .map(|resource| resource.buffer.id)
+            })
+            .collect();
+        assert_eq!(
+            w_buffers.len(),
+            1,
+            "function {function:?}: the unnamed `w` is one buffer in both units: {w_buffers:?}"
+        );
+    }
+    program
+        .validate_with_semantics(&semantics)
+        .expect("the program passes the shared semantic gate");
+}
