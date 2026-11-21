@@ -2231,7 +2231,9 @@ fn judge_reject_diagnostics(
 }
 
 /// Recognize declared target/engine capability diagnostics, never a runtime divergence.
-/// Generic code-generation failures and source errors are not capability refusals.
+/// Generic code-generation failures and source errors are not capability refusals. The package
+/// and codegen envelopes (`PKG001`, `CODEGEN001`, `CODEGEN002`) name the same declarations on
+/// different compiler paths, so a named issue is a refusal under any of them.
 fn named_capability_refusal(diagnostics: &str) -> Option<String> {
     diagnostics
         .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '-')))
@@ -2247,7 +2249,7 @@ fn named_capability_refusal(diagnostics: &str) -> Option<String> {
                         "import_target_bound" | "nondum_function_for_target"
                     )
                     | ("PKG001", "E_DEVICE_UNSUPPORTED")
-            ) || (matches!(code, "CODEGEN001" | "CODEGEN002")
+            ) || (matches!(code, "PKG001" | "CODEGEN001" | "CODEGEN002")
                 && (issue.ends_with("_target_unsupported")
                     || issue.ends_with("_unsupported_on_target")
                     || issue == "leaf_unsupported_on_target"
@@ -2262,11 +2264,37 @@ fn judge_compile_failure(case: &Case, diagnostics: &str) -> (&'static str, Optio
     if let Some(judged) = judge_reject_diagnostics(case, false, diagnostics, diagnostics) {
         return judged;
     }
+    if let Some(judged) = judge_compile_reject_expectation(case, diagnostics) {
+        return judged;
+    }
     if let Some(name) = named_capability_refusal(diagnostics) {
         ("refused", Some(format!("{name}: {diagnostics}")))
     } else {
         ("fail", Some(diagnostics.to_owned()))
     }
+}
+
+/// A case's own oracle can describe a compile-phase rejection: an expected nonzero exit plus the
+/// stderr fragment its refusal must carry. A compiler failure is already nonzero, so a matching
+/// fragment meets that case, which passes instead of counting as an unexplained failure. This
+/// does not manufacture an oracle: a case without both expectations still fails.
+fn judge_compile_reject_expectation(
+    case: &Case,
+    diagnostics: &str,
+) -> Option<(&'static str, Option<String>)> {
+    let expected = case.expected().ok()?;
+    if !expected.exit_nonzero {
+        return None;
+    }
+    let fragment = expected.stderr_contains.as_deref()?;
+    diagnostics.contains(fragment).then(|| {
+        (
+            "pass",
+            Some(format!(
+                "compile-time rejection matched the case oracle: {fragment}"
+            )),
+        )
+    })
 }
 
 /// Judge a case-owned diagnostic oracle, otherwise compare the ordinary output oracle.
