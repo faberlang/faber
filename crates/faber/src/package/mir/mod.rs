@@ -1475,7 +1475,13 @@ on the CPU device",
     // spanning runtime can launch, so it must read the image before the
     // dispatcher takes its parts.
     let placement = matches!(backend, super::device::DeviceImageBackend::CudaSpanned).then(|| {
-        super::device::placement_plan(lowered, &image, super::device::SlabRole::launchable)
+        // The launch is KIR's: each kernel's span is the one its class programs state.
+        super::device::placement_plan(
+            lowered,
+            &image,
+            super::device::SlabRole::launchable,
+            Some(&radix_kir::Target::nvptx_sm80()),
+        )
     });
     let interner = validated
         .validation()
@@ -1620,8 +1626,8 @@ on the CPU device",
                 determinism,
                 device,
                 // User lane kernels launch through KIR on Metal and CUDA
-                // (design unit 9b); a spanned image's lane range and slab
-                // origins are not bound by KIR yet.
+                // (design unit 9b); a spanned image lowers each lane grid with
+                // the partition's lane window as a stated launch parameter.
                 spanned: matches!(
                     backend,
                     super::device::DeviceImageBackend::MetalSpanned
