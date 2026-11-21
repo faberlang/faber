@@ -112,7 +112,7 @@ impl ModuleState<'_> {
                 && !pointer_param(self.input.types, function, index)
                 && rebinds_local(function, param.local))
             {
-                return Err(Decline::new(format!(
+                return Err(Decline::not_yet(format!(
                     "reference parameter {index} mode {:?} of f{}",
                     param.mode, function.id.0
                 )));
@@ -419,7 +419,7 @@ impl FunctionLower<'_, '_> {
                     | Rep::List
             ) || (rep == Rep::List && !vector_param)
             {
-                return Err(Decline::new("device call argument representation"));
+                return Err(Decline::not_yet("device call argument representation"));
             }
             if rep == Rep::List && param.mode == MirParamMode::MutRef {
                 return Err(Decline::not_yet("device call mutable vector argument"));
@@ -496,7 +496,7 @@ impl FunctionLower<'_, '_> {
                 rep,
                 Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor | Rep::Tuple
             ) {
-                return Err(Decline::new("device call result representation"));
+                return Err(Decline::not_yet("device call result representation"));
             }
             let cell = self.builder.ins().iconst(
                 types::I64,
@@ -625,7 +625,7 @@ impl FunctionLower<'_, '_> {
                     | Rep::List
             ) || (rep == Rep::List && !vector_param)
             {
-                return Err(Decline::new("device call argument representation"));
+                return Err(Decline::not_yet("device call argument representation"));
             }
             if rep == Rep::List && param.mode == MirParamMode::MutRef {
                 return Err(Decline::not_yet("device call mutable vector argument"));
@@ -724,7 +724,7 @@ impl FunctionLower<'_, '_> {
         self.builder.switch_to_block(succeeded);
         if let (Some(destination), true) = (destination, has_result) {
             if !matches!(result_rep, Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor) {
-                return Err(Decline::new("device call result representation"));
+                return Err(Decline::not_yet("device call result representation"));
             }
             let cell = self.builder.ins().iconst(
                 types::I64,
@@ -1446,7 +1446,7 @@ impl FunctionLower<'_, '_> {
             (Some(value), Rep::Opt) => {
                 self.call_runtime(&abi::SERMO_SET_OPENER_VALOR, &[handle, value])?;
             }
-            _ => return Err(Decline::new("sermo opener representation")),
+            _ => return Err(Decline::not_yet("sermo opener representation")),
         }
         Ok(())
     }
@@ -1512,7 +1512,7 @@ impl FunctionLower<'_, '_> {
         if let Some(error_ty) = error_ty {
             let error_rep = rep_of(self.state.input.types, error_ty)?;
             if !matches!(error_rep, Rep::Text | Rep::Char) {
-                return Err(Decline::new("ad handler error representation"));
+                return Err(Decline::not_yet("ad handler error representation"));
             }
             let status = *results
                 .first()
@@ -1565,7 +1565,7 @@ impl FunctionLower<'_, '_> {
             Rep::Bool => abi::TAG_BOOL,
             Rep::Text | Rep::Char => abi::TAG_TEXT,
             Rep::Unit => abi::TAG_UNIT,
-            _ => return Err(Decline::new("ad handler reply representation")),
+            _ => return Err(Decline::not_yet("ad handler reply representation")),
         };
         let bits = match value {
             Some(value) => self.element_bits_unpinned(value, rep),

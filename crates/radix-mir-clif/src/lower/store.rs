@@ -277,7 +277,7 @@ impl FunctionLower<'_, '_> {
             )
         {
             if !self.wide_slots.contains(&Self::base_slot(destination)) {
-                return Err(Decline::new("wrapping u64 to u64 without exact flow"));
+                return Err(Decline::not_yet("wrapping u64 to u64 without exact flow"));
             }
             let (value, rep) = self.scalar_wide(argument)?;
             if rep != Rep::Int || !self.is_wide(value) {
@@ -510,7 +510,7 @@ impl FunctionLower<'_, '_> {
                 (Type::Map(..), Type::Map(..)) if fallback_rep == Rep::Map => {
                     (&abi::DYN_MAP_INT_DEFAULT, Rep::Map)
                 }
-                _ => return Err(Decline::new("dynamic collection fallback representation")),
+                _ => return Err(Decline::not_yet("dynamic collection fallback representation")),
             };
             let converted = self
                 .call_runtime(symbol, &[value, fallback])?
@@ -623,7 +623,7 @@ impl FunctionLower<'_, '_> {
                 return Err(Decline::new("integer tensor store target"));
             };
             let kind = super::tensor_kind_code(self.state.input.types, *element)
-                .ok_or_else(|| Decline::new("integer tensor store kind"))?;
+                .ok_or_else(|| Decline::not_yet("integer tensor store kind"))?;
             let slot = site
                 .slot
                 .map(|slot| self.state.input.interner.resolve(slot));
@@ -829,7 +829,7 @@ impl FunctionLower<'_, '_> {
         let width = match resolve(self.state.input.types, target.semantic_id()) {
             Type::Primitive(Primitive::Numerus) => NumericWidth::I64,
             Type::SizedNumeric(Primitive::Numerus, width) => *width,
-            _ => return Err(Decline::new("inf store into a non-trapping integer slot")),
+            _ => return Err(Decline::not_yet("inf store into a non-trapping integer slot")),
         };
         let (converted, status) = if width == NumericWidth::U64 {
             let converted = self
@@ -838,7 +838,7 @@ impl FunctionLower<'_, '_> {
             (converted, self.parse_status()?)
         } else {
             let Some((low, high)) = width.integer_range() else {
-                return Err(Decline::new("inf store into an unbounded integer slot"));
+                return Err(Decline::not_yet("inf store into an unbounded integer slot"));
             };
             let low = i64::try_from(low).map_err(|_| Decline::not_yet("inf store range"))?;
             let high = i64::try_from(high).map_err(|_| Decline::not_yet("inf store range"))?;
@@ -997,7 +997,7 @@ impl FunctionLower<'_, '_> {
                     policy.word(),
                     width.rust_type(),
                     hi.checked_add(1)
-                        .ok_or_else(|| Decline::new("ranged integer bound"))?
+                        .ok_or_else(|| Decline::not_yet("ranged integer bound"))?
                 );
                 let policy = match policy {
                     radix_types::IntPolicy::Trapping => StorePolicy::Trapping,
@@ -1012,13 +1012,13 @@ impl FunctionLower<'_, '_> {
             bounds
         } else {
             let Some(bounds) = width.integer_range() else {
-                return Err(Decline::new("store into an unbounded integer slot"));
+                return Err(Decline::not_yet("store into an unbounded integer slot"));
             };
             bounds
         };
         if ranged_bounds.is_some() {
-            i64::try_from(low).map_err(|_| Decline::new("ranged integer lower bound"))?;
-            i64::try_from(high).map_err(|_| Decline::new("ranged integer upper bound"))?;
+            i64::try_from(low).map_err(|_| Decline::not_yet("ranged integer lower bound"))?;
+            i64::try_from(high).map_err(|_| Decline::not_yet("ranged integer upper bound"))?;
         }
         let wide = self.is_wide(value);
         let high_bound = if wide && width == NumericWidth::U64 && ranged_bounds.is_none() {
@@ -1064,9 +1064,9 @@ impl FunctionLower<'_, '_> {
             StorePolicy::Wrapping => {
                 if let Some((low, high)) = ranged_bounds {
                     let low = i64::try_from(low)
-                        .map_err(|_| Decline::new("ranged integer lower bound"))?;
+                        .map_err(|_| Decline::not_yet("ranged integer lower bound"))?;
                     let high = i64::try_from(high)
-                        .map_err(|_| Decline::new("ranged integer upper bound"))?;
+                        .map_err(|_| Decline::not_yet("ranged integer upper bound"))?;
                     return self.wrap_ranged_int(value, low, high);
                 }
                 let value = if wide {
@@ -1086,7 +1086,7 @@ impl FunctionLower<'_, '_> {
                     NumericWidth::I16 => Ok(self.reduce_word(value, Reduction::Sign(16))),
                     NumericWidth::I32 => Ok(self.reduce_word(value, Reduction::Sign(32))),
                     NumericWidth::I64 | NumericWidth::U64 => Ok(value),
-                    _ => Err(Decline::new("wrapping store at this width")),
+                    _ => Err(Decline::not_yet("wrapping store at this width")),
                 }
             }
         }

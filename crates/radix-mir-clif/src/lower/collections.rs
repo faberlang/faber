@@ -435,7 +435,7 @@ impl FunctionLower<'_, '_> {
                 // The bridge always returns a binary64 box; do not reinterpret it as
                 // integer bits even when the source tensor has integer elements.
                 if rep_of(self.state.input.types, payload_ty)? != Rep::Float {
-                    return Err(Decline::new("non-floating tensor extremum result"));
+                    return Err(Decline::not_yet("non-floating tensor extremum result"));
                 }
                 let result = self.coerce(result, Rep::Opt, rep)?;
                 let result = if rep == Rep::Float {
@@ -455,7 +455,7 @@ impl FunctionLower<'_, '_> {
                     return Err(Decline::not_yet("decimal tensor sum"));
                 }
                 let kind = tensor_kind_code(self.state.input.types, element)
-                    .ok_or_else(|| Decline::new("tensor sum element"))?;
+                    .ok_or_else(|| Decline::not_yet("tensor sum element"))?;
                 let kind = self.builder.ins().iconst(types::I64, kind);
                 let bits = self
                     .call_runtime(&abi::device::TENSOR_SUM, &[handle, kind])?
@@ -1278,7 +1278,7 @@ impl FunctionLower<'_, '_> {
                 match resolve(self.state.input.types, ty.semantic_id()) {
                     Type::Tensor(element, _) => {
                         if self.state.input.device.is_none() {
-                            return Err(Decline::new("interval materialized as a non-list"));
+                            return Err(Decline::not_yet("interval materialized as a non-list"));
                         }
                         let list = self
                             .call_runtime(&abi::INTERVAL_MATERIALIZE, &[handle])?
@@ -1311,7 +1311,7 @@ impl FunctionLower<'_, '_> {
                         (Some(tensor), Rep::Tensor)
                     }
                     _ if rep_of(self.state.input.types, ty)? != Rep::List => {
-                        return Err(Decline::new("interval materialized as a non-list"));
+                        return Err(Decline::not_yet("interval materialized as a non-list"));
                     }
                     _ => (
                         self.call_runtime(&abi::INTERVAL_MATERIALIZE, &[handle])?,
@@ -1386,7 +1386,7 @@ impl FunctionLower<'_, '_> {
             let radix_types::IndexExpr::Literal(bound) =
                 self.state.input.types.get_index(*capacity)
             else {
-                return Err(Decline::new("append to a list of computed capacity"));
+                return Err(Decline::not_yet("append to a list of computed capacity"));
             };
             let bound = i64::try_from(*bound).map_err(|_| Decline::new("bounded list capacity"))?;
             let live = self
@@ -2266,11 +2266,11 @@ impl FunctionLower<'_, '_> {
     /// tensor moves raw carriers.
     pub(super) fn flat_kind(&self, element: TypeId, what: &'static str) -> Lowered<i64> {
         if Self::element_is_decimal(self.state.input.types, element) {
-            return Err(Decline::new(format!("decimal {what} element")));
+            return Err(Decline::not_yet(format!("decimal {what} element")));
         }
         match tensor_kind_code(self.state.input.types, element) {
             Some(kind) => Ok(kind),
-            None => Err(Decline::new(format!("{what} element"))),
+            None => Err(Decline::not_yet(format!("{what} element"))),
         }
     }
 
@@ -2338,7 +2338,7 @@ impl FunctionLower<'_, '_> {
         // bridge reads each boxed vector and emits one `TAG_LIST` cell per element.
         if tensor_kind_code(self.state.input.types, element).is_none() {
             dense_vector_lanes(self.state.input.types, element)
-                .ok_or_else(|| Decline::new("tensor flatten element"))?;
+                .ok_or_else(|| Decline::not_yet("tensor flatten element"))?;
             let list_tag = self.builder.ins().iconst(types::I32, abi::TAG_LIST);
             let list = self
                 .call_runtime(&abi::device::TENSOR_FLATTEN, &[handle, list_tag])?
@@ -2469,7 +2469,7 @@ impl FunctionLower<'_, '_> {
                 if tensor_kind_code(self.state.input.types, *element).is_none()
                     && dense_vector_lanes(self.state.input.types, *element).is_none()
                 {
-                    return Err(Decline::new("tensor index element representation"));
+                    return Err(Decline::not_yet("tensor index element representation"));
                 }
                 let (index, index_rep) = self.scalar(index)?;
                 if index_rep != Rep::Int {
@@ -2779,7 +2779,7 @@ impl FunctionLower<'_, '_> {
                 if tensor_kind_code(self.state.input.types, *element).is_none() {
                     let (lane_kind, lanes) =
                         dense_vector_lanes(self.state.input.types, *element)
-                            .ok_or_else(|| Decline::new("tensor create element"))?;
+                            .ok_or_else(|| Decline::not_yet("tensor create element"))?;
                     let (fill_list, fill_rep) = self.scalar(fill)?;
                     if fill_rep != Rep::List {
                         return Err(Decline::not_yet("tensor create vector fill"));
@@ -2795,7 +2795,7 @@ impl FunctionLower<'_, '_> {
                     return self.define_result(destination, Some(handle), Rep::Tensor);
                 }
                 let kind = tensor_kind_code(self.state.input.types, *element)
-                    .ok_or_else(|| Decline::new("tensor create element"))?;
+                    .ok_or_else(|| Decline::not_yet("tensor create element"))?;
                 let element_ty = MirType::semantic(*element);
                 let (fill, rep) = self.element_operand(fill, element_ty)?;
                 let (tag, bits) =
@@ -2832,7 +2832,7 @@ impl FunctionLower<'_, '_> {
                 if matches!(resolve(self.state.input.types, element), Type::Vector(..))
                     && (optional || dense_vector_lanes(self.state.input.types, element).is_none())
                 {
-                    return Err(Decline::new("vector tensor element read"));
+                    return Err(Decline::not_yet("vector tensor element read"));
                 }
                 if optional {
                     let value = self
@@ -2888,7 +2888,7 @@ impl FunctionLower<'_, '_> {
                     ),
                     Type::Tensor(..) | Type::Vector(..)
                 ) {
-                    return Err(Decline::new("tensor fill broadcast or vector element"));
+                    return Err(Decline::not_yet("tensor fill broadcast or vector element"));
                 }
                 let element = self.tensor_element_type(receiver)?;
                 let element_ty = MirType::semantic(element);
@@ -2942,7 +2942,7 @@ impl FunctionLower<'_, '_> {
                 if tensor_kind_code(self.state.input.types, *element).is_none() {
                     let (lane_kind, lanes) =
                         dense_vector_lanes(self.state.input.types, *element)
-                            .ok_or_else(|| Decline::new("tensor from flat element"))?;
+                            .ok_or_else(|| Decline::not_yet("tensor from flat element"))?;
                     if fill.is_some() {
                         return Err(Decline::not_yet("tensor from flat padded vector"));
                     }
@@ -2972,7 +2972,7 @@ impl FunctionLower<'_, '_> {
                 // and stores the raw carrier, so the tensor kind is the carrier's `i64`.
                 let kind = if Self::element_is_decimal(self.state.input.types, *element) {
                     tensor_kind_code(self.state.input.types, *element)
-                        .ok_or_else(|| Decline::new("decimal tensor from flat element"))?
+                        .ok_or_else(|| Decline::not_yet("decimal tensor from flat element"))?
                 } else {
                     self.flat_kind(*element, "tensor from flat")?
                 };
@@ -3253,7 +3253,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("tensor unary result type"));
         };
         let kind = tensor_kind_code(self.state.input.types, *element)
-            .ok_or_else(|| Decline::new("tensor unary result element"))?;
+            .ok_or_else(|| Decline::not_yet("tensor unary result element"))?;
         let operation = self.builder.ins().iconst(types::I64, operation);
         let kind = self.builder.ins().iconst(types::I64, kind);
         let result = self
@@ -3421,7 +3421,7 @@ impl FunctionLower<'_, '_> {
         let (value, rep) = self.scalar(operand)?;
         match rep {
             Rep::Tensor | Rep::Int | Rep::Float => {}
-            _ => return Err(Decline::new("tensor lift operand")),
+            _ => return Err(Decline::not_yet("tensor lift operand")),
         }
         let tag = self
             .builder
@@ -3439,6 +3439,6 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("tensor result type"));
         };
         tensor_kind_code(self.state.input.types, *element)
-            .ok_or_else(|| Decline::new("tensor result element"))
+            .ok_or_else(|| Decline::not_yet("tensor result element"))
     }
 }
