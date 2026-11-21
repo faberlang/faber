@@ -58,8 +58,7 @@ pub enum FaberCliTarget {
     /// Novelty Odin program (default-off `hir-odin` feature).
     #[value(name = "odin")]
     HirOdin,
-    /// C source emission through the HIR backend. The `hir-c` feature is enabled by default in
-    /// this package; an explicitly reduced-feature binary can still lack it.
+    /// C source emission through the HIR backend (default-off `hir-c` feature).
     #[value(name = "c")]
     HirC,
 
