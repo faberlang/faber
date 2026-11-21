@@ -1840,6 +1840,8 @@ fn kir_only_kernel_refusals(
             mir_issue_diag(input, "E_DEVICE_UNSUPPORTED", message.clone())
                 .with_arg("code", "E_DEVICE_UNSUPPORTED".to_owned())
                 .with_arg("kernel", name)
+                .with_arg("refusal", "kir_only".to_owned())
+                .with_arg("reason", reason.clone())
                 .with_arg("detail", message)
                 .with_arg(
                     crate::exit_status::CLASS_ARG,
