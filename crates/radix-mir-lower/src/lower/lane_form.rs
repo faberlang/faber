@@ -130,7 +130,7 @@ impl FunctionBuilder<'_> {
     /// and a missing-type error if the lane word is absent. No lane parameter is appended for
     /// those failures. Reductions allow following work; no-ops and valueless returns are ignored
     /// by the post-loop statement check. This is a structural pre-scan, not tensor/rank admission.
-    pub(super) fn prepare_lane_region(&mut self, body: &HirBlock) {
+    pub(super) fn prepare_lane_region(&mut self, body: &HirBlock, grid_return: bool) {
         if !self.is_device_lowering() {
             return;
         }
@@ -161,6 +161,9 @@ impl FunctionBuilder<'_> {
             }
         };
         let first = selection.expression;
+        if self.returned_reduction_has_no_grid_form(body, first, grid_return) {
+            return;
+        }
         // A lane loop that is a matrix product lowers as the whole-tensor product, which
         // launches its own grid.
         if self.contraction(first).is_some() {
@@ -179,6 +182,40 @@ impl FunctionBuilder<'_> {
             None => self.add_unbound_lane_param(lane_ty, first.span),
         }
         self.lane_region = Some(LaneRegion { id: first.id, lane, coordinate_locals: None, source_local: None });
+    }
+
+    /// Whether `region` is an ungrouped reduction the body returns that the grid form cannot
+    /// carry, so the body keeps its ordinary lowering and the device refuses it by name.
+    ///
+    /// The grid form returns the reduction's own numeric or boolean scalar through the kernel's
+    /// one result cell, so it needs a kernel the host launches (`grid_return`: a public kernel
+    /// that cannot fail). A private kernel is a helper another kernel composes, and composing
+    /// one grid into another kernel's lane is a clash, so it keeps the sequential fold. The grid
+    /// form also carries no optional or tuple result, and its term function has no error
+    /// channel. A grouped reduction and a reduction that is stored rather than returned are not
+    /// judged here.
+    fn returned_reduction_has_no_grid_form(&self, body: &HirBlock, region: &HirExpression, grid_return: bool) -> bool {
+        use radix_hir::HirStatementKind;
+        let returned = body
+            .statements
+            .iter()
+            .any(|statement| matches!(&statement.kind, HirStatementKind::Redde(Some(value)) if value.id == region.id));
+        if !returned {
+            return false;
+        }
+        let ungrouped = grid_reduction_from_expr(region)
+            .is_some_and(|reduction| matches!(&reduction.kind, HirExpressionKind::Reduction { group: None, .. }));
+        if !ungrouped {
+            return false;
+        }
+        let scalar = region.ty.is_some_and(|ty| {
+            matches!(
+                self.normalized_type(ty),
+                Type::Primitive(Primitive::Fractus | Primitive::Numerus | Primitive::Bivalens)
+                    | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _)
+            )
+        });
+        !grid_return || !scalar
     }
 
     /// Test exact expression identity against the region selected by `prepare_lane_region`.

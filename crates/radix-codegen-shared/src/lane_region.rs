@@ -149,7 +149,9 @@ fn lane_loop(statement: &HirStatement) -> Option<&HirExpression> {
             .init
             .as_ref()
             .and_then(|expr| grouped_grid_reduction(expr).map(|_| expr)),
-        HirStatementKind::Redde(Some(expr)) if grouped_grid_reduction(expr).is_some() => Some(expr),
+        HirStatementKind::Redde(Some(expr)) if grid_reduction_from_expr(expr).is_some() => {
+            Some(expr)
+        }
         _ => None,
     }
 }

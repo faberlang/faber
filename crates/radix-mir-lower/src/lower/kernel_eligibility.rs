@@ -697,6 +697,7 @@ impl MirLowerer<'_> {
                     error_ty: None,
                     parent_function_id: id,
                     device_role: Some(MirDeviceRole::Kernel),
+                    public_entry: false,
                     target: CallableLoweringTarget::Function(&variant),
                     def_id: item.def_id,
                 },
