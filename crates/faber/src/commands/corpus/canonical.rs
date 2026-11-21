@@ -538,8 +538,7 @@ pub(super) fn execute(
 }
 
 /// Formatting errors fail; a clean format check proceeds to linting.
-fn judge_format(case: &Case, output: &Output) -> Option<(&'static str, Option<String>)> {
-    let _ = case;
+fn judge_format(_case: &Case, output: &Output) -> Option<(&'static str, Option<String>)> {
     (!output.status.success()).then(|| {
         (
             "fail",
@@ -553,8 +552,7 @@ fn judge_format(case: &Case, output: &Output) -> Option<(&'static str, Option<St
 }
 
 /// Judge emission without any per-target outcome lookup.
-fn judge_emit(case: &Case, outcome: Judged, emitted: &Output) -> (&'static str, Option<String>) {
-    let _ = outcome;
+fn judge_emit(case: &Case, _outcome: Judged, emitted: &Output) -> (&'static str, Option<String>) {
     super::external::judge_phase(case, "emit", emitted)
 }
 

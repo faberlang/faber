@@ -140,8 +140,8 @@ fn exit_with_cli_help_if_requested(
         return;
     };
     let mut stdout = std::io::stdout().lock();
-    let _ = writeln!(stdout, "{text}");
-    let _ = stdout.flush();
+    drop(writeln!(stdout, "{text}"));
+    drop(stdout.flush());
     std::process::exit(0);
 }
 

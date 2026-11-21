@@ -289,8 +289,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
 }
 
 /// Report a named capability refusal or judge the case diagnostic oracle; unnamed failures fail.
-fn judge_refusal(case: &Case, outcome: Judged, output: &Output) -> (&'static str, Option<String>) {
-    let _ = outcome;
+fn judge_refusal(case: &Case, _outcome: Judged, output: &Output) -> (&'static str, Option<String>) {
     if let Some(judged) = super::judge_reject_tokens(case, output) {
         return judged;
     }

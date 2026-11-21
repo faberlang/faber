@@ -107,7 +107,11 @@ pub fn run_image_or_refuse(
 /// Print the refusal line and end the child with the refusal status.
 fn refuse(reason: &str) -> ! {
     let mut stderr = std::io::stderr();
-    let _ = writeln!(stderr, "{REFUSAL_PREFIX}{}", reason.replace('\n', " "));
+    drop(writeln!(
+        stderr,
+        "{REFUSAL_PREFIX}{}",
+        reason.replace('\n', " ")
+    ));
     exit_child(REFUSED_STATUS)
 }
 
@@ -143,7 +147,7 @@ fn run_on_fresh_thread(child: &ChildRun<'_>, function: MirFunctionId) -> ! {
     };
     match spawned {
         Ok(handle) => {
-            let _ = handle.join();
+            drop(handle.join());
             exit_child(INTERNAL_STATUS)
         }
         Err(error) => refuse(&format!("cannot start the test thread: {error}")),
@@ -158,8 +162,8 @@ fn enter_child(child: &ChildRun<'_>, function: MirFunctionId) -> ! {
 
 /// End the child without running the parent's inherited destructors or atexit handlers.
 fn exit_child(status: i32) -> ! {
-    let _ = std::io::stdout().flush();
-    let _ = std::io::stderr().flush();
+    drop(std::io::stdout().flush());
+    drop(std::io::stderr().flush());
     // SAFETY: `_exit` ends this process immediately; nothing runs afterward.
     unsafe { libc::_exit(status) }
 }
@@ -197,8 +201,8 @@ fn run_in_child(
     let mut err = tempfile::tempfile().map_err(|error| format!("cannot capture stderr: {error}"))?;
     let null = File::open("/dev/null").map_err(|error| format!("cannot open /dev/null: {error}"))?;
     // Nothing the parent buffered may be written twice, once by each process.
-    let _ = std::io::stdout().flush();
-    let _ = std::io::stderr().flush();
+    drop(std::io::stdout().flush());
+    drop(std::io::stderr().flush());
     // SAFETY: the parent is single-threaded here (cases run serially), so the child may keep
     // running arbitrary Rust code after the fork. The child only redirects its three standard
     // descriptors and then diverges through `child`, which ends in `_exit`.

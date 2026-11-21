@@ -293,7 +293,7 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
     let mut failed = 0;
     for case in cases {
         let case_started = Instant::now();
-        let (status, phase, reason) = if let Some(outcome) = case.target.outcome.judged() {
+        let (status, phase, reason) = if case.target.outcome.judged().is_some() {
             let source = fs::read_to_string(&case.input);
             let first = source.as_ref().map(|source| {
                 reemit_faber(
@@ -336,7 +336,6 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
                     }
                 },
             };
-            let _ = outcome;
             let (status, reason) = if let Some(judged) = super::judge_reject_diagnostics(
                 case,
                 failure.is_none(),
