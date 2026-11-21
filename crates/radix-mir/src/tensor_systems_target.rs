@@ -249,7 +249,7 @@ pub const TENSOR_SYSTEMS_TARGET_ROWS: &[TensorSystemsTargetRow] = &[
         rank: TensorSystemsTargetRank::Rank2,
         layout: TensorSystemsTargetLayout::F32DeviceView,
         status: TensorSystemsTargetStatus::NativeSupport,
-        evidence: "crates/radix-mir-metal/src/lib.rs::metal_text_emits_tiled_matmul_kernel (Metal M-mat tiled-matmul lowering landed via commit 3da583286)",
+        evidence: "crates/radix-mir-metal/src/kir_test.rs::matrix_fragments_print_as_simdgroup_operations (Metal f32 8x8x8 KIR fragment body)",
     },
     TensorSystemsTargetRow {
         family: TensorOperationFloorFamily::Rank2MatMul,
