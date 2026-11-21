@@ -2480,8 +2480,8 @@ fn json_struct_decode_validates_ascii_and_character_fields() {
     );
 }
 
-/// A genus conversion reads its source through a map. A `value` root holding a scalar, and a
-/// nested genus field whose payload is another kind, take the conversion recovery; neither
+/// A genus conversion reads its source through a map. A `value` root holding a scalar or null,
+/// and a nested genus field whose payload is another kind, take the conversion recovery; neither
 /// payload is dereferenced as a map handle.
 #[test]
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
@@ -2526,8 +2526,8 @@ fn json_struct_decode_recovers_from_non_map_payloads() {
         }),
     ];
 
-    // Two parsed documents whose nested genus field carries a payload of another kind, then a
-    // `value` root that holds a scalar instead of an object.
+    // Two parsed documents whose nested genus field carries a payload of another kind, then
+    // `value` roots that hold a scalar and null instead of an object.
     let sources = [
         MirOperand::Constant(MirConstant::Bool(true)),
         MirOperand::Constant(MirConstant::Int(5)),
@@ -2615,6 +2615,32 @@ fn json_struct_decode_recovers_from_non_map_payloads() {
         vacuum,
     ));
 
+    // A null root has no payload and therefore no map handle to read either.
+    locals.push(local(8, parent));
+    statements.push(statement(MirStatementKind::RuntimeCall {
+        destination: Some(place(8)),
+        call: MirRuntimeCall {
+            intrinsic: MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty: value,
+                target_ty: parent,
+                params: Vec::new(),
+                recovery: Some(MirOperand::Place(place(1))),
+                struct_defaults: Vec::new(),
+            }),
+            args: vec![MirOperand::Constant(MirConstant::Nil)],
+            return_ty: parent,
+        },
+    }));
+    statements.push(nota(
+        MirOperand::Place(MirPlace {
+            base: MirPlaceBase::Local(MirLocalId(8)),
+            projections: vec![MirProjection::Field(nested), MirProjection::Field(amount)],
+        }),
+        vacuum,
+    ));
+
     program.functions[1].locals = locals;
     program.functions[1].blocks[0].statements.extend(statements);
 
@@ -2645,7 +2671,7 @@ fn json_struct_decode_recovers_from_non_map_payloads() {
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "3628800\n1.5\ntrue\n7\n7\n7\n",
+        "3628800\n1.5\ntrue\n7\n7\n7\n7\n",
     );
 }
 
