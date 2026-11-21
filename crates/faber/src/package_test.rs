@@ -10120,8 +10120,8 @@ locale = "en"
 
 @ kernel
 @ public
-fn linear<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → tensor<f32, [M, N]> {
-    return (x · w) + b
+fn square<size M, size N>(tensor<f32, [M, N]> x) → tensor<f32, [M, N]> {
+    return x ⊙ x
 }
 "#;
 
@@ -10134,9 +10134,7 @@ import from "./nn" nn
 
 fn main() → void {
     let _ x ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
-    let _ w ← [[1.0, 0.0], [0.0, 1.0]] ↦ tensor<f32, [2, 2]>
-    let _ b ← [[0.1, 0.1], [0.1, 0.1]] ↦ tensor<f32, [2, 2]>
-    let _ r ← nn.linear(x, w, b)
+    let _ r ← nn.square(x)
     print "ok"
 }
 "#;
@@ -10144,7 +10142,8 @@ fn main() → void {
 /// SGR-U2: `emit -t metal-text` on a `.fab` entry takes the merged-consumer
 /// lane — the same source the build branch compiles — instead of
 /// `radix-program::emit`, whose artifact plan has no `MirMetal` arm and reports
-/// the input as `package_target_unsupported`.
+/// the input as `package_target_unsupported`. The imported kernel prints as KIR
+/// Metal text, the form a Metal session compiles.
 #[cfg(feature = "mir-metal")]
 #[test]
 fn emit_metal_text_package_entry_emits_imported_kernel_msl() {
@@ -10261,8 +10260,8 @@ main {}
     let (config, _) = config_with_locale(Target::MirMetal, &entry, None, None).expect("config");
     let code = compile_package_metal_text(&config, &entry).expect("an i64 kernel emits");
     assert!(
-        code.contains("constant long* __restrict b0 [[buffer(0)]]"),
-        "{code}"
+        code.contains("device const long* b_b0 [[buffer(0)]]"),
+        "the KIR Metal text carries the i64 buffer in `long`:\n{code}"
     );
 }
 

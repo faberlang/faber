@@ -494,8 +494,8 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
 
     // `.fab` metal-text builds use the package lane. The interpreted
     // merged consumer instantiates library imports so concrete imported device
-    // registrations join the entry-role map before the probe; the single-file
-    // lane has no registrations and fails the empty-kernels gate.
+    // kernels join the device program KIR lowers; the single-file lane has no
+    // registrations and fails the empty-kernels gate.
     if is_package && target == Target::MirMetal {
         #[cfg(not(feature = "mir-metal"))]
         exit_target_feature_unavailable(Target::MirMetal);
@@ -2194,129 +2194,168 @@ pub fn compile_clif_package_input(input: &Path) -> CompileResult {
 ///
 /// Requires an absolute `input_path` and a `config` selecting `Target::MirMetal` with the desired
 /// reader locale and analysis policy. Uses interpreted package linking so imported concrete device
-/// instances join the merged program. Local entry roles come from explicit device-function
-/// metadata keyed by function identity, never name inference; imported roles are merged against
-/// the same validated MIR before emission. Functions without source identity or an entry role do
-/// not contribute a local role. Returns owned source only, discarding reflection metadata; an empty
-/// string has no special sentinel meaning in this adapter. This does not execute the program or
-/// write a finished artifact. Diagnostics are returned without rendering or process termination.
+/// instances join the merged program. The source is the KIR Metal library for the package's device
+/// kernels, printed by the same printer a Metal session compiles; it is not the retired
+/// MIR-to-Metal emitter's text. Kernels are lowered through the recipes KIR launches, so a kernel
+/// KIR does not take, or one the Metal requirement rows refuse, is named rather than silently
+/// omitted. Returns owned source only, discarding reflection metadata. This does not execute the
+/// program or write a finished artifact. Diagnostics are returned without rendering or process
+/// termination.
 ///
-/// The function exists even without backend integration so callers can handle unavailable targets
-/// through the same diagnostic result. Such a build returns `target_not_in_this_build` naming
-/// `config.target`; callers must supply the matching target rather than relying on a runtime check.
-/// The unused-variable allowance supports that feature-disabled implementation.
+/// The function exists even without the runner integration so callers can handle unavailable
+/// targets through the same diagnostic result. Such a build returns `target_not_in_this_build`
+/// naming `config.target`; callers must supply the matching target rather than relying on a
+/// runtime check. The unused-variable allowance supports that feature-disabled implementation.
 ///
 /// # Errors
 ///
-/// Returns package-analysis, MIR lowering/validation, conflicting entry-role, or emission-refusal
-/// diagnostics. Role-merge failures carry `issue`; emission refusals additionally carry `shape`,
-/// both located at `input_path`. A missing backend returns the target-gate diagnostic instead.
+/// Returns package-analysis, MIR lowering/validation, device-program construction, or
+/// emission-refusal diagnostics. A refused Metal requirement row carries
+/// `kernel_target_requirements_not_met`; a kernel no KIR recipe takes carries
+/// `E_DEVICE_UNSUPPORTED`, both located at `input_path`. A build without the KIR Metal route
+/// returns the target-gate diagnostic instead.
 #[allow(unused_variables)]
 pub fn compile_package_metal_text(
     config: &radix::module::Config,
     input_path: &Path,
 ) -> Result<String, Vec<radix::module::Diagnostic>> {
-    #[cfg(not(feature = "mir-metal"))]
+    // The runner feature carries the KIR lowering and device-program construction the Metal
+    // text is printed from.
+    #[cfg(not(feature = "run"))]
     {
         Err(vec![super::target_gate::target_not_in_this_build(
             config.target,
         )])
     }
-    #[cfg(feature = "mir-metal")]
+    #[cfg(feature = "run")]
     {
         radix::program::mir::with_interpreted_lowered_package_mir(
             config,
             input_path,
             &super::mir::faber_mir_seams(),
-            |lowered| -> Result<String, Vec<radix::module::Diagnostic>> {
-                // Entry-role merging uses source definition identities, while explicit metadata
-                // is keyed by the merged MIR function ID. Preserve that correspondence; names
-                // cannot distinguish imported registrations or synthetic functions reliably.
-                let mut local_entry_roles = radix::module::semantic::FxHashMap::default();
-                for function in &lowered.validated.program().functions {
-                    if let Some(source) = function.source
-                        && let Some(role) = lowered
-                            .device_function_metadata
-                            .get(&function.id)
-                            .and_then(radix_mir::device::MirDeviceFunctionMetadata::entry_role)
-                    {
-                        local_entry_roles.insert(source, role);
-                    }
-                }
-                let device_roles = radix_mir::device::merge_imported_entry_roles(
-                    local_entry_roles,
-                    &radix::program::mir::imported_entry_facts(lowered),
-                    lowered.validated.program(),
-                )
-                .map_err(|error| {
-                    vec![
-                        crate::package_diagnostic_error(error.message())
-                            .with_file(input_path.display().to_string())
-                            .with_arg("issue", error.issue()),
-                    ]
-                })?;
-                radix_mir_metal::emit_metal_text_probe_with_reflection_and_function_metadata(
-                    &device_roles,
-                    &lowered.device_function_metadata,
-                    &lowered.validated,
-                    &lowered.interner,
-                )
-                .map(|output| output.source)
-                .map_err(|error| {
-                    // Name the refused width's entry-source line beside the
-                    // probe's own message, mirroring the run route's refusal.
-                    let mut detail = None;
-                    let message = if error.issue == "kernel_target_requirements_not_met" {
-                        let shape = error.shape.clone();
-                        let location = lowered
-                            .validated
-                            .program()
-                            .functions
-                            .iter()
-                            .find(|function| {
-                                function
-                                    .name
-                                    .is_some_and(|name| lowered.interner.resolve(name) == shape)
-                            })
-                            .and_then(|function| {
-                                lowered
-                                    .device_function_metadata
-                                    .get(&function.id)
-                                    .and_then(|row| row.width_refusal)
-                            })
-                            .and_then(|refusal| {
-                                super::device::width_refusal_location(input_path, refusal)
-                                    .map(|at| (refusal.width.faber_marker(), at))
-                            });
-                        match location {
-                            Some((marker, at)) => {
-                                detail = Some(format!(
-                                    "the `{marker}` value it needs has no native Metal lane ({at})"
-                                ));
-                                format!("{} ({at})", error.message)
-                            }
-                            None => error.message.clone(),
-                        }
-                    } else {
-                        error.message.clone()
-                    };
-                    let mut diagnostic = crate::package_diagnostic_error(message)
-                        .with_file(input_path.display().to_string())
-                        .with_arg("issue", error.issue)
-                        .with_arg("shape", error.shape);
-                    for (name, value) in error.args {
-                        if name != "detail" || detail.is_none() {
-                            diagnostic = diagnostic.with_arg(name, value);
-                        }
-                    }
-                    if let Some(detail) = detail {
-                        diagnostic = diagnostic.with_arg("detail", detail);
-                    }
-                    vec![diagnostic]
-                })
-            },
+            |lowered| metal_text_kir_source(lowered, input_path),
         )?
     }
+}
+
+/// The KIR Metal library text for `lowered`'s device kernels.
+///
+/// The requirement rows stop a kernel Metal cannot carry before anything prints, and a kernel no
+/// KIR recipe takes is refused by name: Metal launches only through KIR, so there is no older body
+/// for a text artifact to carry.
+#[cfg(feature = "run")]
+fn metal_text_kir_source(
+    lowered: &radix::module::mir::LoweredMirUnit<'_>,
+    input_path: &Path,
+) -> Result<String, Vec<radix::module::Diagnostic>> {
+    let diag = |message: String| {
+        vec![crate::package_diagnostic_error(message).with_file(input_path.display().to_string())]
+    };
+    let Some((device, _, _, emissions)) = super::device::device_program_with_emissions(
+        &lowered.validated,
+        &lowered.interner,
+        &lowered.companions,
+        super::device::DEFAULT_TRAINING_STEPS,
+        &lowered.device_function_metadata,
+        // The Metal image's own plans: shared-input GEMV, resident transposes and a product or row
+        // operation split from the computation fused around it. Metal-text prints that program's
+        // KIR, not a differently planned one.
+        &radix_mir::device_program::DeviceProgramBuildOptions {
+            shared_input_gemv: true,
+            resident_transposes: true,
+            split_recipes: true,
+        },
+        None,
+    )?
+    else {
+        return Err(diag(
+            "metal-text requires at least one device kernel".to_owned(),
+        ));
+    };
+    // The Metal requirement rows refuse a kernel by name before printing, exactly as the run and
+    // image routes refuse it; a refused width names its entry-source line beside the message.
+    if let Some((id, reason)) = super::device::metal_refused_kernels(lowered)
+        .iter()
+        .find(|(id, _)| device.kernels.iter().any(|kernel| kernel.function == *id))
+    {
+        let located = lowered
+            .device_function_metadata
+            .get(id)
+            .and_then(|row| row.width_refusal)
+            .and_then(|refusal| super::device::width_refusal_location(input_path, refusal))
+            .map_or_else(|| reason.clone(), |at| format!("{reason} ({at})"));
+        let kernel = lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .find(|function| function.id == *id)
+            .and_then(|function| function.name)
+            .map_or_else(
+                || id.0.to_string(),
+                |name| lowered.interner.resolve(name).to_owned(),
+            );
+        return Err(vec![
+            crate::package_diagnostic_error(located.clone())
+                .with_file(input_path.display().to_string())
+                .with_arg("issue", super::device::TARGET_REQUIREMENTS_ISSUE)
+                .with_arg("target", "Metal")
+                .with_arg("kernel", kernel)
+                .with_arg("detail", located),
+        ]);
+    }
+    let emissions: std::collections::BTreeMap<String, radix_mir::KernelEmission> = device
+        .kernels
+        .iter()
+        .zip(emissions)
+        .map(|(unit, emission)| (unit.entry.clone(), emission))
+        .collect();
+    let target = radix_kir::Target::metal();
+    let Some(kir_device) = super::device::nominal_device(&target) else {
+        return Err(diag(
+            "the Metal KIR target has no nominal device".to_owned(),
+        ));
+    };
+    let mut sink = super::device::ModuleSink::default();
+    let mut units = super::device::kir_session_units(
+        super::device::KirProgram {
+            units: &device.kernels,
+            emissions: &emissions,
+            functions: &lowered.validated.program().functions,
+            validation: lowered.validated.validation(),
+            metadata: &lowered.device_function_metadata,
+        },
+        super::device::KirSelection {
+            determinism: radix_kir::Determinism::Bounded,
+            device: kir_device,
+            spanned: false,
+            gpu_library: None,
+        },
+        &mut sink,
+    )
+    .map_err(diag)?;
+    let owned: std::collections::BTreeSet<String> = device
+        .kernels
+        .iter()
+        .map(|unit| unit.entry.clone())
+        .collect();
+    super::device::refuse_unlaunched_kir_owned(&mut units, &device.kernels, &owned);
+    if let Some((_, reason)) = units.refused.first() {
+        return Err(vec![
+            crate::package_diagnostic_error(reason.clone())
+                .with_file(input_path.display().to_string())
+                .with_arg("issue", "E_DEVICE_UNSUPPORTED")
+                .with_arg("code", "E_DEVICE_UNSUPPORTED"),
+        ]);
+    }
+    let (modules, _) = sink.finish();
+    let mut text = String::new();
+    for module in modules {
+        let source = std::str::from_utf8(module.source())
+            .map_err(|_| diag("the Metal printer returned text that is not UTF-8".to_owned()))?;
+        text.push_str(source);
+    }
+    Ok(text)
 }
 
 /// Compile a path-backed package request and retain its diagnostic-message locale pack.

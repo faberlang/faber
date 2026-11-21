@@ -64,7 +64,7 @@ pub(crate) mod composite_plan;
 mod device;
 mod device_eligibility_report;
 #[cfg(all(feature = "run", feature = "device", feature = "device-runtime"))]
-/// Stable device KIR, target text and migration diffs (compile-time only).
+/// Stable device KIR and target text (compile-time only).
 pub mod device_kernels;
 mod dispatch;
 mod embedded_locale;
