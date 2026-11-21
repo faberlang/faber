@@ -11,7 +11,7 @@
 //! Collection does not check its own output against that manifest. Unknown declarations fail
 //! closed with one diagnostic each; missing declarations are not inferred during admission.
 //! These helpers do no I/O or capability probes. The catalogued `host:` spellings belong to
-//! `radix-mir-fmir`; actual host/provider behavior belongs to `radix-mir-runner` and its host.
+//! `radix-mir-fmir`; actual host/provider behavior belongs to `radix-mir-interpreter` and its host.
 
 use super::{
     BTreeSet, CliPackagePlan, Diagnostic, FmirPackageImage, Interner, LoweredMirUnit,

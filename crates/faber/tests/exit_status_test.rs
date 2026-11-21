@@ -91,11 +91,11 @@ fn source_with_error_diagnostics_exits_65_on_every_source_command() {
     let mut commands = vec![
         vec!["check", &bad],
         vec!["run", &bad],
-        // Tests run on the MIR interpreter, which `faber test` must be asked for by name.
-        vec!["test", "--device", "reference", &bad],
-        vec!["format", &bad],
+        vec!["test", &bad],
         vec!["verify", &bad],
     ];
+    #[cfg(feature = "hir-faber")]
+    commands.push(vec!["format", &bad]);
     // The rust-target legs need the private rust leaf: a build without it
     // (the public cut) refuses them with PKG001 before reading the source.
     #[cfg(feature = "hir-rust")]
@@ -123,7 +123,7 @@ fn package_source_errors_exit_65() {
         &["check"][..],
         &["build"][..],
         &["run"][..],
-        &["test", "--device", "reference"][..],
+        &["test"][..],
     ] {
         let mut args = command.to_vec();
         args.push(root);
@@ -190,7 +190,7 @@ fn bad_manifest_key_exits_78() {
         &["check"][..],
         &["build"][..],
         &["run"][..],
-        &["test", "--device", "reference"][..],
+        &["test"][..],
     ] {
         let mut args = command.to_vec();
         args.push(root);
@@ -424,7 +424,8 @@ fn successful_output_file_is_unchanged() {
     assert!(out.exists());
 }
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
+#[cfg(feature = "run")]
 #[test]
 fn run_statistics_write_failure_exits_73() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -435,7 +436,7 @@ fn run_statistics_write_failure_exits_73() {
     let (code, stderr) = faber(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         "--stats-file",
         &stats,
         root.to_str().expect("utf8"),
@@ -467,7 +468,7 @@ fn format_write_failure_exits_73_and_drift_exits_1() {
     assert_eq!(code, Some(CANT_CREATE), "{stderr}");
 }
 
-#[cfg(not(feature = "runner"))]
+#[cfg(not(feature = "run"))]
 #[test]
 fn runner_commands_without_the_runner_exit_69() {
     let dir = tempfile::tempdir().expect("scratch");

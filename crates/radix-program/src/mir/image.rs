@@ -23,18 +23,22 @@
 //! caught. `routes.rs` owns image file I/O and host/device route selection, including device
 //! execution outside this runner.
 
+#[cfg_attr(not(feature = "interpreter"), allow(unused_imports))]
 use super::{
     DefId, Diagnostic, FMIR_TARGET_NAME, FMIR_TEXT_TARGET_NAME, FmirBinaryImageFile,
     FmirDeviceSection, FmirImageError, FmirPackageImage, FmirPackageImageFormat,
     FmirTextCliSection, FmirTextImageFile, FmirTextProgramSection, FmirTextRuntimeSection,
     FmirTextSourcesSection, FmirTextToolchainSection, FmirTextTypesSection, HashMap, HashSet, Host,
     LoweredMirUnit, MirClosureEnvironment, MirProgram, MirSeams, MirType,
-    PACKAGE_MIR_ARTIFACT_VERSION, PackageRunStats, Path, PathBuf, PreparedPackageMir,
-    RunnerKernelPolicy, Symbol, TypeTable, TypeTableSnapshot, bind_fmir_text_runtime_cli,
-    check_fmir_runtime_requirements, decode_binary_image, decode_text_image, encode_binary_image,
-    encode_text_image, fnv64_hex, fs, mir_diag, mir_issue_diag, relative_or_display,
-    run_entry_with_process_exit, run_entry_with_stats_and_kernel_policy, runner_diagnostics,
-    source_identity,
+    PACKAGE_MIR_ARTIFACT_VERSION, PackageRunStats, Path, PathBuf, PreparedPackageMir, Symbol,
+    TypeTable, TypeTableSnapshot, bind_fmir_text_runtime_cli, check_fmir_runtime_requirements,
+    decode_binary_image, decode_text_image, encode_binary_image, encode_text_image, fnv64_hex, fs,
+    mir_diag, mir_issue_diag, relative_or_display, source_identity,
+};
+#[cfg(feature = "interpreter")]
+use super::{
+    RunnerKernelPolicy, run_entry_with_process_exit, run_entry_with_stats_and_kernel_policy,
+    runner_diagnostics,
 };
 
 /// Owned side tables needed to revalidate and interpret a source-built package image.
@@ -376,6 +380,7 @@ pub(super) fn fmir_package_image_from_lowered(
     })
 }
 
+#[cfg(feature = "interpreter")]
 /// Rebuild and validate an owned image, then run its explicit entry with the supplied host policy.
 /// Runtime CLI binding may read `Host::argumenta` and patch the program/interner before validation.
 /// The serialized entry name selects CLI patching; the runner independently locates its explicit
@@ -447,6 +452,7 @@ pub(super) fn run_fmir_package_image<H: Host + ?Sized>(
     Ok(())
 }
 
+#[cfg(feature = "interpreter")]
 /// Run an image with diagnostic statistics, preserving the distinction between setup and runtime.
 /// Uses the reconstruction, CLI binding, validation, host-effect, and kernel-policy contracts of
 /// `run_fmir_package_image`. Once the runner starts, `PackageRunStats::result` retains runtime
@@ -513,7 +519,7 @@ pub(super) fn run_fmir_package_image_with_stats<H: Host + ?Sized>(
         // Prefer the evaluated entry result over the serialized constant: a computed integer
         // exit expression is authoritative. Images with a unit-returning entry still need the
         // stored constant as their successful-exit fallback.
-        if let Some(radix_mir_runner::Value::Int(code)) = outcome.return_value {
+        if let Some(radix_mir_values::Value::Int(code)) = outcome.return_value {
             #[allow(clippy::cast_possible_truncation)]
             let exit_code = code as i32;
             host.exit(exit_code);
@@ -524,6 +530,7 @@ pub(super) fn run_fmir_package_image_with_stats<H: Host + ?Sized>(
     Ok(PackageRunStats {
         stats: outcome.stats,
         result,
+        timing: super::MirPreparationTiming::default(),
     })
 }
 

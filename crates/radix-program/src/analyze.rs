@@ -50,9 +50,11 @@ use std::time::{Duration, Instant};
 pub const PACKAGE_TEST_ANALYSIS_BUDGET: Duration = Duration::from_secs(30);
 
 use radix_module::diagnostics::Diagnostic;
+#[cfg(feature = "mir-clif")]
+use radix_module::driver::ProviderUnit;
 use radix_module::driver::{
     AnalyzeRequest, AnalyzedModule, CarriedProviderUnit, Config, ModuleImportContract,
-    PackageKernelTemplateAdmissions, ProviderUnit, ProviderUnitView, Session,
+    PackageKernelTemplateAdmissions, ProviderUnitView, Session,
     analyze_source_with_kernel_template_admissions,
 };
 use radix_module::lexer::{Interner, Span};
@@ -867,8 +869,8 @@ fn analyze_package_spec_with_deadline(
         // Import-reaching initializers need the linked package closure, which
         // the single-unit driver cannot evaluate here. Only the file session
         // defers to the package hook; provider emission uses the base session.
-        // Without `runner`, this package-level evaluation hook is unavailable.
-        #[cfg(feature = "runner")]
+        // Without the Cranelift JIT (`mir-clif`), this package-level evaluation hook is unavailable.
+        #[cfg(feature = "mir-clif")]
         let file_config = file_config.with_defer_imported_praefixum();
         let file_session = session.re_wrap(file_config);
         // A public kernel template can be demanded by a later importer even
@@ -989,9 +991,9 @@ fn analyze_package_spec_with_deadline(
             package: package_name.clone(),
             module_path: file.module_segments.clone(),
         };
-        // `allow(unused_mut)`: only the runner-gated deferred evaluation below
-        // re-extracts the interface, so builds without `runner` never reassign.
-        #[cfg_attr(not(feature = "runner"), allow(unused_mut))]
+        // `allow(unused_mut)`: only the JIT-gated deferred evaluation below
+        // re-extracts the interface, so builds without `mir-clif` never reassign.
+        #[cfg_attr(not(feature = "mir-clif"), allow(unused_mut))]
         let mut file_interface = match crate::file_interface::extract_file_interface_with_identity(
             &analysis,
             &export_names,
@@ -1026,7 +1028,7 @@ fn analyze_package_spec_with_deadline(
         // Closure cloning/linking is paid per site only for modules that defer.
         // If many deferred sites make this costly, measure whether sharing one
         // link per module is worthwhile before widening the cache lifetime.
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "mir-clif")]
         if file_session.config.target != radix_module::codegen::Target::HirFaber
             && holds_deferred_praefixum(&analysis)
         {
@@ -1189,7 +1191,7 @@ fn analyze_package_spec_with_deadline(
 /// The package hook uses this after driver analysis to detect deferred work.
 /// This is not a cycle diagnostic: an ordering error returns `false`, just like
 /// an empty site list; the earlier analysis is responsible for rejecting cycles.
-#[cfg(feature = "runner")]
+#[cfg(feature = "mir-clif")]
 pub(crate) fn holds_deferred_praefixum(analysis: &AnalyzedModule) -> bool {
     radix_module::semantic::passes::praefixum::evaluation_order(&analysis.hir, &analysis.types)
         .is_ok_and(|sites| !sites.is_empty())
@@ -1201,7 +1203,7 @@ pub(crate) fn holds_deferred_praefixum(analysis: &AnalyzedModule) -> bool {
 /// providers together, using the same provider shape as `provider_unit_for_target`.
 /// Other application-only fields are discarded. Sharing the already-folded
 /// analysis avoids a provider re-analysis that lacks the package evaluation hook.
-#[cfg(feature = "runner")]
+#[cfg(feature = "mir-clif")]
 fn carried_provider_unit_from_evaluated(analysis: AnalyzedModule) -> CarriedProviderUnit {
     let AnalyzedModule {
         hir,

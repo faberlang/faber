@@ -932,8 +932,8 @@ fn resident_transposed_view_rides_its_product_as_one_subchain() {
             plain.subchains.as_slice(),
             [first, second]
                 if matches!(first.plan, CollectionKernelPlan::Transpose(_))
-                    && matches!(&second.plan, CollectionKernelPlan::TiledMatMul(plan)
-                        if !plan.right_transposed)
+                    && matches!(&second.plan, CollectionKernelPlan::TiledMatMul(matmul_plan)
+                        if !matmul_plan.right_transposed)
         ),
         "{:?}",
         plain.subchains
@@ -953,14 +953,14 @@ fn resident_transposed_view_rides_its_product_as_one_subchain() {
     );
     let subchain = &decomposition.subchains[0];
     assert_eq!(subchain.statements, vec![0, 1, 2]);
-    let CollectionKernelPlan::TiledMatMul(plan) = &subchain.plan else {
+    let CollectionKernelPlan::TiledMatMul(matmul_plan) = &subchain.plan else {
         panic!("the product carries the recipe, got {:?}", subchain.plan);
     };
     assert!(
-        plan.right_transposed,
+        matmul_plan.right_transposed,
         "the product reads its right operand out-major"
     );
-    assert_eq!((plan.m, plan.k, plan.n), (8, 16, 4));
+    assert_eq!((matmul_plan.m, matmul_plan.k, matmul_plan.n), (8, 16, 4));
 }
 
 #[test]
@@ -968,7 +968,10 @@ fn transposed_view_read_twice_keeps_its_own_transpose_recipe() {
     let mut types = TypeTable::new();
     let function = resident_transpose_function(&mut types, true);
     let validation = MirValidationContext::new(&types);
-    assert!(crate::resident_transpose::resident_transposes(&function, &validation).is_empty());
+    assert_eq!(
+        crate::resident_transpose::resident_transposes(&function, &validation),
+        Vec::new()
+    );
     let decomposition = decompose_kernel_function_with_options(
         &function,
         &validation,
@@ -3772,6 +3775,125 @@ fn a_returned_output_parameter_keeps_the_return_form_surface() {
         .expect("a returned output parameter decomposes");
     assert_eq!(decomposition.subchains[1].output_param, None);
     assert_eq!(decomposition.subchains[1].outputs, vec![MirLocalId(4)]);
+}
+
+const NO_RESIDENT_TRANSPOSES: bool = false;
+
+fn split_decomposition(
+    function: &MirFunction,
+    types: &TypeTable,
+) -> Result<KernelDecomposition, crate::device_program_plans::PlanMappingError> {
+    let validation = MirValidationContext::new(types);
+    decompose_kernel_function_split(
+        function,
+        &validation,
+        crate::abi::DEFAULT_STORAGE_BUFFER_LIMIT,
+        NO_RESIDENT_TRANSPOSES,
+        true,
+    )
+}
+
+#[test]
+fn split_recipes_give_a_product_its_own_group_between_its_prefix_and_epilogue() {
+    // `t = add(x, y); m = matmul(t, w); r = mul(m, s)`: one fused group unsplit; split, the
+    // prefix, the product and the epilogue are three groups, each reading the one before.
+    let mut types = TypeTable::new();
+    let function = interleaved_add_matmul_mul_function(&mut types);
+    let decomposition = split_decomposition(&function, &types).expect("the body splits");
+    assert_eq!(decomposition.subchains.len(), 3, "{:?}", decomposition.subchains);
+    let [prefix, product, epilogue] = decomposition.subchains.as_slice() else {
+        unreachable!()
+    };
+    assert!(matches!(prefix.plan, CollectionKernelPlan::Elementwise));
+    assert_eq!(prefix.statements, vec![0]);
+    assert!(matches!(product.plan, CollectionKernelPlan::TiledMatMul(_)));
+    assert_eq!(product.statements, vec![1]);
+    assert_eq!(product.consumes, vec![0]);
+    assert_eq!(product.outputs, vec![MirLocalId(4)]);
+    assert!(matches!(epilogue.plan, CollectionKernelPlan::Elementwise));
+    assert_eq!(epilogue.statements, vec![2]);
+    assert_eq!(epilogue.consumes, vec![1]);
+    assert_eq!(epilogue.outputs, vec![MirLocalId(6)]);
+}
+
+#[test]
+fn split_recipes_leave_a_bare_product_and_a_bare_softmax_whole() {
+    let mut types = TypeTable::new();
+    for function in [
+        matmul_vjp_function(&mut types),
+        softmax_function(&mut types),
+    ] {
+        let plain = decompose_kernel_function(&function, &MirValidationContext::new(&types))
+            .expect("plain decomposition");
+        let split = split_decomposition(&function, &types).expect("split decomposition");
+        assert_eq!(plain.subchains, split.subchains);
+    }
+}
+
+#[test]
+fn split_recipes_cut_the_computation_after_a_row_operation() {
+    // `s = softmax(x); r = mul(s, y)`.
+    let mut types = TypeTable::new();
+    let r2 = rank2_tensor_ty(&mut types, [4, 4]);
+    let function = device_function(
+        &[(0, r2), (1, r2)],
+        vec![
+            collection_statement(MirCollectionOp::TensorSoftmax, &[0], 2, r2),
+            collection_statement(MirCollectionOp::TensorMul, &[2, 1], 3, r2),
+        ],
+        Some(3),
+        r2,
+    );
+    let plain = decompose_kernel_function(&function, &MirValidationContext::new(&types))
+        .expect("plain decomposition");
+    assert_eq!(plain.subchains.len(), 1);
+    let decomposition = split_decomposition(&function, &types).expect("the body splits");
+    assert_eq!(decomposition.subchains.len(), 2, "{:?}", decomposition.subchains);
+    assert!(matches!(
+        decomposition.subchains[0].plan,
+        CollectionKernelPlan::RowSoftmax(_)
+    ));
+    assert_eq!(decomposition.subchains[0].statements, vec![0]);
+    assert!(matches!(
+        decomposition.subchains[1].plan,
+        CollectionKernelPlan::Elementwise
+    ));
+    assert_eq!(decomposition.subchains[1].consumes, vec![0]);
+}
+
+#[test]
+fn split_recipes_keep_the_prefix_of_a_row_operation() {
+    // `s = add(x, mask); r = softmax(s)`: the additive mask is part of the softmax's plan.
+    let mut types = TypeTable::new();
+    let r2 = rank2_tensor_ty(&mut types, [4, 4]);
+    let function = device_function(
+        &[(0, r2), (1, r2)],
+        vec![
+            collection_statement(MirCollectionOp::TensorAdd, &[0, 1], 2, r2),
+            collection_statement(MirCollectionOp::TensorSoftmax, &[2], 3, r2),
+        ],
+        Some(3),
+        r2,
+    );
+    let decomposition = split_decomposition(&function, &types).expect("the body splits");
+    assert_eq!(decomposition.subchains.len(), 1, "{:?}", decomposition.subchains);
+}
+
+#[test]
+fn matching_decomposition_follows_the_program_kernel_count() {
+    let mut types = TypeTable::new();
+    let function = interleaved_add_matmul_mul_function(&mut types);
+    let validation = MirValidationContext::new(&types);
+    let limit = crate::abi::DEFAULT_STORAGE_BUFFER_LIMIT;
+    let count = |kernels| {
+        decompose_kernel_function_matching(&function, &validation, limit, false, kernels)
+            .expect("decomposes")
+            .subchains
+            .len()
+    };
+    assert_eq!(count(1), 1, "a fused program keeps the plain grouping");
+    assert_eq!(count(3), 3, "a split program gets the split grouping");
+    assert_eq!(count(2), 1, "a count neither grouping has keeps the plain one");
 }
 
 #[path = "kernel_decomposition/range_test.rs"]

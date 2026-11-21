@@ -270,7 +270,7 @@ fn run_arg_extremum(jit: &LaneKernelJit, values: &[f32]) -> i32 {
     output
 }
 
-/// Reference fold used by `--device reference`: first tie wins; a number
+/// Reference fold used by `--device interpreter`: first tie wins; a number
 /// replaces a NaN score, while a NaN candidate never replaces a number.
 fn reference_index(values: &[f32], maximum: bool) -> i32 {
     let mut winner = 0;

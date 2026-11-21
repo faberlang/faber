@@ -61,6 +61,7 @@ pub(crate) use jit::jit_libcall_symbols;
 mod call;
 mod conversation;
 mod lift;
+pub(crate) mod matrix;
 mod operand;
 mod option;
 mod place;
@@ -70,14 +71,17 @@ mod store;
 mod wide;
 /// Shared conversion classification implemented in `lower/convert.rs`.
 pub(crate) use convert::{
-    byte_element, bytes_tensor_conversion, bytes_u64_read, flat_tensor_conversion, member_tests,
-    numeric_conversion, sequence_conversion, tensor_array_conversion, u64_to_trapping_int,
+    byte_element, bytes_tensor_conversion, bytes_u64_read, dynamic_collection_conversion,
+    flat_tensor_conversion, member_tests, numeric_conversion, numeric_tensor_retag,
+    optional_numeric_conversion, sequence_conversion, tensor_array_conversion,
+    tensor_bytes_conversion, tensor_float_conversion, tensor_identity_conversion,
+    tensor_integer_store, tensor_representation_conversion, u64_to_trapping_int,
     wrapping_u64_to_u64,
 };
 /// Entry-surface selection implemented in `lower/jit.rs`.
 pub(crate) use jit::EntryMode;
 /// Host assembly and finalized-image APIs implemented in `lower/jit.rs`.
-pub use jit::{JitProgram, lower_program, lower_program_jit};
+pub use jit::{JitProgram, lower_program, lower_program_jit, lower_program_jit_value};
 
 /// First lowering/dependency refusal; partial output must be discarded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,6 +96,11 @@ impl Decline {
         Self {
             shape: shape.into(),
         }
+    }
+
+    /// A valid feature this host has not implemented yet; do not emit diagnostics.
+    pub(crate) fn not_yet(shape: impl Into<String>) -> Self {
+        Self::new(shape)
     }
 }
 
@@ -114,6 +123,8 @@ pub struct StructMeta {
     pub fields: FxHashMap<radix_hir::DefId, FxHashMap<radix_lexer::Symbol, MirType>>,
     /// Declaration-ordered generic parameters for applied struct field substitution.
     pub type_params: FxHashMap<radix_hir::DefId, Vec<radix_lexer::Symbol>>,
+    /// Declaration-ordered generic parameters for applied enum variant field substitution.
+    pub enum_type_params: FxHashMap<radix_hir::DefId, Vec<radix_lexer::Symbol>>,
     /// Display names by definition ID; absent names use `def` plus the numeric ID.
     pub names: FxHashMap<radix_hir::DefId, String>,
     /// JSON field keys by definition ID, including name overrides; a struct with no entry (or a
@@ -124,7 +135,9 @@ pub struct StructMeta {
     /// Optional types by function/zero-based parameter index. Absence retains the declared type;
     /// presence makes the parameter cross and live as that optional box.
     pub optional_params: FxHashMap<(MirFunctionId, usize), MirType>,
-    /// MIR handler routes to refuse: native conversations cannot dispatch them.
+    /// MIR handler routes for which a native handler body was resolved.
+    pub handler_targets: FxHashMap<String, MirFunctionId>,
+    /// MIR handler routes to refuse when no native handler body was resolved.
     pub handler_routes: FxHashSet<String>,
     /// Capture layouts by program-local environment ID; required by closure operations.
     pub environments: FxHashMap<MirClosureEnvironmentId, MirClosureEnvironment>,
@@ -145,6 +158,10 @@ pub struct ProgramInput<'a> {
     pub entry: Option<MirFunctionId>,
     /// True/false/none/tuple display words, installed by the entry shim.
     pub tokens: [String; 4],
+    /// The program's generated `--help` text, without a trailing newline. When present the
+    /// process-mode entry shim asks the runtime to print it for a help request and returns
+    /// status zero without running the entry. `None` leaves the entry unconditional.
+    pub cli_help: Option<String>,
     /// Device-session route: dispatch targets lower to the bridge's device-call symbol
     /// and are never emitted as host functions. `None` lowers the program device-free;
     /// the embedder must then have installed the [`crate::abi::device`] symbols for any
@@ -163,11 +180,11 @@ pub(crate) enum Rep {
     Bool,
     /// Zero-extended raw pattern in `i64`.
     Bits(BitsWidth),
-    /// Tagged list; whole-vector stores copy this carrier.
+    /// Tagged list; whole-vector and whole-matrix stores copy this carrier.
     List,
     /// Record/environment handle.
     Record,
-    /// Runtime map handle with tagged keys and values.
+    /// Runtime map/ledger handle with tagged keys and values.
     Map,
     /// Map-backed set handle with unused values.
     Set,
@@ -259,10 +276,12 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         | Type::BoundedAscii { .. } => Ok(Rep::Text),
         Type::Bits(width) => Ok(Rep::Bits(*width)),
         Type::Struct(_) | Type::Enum(_) | Type::Interface(_) => Ok(Rep::Record),
-        Type::Applied(base, _) if matches!(resolve(table, *base), Type::Struct(_)) => {
+        Type::Applied(base, _)
+            if matches!(resolve(table, *base), Type::Struct(_) | Type::Enum(_)) =>
+        {
             Ok(Rep::Record)
         }
-        Type::Map(key, value) => {
+        Type::Map(key, value) | Type::Ledger(key, value) => {
             rep_of(table, MirType::semantic(*key))?;
             rep_of(table, MirType::semantic(*value))?;
             Ok(Rep::Map)
@@ -287,22 +306,28 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::Union(members) => union_rep(table, members),
         Type::Option(inner) => {
             if matches!(resolve(table, *inner), Type::Option(_)) {
-                return Err(Decline::new("nested optional value"));
+                return Err(Decline::not_yet("nested optional value"));
             }
             rep_of(table, MirType::semantic(*inner))?;
             Ok(Rep::Opt)
         }
-        Type::Vector(element, _)
+        Type::Matrix(element, _)
+        | Type::Vector(element, _)
         | Type::Array(element)
         | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. }
         | Type::Cursor(element)
-        | Type::Queue(element) => {
+        | Type::AsyncCursor(element, _)
+        | Type::Queue(element)
+        | Type::Stack(element)
+        | Type::BoundedQueue { element, .. }
+        | Type::BoundedStack { element, .. } => {
             rep_of(table, MirType::semantic(*element))?;
             Ok(Rep::List)
         }
         Type::Intervallum(element, _) => match resolve(table, *element) {
             Type::Primitive(Primitive::Numerus) => Ok(Rep::Tuple),
-            _ => Err(Decline::new("interval of non-integers")),
+            _ => Err(Decline::not_yet("interval of non-integers")),
         },
         Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
             convert::byte_element(table).ok_or_else(|| Decline::new("byte buffer element"))?;
@@ -312,7 +337,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         Type::Ref(SemanticMutability::Mutable, inner) => {
             match rep_of(table, MirType::semantic(*inner))? {
                 rep @ (Rep::List | Rep::Record | Rep::Map | Rep::Set) => Ok(rep),
-                _ => Err(Decline::new("reference value")),
+                _ => Err(Decline::not_yet("reference value")),
             }
         }
         // Async calls complete eagerly; promises and read-only borrows carry their payload.
@@ -322,6 +347,18 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         ) => Ok(Rep::Opt),
         Type::Primitive(Primitive::Instans) | Type::SizedInstans(_) => Ok(Rep::Ins),
         Type::Primitive(Primitive::Vacuum | Primitive::Numquam) => Ok(Rep::Unit),
+        Type::RangedInt { width, lo, hi, .. }
+            if width.integer_range().is_some()
+                && i64::try_from(*lo).is_ok()
+                && i64::try_from(*hi).is_ok()
+                && hi
+                    .checked_sub(*lo)
+                    .and_then(|span| span.checked_add(1))
+                    .and_then(|span| i64::try_from(span).ok())
+                    .is_some() =>
+        {
+            Ok(Rep::Int)
+        }
         Type::SizedNumeric(Primitive::Numerus, width) => match width {
             NumericWidth::I8
             | NumericWidth::I16
@@ -333,7 +370,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             | NumericWidth::U64 => Ok(Rep::Int),
             NumericWidth::D64 => Ok(Rep::Dec),
             NumericWidth::Inf => Ok(Rep::Inf),
-            _ => Err(Decline::new("sized integer value")),
+            _ => Err(Decline::not_yet("sized integer value")),
         },
         Type::ModularWord(NumericWidth::Inf) | Type::SaturatingWord(NumericWidth::Inf) => {
             Ok(Rep::Inf)
@@ -344,19 +381,21 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             Ok(Rep::Int)
         }
         Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => Ok(Rep::Float),
-        Type::SizedNumeric(Primitive::Fractus, _) => Err(Decline::new("narrow float value")),
+        Type::PolicyFloat(_, width) if width.is_float() => Ok(Rep::Float),
+        Type::SizedNumeric(Primitive::Fractus, _) => Err(Decline::not_yet("narrow float value")),
         // A scalar tensor is a bridge registry handle; the element selects the storage
         // kind both the creation call and the bridge agree on (BF16 stays boxed). A vector element whose lanes
         // are one dense scalar is also a bridge handle: the storage keeps boxed vectors, as
-        // the interpreter's construction does. Matrix, sparse and atomic device values have
-        // no bridge carrier and keep falling through.
+        // the interpreter's construction does. Sparse tensors use the same scalar-cell
+        // carrier as the runner; atomic values keep falling through.
         Type::Tensor(element, _)
             if tensor_kind_code(table, *element).is_some()
                 || dense_vector_lanes(table, *element).is_some() =>
         {
             Ok(Rep::Tensor)
         }
-        _ => Err(Decline::new("non-scalar value")),
+        Type::Sparsa(element, _) if tensor_kind_code(table, *element).is_some() => Ok(Rep::Tensor),
+        _ => Err(Decline::not_yet("non-scalar value")),
     }
 }
 
@@ -384,10 +423,20 @@ pub(crate) fn dense_vector_lanes(table: &TypeTable, element: TypeId) -> Option<(
 
 /// Bridge storage code for a scalar tensor element. BF16 has no typed dense backing:
 /// its already-rounded float cells stay boxed and the device codec supplies two-byte cells.
+/// Text cells also stay boxed, preserving their owned strings across the bridge.
 /// Keep this separate from `dense_kind_code`, particularly for byte decoding, where pretending
 /// BF16 is F32 or F64 would silently consume the wrong number of bytes.
 pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
     match resolve(table, element) {
+        Type::Primitive(Primitive::Textus) => Some(abi::device::TENSOR_KIND_TEXT),
+        // Signed narrow cells are range-checked at MIR stores; keep the sign-extended
+        // integer carrier so reductions can widen every term before accumulating.
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8 | NumericWidth::I16) => {
+            Some(abi::device::DENSE_KIND_I64)
+        }
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U16) => {
+            Some(abi::device::TENSOR_KIND_U16)
+        }
         Type::SizedNumeric(Primitive::Fractus, NumericWidth::BF16) => {
             Some(abi::device::TENSOR_KIND_BF16)
         }
@@ -449,7 +498,8 @@ pub(crate) fn dense_kind_code(table: &TypeTable, element: TypeId) -> Option<i64>
 fn rounds_f32(table: &TypeTable, ty: MirType) -> bool {
     matches!(
         resolve(table, ty.semantic_id()),
-        Type::SizedNumeric(Primitive::Fractus, width) if *width != NumericWidth::F64
+        Type::SizedNumeric(Primitive::Fractus, width) | Type::PolicyFloat(_, width)
+            if *width != NumericWidth::F64
     )
 }
 
@@ -464,7 +514,7 @@ fn union_rep(table: &TypeTable, members: &[TypeId]) -> Lowered<Rep> {
                 | Type::Bits(_)
                 | Type::Union(_)
         ) {
-            return Err(Decline::new("union member"));
+            return Err(Decline::not_yet("union member"));
         }
         rep_of(table, MirType::semantic(*member))?;
     }
@@ -474,7 +524,7 @@ fn union_rep(table: &TypeTable, members: &[TypeId]) -> Lowered<Rep> {
 /// Refuse generic/async/generator signatures or unsupported components.
 fn function_rep(table: &TypeTable, signature: &radix_types::FuncSig) -> Lowered<Rep> {
     if !signature.type_params.is_empty() || signature.is_async || signature.is_generator {
-        return Err(Decline::new("function value"));
+        return Err(Decline::not_yet("function value"));
     }
     for param in &signature.params {
         rep_of(table, MirType::semantic(param_value_type(table, param.ty)))?;
@@ -513,6 +563,9 @@ struct ModuleState<'a> {
     texts: FxHashMap<Vec<u8>, DataId>,
     shims: FxHashMap<MirFunctionId, FuncId>,
     pending_shims: Vec<MirFunctionId>,
+    /// Functions deliberately exposed as runtime-callable entry points (entry shims, not the
+    /// code pointers stored inside Faber function-value objects).
+    runtime_addresses: FxHashSet<FuncId>,
     sermo_handles: FxHashSet<TypeId>,
     /// Which functions pass an exact `u64` across a call as its pattern.
     patterns: PatternFacts,
@@ -524,7 +577,7 @@ struct ModuleState<'a> {
 /// # Errors
 ///
 /// Returns `Decline` on unsupported shapes, missing/parameterized entry, Cranelift errors or
-/// non-local multi-return ABI. No rollback or repeated validation.
+/// a multi-return ABI crossing a runtime boundary. No rollback or repeated validation.
 ///
 /// # Panics
 ///
@@ -546,6 +599,7 @@ pub(super) fn lower_module(
         texts: FxHashMap::default(),
         shims: FxHashMap::default(),
         pending_shims: Vec::new(),
+        runtime_addresses: FxHashSet::default(),
         sermo_handles: conversation::sermo_handle_types(input.program),
         patterns: PatternFacts::of_program(input.types, input.program),
     };
@@ -559,7 +613,7 @@ pub(super) fn lower_module(
                 .find(|function| function.id == id)
                 .ok_or_else(|| Decline::new("missing entry function"))?;
             if !entry_function.params.is_empty() {
-                return Err(Decline::new("entry with parameters"));
+                return Err(Decline::not_yet("entry with parameters"));
             }
             Some(state.function_id(id)?)
         }
@@ -581,15 +635,23 @@ pub(super) fn lower_module(
         }
     }
     let incipit = entry_shims::define_entry_shims(&mut state, entry, mode)?;
-    check_runtime_boundary(state.module)?;
+    check_runtime_boundary(state.module, &state.runtime_addresses)?;
     Ok(incipit)
 }
 
-fn check_runtime_boundary(module: &dyn Module) -> Result<(), Decline> {
+fn check_runtime_boundary(
+    module: &dyn Module,
+    runtime_addresses: &FxHashSet<FuncId>,
+) -> Result<(), Decline> {
     // Imported and exported functions cross a runtime ABI that does not support multiple returns.
+    // Local functions are unrestricted unless deliberately exposed as runtime-callable entry
+    // points; merely storing their code pointer inside an opaque Faber function value does not
+    // make the runtime invoke them.
     for (id, declaration) in module.declarations().get_functions() {
-        if declaration.linkage != Linkage::Local && declaration.signature.returns.len() > 1 {
-            return Err(Decline::new(format!(
+        let crosses_runtime =
+            declaration.linkage != Linkage::Local || runtime_addresses.contains(&id);
+        if crosses_runtime && declaration.signature.returns.len() > 1 {
+            return Err(Decline::not_yet(format!(
                 "runtime boundary multi-return {}",
                 declaration.linkage_name(id)
             )));
@@ -676,12 +738,16 @@ struct FunctionLower<'f, 'a> {
     arena: Option<Value>,
     collector: Option<Value>,
     function_kind: FunctionKind,
+    /// Static conversation route → handler function IDs known to this function.
+    sermo_handlers: FxHashMap<Slot, MirFunctionId>,
     /// Slots physically holding shared-cell lists rather than their semantic content.
     cells: handroll::FxHashSet<Slot>,
     /// Next scratch temp ID, maintained above declared temps by `closure.rs`.
     scratch_floor: u32,
     pointer_params: Vec<(Slot, Variable)>,
     wide_slots: handroll::FxHashSet<Slot>,
+    /// Slots whose exact arithmetic is observed only by a fixed-width wrapping store.
+    wrapping_temps: FxHashMap<MirTempId, NumericWidth>,
     /// Whether this function's `b64 ↦ u64` conversions keep an exact flow (see
     /// `wide::bit_pattern_flow`); false declines them.
     bit_pattern_ok: bool,
@@ -689,6 +755,8 @@ struct FunctionLower<'f, 'a> {
     pattern_slots: handroll::FxHashSet<Slot>,
     /// Parameters that take an exact `u64` as its pattern and are zero-extended at each read.
     pattern_params: handroll::FxHashSet<MirLocalId>,
+    /// Mutable-reference `u64` parameters cannot use a widened local carrier.
+    mutable_u64_params: handroll::FxHashSet<MirLocalId>,
     /// Optional-parameter locals (a bare `optional` slot some call passes none), by their
     /// declared plain type. The slot holds an optional box; an ordinary read unwraps it.
     optional_param_locals: FxHashMap<MirLocalId, MirType>,
@@ -696,9 +764,9 @@ struct FunctionLower<'f, 'a> {
     raw_optional_read: bool,
     /// Whether this function returns an exact `u64` as its pattern.
     pattern_return: bool,
-    narrow: handroll::FxHashSet<Value>,
-    /// Unsigned constants beyond `i64`; narrowing declines rather than emitting a trap.
+    /// Unsigned constants beyond `i64`; invalid direct parameter writebacks still refuse.
     huge: handroll::FxHashSet<Value>,
+    narrow: handroll::FxHashSet<Value>,
     /// Recovery-temp to detached-root map; conversion failure adds the missing CFG edge.
     recovery_regions: handroll::FxHashMap<MirTempId, MirBlockId>,
     /// Tensor-typed slots in declaration order. A bridged tensor is freed once no frame names it,
@@ -713,6 +781,8 @@ struct FunctionLower<'f, 'a> {
     block_tensors: Vec<Value>,
     /// Error text returned by the latest shape obligation; consumed by an adjacent `TryCall`.
     pending_shape_error: Option<Value>,
+    /// Handled-block routing state of a function that opens an omnia device block.
+    device_blocks: Option<device::DeviceBlocks>,
 }
 
 /// The shadow-stack frame through which generated code publishes the tensors it holds and the
@@ -746,7 +816,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
         .get(&function.id)
         .ok_or_else(|| Decline::new("function not declared"))?;
     if function.is_generator && function.error_ty.is_some() {
-        return Err(Decline::new("failable generator function"));
+        return Err(Decline::not_yet("failable generator function"));
     }
     let ret_rep = rep_of(state.input.types, function.return_ty)?;
     let return_rounding =
@@ -769,6 +839,15 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             ErrorChannel::Other
         }
     });
+    let wrapping_temps = radix_mir::wrapping_store_regions(function, state.input.types)
+        .into_iter()
+        .flat_map(|region| {
+            region
+                .temps
+                .into_iter()
+                .map(move |temp| (temp, region.width))
+        })
+        .collect();
     let mut context = state.module.make_context();
     context.func.signature = signature;
     let mut builder_context = FunctionBuilderContext::new();
@@ -787,6 +866,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             values: FxHashMap::default(),
             refs: FxHashMap::default(),
             function_refs: FxHashMap::default(),
+            sermo_handlers: FxHashMap::default(),
             collector: None,
             function_kind: if function.is_generator {
                 FunctionKind::Generator
@@ -797,9 +877,11 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             scratch_floor: 0,
             pointer_params: Vec::new(),
             wide_slots: handroll::FxHashSet::default(),
+            wrapping_temps,
             bit_pattern_ok: false,
             pattern_slots: handroll::FxHashSet::default(),
             pattern_params: handroll::FxHashSet::default(),
+            mutable_u64_params: handroll::FxHashSet::default(),
             optional_param_locals: FxHashMap::default(),
             raw_optional_read: false,
             pattern_return: false,
@@ -812,6 +894,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             roots: None,
             block_tensors: Vec::new(),
             pending_shape_error: None,
+            device_blocks: None,
         };
         lower.run(function)?;
         lower.builder.seal_all_blocks();
@@ -846,6 +929,8 @@ impl FunctionLower<'_, '_> {
         self.builder.append_block_params_for_function_params(entry);
         self.builder.switch_to_block(entry);
         self.arena = Some(self.builder.block_params(entry)[0]);
+        self.call_runtime(&abi::CALL_ENTER, &[])?;
+        self.begin_device_blocks(function)?;
 
         let environment = self.state.closure_environment(function.id);
         self.declare_function_slots(function, environment.as_ref())?;
@@ -869,7 +954,9 @@ impl FunctionLower<'_, '_> {
             for (index, statement) in block.statements.iter().enumerate() {
                 // MIR inserts result temps even for fill statements. Use the same exhaustive
                 // result-use query as the interpreter before choosing mutation versus copy.
-                if radix_mir::result_use::tensor_fill_result_is_dropped(statement, block, index) {
+                if radix_mir::result_use::tensor_fill_result_is_dropped(
+                    statement, function, block.id, index,
+                ) {
                     let mut dropped = statement.clone();
                     if let MirStatementKind::RuntimeCall { destination, .. } = &mut dropped.kind {
                         *destination = None;
@@ -884,14 +971,49 @@ impl FunctionLower<'_, '_> {
         self.finish_tensor_roots()
     }
 
-    /// Record before fitting storage; copy vectors, unbox proven union reads.
+    /// Record before fitting storage; copy register aggregates, unbox proven union reads.
     fn assign(&mut self, place: &MirPlace, value: &MirValue) -> Lowered<()> {
-        let target_rep = rep_of(self.state.input.types, self.place_type(place)?)?;
+        let target_ty = self.place_type(place)?;
+        let target_rep = rep_of(self.state.input.types, target_ty)?;
+        // Typed zero matrix initializers arrive as a retyped nested list operand,
+        // not an explicit conversion. Normalize that boundary before storing its carrier.
+        if place.projections.is_empty()
+            && matches!(
+                resolve(self.state.input.types, target_ty.semantic_id()),
+                Type::Matrix(..)
+            )
+            && let MirValueKind::Operand(argument) = &value.kind
+            && let Ok(source_ty) = self.operand_type(argument)
+            && matrix::matrix_conversion(
+                self.state.input.types,
+                source_ty.semantic_id(),
+                target_ty.semantic_id(),
+            )
+        {
+            let conversion = MirConversion {
+                store: None,
+                flavor: radix_mir::MirConversionFlavor::Runtime,
+                source_ty,
+                target_ty,
+                params: Vec::new(),
+                recovery: None,
+                struct_defaults: Vec::new(),
+            };
+            self.matrix_convert(place, &conversion, argument)?;
+            let (variable, rep) = self.place_slot(place)?;
+            let computed = self.builder.use_var(variable);
+            self.values.insert(value.id, (Some(computed), rep));
+            return Ok(());
+        }
+        let wrapping_reduction = match place.base {
+            MirPlaceBase::Temp(id) => self.wrapping_temps.get(&id).copied(),
+            MirPlaceBase::Local(_) => None,
+        };
         let (computed, rep) = match (&value.kind, target_rep) {
             (MirValueKind::Operand(MirOperand::Constant(constant)), Rep::Bits(width)) => {
                 (Some(self.bits_constant(constant)?), Rep::Bits(width))
             }
-            _ => self.value(value)?,
+            _ => self.value(value, wrapping_reduction)?,
         };
         self.values.insert(value.id, (computed, rep));
         if rep == Rep::Tensor
@@ -903,18 +1025,52 @@ impl FunctionLower<'_, '_> {
             Some(computed) if rep == Rep::Int && target_rep != Rep::Inf => {
                 let wide = place.projections.is_empty()
                     && self.wide_slots.contains(&Self::base_slot(place));
-                // A `wrapping<u64>` slot holds the low 64 bits of an exact wide value: the
-                // store's wrap, which the checked narrowing would refuse.
+                let target_type = self.place_type(place)?;
                 let pattern = !wide
                     && self.is_wide(computed)
                     && matches!(
-                        resolve(
-                            self.state.input.types,
-                            self.place_type(place)?.semantic_id()
-                        ),
+                        resolve(self.state.input.types, target_type.semantic_id()),
                         Type::ModularWord(NumericWidth::U64)
                     );
+                let saturating_u64 = !wide
+                    && self.is_wide(computed)
+                    && matches!(
+                        resolve(self.state.input.types, target_type.semantic_id()),
+                        Type::SaturatingWord(NumericWidth::U64)
+                    );
+                let unsigned_u64 = !wide
+                    && self.is_wide(computed)
+                    && matches!(
+                        resolve(self.state.input.types, target_type.semantic_id()),
+                        Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                    );
+                let mutable_u64_parameter = unsigned_u64
+                    && matches!(
+                        &place.base,
+                        MirPlaceBase::Local(id) if self.mutable_u64_params.contains(id)
+                    );
                 if pattern {
+                    Some(self.builder.ins().ireduce(types::I64, computed))
+                } else if mutable_u64_parameter {
+                    Some(self.fit_int(computed, wide)?)
+                } else if saturating_u64 {
+                    let low = self.wide_const(0);
+                    let high = self.wide_const(i128::from(u64::MAX));
+                    let clamped = self.clamp_signed(computed, low, high);
+                    Some(self.builder.ins().ireduce(types::I64, clamped))
+                } else if unsigned_u64 {
+                    let low = self.wide_const(0);
+                    let high = self.wide_const(i128::from(u64::MAX));
+                    let below = self
+                        .builder
+                        .ins()
+                        .icmp(IntCC::SignedLessThan, computed, low);
+                    let above = self
+                        .builder
+                        .ins()
+                        .icmp(IntCC::SignedGreaterThan, computed, high);
+                    let outside = self.builder.ins().bor(below, above);
+                    self.trap_if(outside, trap_text::NUMERUS_OVERFLOW)?;
                     Some(self.builder.ins().ireduce(types::I64, computed))
                 } else {
                     Some(self.fit_int(computed, wide)?)
@@ -922,14 +1078,15 @@ impl FunctionLower<'_, '_> {
             }
             other => other,
         };
-        let computed = if place.projections.is_empty()
-            && matches!(
-                resolve(
-                    self.state.input.types,
-                    self.place_type(place)?.semantic_id()
-                ),
-                Type::Vector(..)
-            ) {
+        // A register-class vector or matrix is stored by copy into any place of its type
+        // (a local, a list element, a genus field), so two slots never share lanes.
+        let computed = if matches!(
+            resolve(
+                self.state.input.types,
+                self.place_type(place)?.semantic_id()
+            ),
+            Type::Vector(..) | Type::Matrix(..)
+        ) {
             let Some(value) = computed else {
                 return Err(Decline::new("unit vector assignment"));
             };
@@ -952,6 +1109,33 @@ impl FunctionLower<'_, '_> {
                     .call_runtime(&abi::OPT_BITS, &[computed])?
                     .ok_or_else(|| Decline::new("narrowing result"))?;
                 self.element_value(bits, slot_rep)
+            } else if let (Rep::Bits(width), Rep::Int) = (rep, slot_rep) {
+                let source_ty = match &value.kind {
+                    MirValueKind::Operand(operand) => self.operand_type(operand)?,
+                    _ => value.ty,
+                };
+                let target_ty = self.place_type(place)?;
+                if numeric_conversion(
+                    self.state.input.types,
+                    source_ty.semantic_id(),
+                    target_ty.semantic_id(),
+                )
+                .is_some()
+                {
+                    let signed = matches!(
+                        resolve(self.state.input.types, target_ty.semantic_id()),
+                        Type::SizedNumeric(
+                            Primitive::Numerus,
+                            NumericWidth::I8
+                                | NumericWidth::I16
+                                | NumericWidth::I32
+                                | NumericWidth::I64
+                        )
+                    );
+                    self.extend_pattern(computed, width, signed)
+                } else {
+                    self.coerce(computed, rep, slot_rep)?
+                }
             } else {
                 self.coerce(computed, rep, slot_rep)?
             };
@@ -991,7 +1175,7 @@ impl FunctionLower<'_, '_> {
                 destination,
                 aggregate,
             } => match aggregate.kind {
-                MirAggregateKind::Array | MirAggregateKind::Vector => {
+                MirAggregateKind::Array | MirAggregateKind::Vector | MirAggregateKind::Matrix => {
                     self.construct_array(destination, aggregate)
                 }
                 MirAggregateKind::Map | MirAggregateKind::Set => {
@@ -1009,19 +1193,33 @@ impl FunctionLower<'_, '_> {
                     self.construct_environment(destination, id, aggregate)
                 }
                 MirAggregateKind::Tensor => self.construct_empty_tensor(destination, aggregate),
-                MirAggregateKind::SparseTensor | MirAggregateKind::Matrix => {
-                    Err(Decline::new("aggregate construction"))
+                MirAggregateKind::SparseTensor => {
+                    self.construct_sparse_tensor(destination, aggregate)
                 }
             },
         }
     }
 
     /// Select computation and round typed floats; unit has no value, tensor extents decline.
-    fn value(&mut self, value: &MirValue) -> Lowered<(Option<Value>, Rep)> {
+    fn value(
+        &mut self,
+        value: &MirValue,
+        wrapping_reduction: Option<NumericWidth>,
+    ) -> Lowered<(Option<Value>, Rep)> {
         if let Some(reduction) = self.word_reduction(value.ty)
             && let Some((computed, rep)) = self.word_value(value, reduction)?
         {
             return Ok((Some(computed), rep));
+        }
+        // A full-width product can exceed signed i128 when both inputs are u64 patterns. Reduce
+        // only the temporaries proven by MIR to flow exclusively into a wrapping store; a plain
+        // observation must take the exact wide-multiply path and its range trap.
+        if wrapping_reduction == Some(NumericWidth::U64)
+            && let Some((computed, rep)) =
+                self.wrapping_store_word_value(value, Reduction::Pattern64)?
+        {
+            let exact_pattern = self.builder.ins().uextend(types::I128, computed);
+            return Ok((Some(exact_pattern), rep));
         }
         let (computed, rep) = match &value.kind {
             MirValueKind::Operand(operand) => self.operand(operand),
@@ -1050,22 +1248,8 @@ impl FunctionLower<'_, '_> {
             }
             MirValueKind::Binary { op, lhs, rhs } => {
                 let result = rep_of(self.state.input.types, value.ty)?;
-                // A product with a `wrapping<u64>` operand is the word's modular product even
-                // where range typing gave the expression a plain `u64` type: it must not trap
-                // before the wrapping store that reduces it.
-                if *op == MirBinOp::Mul
-                    && result == Rep::Int
-                    && [lhs, rhs]
-                        .into_iter()
-                        .find_map(|operand| self.operand_word_width(operand))
-                        == Some(NumericWidth::U64)
-                {
-                    let (a, _) = self.word_operand(lhs, true)?;
-                    let (b, _) = self.word_operand(rhs, true)?;
-                    let product = self.builder.ins().imul(a, b);
-                    let exact = self.builder.ins().uextend(types::I128, product);
-                    return Ok((Some(exact), Rep::Int));
-                }
+                // Store-rooted wrapping regions are handled above, where the destination's
+                // policy is known. A plain result with a wrapping operand must remain exact.
                 let cap = wide::cap_int(self.state.input.types, value.ty);
                 let narrow = result == Rep::Float && rounds_f32(self.state.input.types, value.ty);
                 let (computed, rep) = self.binary(*op, lhs, rhs, result, cap, narrow)?;
@@ -1085,7 +1269,7 @@ impl FunctionLower<'_, '_> {
             }
         }?;
         let (computed, rep) = match (computed, rep) {
-            (Some(computed), Rep::Float) => (Some(self.round_float_cell(computed, value.ty)), rep),
+            (Some(computed), Rep::Float) => (Some(self.round_float_cell(computed, value.ty)?), rep),
             other => other,
         };
         Ok((computed, rep))
@@ -1101,7 +1285,7 @@ impl FunctionLower<'_, '_> {
         }
         match &terminator.kind {
             MirTerminatorKind::Return(_) if self.function_kind == FunctionKind::Generator => {
-                self.leave_tensor_roots()?;
+                self.leave_function_frame()?;
                 self.builder.ins().return_(&[]);
                 Ok(())
             }
@@ -1125,12 +1309,12 @@ impl FunctionLower<'_, '_> {
                 if self.error_rep.is_some() {
                     results.push(self.builder.ins().iconst(types::I64, 0));
                 }
-                self.leave_tensor_roots()?;
+                self.leave_function_frame()?;
                 self.builder.ins().return_(&results);
                 Ok(())
             }
             MirTerminatorKind::ReturnThread => {
-                Err(Decline::new("return_thread lowering is pending"))
+                Err(Decline::not_yet("return_thread lowering is pending"))
             }
             MirTerminatorKind::ReturnError(operand) => {
                 let Some(error_rep) = self.error_rep else {
@@ -1146,7 +1330,7 @@ impl FunctionLower<'_, '_> {
                     results.push(zero);
                 }
                 results.push(payload);
-                self.leave_tensor_roots()?;
+                self.leave_function_frame()?;
                 self.builder.ins().return_(&results);
                 Ok(())
             }
@@ -1202,36 +1386,70 @@ impl FunctionLower<'_, '_> {
         cases: &[MirSwitchCase],
         default: MirBlockId,
     ) -> Lowered<()> {
-        let (value, rep) = self.scalar(value)?;
+        let (value, rep) = self.scalar_wide(value)?;
         for case in cases {
-            let hit = match (&case.value, rep) {
-                (MirConstant::Int(literal), Rep::Int) => {
-                    let literal = self.builder.ins().iconst(types::I64, *literal);
+            let (literal, literal_rep) = self.constant(&case.value)?;
+            let literal = literal.ok_or_else(|| Decline::new("unit switch case"))?;
+            let hit = match (rep, literal_rep) {
+                (Rep::Int, Rep::Int) => {
+                    let (value, literal) = self.wide_integer_pair(value, literal);
                     self.builder.ins().icmp(IntCC::Equal, value, literal)
                 }
-                (MirConstant::UInt(literal), Rep::Int) => {
-                    let literal = i64::try_from(*literal)
-                        .map_err(|_| Decline::new("switch case constant"))?;
-                    let literal = self.builder.ins().iconst(types::I64, literal);
-                    self.builder.ins().icmp(IntCC::Equal, value, literal)
+                (Rep::Float, Rep::Float) => self.builder.ins().fcmp(FloatCC::Equal, value, literal),
+                (Rep::Bool, Rep::Bool) => self.builder.ins().icmp(IntCC::Equal, value, literal),
+                (Rep::Text | Rep::Char, Rep::Text | Rep::Char) => self
+                    .call_runtime(&abi::TEXT_EQ, &[value, literal])?
+                    .ok_or_else(|| Decline::new("text equality result"))?,
+                (Rep::Inf, Rep::Inf | Rep::Int) => {
+                    let literal = self.inf_operand(literal, literal_rep)?;
+                    let order = self
+                        .call_runtime(&abi::INF_COMPARE, &[value, literal])?
+                        .ok_or_else(|| Decline::new("inf comparison result"))?;
+                    let zero = self.builder.ins().iconst(types::I32, 0);
+                    self.builder.ins().icmp(IntCC::Equal, order, zero)
                 }
-                (MirConstant::Bool(literal), Rep::Bool) => {
-                    let literal = self.builder.ins().iconst(types::I8, i64::from(*literal));
-                    self.builder.ins().icmp(IntCC::Equal, value, literal)
+                (Rep::Dec, Rep::Dec) => {
+                    let order = self
+                        .call_runtime(&abi::DEC_COMPARE, &[value, literal])?
+                        .ok_or_else(|| Decline::new("decimal comparison result"))?;
+                    let zero = self.builder.ins().iconst(types::I32, 0);
+                    self.builder.ins().icmp(IntCC::Equal, order, zero)
                 }
-                (MirConstant::Float(literal), Rep::Float) => {
-                    let literal = self.builder.ins().f64const(*literal);
-                    self.builder.ins().fcmp(FloatCC::Equal, value, literal)
+                (Rep::Dec, Rep::Int) => {
+                    let decimal = self
+                        .call_runtime(&abi::DEC_STORED, &[literal])?
+                        .ok_or_else(|| Decline::new("decimal carrier result"))?;
+                    let order = self
+                        .call_runtime(&abi::DEC_COMPARE, &[value, decimal])?
+                        .ok_or_else(|| Decline::new("decimal comparison result"))?;
+                    let zero = self.builder.ins().iconst(types::I32, 0);
+                    self.builder.ins().icmp(IntCC::Equal, order, zero)
                 }
-                (MirConstant::String(symbol), Rep::Text) => {
-                    let text = radix_lexer::textus_literal::decode_textus_literal(
-                        self.state.input.interner.resolve(*symbol),
-                    );
-                    let literal = self.text_literal(text.as_bytes())?;
-                    self.call_runtime(&abi::TEXT_EQ, &[value, literal])?
-                        .ok_or_else(|| Decline::new("text equality result"))?
+                (Rep::Dec, Rep::Float) => {
+                    let decimal = self
+                        .call_runtime(&abi::DEC_FROM_FLOAT, &[literal])?
+                        .ok_or_else(|| Decline::new("decimal literal result"))?;
+                    let order = self
+                        .call_runtime(&abi::DEC_COMPARE, &[value, decimal])?
+                        .ok_or_else(|| Decline::new("decimal comparison result"))?;
+                    let zero = self.builder.ins().iconst(types::I32, 0);
+                    self.builder.ins().icmp(IntCC::Equal, order, zero)
                 }
-                _ => return Err(Decline::new("switch case constant")),
+                (Rep::Opt, Rep::Opt) => self
+                    .call_runtime(&abi::OPT_EQ, &[value, literal])?
+                    .ok_or_else(|| Decline::new("optional equality result"))?,
+                (Rep::Opt, case_rep) if case_rep != Rep::Unit => {
+                    let literal = self.wrap_some(literal, case_rep)?;
+                    self.call_runtime(&abi::OPT_EQ, &[value, literal])?
+                        .ok_or_else(|| Decline::new("optional equality result"))?
+                }
+                (Rep::Tuple | Rep::List, Rep::Tuple | Rep::List) => self
+                    .call_runtime(&abi::LIST_EQ, &[value, literal])?
+                    .ok_or_else(|| Decline::new("list equality result"))?,
+                (Rep::Record, Rep::Record) => self
+                    .call_runtime(&abi::RECORD_EQ, &[value, literal])?
+                    .ok_or_else(|| Decline::new("record equality result"))?,
+                _ => return Err(Decline::not_yet("switch case constant")),
             };
             let target = self.block(case.target)?;
             let next = self.builder.create_block();
@@ -1241,6 +1459,17 @@ impl FunctionLower<'_, '_> {
         let default = self.block(default)?;
         self.builder.ins().jump(default, &[]);
         Ok(())
+    }
+
+    /// Promote an integer pair to the wide carrier if either is already wide.
+    fn wide_integer_pair(&mut self, left: Value, right: Value) -> (Value, Value) {
+        let left_wide = self.is_wide(left);
+        let right_wide = self.is_wide(right);
+        match (left_wide, right_wide) {
+            (true, true) | (false, false) => (left, right),
+            (true, false) => (left, self.builder.ins().sextend(types::I128, right)),
+            (false, true) => (self.builder.ins().sextend(types::I128, left), right),
+        }
     }
 
     /// Require a mapped function-local block ID.

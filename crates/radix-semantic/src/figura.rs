@@ -86,6 +86,28 @@ pub(crate) fn figura_arithmetic_reason(message: &str) -> Option<&'static str> {
     }
 }
 
+/// Resolve the literal bounds of a tensor shape length range using list-range rules.
+pub(crate) fn resolve_shape_length_range(
+    range: &radix_syntax::RangeArgExpr,
+) -> Result<(u64, Option<u64>, bool), &'static str> {
+    use radix_syntax::{RangeBoundExpr, RangeKind};
+    let end = |bound: &RangeBoundExpr| match bound {
+        RangeBoundExpr::Literal { value, .. } => Some(radix_types::RangeEnd::Value(*value)),
+        RangeBoundExpr::Unbounded { negative: true, .. } => Some(radix_types::RangeEnd::NegInf),
+        RangeBoundExpr::Unbounded {
+            negative: false, ..
+        } => Some(radix_types::RangeEnd::PosInf),
+        RangeBoundExpr::Name { .. } | RangeBoundExpr::Affine { .. } => None,
+    };
+    let (Some(low), Some(high)) = (end(&range.lo), end(&range.hi)) else {
+        return Err(radix_types::WidthLowerIssue::RANGED_LIST_BOUND_NOT_CONSTANT);
+    };
+    let inclusive = matches!(range.kind, RangeKind::Inclusive);
+    let (min, max) = radix_types::resolve_ranged_list(low, high, inclusive)
+        .map_err(radix_types::WidthLowerIssue::issue)?;
+    Ok((min, max, inclusive))
+}
+
 /// Lower parsed shape syntax into the caller's index arena without solving symbolic dimensions.
 ///
 /// Names are looked up in the resolver's current scope and must denote index parameters. The
@@ -136,6 +158,14 @@ pub fn lower_figura_expr(
             LiftExtent::Negative { .. } => Err(FIGURA_NOT_INDEX_PARAM_MSG),
             LiftExtent::Shape(_) => Err(FIGURA_LIFT_SHAPE_MSG),
         },
+        FiguraExpr::Range(range) => {
+            let (min, max, inclusive) = resolve_shape_length_range(range)?;
+            Ok(types.intern_index(IndexExpr::LengthRange {
+                min,
+                max,
+                inclusive,
+            }))
+        }
         FiguraExpr::Add(_, _) | FiguraExpr::Subtract(_, _) => {
             lower_figura_affine_expr(figura, resolver, types)
         }
@@ -266,6 +296,21 @@ fn format_figura_at_precedence(
     let text = match types.get_index(index_id) {
         IndexExpr::Literal(value) => value.to_string(),
         IndexExpr::Param(symbol) => interner.resolve(*symbol).to_owned(),
+        IndexExpr::LengthRange {
+            min,
+            max,
+            inclusive,
+        } => {
+            let glyph = if *inclusive { "…" } else { "‥" };
+            let high = max.map_or_else(
+                || "∞".to_owned(),
+                |value| {
+                    let endpoint = if *inclusive { value } else { value + 1 };
+                    endpoint.to_string()
+                },
+            );
+            format!("{min} {glyph} {high}")
+        }
         IndexExpr::Runtime(source) => format!("<runtime:{source:?}>"),
         IndexExpr::Affine { base, offset } if *offset == 0 => {
             // A zero offset contributes no operator. Preserve the base's actual binding strength

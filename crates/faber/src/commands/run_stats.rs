@@ -36,6 +36,14 @@
 //! - `host_encode_ns`: launch-encode wall time with `host_blocked_ns` taken
 //!   out. This is the host's own encode cost and is disjoint from
 //!   `host_blocked_ns`.
+//! - `launch_plan_ns`: pure launch entry/geometry/stage selection from bound shapes, a
+//!   subset of `host_encode_ns`, disjoint from buffer staging and runtime launch calls.
+//! - `launch_submit_ns`: host time in session launch calls minus their reported waits, also
+//!   within `host_encode_ns`. CPU execution usually happens later, inside read/sync calls.
+//! - `transfer_write_api_ns` / `transfer_read_api_ns`: tensor session-call windows, not
+//!   complete staging phases. Read includes synchronization/execution; never add it to waits.
+//! - `prepare_ns`, `image_build_ns`, `module_compile_ns`, `host_compile_ns`: cold startup,
+//!   outside `execution_ns`; do not amortize these as though every launch repeats compilation.
 //! - `gpu_busy_ns`: the GPU's own clock over completed device work; CUDA sums
 //!   per-launch event durations and reports per-batch idle as `wall_ns - gpu_busy_ns`.
 //! - `runtime.cpu_partitions.work`: CPU-only observations. `queue_residence_ns` sums
@@ -55,7 +63,7 @@
 //! predates the split, and its `host_encode_ns` includes the blocked waits
 //! (GPU time counted a second time), so it must not be read as a host cost.
 
-use radix_mir_runner::{FunctionStats, IntrinsicStats, RunnerStats};
+use radix_mir_values::{FunctionStats, IntrinsicStats, RunnerStats};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{self, Write};
@@ -133,16 +141,45 @@ pub(crate) struct RunStatsArtifact {
 /// Device image preparation and execution phase times, in host wall nanoseconds.
 ///
 /// Copied from the package phase receipt. These phases describe preparation as well as execution,
-/// not GPU-only time; `emission_ns` and `ptx_compile_ns` are image-build detail, not extra totals.
+/// not GPU-only time. Package analysis and MIR lowering are separate source-preparation windows.
+/// `emission_ns` and `ptx_compile_ns` are image-build detail, not extra totals.
+/// Metal library compilation and pipeline creation are disjoint backend-observed sub-windows
+/// nested in `module_compile_ns`, not additional totals to sum with it.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ColdStartMetadata {
-    /// Wall nanoseconds spent constructing the device image.
+    /// Host JIT emission/compilation wall time; zero when the host is interpreted.
+    #[serde(default)]
+    pub(crate) host_compile_ns: u64,
+    /// Wall nanoseconds spent in package semantic analysis.
+    #[serde(default)]
+    pub(crate) package_analysis_ns: u64,
+    /// Wall nanoseconds in qualification, linking, MIR lowering, and MIR validation.
+    #[serde(default)]
+    pub(crate) mir_lowering_ns: u64,
+    /// Exclusive construction windows by source kernel in the final successful build.
+    /// Shared shape folding, wiring, validation, and backend emission are excluded.
+    #[serde(default)]
+    pub(crate) image_kernel_construction_ns: std::collections::BTreeMap<String, u64>,
+    /// Wall nanoseconds spent constructing the complete device image.
     pub(crate) image_build_ns: u64,
+    /// Emitted kernel-unit count over which image construction is amortized.
+    #[serde(default)]
+    pub(crate) image_kernel_count: u64,
+    /// `image_build_ns / image_kernel_count`, or zero when no kernels were emitted.
+    #[serde(default)]
+    pub(crate) image_build_ns_per_kernel: u64,
     /// Image-emission wall nanoseconds within image preparation.
     pub(crate) emission_ns: u64,
     /// PTX compilation wall nanoseconds reported during image preparation.
     pub(crate) ptx_compile_ns: u64,
+    /// Metal source-to-library compilation; zero on other or unobserved backends.
+    #[serde(default)]
+    pub(crate) metal_library_compile_ns: u64,
+    /// Metal compute-pipeline creation, excluding source compilation and entry lookup.
+    /// Zero on other or unobserved backends. A sub-window of `module_compile_ns`.
+    #[serde(default)]
+    pub(crate) metal_pipeline_compile_ns: u64,
     /// Wall nanoseconds spent compiling image modules onto the session.
     pub(crate) module_compile_ns: u64,
     /// Wall nanoseconds in the host/device execution window, not GPU-only time.
@@ -160,6 +197,9 @@ pub(crate) struct DeviceMetadata {
     pub(crate) admit_ns: u64,
     /// Wall nanoseconds spent analyzing and lowering the package before device work.
     pub(crate) prepare_ns: u64,
+    /// Host JIT compilation before execution; absent in older artifacts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) host_compile_ns: Option<u64>,
     /// Wall nanoseconds spent constructing the per-kernel device image.
     pub(crate) image_build_ns: u64,
     /// Wall nanoseconds spent compiling image modules onto the session.
@@ -190,12 +230,29 @@ pub(crate) struct DeviceMetadata {
     /// and its `host_encode_ns` includes the blocked waits (GPU time counted
     /// a second time), so it is not a host cost.
     pub(crate) host_encode_ns: u64,
+    /// Pure launch-entry/geometry planning within host encode time. No session I/O or execution.
+    /// Absent in artifacts predating the split; absence is not a measured zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) launch_plan_ns: Option<u64>,
+    /// Session launch-call host time within host encode time, excluding reported blocking waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) launch_submit_ns: Option<u64>,
     /// Runtime-reported blocking-wait deltas inside launch-encode windows, in host nanoseconds,
     /// capped at each window's elapsed time. A subset of `runtime.blocking_wait_ns`, which also
     /// counts waits outside encoding; never add the two. Absent in artifacts written before the
     /// split; zero when the runtime keeps no wait clock (CPU, CUDA).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) host_blocked_ns: Option<u64>,
+    /// Host wall nanoseconds inside tensor-upload `DeviceSession::write` calls. Excludes host
+    /// value encoding/staging before the call and device-buffer allocation; overlaps
+    /// `host_encode_ns` when a write occurs while binding a launch.
+    #[serde(default)]
+    pub(crate) transfer_write_api_ns: u64,
+    /// Host wall nanoseconds inside tensor-readback `DeviceSession::read` calls. Includes any
+    /// synchronization performed by the read; overlaps `runtime.blocking_wait_ns` and must not
+    /// be added to it.
+    #[serde(default)]
+    pub(crate) transfer_read_api_ns: u64,
     /// Cumulative host bytes fresh kernel-output twins materialized during
     /// the run: a launch allocates no host array for its output (the twin is
     /// deferred zeros) and the first host read that needs real bytes
@@ -209,6 +266,10 @@ pub(crate) struct DeviceMetadata {
     pub(crate) downloads: u64,
     /// Bytes transferred by the dispatcher's uploads, cumulative over the run.
     pub(crate) uploaded_bytes: u64,
+    /// Bytes of first-use buffers the device cleared itself instead of
+    /// receiving an upload (fresh zero tensors), cumulative over the run.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) device_cleared_bytes: u64,
     /// Bytes transferred by the dispatcher's range reads, cumulative over the run.
     pub(crate) downloaded_bytes: u64,
     /// Adapter counters and resource snapshot accompanying these dispatcher measurements.
@@ -219,6 +280,109 @@ pub(crate) struct DeviceMetadata {
     /// an older artifact omitted them. Presence alone does not certify every configured worker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) cluster: Option<DeviceClusterMetadata>,
+    /// The kernels KIR launched and the row kernels it does not lower yet;
+    /// absent when the run had neither and in artifacts from before the block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) kir: Option<DeviceKirMetadata>,
+}
+
+/// Which kernels ran from KIR programs (`device.kir`): the evidence a check
+/// needs that a call launched its KIR class program and not an older body.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeviceKirMetadata {
+    /// Calls KIR launched, by entry and class program.
+    pub(crate) launches: Vec<DeviceKirLaunchMetadata>,
+    /// Row kernels in a form KIR does not lower yet; they ran their existing
+    /// body.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) not_yet: Vec<DeviceKirNotYetMetadata>,
+    /// Session launches the stages of KIR calls made: a call launches one per stage of its
+    /// class program. With each old-path row's `launches`, this covers `runtime.launch_count`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) stage_launches: u64,
+    /// Kernel calls whose launch was not KIR's: the entry, the device, the calls, the session
+    /// launches they made and why. A kernel on the existing body because KIR declined its
+    /// form also appears in `not_yet`; this list covers every other way to an older body.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) old_path: Vec<DeviceOldPathMetadata>,
+}
+
+/// Calls of one kernel whose launch ran an older body instead of a KIR class program.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeviceOldPathMetadata {
+    pub(crate) entry: String,
+    pub(crate) target: String,
+    /// Kernel calls that ran the older body.
+    pub(crate) calls: u64,
+    /// Session launches those calls made; one call can make several (stages) or none (a
+    /// reduction fused into its producer's launch).
+    pub(crate) launches: u64,
+    pub(crate) reason: String,
+}
+
+/// Calls of one kernel that KIR launched through one class program.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeviceKirLaunchMetadata {
+    pub(crate) entry: String,
+    pub(crate) class: String,
+    pub(crate) target: String,
+    pub(crate) calls: u64,
+}
+
+/// A row kernel KIR does not lower yet, with the form by name.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeviceKirNotYetMetadata {
+    pub(crate) entry: String,
+    pub(crate) form: String,
+}
+
+impl DeviceKirMetadata {
+    /// The block of a receipt, or `None` when it had no KIR launch and no
+    /// not-yet-lowered row kernel.
+    fn from_receipt(receipt: &faber_cli::package::mir::DeviceRunReceipt) -> Option<Self> {
+        if receipt.kir_launches.is_empty()
+            && receipt.kir_not_yet.is_empty()
+            && receipt.old_path.is_empty()
+        {
+            return None;
+        }
+        Some(Self {
+            launches: receipt
+                .kir_launches
+                .iter()
+                .map(|launch| DeviceKirLaunchMetadata {
+                    entry: launch.entry.clone(),
+                    class: launch.class.clone(),
+                    target: launch.target.clone(),
+                    calls: launch.calls,
+                })
+                .collect(),
+            not_yet: receipt
+                .kir_not_yet
+                .iter()
+                .map(|row| DeviceKirNotYetMetadata {
+                    entry: row.entry.clone(),
+                    form: row.form.clone(),
+                })
+                .collect(),
+            stage_launches: receipt.kir_stage_launches,
+            old_path: receipt
+                .old_path
+                .iter()
+                .map(|row| DeviceOldPathMetadata {
+                    entry: row.entry.clone(),
+                    target: row.target.clone(),
+                    calls: row.calls,
+                    launches: row.launches,
+                    reason: row.reason.clone(),
+                })
+                .collect(),
+        })
+    }
 }
 
 /// Cluster topology and worker observations copied from one runtime snapshot.
@@ -1126,6 +1290,7 @@ impl DeviceMetadata {
         Self {
             admit_ns: receipt.admit_ns,
             prepare_ns: receipt.prepare_ns,
+            host_compile_ns: Some(receipt.host_compile_ns),
             image_build_ns: receipt.image_build_ns,
             module_compile_ns: receipt.module_compile_ns,
             execution_ns: receipt.execution_ns,
@@ -1136,16 +1301,22 @@ impl DeviceMetadata {
             gpu_timer_available: runtime.gpu_timer_available,
             gpu_sample_launch_capacity: runtime.gpu_sample_launch_capacity,
             host_encode_ns: receipt.host_encode_ns,
+            launch_plan_ns: Some(receipt.launch_plan_ns),
+            launch_submit_ns: Some(receipt.launch_submit_ns),
             host_blocked_ns: Some(receipt.host_blocked_ns),
+            transfer_write_api_ns: receipt.transfer_write_api_ns,
+            transfer_read_api_ns: receipt.transfer_read_api_ns,
             host_fresh_output_bytes: receipt.host_fresh_output_bytes,
             uploads: receipt.uploads,
             downloads: receipt.downloads,
             uploaded_bytes: receipt.uploaded_bytes,
+            device_cleared_bytes: receipt.device_cleared_bytes,
             downloaded_bytes: receipt.downloaded_bytes,
             cluster: runtime
                 .cluster
                 .as_ref()
                 .map(DeviceClusterMetadata::from_stats),
+            kir: DeviceKirMetadata::from_receipt(receipt),
             runtime: DeviceRuntimeMetadata {
                 cpu_launch_count: runtime.cpu_launch_count,
                 gpu_launch_count: runtime.gpu_launch_count,

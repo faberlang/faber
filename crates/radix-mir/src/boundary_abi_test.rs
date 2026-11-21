@@ -191,40 +191,48 @@ fn boundary_abi_accepts_exact_scalar_call() {
     validate_boundary_abi(&program, &calls, &context).expect("the exact scalar call is valid");
 }
 
-/// A compiler-injected lane is a launch builtin, not a user argument at the host boundary.
+/// The declared or inherited lane is a launch builtin, not a host-call argument.
 #[test]
-fn boundary_abi_ignores_the_implicit_lane_parameter() {
-    let mut types = TypeTable::default();
-    let f32_ty = f32(&mut types);
-    let u32_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
-    let mut kernel_function = kernel(1, vec![param(10, f32_ty)], f32_ty);
-    kernel_function.params.push(MirParam {
-        local: MirLocalId(11),
-        name: None,
-        ty: u32_ty,
-        mode: MirParamMode::Lane,
-        span: Span::default(),
-    });
-    let program = MirProgram {
-        functions: vec![
-            kernel_function,
-            host_with_calls(
-                2,
-                vec![param(20, f32_ty)],
-                vec![local(30, f32_ty)],
-                vec![call_stmt(
-                    1,
-                    Some(30),
-                    vec![MirOperand::Place(MirPlace::local(MirLocalId(20)))],
-                )],
-                f32_ty,
-            ),
-        ],
-    };
-    let context = MirValidationContext::new(&types);
-    let calls = derive_boundary_calls(&program, &[MirFunctionId(1)]);
-    validate_boundary_abi(&program, &calls, &context)
-        .expect("the launch supplies the implicit lane value");
+fn boundary_abi_ignores_implicit_lane_parameters() {
+    for lane_mode in [MirParamMode::Lane, MirParamMode::LaneInherited] {
+        let mut types = TypeTable::default();
+        let f32_ty = f32(&mut types);
+        let tensor_ty = view(&mut types, f32_ty, 16);
+        let u32_ty = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::U32));
+        let mut kernel_function =
+            kernel(1, vec![param(10, tensor_ty), param(11, tensor_ty)], f32_ty);
+        kernel_function.params.push(MirParam {
+            local: MirLocalId(12),
+            name: None,
+            ty: u32_ty,
+            mode: lane_mode,
+            span: Span::default(),
+        });
+        let program = MirProgram {
+            functions: vec![
+                kernel_function,
+                host_with_calls(
+                    2,
+                    vec![param(20, tensor_ty), param(21, tensor_ty)],
+                    vec![],
+                    vec![call_stmt(
+                        1,
+                        None,
+                        vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(20))),
+                            MirOperand::Place(MirPlace::local(MirLocalId(21))),
+                        ],
+                    )],
+                    f32_ty,
+                ),
+            ],
+        };
+        let context = MirValidationContext::new(&types);
+        let calls = derive_boundary_calls(&program, &[MirFunctionId(1)]);
+        validate_boundary_abi(&program, &calls, &context).unwrap_or_else(|error| {
+            panic!("lane mode {lane_mode:?} is supplied by the launch, not host arguments: {error}")
+        });
+    }
 }
 
 /// Wrong type: an f16 value crosses a boundary that declares f32. General MIR

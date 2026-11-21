@@ -19,4 +19,5 @@ mod hir_trivia;
 mod hygiene;
 mod locale002_explicit_pack;
 mod pipeline_smoke_test;
+mod reduction_swift_nan_test;
 mod types_test;

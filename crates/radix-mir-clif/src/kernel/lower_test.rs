@@ -20,6 +20,8 @@ enum ProbeElement {
     U64,
     WordU64,
     D64,
+    Bf16,
+    F64,
     Bool,
 }
 
@@ -29,6 +31,8 @@ fn probe_element_type(types: &mut TypeTable, element: ProbeElement) -> MirType {
         ProbeElement::U64 => types.sized_numeric(Primitive::Numerus, NumericWidth::U64),
         ProbeElement::WordU64 => types.intern(Type::ModularWord(NumericWidth::U64)),
         ProbeElement::D64 => types.sized_numeric(Primitive::Numerus, NumericWidth::D64),
+        ProbeElement::F64 => types.sized_numeric(Primitive::Fractus, NumericWidth::F64),
+        ProbeElement::Bf16 => types.sized_numeric(Primitive::Fractus, NumericWidth::BF16),
         ProbeElement::Bool => types.primitive(Primitive::Bivalens),
     };
     MirType::semantic(id)
@@ -38,6 +42,8 @@ fn probe_codec(element: ProbeElement) -> CellCodec {
     match element {
         ProbeElement::I64 | ProbeElement::D64 => CellCodec::I64,
         ProbeElement::U64 | ProbeElement::WordU64 => CellCodec::U64,
+        ProbeElement::F64 => CellCodec::F64,
+        ProbeElement::Bf16 => CellCodec::Bf16,
         ProbeElement::Bool => CellCodec::Bool,
     }
 }
@@ -52,6 +58,26 @@ fn compile_probe_kernel(
     op: Option<MirBinOp>,
     rhs_constant: Option<MirConstant>,
 ) -> crate::kernel::LaneKernelJit {
+    compile_probe_kernel_projected(
+        left_element,
+        right_element,
+        output_element,
+        value_element,
+        op,
+        rhs_constant,
+        None,
+    )
+}
+
+fn compile_probe_kernel_projected(
+    left_element: ProbeElement,
+    right_element: Option<ProbeElement>,
+    output_element: ProbeElement,
+    value_element: ProbeElement,
+    op: Option<MirBinOp>,
+    rhs_constant: Option<MirConstant>,
+    vector_lane: Option<u8>,
+) -> crate::kernel::LaneKernelJit {
     let mut types = TypeTable::new();
     let left_scalar = probe_element_type(&mut types, left_element);
     let right_scalar = right_element.map(|element| probe_element_type(&mut types, element));
@@ -59,7 +85,11 @@ fn compile_probe_kernel(
     let value_scalar = probe_element_type(&mut types, value_element);
     let extent = types.intern_index(IndexExpr::Literal(4));
     let shape = types.intern_index(IndexExpr::Tuple(vec![extent]));
-    let left_tensor = MirType::semantic(types.tensor_with_shape(left_scalar.semantic_id(), shape));
+    let left_type = if vector_lane.is_some() {
+        MirType::semantic(types.vector_with_width(left_scalar.semantic_id(), extent))
+    } else {
+        MirType::semantic(types.tensor_with_shape(left_scalar.semantic_id(), shape))
+    };
     let right_tensor =
         right_scalar.map(|ty| MirType::semantic(types.tensor_with_shape(ty.semantic_id(), shape)));
     let output_tensor =
@@ -89,7 +119,13 @@ fn compile_probe_kernel(
             projections: vec![MirProjection::Index(lane.clone())],
         })
     };
-    let left = indexed(0);
+    let left = MirOperand::Place(MirPlace {
+        base: MirPlaceBase::Local(MirLocalId(0)),
+        projections: vector_lane.map_or_else(
+            || vec![MirProjection::Index(lane.clone())],
+            |lane| vec![MirProjection::VectorLane(lane)],
+        ),
+    });
     let right = if let Some(constant) = rhs_constant {
         MirOperand::Constant(constant)
     } else {
@@ -119,8 +155,8 @@ fn compile_probe_kernel(
         },
         span: span(),
     };
-    let mut params = vec![param(0, left_tensor, MirParamMode::Ref)];
-    let mut locals = vec![local(0, left_tensor, false)];
+    let mut params = vec![param(0, left_type, MirParamMode::Ref)];
+    let mut locals = vec![local(0, left_type, false)];
     if let Some(right_tensor) = right_tensor {
         params.push(param(1, right_tensor, MirParamMode::Ref));
         locals.push(local(1, right_tensor, false));
@@ -546,6 +582,114 @@ fn d64_lane_quotients_prescale_and_round_half_even() {
 }
 
 #[test]
+fn vector_lane_projection_loads_the_selected_packed_cell() {
+    let jit = compile_probe_kernel_projected(
+        ProbeElement::I64,
+        None,
+        ProbeElement::I64,
+        ProbeElement::I64,
+        Some(MirBinOp::Add),
+        Some(MirConstant::Int(5)),
+        Some(2),
+    );
+    let input = [10_i64, 20, 30, 40];
+    let mut output = [0_i64; 4];
+    let mut args = [descriptor(&input, 0), writable_descriptor(&mut output, 8)];
+    assert_eq!(
+        invoke_probe(&jit, &mut args),
+        [abi::STATUS_OK, abi::LANE_NONE, 0]
+    );
+    assert_eq!(output, [35, 35, 35, 35]);
+}
+
+#[test]
+fn vector_lane_stores_decline_without_a_writable_vector_binding() {
+    let mut types = TypeTable::new();
+    let scalar = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let width = types.intern_index(IndexExpr::Literal(4));
+    let vector = MirType::semantic(types.vector_with_width(scalar, width));
+    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let function = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: vector,
+            mode: MirParamMode::MutRef,
+            span: span(),
+        }],
+        locals: vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: vector,
+            mutable: true,
+            span: span(),
+        }],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace {
+                        base: MirPlaceBase::Local(MirLocalId(0)),
+                        projections: vec![MirProjection::VectorLane(1)],
+                    },
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(7))),
+                        ty: MirType::semantic(scalar),
+                        span: span(),
+                    },
+                },
+                span: span(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: unit,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: span(),
+    };
+    let validated = ValidatedMir::new(
+        MirProgram {
+            functions: vec![function],
+        },
+        MirValidationContext::new(&types),
+    )
+    .expect("vector store MIR validates");
+    let interner = Interner::new();
+    let result = crate::kernel::compile_lane_kernel(&LaneKernelRequest {
+        validated: &validated,
+        types: &types,
+        interner: &interner,
+        function: MirFunctionId(0),
+        params: vec![ParamSeed::Tensor {
+            local: MirLocalId(0),
+            binding: 0,
+        }],
+        bindings: vec![BindingFact::Tensor {
+            codec: CellCodec::I64,
+            extent_args: Vec::new(),
+        }],
+        recoverable: Vec::new(),
+        checked_slots: Vec::new(),
+    });
+    assert_eq!(
+        result.err().as_deref(),
+        Some("kernel tensor projection"),
+        "read-only packed vector support must not emit a store through a null scratch pointer"
+    );
+}
+
+#[test]
 fn kernel_u64_constant_lowers_as_its_full_bit_pattern() {
     let jit = compile_probe_kernel(
         ProbeElement::WordU64,
@@ -796,3 +940,92 @@ fn kernel_d64_tensor_cell_load_and_store_preserve_scale_eight_bits() {
 
 #[path = "arg_extremum_test.rs"]
 mod arg_extremum_tests;
+
+#[test]
+fn bf16_lane_transport_preserves_two_byte_cells() {
+    let jit = compile_probe_kernel(
+        ProbeElement::Bf16,
+        None,
+        ProbeElement::Bf16,
+        ProbeElement::Bf16,
+        None,
+        None,
+    );
+    for input in [[0_u16, 0x8000, 0x3f80, 0xbf80], [1, 0x7f80, 0xff80, 0x7fc0]] {
+        let mut output = [0xdead_u16; 4];
+        let status = invoke_probe(
+            &jit,
+            &mut [descriptor(&input, 2), writable_descriptor(&mut output, 2)],
+        );
+        assert_eq!(status[0], abi::STATUS_OK);
+        assert_eq!(output, input);
+    }
+}
+
+#[test]
+fn bf16_lane_stores_round_ties_even_and_keep_nan() {
+    let jit = compile_probe_kernel(
+        ProbeElement::F64,
+        None,
+        ProbeElement::Bf16,
+        ProbeElement::Bf16,
+        Some(MirBinOp::Mul),
+        Some(MirConstant::Float(1.0)),
+    );
+    let input = [1.003_906_25_f64, 1.011_718_75, f64::NAN, -0.0];
+    let mut output = [0xdead_u16; 4];
+    let status = invoke_probe(
+        &jit,
+        &mut [descriptor(&input, 8), writable_descriptor(&mut output, 2)],
+    );
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [0x3f80, 0x3f82, 0x7fc0, 0x8000]);
+}
+
+#[test]
+fn kernel_word_routes_preserve_floor_division_and_remainder() {
+    let lhs = [-7_i64, 7, -8, 8];
+    let rhs = [2_i64, -2, 3, -3];
+    for (op, expected) in [
+        (MirBinOp::DivWord(NumericWidth::I64), [-4, -4, -3, -3]),
+        (MirBinOp::ModWord(NumericWidth::I64), [1, -1, 1, -1]),
+    ] {
+        let compile = |op| {
+            compile_probe_kernel(
+                ProbeElement::I64,
+                Some(ProbeElement::I64),
+                ProbeElement::I64,
+                ProbeElement::I64,
+                Some(op),
+                None,
+            )
+        };
+        let plain = compile(op.without_word_route());
+        let routed = compile(op);
+        let mut output = [0_i64; 4];
+        let mut args = [
+            descriptor(&lhs, 8),
+            descriptor(&rhs, 8),
+            writable_descriptor(&mut output, 8),
+        ];
+        for jit in [&plain, &routed] {
+            assert_eq!(
+                invoke_probe(jit, &mut args),
+                [abi::STATUS_OK, abi::LANE_NONE, 0]
+            );
+            assert_eq!(output, expected);
+        }
+        if std::env::var_os("WORD_ROUTE_TIMING").is_some() {
+            for (label, jit) in [("before/plain", &plain), ("after/routed", &routed)] {
+                let start = std::time::Instant::now();
+                for _ in 0..250_000 {
+                    std::hint::black_box(invoke_probe(jit, &mut args));
+                }
+                eprintln!(
+                    "{op:?} {label}: {:.2} ns/four-lane chunk",
+                    start.elapsed().as_secs_f64() * 1e9 / 250_000.0
+                );
+            }
+        }
+    }
+}

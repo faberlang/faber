@@ -496,6 +496,7 @@ pub fn admit_device_section_with_compat(
         });
     }
     validate_wire_program(&device.device_program.program)?;
+    check_kir_records(&device.device_program)?;
     if let Some(executor_plan) = &device.executor_plan {
         admit_executor_plan_section(executor_plan, device.device_program.program.kernels.len())?;
     }
@@ -513,6 +514,63 @@ pub fn admit_device_section_with_compat(
     }
     if let Some(session) = &device.session {
         admit_session_section(session, &device.device_program.program)?;
+    }
+    Ok(())
+}
+
+/// Check the KIR class records a device-program section carries.
+///
+/// Every record set names a distinct kernel of the program by entry and
+/// function; it has at least one target; each target's list is a well-formed
+/// class list (`radix_kir::check_classes`: one target, the last class
+/// `Always`, no other class `Always`); and no two lists share a target.
+/// Record bodies are not checked here: they are the artifacts' business.
+fn check_kir_records(
+    section: &crate::schema::FmirDeviceProgramSection,
+) -> Result<(), crate::error::FmirImageError> {
+    let invalid = |detail: String| crate::error::FmirImageError::WireProgramInvalid { detail };
+    let mut seen = std::collections::BTreeSet::new();
+    for kir in &section.kir {
+        if !seen.insert(kir.entry.as_str()) {
+            return Err(invalid(format!(
+                "KIR class records name kernel `{}` more than once",
+                kir.entry
+            )));
+        }
+        let kernel = section
+            .program
+            .kernels
+            .iter()
+            .find(|kernel| kernel.entry == kir.entry && kernel.function == kir.function)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "KIR class records name kernel `{}` (function {}), which the program does not declare",
+                    kir.entry, kir.function
+                ))
+            })?;
+        if kir.targets.is_empty() {
+            return Err(invalid(format!(
+                "KIR class records of kernel `{}` name no target",
+                kernel.entry
+            )));
+        }
+        let mut targets = std::collections::BTreeSet::new();
+        for list in &kir.targets {
+            let classes = &list.classes;
+            radix_kir::check_classes(classes).map_err(|error| {
+                invalid(format!(
+                    "KIR class list of kernel `{}`: {error}",
+                    kernel.entry
+                ))
+            })?;
+            // `check_classes` proved the list non-empty and single-target.
+            if !targets.insert(classes[0].target.clone()) {
+                return Err(invalid(format!(
+                    "KIR class records of kernel `{}` list target `{}` more than once",
+                    kernel.entry, classes[0].target
+                )));
+            }
+        }
     }
     Ok(())
 }

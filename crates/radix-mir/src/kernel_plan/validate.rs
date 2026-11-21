@@ -332,7 +332,7 @@ pub(super) fn validate_axis_reduction_plan(
     plan: &AxisReductionPlan,
 ) -> Result<(), PlanValidationError> {
     if !matches!(plan.op, ReduceOp::Sum) {
-        return Err(PlanValidationError::AxisReductionUnsupportedOp { op: plan.op });
+        return Err(PlanValidationError::not_yet_axis_reduction_op(plan.op));
     }
     if plan.projection.axis_extent == 0 || plan.projection.inner_stride == 0 {
         return Err(PlanValidationError::AxisReductionZeroProjection {
@@ -882,6 +882,13 @@ pub enum PlanValidationError {
     /// The record-width accessor itself uses unchecked u32 arithmetic; this variant does not
     /// catch overflow inside that accessor.
     ScanPartialSlotsOverflow,
+}
+
+impl PlanValidationError {
+    /// A valid axis reduction whose combination operator this plan has not implemented yet.
+    pub(super) fn not_yet_axis_reduction_op(op: ReduceOp) -> Self {
+        Self::AxisReductionUnsupportedOp { op }
+    }
 }
 
 impl fmt::Display for PlanValidationError {

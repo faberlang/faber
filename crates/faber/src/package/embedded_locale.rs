@@ -158,6 +158,6 @@ fn decodes() -> usize {
     DECODES.with(Cell::get)
 }
 
-#[cfg(test)]
+#[cfg(all(feature = "interpreter", test))]
 #[path = "embedded_locale_test.rs"]
 mod tests;

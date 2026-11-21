@@ -44,7 +44,6 @@ fn diagnostic_carries_issue_code_and_target_identity() {
         Target::HirTypeScript,
         Target::HirGo,
         Target::MirWasm,
-        Target::MirLlvmHost,
         Target::MirMetal,
     ] {
         let diag = target_not_in_this_build(target);
@@ -55,8 +54,16 @@ fn diagnostic_carries_issue_code_and_target_identity() {
 }
 
 #[test]
-fn ungated_stepper_is_always_compiled_in() {
+#[cfg(feature = "interpreter")]
+fn stepper_is_compiled_in_with_the_interpreter_feature() {
     assert!(require_target_compiled_in(Target::MirStepper).is_ok());
+}
+
+#[test]
+#[cfg(not(feature = "interpreter"))]
+fn stepper_is_gated_without_the_interpreter_feature() {
+    let err = require_target_compiled_in(Target::MirStepper).expect_err("interpreter is off");
+    assert_eq!(err.issue(), Some(TARGET_NOT_IN_THIS_BUILD));
 }
 
 #[test]

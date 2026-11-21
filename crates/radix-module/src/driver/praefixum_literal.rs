@@ -1,4 +1,4 @@
-//! Reconstruct MIR runner values as typed HIR initializers for `praefixum` evaluation.
+//! Reconstruct MIR values as typed HIR initializers for `praefixum` evaluation.
 //!
 //! The caller supplies an analyzed module, a site span, and a value whose types and symbols
 //! correspond to that module. This file owns literal reconstruction, not execution or installation
@@ -23,8 +23,8 @@ use radix_hir::{
     HirObjectKey, HirUnOp,
 };
 use radix_lexer::Span;
-use radix_mir_runner::Value;
-use radix_mir_runner::value::MapKey;
+use radix_mir_values::Value;
+use radix_mir_values::value::MapKey;
 use radix_types::{Primitive, Type, TypeId};
 
 /// Stateful reconstruction context for one initializer and its matching semantic arenas.

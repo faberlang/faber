@@ -35,6 +35,7 @@ Prefer:
 - bare width markers (`i32`, `u8`, `f32`, `inf`) in every type position
 - the parameter's access marker at the call: `bump(mut a)`, `eat(own a)`, `dup(copy a)` (la `in` / `own` / `copy`), optional `ref`; a bare argument to a marked parameter is `SEM057 call_marker_missing`
 - parameters take no `let`/`mut`/`const`: `own` and `copy` parameters are writable by the callee, `mut` writes the caller's value, unmarked and `ref` are read-only; `own` takes only a whole local binding or a fresh value (`eat(own make())`), and `a` is dead after `eat(own a)` (`SEM050 use_after_own`); to give away a field write `dup(copy b.xs)` instead
+- distinct holes for distinct slots: `_` fills a type/shape slot (`let _ value ← expr`, `tf32[_]`), while `?` fills a positional name slot and binds nothing (`let int ? ← expr`, a parameter `int ?`, an array pattern element, or a loop binder). The name hole cannot be read, may repeat in one scope, and raises no unused warning. `_` remains the catch-all `case _`, but is retired as a loop binder and array-pattern element. `let` may be omitted from every `for` head; the entire binder series may also be omitted (`for from xs { … }`) to discard all loop values. A written binder series covers the complete head
 - a comment on its own line: `#` must be the first non-whitespace token, and `code # note` is `LEX007 inline_hash_after_code`
 - `async` / `generator` / `async_generator` (la `fiet` / `fiunt` / `fient`) for new async and stream code
 - the long type spellings (`list<f32>`, `tensor<f32, [2, 2]>`) in general code; the width sugar (`lf32`, `tf32[2, 2]`, bare `f32`) belongs in numeric and tensor code. Match the surrounding file
@@ -81,10 +82,10 @@ Before using CLI annotations or argument-binding forms, verify current support i
 `faber check` on `corpus/reference/annotation/cli/cli.fab` is the proof that the current annotation spellings are legal.
 
 Without `--target`, `faber run` executes source through the MIR runner. For packages,
-`faber run --target go`, `--target ts` and `--target llvm-host` build and run the compiled
+`faber run --target go` and `--target ts` build and run the compiled
 program, forwarding its arguments, standard streams and exit status (TypeScript needs `tsc`
-and Node; Go and LLVM need their target tools; build settings live in `[target.go]`,
-`[target.ts]` and `[target.llvm-host]`). `faber run --target clif-jit` compiles and runs in
+and Node; Go needs its target tools; build settings live in `[target.go]`
+and `[target.ts]`). `faber run --target clif-jit` compiles and runs in
 memory, with the Cranelift target's language limits; `build` and `emit` refuse `clif-jit`.
 Use `faber build --target <target>` when the compiled output is wanted rather than an
 immediate run.
@@ -93,13 +94,13 @@ immediate run.
 
 `check`, `build`, `run`, `test`, `emit`, `format` and `convert` show diagnostic message and help by default; use `--no-diagnostics` for compact text (`--diagnostics` is removed; JSON output is unchanged). Byte-list/tensor diagnostic filters use `list_b8_to_tensor_*` and `tensor_to_list_b8_*`, target-prefixed forms included; the old names have no aliases.
 
-`faber test --only-in NAME` is the flag (`--solum-in` is retired). Package kernel tests take `--device cpu --threads N` or sequential `--device reference`; Metal and CUDA are not served by `faber test`.
+`faber test --only-in NAME` is the flag (`--solum-in` is retired). Kernel tests take `--device cpu --threads N` (a CPU device session per case); `--device interpreter`, Metal and CUDA are not served by `faber test`.
 
 Tool failure statuses are 64 bad arguments, 65 source errors, 66 missing input, 69 unavailable support, 70 internal failure, 73 unwritable output, 78 bad configuration; failed tests and formatting drift return 1 and a program's own status passes through. Runner and Cranelift traps use their failure class, and Rust traps no longer use panic status 101.
 
 `fmir-bin` is not a build target. `fmir` and `fmir-text` are image outputs, not inputs to `faber run`; run the source package. Release binaries include the LLVM host runtime, so the LLVM route needs LLVM tools but not Cargo. A relative `--library-home` resolves against the working directory.
 
-`faber format --width N` opts into wrapping at legal token boundaries (indentation counts; `[format] width = N` is the package default and the flag wins; unwrapped otherwise; an unbreakable string, comment or protected span may exceed the width). Formatting keeps authored range spellings. Formatting keeps the blank lines you wrote between statements (at any block depth) and between top-level items, and a run of several becomes one; it writes none right after an opening `{`, directly before a closing `}`, or at the start of the program. Blank lines before a comment are kept as written.
+`faber format --width N` opts into wrapping at legal token boundaries (indentation counts; `[format] width = N` is the package default and the flag wins; unwrapped otherwise; an unbreakable string, comment or protected span may exceed the width). Formatting keeps authored range spellings. Block statements and nested function declarations get exactly one empty line before and after, except at a block edge; continuations (`else`/`elif`, `catch`, and do-while `while`) stay attached. A leading comment belongs to its statement, so the separator before a block or declaration goes above the comment. Other statements retain their spacing while runs of empty lines collapse to one. The retracted `finally` form is not parsed.
 
 ## Package Style
 
@@ -115,7 +116,7 @@ Do not invent package manifest keys. Read a working package first, for example `
 
 Collection primitives (en `string`, `int`, `float`, `list<T>`, `map<K,V>`, `set<T>`; la `textus`, `numerus`, `fractus`, `lista<T>`, `tabula<K,V>`, `copia<T>`) are compiler-owned.
 
-User-facing `norma:*` modules live in `lib/norma/src/` (flat, English-spelled module names: `norma:fs`, `norma:text`, `norma:json`, `norma:console`, `norma:time`; `lib/norma/src/*.fab` is the module list). `norma:console` also exports a callable, failable `print(string)` (`import from "norma:console" const print`), distinct from the `print` statement; `print(...)` with no function in scope is `SEM001 scribe_callee`. Optional libraries live in their own repos and are not universal stdlib. Generated-code runtime types live under `runtime/`.
+User-facing `norma:*` modules live in `lib/norma/src/` (flat, English-spelled module names: `norma:fs`, `norma:text`, `norma:json`, `norma:console`, `norma:time`; `lib/norma/src/*.fab` is the module list). `norma:console` also exports a callable, failable `print(string)` (`import from "norma:console" let { print }`), distinct from the `print` statement; `print(...)` with no function in scope is `SEM001 scribe_callee`. Optional libraries live in their own repos and are not universal stdlib. Generated-code runtime types live under `runtime/`.
 
 `norma:db` exposes SQLite `Connection`, `Transaction` and `PreparedWrite` resources
 on the runner and generated Rust. Retained aliases share one native lease; `copy`
@@ -250,6 +251,17 @@ Short form of the "Numeric model" in `grammar/EBNF.md`:
   division and yields a float. Writing `let f64 avg ← a / b` with integer operands is
   `integer_quotient_to_float_requires_true_division`; write `a ÷ b`.
 - Crossing number families (integer, `d64`, float) always needs `↦`.
+- Integer intermediates are exact inside the 64-bit envelope `[−2^63, 2^64−1]` and trap outside
+  it (ruling 17); `↦ inf` lifts the cap. `d64` intermediates are as exact as possible, with limits
+  only at the store.
+- Floats differ between host and kernels (ruling 2026-11-21). On the host a float expression
+  computes in `f64` and rounds once where it is stored; `f64` is the ceiling, so `f64` arithmetic
+  rounds per operation, and literal-only expressions fold exactly. In kernels (every device,
+  `--device cpu` included) floats round at their width after each operation, fused multiply-add and
+  reduction reordering are allowed at the default tier (`--deterministic` pins both), and results
+  are judged within the tolerance policy. A kernel result can differ from the host result for the
+  same expression in the last bits: test it with a tolerance, not a byte-exact expected output.
+  Host `f32` widening is built: a chain of two or more `f32` operations computes in `f64` and rounds once at the store (`corpus/behavior/host-float-round-once`); a single operation is unchanged.
 
 ```fab
 main {
@@ -372,15 +384,22 @@ Before writing any loop, check whether a dedicated construct states the intent:
 - Element walk with coordinates → `for from x at [i]` (la `itera … apud`).
   Never hand-index with a counter loop when `at [...]` exists.
 - Lockstep walk of N aligned lists → `for from a and b let x and y`
-  (la `itera ex a et b sit x et y`). N sources carry N name binders; one
-  optional shared `at [i]` names the common index and never grows with N.
-  Lengths must be equal — statically known lengths are compared at check and
-  dynamic lengths abort before the first body visit (fail-closed, never
-  truncated to the shorter list). Binders are names in v1; patterns stay on
-  the single-source form. Authority: `corpus/reference/keyword/itera/lockstep-n2.fab`,
-  `lockstep-n3.fab`, `lockstep-at-index.fab`; declines in
-  `lockstep-decline.fab`. Never keep aligned lists together with a hand-written
-  counter — the lockstep series exists exactly for that index-free shape.
+  (la `itera ex a et b sit x et y`). N sources carry N positional name slots;
+  use `?` for any element you do not need, and `let` may be omitted from the
+  `for` head. An optional shared `at [i]` names the common index and never
+  grows with N. An equal-length proof may be an exact static length, a common
+  immutable source binding, a dominating `require a.length() ≡ b.length()` or
+  `reject a.length() ≢ b.length()` on immutable bindings, or the adjacent
+  windows `X[0 ‥ n - 1]` and `X[1 ‥ n]` of one immutable list. The guard itself
+  remains in the program; lockstep adds no runtime length check. Calls or stores
+  that can mutate an aliased list invalidate a flow equality. Lengths must be
+  equal — statically known mismatches are refused at check and unproven lengths
+  are refused (fail-closed, never truncated to the shorter list). Patterns stay
+  on the single-source form. Authority: `corpus/reference/keyword/itera/lockstep-n2.fab`,
+  `lockstep-n3.fab`, `lockstep-at-index.fab`, and
+  `lockstep-proven-length.fab`; declines in `lockstep-decline.fab`. Never keep
+  aligned lists together with a hand-written counter — the lockstep series
+  exists exactly for that index-free shape.
 - **Nested range walk** — `for range a ‥ b, range c ‥ d let i, j` opens a loop inward at each comma; `i` is outermost and `j` innermost. The same comma rule applies when a range and a `from` clause are mixed. A range clause has one range source; joining ranges with `and` is refused. Aligned lists instead use lockstep `for from a and b let x and y`. Range walks visit the same product coordinates as the nested loops they spell, but the AST is clause-grouped. Reductions stay explicit (`reduce via sum` and its sibling operators). Authority: `corpus/reference/keyword/itera/range-product-n2.fab`, `range-product-n3.fab`.
 - Sum/reduce over an axis → `reduce via sum from` (la `reducta via summa ex`).
   A body returns one term per element:
@@ -391,11 +410,19 @@ Before writing any loop, check whether a dedicated construct states the intent:
   max from` (la `reducta via minima` / `reducta via maxima`). The
   canonical form is bodiless — `reduce via max from values` on a statically
   non-empty `tf32[4]` is a plain `f32`
-  (`corpus/reference/concept/summa/extrema-no-coalesce.fab`) — and an expression operand
-  states its empty-source identity: `reduce via max from (row ⊙ scale)
-  coalesce 0.0`. Without it, the nullable result needs handling. A reduction
+  (`corpus/reference/concept/summa/extrema-no-coalesce.fab`). An expression operand
+  stays parenthesized: `reduce via max from (row ⊙ scale)`. A reduction
   body can use `at [...]` coordinates. Empty-possible shapes return `T ∪ none`;
-  state the caller's identity with `coalesce` (`corpus/reference/concept/summa/max-min.fab`).
+  `coalesce v` after the finished reduction gives a plain value, and `v` is used
+  only when the source is empty: it never seeds the fold
+  (`corpus/behavior/reduction/coalesce-after-a-maximum-fills-only-an-empty-source/`).
+  The reduction owns no fallback slot; `coalesce` is the ordinary operator on its
+  result (ruling 2026-11-12): `reduce via max from xs coalesce v`. The source is
+  tight (ruling 2026-11-16): one operand, a parenthesized expression or a written
+  range, so `reduce via sum from xs + 1` is `(reduce via sum from xs) + 1`. Over a
+  provably non-empty source the result is plain,
+  so `coalesce` there is refused as on any plain value
+  (`corpus/reference/reject/reducta-coalesce-en/`).
 - Best index over a list → use the twin method instead of a hand-rolled scan.
   Library code now calls the twin directly (`logits.argmax() coalesce 0`);
   the scan it replaced looked like this:
@@ -433,14 +460,11 @@ Before writing any loop, check whether a dedicated construct states the intent:
   NaN behavior is aligned with `reduce via max from`'s implemented fold: NaN
   never wins while a number participates, and an all-NaN source keeps index 0.
   `argmin()` mirrors `argmax()` for the least value.
-- Mathematical max identity for empty-possible input →
-  `reduce via max from xs coalesce -∞`
-  (la `reducta via maxima ex xs vel -∞`). Use `-∞`, not a runtime `0.0`:
-  zero changes the result for all-negative data, while `max(x, -∞) = x`.
-  `coalesce` is the caller-supplied fallback for the nullable empty reduction,
-  not an invented reduction identity. For finite/NaN detection, read the bit
-  fields through `x ↦ b32 ↦ u32` (`corpus/reference/conversio/finite/finite-nan.fab`), not
-  `x ≢ x`.
+- Empty-source fallback for a max → `reduce via max from xs at [i] coalesce -∞`.
+  Use `-∞`, not `0.0`, when the result feeds a further max: `max(x, -∞) = x`. The
+  fallback is used only for an empty source either way. For finite/NaN detection,
+  read the bit fields through `x ↦ b32 ↦ u32`
+  (`corpus/reference/conversio/finite/finite-nan.fab`), not `x ≢ x`.
 - Dot/matmul/outer/elementwise → the tensor glyphs (`·` `⊗` `⊙` `⊘` `×`, see the
   table above). Never hand-compose nested loops for these — including in
   device bodies, where the glyphs lower through plan recipes.
@@ -615,8 +639,8 @@ place of one of these is non-idiomatic.
   prove the coordinate extent and exact index arithmetic fit; an unproven
   tensor access still carries its runtime bounds guard and WARN033. A kernel may call
   kernels, and a private kernel is not callable from host code. Device execution is a
-  product surface with target-specific admission: `faber run --device cpu --threads N <package>` runs kernels on CPU workers (`[device] threads` is the default; `--device reference` is sequential); Metal and CUDA are explicit device choices, not a promise that every operation is supported. `--partitions N` selects logical partitions on CPU or Metal and can span healthy CUDA GPUs (CUDA memory is still replicated). `faber check --device cpu|metal|cuda <package>` builds the device image without running it and reports informational `INFO001` advice. Parallelism and performance guidance (including host `for … thread`, lane kernels, and current index-check behavior) is collected in [`performance.md`](performance.md). Prefer a corpus exemplar over a claim about execution.
-  Kernel values may use `i64`, `u64`, `wrapping<u64>`, `saturating<u64>` and `d64` (the old `nucleum_wide_integer` / `nucleum_d64` errors are retired; support is per target, Metal carries them; decimal stores round half-even to eight fractional digits). `f64` is legal too, including inferred 32- and 64-bit integer `÷` results. The CPU device and CUDA carry native binary64; Metal and WGSL refuse it, and AMD refuses it pending a verified native path. There is no silent narrowing or float-format emulation, and explicit `f32` destinations keep their rounding rules. Run `corpus/reference/kernel/f64-cpu/f64-cpu.fab` with `--device cpu` (optionally `--threads N --partitions P`) and compare with `--device reference`. Without a compatible GPU, select CPU explicitly or in the manifest: `auto` remains GPU-only. `return thread` ends the current lane (no value; also from a nested loop), plain `return` cannot leave a lane, and a correct placement is check-only in 1.17 (`return_thread_lowering_pending`). `do all { … } catch err { … }` defers kernel fault delivery to the block exit; `do device { … } catch err { … }` also checks the block as a device-resident region (host effects, allocations and control flow reading device values are refused by name) and runs as `do all` in 1.17.
+  product surface with target-specific admission: `faber run --device cpu --threads N <package>` runs kernels on CPU workers (`[device] threads` is the default; `--device interpreter` is sequential); Metal and CUDA are explicit device choices, not a promise that every operation is supported. `--partitions N` selects logical partitions on CPU or Metal and can span healthy CUDA GPUs (CUDA memory is still replicated). `faber check --device cpu|metal|cuda <package>` builds the device image without running it and reports informational `INFO001` advice. Parallelism and performance guidance (including host `for … thread`, lane kernels, and current index-check behavior) is collected in [`performance.md`](performance.md). Prefer a corpus exemplar over a claim about execution.
+  Kernel values may use `i64`, `u64`, `wrapping<u64>`, `saturating<u64>` and `d64` (the old `nucleum_wide_integer` / `nucleum_d64` errors are retired; support is per target, Metal carries them; decimal stores round half-even to eight fractional digits). `f64` is legal too, including inferred 32- and 64-bit integer `÷` results. The CPU device and CUDA carry native binary64; Metal and WGSL refuse it, and AMD refuses it pending a verified native path. There is no silent narrowing or float-format emulation, and explicit `f32` destinations keep their rounding rules. Run `corpus/reference/kernel/f64-cpu/f64-cpu.fab` with `--device cpu` (optionally `--threads N --partitions P`) and compare with `--device interpreter`. Without a compatible GPU, select CPU explicitly or in the manifest: `auto` remains GPU-only. `return thread` ends the current lane (no value; also from a nested loop), plain `return` cannot leave a lane, and a correct placement is check-only in 1.17 (`return_thread_lowering_pending`). `do all { … } catch err { … }` defers kernel fault delivery to the block exit; `do device { … } catch err { … }` also checks the block as a device-resident region (host effects, allocations and control flow reading device values are refused by name) and runs as `do all` in 1.17.
 - GEMV is the rank-1 case: `(N,K) · (K,) → (N,)` reads naturally as
   `output ← weights · input`.
 

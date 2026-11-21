@@ -1,0 +1,337 @@
+//! Whole-row tensor operations for the JIT bridge. These operate on logical cells directly;
+//! they do not invoke the MIR interpreter or dispatch extra kernels.
+
+use super::{
+    Arena, DenseKind, Span, Value, collect_if_due, lookup_tensor, tensor_handle, tensor_value_kind,
+    trap, with_bridge,
+};
+
+#[allow(clippy::cast_precision_loss)]
+fn number(arena: &Arena, value: &Value) -> f64 {
+    match value {
+        Value::Float(value) => *value,
+        Value::Int(value) => *value as f64,
+        Value::UInt(value) => *value as f64,
+        _ => trap(arena, "tensor row element type mismatch"),
+    }
+}
+
+/// Stable softmax, preserving the runner's f64 accumulation order and IEEE behavior.
+fn softmax(arena: &Arena, row: &mut [Value]) {
+    let maximum = row.iter().fold(f64::NEG_INFINITY, |maximum, value| {
+        maximum.max(number(arena, value))
+    });
+    let mut sum = 0.0;
+    for value in row.iter_mut() {
+        let exp = (number(arena, value) - maximum).exp();
+        sum += exp;
+        *value = Value::Float(exp);
+    }
+    for value in row {
+        if let Value::Float(probability) = value {
+            *probability /= sum;
+        }
+    }
+}
+
+/// # Safety
+/// `arena` is live and nonzero tensor handles belong to the installed bridge.
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+pub(super) unsafe extern "C" fn tensor_rows(
+    arena: *const Arena,
+    handle: i64,
+    operation: i64,
+    axis: i64,
+    epsilon: f64,
+    gamma: i64,
+    beta: i64,
+) -> i64 {
+    // SAFETY: the generated caller supplies its live root arena.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        collect_if_due(arena, state, &[handle, gamma, beta]);
+        let source = lookup_tensor(arena, state, handle);
+        let source = source.borrow();
+        let shape = source.shape.clone();
+        let kind: Option<DenseKind> = source.data.kind();
+        let mut values = source
+            .logical_values()
+            .unwrap_or_else(|| trap(arena, "tensor row layout is invalid"));
+        drop(source);
+        // These take their own shapes (a norm over an empty tensor is zero; a gather may select
+        // no rows), so they run before the positive-dimension requirement of the row operations.
+        match operation {
+            5 => return norm(arena, &values),
+            6 => return gather(arena, state, &shape, &values, kind, gamma),
+            7 | 8 => {
+                return rope(arena, state, (&shape, &values, kind), operation == 8, axis, gamma);
+            }
+            _ => {}
+        }
+        if shape.is_empty() || shape.iter().any(|extent| *extent <= 0) {
+            trap(arena, "tensor row operation requires positive dimensions");
+        }
+        let columns = usize::try_from(shape[shape.len() - 1])
+            .unwrap_or_else(|_| trap(arena, "tensor row extent is invalid"));
+        let rows = values.len() / columns;
+        let peer = |handle| {
+            let tensor = lookup_tensor(arena, state, handle);
+            let tensor = tensor.borrow();
+            let values = tensor
+                .logical_values()
+                .unwrap_or_else(|| trap(arena, "tensor row peer layout is invalid"));
+            (tensor.shape.clone(), values)
+        };
+        // The logical read already owns an independent buffer. Reuse it for results,
+        // leaving the source and its aliases untouched and avoiding a second full buffer.
+        match operation {
+            0 | 1 => {
+                if operation == 1 && !(2..=4).contains(&shape.len()) {
+                    trap(
+                        arena,
+                        "tensor causal masked softmax requires a rank-2 to rank-4 tensor",
+                    );
+                }
+                let matrix_rows = if operation == 1 {
+                    usize::try_from(shape[shape.len() - 2])
+                        .unwrap_or_else(|_| trap(arena, "tensor row extent is invalid"))
+                } else {
+                    rows
+                };
+                for (index, row) in values.chunks_exact_mut(columns).enumerate() {
+                    let visible = if operation == 1 {
+                        (index % matrix_rows + 1).min(columns)
+                    } else {
+                        columns
+                    };
+                    softmax(arena, &mut row[..visible]);
+                    row[visible..].fill(Value::Float(0.0));
+                }
+            }
+            2 | 3 => {
+                if shape.len() > 2 || usize::try_from(axis).ok() != Some(shape.len() - 1) {
+                    trap(
+                        arena,
+                        "tensor normalization requires a rank-1 or rank-2 last axis",
+                    );
+                }
+                let affine = |handle| {
+                    if handle == 0 {
+                        return None;
+                    }
+                    let (peer_shape, values) = peer(handle);
+                    if peer_shape != [shape[shape.len() - 1]] {
+                        trap(arena, "tensor normalization affine shape mismatch");
+                    }
+                    Some(values)
+                };
+                let gamma = affine(gamma);
+                let beta = affine(beta);
+                if operation == 2 && gamma.is_none() {
+                    trap(arena, "tensor rms_norm requires gamma");
+                }
+                for row in values.chunks_exact_mut(columns) {
+                    let mean = if operation == 3 {
+                        row.iter().map(|value| number(arena, value)).sum::<f64>() / columns as f64
+                    } else {
+                        0.0
+                    };
+                    let mut squares = 0.0;
+                    for value in row.iter() {
+                        let centered = number(arena, value) - mean;
+                        squares += centered * centered;
+                    }
+                    // RMS deliberately rounds the mean and inverse root in binary32.
+                    let scale = if operation == 2 {
+                        f64::from(
+                            1.0_f32 / ((squares / columns as f64) as f32 + epsilon as f32).sqrt(),
+                        )
+                    } else {
+                        1.0 / (squares / columns as f64 + epsilon).sqrt()
+                    };
+                    for (column, value) in row.iter_mut().enumerate() {
+                        let mut normalized = (number(arena, value) - mean) * scale;
+                        if let Some(gamma) = &gamma {
+                            normalized *= number(arena, &gamma[column]);
+                        }
+                        if let Some(beta) = &beta {
+                            normalized += number(arena, &beta[column]);
+                        }
+                        *value = Value::Float(normalized);
+                    }
+                }
+            }
+            4 => {
+                if shape.len() > 2 {
+                    trap(
+                        arena,
+                        "tensor crux_entropia requires rank-1 or rank-2 tensor",
+                    );
+                }
+                let (target_shape, targets) = peer(gamma);
+                if target_shape != shape {
+                    trap(arena, "tensor crux_entropia shape mismatch");
+                }
+                let mut loss = 0.0;
+                for (row, targets) in values
+                    .chunks_exact_mut(columns)
+                    .zip(targets.chunks_exact(columns))
+                {
+                    softmax(arena, row);
+                    let mut row_loss = 0.0;
+                    for (probability, target) in row.iter().zip(targets) {
+                        row_loss -=
+                            number(arena, target) * (number(arena, probability) + 1e-7).ln();
+                    }
+                    loss += row_loss;
+                }
+                return i64::from_ne_bytes((loss / rows as f64).to_bits().to_ne_bytes());
+            }
+            _ => trap(arena, "tensor row operation code"),
+        }
+        match tensor_value_kind(values, kind, shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor row result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
+/// The Euclidean norm of every logical cell, accumulated in binary64, as its bits.
+fn norm(arena: &Arena, values: &[Value]) -> i64 {
+    let mut sum = 0.0;
+    for value in values {
+        let cell = number(arena, value);
+        sum += cell * cell;
+    }
+    i64::from_ne_bytes(sum.sqrt().to_bits().to_ne_bytes())
+}
+
+/// Copy the rows of a rank-two table named by a rank-one integer id tensor, in id order.
+fn gather(
+    arena: &Arena,
+    state: &mut super::BridgeState,
+    shape: &[i64],
+    table: &[Value],
+    kind: Option<DenseKind>,
+    ids: i64,
+) -> i64 {
+    if shape.len() != 2 {
+        trap(arena, "tensor gather requires a rank-2 table receiver");
+    }
+    let rows = shape[0];
+    let columns = usize::try_from(shape[1]).unwrap_or(0);
+    let ids = lookup_tensor(arena, state, ids);
+    let ids = ids.borrow();
+    if ids.shape.len() != 1 {
+        trap(arena, "tensor gather ids must be a rank-1 tensor");
+    }
+    let id_values = ids
+        .logical_values()
+        .unwrap_or_else(|| trap(arena, "tensor gather ids layout is invalid"));
+    drop(ids);
+    let mut output = Vec::with_capacity(id_values.len() * columns);
+    for value in &id_values {
+        let Value::Int(id) = value else {
+            trap(arena, &format!("tensor gather id is not numerus: {value:?}"));
+        };
+        let row = usize::try_from(*id)
+            .ok()
+            .filter(|_| *id < rows)
+            .unwrap_or_else(|| {
+                trap(
+                    arena,
+                    &format!("tensor gather id {id} is out of range for table rows {rows}"),
+                )
+            });
+        output.extend(table[row * columns..(row + 1) * columns].iter().cloned());
+    }
+    let result_shape = vec![
+        i64::try_from(id_values.len()).unwrap_or_else(|_| trap(arena, "tensor gather overflow")),
+        shape[1],
+    ];
+    result_handle(arena, state, output, kind, result_shape)
+}
+
+/// Rotate the leading `dim` cells of every row of a rank-one or rank-two tensor by the angles a
+/// `[rows, dim / 2, 3]` table stores as (angle, cosine, sine). Consecutive pairs rotate for the
+/// norm form, half-split pairs for the half form; cells past `dim` pass through.
+fn rope(
+    arena: &Arena,
+    state: &mut super::BridgeState,
+    (shape, values, kind): (&[i64], &[Value], Option<DenseKind>),
+    half_split: bool,
+    dim: i64,
+    table: i64,
+) -> i64 {
+    if shape.is_empty() || shape.len() > 2 {
+        trap(arena, "tensor rope requires rank 1 or 2");
+    }
+    let last = usize::try_from(shape[shape.len() - 1]).unwrap_or(0);
+    let width = usize::try_from(dim).ok().filter(|width| *width > 0 && width % 2 == 0 && *width <= last);
+    let Some(width) = width else {
+        trap(
+            arena,
+            &format!("tensor rope dim {dim} must be even and within the last-axis extent {last}"),
+        );
+    };
+    if values.is_empty() {
+        trap(arena, "tensor rope requires non-empty tensor");
+    }
+    let batch = values.len() / last;
+    let table = lookup_tensor(arena, state, table);
+    let table = table.borrow();
+    let half = width / 2;
+    let expected = vec![
+        i64::try_from(batch).unwrap_or(0),
+        i64::try_from(half).unwrap_or(0),
+        3,
+    ];
+    if table.shape != expected {
+        trap(
+            arena,
+            &format!(
+                "tensor rope table shape {:?} must be {expected:?}",
+                table.shape
+            ),
+        );
+    }
+    let entries = table
+        .logical_values()
+        .unwrap_or_else(|| trap(arena, "tensor rope table layout is invalid"));
+    drop(table);
+    let mut output: Vec<Value> = values.to_vec();
+    for row in 0..batch {
+        let base = row * last;
+        for k in 0..half {
+            let entry = (row * half + k) * 3;
+            let cosine = number(arena, &entries[entry + 1]);
+            let sine = number(arena, &entries[entry + 2]);
+            let (first, second) = if half_split {
+                (base + k, base + k + half)
+            } else {
+                (base + 2 * k, base + 2 * k + 1)
+            };
+            let x0 = number(arena, &output[first]);
+            let x1 = number(arena, &output[second]);
+            output[first] = Value::Float(x0 * cosine - x1 * sine);
+            output[second] = Value::Float(x0 * sine + x1 * cosine);
+        }
+    }
+    result_handle(arena, state, output, kind, shape.to_vec())
+}
+
+/// Register a result tensor of the source's dense kind.
+fn result_handle(
+    arena: &Arena,
+    state: &mut super::BridgeState,
+    values: Vec<Value>,
+    kind: Option<DenseKind>,
+    shape: Vec<i64>,
+) -> i64 {
+    match tensor_value_kind(values, kind, shape, Span::default()) {
+        Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+        Ok(_) => trap(arena, "tensor row result carrier"),
+        Err(error) => trap(arena, &error.message),
+    }
+}

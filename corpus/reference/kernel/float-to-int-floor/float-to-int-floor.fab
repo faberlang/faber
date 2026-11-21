@@ -25,7 +25,7 @@ locale = "en"
 #     host after the launch
 #
 # Verify on the devices:
-#   faber run --device reference corpus/reference/kernel/float-to-int-floor/float-to-int-floor.fab
+#   faber run --device interpreter corpus/reference/kernel/float-to-int-floor/float-to-int-floor.fab
 #   faber run --device cpu --threads 4 corpus/reference/kernel/float-to-int-floor/float-to-int-floor.fab
 #   faber run --device metal corpus/reference/kernel/float-to-int-floor/float-to-int-floor.fab
 #
@@ -35,7 +35,7 @@ locale = "en"
 @ public
 kernel floornum<size N>(tensor<f32, [N]> qs, mut tensor<i32, [N]> cells) → void {
     for from qs at [i] thread lane let q {
-        cells[[i]] ← (q ↦ i32 via Floor ⊥ 0)
+        cells[[i]] ← q ↦ i32 via Floor ⊥ 0
     }
 }
 

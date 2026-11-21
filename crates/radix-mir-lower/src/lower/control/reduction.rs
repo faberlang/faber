@@ -100,7 +100,7 @@ impl FunctionBuilder<'_> {
             }
         }
         if self.is_device_lowering() && filum.is_some() && group.is_some() {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 if grouped_grid_op {
                     "grouped grid reduction must be the top-level lane region"
@@ -112,6 +112,10 @@ impl FunctionBuilder<'_> {
         }
         if op == Op::Sum
             && group.is_none()
+            && matches!(
+                self.normalized_type(self.types.peel_access_marker(source.ty?).1),
+                Type::Tensor(..)
+            )
             && (self.is_host_kernel_lowering() || self.is_device_lowering())
             && matches!(
                 self.normalized_type(expr.ty?),
@@ -148,7 +152,7 @@ impl FunctionBuilder<'_> {
             Type::Tensor(element, shape) => (*element, *shape, false),
             Type::Matrix(element, shape) => (*element, *shape, true),
             _ => {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     source.span,
                     "reduction source before tensor or matrix MIR lowering",
                 ));
@@ -169,7 +173,11 @@ impl FunctionBuilder<'_> {
                 return None;
             }
         };
-        if group.is_none() && body.is_none() {
+        // The whole-tensor extremum shortcut yields a plain value. An optional result (a source
+        // not proven non-empty, no identity) takes the sequential fold below, which keeps the
+        // `seen` flag and yields `none` for an empty source.
+        let optional_result = matches!(self.types.get(expr.ty?), Type::Option(_)) && identity.is_none();
+        if group.is_none() && body.is_none() && !optional_result {
             let collection = match op {
                 Op::Max => Some(MirCollectionOp::TensorMax),
                 Op::Min => Some(MirCollectionOp::TensorMin),
@@ -258,7 +266,7 @@ impl FunctionBuilder<'_> {
         };
         let dynamic_group = group.is_some() && literal_group_dims.is_none();
         if dynamic_group && op != Op::Sum {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "dynamic grouped reduction currently supports sum",
             ));
@@ -277,14 +285,14 @@ impl FunctionBuilder<'_> {
             for key in keys {
                 let radix_hir::HirExpressionKind::Path(id) = &key.kind else {
                     self.errors
-                        .push(MirError::unsupported(key.span, "dynamic reduction key must be a coordinate"));
+                        .push(MirError::not_yet(key.span, "dynamic reduction key must be a coordinate"));
                     return None;
                 };
                 let Some(axis) = coordinates
                     .iter()
                     .position(|(coordinate, _)| *coordinate == *id)
                 else {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         key.span,
                         "dynamic reduction key is not a source coordinate",
                     ));
@@ -433,8 +441,17 @@ impl FunctionBuilder<'_> {
                 return Some(output);
             }
             if matches!(op, Op::Max | Op::Min) {
+                let Some(identity) = identity.clone() else {
+                    return self.reduction_optional_buckets(
+                        &buckets,
+                        result_ty,
+                        accumulator_ty,
+                        &group_dims,
+                        expr.span,
+                    );
+                };
                 for bucket in &buckets {
-                    self.reduction_empty_identity(bucket, identity.clone()?, accumulator_ty, expr.span);
+                    self.reduction_empty_identity(bucket, identity.clone(), accumulator_ty, expr.span);
                 }
             }
             return self.reduction_tensor(&buckets, result_ty, accumulator_ty, &group_dims, expr.span);
@@ -709,6 +726,54 @@ impl FunctionBuilder<'_> {
         ))
     }
 
+    /// Build a grouped max/min result whose cells are optional: `Some(accumulator)` for a bucket
+    /// an element reached, `none` for one no element reached (ruling 2026-11-16).
+    ///
+    /// `result_ty` must be the bucket tensor with `Option<accumulator_ty>` cells, as the checker
+    /// types a grouped extremum with no empty-bucket fill.
+    fn reduction_optional_buckets(
+        &mut self,
+        buckets: &[ReductionBucket],
+        result_ty: MirType,
+        accumulator_ty: MirType,
+        dims: &[usize],
+        span: Span,
+    ) -> Option<MirOperand> {
+        let cell_ty = MirType::semantic(
+            self.types
+                .find_equal(&Type::Option(accumulator_ty.semantic_id()))?,
+        );
+        let mut cells = Vec::with_capacity(buckets.len());
+        for bucket in buckets {
+            let cell = self.push_temp(cell_ty, span);
+            let seen = self.fresh_block(span);
+            let empty = self.fresh_block(span);
+            let join = self.fresh_block(span);
+            self.terminate_current(
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(bucket.seen),
+                    then_block: seen,
+                    else_block: empty,
+                },
+                span,
+            );
+            self.switch_to(seen);
+            let some = self.assign_temp(
+                MirValueKind::Option(MirOptionOp::Some(MirOperand::Temp(bucket.accumulator))),
+                cell_ty,
+                span,
+            );
+            self.assign(MirPlace::temp(cell), some, cell_ty, span);
+            self.terminate_current(MirTerminatorKind::Goto(join), span);
+            self.switch_to(empty);
+            self.assign(MirPlace::temp(cell), MirOperand::Constant(MirConstant::Nil), cell_ty, span);
+            self.terminate_current(MirTerminatorKind::Goto(join), span);
+            self.switch_to(join);
+            cells.push(ReductionBucket { accumulator: cell, ..bucket.clone() });
+        }
+        self.reduction_tensor(&cells, result_ty, cell_ty, dims, span)
+    }
+
     /// Replace an unseen bucket's accumulator with the already-evaluated identity.
     /// The `seen` guard preserves a real extremum even when it equals the initial zero.
     pub(super) fn reduction_empty_identity(
@@ -751,7 +816,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<()> {
         if axis >= coordinates.len() {
             self.errors
-                .push(MirError::unsupported(span, "reducta_rank_zero_not_lowered"));
+                .push(MirError::not_yet(span, "reducta_rank_zero_not_lowered"));
             return None;
         }
         let coordinate = coordinates[axis];
@@ -992,7 +1057,7 @@ impl FunctionBuilder<'_> {
                 for (key, coordinate) in keys.iter().zip(coordinates) {
                     let Ok(coordinate) = i64::try_from(coordinate) else {
                         self.errors
-                            .push(MirError::unsupported(span, "reduction coordinate exceeds integer range"));
+                            .push(MirError::not_yet(span, "reduction coordinate exceeds integer range"));
                         return;
                     };
                     let matches = self.binary_temp(

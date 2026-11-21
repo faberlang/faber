@@ -130,6 +130,43 @@ fn return_only_runtime_size_still_requires_a_formal_carrier_witness() {
 }
 
 #[test]
+fn runtime_generic_conversion_without_explicit_size_arguments_still_requires_a_witness() {
+    let source = r#"+++
+locale = "en"
++++
+fn conv<size N, size K>(list<b8> raw) → tensor<f32, [N, K]> ⇥ string {
+    do {
+        return raw ↦ tensor<f32, [size N, size K]> via Le
+    }
+    catch err {
+        throw "bad: §"(err)
+    }
+}
+main {
+    let list<b8> raw ← |00 00 80 3f 00 00 00 40 00 00 40 40 00 00 80 40 00 00 a0 40 00 00 c0 40|
+    let size A ← 2
+    let size B ← 3
+    do {
+        let tensor<f32, [A, B]> t ← conv(raw)
+        print t[[1, 2]]
+    }
+    catch err {
+        print err
+    }
+}
+"#;
+    let unit = analyze_source(&session(), "unwitnessed_runtime_size.fab", source, AnalyzeRequest::default())
+        .expect("the source-level call is well-typed");
+    let errors = dump_analyzed_unit(unit.application_view()).expect_err("lowering must refuse to guess an extent");
+    assert!(
+        errors
+            .iter()
+            .any(|error| { error.issue == "invalid_mir_runtime_generic_shape_has_no_stable_formal_carrier_witness" }),
+        "an omitted explicit size argument cannot borrow the destination's extent: {errors:?}"
+    );
+}
+
+#[test]
 fn callee_argument_out_of_range_remains_rejected() {
     let mut unit = analyze();
     let invalid = unit

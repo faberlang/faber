@@ -745,7 +745,8 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         self.lower_binary(op, lhs, rhs, expr)
     }
 
-    /// Prefer the pre-scanned grid region, where `rhs` is an identity rather than a fallback.
+    /// Prefer the pre-scanned grid region, where `rhs` is an identity rather than a fallback;
+    /// a device reduction nested in a lane loop takes `rhs` the same way.
     fn visit_coalesce_expr(
         &mut self,
         lhs: &HirExpression,
@@ -755,7 +756,19 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         // In a grid node the fallback is the identity contribution for inactive lanes,
         // not an ordinary optional-value operation performed after the reduction.
         if self.is_lane_region(expr) {
-            return self.lower_grid_reduce_coalesce(lhs, rhs, expr);
+            return self.lower_grid_reduce_coalesce(lhs, rhs, expr, MirFilumForm::Grid);
+        }
+        // A `thread lane` reduction nested in a lane loop takes the fallback the same way: it
+        // fills only an empty source, and no optional value exists on the device.
+        if self.is_device_lowering()
+            && self.lane_region.is_some()
+            && matches!(
+                &lhs.kind,
+                HirExpressionKind::Reduction { filum: Some(_), group: None, op, .. }
+                    if *op != radix_hir::HirReductionOp::First
+            )
+        {
+            return self.lower_grid_reduce_coalesce(lhs, rhs, expr, MirFilumForm::Nested);
         }
         self.lower_coalesce(lhs, rhs, expr)
     }
@@ -830,7 +843,16 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
                     .push(MirError::unsupported(expr.span, "static field read without an initializer"));
                 return None;
             };
-            return self.lower_expr_value(init);
+            if self.static_field_stack.contains(&(*def_id, name)) {
+                self.errors
+                    // language: a class constant cannot depend on itself
+                    .push(MirError::impossible(expr.span, "class constant that depends on itself"));
+                return None;
+            }
+            self.static_field_stack.push((*def_id, name));
+            let value = self.lower_expr_value(init);
+            self.static_field_stack.pop();
+            return value;
         }
         // The same read through an imported genus (`module.Tab.Z`): the field's
         // initializer comes from the file interface.
@@ -1200,7 +1222,7 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
 
     fn visit_unsupported_expr(&mut self, kind: &HirExpressionKind, expr: &HirExpression) -> Option<MirOperand> {
         self.errors
-            .push(MirError::unsupported(expr.span, unsupported_expr_kind_name(kind)));
+            .push(MirError::not_yet(expr.span, unsupported_expr_kind_name(kind)));
         None
     }
 }

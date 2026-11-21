@@ -102,7 +102,7 @@ fn the_trap_line_is_error_then_the_text() {
 }
 
 #[test]
-fn llvm_host_failure_messages_match_the_runner_contract() {
+fn conversion_failure_messages_match_the_runner_contract() {
     assert_eq!(
         super::text::TEXTUS_TO_NUMERUS_CONVERSION_FAILED,
         "textus to numerus conversion failed"
@@ -192,6 +192,53 @@ fn any_other_abort_is_program_logic() {
 }
 
 #[test]
+fn shared_arithmetic_and_collection_trap_texts_are_pinned() {
+    use super::text::{
+        BOUNDED_COLLECTION_PUSH_AT_CAPACITY, INTERVAL_BOUNDS_MONOTONIC, INTERVAL_CLAMP_EMPTY,
+        INTERVAL_STEP, MODULUS_DIVISION_FAILED, NEGATIVE_SHIFT_COUNT, NUMERUS_DIVISION_FAILED,
+    };
+
+    assert_eq!(NUMERUS_DIVISION_FAILED, "numerus division failed");
+    assert_eq!(MODULUS_DIVISION_FAILED, "modulus division failed");
+    assert_eq!(INTERVAL_STEP, "interval step must be positive");
+    assert_eq!(
+        INTERVAL_BOUNDS_MONOTONIC,
+        "interval bounds must be monotonic (start ≤ end)"
+    );
+    assert_eq!(
+        INTERVAL_CLAMP_EMPTY,
+        "interval clamp produced an empty interval"
+    );
+    assert_eq!(
+        BOUNDED_COLLECTION_PUSH_AT_CAPACITY,
+        "bounded collection push at capacity"
+    );
+    assert_eq!(NEGATIVE_SHIFT_COUNT, "negative shift count");
+}
+
+#[test]
+fn bounded_list_conversion_trap_texts_are_pinned() {
+    use super::text::{
+        BYTES_TO_BOUNDED_FAILED, INVALID_REGEX_LITERAL_PREFIX, LIST_TO_BOUNDED_FAILED,
+        TEXTUS_TO_BOUNDED_TEXTUS_FAILED,
+    };
+
+    assert_eq!(
+        BYTES_TO_BOUNDED_FAILED,
+        "list<b8> to bounded list<b8> conversion failed"
+    );
+    assert_eq!(
+        LIST_TO_BOUNDED_FAILED,
+        "lista to bounded lista conversion failed"
+    );
+    assert_eq!(
+        TEXTUS_TO_BOUNDED_TEXTUS_FAILED,
+        "textus to bounded textus conversion failed"
+    );
+    assert_eq!(INVALID_REGEX_LITERAL_PREFIX, "invalid regex literal: ");
+}
+
+#[test]
 fn the_window_texts_name_the_bounds_and_the_length() {
     use super::text::{list_window_outside, text_window_outside};
     assert_eq!(list_window_outside(0, 9, 3), "list range 0‥9 outside 0‥3");
@@ -206,4 +253,18 @@ fn a_window_is_inside_only_when_it_fits_the_length() {
     assert_eq!(window_inside(0, 9, 3), None);
     assert_eq!(window_inside(2, 1, 3), None);
     assert_eq!(window_inside(-1, 2, 3), None);
+}
+
+#[test]
+fn negative_tensor_shapes_keep_the_reference_trap_text() {
+    assert_eq!(
+        trap_line(text::TENSOR_SHAPE_SCALAR_NEGATIVE),
+        "error: tensor shape scalar is negative",
+    );
+    for value in [-1, -3, i64::MIN] {
+        assert_eq!(
+            trap_line(&text::size_lift_negative(value)),
+            format!("error: size lift must be non-negative: {value}"),
+        );
+    }
 }

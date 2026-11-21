@@ -179,6 +179,9 @@ mod tensor_edge_policy_generic;
 #[cfg(test)]
 #[path = "text_get_test.rs"]
 mod text_get_test;
+#[cfg(test)]
+#[path = "word_route_test.rs"]
+mod word_route_test;
 
 /// Raw-bit literal, operator, and conversion rules, distinct from numeric arithmetic.
 mod bits;
@@ -543,6 +546,10 @@ pub(crate) struct TypeChecker<'a> {
     /// `HIR_SYNTHETIC_DEF_ID_BASE` by `check_program`. Shares the no-overflow requirement above.
     next_synthetic_def: u32,
 
+    /// Authored types for discard-binding initializer expressions. Name-hole and wildcard
+    /// declarations retain no local HIR node, so type checking consults this side table when
+    /// visiting the expression statement that evaluates their initializer.
+    discard_binding_types: FxHashMap<HirId, TypeId>,
     /// Store position of the expression about to be checked;
     /// consumed by the next `check_expr_with_expected` so only that node, not
     /// its operands, is treated as landing in the slot.
@@ -622,6 +629,8 @@ pub(crate) struct TypeChecker<'a> {
     /// Authored glyph node ids from lowering. On a decimal literal the only
     /// glyph is a math atom (`π`, `ℯ`), whose digits round into a `d64`.
     glyph_ids: FxHashSet<HirId>,
+    /// `Coalesce` node ids authored as `coalesce each`: the element-wise fill.
+    pub(super) coalesce_each_ids: FxHashSet<HirId>,
     /// Static `const size N = 3` values keyed by binding `DefId`: figura
     /// references to a declared size lower as `Runtime(ScalarBinding(def))`,
     /// so the fold keys on the binding; an affine extent over a static size
@@ -720,6 +729,8 @@ pub(crate) struct TypeChecker<'a> {
     pub current_size_param_defs: FxHashSet<DefId>,
     /// The same `size` parameters by source name, for synthesized extent values.
     pub current_size_param_by_name: FxHashMap<Symbol, DefId>,
+    /// Size generics whose positivity is implied by the active tensor lane domain.
+    pub lane_positive_size_params: FxHashSet<DefId>,
 
     /// Expected normal result in the active body; `None` when no declared expectation is set.
     /// Inferred-return contexts additionally use `allow_inferred_return` and `inferred_return`.
@@ -999,9 +1010,18 @@ pub(crate) fn typecheck_with_config(
         checker
             .compile_time_locals
             .extend(presentation.compile_time_locals.iter().copied());
+        checker.discard_binding_types.extend(
+            presentation
+                .discard_binding_stmts
+                .iter()
+                .filter_map(|discard| discard.ty.map(|ty| (discard.expr_id, ty))),
+        );
         checker
             .glyph_ids
             .extend(presentation.glyph_ids.iter().copied());
+        checker
+            .coalesce_each_ids
+            .extend(presentation.coalesce_each_ids.iter().copied());
         checker.collect_ordo_members(hir, presentation);
     }
     checker.check_program(hir);
@@ -1097,6 +1117,7 @@ impl<'a> TypeChecker<'a> {
             current_generic_bounds: FxHashMap::default(),
             next_hir_id: u32::MAX / 2,
             next_synthetic_def: radix_types::HIR_SYNTHETIC_DEF_ID_BASE,
+            discard_binding_types: FxHashMap::default(),
             pending_store: None,
             current_store_expr: None,
             word_ring: FxHashMap::default(),
@@ -1123,6 +1144,7 @@ impl<'a> TypeChecker<'a> {
             tensor_edge_policy_runtime_params: FxHashSet::default(),
             compile_time_locals: FxHashSet::default(),
             glyph_ids: FxHashSet::default(),
+            coalesce_each_ids: FxHashSet::default(),
             static_size_values: FxHashMap::default(),
             const_int_values: FxHashMap::default(),
             module_const_ints: FxHashSet::default(),
@@ -1148,6 +1170,7 @@ impl<'a> TypeChecker<'a> {
             current_genus_type_params: FxHashSet::default(),
             current_size_param_defs: FxHashSet::default(),
             current_size_param_by_name: FxHashMap::default(),
+            lane_positive_size_params: FxHashSet::default(),
             current_return: None,
             current_error: None,
             in_main_frame: false,
@@ -1761,6 +1784,10 @@ mod tensor_lattice_matrix_test;
 #[cfg(test)]
 #[path = "k10_tensor_shape_law_test.rs"]
 mod k10_tensor_shape_law_test;
+
+#[cfg(test)]
+#[path = "shape_length_range_test.rs"]
+mod shape_length_range_test;
 
 #[cfg(test)]
 #[path = "tensor_lift_test.rs"]

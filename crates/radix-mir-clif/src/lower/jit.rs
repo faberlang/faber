@@ -39,10 +39,15 @@ pub(crate) enum EntryMode {
     Process,
     /// Emit only the incipit; the embedding host supplies runtime setup and the root arena.
     InProcess,
+    /// Emit only a value shim `(arena, out) -> i32` in place of the incipit: it installs the
+    /// display tokens, calls the entry and stores the entry's result as a tagged cell (an `i64`
+    /// tag, then the `i64` payload bits) at `out`. The embedding host supplies runtime setup and
+    /// the root arena, and reads the result before releasing that arena.
+    InProcessValue,
 }
 
 /// The host ISA with the flags both routes share. An object is position
-/// independent; a JIT image is mapped at its final address and is not.
+/// independent. The JIT route is position independent on x86-64 only; see [`jit_isa`].
 ///
 /// `enable_multi_ret_implicit_sret` lets returns that overflow the host's
 /// return-register budget — a failable function's status, result and error
@@ -56,8 +61,8 @@ pub(crate) enum EntryMode {
 ///
 /// Returns `Decline` when host ISA construction or flag configuration fails. The native builder
 /// selects the running host's triple without inferring optional CPU feature flags, not a
-/// caller-supplied cross-compilation target. The object route enables PIC; the JIT route explicitly
-/// disables it rather than using `JITBuilder`'s architecture-specific default flag selection.
+/// caller-supplied cross-compilation target. Libcalls are never assumed colocated: the JIT
+/// helpers live in the host process, not next to generated code, and objects are linked later.
 fn host_isa(position_independent: bool) -> Result<std::sync::Arc<dyn TargetIsa>, Decline> {
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(cranelift_error)?;
@@ -74,16 +79,31 @@ fn host_isa(position_independent: bool) -> Result<std::sync::Arc<dyn TargetIsa>,
     flags
         .set("enable_multi_ret_implicit_sret", "true")
         .map_err(cranelift_error)?;
-    if !position_independent {
-        // JIT helpers need not be near generated code, so do not assume a colocated libcall target.
-        flags
-            .set("use_colocated_libcalls", "false")
-            .map_err(cranelift_error)?;
-    }
+    flags
+        .set("use_colocated_libcalls", "false")
+        .map_err(cranelift_error)?;
     cranelift_native::builder_with_options(false)
         .map_err(cranelift_error)?
         .finish(Flags::new(flags))
         .map_err(cranelift_error)
+}
+
+/// The host ISA the JIT route compiles for.
+///
+/// On x86-64 this is position independent, as `JITBuilder::with_flags` itself selects. Without
+/// PIC, Cranelift materializes the address of any data symbol or runtime function with a 4-byte
+/// RIP-relative relocation, and the JIT's memory provider makes no promise that the target lies
+/// within 2 GiB of the code: the runtime, libc and the code or data mappings land wherever the
+/// address-space layout puts them, so finalization panicked in `compiled_blob.rs` on a layout-
+/// dependent fraction of runs. With PIC those references are GOT loads; the JIT keeps a GOT entry
+/// per blob holding the absolute address, and calls out of range go through a veneer.
+///
+/// Arm64 stays non-PIC because its JIT rejects `is_pic=true`. It is not immune: a local data
+/// reference there is an `adrp` page-relative relocation (`Aarch64AdrPrelPgHi21`) with the same
+/// ±2 GiB reach, which `compiled_blob.rs` also unwraps. macOS keeps the mappings close enough that
+/// it has not been seen outside a forced far layout; a bounded arena memory provider would close it.
+fn jit_isa() -> Result<std::sync::Arc<dyn TargetIsa>, Decline> {
+    host_isa(cfg!(target_arch = "x86_64"))
 }
 
 /// Lower prepared MIR to relocatable object bytes for the running host.
@@ -131,9 +151,22 @@ pub struct JitProgram {
     module: Box<JITModule>,
     /// Module-local ID of the exported arena-taking entry, finalized before construction.
     incipit: FuncId,
+    /// Whether MIR selected an executable entry, as distinct from the always-present host shim.
+    has_entry: bool,
+    /// Whether `incipit` names the value shim of [`EntryMode::InProcessValue`].
+    value_shim: bool,
 }
 
 impl JitProgram {
+    /// Whether this image contains an executable MIR entry function.
+    ///
+    /// The host shim exists even for entry-less MIR and returns zero in that case; process-owning
+    /// callers that require a program entry use this fact to refuse the image before handoff.
+    #[must_use]
+    pub fn has_entry(&self) -> bool {
+        self.has_entry
+    }
+
     /// Return the emitted C-ABI entry pointer without executing it.
     ///
     /// Calling it installs display tokens and runs the selected MIR entry if one exists. It returns
@@ -153,6 +186,7 @@ impl JitProgram {
     /// The accessor itself is safe: successful image construction has finalized the incipit.
     #[must_use]
     pub fn incipit(&self) -> unsafe extern "C" fn(*const std::ffi::c_void) -> i32 {
+        assert!(!self.value_shim, "a value image has no incipit");
         let code = self.module.get_finalized_function(self.incipit);
         // SAFETY: `define_entry_shims` defines `faber_clif_incipit` as
         // `(arena pointer) -> i32` with the host's C calling convention, and construction finalized
@@ -162,6 +196,38 @@ impl JitProgram {
             std::mem::transmute::<*const u8, unsafe extern "C" fn(*const std::ffi::c_void) -> i32>(
                 code,
             )
+        }
+    }
+}
+
+impl JitProgram {
+    /// Return the value shim of an image built by [`lower_program_jit_value`], without
+    /// executing it.
+    ///
+    /// Calling it installs display tokens, runs the selected MIR function and stores its result
+    /// as two `i64` words at `out`: the runtime cell tag, then the payload bits (integer bits,
+    /// IEEE float bits, a zero-extended boolean, or the address of an arena object). It returns
+    /// zero. Object payloads live in the arena passed as the first argument and are valid only
+    /// until that arena is released. A runtime trap may terminate the process.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the image was not built with [`lower_program_jit_value`].
+    ///
+    /// # Safety of the returned pointer
+    ///
+    /// As [`JitProgram::incipit`], and `out` must address two writable `i64` words.
+    #[must_use]
+    pub fn value_entry(&self) -> unsafe extern "C" fn(*const std::ffi::c_void, *mut i64) -> i32 {
+        assert!(self.value_shim, "only a value image has a value entry");
+        let code = self.module.get_finalized_function(self.incipit);
+        // SAFETY: `define_entry_shims` defines the value shim as `(arena, out) -> i32` with the
+        // host's C calling convention, and construction finalized it before storing its ID.
+        unsafe {
+            std::mem::transmute::<
+                *const u8,
+                unsafe extern "C" fn(*const std::ffi::c_void, *mut i64) -> i32,
+            >(code)
         }
     }
 }
@@ -240,12 +306,35 @@ pub fn lower_program_jit(
     input: &ProgramInput<'_>,
     runtime: &[(&str, *const u8)],
 ) -> Result<JitProgram, Decline> {
-    let isa = host_isa(false)?;
+    lower_program_jit_mode(input, runtime, EntryMode::InProcess)
+}
+
+/// [`lower_program_jit`] with the entry exported as a value shim: `input.entry` is required, and
+/// the image answers [`JitProgram::value_entry`] instead of [`JitProgram::incipit`].
+///
+/// # Errors
+///
+/// As [`lower_program_jit`]; an absent entry or an entry that returns no value declines.
+pub fn lower_program_jit_value(
+    input: &ProgramInput<'_>,
+    runtime: &[(&str, *const u8)],
+) -> Result<JitProgram, Decline> {
+    lower_program_jit_mode(input, runtime, EntryMode::InProcessValue)
+}
+
+/// Shared JIT lowering over the in-process entry modes.
+fn lower_program_jit_mode(
+    input: &ProgramInput<'_>,
+    runtime: &[(&str, *const u8)],
+    mode: EntryMode,
+) -> Result<JitProgram, Decline> {
+    let isa = jit_isa()?;
     let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
     builder.symbols(jit_libcall_symbols());
     builder.symbols(runtime.iter().copied());
     let mut module = JITModule::new(builder);
-    let incipit = lower_module(&mut module, input, EntryMode::InProcess)?;
+    let has_entry = input.entry.is_some();
+    let incipit = lower_module(&mut module, input, mode)?;
     let provided: FxHashSet<&str> = runtime
         .iter()
         .map(|(name, _)| *name)
@@ -267,6 +356,8 @@ pub fn lower_program_jit(
     Ok(JitProgram {
         module: Box::new(module),
         incipit,
+        has_entry,
+        value_shim: mode == EntryMode::InProcessValue,
     })
 }
 

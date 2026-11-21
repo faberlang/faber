@@ -62,29 +62,30 @@ fn assert_scan_host_regions(name: &str) {
         .join("../../corpus/reference/keyword/scan")
         .join(format!("{name}.fab"));
     let source = std::fs::read_to_string(&path).expect("read scan corpus source");
-    for target in [Target::MirLlvm, Target::MirLlvmHost] {
-        let code = llvm_text(
-            compile(
-                &test_session(target),
-                path.to_str().expect("UTF-8 scan corpus path"),
-                &source,
-                ModuleCompileRequest::default(),
-            ),
-            name,
-        );
-        assert!(
-            code.contains("declare void @__faber_prepared_region_1(i64)"),
-            "{target:?}/{name}: named scan kernels retain their prepared region:\n{code}"
-        );
-        assert!(
-            code.contains("call void @__faber_prepared_region_1(i64 "),
-            "{target:?}/{name}: host calls use the prepared region:\n{code}"
-        );
-        assert!(
-            !code.contains("!nvvm.annotations") && !code.contains("@nucleum device-entry"),
-            "{target:?}/{name}: device bodies stay out of the host module:\n{code}"
-        );
-    }
+    let target = Target::MirLlvm;
+    let code = llvm_text(
+        compile(
+            &test_session(target),
+            path.to_str().expect("UTF-8 scan corpus path"),
+            &source,
+            ModuleCompileRequest::default(),
+        ),
+        name,
+    );
+    assert!(
+        code.contains(
+            "define void @__faber_prepared_region_1(i64 %extent, i32 %member, ptr %arguments, ptr %result)"
+        ),
+        "{target:?}/{name}: named scan kernels retain their prepared region:\n{code}"
+    );
+    assert!(
+        code.contains("call void @__faber_prepared_region_1(i64 "),
+        "{target:?}/{name}: host calls use the prepared region:\n{code}"
+    );
+    assert!(
+        !code.contains("!nvvm.annotations") && !code.contains("@nucleum device-entry"),
+        "{target:?}/{name}: device bodies stay out of the host module:\n{code}"
+    );
 }
 
 #[test]
@@ -186,20 +187,6 @@ fn nvvm_grid_term_helpers_guard_reads_and_return_before_the_access() {
 }
 
 #[test]
-#[cfg(feature = "mir-metal")]
-fn metal_grid_key_helpers_use_the_checker_proof_even_with_a_guarded_term() {
-    let text =
-        crate::mir::test_support::compile_metal_text(&grid_helper_source(true)).expect("Metal grouped helper text");
-    let key = helper_text(&text, "_group_0(");
-    assert!(!key.contains("atomic_compare_exchange"), "proven key read: {key}");
-    assert!(!key.contains("gr_fault_lane"), "no key fault inputs: {key}");
-    assert!(!key.contains("_count"), "no key count: {key}");
-    let term = helper_text(&text, "_term(");
-    assert!(term.contains("atomic_compare_exchange"), "unproven term read: {term}");
-    assert!(term.contains("gr_fault_lane + 1u"), "{term}");
-}
-
-#[test]
 fn nvvm_grid_proven_term_reads_need_no_fault_inputs() {
     let source = grid_helper_source(false).replace("return t[[k]]", "return t[[0]]");
     let text = llvm_text(
@@ -227,4 +214,50 @@ fn grid_key_reads_without_a_checker_proof_are_still_refused() {
         ModuleCompileRequest::default(),
     );
     assert!(!result.success(), "unproven source-level key read must remain refused");
+}
+
+/// These source programs failed with two/seven arguments against three/eight
+/// lowered parameters. Their launch-supplied lane must not enter the invocation
+/// frame, and neither tensor inputs nor mutable outputs may disappear.
+#[test]
+fn llvm_host_kernel_frames_keep_the_original_corpus_arguments() {
+    for (case, count) in [
+        ("concept/performance-fast-forms/performance.fab", 2),
+        ("concept/performance-host-thread-kernel/performance-host-thread-kernel.fab", 2),
+        ("kernel/f64-cpu/f64-cpu.fab", 7),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/reference")
+            .join(case);
+        let source = std::fs::read_to_string(&path).expect("read kernel corpus case");
+        let code = llvm_text(
+            compile(
+                &test_session(Target::MirLlvm),
+                path.to_str().expect("UTF-8 corpus path"),
+                &source,
+                ModuleCompileRequest::default(),
+            ),
+            case,
+        );
+        let fields = vec!["ptr"; count].join(", ");
+        assert!(
+            code.contains(&format!("%faber.region.1.member.0.args = type {{ {fields} }}")),
+            "{case}: exactly the original tensor bindings, no lane builtin:\n{code}"
+        );
+        assert_eq!(
+            code.lines()
+                .filter(|line| { line.contains("store ptr ") && line.contains(", ptr %faber.region.arg") })
+                .count(),
+            count,
+            "{case}: every argument is stored in the frame"
+        );
+        assert!(
+            code.lines().any(|line| {
+                line.contains("call void @__faber_prepared_region_1(i64 ")
+                    && line.contains(", i32 0, ptr %faber.region.args")
+                    && line.ends_with(", ptr null)")
+            }),
+            "{case}: void kernels retain a member-specific invocation"
+        );
+    }
 }

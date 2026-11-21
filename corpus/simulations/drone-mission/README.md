@@ -20,7 +20,6 @@ bisection. The small smoke can instead be used to check expected output quickly:
 
 ```sh
 faber check corpus/simulations/drone-mission
-faber run --device reference corpus/simulations/drone-mission/smoke
 faber run --device cpu --threads 2 corpus/simulations/drone-mission/smoke
 ```
 
@@ -28,7 +27,6 @@ For the measured sweep, repeat the same source and arguments for each route:
 
 | Route | Command |
 | --- | --- |
-| Reference | `faber run --device reference corpus/simulations/drone-mission/src/sweep.fab -- 0 1` |
 | CPU (2 workers) | `faber run --device cpu --threads 2 corpus/simulations/drone-mission/src/sweep.fab -- 0 1` |
 | Metal | `faber run --device metal corpus/simulations/drone-mission/src/sweep.fab -- 0 1` |
 | CUDA | `faber run --device cuda corpus/simulations/drone-mission/src/sweep.fab -- 0 1` |
@@ -76,8 +74,7 @@ the two processes the package runs, for the correctness-and-performance lane:
 - `sweep_numba.py` — the device sweep process (972-scenario grid launch and
   the 12-search batched bisection) as `@njit(parallel=True)` typed loops over
   scenarios, float32, `sweep_kernel.fab`'s operation order. Its grid output is
-  byte-identical to the `--device cpu`, `--device reference` and `--device
-  metal` runs, and it satisfies the `sweep_compare.py` contract against the
+  byte-identical to the `--device cpu` and `--device metal` runs, and it satisfies the `sweep_compare.py` contract against the
   f64 scalar reference.
 - `mission_numpy.py` and `sweep_numpy.py` — the NumPy-lockstep batching
   variants of the same two processes (all probes advance per step, masked
@@ -85,8 +82,9 @@ the two processes the package runs, for the correctness-and-performance lane:
   processes; they are kept as the measurement that documents why the
   typed-loop shape is the honest baseline for this workload.
 - `bench.py` — the timing harness (medians, p10/p90, warmup discarded,
-  refuses battery power, optional full Faber route matrix via `--faber`).
-  Its output is report material and never commits.
+  refuses battery power, optional native Faber routes via `--faber`; reference
+  execution is a correctness oracle only and is never timed). Its output is
+  report material and never commits.
 - `test_baselines.py` — the byte-exactness and contract tests for all of the
   above (`python3 -m unittest discover -s corpus/simulations/drone-mission/reference`
   also discovers it; it needs numpy and numba on sys.path).

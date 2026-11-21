@@ -25,7 +25,7 @@ fn target_name(target: Target) -> &'static str {
         "ts" => "TypeScript",
         "go" => "Go",
         "swift" => "Swift",
-        "llvm-text" | "llvm-host" => "LLVM",
+        "llvm-text" => "LLVM",
         "wasm-text" => "WebAssembly",
         "haskell" => "Haskell",
         "cobol" => "COBOL",
@@ -94,7 +94,7 @@ pub fn reject_genus_collection_keys(
         "ts" => "ts_genus_collection_key_unsupported",
         "python" => "python_genus_collection_key_unsupported",
         "swift" => "swift_genus_collection_key_unsupported",
-        "llvm-text" | "llvm-host" => "llvm_genus_collection_key_unsupported",
+        "llvm-text" => "llvm_genus_collection_key_unsupported",
         "wasm-text" => "wasm_genus_collection_key_unsupported",
         _ => return Ok(()),
     };
@@ -108,13 +108,13 @@ pub fn reject_genus_collection_keys(
             _ => continue,
         };
         if contains_genus(types, key, &mut handroll::FxHashSet::default()) {
-            return Err(CodegenError {
-                message: format!(
+            return Err(CodegenError::not_yet(
+                format!(
                     "class map/set keys are not value-keyed on the {} target",
                     target_name(target)
                 ),
-                args: vec![DiagnosticArg::new("issue", issue)],
-            });
+                vec![DiagnosticArg::new("issue", issue)],
+            ));
         }
     }
     Ok(())
@@ -123,14 +123,14 @@ pub fn reject_genus_collection_keys(
 /// Construct the named refusal for a bounded buffer whose element has no typed zero.
 #[must_use]
 pub fn bounded_element_zero_unsupported(target: &str, element: &str) -> CodegenError {
-    CodegenError {
-        message: format!("bounded buffer element {element} has no typed zero on {target}"),
-        args: vec![
+    CodegenError::not_yet(
+        format!("bounded buffer element {element} has no typed zero on {target}"),
+        vec![
             DiagnosticArg::new("issue", "bounded_element_zero_unsupported"),
             DiagnosticArg::new("target", target),
             DiagnosticArg::new("element", element),
         ],
-    }
+    )
 }
 
 /// Construct the unsupported glyph-product diagnostic for a caller-selected target.
@@ -140,13 +140,13 @@ pub fn bounded_element_zero_unsupported(target: &str, element: &str) -> CodegenE
 #[must_use]
 pub fn glyph_binop(op: HirBinOp, target: Target) -> CodegenError {
     let glyph = op.glyph_spelling().unwrap_or("?");
-    CodegenError {
-        message: format!(
+    CodegenError::not_yet(
+        format!(
             "glyph product operator {glyph} is not supported on the {} target (Phase 3 parity)",
             target_name(target)
         ),
-        args: vec![DiagnosticArg::new("op", glyph)],
-    }
+        vec![DiagnosticArg::new("op", glyph)],
+    )
 }
 
 /// Construct the unsupported shaped-container addition/subtraction diagnostic.
@@ -159,13 +159,13 @@ pub fn addita_family(op: HirBinOp, target: Target) -> CodegenError {
         HirBinOp::Sub => "-",
         _ => "+",
     };
-    CodegenError {
-        message: format!(
+    CodegenError::not_yet(
+        format!(
             "tensor/vector/matrix {token} is not supported on the {} target (no scalar {token} on those families)",
             target_name(target)
         ),
-        args: vec![DiagnosticArg::new("op", token)],
-    }
+        vec![DiagnosticArg::new("op", token)],
+    )
 }
 
 /// Identify a registered tensor math method from its analyzed receiver type.
@@ -204,18 +204,18 @@ pub fn tensor_math_function(
     function: radix_types::MirMathFunction,
     target: Target,
 ) -> CodegenError {
-    CodegenError {
-        message: format!(
+    CodegenError::not_yet(
+        format!(
             "tensor math function `{}` is not supported on the {} target",
             function.name(),
             target_name(target)
         ),
-        args: vec![
+        vec![
             DiagnosticArg::new("issue", "tensor_math_function_unsupported"),
             DiagnosticArg::new("function", function.name()),
             DiagnosticArg::new("target", target_name(target)),
         ],
-    }
+    )
 }
 
 /// Identify a scalar math method on a primitive or sized `Fractus` receiver.
@@ -287,18 +287,18 @@ pub fn scalar_math_function(
     function: radix_types::MirMathFunction,
     target: Target,
 ) -> CodegenError {
-    CodegenError {
-        message: format!(
+    CodegenError::not_yet(
+        format!(
             "scalar math function `{}` is not supported on the {} target",
             function.name(),
             target_name(target)
         ),
-        args: vec![
+        vec![
             DiagnosticArg::new("issue", "scalar_math_function_unsupported"),
             DiagnosticArg::new("function", function.name()),
             DiagnosticArg::new("target", target_name(target)),
         ],
-    }
+    )
 }
 
 // Module-scope import; its position at the foot of the file is stylistic;

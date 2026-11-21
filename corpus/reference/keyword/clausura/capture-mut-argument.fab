@@ -1,0 +1,69 @@
++++ toml
+term = "clausura"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "genus_decl", "genus_field_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_head", "expression", "assignment", "additive_expr", "call_expr", "primary", "block_stmt", "varia_decl", "functio_decl", "parameter", "name_slot", "return_clause", "member_suffix", "literal", "type_arguments", "call_suffix", "argument", "incipit_stmt", "typed_constructor", "field_init", "field_key", "array_literal", "sit_decl", "function_type", "compact_clausura_expr", "clausura_signature", "clausura_joint", "fac_block", "call_marker", "redde_stmt", "nota_stmt"]
+category = "function"
+canonical = false
+summary = "A closure may pass a captured binding to a mut parameter; the callee's update is written back into the capture."
+syntax = "(<params>) → <type> ∴ do { <callee>(mut <captured>) }"
+
++++ faber
+# =============================================================================
+# clausura — passing a captured binding as a `mut` argument
+# =============================================================================
+#
+# What this teaches:
+#   • A closure may pass a captured binding to a `mut` parameter: `bump(mut c)`
+#     inside the body writes the callee's result back into the capture
+#   • The write reaches the enclosing binding — capture is shared, never a
+#     copy, so a `mut` argument is a store to the enclosing binding exactly as
+#     `n ← n + 1` in the body would be, for a genus, a list and a scalar alike
+#   • The closure keeps seeing the binding — each call reads the value the last
+#     call stored
+#
+# Common mistakes:
+#   • expecting a captured `int` to stay unchanged outside — read it into a
+#     `let` first if a snapshot is wanted
+#
+# See also: capture-field-write, shared-capture, clausura
+# =============================================================================
+
+class Counter {
+    mut int n
+}
+
+fn bump(mut Counter c) → void {
+    c.n ← c.n + 1
+}
+
+fn add_one(mut int n) → void {
+    n ← n + 1
+}
+
+fn note_length(mut list<int> xs) → void {
+    xs.append(xs.length())
+}
+
+main {
+    mut Counter c ← Counter { n = 0 }
+    mut int total ← 10
+    mut list<int> seen ← []
+    let () → int step ← () → int ∴ do {
+        bump(mut c)
+        add_one(mut total)
+        note_length(mut seen)
+        return total
+    }
+    print step()
+    print step()
+    print c.n
+    print total
+    print seen
+}
+
++++ text stdout
+11
+12
+2
+12
+[0, 1]

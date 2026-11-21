@@ -9,6 +9,10 @@ syntax = "for range <start>…<end> step <step> let <item> { <body> }"
 related = ["intervallum-gradus", "numerus-overflow", "itera"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "range step must be positive"
+
 +++ faber
 # =============================================================================
 # itera — range bounds are exact; the step contract lives at run time.

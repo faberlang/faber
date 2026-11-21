@@ -184,6 +184,8 @@ quilibet = "quilibet"
 argmaxima = "argmaxima"
 argminima = "argminima"
 prima = "prima"
+# Element-wise coalesce modifier (`vel singula v`): fill each none cell.
+singula = "singula"
 # Sort expression surface (`ordinata via Dir ex source`).
 ordinata = "ordinata"
 ascendens = "ascendens"
@@ -1186,6 +1188,10 @@ help = "write `{bare}`, not `{form}`; a width marker is its own type"
 message = "ambitus utrumque finem requirit"
 help = "scribe utrumque finem spatiis: 0 ‥ 8 aut 0 … 7; ∞ aut -∞ terminum omittit"
 
+[diagnostics.PARSE040.issues.nullable_type_suffix_retired]
+message = "`?` suffixum typi nullabilis non est; scribe `{replacement}`"
+help = "typus nullabilis forma unionis scribitur: `{replacement}`"
+
 [diagnostics.PARSE040.issues.iuncta_arity_exceeded]
 message = "iuncta arity {count} exceeds maximum of 16; use a genus instead"
 help = "reduce the iuncta arity to 16 or fewer, or declare a genus for more fields"
@@ -1196,7 +1202,7 @@ help = "utere scriptura typi in hac lectoris lingua declarata{?expected|: '|'}"
 
 [diagnostics.PARSE040.issues.null_value_in_type_position]
 message = "'{value}' est valor nullus, non typus"
-help = "typus nullus est '{type}'; scribe '{type}' ubi typus requiritur"
+help = "typus nullus est '{type}'; scribe '{type}' cum typus requiritur"
 
 [diagnostics.PARSE040.issues.est_value_literal_names_equality]
 message = "`est` typos probat; '{value}' est valor"
@@ -1891,7 +1897,7 @@ help = "parametrum omitte et coordinatam iterationis per `{apud}` in ansa `{filu
 
 [diagnostics.SEM008.issues.nucleum_recovery]
 message = "corpus nuclei tractatorem localem ('{construct}') ponere non potest"
-help = "errorem ad vocationem lancientem perveniat, ubi hospes eum tractat"
+help = "errorem ad vocationem lancientem perveniat, et hospes eum tractat"
 
 [diagnostics.SEM008.issues.nucleum_trapping_store]
 message = "conditio latitudinis {width} in nucleo capi non potest: nullus valor quem gignit capitur"
@@ -2412,6 +2418,14 @@ help = "make the expression type match the expected type"
 [diagnostics.SEM010.issues.tensor_coalesce_element_nullable_required]
 message = "{vel} on a tensor needs elements that may be nihil"
 help = "use a tensor whose element type is T ∪ nihil, or drop the {vel}"
+
+[diagnostics.SEM010.issues.tensor_coalesce_requires_each]
+message = "{vel} totum valorem tangit, et tensor numquam nihil est"
+help = "scribe `{vel} {singula} v` ut cellas nihil tensoris impleas"
+
+[diagnostics.SEM010.issues.coalesce_each_requires_tensor]
+message = "{vel} {singula} cellas tensoris implet quarum cellae nihil esse possunt"
+help = "utere simplici {vel} in valore qui ipse nihil esse potest"
 
 [diagnostics.SEM010.issues.common_type_mismatch]
 message = "incompatible types"
@@ -3263,7 +3277,7 @@ help = "choose one of the allowed type arguments for this generic parameter"
 
 [diagnostics.SEM011.issues.signature_extent_bare_value_name]
 message = "parametrum valoris {param} locum figurae in signatura tenere non potest"
-help = "parametrum genericum `<magnitudo {param}>` crea et in figura adhibe, aut scribe `magnitudo {param}` ubi elevatio temporis executio intenditur"
+help = "parametrum genericum `<magnitudo {param}>` crea et in figura adhibe, aut scribe `magnitudo {param}` si elevatio temporis executionis intenditur"
 
 [diagnostics.SEM011.issues.generic_type_arg_sort]
 message = "generic parameter {param} expects {expected}, but the positional argument has the other kind"
@@ -4958,7 +4972,7 @@ message = "`{praefixum}` initializer of `{name}` failed at build time: {message}
 help = "fix the computation or the condition it asserts"
 
 [diagnostics.SEM064.issues.praefixum_step_limit]
-message = "`{praefixum}` initializer of `{name}` did not finish within {limit} steps"
+message = "`{praefixum}` initializer of `{name}` did not finish within {limit}"
 help = "check for an endless loop or runaway recursion"
 
 [diagnostics.SEM064.issues.praefixum_no_result]
@@ -4987,11 +5001,11 @@ help = "scribe `{varia} {name} ← {copy} {binding}` pro valore independente, au
 
 [diagnostics.SEM066]
 message = "`copy` recusatur: {head} duplicari non potest{?path| — semita membrorum est `|`}"
-help = "{head} res cum identitate est: valorem sine `{copy}` communicato, aut rem cum `{own}` suscipe ubi accipiens eam possidere potest"
+help = "{head} res cum identitate est: valorem sine `{copy}` communicato, aut rem cum `{own}` suscipe si accipiens eam possidere potest"
 
 [diagnostics.SEM066.issues.copy_nonduplicable_member]
 message = "`copy` recusatur: {head} duplicari non potest{?path| — semita membrorum est `|`}"
-help = "{head} res cum identitate est: valorem sine `{copy}` communicato, aut rem cum `{own}` suscipe ubi accipiens eam possidere potest"
+help = "{head} res cum identitate est: valorem sine `{copy}` communicato, aut rem cum `{own}` suscipe si accipiens eam possidere potest"
 
 [diagnostics.WARN001]
 message = "unused variable"
@@ -5237,6 +5251,15 @@ help = "terminum omitte, aut aliquid fallibile intus voca"
 [diagnostics.WARN036.issues.trap_error_channel_empty]
 message = "nihil intra hunc {capta} terminum falli potest: canalis erroris vacuus est"
 help = "terminum omitte, aut aliquid fallibile intus voca"
+
+
+[diagnostics.SEM060.issues.constant_deferred]
+message = "Initium constantis serius aestimatur"
+help = "Hoc initium `{praefixum}` in tempore aedificationis aestimatur; constantes dependentes postea componuntur."
+
+[diagnostics.SEM060.issues.constant_dependency]
+message = "Initium constantis ex valore non constante pendet"
+help = "Ab aliis constantibus tantum pende."
 
 [llm]
 system_prompt_snippet = "Emit canonical Latin Faber source using the registered Latin keywords, canonical type spellings, and invariant glyph syntax. Cum textus signum citationis (\" aut ') continet, eum «…» scribe: guillemetae nullis effugiis egent."
@@ -5691,6 +5714,10 @@ help = "scribe numerum integrum aut chordam post '='"
 [diagnostics.PKG001]
 message = "pactum non aedificatum"
 
+[diagnostics.PKG001.issues.package_target_unsupported]
+message = "compilatio fasciculi pro destinativo `{target}` non sustinetur"
+help = "Destinativum viam conventus pro grapho fontium fasciculi non habet. Utere destinativo fasciculi sustentato aut unam tantum unitatem fontis compila."
+
 [diagnostics.PKG001.issues.E_INVALID_ARGS]
 message = "operatio machinae {code} defecit: {detail}"
 help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
@@ -5746,38 +5773,6 @@ help = "Identitates operariorum, genera machinarum, partes et fines rerum inspic
 [diagnostics.PKG001.issues.device_run_failed]
 message = "operatio machinae {code} defecit: {detail}"
 help = "Facta machinae, operarii, rei aut pecuniae memoriae nominata ante iterationem inspice."
-
-[diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
-message = "llvm-host hospitem {arch}-{os} non sustinet"
-help = "llvm-host nativum tantum in aarch64 vel x86_64 macOS et Linux aedificat; aedifica in hospite sustento aut alium scopum elige"
-
-[diagnostics.PKG001.issues.llvm_host_toolchain_unavailable]
-message = "llvm-host instrumenta LLVM cohaerentia (llvm-as et clang eiusdem versionis) requirit: {reason}"
-help = "LLVM ita instrue ut llvm-as et clang in PATH sint"
-
-[diagnostics.PKG001.issues.llvm_host_runtime_archive_unavailable]
-message = "archivum runtime faber-host-llvm praesto non est ({cause}): {detail}"
-help = "cura ut cargo instructum sit et in PATH et fontes runtime adsint, deinde iterum aedifica"
-
-[diagnostics.PKG001.issues.llvm_host_runtime_archive_identity_mismatch]
-message = "archivum runtime faber-host-llvm identitatis verificationem non superavit: {detail}"
-help = "archivum runtime vetus et eius apocham sub directorio target runtime dele, deinde iterum aedifica"
-
-[diagnostics.PKG001.issues.llvm_host_verify_failed]
-message = "llvm-as modulum {path} reppulit: {detail}"
-help = "modulus LLVM emissus invalidus est; refer ut vitium compilatoris cum modulo adiuncto"
-
-[diagnostics.PKG001.issues.llvm_host_opt_failed]
-message = "opt in modulo {path} defecit: {detail}"
-help = "vide ut opt ex eadem LLVM institutione sit ac llvm-as et clang"
-
-[diagnostics.PKG001.issues.llvm_host_opt_unavailable]
-message = "aedificatio llvm-host emissa opt instrumentum requirit, sed iuxta llvm-as aut in PATH non inventum est"
-help = "opt LLVM iuxta llvm-as aut in PATH instrue, deinde iterum aedifica"
-
-[diagnostics.PKG001.issues.llvm_host_link_failed]
-message = "clang {path} nectere non potuit: {detail}"
-help = "vide ut clang operetur et archivum runtime cum hoc compilatore congruat; detail est exitus ipsius clang"
 
 # Device-program failure rows (localized issue families, ruling 2026-10-31):
 # plain source language — the kernel calls and buffers the reader wrote, no
@@ -5847,17 +5842,13 @@ help = "Causam inspice: divisio reticulum lineare viarum executionis, spatium vi
 message = "kernel `{kernel}`: whether it splits across the {partitions} partitions depends on run-time shapes"
 help = "Formas exsecutionis elige quae ordini viarum et scripturis eiusdem spatia congruentia praebent, ut divisio praedictibilis sit."
 
-[diagnostics.INFO001.issues.whole_call]
-message = "kernel `{kernel}` runs as one sequential call on one CPU worker"
-help = "Ad opus independens singulorum elementorum, utere functione `@ {nucleum}` cum circuitu `{itera}` et clausula `{filum}`."
-
 [diagnostics.INFO001.issues.not_placed]
 message = "kernel `{kernel}` is not placed on the {device} device: {reason}"
 help = "Causam inspice et forma nuclei utere quam machina electa sustinet."
 
 [diagnostics.INFO001.issues.avoidable_sync]
 message = "kernel `{kernel}`: its {kind} across the {partitions} partitions is avoidable: {avoidable} ({reason})"
-help = "Sequere causam inspectionis ut dependentiam invenias. Lectiones et scripturas per partitiones divisas intra singulas vias contine, et dispositionibus bufferorum congruentibus utere ubi fieri potest."
+help = "Sequere causam inspectionis ut dependentiam invenias. Lectiones et scripturas per partitiones divisas intra singulas vias contine, et dispositionibus bufferorum congruentibus utere si fieri potest."
 
 [diagnostics.PKG001.issues.evm_unsupported]
 message = "Experimentum EVM recusat {shape} ({reason})"
@@ -5892,7 +5883,7 @@ help = "Utere fontibus tensorum eiusdem ordinis noti et extensionis aequalis pro
 message = "recusatur in interprete MIR exsequi: {detail}"
 
 [diagnostics.ENGINE001.issues.refused]
-message = "recusatur in interprete MIR exsequi: {detail}; `--device reference` da ut in interprete exsequatur"
+message = "recusatur in interprete MIR exsequi: {detail}; `--device interpreter` da ut in interprete exsequatur"
 
 [diagnostics.ENGINE002]
 message = "recusatur nucleum `{kernel}` in machina linearum interpretata currere: {detail}"
@@ -6022,3 +6013,44 @@ help = "Inspice utrum subsidium in hoc systemate praesto sit."
 [diagnostics.ERR015]
 message = "operatio cancellata est"
 help = "Itera tantum si operatio tuto iterari potest."
+
+[diagnostics.SEM010.issues.reducta_identity_not_applicable]
+message = 'Haec reductio identitatem habet, ergo valorem `{vel}` non accipit'
+help = 'Remove `{vel}`; tantum reductiones `{maxima}`, `{minima}`, `{argmaxima}` et `{argminima}` eum accipiunt.'
+
+[diagnostics.SEM010.issues.reducta_identity_type_mismatch]
+message = 'valor `{vel}` typi exitus reductionis non congruit'
+help = 'Utere valore `{vel}` qui typi exitus reductionis congruit.'
+
+[diagnostics.SEM010.issues.reducta_filum_requires_body]
+message = "reductio filata corpus requirit"
+help = "scribe corpus reductionis quod quemque terminum reddit"
+
+[diagnostics.SEM010.issues.reducta_group_requires_apud]
+message = "reductio gregata coordinatas requirit"
+help = "adde clausulam `{apud}` ut coordinatas fontis indices"
+
+[diagnostics.SEM010.issues.reducta_group_extent_unknown]
+message = "amplitudo exitus reductionis gregatae ignota est"
+help = "indica figuram tensoris expectatam ut amplitudo gregis definiri possit"
+
+[diagnostics.SEM010.issues.reducta_group_op_unsupported]
+message = "haec operatio reductionis cum gregatione non sustinetur"
+help = "utere operatione reductionis gregatae sustenta"
+
+[diagnostics.SEM010.issues.reducta_term_type_not_bool]
+message = "terminus reductionis typum `{bivalens}` habere debet"
+help = "valorem logicum e corpore reductionis redde"
+
+[diagnostics.SEM010.issues.reducta_nullable_result_requires_coalesce]
+message = "haec reductio nullum valorem reddere potest"
+help = "post reductionem `vel` adde ut valorem simplicem des, aut fonte certo non vacuo utere"
+
+[diagnostics.SEM010.issues.reducta_group_cells_may_be_empty]
+message = "{maxima} aut {minima} per {pro} situlam sine valore relinquit quam nullum elementum attingit"
+help = "imple situlas vacuas per `{vel} {singula} v`, aut cellas exitus `T ∪ {nihil}` declara"
+
+[diagnostics.SEM010.issues.reducta_group_key_not_integer]
+message = "clavis reductionis gregatae integer esse debet"
+help = "clavem integram e sententia gregationis redde"
+

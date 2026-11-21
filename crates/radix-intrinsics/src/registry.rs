@@ -1089,6 +1089,10 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
     intrinsic!(Tensor, "minimus", 1, &[IntrinsicParamKind::Inner], SameAsReceiver, collection Minimum),
     intrinsic!(Tensor, "summa", 0, &[], NumericSum, collection Sum),
     intrinsic!(Tensor, "media", 0, &[], FractusFromElement, collection TensorMean),
+    // Whole-tensor extrema use the same non-empty scalar result contract as tensor reductions;
+    // the axis-call sugar below supplies a seed for empty output buckets.
+    intrinsic!(Tensor, "maxima", 0, &[], Inner, collection TensorMax),
+    intrinsic!(Tensor, "minima", 0, &[], Inner, collection TensorMin),
     // A store has no value result but can still fail. The same static index proof used by
     // checked reads controls whether a handler is required for this write.
     MethodIntrinsic {
@@ -1307,26 +1311,32 @@ pub static INTRINSICS: &[MethodIntrinsic] = &[
         SameAsReceiver,
         collection TensorMaterialize
     ),
-    intrinsic!(
-        Tensor,
-        "sectio",
-        2,
-        &[IntrinsicParamKind::NumerusIndex, IntrinsicParamKind::NumerusIndex],
-        SameAsReceiver,
-        collection TensorSlice
-    ),
-    intrinsic!(
-        Tensor,
-        "sectio",
-        3,
-        &[
-            IntrinsicParamKind::NumerusIndex,
-            IntrinsicParamKind::NumerusIndex,
-            IntrinsicParamKind::NumerusIndex,
-        ],
-        SameAsReceiver,
-        collection TensorSlice
-    ),
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(
+            Tensor,
+            "sectio",
+            2,
+            &[IntrinsicParamKind::NumerusIndex, IntrinsicParamKind::NumerusIndex],
+            SameAsReceiver,
+            collection TensorSlice
+        )
+    },
+    MethodIntrinsic {
+        failable: true,
+        ..intrinsic!(
+            Tensor,
+            "sectio",
+            3,
+            &[
+                IntrinsicParamKind::NumerusIndex,
+                IntrinsicParamKind::NumerusIndex,
+                IntrinsicParamKind::NumerusIndex,
+            ],
+            SameAsReceiver,
+            collection TensorSlice
+        )
+    },
     intrinsic!(
         Tensor,
         "expande",

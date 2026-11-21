@@ -1,0 +1,33 @@
++++ toml
+locale = "en"
+
++++ faber
+# header comment
+
+# second header comment
+fn compute(int x) → int {
+    # leading comment
+
+
+
+    let int y ← x + 1
+    # comment between statements
+
+    # a second comment after a gap
+    let (int) → int bump ← int n → int ∴ do {
+        # comment inside the closure
+
+
+
+        return n + y
+    }
+    return bump(x)
+    # trailing comment before the brace
+}
+
+main {
+    print compute(1)
+
+    # comment before the last statement
+    print compute(2)
+}

@@ -24,7 +24,7 @@ use radix::program::mir::DeviceManifestConfig;
 /// Returns owned settings; discovery or manifest loading may read files, but this does not
 /// run full product validation. Input names remain in sorted order and each flat element
 /// list is cast from `f64` to `f32`, allowing rounding and overflow without shape/range checks.
-/// `reference` and `cpu` are filtered out of image selection, but their input maps and steps
+/// `interpreter` and `cpu` are filtered out of image selection, but their input maps and steps
 /// are retained. An absent selection stays `None`, not an explicit `auto` request.
 ///
 /// `declared` is true exactly when the resulting input map is nonempty or selection is
@@ -60,7 +60,7 @@ pub(super) fn manifest_device_config(
     .filter(|choice| {
         !matches!(
             choice,
-            super::super::DeviceChoice::Reference | super::super::DeviceChoice::Cpu
+            super::super::DeviceChoice::Interpreter | super::super::DeviceChoice::Cpu
         )
     })
     .map(super::super::DeviceChoice::selection);

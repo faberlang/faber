@@ -445,6 +445,12 @@ struct BorrowChecker<'a> {
     /// Function param contracts keyed by callee `DefId` (named calls leave
     /// `callee.ty` unset; this index supplies own-param dest facts).
     func_params: FxHashMap<DefId, Vec<ParamType>>,
+    /// User-function return provenance keyed by function definition. A row is
+    /// present only when every explicit value return names one of its own
+    /// parameters directly; absent rows retain the conservative type heuristic.
+    function_return_params: FxHashMap<DefId, FxHashSet<usize>>,
+    /// User-method return provenance keyed by receiver class and method name.
+    method_return_params: FxHashMap<(DefId, radix_lexer::Symbol), FxHashSet<usize>>,
     /// Kernel and kernel-fragment functions of this unit, keyed by callee
     /// `DefId`: their arguments are device buffers live simultaneously for a
     /// whole launch, so their call sites run the kernel argument exclusivity
@@ -469,6 +475,129 @@ struct BorrowChecker<'a> {
     stmt_node: Option<CfgNodeId>,
     /// Findings for the whole module, including warning-kind diagnostics.
     errors: Vec<SemanticError>,
+}
+
+/// Collect call-argument positions that can supply every explicit value return
+/// in a function body. Straight-line name bindings and rebindings are followed;
+/// fresh collection literals contribute no input source, while control-flow
+/// rebindings and other returns leave the summary unavailable so call-site
+/// analysis keeps its conservative type-based fallback.
+fn returned_parameter_indexes(func: &HirFunction) -> Option<FxHashSet<usize>> {
+    let body = func.body.as_ref()?;
+    let parameters = func
+        .params
+        .iter()
+        .enumerate()
+        .map(|(index, param)| (param.def_id, index))
+        .collect::<FxHashMap<_, _>>();
+    let bindings = parameters
+        .iter()
+        .map(|(def_id, index)| {
+            let mut source = FxHashSet::default();
+            source.insert(*index);
+            (*def_id, source)
+        })
+        .collect();
+    let mut collector = ReturnedParameterCollector {
+        bindings,
+        complete: true,
+        ..ReturnedParameterCollector::default()
+    };
+    collector.visit_block(body);
+    (collector.saw_value_return && collector.complete).then_some(collector.sources)
+}
+
+#[derive(Default)]
+struct ReturnedParameterCollector {
+    /// Current parameter-source possibilities for named bindings. Straight-line
+    /// assignments replace the prior set; nested rebindings invalidate the
+    /// summary rather than pretending visitor order is control-flow order.
+    bindings: FxHashMap<DefId, FxHashSet<usize>>,
+    sources: FxHashSet<usize>,
+    saw_value_return: bool,
+    /// Every value return seen so far resolved to a tracked parameter source or
+    /// a known-fresh collection literal.
+    complete: bool,
+    /// Root function body is depth one; deeper blocks may execute conditionally.
+    block_depth: usize,
+}
+
+impl ReturnedParameterCollector {
+    fn expression_sources(&self, expression: &HirExpression) -> Option<FxHashSet<usize>> {
+        if let Some(root) = BorrowChecker::root_def_id(expression) {
+            return self.bindings.get(&root).cloned();
+        }
+        // A collection literal allocates a new container. Its elements can be
+        // borrowed values, but the container itself does not alias a list
+        // argument passed to the function.
+        matches!(expression.kind, HirExpressionKind::Array(_)).then(FxHashSet::default)
+    }
+
+    fn update_binding(&mut self, binding: DefId, value: &HirExpression) {
+        if let Some(sources) = self.expression_sources(value) {
+            self.bindings.insert(binding, sources);
+        } else {
+            self.bindings.remove(&binding);
+        }
+    }
+}
+
+impl HirVisitor for ReturnedParameterCollector {
+    fn visit_block(&mut self, block: &HirBlock) {
+        self.block_depth += 1;
+        radix_hir::visit::walk_block(self, block);
+        self.block_depth -= 1;
+    }
+
+    fn visit_stmt(&mut self, statement: &HirStatement) {
+        match &statement.kind {
+            HirStatementKind::Local(local) => {
+                if let Some(init) = &local.init {
+                    self.update_binding(local.def_id, init);
+                } else {
+                    self.bindings.remove(&local.def_id);
+                }
+            }
+            HirStatementKind::Expr(expression)
+                if let HirExpressionKind::Assign(target, value) = &expression.kind
+                    && self.block_depth == 1 =>
+            {
+                if let Some((binding, path)) = BorrowChecker::place_key(target)
+                    && path.is_empty()
+                {
+                    self.update_binding(binding, value);
+                }
+                self.visit_expr(value);
+                return;
+            }
+            HirStatementKind::Redde(value) => {
+                if let Some(value) = value {
+                    self.saw_value_return = true;
+                    if let Some(sources) = self.expression_sources(value) {
+                        self.sources.extend(sources);
+                    } else {
+                        self.complete = false;
+                    }
+                } else {
+                    self.complete = false;
+                }
+            }
+            _ => {}
+        }
+        radix_hir::visit::walk_stmt(self, statement);
+    }
+
+    fn visit_expr(&mut self, expression: &HirExpression) {
+        if matches!(expression.kind, HirExpressionKind::Clausura(..)) {
+            return;
+        }
+        if matches!(expression.kind, HirExpressionKind::Assign(..)) {
+            // An assignment nested in a branch, expression, or non-root block
+            // cannot be applied in visitor order without a control-flow join.
+            self.complete = false;
+        }
+        walk_expr(self, expression);
+    }
 }
 
 /// Usage summary for one function parameter after traversing its body.
@@ -546,6 +675,8 @@ impl<'a> BorrowChecker<'a> {
             immutable_locals: FxHashSet::default(),
             unmarked_params: FxHashSet::default(),
             func_params: FxHashMap::default(),
+            function_return_params: FxHashMap::default(),
+            method_return_params: FxHashMap::default(),
             kernel_fns: FxHashSet::default(),
             method_params: FxHashMap::default(),
             imported_method_params: FxHashMap::default(),
@@ -583,6 +714,10 @@ impl<'a> BorrowChecker<'a> {
             HirItemKind::Struct(strukt) => {
                 for method in &strukt.methods {
                     self.index_function(method.def_id, &method.func);
+                    if let Some(sources) = returned_parameter_indexes(&method.func) {
+                        self.method_return_params
+                            .insert((item.def_id, method.func.name), sources);
+                    }
                     self.method_params.insert(
                         (item.def_id, method.func.name),
                         Self::declared_params(&method.func),
@@ -598,6 +733,9 @@ impl<'a> BorrowChecker<'a> {
     /// fragment identities additionally enable launch-wide argument checks.
     fn index_function(&mut self, def_id: DefId, func: &HirFunction) {
         self.func_params.insert(def_id, Self::declared_params(func));
+        if let Some(sources) = returned_parameter_indexes(func) {
+            self.function_return_params.insert(def_id, sources);
+        }
         if func.is_kernel || func.nucleum_fragment {
             self.kernel_fns.insert(def_id);
         }
@@ -996,13 +1134,7 @@ impl<'a> BorrowChecker<'a> {
             // They have no local function declaration to index, and may have no
             // expression type, so recover the remapped contract from the resolver.
             HirExpressionKind::Field(namespace, member) => {
-                let HirExpressionKind::Path(namespace_def) = namespace.kind else {
-                    return None;
-                };
-                let namespace = self.resolver.get_symbol(namespace_def)?.name;
-                self.resolver
-                    .namespace_file_function_canonical(namespace, *member)
-                    .map(|sig| sig.params.clone())
+                self.namespace_function_params(namespace, *member)
             }
             _ => None,
         }
@@ -1043,6 +1175,23 @@ impl<'a> BorrowChecker<'a> {
             return Some(params.clone());
         }
         self.imported_method_params.get(&(class, method)).cloned()
+    }
+
+    /// Resolve an imported namespace function's signature using the canonical
+    /// resolver query also used by the call checker. Namespace calls lower to
+    /// `MethodCall`, not `Call`, so they do not pass through `call_params`.
+    fn namespace_function_params(
+        &self,
+        namespace: &HirExpression,
+        member: radix_lexer::Symbol,
+    ) -> Option<Vec<ParamType>> {
+        let HirExpressionKind::Path(namespace_def) = &namespace.kind else {
+            return None;
+        };
+        let namespace_name = self.resolver.get_symbol(*namespace_def)?.name;
+        self.resolver
+            .namespace_file_function_canonical(namespace_name, member)
+            .map(|sig| sig.params.clone())
     }
 
     /// Definition a receiver type names for method lookup: the genus behind
@@ -1298,6 +1447,25 @@ impl<'a> BorrowChecker<'a> {
             error = error.with_arg("binding", spelling);
         }
         self.errors.push(error);
+    }
+
+    /// Record an explicit call-site `mut` marker as a use of the argument
+    /// parameter's mutability. A call whose callee contract is unavailable
+    /// (a function value through `?` or `!`, an unresolved method, or a
+    /// provider kernel) still states at the call site that it writes the
+    /// argument, so WARN008 must not call that parameter's `mut` unused.
+    fn note_mut_forwarding(&mut self, args: &[HirCallArg]) {
+        for arg in args {
+            if !matches!(arg.marker, Some(radix_hir::HirArgMarker::Mut)) {
+                continue;
+            }
+            let Some(def_id) = Self::root_def_id(&arg.expr) else {
+                continue;
+            };
+            if let Some(usage) = self.param_usage.get_mut(&def_id) {
+                usage.facts.record(ParamUsageFacts::PASSED_IN_OR_EX);
+            }
+        }
     }
 
     /// Record parameter forwarding demand and reject read-only sources in
@@ -1886,13 +2054,17 @@ impl<'a> BorrowChecker<'a> {
     ///
     /// A paired argument can supply the result when its nonexclusive parameter
     /// has the same carrier type, ignoring access, aliases, and option wrappers.
-    /// Move-mode and `copy`/`own` parameters are excluded; the callee body is not
-    /// inspected. Nested argument calls contribute their sources recursively.
+    /// For local functions and methods with a complete return-source summary,
+    /// only returned parameter positions are candidates; fresh collection
+    /// literals contribute no source. Other bodies retain this type-based
+    /// fallback. Move-mode and `copy`/`own` parameters are excluded. Nested
+    /// argument calls contribute their sources recursively.
     ///
     /// Missing signatures/types and non-call shapes return no sources. A spread
     /// ends the paired scan, leaving earlier sources intact; method receivers
-    /// are not treated as result sources. Empty means no provenance recognized
-    /// by this heuristic, not a guarantee that a call allocates fresh storage.
+    /// are not treated as result sources. An absent summary falls back to the
+    /// type heuristic; an empty summary proves no tracked parameter supplies the
+    /// returned value.
     fn call_result_sources(&self, call: &HirExpression) -> Vec<DefId> {
         let Some(result) = call.ty else {
             return Vec::new();
@@ -1900,10 +2072,22 @@ impl<'a> BorrowChecker<'a> {
         if self.types.is_exclusive_value(result) || !self.is_aliasing_type(result) {
             return Vec::new();
         }
-        let (params, args) = match &call.kind {
-            HirExpressionKind::Call(callee, _, args, _) => (self.call_params(callee), args),
+        let (params, args, returned_params) = match &call.kind {
+            HirExpressionKind::Call(callee, _, args, _) => (
+                self.call_params(callee),
+                args,
+                match &callee.kind {
+                    HirExpressionKind::Path(def_id) => self.function_return_params.get(def_id),
+                    _ => None,
+                },
+            ),
             HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
-                (self.user_method_params(receiver, *method), args)
+                let class = receiver.ty.and_then(|ty| self.receiver_class_def(ty));
+                (
+                    self.user_method_params(receiver, *method),
+                    args,
+                    class.and_then(|class| self.method_return_params.get(&(class, *method))),
+                )
             }
             _ => return Vec::new(),
         };
@@ -1912,11 +2096,12 @@ impl<'a> BorrowChecker<'a> {
         };
         let carrier = self.alias_carrier(result);
         let mut sources = Vec::new();
-        for (arg, param) in args.iter().zip(&params) {
+        for (index, (arg, param)) in args.iter().zip(&params).enumerate() {
             if arg.spread {
                 break;
             }
-            if matches!(param.mode, SemanticParamMode::Move)
+            if returned_params.is_some_and(|sources| !sources.contains(&index))
+                || matches!(param.mode, SemanticParamMode::Move)
                 || self.types.is_exclusive_value(param.ty)
                 || !self.types.equals(self.alias_carrier(param.ty), carrier)
             {
@@ -3159,9 +3344,15 @@ impl HirVisitor for BorrowChecker<'_> {
                 walk_expr(self, expr);
             }
             HirExpressionKind::Call(callee, _, args, _) => {
+                self.note_mut_forwarding(args);
                 self.visit_expr(callee);
                 self.check_call_args(callee, args);
                 self.check_closure_call(callee, expr.span);
+            }
+            HirExpressionKind::OptionalChain(_, radix_hir::HirOptionalChainKind::Call(args))
+            | HirExpressionKind::NonNull(_, radix_hir::HirNonNullKind::Call(args)) => {
+                self.note_mut_forwarding(args);
+                walk_expr(self, expr);
             }
             HirExpressionKind::Discerne {
                 scrutinees, arms, ..
@@ -3441,9 +3632,13 @@ impl HirVisitor for BorrowChecker<'_> {
                 }
                 // A declared class method is held to its parameter modes like
                 // a named function: a `mut` argument may not overlap another.
-                if let Some(params) = self.user_method_params(receiver, *method) {
+                if let Some(params) = self
+                    .user_method_params(receiver, *method)
+                    .or_else(|| self.namespace_function_params(receiver, *method))
+                {
                     self.check_args_against(&params, false, args);
                 } else {
+                    self.note_mut_forwarding(args);
                     for arg in args {
                         self.check_arg_expr(arg);
                     }

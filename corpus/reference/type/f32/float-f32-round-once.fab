@@ -1,0 +1,66 @@
++++ toml
+term = "f32"
+kind = "type"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt", "additive_expr", "multiplicative_expr"]
+category = "arithmetic"
+summary = "An f32 expression computes in f64 and rounds once to single precision where its value is stored; nothing traps or clamps."
+syntax = "f32"
+related = ["f32", "f64", "policy-float"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# f32 — an f32 expression computes in f64 and rounds once, where it is stored
+# =============================================================================
+#
+# What this teaches:
+#   • A bare `f32` cell is IEEE single precision, and the host rounds to it
+#     once, where an expression's value lands in the cell. Inside the
+#     expression the arithmetic runs in `f64`, so `-big + (big + one)` is 1.0
+#     and `16777216.0 + 1.0 + 1.0` is 16777218 in `f32`
+#   • A single operation is already one rounding: `big + one` is 16777216
+#     (the exact sum is a tie, and ties go to even), the same on every host
+#   • `f64` is the ceiling: an `f64` expression rounds after each operation,
+#     so the `f64` sums here are exact only because each partial sum is
+#   • An overflow gives infinity as IEEE says; no operation traps and
+#     nothing clamps to the largest finite value
+#
+# Common mistakes:
+#   • Expecting an `f32` expression to round after each operation: that is how
+#     a kernel runs it (a kernel's `f32` result is judged within tolerance
+#     against the host value, never byte for byte)
+#   • Expecting `m * m` to trap or clamp: only a `trapping<f32>` cell
+#     checks, and only at a store (see policy-float)
+#
+# See also: policy-float, f32, f64
+# =============================================================================
+
+main {
+    let f32 big ← 16777216.0
+    let f32 one ← 1.0
+    print big + one
+    print big + one + one
+    print big + (one + one)
+    print -big + (big + one)
+    let f64 wide ← 16777216.0
+    print wide + 1.0 + 1.0
+    let f32 tenth ← 0.1
+    print tenth + tenth + tenth
+    let f64 wide_tenth ← 0.1
+    print wide_tenth + wide_tenth + wide_tenth
+    let f32 m ← 3.4028235e38
+    print m * m
+    let f32 sq ← m * m
+    print sq - sq
+}
+
++++ text stdout
+16777216.0
+16777218.0
+16777218.0
+1.0
+16777218.0
+0.3
+0.30000000000000004
+inf
+NaN

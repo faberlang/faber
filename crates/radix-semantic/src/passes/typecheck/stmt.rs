@@ -268,6 +268,7 @@ impl TypeChecker<'_> {
                 // initializer axes record runtime obligations against the
                 // annotation's named size terms instead of failing the check.
                 let prev_store_expr = self.current_store_expr.replace(init.id);
+                let errors_before_init = self.errors.len();
                 let init_ty = self.check_store_expr(init, *ty, site);
                 if self
                     .tensor_edge_policies
@@ -296,12 +297,21 @@ impl TypeChecker<'_> {
                 if inferred_slot {
                     self.inferred_slot_sources.insert(local.def_id, init.span);
                 }
-                self.unify_carrier_assign(
-                    init_ty,
-                    *ty,
-                    init.span,
-                    ISSUE_INITIALIZER_ANNOTATION_MISMATCH,
-                );
+                let refused_axis_reduction = self.resolve_inferred_type(init_ty) == self.error_type
+                    && self.errors[errors_before_init..].iter().any(|error| {
+                        error.is_error()
+                            && error
+                                .issue()
+                                .is_some_and(|issue| issue.starts_with("axis_reduction_"))
+                    });
+                if !refused_axis_reduction {
+                    self.unify_carrier_assign(
+                        init_ty,
+                        *ty,
+                        init.span,
+                        ISSUE_INITIALIZER_ANNOTATION_MISMATCH,
+                    );
+                }
                 self.current_store_expr = prev_store_expr;
                 if self.types.is_own_view(*ty) {
                     self.check_own_bind_rhs(init);
@@ -946,7 +956,25 @@ impl TypeChecker<'_> {
             }
             HirStatementKind::Expr(expr) => {
                 self.mark_read_only_itera_binder(expr);
-                let expr_ty = self.check_expr(expr);
+                let expr_ty =
+                    if let Some(slot_ty) = self.discard_binding_types.get(&expr.id).copied() {
+                        let prev_store_expr = self.current_store_expr.replace(expr.id);
+                        let init_ty = self.check_store_expr(
+                            expr,
+                            slot_ty,
+                            StoreSite::new(HirStoreKind::Declaration),
+                        );
+                        self.unify_carrier_assign(
+                            init_ty,
+                            slot_ty,
+                            expr.span,
+                            ISSUE_INITIALIZER_ANNOTATION_MISMATCH,
+                        );
+                        self.current_store_expr = prev_store_expr;
+                        slot_ty
+                    } else {
+                        self.check_expr(expr)
+                    };
                 // An `adfirma` whose condition narrows a binding holds
                 // for the rest of the block (failure aborts before control
                 // continues), so register the override after checking it.

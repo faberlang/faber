@@ -379,7 +379,7 @@ impl FunctionBuilder<'_> {
     ///
     /// No explicit failure CFG edge is added: `MirConversion::recovery` names the operand whose
     /// detached region consumers must evaluate on failure. The runner locates this region by its
-    /// temp definitions (`eval_recovery` in `radix-mir-runner/src/lib.rs`). A non-temp destination
+    /// temp definitions (`eval_recovery` in `radix-mir-interpreter/src/lib.rs`). A non-temp destination
     /// receives no fallback assignment; callers normally obtain a temp from `runtime_call_value`.
     pub(super) fn wire_conversio_recovery_block(
         &mut self,

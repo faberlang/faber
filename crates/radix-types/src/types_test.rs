@@ -25,6 +25,32 @@ use crate::{
 };
 
 #[test]
+fn snapshot_remaps_type_and_index_parameter_symbols_in_place() {
+    let mut types = TypeTable::new();
+    let type_param = types.intern(Type::Param(radix_lexer::Symbol(10)));
+    let index_param = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(10)));
+
+    let mut snapshot = types.snapshot();
+    snapshot.remap_param_symbols(|symbol| {
+        if symbol == radix_lexer::Symbol(10) {
+            radix_lexer::Symbol(12)
+        } else {
+            symbol
+        }
+    });
+    let remapped = TypeTable::from_snapshot(snapshot).expect("remapped snapshot is valid");
+
+    assert_eq!(
+        remapped.get(type_param),
+        &Type::Param(radix_lexer::Symbol(12))
+    );
+    assert_eq!(
+        remapped.get_index(index_param),
+        &IndexExpr::Param(radix_lexer::Symbol(12))
+    );
+}
+
+#[test]
 fn tensor_edge_policy_markers_keep_compiler_identity_and_are_non_value_types() {
     let mut types = TypeTable::new();
     let clamp = types.tensor_edge_policy(BuiltinTensorEdgePolicy::Clamp);
@@ -2606,4 +2632,26 @@ fn policy_spellings_keep_english_words_and_latin_identities_distinct() {
         );
     }
     assert_eq!(BuiltinTensorEdgePolicy::from_latin("clamp"), None);
+}
+
+#[test]
+fn bounded_length_index_is_unknown_but_structurally_distinct() {
+    let mut types = TypeTable::new();
+    let bounded = types.intern_index(IndexExpr::LengthRange {
+        min: 1,
+        max: None,
+        inclusive: true,
+    });
+    assert_eq!(evaluate_index_dimension(bounded, &types), Ok(None));
+
+    let wildcard_var_a = types.fresh_index_infer_var();
+    let wildcard_a = types.intern_index(IndexExpr::Infer(wildcard_var_a));
+    let wildcard_var_b = types.fresh_index_infer_var();
+    let wildcard_b = types.intern_index(IndexExpr::Infer(wildcard_var_b));
+    let bounded_shape = types.intern_index(IndexExpr::Tuple(vec![wildcard_a, bounded]));
+    let unknown_shape = types.intern_index(IndexExpr::Tuple(vec![wildcard_b, wildcard_a]));
+    assert_ne!(
+        types.get_index(bounded_shape),
+        types.get_index(unknown_shape)
+    );
 }

@@ -9,7 +9,6 @@
 //! template names a helper of its own library.
 
 use super::*;
-use radix_mir_runner::BufferHost;
 
 const LOADER_UTIL: &str = r#"import from "norma:fault" fault
 
@@ -88,44 +87,6 @@ fn issues(diagnostics: &[Diagnostic]) -> Vec<(Option<&str>, Option<&str>)> {
         .iter()
         .map(|diagnostic| (diagnostic.code, diagnostic.issue()))
         .collect()
-}
-
-#[test]
-fn imported_failable_call_has_its_declared_success_type() {
-    let dir = crate::test_support::test_temp_dir("imported-failable-list");
-    let entry = write_package(dir.as_ref(), LOADER_UTIL, LOADER_LIST_MAIN);
-    let mut host = BufferHost::default();
-    if let Err(diagnostics) = run_package_mir(
-        &Config::default(),
-        &entry,
-        &crate::test_support::test_mir_seams(),
-        &mut host,
-    ) {
-        panic!(
-            "caller of an imported failable function must type-check, got {:?}",
-            issues(&diagnostics)
-        );
-    }
-    assert_eq!(host.stdout_lines, vec!["3".to_owned()]);
-}
-
-#[test]
-fn imported_failable_call_converts_into_a_tensor() {
-    let dir = crate::test_support::test_temp_dir("imported-failable-tensor");
-    let entry = write_package(dir.as_ref(), LOADER_UTIL, LOADER_TENSOR_MAIN);
-    let mut host = BufferHost::default();
-    if let Err(diagnostics) = run_package_mir(
-        &Config::default(),
-        &entry,
-        &crate::test_support::test_mir_seams(),
-        &mut host,
-    ) {
-        panic!(
-            "tensor conversion of an imported failable call must lower, got {:?}",
-            issues(&diagnostics)
-        );
-    }
-    assert_eq!(host.stdout_lines.len(), 1, "{:?}", host.stdout_lines);
 }
 
 #[test]

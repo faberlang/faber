@@ -42,6 +42,28 @@ use radix_syntax::{
     verte_from_stmt,
 };
 
+/// The attachment target an `@ annotatio` marker field names, in any of its three spellings.
+fn marker_target(
+    value: &AnnotationFieldValue,
+    interner: &Interner,
+) -> Option<crate::annotation_contract::AnnotationAttachmentTarget> {
+    use crate::annotation_contract::AnnotationAttachmentTarget as Target;
+    use radix_syntax::{ExprKind, Literal, TypeExprKind};
+    match value {
+        AnnotationFieldValue::Expr(expr) => match &expr.kind {
+            ExprKind::Ident(ident) => Target::parse(interner.resolve(ident.name)),
+            ExprKind::Literal(Literal::String(sym)) => Target::parse(interner.resolve(*sym)),
+            _ => None,
+        },
+        AnnotationFieldValue::Type(ty) => match &ty.kind {
+            TypeExprKind::Named(name, params) if params.is_empty() => {
+                Target::parse(interner.resolve(name.name))
+            }
+            _ => None,
+        },
+    }
+}
+
 /// Copy a contract pass's constant payload without introducing executable expressions.
 /// Symbols keep their original interner identity; no parsing or type validation occurs here.
 fn lower_contract_payload(value: &ContractPayloadValue) -> HirAnnotationValue {
@@ -238,6 +260,35 @@ impl Lowerer<'_> {
             AnnotationKind::Interna => self.unit_annotation("interna", annotation.span),
             AnnotationKind::Braced(braced) => self.lower_braced_annotation(braced, annotation.span),
         }
+    }
+
+    /// Lower the `@ annotatio` marker of a contract genus, which collection already validated.
+    ///
+    /// The marker carries only its attachment target. A bare marker or an empty brace body
+    /// lowers to a bare record; a braced `target` lowers to the canonical target word, so the
+    /// authored identifier, string and type spellings all re-emit alike. The record exists for
+    /// source re-emission: nothing reads it as a contract application.
+    pub(super) fn lower_annotatio_marker(&mut self, annotation: &Annotation) -> HirAnnotation {
+        let family = self.intern_field_name("annotatio");
+        let mut fields = Vec::new();
+        if let AnnotationKind::Braced(braced) = &annotation.kind {
+            for field in &braced.fields {
+                if self.interner.resolve(field.name.name) != "target" {
+                    continue;
+                }
+                let Some(target) = marker_target(&field.value, self.interner) else {
+                    continue;
+                };
+                fields.push(HirAnnotationField {
+                    name: field.name.name,
+                    value: HirAnnotationValue::Symbol(self.intern_field_name(target.as_str())),
+                    span: field.span,
+                });
+            }
+        }
+        let mut lowered = HirAnnotation::with_fields(family, fields, annotation.span);
+        lowered.brace_authored = !lowered.fields.is_empty();
+        lowered
     }
 
     /// Copy already validated contract fields and retain their resolved contract identity.

@@ -106,7 +106,7 @@ impl FunctionBuilder<'_> {
         // Device coordinate access needs a scalar storage index. A range denotes a slice, for which
         // this path has no lowering; treating it as an index would change the operation.
         if self.is_device_lowering() && object_is_coordinate && tensor_bracket_index_has_range(index) {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 index.span,
                 "kernel bracket range slice is not lowered on the device path",
             ));
@@ -175,7 +175,7 @@ impl FunctionBuilder<'_> {
     ) -> Option<MirOperand> {
         let HirExpressionKind::Intervallum { start, end, step, kind } = &index.kind else {
             self.errors
-                .push(MirError::unsupported(index.span, "vector bracket range needs literal bounds"));
+                .push(MirError::not_yet(index.span, "vector bracket range needs literal bounds"));
             return None;
         };
         let lanes = self.literal_range_coordinates(
@@ -214,7 +214,11 @@ impl FunctionBuilder<'_> {
         let object_ty = self.types.peel_access_marker(object_ty).1;
         matches!(
             self.normalized_type(object_ty),
-            Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
+            Type::Array(_)
+                | Type::BoundedArray { .. }
+                | Type::RangedArray { .. }
+                | Type::BoundedOcteti { .. }
+                | Type::Primitive(Primitive::Octeti)
         ) && matches!(self.normalized_type(index_ty), Type::Intervallum(..))
     }
 
@@ -620,7 +624,7 @@ impl FunctionBuilder<'_> {
         }
         let Some(value) = radix_semantic::passes::const_int_value(slot) else {
             self.errors
-                .push(MirError::unsupported(span, "matrix bracket slot needs a literal coordinate"));
+                .push(MirError::not_yet(span, "matrix bracket slot needs a literal coordinate"));
             return None;
         };
         let Ok(value) = u8::try_from(value) else {
@@ -653,18 +657,18 @@ impl FunctionBuilder<'_> {
             radix_semantic::passes::const_int_value(end),
             step,
         ) else {
-            self.errors.push(MirError::unsupported(span, bounds_error));
+            self.errors.push(MirError::not_yet(span, bounds_error));
             return None;
         };
         let Some(coordinates) = enumerate_literal_range(start, end, step, inclusive) else {
-            self.errors.push(MirError::unsupported(span, bounds_error));
+            self.errors.push(MirError::not_yet(span, bounds_error));
             return None;
         };
         let mut indices = Vec::with_capacity(coordinates.len());
         for coordinate in coordinates {
             let Ok(coordinate) = u8::try_from(coordinate) else {
                 self.errors
-                    .push(MirError::unsupported(span, coordinate_error));
+                    .push(MirError::not_yet(span, coordinate_error));
                 return None;
             };
             indices.push(coordinate);
@@ -715,8 +719,16 @@ impl FunctionBuilder<'_> {
         // Scalar coordinates must use the same list-shaped call interface as rank-N coordinates.
         // Preserve the analyzed element type instead of silently coercing it to `numerus`.
         let scalar = self.lower_expr_value(index)?;
-        let elem_ty = index.ty.map(MirType::semantic)?;
-        let Some(list_ty) = self.types.find_array(elem_ty.semantic_id()) else {
+        let elem_ty = match index.ty {
+            Some(ty) => ty,
+            None if matches!(index.kind, HirExpressionKind::Literal(HirLiteral::Int(_))) => {
+                // `air_unroll` creates untyped integer literals for each fixed tensor lane. The
+                // literal itself is enough to select the scalar coordinate carrier.
+                self.types.primitive(Primitive::Numerus)
+            }
+            None => return None,
+        };
+        let Some(list_ty) = self.types.find_array(elem_ty) else {
             self.errors
                 .push(MirError::missing_type(index.span, "tensor scalar bracket index list wrapper"));
             return None;
@@ -842,6 +854,16 @@ impl FunctionBuilder<'_> {
     /// Returns `None` on expression/projection failure. Unbound paths are diagnosed as unsupported;
     /// value materialization requires an analyzed result type.
     pub(super) fn lower_projectable_place(&mut self, expr: &HirExpression) -> Option<MirPlace> {
+        if let HirExpressionKind::Path(def_id) = expr.kind
+            && self
+                .context
+                .imported_constant_bindings
+                .contains_key(&def_id)
+        {
+            let ty = self.expr_ty(expr)?;
+            let operand = self.lower_expr_value(expr)?;
+            return Some(self.materialize_operand_place(operand, ty, expr.span));
+        }
         match &expr.kind {
             HirExpressionKind::Path(def_id) => {
                 if let Some(place) = self.captured_bindings.get(def_id).cloned() {
@@ -852,7 +874,7 @@ impl FunctionBuilder<'_> {
                     return Some(self.adapt_narrowed_place(place, storage_ty, expr));
                 }
                 let Some(binding) = self.bindings.get(def_id).copied() else {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         expr.span,
                         "projection base that does not resolve to a local value",
                     ));
@@ -868,6 +890,19 @@ impl FunctionBuilder<'_> {
                         .context
                         .imported_constants
                         .contains_key(&(*module, *name))
+                {
+                    let ty = self.expr_ty(expr)?;
+                    let operand = self.lower_expr_value(expr)?;
+                    return Some(self.materialize_operand_place(operand, ty, expr.span));
+                }
+                // A const member read through its type name (`Tab.D`) is the folded initializer,
+                // not instance storage: materialize it before any further projection.
+                if let HirExpressionKind::Path(type_def) = &object.kind
+                    && (self.context.static_fields.contains_key(&(*type_def, *name))
+                        || self
+                            .context
+                            .imported_static_fields
+                            .contains_key(&(*type_def, *name)))
                 {
                     let ty = self.expr_ty(expr)?;
                     let operand = self.lower_expr_value(expr)?;

@@ -77,7 +77,7 @@ pub enum Target {
     /// The `hir-odin` feature is outside the consumer `full-targets` sets.
     HirOdin,
     /// C translation unit from analyzed HIR (`c`), with unsupported constructs rejected by name.
-    /// The `hir-c` feature is outside `full-targets`, but enabled by default in `faber`.
+    /// The default-off `hir-c` feature is outside the consumer `full-targets` sets.
     HirC,
 
     /// Faber source re-emitted from analyzed HIR and its presentation sidecar (`faber`).
@@ -95,10 +95,6 @@ pub enum Target {
     /// LLVM IR text from lowered MIR (`llvm-text`), for a supported subset.
     /// Emission alone neither links nor executes the program.
     MirLlvm,
-
-    /// Native host product route (`llvm-host`), sharing module LLVM text generation with
-    /// the `llvm-text` target. Product build/run orchestration supplies the executable.
-    MirLlvmHost,
 
     /// Cranelift host-native output (`clif`), including object and JIT driver paths.
     /// Object output is relocatable; the product links it against the `runtime/clif` archive.
@@ -206,7 +202,6 @@ impl Target {
             Target::HirFhir => "fhir",
             Target::MirWasm => "wasm-text",
             Target::MirLlvm => "llvm-text",
-            Target::MirLlvmHost => "llvm-host",
             Target::MirClif => "clif",
             Target::MirAmd => "amd",
             Target::MirMetal => "metal-text",
@@ -340,7 +335,7 @@ impl Target {
             Target::HirC => &["c"],
             Target::HirFhir => &["fhir"],
             Target::MirWasm => &["wasm", "wasm-text", "wat"],
-            Target::MirLlvm | Target::MirLlvmHost => &["llvm", "llvm-host", "llvm-text"],
+            Target::MirLlvm => &["llvm", "llvm-text"],
             Target::MirClif => &["clif", "cranelift"],
             Target::MirMetal => &["metal", "metal-text"],
             Target::MirAmd => &["amd"],
@@ -378,7 +373,6 @@ impl Target {
         Target::HirFhir,
         Target::MirWasm,
         Target::MirLlvm,
-        Target::MirLlvmHost,
         Target::MirClif,
         Target::MirAmd,
         Target::MirMetal,
@@ -484,24 +478,25 @@ impl Target {
 
     /// Whether shared emission gates admit ranged integer store policies for this target.
     ///
-    /// True for Faber re-emission, Rust, and the interpreter: the first preserves the refinement,
-    /// while execution paths apply it at stores. Other targets are refused by the shared type
-    /// gate so a range cannot silently become a bare integer width. This flag does not inspect
-    /// a type table or validate bounds, stores, or compiled-in availability.
+    /// True for Faber re-emission, Rust, the interpreter, and Cranelift JIT: the first
+    /// preserves the refinement, while execution paths apply it at stores. Other targets are
+    /// refused by the shared type gate so a range cannot silently become a bare integer width.
+    /// This flag does not inspect a type table or validate bounds, stores, or compiled-in
+    /// availability.
     #[must_use]
     pub fn lowers_ranged_int(self) -> bool {
-        self.is_faber_execution_target()
+        self.is_faber_execution_target() || self == Self::MirClif
     }
 
     /// Whether shared emission gates admit list length refinements for this target.
     ///
-    /// Uses the same Faber/Rust/interpreter policy group as [`Target::lowers_ranged_int`]. Length
+    /// Faber re-emission, Rust, the interpreter, and Cranelift JIT admit them. Length
     /// refinements belong at construction and mutation boundaries; unsupported targets are gated
     /// to prevent erasing the range into a plain list. This lookup does not check a concrete
     /// length or guarantee that a given list operation can be emitted.
     #[must_use]
     pub fn lowers_ranged_list(self) -> bool {
-        self.is_faber_execution_target()
+        self.is_faber_execution_target() || self == Self::MirClif
     }
 
     /// Return this crate's Cargo marker feature for a gated target.
@@ -533,7 +528,7 @@ impl Target {
             Target::MirAmd => Some("mir-amd"),
             Target::MirWasm => Some("mir-wasm"),
             Target::MirWgsl => Some("mir-wgsl"),
-            Target::MirLlvm | Target::MirLlvmHost => Some("mir-llvm"),
+            Target::MirLlvm => Some("mir-llvm"),
             Target::MirClif => Some("mir-clif"),
             // Ungated variants, named (no `_`) so a future variant without
             // arms here is a compile error, never a silent `None`.
@@ -571,7 +566,7 @@ impl Target {
             Target::MirAmd => cfg!(feature = "mir-amd"),
             Target::MirWasm => cfg!(feature = "mir-wasm"),
             Target::MirWgsl => cfg!(feature = "mir-wgsl"),
-            Target::MirLlvm | Target::MirLlvmHost => cfg!(feature = "mir-llvm"),
+            Target::MirLlvm => cfg!(feature = "mir-llvm"),
             Target::MirClif => cfg!(feature = "mir-clif"),
             // Ungated variants, named (no `_`) so a future variant without
             // arms here is a compile error, never a silent `true`.
@@ -606,7 +601,6 @@ impl Target {
             | Target::HirFaber
             | Target::HirFhir
             | Target::MirLlvm
-            | Target::MirLlvmHost
             | Target::MirAmd
             | Target::MirMetal
             | Target::MirWgsl
@@ -617,6 +611,20 @@ impl Target {
             | Target::MirFmirBinary => false,
             // These backends emit their own CLI argument/dispatch surface around module code.
         }
+    }
+
+    /// Whether this target has a lowering or emission route for interval-indexed list windows.
+    ///
+    /// This is a static admission policy, not a feature-availability or per-program validation
+    /// check. A positive result does not prove that a particular window or surrounding program
+    /// can be emitted.
+    #[must_use]
+    pub fn supports_list_windows(self) -> bool {
+        self.lowers_cli_entry()
+            || matches!(
+                self,
+                Target::HirFaber | Target::MirStepper | Target::MirLlvm
+            )
     }
 
     /// Return whole native effect families declared for target admission.
@@ -665,7 +673,6 @@ impl Target {
             | Target::HirOdin
             | Target::HirC
             | Target::MirLlvm
-            | Target::MirLlvmHost
             | Target::MirAmd
             | Target::MirMetal
             | Target::MirWgsl

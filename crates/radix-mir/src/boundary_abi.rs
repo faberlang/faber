@@ -794,11 +794,16 @@ fn validate_host_calls(
                     }
 
                     // Kernel lane coordinates are launch builtins, not source call arguments.
-                    // The prepared-region launcher supplies each lane independently.
+                    // Both declared and inherited lanes are supplied by the prepared-region launcher.
                     let boundary_params = kernel
                         .params
                         .iter()
-                        .filter(|param| param.mode != crate::MirParamMode::Lane)
+                        .filter(|param| {
+                            !matches!(
+                                param.mode,
+                                crate::MirParamMode::Lane | crate::MirParamMode::LaneInherited
+                            )
+                        })
                         .collect::<Vec<_>>();
                     // Establish arity before per-argument code indexes parameters;
                     // this also fixes error precedence ahead of type/shape checks.

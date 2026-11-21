@@ -1,7 +1,7 @@
 //! Imported top-level functions remain first-class callable values after package MIR linking.
 
 use super::*;
-use radix_mir_runner::BufferHost;
+use radix_mir_interpreter::BufferHost;
 
 const UTIL: &str = r#"@ public
 fn report(string line) → void {

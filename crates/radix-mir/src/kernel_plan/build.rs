@@ -23,12 +23,12 @@
 
 use super::plan::{
     AxisReductionPlan, BarrierPhase, BarrierPoint, BatchedAttentionKind, BatchedAttentionPlan,
-    CausalMaskedSoftmaxPlan, CollectionKernelPlan, DistributedSumPlan, F32_ELEMENT_BYTE_WIDTH,
-    GatherPlan, GroupedMatMulPlan, LayerNormalizationPlan, MATMUL_SHARED_A_BUFFER_NAME,
+    CausalMaskedSoftmaxPlan, CollectionKernelPlan, ComputePrecision, DistributedSumPlan,
+    F32_ELEMENT_BYTE_WIDTH, GatherPlan, GroupedMatMulPlan, LayerNormalizationPlan, MATMUL_SHARED_A_BUFFER_NAME,
     MATMUL_SHARED_B_BUFFER_NAME, MATMUL_TILE, MatMulPlan, MatMulShapes, MatMulSharedMemory,
-    OobPaddingPolicy, PlanDim, REDUCTION_SHARED_BUFFER_NAME, ReduceOp, ReductionPlan,
-    RmsNormalizationPlan, RopePlan, RowOpClass, RowOpDims, RowSoftmaxBatch, RowSoftmaxMask,
-    RowSoftmaxPlan, SharedMemoryLayout, SsmConv1dPlan, SsmScanPlan, TRANSPOSE_WORKGROUP_X,
+    OobPaddingPolicy, PlanDim, PlanEpsilon, REDUCTION_SHARED_BUFFER_NAME, ReduceOp, ReductionPlan,
+    RmsNormalizationPlan, RopePlan, RowOpClass, RowOpDims, RowShape, RowSoftmaxBatch,
+    RowSoftmaxMask, RowSoftmaxPlan, SharedMemoryLayout, SsmConv1dPlan, SsmScanPlan, TRANSPOSE_WORKGROUP_X,
     TransposePlan,
 };
 use super::validate::{
@@ -479,7 +479,7 @@ impl CollectionKernelPlan {
     ///
     /// Literal recipes compare flattened input/output counts, not workgroup or dispatch geometry.
     /// Sum-axis admits ranks 1-2 and a literal in-range axis. Row softmax admits literal ranks 1-4
-    /// (runtime ranks 1-2); higher literal ranks fold leading axes into rows and may carry a
+    /// (runtime ranks 1-4, unmasked); higher literal ranks fold leading axes into rows and may carry a
     /// restricted additive mask. Layer norm and RMS norm admit ranks 1-2 with a last-axis const;
     /// RMS norm also checks that its gamma local has a read-only input resource. `RoPE` admits
     /// literal ranks 1-2 and checks the explicit table operand. Causal softmax requires rank 2.
@@ -530,13 +530,16 @@ impl CollectionKernelPlan {
                     transformer_recipe_shape_typed(function, validation, op)
                         .filter(|(dims, _)| dims.iter().any(|dim| matches!(dim, Dim::Runtime)))
                 {
-                    // Runtime row-softmax currently has no batched recipe
-                    // facts: rank-3/4 is intentionally left to the caller's
-                    // typed diagnostic until that body is supported.
-                    if op == MirCollectionOp::TensorSoftmax && typed_dims.len() > 2 {
+                    // A run-time row softmax runs over the contiguous rows of its
+                    // operand: the body reads the last axis as the width and the
+                    // element count from every axis, so leading head/query axes
+                    // (ranks 3-4) fold into the rows exactly as rank 2's one row
+                    // axis does. A masked (`scores + mask`) operand is a temp, which
+                    // `runtime_rowop_dims` refuses: the mask is not a run-time fact.
+                    if op == MirCollectionOp::TensorSoftmax && typed_dims.len() > 4 {
                         return None;
                     }
-                    let dims = runtime_rowop_dims(signature, function, op)?;
+                    let dims = runtime_rowop_dims(signature, function, op, &typed_dims)?;
                     return Some(if op == MirCollectionOp::TensorSoftmax {
                         CollectionKernelPlan::RowSoftmax(RowSoftmaxPlan {
                             dims,
@@ -544,12 +547,12 @@ impl CollectionKernelPlan {
                             batched: None,
                         })
                     } else {
-                        let epsilon_bits =
+                        let epsilon =
                             layer_norm_const_facts(function, validation, &typed_dims, axis)?;
                         CollectionKernelPlan::LayerNormalization(LayerNormalizationPlan {
                             dims,
                             axis,
-                            epsilon_bits,
+                            epsilon,
                         })
                     });
                 }
@@ -578,7 +581,7 @@ impl CollectionKernelPlan {
                     })
                 } else {
                     let typed_dims: Vec<Dim> = dims.iter().copied().map(Dim::Literal).collect();
-                    let epsilon_bits =
+                    let epsilon =
                         layer_norm_const_facts(function, validation, &typed_dims, axis)?;
                     CollectionKernelPlan::LayerNormalization(LayerNormalizationPlan {
                         dims: RowOpDims::Literal {
@@ -586,7 +589,7 @@ impl CollectionKernelPlan {
                             width: dims[axis_index],
                         },
                         axis,
-                        epsilon_bits,
+                        epsilon,
                     })
                 };
                 Some(plan)
@@ -671,9 +674,14 @@ impl CollectionKernelPlan {
                     transformer_recipe_shape_typed(function, validation, op)
                         .filter(|(dims, _)| dims.iter().any(|dim| matches!(dim, Dim::Runtime)))
                 {
-                    let dims = runtime_rowop_dims(signature, function, op)?;
-                    let rows = literal_dim_or_zero(typed_dims.first().copied()?);
-                    let cols = literal_dim_or_zero(typed_dims.get(1).copied()?);
+                    // Ranks 3-4 fold leading head axes into rows; the causal
+                    // matrix is the trailing two axes (row = query, col = key).
+                    if !(2..=4).contains(&typed_dims.len()) {
+                        return None;
+                    }
+                    let dims = runtime_rowop_dims(signature, function, op, &typed_dims)?;
+                    let rows = literal_dim_or_zero(typed_dims[typed_dims.len() - 2]);
+                    let cols = literal_dim_or_zero(typed_dims[typed_dims.len() - 1]);
                     return Some(CollectionKernelPlan::CausalMaskedSoftmax(
                         CausalMaskedSoftmaxPlan { dims, rows, cols },
                     ));
@@ -938,9 +946,10 @@ fn rope_plan(
     }))
 }
 
-/// Resolve runtime RMS norm's epsilon bits, normalization extent, gamma local, and gamma extent.
+/// Resolve runtime RMS norm's epsilon, normalization extent, gamma local, and gamma extent.
 ///
-/// Epsilon must narrow to positive finite f32 or name a scalar local (returned bits zero).
+/// Epsilon must be a literal that stays positive and finite when rounded to the program's
+/// precision, or name a scalar local (dynamic).
 /// Gamma must be rank 1 and extent-compatible with the normalization axis; a runtime gamma
 /// against a literal width is refused. Resource presence/access is checked by `rms_norm_plan`.
 /// Returns `None` when any operand, shape, or scalar-layout fact is unavailable.
@@ -949,42 +958,19 @@ fn rms_norm_runtime_const_facts(
     validation: &MirValidationContext<'_>,
     dims: &[Dim],
     axis: u64,
-) -> Option<(u32, Dim, MirLocalId, Dim)> {
+) -> Option<(PlanEpsilon, Dim, MirLocalId, Dim)> {
     let args = transformer_statement_args(function, MirCollectionOp::TensorRmsNorm)?;
-    if args.len() != 4 {
-        return None;
-    }
-    let epsilon_bits = match literal_const_operand(function, &args[2]) {
-        Some(MirConstant::Float(epsilon)) => {
-            #[allow(clippy::cast_possible_truncation)]
-            let epsilon = epsilon as f32;
-            if !epsilon.is_finite() || epsilon <= 0.0 {
-                return None;
-            }
-            epsilon.to_bits()
-        }
-        Some(_) => return None,
-        None => {
-            let epsilon_local = crate::read_analysis::operand_local(&args[2])?;
-            let epsilon_ty = crate::local_ty::local_ty(function, epsilon_local)?;
-            if !validation
-                .layouts
-                .layout_for_type(epsilon_ty)
-                .is_ok_and(|layout| matches!(layout.kind, MirLayoutKind::Scalar(_)))
-            {
-                return None;
-            }
-            0
-        }
-    };
+    let call = super::RowCall::of(MirCollectionOp::TensorRmsNorm, args)?;
+    let (epsilon, gamma) = (call.epsilon?, call.gamma?);
+    let epsilon = row_epsilon(function, validation, call.input, epsilon, false)?;
     let norm_dim = *dims.get(usize::try_from(axis).ok()?)?;
-    let gamma_ty = crate::local_ty::operand_local_ty(function, &args[3])?;
+    let gamma_ty = crate::local_ty::operand_local_ty(function, gamma)?;
     let gamma_dims = crate::tensor_type::tensor_dims(gamma_ty, validation).ok()?;
     if gamma_dims.len() != 1 || !affine_extent_agrees(gamma_dims[0], norm_dim) {
         return None;
     }
-    let gamma_local = crate::read_analysis::operand_local(&args[3])?;
-    Some((epsilon_bits, norm_dim, gamma_local, gamma_dims[0]))
+    let gamma_local = crate::read_analysis::operand_local(gamma)?;
+    Some((epsilon, norm_dim, gamma_local, gamma_dims[0]))
 }
 
 /// Construct literal or runtime RMS norm only when gamma has a matching read-only input resource.
@@ -1001,8 +987,8 @@ fn rms_norm_plan(
     if let Some((dims, axis)) = transformer_recipe_shape_typed(function, validation, op)
         .filter(|(dims, _)| dims.iter().any(|dim| matches!(dim, Dim::Runtime)))
     {
-        let row_dims = runtime_rowop_dims(signature, function, op)?;
-        let (epsilon_bits, width_dim, gamma_local, gamma_dim) =
+        let row_dims = runtime_rowop_dims(signature, function, op, &dims)?;
+        let (epsilon, width_dim, gamma_local, gamma_dim) =
             rms_norm_runtime_const_facts(function, validation, &dims, axis)?;
         let gamma_resource = signature.extra_inputs.iter().find(|resource| {
             resource.source_local == Some(gamma_local)
@@ -1020,7 +1006,7 @@ fn rms_norm_plan(
             RmsNormalizationPlan {
                 dims: row_dims,
                 axis,
-                epsilon_bits,
+                epsilon,
                 width: literal_dim_or_zero(width_dim),
             },
         ));
@@ -1032,7 +1018,7 @@ fn rms_norm_plan(
     if !signature_matches_transformer_counts(signature, count, count) {
         return None;
     }
-    let (epsilon_bits, width, gamma_local) =
+    let (epsilon, width, gamma_local) =
         rms_norm_const_facts(function, validation, &dims, axis)?;
     // Gamma is data, but it must still be present in the typed
     // kernel resource signature. This keeps plan admission tied
@@ -1052,7 +1038,7 @@ fn rms_norm_plan(
                 width,
             },
             axis,
-            epsilon_bits,
+            epsilon,
             width,
         },
     ))
@@ -1369,10 +1355,12 @@ fn runtime_rowop_dims(
     signature: &MirKernelSignature,
     function: &MirFunction,
     op: MirCollectionOp,
+    typed_dims: &[Dim],
 ) -> Option<RowOpDims> {
     if !signature.input.is_runtime_shaped() || !signature.output.is_runtime_shaped() {
         return None;
     }
+    let shape = runtime_row_shape(signature, typed_dims)?;
     let operand = transformer_statement_args(function, op)?.first()?;
     if matches!(operand, MirOperand::Temp(_))
         || matches!(operand, MirOperand::Place(place) if matches!(place.base, MirPlaceBase::Temp(_)))
@@ -1400,13 +1388,97 @@ fn runtime_rowop_dims(
                 signature.output.source_local,
             )
     });
-    Some(RowOpDims::Runtime {
-        class: if row_mapped {
+    Some(RowOpDims::runtime(
+        if row_mapped {
             RowOpClass::RowMapped
         } else {
             RowOpClass::Generic1D
         },
-    })
+        shape,
+    ))
+}
+
+/// The per-axis extents of a runtime row operation's input: each typed axis as a literal or as
+/// launch-bound, and every launch-bound axis bound by the signature's `TensorAxisExtent` resource
+/// of the primary input at that axis. A launch-bound axis with no such resource is a signature that
+/// does not describe the kernel it was built for, so no plan is built over it.
+fn runtime_row_shape(signature: &MirKernelSignature, typed_dims: &[Dim]) -> Option<RowShape> {
+    use crate::abi::MirKernelResourceKind;
+    let axes: Vec<PlanDim> = typed_dims
+        .iter()
+        .enumerate()
+        .map(|(axis, dim)| match dim {
+            Dim::Literal(value) => Some(PlanDim::Literal(*value)),
+            Dim::Runtime => {
+                let bound = signature.extra_inputs.iter().any(|resource| {
+                    resource.kind
+                        == MirKernelResourceKind::TensorAxisExtent {
+                            tensor_binding: signature.input.binding,
+                            axis: u32::try_from(axis).unwrap_or(u32::MAX),
+                        }
+                });
+                bound.then_some(PlanDim::Runtime)
+            }
+        })
+        .collect::<Option<_>>()?;
+    RowShape::new(&axes)
+}
+
+/// The precision a row operation computes in, from its receiver's element type: `f64` for an
+/// `f64` tensor, `f32` for every other element.
+fn row_precision(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+    receiver: &MirOperand,
+) -> ComputePrecision {
+    let element = crate::local_ty::operand_ty(function, receiver)
+        .and_then(|ty| crate::abi::tensor_element_type(ty, validation))
+        .and_then(|element| validation.layouts.layout_for_type(element).ok());
+    match element.map(|layout| layout.kind) {
+        Some(MirLayoutKind::Scalar(MirScalarLayout::F64)) => ComputePrecision::F64,
+        _ => ComputePrecision::F32,
+    }
+}
+
+/// Resolve a normalization's epsilon operand: a float literal rounded once to the program's
+/// precision, or a scalar local (dynamic).
+///
+/// A literal must be finite and positive after rounding; `allow_zero` also admits a literal
+/// zero (layer normalization). A literal that rounds to zero (underflow) or past the finite range
+/// is refused, as is a nonliteral operand that is not a scalar local.
+fn row_epsilon(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+    receiver: &MirOperand,
+    epsilon: &MirOperand,
+    allow_zero: bool,
+) -> Option<PlanEpsilon> {
+    match literal_const_operand(function, epsilon) {
+        Some(MirConstant::Float(value)) => {
+            // A zero is one zero, whatever its sign.
+            let value = if value == 0.0 { 0.0 } else { value };
+            let epsilon =
+                PlanEpsilon::literal(value, row_precision(function, validation, receiver));
+            let rounded = epsilon.value()?;
+            let admitted = rounded.is_finite()
+                && if allow_zero {
+                    value >= 0.0 && (value == 0.0 || rounded > 0.0)
+                } else {
+                    rounded > 0.0
+                };
+            admitted.then_some(epsilon)
+        }
+        Some(_) => None,
+        None => {
+            let epsilon_local = crate::read_analysis::operand_local(epsilon)?;
+            let epsilon_ty = crate::local_ty::local_ty(function, epsilon_local)?;
+            validation
+                .layouts
+                .layout_for_type(epsilon_ty)
+                .is_ok_and(|layout| matches!(layout.kind, MirLayoutKind::Scalar(_)))
+                .then_some(PlanEpsilon::Dynamic)
+        }
+    }
 }
 
 /// `RowOpDims::Runtime` makes the legacy scalar row/width fields dormant;
@@ -1820,62 +1892,37 @@ pub(crate) fn transformer_recipe_shape_typed(
             Some((dims, axis))
         }
         MirCollectionOp::TensorCausalMaskedSoftmax => {
-            // The causal masked-row softmax consumes a rank-2 score matrix.
+            // The causal masked-row softmax consumes a score matrix, or (ranks 3-4)
+            // a batch of them over leading head axes; the last axis is the row.
             let args =
                 transformer_statement_args(function, MirCollectionOp::TensorCausalMaskedSoftmax)?;
             let dims = transformer_operand_dims_typed(function, &args[0], validation)?;
-            if dims.len() != 2 {
+            if !(2..=4).contains(&dims.len()) {
                 return None;
             }
-            Some((dims, 1))
+            let axis = (dims.len() - 1) as u64;
+            Some((dims, axis))
         }
         _ => None,
     }
 }
 
-/// Resolve layer norm's epsilon bits and check optional rank-1 affine peers.
+/// Resolve layer norm's epsilon and check optional rank-1 affine peers.
 ///
 /// The call must have three to five args. A literal epsilon must be a float, nonnegative,
-/// and finite after f32 narrowing; positive underflow is refused. A nonliteral epsilon must
-/// name a scalar local. Gamma and beta, when present, must have extent-compatible rank-1
-/// types. Returns `None` on any failed fact. Returned zero bits mean dynamic epsilon or
-/// literal positive zero; the call operands distinguish them.
+/// and finite after rounding to the program's precision; positive underflow is refused. A
+/// nonliteral epsilon must name a scalar local (dynamic; a literal zero is a literal). Gamma and
+/// beta, when present, must have extent-compatible rank-1 types. Returns `None` on any failed
+/// fact.
 fn layer_norm_const_facts(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
     dims: &[Dim],
     axis: u64,
-) -> Option<u32> {
+) -> Option<PlanEpsilon> {
     let args = transformer_statement_args(function, MirCollectionOp::TensorLayerNorm)?;
-    if args.len() < 3 || args.len() > 5 {
-        return None;
-    }
-    let epsilon_bits = match literal_const_operand(function, &args[2]) {
-        Some(MirConstant::Float(epsilon)) => {
-            // WHY: the recipe stores operation-precision f32 bits; reject
-            // overflow and positive underflow after IEEE-754 narrowing, as
-            // RMSNorm does.
-            #[allow(clippy::cast_possible_truncation)]
-            let epsilon_f32 = epsilon as f32;
-            if !epsilon_f32.is_finite() || epsilon < 0.0 || (epsilon > 0.0 && epsilon_f32 == 0.0) {
-                return None;
-            }
-            epsilon_f32.to_bits()
-        }
-        Some(_) => return None,
-        None => {
-            let epsilon_local = crate::read_analysis::operand_local(&args[2])?;
-            let epsilon_ty = crate::local_ty::local_ty(function, epsilon_local)?;
-            if !validation
-                .layouts
-                .layout_for_type(epsilon_ty)
-                .is_ok_and(|layout| matches!(layout.kind, MirLayoutKind::Scalar(_)))
-            {
-                return None;
-            }
-            0
-        }
-    };
+    let epsilon = super::RowCall::of(MirCollectionOp::TensorLayerNorm, args)?.epsilon?;
+    let epsilon = row_epsilon(function, validation, args.first()?, epsilon, true)?;
     let norm_index = usize::try_from(axis)
         .ok()
         .filter(|index| *index < dims.len())?;
@@ -1887,7 +1934,7 @@ fn layer_norm_const_facts(
             return None;
         }
     }
-    Some(epsilon_bits)
+    Some(epsilon)
 }
 
 /// Test whether an affine extent can match the normalization width.
@@ -2000,10 +2047,10 @@ pub fn literal_const_operand(function: &MirFunction, operand: &MirOperand) -> Op
     found.cloned()
 }
 
-/// Resolve literal-shape RMS norm's epsilon bits, normalization width, and gamma source local.
+/// Resolve literal-shape RMS norm's epsilon, normalization width, and gamma source local.
 ///
-/// The four-argument call must provide a literal float narrowing to positive finite f32, or
-/// a scalar-local dynamic epsilon (returned bits zero). Gamma must be a local rank-1 tensor
+/// The four-argument call must provide a literal float that stays positive and finite when
+/// rounded to the program's precision, or a scalar-local dynamic epsilon. Gamma must be a local rank-1 tensor
 /// with exactly the literal normalization width. `None` means a failed operand/type/extent
 /// check; the caller separately verifies gamma's signature resource.
 fn rms_norm_const_facts(
@@ -2011,51 +2058,26 @@ fn rms_norm_const_facts(
     validation: &MirValidationContext<'_>,
     dims: &[u64],
     axis: u64,
-) -> Option<(u32, u64, MirLocalId)> {
+) -> Option<(PlanEpsilon, u64, MirLocalId)> {
     let args = transformer_statement_args(function, MirCollectionOp::TensorRmsNorm)?;
-    if args.len() != 4 {
-        return None;
-    }
-    let epsilon_bits = match literal_const_operand(function, &args[2]) {
-        Some(MirConstant::Float(epsilon)) => {
-            // WHY: the device recipe stores the operation-precision f32 bits;
-            // reject overflow and underflow after IEEE-754 narrowing.
-            #[allow(clippy::cast_possible_truncation)]
-            let epsilon = epsilon as f32;
-            if !epsilon.is_finite() || epsilon <= 0.0 {
-                return None;
-            }
-            epsilon.to_bits()
-        }
-        Some(_) => return None,
-        None => {
-            let epsilon_local = crate::read_analysis::operand_local(&args[2])?;
-            let epsilon_ty = crate::local_ty::local_ty(function, epsilon_local)?;
-            if !validation
-                .layouts
-                .layout_for_type(epsilon_ty)
-                .is_ok_and(|layout| matches!(layout.kind, MirLayoutKind::Scalar(_)))
-            {
-                return None;
-            }
-            0
-        }
-    };
+    let call = super::RowCall::of(MirCollectionOp::TensorRmsNorm, args)?;
+    let (epsilon, gamma) = (call.epsilon?, call.gamma?);
+    let epsilon = row_epsilon(function, validation, call.input, epsilon, false)?;
     let norm_index = usize::try_from(axis)
         .ok()
         .filter(|index| *index < dims.len())?;
     let norm_dim = dims[norm_index];
     // Gamma must scale each coordinate of the normalized row; any other
     // rank or width would require a different indexing recipe.
-    let gamma_ty = crate::local_ty::operand_local_ty(function, &args[3])?;
+    let gamma_ty = crate::local_ty::operand_local_ty(function, gamma)?;
     let Ok(gamma_dims) = crate::tensor_type::tensor_literal_dims(gamma_ty, validation) else {
         return None;
     };
     if gamma_dims.len() != 1 || gamma_dims[0] != norm_dim {
         return None;
     }
-    let gamma_local = crate::read_analysis::operand_local(&args[3])?;
-    Some((epsilon_bits, norm_dim, gamma_local))
+    let gamma_local = crate::read_analysis::operand_local(gamma)?;
+    Some((epsilon, norm_dim, gamma_local))
 }
 
 /// Resolve `(position, rotated_width, row_width, per_row, rows)` for a literal `RoPE` call.

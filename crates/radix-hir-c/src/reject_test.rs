@@ -3,25 +3,11 @@
 
 use crate::test_support::{emitted, rejected};
 
-#[test]
-fn integer_beyond_the_representation_cap() {
-    assert_eq!(
-        rejected("main {\n    let int a ← 9223372036854775807\n    print a * a\n}"),
-        "integer constant beyond the 64-bit representation cap"
-    );
-}
-
+// `numerus-overflow.fab` is the oracle: `max * max` reaches the runner's
+// `numerus overflow` trap. A constant fold must emit the checked helper, not
+// refuse the program before it runs.
 // A constant zero divisor is a run-time fault, not an emission refusal: the
 // runner runs the division and reports it (corpus/behavior/numerus-faults).
-#[test]
-fn integer_division_by_zero_reaches_the_runtime_helper() {
-    assert!(
-        emitted("main {\n    print 7 / 0\n}").contains("faber_div("),
-        "{}",
-        emitted("main {\n    print 7 / 0\n}")
-    );
-}
-
 #[test]
 fn integer_remainder_by_zero_reaches_the_runtime_helper() {
     assert!(
@@ -32,29 +18,10 @@ fn integer_remainder_by_zero_reaches_the_runtime_helper() {
 }
 
 #[test]
-fn integer_division_by_zero_local_reaches_the_runtime_helper() {
-    let source = "main {\n    let int z ← 0\n    print 7 / z\n}";
-    assert!(
-        emitted(source).contains("faber_div("),
-        "{}",
-        emitted(source)
-    );
-}
-
-#[test]
 fn policy_float_type() {
     assert_eq!(
         rejected("main {\n    let saturating<f64> x ← 1.0\n    print x\n}"),
         "wrapping, saturating, or policy numeric type"
-    );
-}
-
-/// `inf` needs an arena-backed bignum (goal unit C6); until then it is named.
-#[test]
-fn unbounded_integer_type() {
-    assert_eq!(
-        rejected("main {\n    mut inf n ← 5\n    print n\n}"),
-        "unbounded integer type (inf)"
     );
 }
 

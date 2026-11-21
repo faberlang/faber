@@ -86,6 +86,11 @@ enum Gap {
 }
 
 impl Gap {
+    /// A valid construct this host has not implemented yet.
+    fn not_yet(shape: impl Into<String>) -> Self {
+        Self::Subset(shape.into())
+    }
+
     /// Keep category selection centralized so the same shape has the same diagnostic slug.
     fn into_capability_gap(self) -> CapabilityGap {
         match self {
@@ -149,6 +154,14 @@ pub struct ClifCapability<'a> {
     /// reads it back from the same program-wide table (a handle passed to a
     /// helper keeps that type).
     sermo_handles: FxHashSet<TypeId>,
+    /// Cursor producers whose current body is effect-free and eligible for eager materialization.
+    eager_generators: FxHashSet<DefId>,
+    /// Dense host tensors that participate in a supported value conversion. This admits their
+    /// carrier without admitting unrelated tensor construction or collection operations.
+    host_tensors: FxHashSet<TypeId>,
+    /// Object artifacts use the archive's dense-only tensor representation, not the JIT view
+    /// bridge. Their transpose operation is refused rather than copying a value that should alias.
+    object_runtime: bool,
     /// Collected gap occurrences in visitor order; empty means no known refusal was found.
     gaps: Vec<CapabilityGap>,
     /// Whether the function being visited keeps every `b64 ↦ u64` conversion in an exact flow
@@ -156,6 +169,9 @@ pub struct ClifCapability<'a> {
     bit_pattern_ok: bool,
     /// Which functions pass an exact `u64` across a call as its pattern (see `PatternFacts`).
     patterns: crate::lower::PatternFacts,
+    /// Direct register-matrix slots in the current function. Keep scalar/tensor slots out
+    /// of this index so unrelated runtime calls never scan the function's entire slot table.
+    matrix_places: Vec<radix_mir::MirPlaceBase>,
 }
 
 /// The semantic types conversations are opened as, across the whole program.
@@ -177,6 +193,104 @@ fn sermo_handle_types(program: &MirProgram) -> FxHashSet<TypeId> {
         }
     }
     handles
+}
+
+fn generator_successors(kind: &MirTerminatorKind) -> Option<Vec<radix_mir::MirBlockId>> {
+    Some(match kind {
+        MirTerminatorKind::Return(_) => Vec::new(),
+        MirTerminatorKind::Goto(target) => vec![*target],
+        MirTerminatorKind::Branch {
+            then_block,
+            else_block,
+            ..
+        } => vec![*then_block, *else_block],
+        MirTerminatorKind::Switch { cases, default, .. } => cases
+            .iter()
+            .map(|case| case.target)
+            .chain(std::iter::once(*default))
+            .collect(),
+        MirTerminatorKind::ReturnError(_)
+        | MirTerminatorKind::ReturnThread
+        | MirTerminatorKind::TryCall { .. }
+        | MirTerminatorKind::Unreachable => return None,
+    })
+}
+
+fn generator_path_is_acyclic(
+    function: &MirFunction,
+    id: radix_mir::MirBlockId,
+    active: &mut FxHashSet<radix_mir::MirBlockId>,
+    done: &mut FxHashSet<radix_mir::MirBlockId>,
+) -> bool {
+    if done.contains(&id) {
+        return true;
+    }
+    if !active.insert(id) {
+        return false;
+    }
+    let Some(block) = function.block_by_id(id) else {
+        return false;
+    };
+    let Some(next) = generator_successors(&block.terminator.kind) else {
+        return false;
+    };
+    if !next
+        .into_iter()
+        .all(|target| generator_path_is_acyclic(function, target, active, done))
+    {
+        return false;
+    }
+    active.remove(&id);
+    done.insert(id);
+    true
+}
+
+/// Eager collection is safe only for a non-failing, effect-free producer whose control-flow
+/// graph is acyclic. The collector ABI drains the generator before the consumer runs, so a
+/// possible cycle or producer effect would change laziness, termination, or interleaving.
+fn generator_can_be_materialized(function: &MirFunction) -> bool {
+    if !function.is_generator || function.is_async || function.error_ty.is_some() {
+        return false;
+    }
+    for block in &function.blocks {
+        for statement in &block.statements {
+            match &statement.kind {
+                MirStatementKind::Call { .. } => return false,
+                MirStatementKind::RuntimeCall { destination, call }
+                    if !matches!(call.intrinsic, MirIntrinsic::Cede)
+                        || destination
+                            .as_ref()
+                            .is_some_and(|place| !place.projections.is_empty()) =>
+                {
+                    return false;
+                }
+                MirStatementKind::Assign { place, .. }
+                | MirStatementKind::Construct {
+                    destination: place, ..
+                } if !place.projections.is_empty() => return false,
+                _ => {}
+            }
+        }
+    }
+    let mut active = FxHashSet::default();
+    let mut done = FxHashSet::default();
+    function
+        .blocks
+        .iter()
+        .all(|block| generator_path_is_acyclic(function, block.id, &mut active, &mut done))
+}
+
+/// A source identity is materializable only when it resolves to one safe generator body.
+#[must_use]
+pub(crate) fn finite_pure_generator_source(program: &MirProgram, source: DefId) -> bool {
+    let mut matches = program
+        .functions
+        .iter()
+        .filter(|function| function.source == Some(source));
+    let Some(function) = matches.next() else {
+        return false;
+    };
+    matches.next().is_none() && generator_can_be_materialized(function)
 }
 
 /// Collect static reachability edges: direct calls, function constants and cursor producers.
@@ -232,7 +346,11 @@ impl MirVisitor for DirectCallees<'_> {
 /// `None` yields an empty set. The seen set terminates recursion and duplicate edges; a
 /// missing function ID stays in the set but has no body to walk. Definition-source lookup
 /// keeps one function per `DefId`, so this is not specialization-aware call resolution.
-fn reachable_from(program: &MirProgram, entry: Option<MirFunctionId>) -> FxHashSet<MirFunctionId> {
+#[must_use]
+pub fn reachable_from(
+    program: &MirProgram,
+    entry: Option<MirFunctionId>,
+) -> FxHashSet<MirFunctionId> {
     let sources: FxHashMap<DefId, MirFunctionId> = program
         .functions
         .iter()
@@ -283,15 +401,18 @@ impl<'a> ClifCapability<'a> {
     ///
     /// With a device route, the function is a kernel the session did not take as a
     /// dispatch target: the shape names it and carries the session's reason when one was
-    /// recorded. Without a route, or without an interner to name it, the shape stays the
-    /// generic `shader function`.
+    /// recorded. Without a route, object emission names the shader and states that it cannot
+    /// dispatch device kernels. The host-only fixture API may still lack an interner, in which
+    /// case the function name is omitted.
     fn shader_function_shape(&self, function: &MirFunction) -> String {
-        let Some(device) = self.device else {
-            return "shader function".to_owned();
-        };
         let name = match (function.name, self.interner) {
             (Some(name), Some(interner)) => format!(" `{}`", interner.resolve(name)),
             _ => String::new(),
+        };
+        let Some(device) = self.device else {
+            return format!(
+                "shader function{name} requires a device dispatch route; CLIF object emission cannot dispatch device kernels"
+            );
         };
         match device.declined.get(&function.id) {
             Some(reason) => {
@@ -309,6 +430,7 @@ impl<'a> ClifCapability<'a> {
         signatures: &'a FxHashMap<DefId, MirFunctionSignature>,
         interner: Option<&'a Interner>,
         device: Option<&'a DeviceRoute>,
+        object_runtime: bool,
     ) -> Self {
         Self {
             types,
@@ -319,10 +441,72 @@ impl<'a> ClifCapability<'a> {
             device,
             interner,
             sermo_handles: FxHashSet::default(),
+            eager_generators: FxHashSet::default(),
+            host_tensors: FxHashSet::default(),
+            object_runtime,
             gaps: Vec::new(),
             bit_pattern_ok: true,
             patterns: crate::lower::PatternFacts::default(),
+            matrix_places: Vec::new(),
         }
+    }
+
+    /// Find dense tensor types directly involved in conversion forms the CLIF lowering serves
+    /// through the host bridge. A tensor's type alone does not grant the rest of the device API.
+    fn host_tensor_types(types: &TypeTable, program: &MirProgram) -> FxHashSet<TypeId> {
+        let mut tensors = FxHashSet::default();
+        for function in &program.functions {
+            for block in &function.blocks {
+                for statement in &block.statements {
+                    let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
+                        continue;
+                    };
+                    let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+                        continue;
+                    };
+                    if conversion.store.is_some() {
+                        continue;
+                    }
+                    let source = conversion.source_ty.semantic_id();
+                    let target = conversion.target_ty.semantic_id();
+                    let peel_aliases = |mut type_id| {
+                        while let Type::Alias(_, inner) = types.get(type_id) {
+                            type_id = *inner;
+                        }
+                        type_id
+                    };
+                    let source_type = peel_aliases(source);
+                    let target_type = peel_aliases(target);
+                    let tensor_conversion =
+                        crate::lower::tensor_bytes_conversion(types, source, target).is_some()
+                            || crate::lower::bytes_tensor_conversion(types, source, target)
+                                .is_some()
+                            || crate::lower::flat_tensor_conversion(types, source, target)
+                                .is_some()
+                            || crate::lower::tensor_array_conversion(types, source, target)
+                                .is_some()
+                            || crate::lower::tensor_representation_conversion(
+                                types, source, target,
+                            )
+                            || crate::lower::tensor_float_conversion(types, source, target)
+                                .is_some()
+                            || (matches!(types.get(source_type), Type::Tensor(..))
+                                && matches!(
+                                    types.get(target_type),
+                                    Type::Primitive(Primitive::Valor)
+                                ));
+                    if !tensor_conversion {
+                        continue;
+                    }
+                    for candidate in [source_type, target_type] {
+                        if matches!(types.get(candidate), Type::Tensor(..)) {
+                            tensors.insert(candidate);
+                        }
+                    }
+                }
+            }
+        }
+        tensors
     }
 
     /// Inspect `program` using this classifier's borrowed facts and optional function filter.
@@ -356,7 +540,17 @@ impl<'a> ClifCapability<'a> {
             })
             .map(|function| function.id)
             .collect();
+        self.eager_generators = program
+            .functions
+            .iter()
+            .filter_map(|function| {
+                function
+                    .source
+                    .filter(|source| finite_pure_generator_source(program, *source))
+            })
+            .collect();
         self.sermo_handles = sermo_handle_types(program);
+        self.host_tensors = Self::host_tensor_types(self.types, program);
         self.patterns = crate::lower::PatternFacts::of_program(self.types, program);
         self.visit_program(program);
         if self.gaps.is_empty() {
@@ -377,8 +571,9 @@ impl<'a> ClifCapability<'a> {
     /// structs/enums are accepted without expanding their fields here; lowering reads that
     /// metadata separately. This check does not require or validate the `MirType` layout ID.
     /// Recursion follows container members and aliases without a visited set. `Promissum`
-    /// is checked as its payload, whereas async cursors and failable promises are refused;
-    /// that distinction is a carrier decision, not evidence that asynchronous execution works.
+    /// is checked as its payload, async cursors reuse the list carrier, and failable promises
+    /// are refused; that distinction is a carrier decision, not evidence that async execution
+    /// works.
     fn type_gap(&self, ty: MirType) -> Option<Gap> {
         match self.types.get(ty.semantic_id()) {
             Type::Primitive(
@@ -407,14 +602,15 @@ impl<'a> ClifCapability<'a> {
             | Type::Enum(_)
             | Type::Interface(_) => None,
             Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => None,
-            Type::SizedNumeric(..) => Some(Gap::Subset("sized numeric value".to_owned())),
-            Type::PolicyFloat(..) => Some(Gap::Subset("policy float value".to_owned())),
+            Type::PolicyFloat(_, width) if width.is_float() => None,
+            Type::SizedNumeric(..) => Some(Gap::not_yet("sized numeric value".to_owned())),
+            Type::PolicyFloat(..) => Some(Gap::not_yet("policy float value".to_owned())),
             Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
                 // Lowering needs an already interned b8 identity for its list carrier;
                 // classification cannot extend the borrowed semantic arena to create one.
                 crate::lower::byte_element(self.types)
                     .is_none()
-                    .then(|| Gap::Subset("byte buffer value".to_owned()))
+                    .then(|| Gap::not_yet("byte buffer value".to_owned()))
             }
             // An unbounded queue is the list carrier; its drain accessors reuse the list entries.
             // The vector arm below computes the same gap but belongs to the tensor family, so
@@ -422,17 +618,18 @@ impl<'a> ClifCapability<'a> {
             #[allow(clippy::match_same_arms)]
             Type::Array(element)
             | Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. }
             | Type::Cursor(element)
-            | Type::Queue(element) => self.type_gap(MirType::semantic(*element)),
-            Type::Map(key, value) => self.map_type_gap(*key, *value),
+            | Type::AsyncCursor(element, _)
+            | Type::Queue(element)
+            | Type::Stack(element)
+            | Type::BoundedQueue { element, .. }
+            | Type::BoundedStack { element, .. } => self.type_gap(MirType::semantic(*element)),
+            Type::Map(key, value) | Type::Ledger(key, value) => self.map_type_gap(*key, *value),
             Type::Set(element) => self.type_gap(MirType::semantic(*element)).or_else(|| {
                 self.is_letter(*element)
-                    .then(|| Gap::Subset("character in a set".to_owned()))
+                    .then(|| Gap::not_yet("character in a set".to_owned()))
             }),
-            Type::BoundedQueue { .. }
-            | Type::Stack(_)
-            | Type::BoundedStack { .. }
-            | Type::Ledger(_, _) => Some(Gap::Subset("collection value".to_owned())),
             Type::Record(fields) => fields
                 .values()
                 .find_map(|field| self.type_gap(MirType::semantic(*field))),
@@ -442,9 +639,9 @@ impl<'a> ClifCapability<'a> {
             Type::Union(members) => members
                 .iter()
                 .find_map(|member| self.union_member_gap(*member)),
-            Type::Intersection(_) => Some(Gap::Subset("union value".to_owned())),
+            Type::Intersection(_) => Some(Gap::not_yet("union value".to_owned())),
             Type::Option(inner) => match self.types.get(*inner) {
-                Type::Option(_) => Some(Gap::Subset("optional value".to_owned())),
+                Type::Option(_) => Some(Gap::not_yet("optional value".to_owned())),
                 _ => self.type_gap(MirType::semantic(*inner)),
             },
             Type::Func(sig) => self.function_type_gap(sig),
@@ -459,17 +656,39 @@ impl<'a> ClifCapability<'a> {
             {
                 None
             }
-            Type::ModularWord(_) => Some(Gap::Subset("wrapping value".to_owned())),
-            Type::SaturatingWord(_) => Some(Gap::Subset("saturating value".to_owned())),
-            Type::AsyncCursor(_, _) | Type::PromissumFailable(_, _) => {
-                Some(Gap::Subset("async value".to_owned()))
+            Type::RangedInt { width, lo, hi, .. }
+                if width.integer_range().is_some()
+                    && i64::try_from(*lo).is_ok()
+                    && i64::try_from(*hi).is_ok()
+                    && hi
+                        .checked_sub(*lo)
+                        .and_then(|span| span.checked_add(1))
+                        .and_then(|span| i64::try_from(span).ok())
+                        .is_some() =>
+            {
+                None
             }
+            Type::ModularWord(_) => Some(Gap::not_yet("wrapping value".to_owned())),
+            Type::SaturatingWord(_) => Some(Gap::not_yet("saturating value".to_owned())),
+            Type::PromissumFailable(_, _) => Some(Gap::not_yet("async value".to_owned())),
             Type::Intervallum(element, _) => (!matches!(
                 self.types.get(*element),
                 Type::Primitive(Primitive::Numerus)
             ))
-            .then(|| Gap::Subset("interval value".to_owned())),
+            .then(|| Gap::not_yet("interval value".to_owned())),
             Type::Vector(element, _) => self.type_gap(MirType::semantic(*element)),
+            // Register matrices are row-major lists addressed by literal cells; a shape that is
+            // not two literal axes has no list extent to lower.
+            Type::Matrix(element, shape) => {
+                if radix_mir::matrix_shape::literal_matrix_shape(*shape, self.types).is_none() {
+                    Some(Gap::not_yet("matrix non-literal shape".to_owned()))
+                } else {
+                    self.type_gap(MirType::semantic(*element))
+                }
+            }
+            // Dense tensor handles also use the host bridge for flattening and open-data boxing,
+            // independently of a device session. Device operations are still checked separately.
+            Type::Tensor(..) if self.host_tensors.contains(&ty.semantic_id()) => None,
             // The object route has no device session for tensor handles; retain the value family
             // in this policy refusal instead of lumping it in with other device payloads.
             // A vector element of dense scalar lanes is also carried (boxed vectors), so a
@@ -482,16 +701,25 @@ impl<'a> ClifCapability<'a> {
             Type::Tensor(..) => Some(Gap::Policy(
                 "device value (tensor): conversion requires the device bridge".to_owned(),
             )),
-            Type::Matrix(..) | Type::Atomic(_) | Type::TensorEdgePolicy(_) => {
+            Type::Atomic(_) | Type::TensorEdgePolicy(_) => {
                 Some(Gap::Policy("device value".to_owned()))
+            }
+            Type::Sparsa(element, _) if self.device.is_some() => {
+                crate::lower::tensor_kind_code(self.types, *element)
+                    .is_none()
+                    .then(|| Gap::Policy("sparse tensor element".to_owned()))
             }
             Type::Sparsa(..) => Some(Gap::Policy("sparse tensor".to_owned())),
             Type::Param(_) | Type::Infer(_) | Type::InferUnion(_) | Type::Error => {
                 Some(Gap::Layout("unresolved type".to_owned()))
             }
-            Type::Applied(base, _) if matches!(self.types.get(*base), Type::Struct(_)) => None,
+            Type::Applied(base, _)
+                if matches!(self.types.get(*base), Type::Struct(_) | Type::Enum(_)) =>
+            {
+                None
+            }
             Type::Alias(_, inner) => self.alias_type_gap(*inner),
-            _ => Some(Gap::Subset("unsupported type".to_owned())),
+            _ => Some(Gap::not_yet("unsupported type".to_owned())),
         }
     }
 
@@ -503,7 +731,7 @@ impl<'a> ClifCapability<'a> {
                 [key, value]
                     .into_iter()
                     .any(|member| self.is_letter(member))
-                    .then(|| Gap::Subset("character in a map".to_owned()))
+                    .then(|| Gap::not_yet("character in a map".to_owned()))
             })
     }
 
@@ -511,7 +739,7 @@ impl<'a> ClifCapability<'a> {
     /// Reference wrappers on parameters describe passing mode, not a distinct value carrier.
     fn function_type_gap(&self, sig: &radix_types::FuncSig) -> Option<Gap> {
         if !sig.type_params.is_empty() || sig.is_async || sig.is_generator {
-            return Some(Gap::Subset("function value".to_owned()));
+            return Some(Gap::not_yet("function value".to_owned()));
         }
         sig.params
             .iter()
@@ -559,14 +787,16 @@ impl<'a> ClifCapability<'a> {
             self.types.get(inner),
             Type::Array(_)
                 | Type::BoundedArray { .. }
+                | Type::RangedArray { .. }
                 | Type::Struct(_)
                 | Type::Record(_)
                 | Type::Map(..)
+                | Type::Ledger(..)
                 | Type::Set(_)
         ) {
             self.type_gap(MirType::semantic(inner))
         } else {
-            Some(Gap::Subset("reference value".to_owned()))
+            Some(Gap::not_yet("reference value".to_owned()))
         }
     }
 
@@ -580,7 +810,7 @@ impl<'a> ClifCapability<'a> {
                 | Type::Bits(_)
                 | Type::Union(_)
         ) {
-            return Some(Gap::Subset("union value".to_owned()));
+            return Some(Gap::not_yet("union value".to_owned()));
         }
         self.type_gap(MirType::semantic(member))
     }
@@ -673,7 +903,8 @@ impl<'a> ClifCapability<'a> {
                 Type::Array(element) | Type::BoundedArray { element, .. } => {
                     matches!(
                         self.types.get(self.resolve_alias(*element)),
-                        Type::Primitive(Primitive::Textus) | Type::Bits(BitsWidth::B8)
+                        Type::Primitive(Primitive::Textus | Primitive::Numerus)
+                            | Type::Bits(BitsWidth::B8)
                     )
                 }
                 _ => false,
@@ -708,8 +939,8 @@ impl<'a> ClifCapability<'a> {
             | MirConstant::Regex { .. }
             | MirConstant::Nil
             | MirConstant::Function(_)
-            | MirConstant::Magnus(_) => None,
-            MirConstant::Octeti(_) => Some(Gap::Subset("byte constant".to_owned())),
+            | MirConstant::Magnus(_)
+            | MirConstant::Octeti(_) => None,
             MirConstant::ShapeSize { .. } => Some(Gap::Policy("device constant".to_owned())),
         }
     }
@@ -727,17 +958,15 @@ impl<'a> ClifCapability<'a> {
             | MirAggregateKind::ClosureEnvironment(_)
             | MirAggregateKind::SharedCell
             | MirAggregateKind::Interval { .. }
-            | MirAggregateKind::Vector => None,
+            | MirAggregateKind::Vector
+            | MirAggregateKind::Matrix => None,
             // A dense tensor construct carries no elements (the interpreter admits
-            // only the empty form); the bridge serves it. Sparse and matrix
-            // construction have no bridge carrier.
-            MirAggregateKind::Tensor => {
+            // only the empty form); the bridge serves it. Sparse empties use
+            // the same carrier, filled with zero at their declared shape.
+            // Register matrices use ordinary host lists.
+            MirAggregateKind::Tensor | MirAggregateKind::SparseTensor => {
                 (self.device.is_none()).then(|| Gap::Policy("device construction".to_owned()))
             }
-            MirAggregateKind::SparseTensor => {
-                Some(Gap::Policy("sparse tensor construction".to_owned()))
-            }
-            MirAggregateKind::Matrix => Some(Gap::Policy("device construction".to_owned())),
         }
     }
 
@@ -746,6 +975,41 @@ impl<'a> ClifCapability<'a> {
         let scalar = self.supported_scalar_conversion(intrinsic);
         let open = self.supported_open_conversion(intrinsic);
         scalar || open
+    }
+
+    /// A collection-to-collection conversion whose `valor` elements use per-element defaults.
+    fn dynamic_collection_default(&self, conversion: &MirConversion) -> bool {
+        if conversion.store.is_some() || conversion.recovery.is_none() {
+            return false;
+        }
+        match (
+            self.types
+                .get(self.resolve_alias(conversion.source_ty.semantic_id())),
+            self.types
+                .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+        ) {
+            (Type::Array(from), Type::Array(to)) => {
+                matches!(
+                    self.types.get(self.resolve_alias(*from)),
+                    Type::Primitive(Primitive::Valor)
+                ) && matches!(
+                    self.types.get(self.resolve_alias(*to)),
+                    Type::Primitive(Primitive::Numerus)
+                )
+            }
+            (Type::Map(from_key, from_value), Type::Map(to_key, to_value)) => {
+                self.types.equals(*from_key, *to_key)
+                    && matches!(
+                        self.types.get(self.resolve_alias(*from_value)),
+                        Type::Primitive(Primitive::Valor)
+                    )
+                    && matches!(
+                        self.types.get(self.resolve_alias(*to_value)),
+                        Type::Primitive(Primitive::Numerus)
+                    )
+            }
+            _ => false,
+        }
     }
 
     /// Admit known conversion families, reusing lowering predicates for representation decisions.
@@ -779,7 +1043,27 @@ impl<'a> ClifCapability<'a> {
             intrinsic,
             MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
-                    && crate::lower::numeric_conversion(
+                    && (crate::lower::numeric_conversion(
+                        self.types,
+                        conversion.source_ty.semantic_id(),
+                        conversion.target_ty.semantic_id(),
+                    )
+                    .is_some()
+                        || crate::lower::optional_numeric_conversion(
+                            self.types,
+                            conversion.source_ty.semantic_id(),
+                            conversion.target_ty.semantic_id(),
+                        )
+                        .is_some())
+        );
+        let dynamic_collection = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion) if self.dynamic_collection_default(conversion)
+        ) || matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && crate::lower::dynamic_collection_conversion(
                         self.types,
                         conversion.source_ty.semantic_id(),
                         conversion.target_ty.semantic_id(),
@@ -790,6 +1074,17 @@ impl<'a> ClifCapability<'a> {
             intrinsic,
             MirIntrinsic::TypeCheck(op)
                 if crate::lower::member_tests(self.types, op.ty.semantic_id()).is_some()
+        );
+        let tensor_bytes = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && crate::lower::tensor_bytes_conversion(
+                        self.types,
+                        conversion.source_ty.semantic_id(),
+                        conversion.target_ty.semantic_id(),
+                    )
+                    .is_some()
         );
         let sequence = matches!(
             intrinsic,
@@ -820,10 +1115,17 @@ impl<'a> ClifCapability<'a> {
                         Type::Struct(_)
                     )
         );
-        renders_text
+        let matrix = matches!(intrinsic, MirIntrinsic::Convert(conversion)
+            if conversion.store.is_none()
+                && crate::lower::matrix::matrix_conversion(self.types,
+                    conversion.source_ty.semantic_id(), conversion.target_ty.semantic_id()));
+        matrix
+            || renders_text
             || sermo_materialization
             || numeric
+            || dynamic_collection
             || sequence
+            || tensor_bytes
             || type_check
             || set_to_list
             || struct_identity
@@ -842,6 +1144,32 @@ impl<'a> ClifCapability<'a> {
                     && matches!(
                         self.types.get(conversion.target_ty.semantic_id()),
                         Type::Primitive(Primitive::Json | Primitive::Valor)
+                    )
+        );
+        let struct_to_valor = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types.get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Struct(_)
+                    )
+                    && matches!(
+                        self.types.get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Primitive(Primitive::Valor)
+                    )
+        );
+        let tensor_to_valor = matches!(
+            intrinsic,
+            MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && matches!(
+                        self.types.get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                        Type::Tensor(..)
+                    )
+                    && matches!(
+                        self.types.get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                        Type::Primitive(Primitive::Valor)
                     )
         );
         // The same box unboxed as a map: the payload tag decides at run time
@@ -926,10 +1254,19 @@ impl<'a> ClifCapability<'a> {
                     && matches!(
                         self.types
                             .get(self.resolve_alias(conversion.target_ty.semantic_id())),
-                        Type::Array(element)
+                        Type::Array(element) | Type::BoundedArray { element, .. }
                             if matches!(
                                 self.types.get(self.resolve_alias(*element)),
-                                Type::Primitive(Primitive::Valor)
+                                Type::Primitive(
+                                    Primitive::Valor
+                                        | Primitive::Numerus
+                                        | Primitive::Fractus
+                                        | Primitive::Bivalens
+                                        | Primitive::Textus
+                                        | Primitive::Ascii
+                                ) | Type::Bits(BitsWidth::B8)
+                                    | Type::Struct(_)
+                                    | Type::Array(_)
                             )
                     )
         );
@@ -988,6 +1325,8 @@ impl<'a> ClifCapability<'a> {
                     )
         );
         open_data
+            || struct_to_valor
+            || tensor_to_valor
             || open_identity
             || json_as_value
             || value_as_json
@@ -1103,15 +1442,25 @@ impl<'a> ClifCapability<'a> {
             MirValueKind::Option(MirOptionOp::Chain { link, .. })
                 if !matches!(
                     link,
-                    MirOptionChainLink::Field(_)
-                        | MirOptionChainLink::Index(_)
-                        | MirOptionChainLink::Call {
-                            callee: MirCallee::Value(_),
-                            ..
-                        }
+                    MirOptionChainLink::Field(_) | MirOptionChainLink::Index(_)
+                ) && !matches!(
+                    link,
+                    MirOptionChainLink::Call {
+                        callee: MirCallee::Value(_),
+                        ..
+                    } | MirOptionChainLink::Call {
+                        callee: MirCallee::Function(_),
+                        ..
+                    }
+                ) && !matches!(
+                    link,
+                    MirOptionChainLink::Call {
+                        callee: MirCallee::Definition { type_args, .. },
+                        ..
+                    } if type_args.is_empty()
                 ) =>
             {
-                Some(Gap::Subset("optional chain".to_owned()))
+                Some(Gap::not_yet("optional chain".to_owned()))
             }
             MirValueKind::Operand(_)
             | MirValueKind::Unary { .. }
@@ -1135,6 +1484,30 @@ impl MirVisitor for ClifCapability<'_> {
     /// Source signature metadata supplies optionality erased from the parameter's plain type;
     /// missing source/signature entries skip that check rather than proving non-optionality.
     fn visit_function(&mut self, function: &MirFunction) {
+        self.matrix_places = function
+            .params
+            .iter()
+            .map(|p| (radix_mir::MirPlaceBase::Local(p.local), p.ty))
+            .chain(
+                function
+                    .locals
+                    .iter()
+                    .map(|p| (radix_mir::MirPlaceBase::Local(p.id), p.ty)),
+            )
+            .chain(
+                function
+                    .temps
+                    .iter()
+                    .map(|p| (radix_mir::MirPlaceBase::Temp(p.id), p.ty)),
+            )
+            .filter_map(|(base, ty)| {
+                matches!(
+                    self.types.get(self.resolve_alias(ty.semantic_id())),
+                    Type::Matrix(..)
+                )
+                .then_some(base)
+            })
+            .collect();
         self.bit_pattern_ok =
             crate::lower::bit_pattern_admitted(self.types, function, &self.patterns);
         if let Some(reachable) = &self.reachable
@@ -1154,7 +1527,7 @@ impl MirVisitor for ClifCapability<'_> {
                 && let Some(signature) = self.signatures.get(&source)
                 && signature.params.iter().any(|param| param.optional)
             {
-                self.record(Gap::Subset("optional parameter omission".to_owned()));
+                self.record(Gap::not_yet("optional parameter omission".to_owned()));
             }
             self.check_type(function.return_ty);
             if let Some(error_ty) = function.error_ty {
@@ -1162,7 +1535,7 @@ impl MirVisitor for ClifCapability<'_> {
             }
             for param in &function.params {
                 if is_mut_union(self.types, param) {
-                    self.record(Gap::Subset("mutable union parameter".to_owned()));
+                    self.record(Gap::not_yet("mutable union parameter".to_owned()));
                 }
                 self.check_type(param.ty);
             }
@@ -1173,7 +1546,7 @@ impl MirVisitor for ClifCapability<'_> {
         // `optional`). Lowering holds a parameter some direct call passes none-like as an
         // optional box; only a function-value use (below) stays refused.
         if function.is_generator && function.error_ty.is_some() {
-            self.record(Gap::Subset("failable generator function".to_owned()));
+            self.record(Gap::not_yet("failable generator function".to_owned()));
         }
         if function.shader_stage.is_some() {
             self.record(Gap::Policy(self.shader_function_shape(function)));
@@ -1188,7 +1561,7 @@ impl MirVisitor for ClifCapability<'_> {
     /// Check access-mode ABI hazards separately from whether the value has a carrier.
     fn visit_param(&mut self, param: &MirParam) {
         if is_mut_union(self.types, param) {
-            self.record(Gap::Subset("mutable union parameter".to_owned()));
+            self.record(Gap::not_yet("mutable union parameter".to_owned()));
         }
         self.check_type(param.ty);
     }
@@ -1245,7 +1618,7 @@ impl MirVisitor for ClifCapability<'_> {
             && !integer_result
             && !matches!(self.types.get(value.ty.semantic_id()), Type::Bits(_))
         {
-            self.record(Gap::Subset("bit operation".to_owned()));
+            self.record(Gap::not_yet("bit operation".to_owned()));
         }
         radix_mir::visit::walk_value(self, value);
     }
@@ -1260,7 +1633,7 @@ impl MirVisitor for ClifCapability<'_> {
         if let MirOperand::Constant(MirConstant::Function(id)) = operand
             && self.omittable.contains(id)
         {
-            self.record(Gap::Subset("optional parameter omission".to_owned()));
+            self.record(Gap::not_yet("optional parameter omission".to_owned()));
         }
         radix_mir::visit::walk_operand(self, operand);
     }
@@ -1268,19 +1641,26 @@ impl MirVisitor for ClifCapability<'_> {
     /// Record one gap for an unsupported projection chain, then inspect its index operands.
     /// Field identity, bounds and resulting types remain validation/lowering obligations.
     fn visit_place(&mut self, place: &MirPlace) {
-        if place.projections.iter().any(|projection| {
-            !matches!(
-                projection,
-                MirProjection::Index(_)
-                    | MirProjection::ProvenIndex(_)
-                    | MirProjection::VectorLane(_)
-                    | MirProjection::Field(_)
-                    | MirProjection::VariantField { .. }
-                    | MirProjection::ClosureCapture { .. }
-                    | MirProjection::SharedCell
-            )
-        }) {
-            self.record(Gap::Subset("place projection".to_owned()));
+        let invalid_matrix = matches!(
+            place.projections.first(),
+            Some(MirProjection::MatrixCell { .. })
+        ) && !self.matrix_places.contains(&place.base);
+        if invalid_matrix
+            || place.projections.iter().any(|projection| {
+                !matches!(
+                    projection,
+                    MirProjection::Index(_)
+                        | MirProjection::ProvenIndex(_)
+                        | MirProjection::VectorLane(_)
+                        | MirProjection::MatrixCell { .. }
+                        | MirProjection::Field(_)
+                        | MirProjection::VariantField { .. }
+                        | MirProjection::ClosureCapture { .. }
+                        | MirProjection::SharedCell
+                )
+            })
+        {
+            self.record(Gap::not_yet("place projection".to_owned()));
         }
         radix_mir::visit::walk_place(self, place);
     }
@@ -1303,15 +1683,22 @@ impl MirVisitor for ClifCapability<'_> {
                 self.types
                     .get(self.resolve_alias(conversion.target_ty.semantic_id())),
                 Type::SizedNumeric(Primitive::Numerus, radix_types::NumericWidth::U64)
-            )) || (conversion.recovery.is_none()
-                && crate::lower::bytes_u64_read(
-                    self.types,
-                    conversion.source_ty.semantic_id(),
-                    conversion.target_ty.semantic_id(),
-                )))
+            )) || crate::lower::bytes_u64_read(
+                self.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            ) || (matches!(
+                self.types
+                    .get(self.resolve_alias(conversion.source_ty.semantic_id())),
+                Type::Primitive(Primitive::Textus | Primitive::Ascii)
+            ) && matches!(
+                self.types
+                    .get(self.resolve_alias(conversion.target_ty.semantic_id())),
+                Type::SizedNumeric(Primitive::Numerus, radix_types::NumericWidth::U64)
+            )))
         {
             if !self.bit_pattern_ok {
-                self.record(Gap::Subset("b64 to u64 conversion".to_owned()));
+                self.record(Gap::not_yet("b64 to u64 conversion".to_owned()));
             }
             radix_mir::visit::walk_runtime_call(self, call);
             return;
@@ -1327,11 +1714,17 @@ impl MirVisitor for ClifCapability<'_> {
             return;
         }
         // A stepped stream is lazy in the oracle: materializing it would change
-        // what the program prints, so it declines by name.
+        // what the program prints. This CLIF lowering has no resumable generator frame, so
+        // refuse the precise cursor shape rather than changing producer/consumer ordering.
         if let MirIntrinsic::CursorStream(stream) = &call.intrinsic
             && stream.stepped
+            && !self.eager_generators.contains(&stream.callee)
         {
-            self.record(Gap::Subset("stepped cursor stream".to_owned()));
+            // A cursor that may be infinite or has producer effects must resume one yield at a
+            // time so early termination and producer/consumer ordering remain observable.
+            self.record(Gap::not_yet(
+                "stepped cursor stream (requires lazy generator suspension)".to_owned(),
+            ));
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
@@ -1352,7 +1745,7 @@ impl MirVisitor for ClifCapability<'_> {
                 }
                 None => "runtime call Provider".to_owned(),
             };
-            self.record(Gap::Subset(shape));
+            self.record(Gap::not_yet(shape));
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
@@ -1361,6 +1754,38 @@ impl MirVisitor for ClifCapability<'_> {
             return;
         }
         if matches!(call.intrinsic, MirIntrinsic::Diagnostic(_)) && call.args.len() == 1 {
+            radix_mir::visit::walk_runtime_call(self, call);
+            return;
+        }
+        if matches!(
+            call.intrinsic,
+            MirIntrinsic::Collection(
+                MirCollectionOp::TensorGet
+                    | MirCollectionOp::TensorSet
+                    | MirCollectionOp::TensorShape
+                    | MirCollectionOp::TensorFlatten
+            )
+        ) && call.args.first().is_some_and(|operand| match operand {
+            MirOperand::Temp(id) => self
+                .matrix_places
+                .contains(&radix_mir::MirPlaceBase::Temp(*id)),
+            MirOperand::Place(place) if place.projections.is_empty() => {
+                self.matrix_places.contains(&place.base)
+            }
+            _ => false,
+        }) {
+            radix_mir::visit::walk_runtime_call(self, call);
+            return;
+        }
+        if self.object_runtime
+            && matches!(
+                call.intrinsic,
+                MirIntrinsic::Collection(MirCollectionOp::TensorTranspose)
+            )
+        {
+            self.record(Gap::Policy(
+                "tensor transpose view (unavailable on clif object runtime)".to_owned(),
+            ));
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
@@ -1381,16 +1806,81 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorSet
                         | MirCollectionOp::TensorFill
                         | MirCollectionOp::TensorCopyInto
+                        | MirCollectionOp::TensorReshape
+                        | MirCollectionOp::TensorExpand
+                        | MirCollectionOp::TensorTranspose
+                        | MirCollectionOp::TensorMaterialize
                         | MirCollectionOp::TensorShape
+                        | MirCollectionOp::TensorMean
+                        | MirCollectionOp::TensorMath(_)
+                        | MirCollectionOp::TensorRelu
+                        | MirCollectionOp::TensorGelu
+                        | MirCollectionOp::TensorSoftmax
+                        | MirCollectionOp::TensorCausalMaskedSoftmax
+                        | MirCollectionOp::TensorRmsNorm
+                        | MirCollectionOp::TensorLayerNorm
+                        | MirCollectionOp::TensorCruxEntropia
+                        | MirCollectionOp::TensorRank
+                        | MirCollectionOp::SparseGet
+                        | MirCollectionOp::SparseSet
+                        | MirCollectionOp::SparseDensify
+                        | MirCollectionOp::SparseNonzeroCount
+                        | MirCollectionOp::TensorSliceNd
+                        | MirCollectionOp::TensorSlice
+                        | MirCollectionOp::TensorNorm
+                        | MirCollectionOp::TensorGather
+                        | MirCollectionOp::TensorRope
+                        | MirCollectionOp::TensorRopeHalf
                         | MirCollectionOp::TensorAdd
                         | MirCollectionOp::TensorSub
                         | MirCollectionOp::TensorMul
+                        | MirCollectionOp::TensorDiv
+                        | MirCollectionOp::TensorNeg
                         | MirCollectionOp::TensorMatMul
+                        | MirCollectionOp::TensorMax
+                        | MirCollectionOp::TensorMin
                 )
             ) || matches!(
                 &call.intrinsic,
-                MirIntrinsic::TensorLift(MirLiftOp::Add | MirLiftOp::Sub | MirLiftOp::Mul)
+                MirIntrinsic::Collection(MirCollectionOp::TensorMath(
+                    radix_types::MirMathFunction::Sqrt | radix_types::MirMathFunction::Cbrt,
+                ))
+            ) || (matches!(
+                self.types
+                    .get(self.resolve_alias(call.return_ty.semantic_id())),
+                Type::Tensor(..)
+            ) && matches!(
+                &call.intrinsic,
+                MirIntrinsic::Collection(MirCollectionOp::Maximum | MirCollectionOp::Minimum)
+            )) || matches!(
+                &call.intrinsic,
+                MirIntrinsic::TensorLift(
+                    MirLiftOp::WholeEq
+                        | MirLiftOp::WholeNotEq
+                        | MirLiftOp::Add
+                        | MirLiftOp::Sub
+                        | MirLiftOp::Mul
+                        | MirLiftOp::Div
+                        | MirLiftOp::Mod
+                        | MirLiftOp::Neg
+                        | MirLiftOp::TrueDiv
+                        | MirLiftOp::Max
+                        | MirLiftOp::Min
+                        | MirLiftOp::Eq
+                        | MirLiftOp::NotEq
+                        | MirLiftOp::Lt
+                        | MirLiftOp::Gt
+                        | MirLiftOp::LtEq
+                        | MirLiftOp::GtEq
+                )
             ) || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+            if conversion.store.is_none()
+                && crate::lower::tensor_representation_conversion(
+                    self.types,
+                    conversion.source_ty.semantic_id(),
+                    conversion.target_ty.semantic_id(),
+                ))
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
                     && crate::lower::flat_tensor_conversion(
                         self.types,
@@ -1398,6 +1888,13 @@ impl MirVisitor for ClifCapability<'_> {
                         conversion.target_ty.semantic_id(),
                     )
                     .is_some())
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && crate::lower::tensor_identity_conversion(
+                        self.types,
+                        conversion.source_ty.semantic_id(),
+                        conversion.target_ty.semantic_id(),
+                    ))
                 || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                 if conversion.store.is_none()
                     && crate::lower::tensor_array_conversion(
@@ -1414,6 +1911,20 @@ impl MirVisitor for ClifCapability<'_> {
                         conversion.target_ty.semantic_id(),
                     )
                     .is_some())
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                    if conversion.store.is_none() && conversion.params.is_empty()
+                        && crate::lower::tensor_float_conversion(
+                            self.types, conversion.source_ty.semantic_id(),
+                            conversion.target_ty.semantic_id()).is_some())
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                    if crate::lower::tensor_integer_store(self.types, conversion).is_some())
+                || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+                if conversion.store.is_none()
+                    && (crate::lower::tensor_identity_conversion(
+                        self.types, conversion.source_ty.semantic_id(), conversion.target_ty.semantic_id(),
+                    ) || crate::lower::numeric_tensor_retag(
+                        self.types, conversion.source_ty.semantic_id(), conversion.target_ty.semantic_id(),
+                    )))
                 || matches!(&call.intrinsic, MirIntrinsic::TensorShapeCheck(check)
                 if crate::abi::encode_shape_check(check).is_some())
                 || matches!(&call.intrinsic, MirIntrinsic::TensorShapeSize(expression)
@@ -1426,12 +1937,24 @@ impl MirVisitor for ClifCapability<'_> {
         // A plain device handled block takes a failable kernel's fault at the call, so its
         // enter/exit markers are bookkeeping on this target, like the eligibility markers;
         // the synchronizing delivery point completes queued work through the bridge. An
-        // omnia region queues faults for its handler, which this host half does not
-        // implement, so it stays a named gap.
+        // omnia region queues faults for its handler and routes them through the bridge's
+        // block stack, which only a device route has: without one it stays a named gap.
         if matches!(
             &call.intrinsic,
-            MirIntrinsic::DeviceBlock(op) if !matches!(op, MirDeviceBlockOp::Enter { omnia: true, .. })
+            MirIntrinsic::DeviceBlock(op)
+                if self.device.is_some() || !matches!(op, MirDeviceBlockOp::Enter { omnia: true, .. })
         ) {
+            radix_mir::visit::walk_runtime_call(self, call);
+            return;
+        }
+        // CLIF conversations cross a synchronous, one-shot native-leaf boundary. They can
+        // materialize a complete reply, but cannot suspend and resume a live inbound cursor
+        // one frame at a time; admitting this operation would silently eager-drain the stream.
+        if matches!(
+            &call.intrinsic,
+            MirIntrinsic::Sermo(MirSermoOp::Cursor { .. })
+        ) {
+            self.record(Gap::not_yet("sermo inbound cursor stream".to_owned()));
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
@@ -1453,9 +1976,15 @@ impl MirVisitor for ClifCapability<'_> {
                     | MirIntrinsic::Cede
                     | MirIntrinsic::Duplicate
                     | MirIntrinsic::ReadLine
+                    | MirIntrinsic::ReadAll
                     | MirIntrinsic::SermoOpen
                     | MirIntrinsic::SermoSetOpener
-                    | MirIntrinsic::Sermo(MirSermoOp::DrainCursor | MirSermoOp::ReleaseStorage,)
+                    | MirIntrinsic::Sermo(
+                        MirSermoOp::ViewMeus
+                            | MirSermoOp::ViewTuus
+                            | MirSermoOp::DrainCursor
+                            | MirSermoOp::ReleaseStorage,
+                    )
             )
             || matches!(&call.intrinsic, MirIntrinsic::Collection(op) if Self::supported_collection(*op))
         {
@@ -1463,7 +1992,7 @@ impl MirVisitor for ClifCapability<'_> {
             return;
         }
         let name = self.intrinsic_name(&call.intrinsic);
-        self.record(Gap::Subset(format!("runtime call {name}")));
+        self.record(Gap::not_yet(format!("runtime call {name}")));
         radix_mir::visit::walk_runtime_call(self, call);
     }
 
@@ -1501,7 +2030,7 @@ impl MirVisitor for ClifCapability<'_> {
             | MirTerminatorKind::Branch { .. }
             | MirTerminatorKind::Switch { .. }
             | MirTerminatorKind::Unreachable => {}
-            MirTerminatorKind::ReturnThread => self.record(Gap::Subset("return_thread".to_owned())),
+            MirTerminatorKind::ReturnThread => self.record(Gap::not_yet("return_thread".to_owned())),
         }
         radix_mir::visit::walk_terminator(self, terminator);
     }
@@ -1523,11 +2052,29 @@ impl MirVisitor for ClifCapability<'_> {
 /// An out-of-range string symbol panics in interner lookup; the supplied interner must match MIR.
 #[must_use]
 pub fn sermo_opened_routes(validated: &ValidatedMir<'_>, interner: &Interner) -> Vec<String> {
+    sermo_opened_routes_in(validated, interner, None)
+}
+
+/// [`sermo_opened_routes`] restricted to the functions in `reachable`, or the whole program for
+/// `None`. A test case is gated on the routes its own body can open, not on its unit's others.
+///
+/// # Panics
+///
+/// As [`sermo_opened_routes`].
+#[must_use]
+pub fn sermo_opened_routes_in(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    reachable: Option<&FxHashSet<MirFunctionId>>,
+) -> Vec<String> {
     use radix_mir::{MirConstant, MirOperand, MirStatementKind};
 
     let mut routes: Vec<String> = Vec::new();
     let mut seen: FxHashSet<String> = FxHashSet::default();
     for function in &validated.program().functions {
+        if reachable.is_some_and(|set| !set.contains(&function.id)) {
+            continue;
+        }
         for block in &function.blocks {
             for statement in &block.statements {
                 let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
@@ -1584,6 +2131,7 @@ pub fn classify_clif_lowerability(
         &validated.validation().functions,
         Some(interner),
         None,
+        false,
     )
     .classify_program(validated.program())
 }
@@ -1610,12 +2158,34 @@ pub fn classify_clif_reachable(
     interner: &Interner,
     device: Option<&DeviceRoute>,
 ) -> Lowerability {
+    classify_clif_reachable_for_output(validated, entry, interner, device, false)
+}
+
+/// Object artifacts use the host runtime instead of the JIT bridge and therefore cannot carry
+/// shared-storage tensor transpose views. Keep that target-specific refusal in capability checks.
+pub(crate) fn classify_clif_reachable_for_object(
+    validated: &ValidatedMir<'_>,
+    entry: Option<MirFunctionId>,
+    interner: &Interner,
+    device: Option<&DeviceRoute>,
+) -> Lowerability {
+    classify_clif_reachable_for_output(validated, entry, interner, device, true)
+}
+
+fn classify_clif_reachable_for_output(
+    validated: &ValidatedMir<'_>,
+    entry: Option<MirFunctionId>,
+    interner: &Interner,
+    device: Option<&DeviceRoute>,
+    object_runtime: bool,
+) -> Lowerability {
     let program = validated.program();
     let mut classifier = ClifCapability::new(
         validated.validation().types.as_table(),
         &validated.validation().functions,
         Some(interner),
         device,
+        object_runtime,
     );
     classifier.reachable = Some(reachable_from(program, entry));
     classifier.classify_program(program)
@@ -1635,7 +2205,7 @@ pub fn classify_clif_reachable(
 /// this classifier must terminate; this entry does not check that precondition.
 #[must_use]
 pub fn classify_with_types(program: &MirProgram, types: &TypeTable) -> Lowerability {
-    ClifCapability::new(types, &FxHashMap::default(), None, None).classify_program(program)
+    ClifCapability::new(types, &FxHashMap::default(), None, None, false).classify_program(program)
 }
 
 /// Classify a fixture program with caller-supplied types and an embedder device route.
@@ -1649,7 +2219,18 @@ pub fn classify_with_types_and_device(
     types: &TypeTable,
     device: &DeviceRoute,
 ) -> Lowerability {
-    ClifCapability::new(types, &FxHashMap::default(), None, Some(device)).classify_program(program)
+    ClifCapability::new(types, &FxHashMap::default(), None, Some(device), false)
+        .classify_program(program)
+}
+
+#[cfg(test)]
+pub(crate) fn classify_with_types_and_device_for_object(
+    program: &MirProgram,
+    types: &TypeTable,
+    device: &DeviceRoute,
+) -> Lowerability {
+    ClifCapability::new(types, &FxHashMap::default(), None, Some(device), true)
+        .classify_program(program)
 }
 
 /// Classify every function with caller-supplied types and the interner owning the program's
@@ -1671,6 +2252,90 @@ pub fn classify_with_interner(
     types: &TypeTable,
     interner: &Interner,
 ) -> Lowerability {
-    ClifCapability::new(types, &FxHashMap::default(), Some(interner), None)
+    ClifCapability::new(types, &FxHashMap::default(), Some(interner), None, false)
         .classify_program(program)
+}
+
+#[cfg(test)]
+mod generator_materialization_tests {
+    use super::*;
+    use radix_lexer::Span;
+
+    fn generator(
+        return_ty: MirType,
+        terminator: MirTerminatorKind,
+        statements: Vec<radix_mir::MirStatement>,
+        error_ty: Option<MirType>,
+    ) -> MirFunction {
+        MirFunction {
+            id: MirFunctionId(0),
+            source: Some(DefId(0)),
+            name: None,
+            params: Vec::new(),
+            locals: Vec::new(),
+            temps: Vec::new(),
+            blocks: vec![radix_mir::MirBlock {
+                id: radix_mir::MirBlockId(0),
+                statements,
+                terminator: radix_mir::MirTerminator {
+                    kind: terminator,
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty,
+            error_ty,
+            is_async: false,
+            is_generator: true,
+            shader_stage: None,
+            span: Span::default(),
+        }
+    }
+
+    #[test]
+    fn materialization_rejects_unconditional_loops_failable_and_effectful_generators() {
+        let types = TypeTable::new();
+        let number = MirType::semantic(types.primitive(Primitive::Numerus));
+        let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+        let finite = generator(number, MirTerminatorKind::Return(None), Vec::new(), None);
+        assert!(generator_can_be_materialized(&finite));
+
+        let infinite = generator(
+            number,
+            MirTerminatorKind::Branch {
+                condition: MirOperand::Constant(MirConstant::Bool(true)),
+                then_block: radix_mir::MirBlockId(0),
+                else_block: radix_mir::MirBlockId(0),
+            },
+            Vec::new(),
+            None,
+        );
+        assert!(!generator_can_be_materialized(&infinite));
+
+        let failable = generator(
+            number,
+            MirTerminatorKind::Return(None),
+            Vec::new(),
+            Some(number),
+        );
+        assert!(!generator_can_be_materialized(&failable));
+
+        let effectful = generator(
+            number,
+            MirTerminatorKind::Return(None),
+            vec![radix_mir::MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: None,
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Diagnostic(radix_mir::MirDiagnosticKind::Nota),
+                        args: Vec::new(),
+                        return_ty: vacuum,
+                    },
+                },
+                span: Span::default(),
+            }],
+            None,
+        );
+        assert!(!generator_can_be_materialized(&effectful));
+    }
 }

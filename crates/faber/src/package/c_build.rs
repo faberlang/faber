@@ -281,6 +281,7 @@ pub(crate) fn build_c_program(
             .unwrap_or("unit");
         let object = obj_dir.join(format!("{stem}.o"));
         let args: Vec<&std::ffi::OsStr> = vec![
+            std::ffi::OsStr::new("-pthread"),
             optimize.as_ref(),
             std::ffi::OsStr::new("-c"),
             unit.path.as_os_str(),
@@ -309,6 +310,7 @@ pub(crate) fn build_c_program(
     // Use the builder's exact unit set, not a directory glob: stale objects from
     // renamed or removed modules must never contribute symbols to this link.
     let mut args: Vec<&std::ffi::OsStr> = objects.iter().map(|object| object.as_os_str()).collect();
+    args.push(std::ffi::OsStr::new("-pthread"));
     args.push(std::ffi::OsStr::new("-lm"));
     args.push(std::ffi::OsStr::new("-o"));
     args.push(binary.as_os_str());
@@ -326,6 +328,6 @@ fn forward_compiler_warnings(stderr: &str) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(feature = "interpreter", test))]
 #[path = "c_build_test.rs"]
 mod tests;

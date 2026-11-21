@@ -121,6 +121,8 @@ pub const TEXT_FROM_BITS: RuntimeSymbol = RuntimeSymbol {
 };
 /// Tagged-cell discriminator for a signed integer payload carried directly in 64 bits.
 pub const TAG_INT: i64 = 0;
+/// Tagged-cell discriminator for an unsigned 64-bit integer payload carried as its raw pattern.
+pub const TAG_U64: i64 = 24;
 /// Tagged-cell discriminator for IEEE binary64 payload bits, not a numeric integer cast.
 pub const TAG_FLOAT: i64 = 1;
 /// A float cell of declared `f32` width: the payload is still the `f64`
@@ -135,7 +137,7 @@ pub const TAG_TEXT: i64 = 3;
 /// Base tagged-cell discriminator for raw bits, carried as a zero-extended pattern.
 /// Widths 8, 16, 32 and 64 use `TAG_BITS + log2(width / 8)`: tags 4, 5, 6 and 7.
 pub const TAG_BITS: i64 = 4;
-/// Tagged-cell discriminator for a runtime list handle, also used for tuples.
+/// Tagged-cell discriminator for a runtime list handle.
 pub const TAG_LIST: i64 = 8;
 /// Tagged-cell discriminator for a device-bridge tensor registry handle, used only in
 /// [`device`] bridge calls. The payload is the same nonzero `i64` handle a tensor value
@@ -146,12 +148,19 @@ pub const TAG_TENSOR: i64 = 19;
 /// upstream)`, is a unit parameter. The payload is zero and never read; the bridge decodes
 /// the cell as the runner's unit value so the dispatcher sees the interpreter's arguments.
 pub const TAG_UNIT: i64 = 20;
+/// Tagged-cell discriminator for a dense tensor flattened into an open-data list. Unlike
+/// [`TAG_TENSOR`], its payload points to the flattened list rather than a device tensor handle.
+pub const TAG_TENSOR_VALUE: i64 = 22;
 /// Tagged-cell discriminator for a runtime record or variant handle.
 pub const TAG_STRUCT: i64 = 9;
+/// Tagged-cell discriminator for a tuple handle, kept distinct for recursive typed display.
+pub const TAG_TUPLE: i64 = 23;
 /// Tagged-cell discriminator for a boxed optional handle; zero payload denotes none.
 pub const TAG_OPT: i64 = 10;
 /// Tagged-cell discriminator for a runtime map or set handle.
 pub const TAG_MAP: i64 = 11;
+/// Tagged-cell discriminator for an insertion-ordered ledger handle.
+pub const TAG_LEDGER: i64 = 21;
 /// A `littera` element: the payload is a text handle of one letter; it
 /// displays quoted with single quotes inside a collection.
 pub const TAG_CHAR: i64 = 12;
@@ -172,7 +181,10 @@ pub const ENTRY_ARGS: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
-/// New empty map (flag 0) or set (flag 1); any nonzero flag selects set display.
+/// Map-construction flag selecting insertion-ordered ledger semantics.
+pub const MAP_KIND_LEDGER: i64 = 2;
+
+/// New empty map (flag 0), set (flag 1), or ledger (flag 2).
 pub const MAP_NEW: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_map_new",
     params: &[I32],
@@ -298,6 +310,20 @@ pub const LIST_SUM_I64: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(I64),
 };
+/// Checked sum of unsigned 64-bit payloads, returned in the exact `u64` bit pattern.
+pub const LIST_SUM_U64: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_sum_u64",
+    params: &[Ptr],
+    ret: Some(I64),
+};
+/// Exact sum of an integer list, returned as an `i128` through the low/high result channel.
+/// `mode` 0 reads signed payloads; mode 1 reads unsigned 64-bit payloads. Intermediates outside
+/// the exact `i64`/`u64` range trap before a typed store is applied.
+pub const LIST_SUM_WIDE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_sum_wide",
+    params: &[Ptr, I32],
+    ret: Some(I64),
+};
 /// Left-to-right sum of a list of binary64 payload bits; empty returns `0.0`.
 /// Element tags are not checked and do not select a different accumulator precision.
 pub const LIST_SUM_F64: RuntimeSymbol = RuntimeSymbol {
@@ -312,6 +338,18 @@ pub const LIST_EXTREMUM: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_extremum",
     params: &[Ptr, I64, I32],
     ret: Some(Ptr),
+};
+/// Structural equality of two maps; entries may occur in any order.
+pub const MAP_EQ: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_map_eq",
+    params: &[Ptr, Ptr],
+    ret: Some(I8),
+};
+/// Structural equality of two ledgers; entries are compared in insertion order.
+pub const LEDGER_EQ: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_ledger_eq",
+    params: &[Ptr, Ptr],
+    ret: Some(I8),
 };
 /// Key membership: (map, key tag, key bits) -> 1 if present, otherwise 0.
 pub const MAP_HAS: RuntimeSymbol = RuntimeSymbol {
@@ -360,6 +398,12 @@ pub const TEXT_FROM_MAP: RuntimeSymbol = RuntimeSymbol {
 /// Read one stdin line, returning none only when EOF precedes any bytes.
 pub const READ_LINE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_read_line",
+    params: &[],
+    ret: Some(Ptr),
+};
+/// Read all remaining stdin bytes as UTF-8 text, returning none only when the stream has no bytes.
+pub const READ_ALL: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_read_all",
     params: &[],
     ret: Some(Ptr),
 };
@@ -560,6 +604,12 @@ pub const PRINT_LIST: RuntimeSymbol = RuntimeSymbol {
     params: &[I32, Ptr, I32],
     ret: None,
 };
+/// Print a tuple line using the active locale's tuple word.
+pub const PRINT_TUPLE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_print_tuple",
+    params: &[I32, Ptr, I32],
+    ret: None,
+};
 /// Render a list as text; the last argument selects the dynamic (`value`/`json`) display.
 pub const TEXT_FROM_LIST: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_from_list",
@@ -598,6 +648,12 @@ pub const TEXT_FROM_BOOL: RuntimeSymbol = RuntimeSymbol {
     params: &[I8],
     ret: Some(Ptr),
 };
+/// Render one text value as the quoted/escaped form used for typed collection elements.
+pub const TEXT_DEBUG: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_text_debug",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
 /// Text equality: (left, right) -> 0/1.
 pub const TEXT_EQ: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_text_eq",
@@ -630,6 +686,14 @@ pub const ABORT_TEXT: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: None,
 };
+/// Abort with a record value (`abort: <display>` on stderr). A registered
+/// fault variant leads with its stable code and exits with its class. Never
+/// returns.
+pub const ABORT_RECORD: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_abort_record",
+    params: &[Ptr],
+    ret: None,
+};
 /// Trap with a message: (pointer, length). Never returns.
 pub const TRAP: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_trap",
@@ -649,6 +713,13 @@ pub const TRAP_CONVERSION: RuntimeSymbol = RuntimeSymbol {
 pub const TRAP_STORE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_trap_store",
     params: &[I64, Ptr, I64, I8],
+    ret: None,
+};
+/// Trap on a failed trapping-float store: (original value, suffix pointer, suffix byte length).
+/// Never returns; the runtime renders the value using the language's float display format.
+pub const TRAP_FLOAT_STORE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_trap_float_store",
+    params: &[F64, Ptr, I64],
     ret: None,
 };
 /// Print one signed integer line for an exact intermediate beyond the 64-bit
@@ -863,6 +934,18 @@ pub const SET_DISPLAY_TOKENS: RuntimeSymbol = RuntimeSymbol {
     ret: None,
 };
 
+/// Print the program's generated `--help` text when the captured arguments ask for it:
+/// (pointer, byte length) -> 1 when help was printed, else 0.
+///
+/// The text is raw UTF-8 without a trailing newline. A request is `--help` or `-h` before a
+/// `--` argument. The runtime prints the text followed by one newline to stdout and the entry
+/// shim then returns status zero without running the program.
+pub const CLI_HELP: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_cli_help",
+    params: &[Ptr, I64],
+    ret: Some(I32),
+};
+
 /// Parse a text as an integer in a radix from 2 through 36 and range-check it against
 /// `[low, high]`: (text, radix, low, high) -> value. The outcome is read
 /// from [`PARSE_STATUS`] (0 ok, 1 malformed, 2 out of range); failure returns a zero placeholder.
@@ -870,6 +953,12 @@ pub const SET_DISPLAY_TOKENS: RuntimeSymbol = RuntimeSymbol {
 pub const PARSE_INT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_parse_int",
     params: &[Ptr, I32, I64, I64],
+    ret: Some(I64),
+};
+/// Parse an unsigned 64-bit integer over its full range: (text, radix) -> raw 64-bit pattern.
+pub const PARSE_U64: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_parse_u64",
+    params: &[Ptr, I32],
     ret: Some(I64),
 };
 /// Parse a text as a float: (text) -> value, with [`PARSE_STATUS`] 0 on success or 3 if malformed.
@@ -964,7 +1053,7 @@ pub const LIST_TO_SET: RuntimeSymbol = RuntimeSymbol {
 /// the byte string they spell: (list, from bits, to bits, flags) -> list, or
 /// null when the bytes do not divide into whole target elements. Flag 1 is
 /// big-endian; bits 1 and 2 give the target kind (0 raw bits, 1 unsigned, 2
-/// signed). Both widths must be one of 8, 16, 32 or 64; invalid widths can panic
+/// signed, 3 IEEE float at 32 or 64 bits). Both widths must be one of 8, 16, 32 or 64; invalid widths can panic
 /// inside the runtime rather than produce a conversion refusal.
 pub const LIST_REWIDTH: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_rewidth",
@@ -1122,18 +1211,25 @@ pub const DEC_INT: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 /// `left op right` over decimals, op 0 `+`, 1 `-`, 2 `*`, 3 `/`, 4 `%`.
-/// Allocates a decimal result. Arithmetic/scale overflow and division by zero trap;
-/// division rounds half-even at the larger operand scale, and remainder uses floor division.
+/// Allocates a decimal result. The result is exact whatever its width: only division by zero
+/// and a scale beyond `u32` trap. Division rounds half-even at the larger operand scale, and
+/// remainder uses floor division.
 pub const DEC_BINARY: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dec_binary",
     params: &[Ptr, Ptr, I32],
     ret: Some(Ptr),
 };
 /// Exact sum of a list of decimal-handle payloads, as a new decimal handle.
-/// Empty returns decimal zero. Intermediate carrier/scale overflow traps; exceeding the
-/// narrower stored `d64` range alone does not fail until a later store.
+/// Empty returns decimal zero. The total is exact; exceeding the narrower stored `d64` range
+/// does not fail until a later store.
 pub const LIST_SUM_DEC: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_list_sum_dec",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
+/// Exact unbounded-integer sum of a list of inf handles; empty input yields inf zero.
+pub const LIST_SUM_INF: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_sum_inf",
     params: &[Ptr],
     ret: Some(Ptr),
 };
@@ -1147,6 +1243,12 @@ pub const DEC_NEG: RuntimeSymbol = RuntimeSymbol {
 pub const DEC_COMPARE: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dec_compare",
     params: &[Ptr, Ptr],
+    ret: Some(I32),
+};
+/// Exact decimal/binary64 order: -1, 0, 1, or 2 for unordered NaN.
+pub const DEC_FLOAT_COMPARE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dec_float_compare",
+    params: &[Ptr, F64],
     ret: Some(I32),
 };
 /// A decimal rounded half-even to a scale-8 `d64` slot, or null if its scaled
@@ -1242,6 +1344,31 @@ pub const DYN_LIST: RuntimeSymbol = RuntimeSymbol {
     ret: Some(Ptr),
 };
 
+/// Convert a raw map's key/value cells to requested scalar tags: (map, key tag, value tag) ->
+/// fresh map or null when the root or any entry has another kind.
+pub const DYN_MAP_CONVERT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_map_convert",
+    params: &[Ptr, I32, I32],
+    ret: Some(Ptr),
+};
+
+/// Convert every value in an open-data list to one requested element kind: (box, tag, name) ->
+/// a fresh typed list, or null if the payload/any element does not match. `name` is used only for
+/// `TAG_STRUCT`; a null name selects scalar conversion.
+pub const DYN_LIST_CONVERT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_list_convert",
+    params: &[Ptr, I32, Ptr],
+    ret: Some(Ptr),
+};
+
+/// Unwrap the values of a raw map carrier into a fresh typed-map payload; kind 1 widens integer
+/// values to floats. Returns null when a requested scalar widening finds an incompatible value.
+pub const DYN_MAP: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_map",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+
 /// Whether an open-data box is a json document: (box) -> 1 for an object root whose numbers
 /// are all finite, 0 for an absent box, another root kind or a non-finite number.
 pub const DYN_JSON: RuntimeSymbol = RuntimeSymbol {
@@ -1260,12 +1387,69 @@ pub const DYN_BYTES: RuntimeSymbol = RuntimeSymbol {
 };
 
 /// An open-data list of scalars as a fresh list of one element kind, or null: (box, kind) -> list.
-/// `kind` is 0 integer, 1 float (integers widen), 2 boolean, 3 text. Null covers an absent box,
-/// a payload that is not a list, and an element of another kind. This is the element check of a
-/// `json`/`value` document decoded into a scalar-list struct field.
+/// `kind` is 0 integer, 1 float (integers widen), 2 boolean, 3 text, 4 nested list or genus record.
+/// Null covers an absent box, a payload that is not a list, or an element of another kind.
 pub const DYN_SCALAR_LIST: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_dyn_scalar_list",
     params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+/// An open-data map of scalar values as a fresh typed map, or null: (box, kind) -> map.
+pub const DYN_SCALAR_MAP: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_scalar_map",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+/// Convert the dynamically boxed cells of a typed list into a fresh typed list, or null.
+pub const LIST_SCALAR_CONVERT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_list_scalar_convert",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+/// Convert the dynamically boxed values of a typed map into a fresh typed map, or null.
+pub const MAP_SCALAR_CONVERT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_map_scalar_convert",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+
+/// An open-data list of records with one nominal name: (box, name) -> list handle, or null.
+pub const DYN_RECORD_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_record_list",
+    params: &[Ptr, Ptr],
+    ret: Some(Ptr),
+};
+
+/// JSON object maps in an open-data list decoded as records using a static field schema.
+pub const DYN_JSON_RECORD_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_json_record_list",
+    params: &[Ptr, Ptr, Ptr],
+    ret: Some(Ptr),
+};
+
+/// A JSON object map decoded as a typed map of records using a static field schema.
+pub const DYN_JSON_RECORD_MAP: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_json_record_map",
+    params: &[Ptr, Ptr, Ptr],
+    ret: Some(Ptr),
+};
+
+/// An open-data list of scalar lists: (box, element kind) -> nested list handle, or null.
+pub const DYN_NESTED_SCALAR_LIST: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_nested_scalar_list",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+/// Convert `list<valor>` to `list<numerus>`, selecting the whole fallback on any item mismatch.
+pub const DYN_LIST_INT_DEFAULT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_list_int_default",
+    params: &[Ptr, Ptr],
+    ret: Some(Ptr),
+};
+/// Convert `map<K, valor>` to `map<K, numerus>`, selecting the whole fallback on any value mismatch.
+pub const DYN_MAP_INT_DEFAULT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_dyn_map_int_default",
+    params: &[Ptr, Ptr],
     ret: Some(Ptr),
 };
 
@@ -1275,6 +1459,21 @@ pub const TAG_INF: i64 = 16;
 pub const INF_INT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_inf_int",
     params: &[I64],
+    ret: Some(Ptr),
+};
+/// An inf from a finite binary float after a rounding mode (0 floor, 1 ceil, 2 half-even, 3 trunc).
+/// A non-finite source returns null and sets [`PARSE_STATUS`] to a nonzero status.
+pub const INF_FROM_FLOAT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_from_float",
+    params: &[F64, I32],
+    ret: Some(Ptr),
+};
+/// Exact conversion of a decimal by rounding mode 0 floor, 1 ceil, 2 half-even or 3 trunc.
+/// The host runtime never fails here (the integer is unbounded); a null return with
+/// [`PARSE_STATUS`] 5 is the failure shape other runtimes may use.
+pub const INF_FROM_DEC: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_from_dec",
+    params: &[Ptr, I32],
     ret: Some(Ptr),
 };
 /// An exact 128-bit intermediate (low, high) as an `inf` handle.
@@ -1289,12 +1488,50 @@ pub const INF_DIGITS: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(Ptr),
 };
-/// `left op right` over infs, op 0 `+`, 1 `-`, 2 `*`, 3 `/` (floor), 4 `%` (floor).
+/// `left op right` over infs, op 0 `+`, 1 `-`, 2 `*`, 3 `/` (floor), 4 `%` (floor),
+/// 5 `&`, 6 `|`, or 7 `^`.
 /// Allocates an exact unbounded result; a zero divisor traps.
 pub const INF_BINARY: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_inf_binary",
     params: &[Ptr, Ptr, I32],
     ret: Some(Ptr),
+};
+/// Exact arithmetic shifts: (inf value, inf count, direction) -> inf; direction 0 is left, 1 right.
+/// Negative counts trap, and left-shift resource exhaustion matches the runner.
+pub const INF_SHIFT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_shift",
+    params: &[Ptr, Ptr, I32],
+    ret: Some(Ptr),
+};
+/// An inf converted to the float width code (0 `f64`, 1 `f32`, 2 `f16`, 3 `bf16`).
+pub const INF_FLOAT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_float",
+    params: &[Ptr, I32],
+    ret: Some(F64),
+};
+/// Exact three-way comparison between an inf and a decimal handle.
+pub const INF_DEC_COMPARE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_dec_compare",
+    params: &[Ptr, Ptr],
+    ret: Some(I32),
+};
+/// Exact comparison between an inf and an f64; result 2 means unordered (NaN).
+pub const INF_FLOAT_COMPARE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_float_compare",
+    params: &[Ptr, F64],
+    ret: Some(I32),
+};
+/// Nonnegative inf to fixed-width radix text: (inf, digits, radix) -> text or null.
+pub const INF_PACK: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_pack",
+    params: &[Ptr, I64, I32],
+    ret: Some(Ptr),
+};
+/// Trap an unbounded integer store using its exact decimal spelling and contextual suffix.
+pub const TRAP_STORE_INF: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_trap_store_inf",
+    params: &[Ptr, Ptr, I64, I8],
+    ret: None,
 };
 /// Exact text parse into an inf: (text, radix) -> handle, radix 2, 8, 10 or 16. Malformed
 /// text sets [`PARSE_STATUS`] to 1 and returns null; success sets 0. A token longer than the
@@ -1322,11 +1559,36 @@ pub const INF_TEXT: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(Ptr),
 };
+/// Minimal two's-complement bytes from an `inf`: (value, big-endian flag) -> byte list.
+pub const INF_TO_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_to_bytes",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+/// Decode a byte list as two's-complement `inf`: (list, big-endian flag) -> integer handle.
+pub const INF_FROM_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_from_bytes",
+    params: &[Ptr, I32],
+    ret: Some(Ptr),
+};
+/// An `inf` as an IEEE binary64 value, rounded by the bignum implementation.
+pub const INF_TO_FLOAT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_to_float",
+    params: &[Ptr],
+    ret: Some(F64),
+};
 /// An inf as an integer in inclusive [low, high]. Sets [`PARSE_STATUS`] to 0 on
 /// success or 6 on range failure; failure returns zero, not a usable narrowed value.
 pub const INF_TO_INT: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_inf_to_int",
     params: &[Ptr, I64, I64],
+    ret: Some(I64),
+};
+/// An inf as an unsigned 64-bit value, returned as its raw i64 bits. Sets
+/// [`PARSE_STATUS`] to 0 on success or 6 when negative or above `u64::MAX`.
+pub const INF_TO_U64: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_to_u64",
+    params: &[Ptr],
     ret: Some(I64),
 };
 /// An inf as open data (a plain integer payload when it fits `i64`).
@@ -1458,6 +1720,28 @@ pub const SERMO_OPEN: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I64],
     ret: Some(I64),
 };
+/// Open a conversation for a statically registered Faber route. Unlike `SERMO_OPEN`, the
+/// route need not belong to the shared host-leaf registry: the generated caller invokes its
+/// registered handler and seeds the cached reply or error before materialization.
+pub const SERMO_OPEN_HANDLER: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_open_handler",
+    params: &[Ptr, I64],
+    ret: Some(I64),
+};
+/// Store a statically executed route handler reply: (handle, value tag, payload bits).
+/// Supported tags are the scalar reply tags plus unit; subsequent materialization uses the
+/// same cache and fault path as native leaf replies.
+pub const SERMO_SET_HANDLER_REPLY: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_set_handler_reply",
+    params: &[I64, I32, I64],
+    ret: None,
+};
+/// Store a Faber handler's textual alternate exit as the conversation's failure message.
+pub const SERMO_SET_HANDLER_ERROR: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_set_handler_error",
+    params: &[I64, Ptr],
+    ret: None,
+};
 /// Reopen a conversation on `nihil` as its only opener value: (handle) -> unit.
 /// Discards the cached reply and recorded fault. An unknown handle is a no-op.
 pub const SERMO_SET_OPENER_NIL: RuntimeSymbol = RuntimeSymbol {
@@ -1481,6 +1765,12 @@ pub const SERMO_SET_OPENER_VALOR: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_set_opener_valor",
     params: &[I64, Ptr],
     ret: None,
+};
+/// Render a conversation's route without materializing it.
+pub const SERMO_TEXT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_text",
+    params: &[I64],
+    ret: Some(Ptr),
 };
 /// Materialize a conversation as a `number`: (handle, fallback) -> the leaf
 /// value, or `fallback` when the leaf faults or the handle is unknown.
@@ -1516,6 +1806,12 @@ pub const SERMO_MATERIALIZE_TEXT: RuntimeSymbol = RuntimeSymbol {
 /// faults or the handle is unknown. Null is a failure placeholder, not a live list.
 pub const SERMO_MATERIALIZE_BYTES: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_materialize_bytes",
+    params: &[I64, Ptr],
+    ret: Some(Ptr),
+};
+/// Materialize a generator conversation as `lista<numerus>`: (handle, fallback) -> a fresh list or fallback.
+pub const SERMO_MATERIALIZE_INTS: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_materialize_ints",
     params: &[I64, Ptr],
     ret: Some(Ptr),
 };
@@ -1602,7 +1898,7 @@ pub const SERMO_FAULT_PATH: RuntimeSymbol = RuntimeSymbol {
 /// host storage, not device byte widths; lowering applies scalar store rounding and the
 /// device transport owns the packed wire layout.
 pub mod device {
-    use super::{F64, I32, I64, Ptr, RuntimeSymbol};
+    use super::{F64, I8, I32, I64, Ptr, RuntimeSymbol};
 
     /// Dense backing kind code: IEEE binary32 read as a widened float.
     pub const DENSE_KIND_F32: i64 = 0;
@@ -1623,6 +1919,14 @@ pub mod device {
 
     /// Boxed, already-rounded BF16 float cells; not a typed dense backing or byte decoder kind.
     pub const TENSOR_KIND_BF16: i64 = 8;
+    /// Boxed owned text cells; never a numeric backing or byte decoder kind.
+    pub const TENSOR_KIND_TEXT: i64 = 9;
+    /// Signed byte element with widened i64 host backing and checked final cell stores.
+    pub const TENSOR_KIND_I8: i64 = 10;
+    /// Signed 16-bit element with widened i64 host backing and checked final cell stores.
+    pub const TENSOR_KIND_I16: i64 = 11;
+    /// Unsigned 16-bit element with widened i64 host backing and checked final cell stores.
+    pub const TENSOR_KIND_U16: i64 = 12;
 
     /// Create one tensor of the given element kind, filled from one tagged cell:
     /// (fill tag, fill bits, shape list handle of `TAG_INT` cells, element kind) -> handle.
@@ -1644,6 +1948,22 @@ pub mod device {
     pub const TENSOR_GET: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_get",
         params: &[I64, Ptr],
+        ret: Some(I64),
+    };
+    /// Checked rank-one projection (handle, index) -> element carrier bits.
+    /// The embedder reads the cell directly, without allocating a coordinate list.
+    pub const TENSOR_GET_RANK1: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_get_rank1",
+        params: &[I64, I64],
+        ret: Some(I64),
+    };
+    /// Checked linear logical read (handle, index) -> element bits, with the same carrier and
+    /// host-coherence contract as [`TENSOR_GET`]. Unlike a coordinate read this accepts one
+    /// row-major logical index at any rank, preserving view strides and edge policies.
+    /// No runtime coordinate list is constructed for scalar MIR projections.
+    pub const TENSOR_INDEX: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_index",
+        params: &[I64, I64],
         ret: Some(I64),
     };
     /// Optional read (handle, index list) -> boxed optional element. A valid coordinate returns
@@ -1676,6 +1996,36 @@ pub mod device {
         params: &[I64],
         ret: Some(I64),
     };
+    /// Embedder-only layout-preserving reshape: (handle, integer shape list) -> handle.
+    pub const TENSOR_RESHAPE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_reshape",
+        params: &[I64, Ptr],
+        ret: Some(I64),
+    };
+    /// Embedder-only zero-copy broadcast view: (handle, shape list) -> handle.
+    pub const TENSOR_EXPAND: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_expand",
+        params: &[I64, Ptr],
+        ret: Some(I64),
+    };
+    /// Embedder-only zero-copy transpose of the last two axes: (handle) -> handle.
+    pub const TENSOR_TRANSPOSE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_transpose",
+        params: &[I64],
+        ret: Some(I64),
+    };
+    /// Embedder-only integer tensor mean, accumulated in the runner's binary64 order.
+    pub const TENSOR_MEAN: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_mean",
+        params: &[I64],
+        ret: Some(F64),
+    };
+    /// Embedder-only logical materialization into fresh storage: (handle) -> handle.
+    pub const TENSOR_MATERIALIZE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_materialize",
+        params: &[I64],
+        ret: Some(I64),
+    };
     /// Copy one tensor into another's existing storage: (destination, source) -> void.
     /// The bridge snapshots source values before writing, preserves destination identity, and
     /// routes each write through tensor residency so a subsequent device call uploads them.
@@ -1691,12 +2041,79 @@ pub mod device {
         params: &[I64, I64],
         ret: Some(I64),
     };
+    /// Fold max (1) or min (0) over logical cells as binary64. Empty tensors
+    /// return the supplied optional identity; nonempty tensors return a present result.
+    pub const TENSOR_EXTREMUM: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_extremum",
+        params: &[I64, I32, Ptr],
+        ret: Some(Ptr),
+    };
+    /// Apply a unary tensor operation with an explicit output backing kind:
+    /// (handle, operation code, dense kind) -> handle. Codes 0..18 are the
+    /// catalogued tensor math functions (0..=17); 100..101 are relu and gelu,
+    /// 102 converts numeric cells to the requested floating kind, and 103 is the
+    /// checked tensor Exp MIR unary operation (unrounded, unlike TensorMath(Exp)).
+    pub const TENSOR_MAP: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_map",
+        params: &[I64, I64, I64],
+        ret: Some(I64),
+    };
+    /// Legacy tensor arithmetic methods, whose floating cells retain f64 intermediates:
+    /// (operation, left tag/bits, right tag/bits, element kind) -> tensor handle.
+    /// Unlike `TensorLift`, these methods apply element policies without float-width rounding.
+    pub const TENSOR_METHOD: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_method",
+        params: &[I64, I32, I64, I32, I64, I64],
+        ret: Some(I64),
+    };
+    /// Row operations: (handle, op, axis, epsilon, gamma/target handle, beta handle)
+    /// -> tensor handle, or binary64 bits for cross entropy. Ops: 0 softmax, 1 causal
+    /// softmax, 2 RMS normalization, 3 layer normalization, 4 cross entropy, 5 Euclidean
+    /// norm (binary64 bits), 6 row gather (`gamma` is the id tensor), 7 and 8 rotary
+    /// embedding of consecutive and half-split pairs (`axis` is the rotated width, `gamma`
+    /// the cosine/sine table).
+    pub const TENSOR_ROWS: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_rows",
+        params: &[I64, I64, I64, F64, I64, I64],
+        ret: Some(I64),
+    };
+    /// Runtime rank (number of axes), without materializing a shape list: (handle) -> rank.
+    /// JIT bridge only.
+    pub const TENSOR_RANK: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_rank",
+        params: &[I64],
+        ret: Some(I64),
+    };
+    /// Count numeric nonzero cells in a sparse tensor's logical backing: (handle) -> count.
+    /// Both signs of floating zero count as zero. Uses the runner's shared tensor carrier;
+    /// residency failures propagate before a result is returned. JIT bridge only.
+    pub const SPARSE_NONZERO_COUNT: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_sparse_nonzero_count",
+        params: &[I64],
+        ret: Some(I64),
+    };
     /// The empty tensor: () -> handle. The aggregate construction form carries
     /// no elements by construction (the interpreter admits only vacua), so this
     /// is the whole construction surface.
     pub const TENSOR_EMPTY: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_empty",
         params: &[],
+        ret: Some(I64),
+    };
+    /// Embedder-only symbol (not part of the object runtime table).
+    /// Storage-sharing axis-zero window: (tensor, start, end, step) -> handle. The caller has
+    /// checked `0 <= start <= end <= extent` and a positive step.
+    pub const TENSOR_SLICE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_slice",
+        params: &[I64, I64, I64, I64],
+        ret: Some(I64),
+    };
+    /// Embedder-only symbol (not part of the object runtime table).
+    /// Storage-sharing multidimensional slice: (tensor, starts, ends, steps, keeps, inclusives).
+    /// Each list has one cell per input axis; false keep flags drop an axis.
+    pub const TENSOR_SLICE_ND: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_slice_nd",
+        params: &[I64, Ptr, Ptr, Ptr, Ptr, Ptr],
         ret: Some(I64),
     };
     /// Read one axis extent: (handle, zero-based axis) -> extent. An out-of-range axis
@@ -1749,7 +2166,7 @@ pub mod device {
     };
     /// Route one failable call to a device function through the embedder's kernel dispatcher,
     /// completing the launch and taking a recoverable kernel fault at the call (the plain
-    /// handled-block contract; an omnia region queues instead and is not admitted here):
+    /// handled-block contract; an omnia region queues through [`DEVICE_CALL`] instead):
     /// (function ordinal, mutable-argument mask, argument list) -> result list. The argument
     /// list and the mutable/return result cells follow [`DEVICE_CALL`]. The list then carries
     /// one `TAG_INT` status cell (zero ok, nonzero faulted) and one error cell: a `TAG_TEXT`
@@ -1759,6 +2176,55 @@ pub mod device {
         name: "__faber_clif_v1_device_try_call",
         params: &[I64, I64, Ptr],
         ret: Some(Ptr),
+    };
+    /// Open one handled device block: (omnia flag, handler ordinal) -> void. Embedder-only.
+    /// The bridge pushes a block with a fresh launch-owner id onto its run-wide block stack;
+    /// the handler ordinal is the MIR block id of the block's `cape` entry in the opening
+    /// function, handed back when a fault is routed to this block.
+    pub const DEVICE_BLOCK_ENTER: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_device_block_enter",
+        params: &[I32, I64],
+        ret: None,
+    };
+    /// The depth of the bridge's block stack: () -> depth. A function that opens handled
+    /// blocks reads it once at entry; every later block operation names that base, so the
+    /// blocks above it are this function's own. Embedder-only.
+    pub const DEVICE_BLOCK_DEPTH: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_device_block_depth",
+        params: &[],
+        ret: Some(I64),
+    };
+    /// Tag the next device call with the innermost block above the given base:
+    /// (base) -> void. Embedder-only.
+    pub const DEVICE_BLOCK_OWNER: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_device_block_owner",
+        params: &[I64],
+        ret: None,
+    };
+    /// Close the innermost block above the base: (base, error-edge flag) -> routed handler
+    /// ordinal plus one, or zero to continue. An omnia block completes its queued launches and
+    /// delivers its own fault first; the error edge closes first and discards faults owned by
+    /// that block or a newer one. A nonzero result leaves the routed fault text for
+    /// [`DEVICE_BLOCK_ERROR`]. Embedder-only.
+    pub const DEVICE_BLOCK_EXIT: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_device_block_exit",
+        params: &[I64, I32],
+        ret: Some(I64),
+    };
+    /// Take a fault a delivery point already surfaced: (base, sync flag) -> routed handler
+    /// ordinal plus one, or zero to continue. The synchronizing form completes queued
+    /// launches first. Embedder-only.
+    pub const DEVICE_BLOCK_DELIVER: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_device_block_deliver",
+        params: &[I64, I32],
+        ret: Some(I64),
+    };
+    /// The text of the fault the latest routing chose, as a `TAG_TEXT` payload:
+    /// () -> text bits. Embedder-only.
+    pub const DEVICE_BLOCK_ERROR: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_device_block_error",
+        params: &[],
+        ret: Some(I64),
     };
     /// The process argument vector as one fresh list of text cells: () -> list handle.
     /// The device embedder serves it from the run's captured program arguments.
@@ -1892,6 +2358,15 @@ pub mod device {
         params: &[I64, I32, I64, I32, I64, I64],
         ret: Some(I64),
     };
+    /// Embedder-only extended arithmetic uses a separate entry so admitted add/subtract/multiply loops
+    /// remain unchanged. Codes: 3 floor divide, 4 floor remainder, 5 negate,
+    /// 6 true divide, 7 maximum, 8 minimum, 9 square root, 10 cube root,
+    /// 11 element equality, 12 element inequality; cells follow the lift ABI above.
+    pub const TENSOR_ARITHMETIC: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_arithmetic",
+        params: &[I64, I32, I64, I32, I64, I64],
+        ret: Some(I64),
+    };
     /// Multiply a rank-two tensor by a rank-two tensor or a vector in the interpreter's
     /// i/k/j accumulation order: (left handle, right handle, result element kind) -> handle.
     /// Contracted extents must agree; a wider receiver or argument ends the run with the
@@ -1899,6 +2374,23 @@ pub mod device {
     pub const TENSOR_MATMUL: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_matmul",
         params: &[I64, I64, I64],
+        ret: Some(I64),
+    };
+
+    /// Compare two complete tensor values: equal shape and elementwise value equality.
+    pub const TENSOR_WHOLE_EQ: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_whole_eq",
+        params: &[I64, I64],
+        ret: Some(I8),
+    };
+
+    /// Store an integer tensor under a new declared element width, checking every final cell:
+    /// (source handle, target element kind, contextual trap suffix pointer, suffix length).
+    /// The result owns fresh row-major backing. Embedder-only: the object runtime does not
+    /// admit tensor values and need not export this JIT bridge operation.
+    pub const TENSOR_STORE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_store",
+        params: &[I64, I64, Ptr, I64],
         ret: Some(I64),
     };
 
@@ -1912,8 +2404,19 @@ pub mod device {
             TENSOR_FROM_FLAT.name,
             TENSOR_FROM_FLAT_LANES.name,
             TENSOR_LIFT.name,
+            TENSOR_ARITHMETIC.name,
             TENSOR_MATMUL.name,
+            TENSOR_MAP.name,
+            TENSOR_METHOD.name,
+            TENSOR_ROWS.name,
+            TENSOR_STORE.name,
             TENSOR_DUPLICATE.name,
+            TENSOR_RESHAPE.name,
+            TENSOR_EXPAND.name,
+            TENSOR_TRANSPOSE.name,
+            TENSOR_MATERIALIZE.name,
+            TENSOR_SLICE_ND.name,
+            TENSOR_SLICE.name,
             DEVICE_CALL.name,
             DEVICE_TRY_CALL.name,
         ]
@@ -2005,6 +2508,19 @@ pub(crate) fn encode_shape_size(expression: &radix_mir::MirShapeExpr) -> Option<
     })
 }
 
+/// Enter a host function, enforcing the run-local call depth limit.
+pub const CALL_ENTER: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_call_enter",
+    params: &[],
+    ret: None,
+};
+/// Leave a host function on either normal or recoverable error return.
+pub const CALL_LEAVE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_call_leave",
+    params: &[],
+    ret: None,
+};
+
 /// Runtime import catalogue whose names must match the `runtime/clif` exports.
 ///
 /// Lowering declares only the symbols it uses, not this whole slice. Catalogue order is
@@ -2014,9 +2530,12 @@ pub(crate) fn encode_shape_size(expression: &radix_mir::MirShapeExpr) -> Option<
 /// The [`device`] bridge symbols are deliberately absent: no `runtime/clif` export
 /// backs them, and only embedder-installed JIT tables resolve them.
 pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
+    CALL_ENTER,
+    CALL_LEAVE,
     MAIN,
     ENTRY_ARGS,
     PRINT_I64,
+    PRINT_TUPLE,
     PRINT_WIDE,
     REGEX_COMPILE,
     REGEX_ERROR,
@@ -2067,11 +2586,14 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     TEXT_FROM_LIST,
     MAP_NEW,
     MAP_SET,
+    MAP_EQ,
     MAP_GET,
     MAP_GET_OPT,
     MAP_GET_OPEN,
     LIST_GET_OPT,
     LIST_SUM_I64,
+    LIST_SUM_U64,
+    LIST_SUM_WIDE,
     LIST_SUM_F64,
     LIST_EXTREMUM,
     TEXT_MAP,
@@ -2086,6 +2608,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     LIST_REMOVE_LAST,
     LIST_REVERSE_IN_PLACE,
     TEXT_INDEX_OPT,
+    LEDGER_EQ,
     MAP_HAS,
     MAP_REMOVE,
     MAP_LEN,
@@ -2109,22 +2632,27 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     TEXT_FROM_RECORD,
     PRINT_TEXT,
     READ_LINE,
+    READ_ALL,
     PRINT_BITS,
     TEXT_FROM_BITS,
     TEXT_CONCAT,
     TEXT_FROM_I64,
     TEXT_FROM_F64,
     TEXT_FROM_BOOL,
+    TEXT_DEBUG,
     TEXT_EQ,
     TEXT_CMP,
     TEXT_LEN,
     TEXT_PARSE_BOOL,
     TEXT_INDEX,
     ABORT_TEXT,
+    ABORT_RECORD,
     TRAP,
     TRAP_CONVERSION,
     TRAP_STORE,
+    TRAP_FLOAT_STORE,
     PARSE_INT,
+    PARSE_U64,
     PARSE_F64,
     PARSE_STATUS,
     CONVERT_MESSAGE,
@@ -2154,12 +2682,15 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     UNION_IS_STRUCT,
     RECORD_IS_NAMED,
     SET_DISPLAY_TOKENS,
+    CLI_HELP,
     DEC_STORED,
     DEC_INT,
     DEC_BINARY,
     LIST_SUM_DEC,
+    LIST_SUM_INF,
     DEC_NEG,
     DEC_COMPARE,
+    DEC_FLOAT_COMPARE,
     DEC_STORE,
     DEC_TEXT,
     DEC_TRAP_STORE,
@@ -2172,18 +2703,42 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     DEC_TO_INT,
     DYN_BOX,
     DYN_LIST,
+    DYN_MAP_CONVERT,
+    DYN_LIST_CONVERT,
+    DYN_MAP,
+    DYN_RECORD_LIST,
+    DYN_JSON_RECORD_LIST,
+    DYN_JSON_RECORD_MAP,
+    DYN_NESTED_SCALAR_LIST,
+    DYN_LIST_INT_DEFAULT,
+    DYN_MAP_INT_DEFAULT,
     DYN_JSON,
     DYN_BYTES,
     DYN_SCALAR_LIST,
+    DYN_SCALAR_MAP,
+    LIST_SCALAR_CONVERT,
+    MAP_SCALAR_CONVERT,
     INF_INT,
+    INF_FROM_FLOAT,
+    INF_FROM_DEC,
     INF_WIDE,
     INF_DIGITS,
     INF_BINARY,
+    INF_SHIFT,
+    INF_FLOAT,
+    INF_DEC_COMPARE,
+    INF_FLOAT_COMPARE,
+    INF_PACK,
+    TRAP_STORE_INF,
     INF_PARSE,
     INF_NEG,
     INF_COMPARE,
     INF_TEXT,
+    INF_TO_BYTES,
+    INF_FROM_BYTES,
+    INF_TO_FLOAT,
     INF_TO_INT,
+    INF_TO_U64,
     INF_BOX,
     INF_UNBOX,
     INS_PARSE,
@@ -2200,6 +2755,10 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     FORMAT_INF,
     FORMAT_INS,
     SERMO_OPEN,
+    SERMO_OPEN_HANDLER,
+    SERMO_TEXT,
+    SERMO_SET_HANDLER_REPLY,
+    SERMO_SET_HANDLER_ERROR,
     SERMO_SET_OPENER_NIL,
     SERMO_SET_OPENER_I64,
     SERMO_SET_OPENER_VALOR,
@@ -2208,6 +2767,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_MATERIALIZE_F64,
     SERMO_MATERIALIZE_TEXT,
     SERMO_MATERIALIZE_BYTES,
+    SERMO_MATERIALIZE_INTS,
     SERMO_MATERIALIZE_STRS,
     SERMO_MATERIALIZE_VALOR,
     SERMO_FAULT_RECORD,
@@ -2220,10 +2780,13 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     // route (the JIT bridge serves the same names from the embedder's table).
     device::TENSOR_CREATE,
     device::TENSOR_GET,
+    device::TENSOR_INDEX,
     device::TENSOR_GET_OPT,
     device::TENSOR_SET,
     device::TENSOR_COPY_INTO,
     device::TENSOR_SUM,
+    device::TENSOR_MEAN,
+    device::TENSOR_EXTREMUM,
     device::TENSOR_EMPTY,
     device::TENSOR_EXTENT,
     device::TENSOR_LENGTH,

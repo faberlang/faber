@@ -60,56 +60,20 @@ pub mod types;
 pub mod wrap;
 
 #[cfg(test)]
-mod cape_attach_emit_test;
-#[cfg(test)]
 mod closure_body_emit_test;
 #[cfg(test)]
 mod fac_omnia_emit_test;
 
 #[cfg(test)]
-mod nondum_availability_emit_test;
-
-#[cfg(test)]
 mod comma_law_test;
-
-#[cfg(test)]
-mod size_decl_emit_test;
-
-#[cfg(test)]
-mod extent_lift_emit_test;
-
-#[cfg(test)]
-mod generic_default_emit_test;
-
-#[cfg(test)]
-mod commune_emit_test;
 
 // Test-only fixtures stay out of ordinary library builds so their support code
 // does not introduce unused or dead-code lint failures.
 #[cfg(test)]
-mod bitnot_spacing_test;
-#[cfg(test)]
-mod instance_spacing_test;
-#[cfg(test)]
-mod intervallum_spacing_test;
-#[cfg(test)]
-mod radical_spacing_test;
-#[cfg(test)]
-mod static_field_read_test;
-#[cfg(test)]
 mod type_range_spacing_test;
 
 #[cfg(test)]
-mod itera_range_emit_test;
-
-#[cfg(test)]
 mod receiver_paren_test;
-
-#[cfg(test)]
-mod inferred_bracket_emit_test;
-
-#[cfg(test)]
-mod lege_lineam_emit_test;
 
 #[cfg(test)]
 mod trivia_test;
@@ -126,3 +90,6 @@ pub use module::{FaberCodegen, FaberOutput, empty_presentation};
 pub use surface::{FrameFamily, KeywordSurface, TypeBindingKind};
 /// Opt-in token-aware wrapping; see [`wrap`] for width and grammar restrictions.
 pub use wrap::wrap_faber_source;
+
+#[cfg(test)]
+mod instance_spacing_test;

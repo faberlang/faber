@@ -9,6 +9,10 @@ syntax = "panic <expression>"
 related = ["mori", "cape"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "abort: boom"
+
 +++ faber
 # =============================================================================
 # mori — A panic aborts the process: stdout before it is printed, the run exits non-zero.

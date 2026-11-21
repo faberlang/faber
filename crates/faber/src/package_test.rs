@@ -168,7 +168,7 @@ fn run_fmir_text_image_for_faber<H: Host + ?Sized>(
     radix::program::mir::run_package_fmir_text_image(image, &super::mir::faber_mir_seams(), host)
 }
 
-fn run_mir_for_faber<H: Host + ?Sized>(
+pub(super) fn run_mir_for_faber<H: Host + ?Sized>(
     config: &Config,
     input: &Path,
     host: &mut H,
@@ -199,12 +199,8 @@ use radix::module::hir::{
 };
 use radix::module::mir::{BufferHost, Host, MirDiagnosticKind, MirProvider, RunnerError, Value};
 use std::fs;
-#[cfg(feature = "hir-go")]
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-#[cfg(feature = "hir-go")]
-use std::process::Stdio;
 #[cfg(feature = "hir-go")]
 use std::thread;
 
@@ -1089,52 +1085,6 @@ fn label() → string {
 }
 
 #[test]
-fn package_mir_linking_executes_two_file_package_without_rust_emit() {
-    let dir = test_temp_dir("package-mir-linking");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "./thing" thing
-
-main {
-  print thing.label()
-}
-"#,
-    )
-    .expect("write entry");
-    fs::write(
-        dir.join("thing.fab"),
-        r#"
-main {
-  print "module entry must not run"
-}
-
-@ public
-fn label() → int {
-  return 7
-}
-"#,
-    )
-    .expect("write module");
-
-    let mut host = BufferHost::default();
-    let result = run_mir_for_faber(&Config::default(), &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "expected package MIR run success, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(host.stdout_lines, vec!["7".to_owned()]);
-}
-
-#[test]
 fn package_mir_artifact_runs_hello_world_without_rust_emit() {
     let dir = test_temp_dir("package-mir-artifact-hello");
     let entry = dir.join("main.fab");
@@ -1257,7 +1207,7 @@ fn text() → string {
     assert_eq!(first_manifest, second_manifest);
     assert_eq!(
         first_manifest,
-        r#"version = 11
+        r#"version = 12
 target = "scena"
 entry = "main.fab"
 entry_function = "run_entry"
@@ -1729,7 +1679,7 @@ fn package_fmir_text_image_rejects_bad_version_without_source_fallback() {
     assert!(diagnostics.iter().any(|diag| {
         diagnostic_has_issue(diag, "fmir_text_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "999")
-            && diagnostic_has_arg(diag, "expected", "11")
+            && diagnostic_has_arg(diag, "expected", "12")
     }));
     assert_eq!(host.stdout_lines, [] as [String; 0]);
 }
@@ -2168,7 +2118,7 @@ fn package_fmir_image_rejects_bad_version_without_source_fallback() {
     assert!(diagnostics.iter().any(|diag| {
         diagnostic_has_issue(diag, "fmir_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "99")
-            && diagnostic_has_arg(diag, "expected", "11")
+            && diagnostic_has_arg(diag, "expected", "12")
     }));
     assert_eq!(host.stdout_lines, [] as [String; 0]);
 }
@@ -2344,373 +2294,6 @@ fn assert_package_corpus_llvm_smoke(relative: &str, label: &str) {
         "llvm-as rejected package corpus {relative}: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-}
-
-#[test]
-fn package_mir_bridges_norma_fs_create_join_exists_remove() {
-    let dir = test_temp_dir("package-mir-solum-create_dir-delete");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "norma:fs" fs
-
-@ cli "tool"
-@ operand string root
-main args args {
-  mut list<string> partes ← [args.root, "nested"]
-  let string nested ← fs.join(partes)
-  fs.create_dir(nested)
-  print fs.exists(nested)
-  fs.remove_tree(nested)
-  print fs.exists(nested)
-}
-"#,
-    )
-    .expect("write entry");
-    let fixture_root = dir.join("workspace");
-
-    let mut host = BufferHost::with_argumenta(vec![fixture_root.to_string_lossy().into_owned()]);
-    let result = run_mir_for_faber(&Config::default(), &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "expected fs create_dir/join/exists/remove_tree bridge success, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        host.stdout_lines,
-        vec!["true".to_owned(), "false".to_owned()]
-    );
-}
-
-#[test]
-fn package_mir_bridges_norma_fs_touch_write_read() {
-    let dir = test_temp_dir("package-mir-solum-touch-write_file");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "norma:fs" fs
-
-@ cli "tool"
-@ operand string root
-main args args {
-  mut list<string> partes ← [args.root]
-  let string dir ← fs.join(partes)
-  fs.create_dir(dir)
-  partes ← [dir, "target.txt"]
-  let string target ← fs.join(partes)
-  fs.touch(target)
-  fs.write_file(target, "alpha")
-  print fs.read_file<string>(target)
-  fs.delete(target)
-  fs.remove_tree(dir)
-}
-"#,
-    )
-    .expect("write entry");
-    let fixture_root = dir.join("workspace");
-
-    let mut host = BufferHost::with_argumenta(vec![fixture_root.to_string_lossy().into_owned()]);
-    let result = run_mir_for_faber(&Config::default(), &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "expected fs touch/write_file/read_file bridge success, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.code, diag.issue(), format!("{diag:?}")))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(host.stdout_lines, vec!["alpha".to_owned()]);
-}
-
-#[test]
-fn package_mir_norma_fs_read_file_generic_failable_in_main_runs() {
-    let dir = test_temp_dir("package-mir-solum-read-file-generic-failable-main");
-    let entry = dir.join("main.fab");
-    let payload = dir.join("payload.txt");
-    fs::write(&payload, "alpha").expect("write payload");
-    let payload_root = payload.to_string_lossy().into_owned();
-    fs::write(
-        &entry,
-        r#"
-import from "norma:fs" fs
-
-@ cli "tool"
-@ operand string root
-main args args {
-  print fs.read_file<string>(args.root)
-}
-"#,
-    )
-    .expect("write entry");
-
-    let mut host = BufferHost::with_argumenta(vec![payload_root]);
-    let result = run_mir_for_faber(&Config::default(), &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "expected generic failable read_file in main to run, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.code, diag.issue(), format!("{diag:?}")))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(host.stdout_lines, vec!["alpha".to_owned()]);
-}
-
-#[test]
-fn package_mir_bridges_norma_fs_copy_rename() {
-    let dir = test_temp_dir("package-mir-solum-copy-rename");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "norma:fs" fs
-
-@ cli "tool"
-@ operand string root
-main args args {
-  mut list<string> partes ← [args.root]
-  let string dir ← fs.join(partes)
-  fs.create_dir(dir)
-  partes ← [dir, "source.txt"]
-  let string source ← fs.join(partes)
-  partes ← [dir, "copy.txt"]
-  let string copy ← fs.join(partes)
-  partes ← [dir, "moved.txt"]
-  let string moved ← fs.join(partes)
-  fs.touch(source)
-  fs.write_file(source, "alpha")
-  fs.copy(source, copy)
-  fs.rename(copy, moved)
-  print fs.read_file<string>(moved)
-  fs.delete(source)
-  fs.delete(moved)
-  fs.remove_tree(dir)
-}
-"#,
-    )
-    .expect("write entry");
-    let fixture_root = dir.join("workspace");
-
-    let mut host = BufferHost::with_argumenta(vec![fixture_root.to_string_lossy().into_owned()]);
-    let result = run_mir_for_faber(&Config::default(), &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "expected fs copy/rename bridge success, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.code, diag.issue()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(host.stdout_lines, vec!["alpha".to_owned()]);
-}
-
-#[test]
-fn package_mir_bridges_norma_fs_metadata_reports_length_and_path_kinds() {
-    let dir = test_temp_dir("package-mir-solum-byte_length");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "norma:fs" fs
-
-@ cli "tool"
-@ operand string root
-main args args {
-  mut list<string> partes ← [args.root, "nested"]
-  let string nested ← fs.join(partes)
-  fs.create_dir(nested)
-  partes ← [nested, "source.bin"]
-  let string source ← fs.join(partes)
-  fs.touch(source)
-  print fs.byte_length(source)
-  print fs.is_regular(source)
-  print fs.is_directory(nested)
-  fs.delete(source)
-  fs.remove_tree(nested)
-}
-"#,
-    )
-    .expect("write entry");
-    let fixture_root = dir.join("workspace");
-
-    let mut host = BufferHost::with_argumenta(vec![fixture_root.to_string_lossy().into_owned()]);
-    let result = run_mir_for_faber(&Config::default(), &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "expected fs byte_length/is_regular/is_directory bridge success, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.code, diag.issue()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        host.stdout_lines,
-        vec!["0".to_owned(), "true".to_owned(), "true".to_owned()]
-    );
-    assert!(!fixture_root.join("nested").exists());
-}
-
-#[test]
-fn package_mir_bridges_norma_fs_file_mode_operations() {
-    let dir = test_temp_dir("package-mir-solum-mode");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "norma:fs" fs
-
-@ cli "tool"
-@ operand string root
-main args args {
-  mut list<string> partes ← [args.root, "nested"]
-  let string nested ← fs.join(partes)
-  fs.create_dir(nested)
-  partes ← [nested, "target.bin"]
-  let string target ← fs.join(partes)
-  fs.touch(target)
-  fs.set_mode(target, 384)
-  print fs.mode(target)
-  fs.delete(target)
-  fs.remove_tree(nested)
-}
-"#,
-    )
-    .expect("write entry");
-    let fixture_root = dir.join("workspace");
-
-    let mut host = BufferHost::with_argumenta(vec![fixture_root.to_string_lossy().into_owned()]);
-    let result = run_mir_for_faber(&Config::default(), &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "expected fs mode bridge success, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.code, diag.issue()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(host.stdout_lines, vec!["384".to_owned()]);
-}
-
-#[test]
-fn package_mir_bridges_norma_fs_link_verbs() {
-    let dir = test_temp_dir("package-mir-solum-link");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "norma:fs" fs
-
-@ cli "tool"
-@ operand string root
-main args args {
-  mut list<string> partes ← [args.root, "nested"]
-  let string nested ← fs.join(partes)
-  fs.create_dir(nested)
-  partes ← [nested, "source.bin"]
-  let string source ← fs.join(partes)
-  partes ← [nested, "source-link"]
-  let string link ← fs.join(partes)
-  let list<b8> payload ← |41 42|
-  fs.write_bytes(source, payload)
-  fs.create_link(source, link)
-  print fs.is_symlink(link)
-  print fs.read_link(link)
-  fs.delete(link)
-  fs.delete(source)
-  fs.remove_tree(nested)
-}
-"#,
-    )
-    .expect("write entry");
-    let fixture_root = dir.join("workspace");
-    let source = fixture_root.join("nested").join("source.bin");
-
-    let mut host = BufferHost::with_argumenta(vec![fixture_root.to_string_lossy().into_owned()]);
-    let result = run_mir_for_faber(&Config::default(), &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "expected fs link bridge success, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.code, diag.issue()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        host.stdout_lines,
-        vec!["true".to_owned(), source.to_string_lossy().into_owned(),]
-    );
-    assert!(!fixture_root.join("nested").exists());
-}
-
-#[test]
-fn package_mir_bridges_norma_fs_write_bytes() {
-    let dir = test_temp_dir("package-mir-solum-write_bytes");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "norma:fs" fs
-
-@ cli "tool"
-@ operand string root
-main args args {
-  mut list<string> partes ← [args.root, "dir"]
-  let string dir ← fs.join(partes)
-  fs.create_dir(dir)
-  partes ← [dir, "data.bin"]
-  let string target ← fs.join(partes)
-  let list<b8> payload ← |41 42 43|
-  fs.write_bytes(target, payload)
-  print fs.byte_length(target)
-  fs.delete(target)
-  fs.remove_tree(dir)
-}
-"#,
-    )
-    .expect("write entry");
-    let fixture_root = dir.join("workspace");
-
-    let mut host = BufferHost::with_argumenta(vec![fixture_root.to_string_lossy().into_owned()]);
-    let result = run_mir_for_faber(&Config::default(), &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "expected fs write_bytes/octeti bridge success, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.code, diag.issue()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(host.stdout_lines, vec!["3".to_owned()]);
-    assert!(!fixture_root.join("dir").exists());
 }
 
 #[test]
@@ -3937,48 +3520,6 @@ fn run() args args {
 }
 
 #[test]
-fn package_mir_linking_executes_text_returning_local_import() {
-    let dir = test_temp_dir("package-mir-linking-text-remap");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "./thing" thing
-
-main {
-  print thing.label()
-}
-"#,
-    )
-    .expect("write entry");
-    fs::write(
-        dir.join("thing.fab"),
-        r#"
-@ public
-fn label() → string {
-  return "ok"
-}
-"#,
-    )
-    .expect("write module");
-
-    let mut host = BufferHost::default();
-    let result = run_mir_for_faber(&Config::default(), &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "expected text-returning local import to run, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.code, diag.issue()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(host.stdout_lines, vec!["ok".to_owned()]);
-}
-
-#[test]
 fn package_mir_manifest_imports_shared_text_helper_outside_source_root() {
     let fixture = coreutils_like_package("package-mir-shared-outside-source");
     fs::write(
@@ -4225,116 +3766,6 @@ fn identity(string word) → string {
             .map(|diag| (diag.code, diag.issue()))
             .collect::<Vec<_>>()
     );
-}
-
-#[test]
-fn package_mir_linking_executes_non_entry_local_call_chain() {
-    let dir = test_temp_dir("package-mir-linking-non-entry-chain");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "./service" Service
-
-main {
-  Service.run()
-}
-"#,
-    )
-    .expect("write entry");
-    fs::write(
-        dir.join("service.fab"),
-        r#"
-import from "./util" U
-
-@ public
-fn run() → void {
-  print U.adde(2, 3)
-}
-"#,
-    )
-    .expect("write service");
-    fs::write(
-        dir.join("util.fab"),
-        r"
-@ public
-fn adde(int left, int right) → int {
-  return left + right
-}
-",
-    )
-    .expect("write util");
-
-    let mut host = BufferHost::default();
-    let result = run_mir_for_faber(&Config::default(), &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "expected package MIR run success, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.code, diag.issue()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(host.stdout_lines, vec!["5".to_owned()]);
-}
-
-#[test]
-fn package_mir_linking_keeps_duplicate_file_stem_functions_path_scoped() {
-    let dir = test_temp_dir("package-mir-linking-duplicate-stems");
-    fs::create_dir_all(dir.join("a")).expect("create a");
-    fs::create_dir_all(dir.join("b")).expect("create b");
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "./a/util" A
-import from "./b/util" B
-
-main {
-  print A.label()
-  print B.label()
-}
-"#,
-    )
-    .expect("write entry");
-    fs::write(
-        dir.join("a").join("util.fab"),
-        r"
-@ public
-fn label() → int {
-  return 1
-}
-",
-    )
-    .expect("write a util");
-    fs::write(
-        dir.join("b").join("util.fab"),
-        r"
-@ public
-fn label() → int {
-  return 2
-}
-",
-    )
-    .expect("write b util");
-
-    let mut host = BufferHost::default();
-    let result = run_mir_for_faber(&Config::default(), &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "expected package MIR run success, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.code, diag.issue()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(host.stdout_lines, vec!["1".to_owned(), "2".to_owned()]);
 }
 
 #[test]
@@ -4889,9 +4320,9 @@ fn summa(tf32[2] x) → f32 {
     );
 }
 
-/// `faber build` of a `[device]` package always emits the Metal artifact, so a
-/// kernel Metal's requirement row refuses (a `u32` product of up to 64 bits,
-/// past the signed 64-bit carrier) stops the build by name before any emission.
+/// `faber build` of a `[device]` package requires Metal-compatible kernels, so
+/// a kernel Metal's requirement row refuses (a `u32` product of up to 64 bits,
+/// past the signed 64-bit carrier) stops the build by name before any records.
 #[cfg(feature = "device-runtime")]
 #[test]
 fn package_fmir_image_refuses_a_kernel_the_metal_row_refuses() {
@@ -10689,8 +10120,8 @@ locale = "en"
 
 @ kernel
 @ public
-fn linear<size M, size K, size N>(tensor<f32, [M, K]> x, tensor<f32, [K, N]> w, tensor<f32, [M, N]> b) → tensor<f32, [M, N]> {
-    return (x · w) + b
+fn square<size M, size N>(tensor<f32, [M, N]> x) → tensor<f32, [M, N]> {
+    return x ⊙ x
 }
 "#;
 
@@ -10703,9 +10134,7 @@ import from "./nn" nn
 
 fn main() → void {
     let _ x ← [[1.0, 2.0], [3.0, 4.0]] ↦ tensor<f32, [2, 2]>
-    let _ w ← [[1.0, 0.0], [0.0, 1.0]] ↦ tensor<f32, [2, 2]>
-    let _ b ← [[0.1, 0.1], [0.1, 0.1]] ↦ tensor<f32, [2, 2]>
-    let _ r ← nn.linear(x, w, b)
+    let _ r ← nn.square(x)
     print "ok"
 }
 "#;
@@ -10713,7 +10142,8 @@ fn main() → void {
 /// SGR-U2: `emit -t metal-text` on a `.fab` entry takes the merged-consumer
 /// lane — the same source the build branch compiles — instead of
 /// `radix-program::emit`, whose artifact plan has no `MirMetal` arm and reports
-/// the input as `package_target_unsupported`.
+/// the input as `package_target_unsupported`. The imported kernel prints as KIR
+/// Metal text, the form a Metal session compiles.
 #[cfg(feature = "mir-metal")]
 #[test]
 fn emit_metal_text_package_entry_emits_imported_kernel_msl() {
@@ -10830,8 +10260,8 @@ main {}
     let (config, _) = config_with_locale(Target::MirMetal, &entry, None, None).expect("config");
     let code = compile_package_metal_text(&config, &entry).expect("an i64 kernel emits");
     assert!(
-        code.contains("constant long* __restrict b0 [[buffer(0)]]"),
-        "{code}"
+        code.contains("device const long* b_b0 [[buffer(0)]]"),
+        "the KIR Metal text carries the i64 buffer in `long`:\n{code}"
     );
 }
 
@@ -13211,30 +12641,30 @@ main {
 // ---------------------------------------------------------------------------
 // R0 red artifact contract: FMIR text/binary artifact version
 //
-// FMIR version 11 is the clean-break schema for eligibility, mode identity,
-// and compiled device-function provenance.
+// FMIR version 12 is the clean-break schema for eligibility, mode identity,
+// compiled device-function provenance, and word-origin division routes.
 // ---------------------------------------------------------------------------
 
 fn rewrite_text_image_version(text: &str, version: u32) -> String {
     assert!(
-        text.contains("version = 11"),
-        "image text has no version 11 line:\n{text}"
+        text.contains("version = 12"),
+        "image text has no version 12 line:\n{text}"
     );
-    text.replacen("version = 11", &format!("version = {version}"), 1)
+    text.replacen("version = 12", &format!("version = {version}"), 1)
 }
 
 fn rewrite_binary_image_version(bytes: &mut [u8], version: u8) {
     assert_eq!(
         bytes.first(),
-        Some(&11),
-        "binary image must start with artifact version 11"
+        Some(&12),
+        "binary image must start with artifact version 12"
     );
     bytes[0] = version;
 }
 
 #[test]
-fn package_fmir_text_image_is_artifact_version_11() {
-    let dir = test_temp_dir("package-fmir-text-v11");
+fn package_fmir_text_image_is_artifact_version_12() {
+    let dir = test_temp_dir("package-fmir-text-v12");
     let entry = dir.join("main.fab");
     fs::write(&entry, "main { print \"v7\" }").expect("write entry");
 
@@ -13247,14 +12677,14 @@ fn package_fmir_text_image_is_artifact_version_11() {
     let image_text = fs::read_to_string(&image.image_path).expect("read image");
 
     assert!(
-        image_text.contains("version = 11"),
-        "fmir-text image must declare artifact version 11:\n{image_text}"
+        image_text.contains("version = 12"),
+        "fmir-text image must declare artifact version 12:\n{image_text}"
     );
 }
 
 #[test]
-fn package_fmir_image_is_artifact_version_11() {
-    let dir = test_temp_dir("package-fmir-v11");
+fn package_fmir_image_is_artifact_version_12() {
+    let dir = test_temp_dir("package-fmir-v12");
     let entry = dir.join("main.fab");
     fs::write(&entry, "main { print \"v7\" }").expect("write entry");
 
@@ -13268,8 +12698,8 @@ fn package_fmir_image_is_artifact_version_11() {
     let summary = fmir_image_test_summary(&bytes, &image.image_path).expect("summarize fmir image");
 
     assert_eq!(
-        summary.version, 11,
-        "fmir image must declare artifact version 11"
+        summary.version, 12,
+        "fmir image must declare artifact version 12"
     );
 }
 
@@ -13295,12 +12725,12 @@ fn package_fmir_text_image_rejects_version_2_images() {
 
     let mut host = BufferHost::default();
     let diagnostics = run_fmir_text_image_for_faber(&image, &mut host)
-        .expect_err("version-2 fmir-text images must fail closed under the version-11 schema");
+        .expect_err("version-2 fmir-text images must fail closed under the version-12 schema");
 
     assert!(diagnostics.iter().any(|diag| {
         diagnostic_has_issue(diag, "fmir_text_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "2")
-            && diagnostic_has_arg(diag, "expected", "11")
+            && diagnostic_has_arg(diag, "expected", "12")
     }));
     assert_eq!(host.stdout_lines, [] as [String; 0]);
 }
@@ -13332,7 +12762,7 @@ fn package_fmir_text_image_rejects_future_versions() {
     assert!(diagnostics.iter().any(|diag| {
         diagnostic_has_issue(diag, "fmir_text_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "999")
-            && diagnostic_has_arg(diag, "expected", "11")
+            && diagnostic_has_arg(diag, "expected", "12")
     }));
     assert_eq!(host.stdout_lines, [] as [String; 0]);
 }
@@ -13356,12 +12786,12 @@ fn package_fmir_image_rejects_version_2_images() {
 
     let mut host = BufferHost::default();
     let diagnostics = run_fmir_image_for_faber(&image, &mut host)
-        .expect_err("version-2 fmir images must fail closed under the version-11 schema");
+        .expect_err("version-2 fmir images must fail closed under the version-12 schema");
 
     assert!(diagnostics.iter().any(|diag| {
         diagnostic_has_issue(diag, "fmir_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "2")
-            && diagnostic_has_arg(diag, "expected", "11")
+            && diagnostic_has_arg(diag, "expected", "12")
     }));
     assert_eq!(host.stdout_lines, [] as [String; 0]);
 }
@@ -13390,7 +12820,7 @@ fn package_fmir_image_rejects_future_versions() {
     assert!(diagnostics.iter().any(|diag| {
         diagnostic_has_issue(diag, "fmir_image_version_unsupported")
             && diagnostic_has_arg(diag, "actual", "99")
-            && diagnostic_has_arg(diag, "expected", "11")
+            && diagnostic_has_arg(diag, "expected", "12")
     }));
     assert_eq!(host.stdout_lines, [] as [String; 0]);
 }
@@ -13779,91 +13209,6 @@ main {
     );
 }
 
-#[test]
-fn package_mir_executes_library_function_that_calls_nested_library() {
-    let dir = test_temp_dir("package-mir-nested-library-call");
-    let lib_root = dir.join("lib");
-    fs::create_dir_all(lib_root.join("testlib/src")).expect("create library");
-    fs::write(
-        lib_root.join("testlib/faber.toml"),
-        r#"[package]
-name = "testlib"
-version = "0.1.0"
-edition = "2026"
-
-[library]
-provider = "testlib"
-
-[paths]
-source = "src"
-
-[build]
-kind = "lib"
-target = "fmir"
-targets = ["fmir"]
-[reader]
-locale = "la"
-"#,
-    )
-    .expect("write library manifest");
-    fs::write(
-        lib_root.join("testlib/src/inner.fab"),
-        r#"+++
-locale = "la"
-+++
-@ interna
-functio dupla(numerus value) → numerus {
-    redde value * 2
-}
-"#,
-    )
-    .expect("write nested library module");
-    fs::write(
-        lib_root.join("testlib/src/outer.fab"),
-        r#"+++
-locale = "la"
-+++
-importa ex "testlib:inner" inner
-
-@ publica
-functio computa(numerus value) → numerus {
-    redde inner.dupla(value) + 1
-}
-"#,
-    )
-    .expect("write importing library module");
-
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"import from "testlib:outer" outer
-
-main {
-    print outer.computa(4)
-}
-"#,
-    )
-    .expect("write entry");
-
-    let config = Config::default()
-        .with_target(Target::MirFmirBinary)
-        .with_library_home(lib_root);
-    let mut host = BufferHost::default();
-    let result = run_mir_for_faber(&config, &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "nested library call should link and execute, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(host.stdout_lines, vec!["9".to_owned()]);
-}
-
 #[cfg(feature = "device")]
 #[test]
 fn package_mir_runs_library_imported_companion_with_sub_companion() {
@@ -14092,122 +13437,6 @@ fn project_layer(tensor<f32, [2, 2]> x, tensor<f32, [2, 3]> w, tensor<f32, [3]> 
             .collect::<Vec<_>>()
     );
     assert_eq!(host.stdout_lines, expected);
-}
-
-#[cfg(feature = "device")]
-#[test]
-fn package_mir_two_library_imports_with_nested_import_executes() {
-    // Mirrors the real gradus consumer shape: two imports, the first library
-    // itself importing a sibling module.
-    let dir = test_temp_dir("package-mir-two-libs");
-    let lib_root = dir.join("lib");
-    fs::create_dir_all(lib_root.join("testgrad/src")).expect("create library");
-    fs::write(
-        lib_root.join("testgrad/faber.toml"),
-        r#"[package]
-name = "testgrad"
-version = "0.1.0"
-edition = "2026"
-
-[library]
-provider = "testgrad"
-
-[paths]
-source = "src"
-
-[build]
-kind = "lib"
-target = "fmir"
-targets = ["fmir"]
-[reader]
-locale = "la"
-"#,
-    )
-    .expect("write library manifest");
-    fs::write(
-        lib_root.join("testgrad/src/gradient.fab"),
-        r#"+++
-locale = "la"
-+++
-importa ex "testgrad:tensor" tensor
-
-@ publica
-functio nil() → vacuum {
-    tacet
-}
-
-@ publica
-@ radix lane "air"
-@ radix backward "loss_backward"
-functio simple_loss(
-    tensor<f32, [2,2]> x,
-    tensor<f32, [2,2]> w
-) → f32 {
-    sit tensor<f32, [2,2]> product ← x ⊙ w
-    redde product.media()
-}
-"#,
-    )
-    .expect("write gradient module");
-    fs::write(
-        lib_root.join("testgrad/src/tensor.fab"),
-        r#"+++
-locale = "la"
-+++
-functio fill(f32 v) → f32 {
-    redde v
-}
-"#,
-    )
-    .expect("write tensor module");
-    fs::write(
-        lib_root.join("testgrad/src/math.fab"),
-        "+++\nlocale = \"la\"\n+++\nfixum f32 epsilon = 0.00001\n",
-    )
-    .expect("write math module");
-
-    let entry = dir.join("main.fab");
-    fs::write(
-        &entry,
-        r#"
-import from "testgrad:gradient" gradient
-import from "testgrad:math" math
-
-main {
-    let list<f32> data ← [1.0, 2.0, 3.0, 4.0]
-    let tensor<f32, [2,2]> x ← data ↦ tensor<f32, [2,2]>
-    let tensor<f32, [2,2]> w ← data ↦ tensor<f32, [2,2]>
-    let f32 loss ← gradient.simple_loss(x, w)
-    print loss
-    let f32 upstream ← 1.0
-    let _ grads ← gradient.loss_backward(x, w, gradient.nil(), upstream)
-    let [_, gw] ← grads
-    print gw
-}
-"#,
-    )
-    .expect("write entry");
-
-    let config = radix::module::driver::Config::default()
-        .with_target(radix::module::codegen::Target::MirFmirBinary)
-        .with_library_home(lib_root);
-    let mut host = BufferHost::default();
-    let result = run_mir_for_faber(&config, &entry, &mut host);
-
-    assert!(
-        result.is_ok(),
-        "two-library consumer should execute, got {:?}",
-        result
-            .err()
-            .unwrap_or_default()
-            .iter()
-            .map(|diag| (diag.code, diag.issue(), diag.args.clone()))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        host.stdout_lines,
-        vec!["7.5".to_owned(), "[0.25, 0.5, 0.75, 1.0]".to_owned()]
-    );
 }
 
 const WEB4_SPAN_SOURCE: &str = r"@ public

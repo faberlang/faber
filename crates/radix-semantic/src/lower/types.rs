@@ -431,13 +431,20 @@ impl Lowerer<'_> {
                             negative: *negative,
                         }
                     }
-                    RangeBoundExpr::Name { name, lifted, .. }
-                    | RangeBoundExpr::Affine { name, lifted, .. } => {
-                        radix_hir::HirRangeBound::Name {
-                            name: name.name,
-                            lifted: *lifted,
-                        }
-                    }
+                    RangeBoundExpr::Name { name, lifted, .. } => radix_hir::HirRangeBound::Name {
+                        name: name.name,
+                        lifted: *lifted,
+                    },
+                    RangeBoundExpr::Affine {
+                        name,
+                        lifted,
+                        offset,
+                        ..
+                    } => radix_hir::HirRangeBound::Affine {
+                        name: name.name,
+                        lifted: *lifted,
+                        offset: *offset,
+                    },
                 };
                 Some(radix_hir::HirTypeFormArg::Range(
                     radix_hir::HirRangeArgument {
@@ -1934,6 +1941,14 @@ impl Lowerer<'_> {
                 }
             },
             FiguraExpr::Lift(expr) => self.lower_figura_lift(expr),
+            FiguraExpr::Range(range) => {
+                let (min, max, inclusive) = crate::figura::resolve_shape_length_range(range)?;
+                Ok(self.types.intern_index(IndexExpr::LengthRange {
+                    min,
+                    max,
+                    inclusive,
+                }))
+            }
             FiguraExpr::Add(_, _) | FiguraExpr::Subtract(_, _) => {
                 self.lower_figura_affine_expr(figura)
             }

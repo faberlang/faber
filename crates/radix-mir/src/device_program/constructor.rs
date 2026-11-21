@@ -38,9 +38,9 @@ use crate::abi::{
 use crate::device::{MirCompanionMap, MirDeviceFunctionMetadataMap};
 use crate::device_plan_compiler::LibraryOperation;
 use crate::device_program_plans::{
-    elementwise_subchain_signature_for_emission, explicit_output_subchain_signature,
+    elementwise_only_subchain_signature, explicit_output_subchain_signature,
     is_transformer_recipe_op, kernel_plan_for_function, scan_plan,
-    subchain_has_runtime_shaped_buffer, subchain_signature_for_emission_with_source,
+    subchain_signature_for_emission_with_source,
     transformer_subchain_signature_for_emission_with_source,
 };
 use crate::device_semantics::{
@@ -48,7 +48,7 @@ use crate::device_semantics::{
     LaunchOrderDependency, LosslessMirCompanionEntry, ObservationFact, SemanticValue,
     SemanticValueId, SemanticValueOrigin, ValueBinding, ValueGeneration,
 };
-use crate::kernel_decomposition::decompose_kernel_function_with_options;
+use crate::kernel_decomposition::decompose_kernel_function_split;
 use crate::kernel_plan::CollectionKernelPlan;
 use crate::layout::MirTensorStorageLayout;
 use crate::static_shape_fold::{ShapeFoldError, fold_validated_device_program};
@@ -275,6 +275,8 @@ struct KernelBuild {
     launch: KernelLaunchPlan,
     /// Storage slots in binding/group order; builtin and extent resources are omitted.
     resources: Vec<ResourceBuild>,
+    /// The body, signature and subchain types this kernel was emitted from.
+    emission: super::types::KernelEmission,
 }
 
 /// The aggregate identity and independent resource-axis facts for one buffer.
@@ -558,6 +560,13 @@ pub struct DeviceProgramBuildOptions {
     /// writing a temporary the product reads. Only for a target whose matmul emitter and
     /// dispatcher honor `right_transposed`: today the unspanned MSL and NVVM images.
     pub resident_transposes: bool,
+    /// Give a matrix product or a row operation (softmax, causal softmax, RMS norm, layer norm) a
+    /// group of its own: the epilogue after it, and the computation before a product, become
+    /// separate elementwise kernels connected through the buffer the recipe writes
+    /// ([`crate::kernel_decomposition::decompose_kernel_function_split`]). Without it the fused
+    /// body is one kernel carrying the recipe's plan. Only for a target whose launch owns the bare
+    /// recipes (the KIR product and row recipes).
+    pub split_recipes: bool,
 }
 
 /// Construct with target-admitted optional plans; all validation laws of `build_device_program` apply.
@@ -578,6 +587,88 @@ pub fn build_device_program_with_options(
     device_function_metadata: &MirDeviceFunctionMetadataMap,
     options: &DeviceProgramBuildOptions,
 ) -> Result<(DeviceProgram, DeviceSemantics, u32), DeviceProgramBuildError> {
+    build_device_program_with_emissions(
+        validated,
+        interner,
+        companions,
+        training,
+        lifetime,
+        declared_steps,
+        device_function_metadata,
+        options,
+        None,
+    )
+    .map(|(program, semantics, steps, _)| (program, semantics, steps))
+}
+
+/// Construct the same image while observing each source kernel's construction window.
+///
+/// The observer is diagnostic only: it runs once per selected function, after all its units
+/// have been built. Shared shape folding, wiring, final validation, and backend emission are
+/// outside these windows. `None` reads no per-kernel clocks. Partial observations on failure
+/// do not describe a successful image.
+///
+/// # Errors
+/// Returns the same structured construction failures as [`build_device_program`].
+///
+/// # Panics
+/// Inherits the preconditions of [`build_device_program`]; an observer may itself panic.
+#[allow(clippy::too_many_arguments)]
+pub fn build_device_program_with_options_and_observer(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    companions: &MirCompanionMap,
+    training: Option<&DeviceTrainingFacts>,
+    lifetime: DeviceProgramLifetime,
+    declared_steps: u32,
+    device_function_metadata: &MirDeviceFunctionMetadataMap,
+    options: &DeviceProgramBuildOptions,
+    observer: Option<&mut dyn FnMut(MirFunctionId, std::time::Duration)>,
+) -> Result<(DeviceProgram, DeviceSemantics, u32), DeviceProgramBuildError> {
+    build_device_program_with_emissions(
+        validated,
+        interner,
+        companions,
+        training,
+        lifetime,
+        declared_steps,
+        device_function_metadata,
+        options,
+        observer,
+    )
+    .map(|(program, semantics, steps, _)| (program, semantics, steps))
+}
+
+/// As [`build_device_program_with_options_and_observer`], also returning each kernel's
+/// [`KernelEmission`](super::types::KernelEmission): index `i` is the body,
+/// signature and subchain types `kernels[i]` was emitted from, so a device
+/// lowering reads them instead of re-deriving the decomposition.
+///
+/// # Errors
+/// As [`build_device_program`].
+///
+/// # Panics
+/// As [`build_device_program`]; an observer may itself panic.
+#[allow(clippy::too_many_arguments)]
+pub fn build_device_program_with_emissions(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    companions: &MirCompanionMap,
+    training: Option<&DeviceTrainingFacts>,
+    lifetime: DeviceProgramLifetime,
+    declared_steps: u32,
+    device_function_metadata: &MirDeviceFunctionMetadataMap,
+    options: &DeviceProgramBuildOptions,
+    mut observer: Option<&mut dyn FnMut(MirFunctionId, std::time::Duration)>,
+) -> Result<
+    (
+        DeviceProgram,
+        DeviceSemantics,
+        u32,
+        Vec<super::types::KernelEmission>,
+    ),
+    DeviceProgramBuildError,
+> {
     let program = validated.program();
     // Host-launched synthetic closures: the physical launch fact is a
     // remaining direct call edge from a host-side (non-device-stage) caller.
@@ -664,6 +755,7 @@ pub fn build_device_program_with_options(
             DeviceProgram::new(lifetime),
             DeviceSemantics::default(),
             effective_steps,
+            Vec::new(),
         ));
     }
 
@@ -714,11 +806,16 @@ pub fn build_device_program_with_options(
         wiring,
     );
     builder.resident_transposes = options.resident_transposes;
+    builder.split_recipes = options.split_recipes;
     for function_id in &ordered_ids {
         let function = folded
             .function_by_id(*function_id)
             .expect("selected function ids came from the validated MIR");
+        let started = observer.as_ref().map(|_| std::time::Instant::now());
         builder.build_function(function, *options)?;
+        if let (Some(observer), Some(started)) = (observer.as_mut(), started) {
+            observer(*function_id, started.elapsed());
+        }
     }
 
     // A known result slot sharing host storage with any parameter slot is treated as consumed.
@@ -968,7 +1065,12 @@ pub fn build_device_program_with_options(
             other => DeviceProgramBuildError::Program(other),
         })?;
 
-    Ok((device_program, semantics, effective_steps))
+    let emissions = builder
+        .builds
+        .iter()
+        .map(|build| build.emission.clone())
+        .collect();
+    Ok((device_program, semantics, effective_steps, emissions))
 }
 
 // ---------------------------------------------------------------------------
@@ -1001,12 +1103,18 @@ struct KernelBuilder<'a> {
     /// Companion gradient buffers registered so far, keyed by source `DefId` and full-result
     /// tuple slot. Consumers built too early have no explicit alias to consult.
     gradient_buffers: BTreeMap<(u32, u32), BufferId>,
+    /// The buffer each kernel source local was first bound to, by whichever join resolved it.
+    /// Later slots of the same local in the same function join this buffer.
+    local_buffers: BTreeMap<(MirFunctionId, MirLocalId), BufferId>,
     /// Unified identities in first-allocation order, retained when launch order changes.
     buffers: Vec<ProgramBuffer>,
     /// Starts at 1 and saturates at `u32::MAX`; duplicate identities are not reusable capacity.
     next_buffer_id: u32,
     /// Whole-function/child rows in build order; the final launch vector may use another order.
     builds: Vec<KernelBuild>,
+    /// The type table of the decomposition being emitted, recorded in each
+    /// subchain's emission; `None` on the whole-function path.
+    subchain_types: Option<radix_types::TypeTableSnapshot>,
     /// Enable legacy cross-kernel name/type/shape joins when training facts or device-resident
     /// companions are present. Such joins lack host-value evidence and can conflate unrelated
     /// same-named values. Otherwise names join only within a source function, and cross-kernel
@@ -1017,6 +1125,8 @@ struct KernelBuilder<'a> {
     /// Fold a resident transpose into its product's launch (`MatMulPlan::right_transposed`);
     /// set only for a consumer whose matmul body reads the right operand out-major.
     resident_transposes: bool,
+    /// Give a product or row operation its own group (`DeviceProgramBuildOptions::split_recipes`).
+    split_recipes: bool,
 }
 
 impl<'a> KernelBuilder<'a> {
@@ -1066,13 +1176,16 @@ impl<'a> KernelBuilder<'a> {
             gradient_links,
             companion_gradient_slots,
             gradient_buffers: BTreeMap::new(),
+            local_buffers: BTreeMap::new(),
             buffers: Vec::new(),
             next_buffer_id: 1,
             builds: Vec::new(),
+            subchain_types: None,
             cross_kernel_name_join: training.is_some()
                 || companions.iter().any(|entry| entry.device_resident),
             wiring,
             resident_transposes: false,
+            split_recipes: false,
         }
     }
 
@@ -1119,6 +1232,18 @@ impl<'a> KernelBuilder<'a> {
             && !crate::kernel_decomposition::requires_static_expansion(function)
             && let Ok(plan) = kernel_plan_for_function(function, signature, self.validation)
             && (options.shared_input_gemv || !matches!(plan, Some(CollectionKernelPlan::SharedInputGemv(_))))
+            // A product or row operation fused with other computation is not one whole kernel
+            // when recipes are split: its groups are the kernels.
+            && !(matches!(
+                plan,
+                Some(
+                    CollectionKernelPlan::TiledMatMul(_)
+                        | CollectionKernelPlan::RowSoftmax(_)
+                        | CollectionKernelPlan::CausalMaskedSoftmax(_)
+                        | CollectionKernelPlan::RmsNormalization(_)
+                        | CollectionKernelPlan::LayerNormalization(_)
+                )
+            ) && self.splits_recipes(function))
         {
             let plan = match plan {
                 Some(plan) => plan,
@@ -1173,11 +1298,12 @@ impl<'a> KernelBuilder<'a> {
         {
             return Err(error);
         }
-        let decomposition = decompose_kernel_function_with_options(
+        let decomposition = decompose_kernel_function_split(
             function,
             self.validation,
             crate::abi::DEFAULT_STORAGE_BUFFER_LIMIT,
             self.resident_transposes,
+            self.splits_recipes(function),
         )
         .map_err(|error| DeviceProgramBuildError::Decomposition {
             function: function.id,
@@ -1207,6 +1333,7 @@ impl<'a> KernelBuilder<'a> {
         let mut subchain_types = TypeTable::from_snapshot(self.validation.types.snapshot())
             .map_err(|error| DeviceProgramBuildError::SubchainTypes { detail: error })?;
         decomposition.intern_output_tuple_types(function, &mut subchain_types);
+        self.subchain_types = Some(subchain_types.snapshot());
         let subchain_validation = self.validation.with_types(&subchain_types);
 
         // The decomposed path records each subchain output slot's buffer id
@@ -1214,14 +1341,16 @@ impl<'a> KernelBuilder<'a> {
         // so companion gradient registration can resolve the original full-result field
         // producers after all subchains are emitted.
         let mut subchain_output_buffer_ids: BTreeMap<(usize, u32), BufferId> = BTreeMap::new();
-        self.emit_decomposition_subchains(
+        let emitted = self.emit_decomposition_subchains(
             function,
             &decomposition,
             &subchain_validation,
             &base_entry,
             &return_tuple_locals,
             &mut subchain_output_buffer_ids,
-        )?;
+        );
+        self.subchain_types = None;
+        emitted?;
 
         self.record_subchain_gradient_buffers(
             function,
@@ -1229,6 +1358,166 @@ impl<'a> KernelBuilder<'a> {
             &subchain_output_buffer_ids,
         );
         Ok(())
+    }
+
+    /// Whether `function` is built with its products and row operations split from the
+    /// computation around them: the option is on, the split grouping differs from the plain one,
+    /// and every group of it has an emission signature. A body whose split groups the ABI cannot
+    /// express keeps its fused grouping. An elementwise group that broadcasts (a scalar tail
+    /// `fill(z, dy / n)`) and one that stores into an explicit output parameter both have
+    /// signatures, so neither keeps a body fused.
+    fn splits_recipes(&self, function: &MirFunction) -> bool {
+        if !self.split_recipes {
+            return false;
+        }
+        let limit = crate::abi::DEFAULT_STORAGE_BUFFER_LIMIT;
+        let (Ok(plain), Ok(split)) = (
+            decompose_kernel_function_split(
+                function,
+                self.validation,
+                limit,
+                self.resident_transposes,
+                false,
+            ),
+            decompose_kernel_function_split(
+                function,
+                self.validation,
+                limit,
+                self.resident_transposes,
+                true,
+            ),
+        ) else {
+            return false;
+        };
+        if split.subchains.len() == plain.subchains.len() {
+            return false;
+        }
+        let Ok(mut types) = TypeTable::from_snapshot(self.validation.types.snapshot()) else {
+            return false;
+        };
+        split.intern_output_tuple_types(function, &mut types);
+        let validation = self.validation.with_types(&types);
+        let source = split.source_function(function);
+        split
+            .subchains
+            .iter()
+            .enumerate()
+            .all(|(index, subchain)| {
+                let synthetic =
+                    split.subchain_function(source, index, validation.types.as_table());
+                self.subchain_signature(source, &synthetic, subchain, &validation)
+                    .is_ok()
+            })
+    }
+
+    /// The emission signature of one decomposition subchain: the explicit output parameter's
+    /// indexed-view ABI, the recipe's contract-shaped one, or the elementwise ABI. It reads only
+    /// the subchain's own synthetic body and the shared tables, never the builder's buffers.
+    ///
+    /// # Errors
+    /// The first contract or ABI refusal.
+    fn subchain_signature(
+        &self,
+        function: &MirFunction,
+        synthetic: &MirFunction,
+        subchain: &crate::kernel_decomposition::KernelSubchain,
+        subchain_validation: &crate::MirValidationContext<'_>,
+    ) -> Result<MirKernelSignature, DeviceProgramBuildError> {
+        let contract =
+            collection_op_contract(synthetic, subchain_validation).map_err(|error| {
+                DeviceProgramBuildError::KernelPlan {
+                    function: function.id,
+                    detail: error.message,
+                }
+            })?;
+        // The subchain that stores into the source's explicit output
+        // parameter is the indexed-view kernel the source is: its output
+        // IS that parameter, never a recipe result local.
+        let explicit_signature = subchain
+            .output_param
+            .map(|output_param| {
+                explicit_output_subchain_signature(
+                    synthetic,
+                    output_param,
+                    subchain_validation,
+                    self.interner,
+                )
+            })
+            .transpose()
+            .map_err(|error| DeviceProgramBuildError::KernelAbi {
+                function: function.id,
+                detail: error.message,
+            })?;
+        let signature = match (explicit_signature, &contract) {
+            (Some(signature), _) => signature,
+            (None, Some(contract)) => subchain_signature_for_emission_with_source(
+                synthetic,
+                contract,
+                subchain_validation,
+                &subchain.outputs,
+                Some(function),
+            )
+            .map_err(|error| DeviceProgramBuildError::KernelAbi {
+                function: function.id,
+                detail: error.message,
+            })?,
+            (None, None) => {
+                // Transformer recipes without a `CollectionOpContract` use the specialized
+                // signature builder for their recipe resources and data-flow inputs.
+                // Elementwise subchains instead select between full-ABI synthesis for
+                // literal dimensions and a runtime-aware signature. Source locals remain
+                // the common identity for producer and consumer buffers.
+                if let Some(op) = transformer_recipe_op(synthetic) {
+                    transformer_subchain_signature_for_emission_with_source(
+                        synthetic,
+                        op,
+                        subchain_validation,
+                        &subchain.outputs,
+                        Some(function),
+                    )
+                    .map_err(|error| {
+                        DeviceProgramBuildError::KernelAbi {
+                            function: function.id,
+                            detail: error.message,
+                        }
+                    })?
+                } else {
+                    // Elementwise-only subchain: a literal-dim surface
+                    // takes the full-ABI synthesis. A run-time-shaped
+                    // surface cannot (the ABI sizes every buffer with
+                    // the literal-only device-view element count), so it
+                    // takes the runtime-aware elementwise emission
+                    // signature, which binds the
+                    // `RUNTIME_SHAPED_ELEMENT_COUNT` marker instead.
+                    // The SOURCE function rides both seam calls so
+                    // cross-kernel unification sees one shape per local.
+                    let mut signature = elementwise_only_subchain_signature(
+                        synthetic,
+                        subchain_validation,
+                        self.interner,
+                        &subchain.outputs,
+                        // Only a consumer that splits recipes lowers broadcasting groups.
+                        self.split_recipes,
+                    )
+                    .map_err(|detail| DeviceProgramBuildError::KernelAbi {
+                        function: function.id,
+                        detail,
+                    })?;
+                    // A plain return carries no param identity, so the
+                    // ABI leaves the output slot's source local unset —
+                    // stamp the subchain's declared output local so the
+                    // (function, local) join wires the producing child's
+                    // product to the consuming subchain's input.
+                    if signature.output.source_local.is_none()
+                        && let Some(&output_local) = subchain.outputs.first()
+                    {
+                        signature.output.source_local = Some(output_local);
+                    }
+                    signature
+                }
+            }
+        };
+        Ok(signature)
     }
 
     /// Resolve each subchain's emission signature in dependency order and append its kernel.
@@ -1252,115 +1541,8 @@ impl<'a> KernelBuilder<'a> {
                 subchain_index,
                 subchain_validation.types.as_table(),
             );
-            let contract =
-                collection_op_contract(&synthetic, subchain_validation).map_err(|error| {
-                    DeviceProgramBuildError::KernelPlan {
-                        function: function.id,
-                        detail: error.message,
-                    }
-                })?;
-            // The subchain that stores into the source's explicit output
-            // parameter is the indexed-view kernel the source is: its output
-            // IS that parameter, never a recipe result local.
-            let explicit_signature = subchain
-                .output_param
-                .map(|output_param| {
-                    explicit_output_subchain_signature(
-                        &synthetic,
-                        output_param,
-                        subchain_validation,
-                        self.interner,
-                    )
-                })
-                .transpose()
-                .map_err(|error| DeviceProgramBuildError::KernelAbi {
-                    function: function.id,
-                    detail: error.message,
-                })?;
-            let signature = match (explicit_signature, &contract) {
-                (Some(signature), _) => signature,
-                (None, Some(contract)) => subchain_signature_for_emission_with_source(
-                    &synthetic,
-                    contract,
-                    subchain_validation,
-                    &subchain.outputs,
-                    Some(function),
-                )
-                .map_err(|error| DeviceProgramBuildError::KernelAbi {
-                    function: function.id,
-                    detail: error.message,
-                })?,
-                (None, None) => {
-                    // Transformer recipes without a `CollectionOpContract` use the specialized
-                    // signature builder for their recipe resources and data-flow inputs.
-                    // Elementwise subchains instead select between full-ABI synthesis for
-                    // literal dimensions and a runtime-aware signature. Source locals remain
-                    // the common identity for producer and consumer buffers.
-                    if let Some(op) = transformer_recipe_op(&synthetic) {
-                        transformer_subchain_signature_for_emission_with_source(
-                            &synthetic,
-                            op,
-                            subchain_validation,
-                            &subchain.outputs,
-                            Some(function),
-                        )
-                        .map_err(|error| {
-                            DeviceProgramBuildError::KernelAbi {
-                                function: function.id,
-                                detail: error.message,
-                            }
-                        })?
-                    } else {
-                        // Elementwise-only subchain: a literal-dim surface
-                        // takes the full-ABI synthesis. A run-time-shaped
-                        // surface cannot (the ABI sizes every buffer with
-                        // the literal-only device-view element count), so it
-                        // takes the runtime-aware elementwise emission
-                        // signature, which binds the
-                        // `RUNTIME_SHAPED_ELEMENT_COUNT` marker instead.
-                        // The SOURCE function rides both seam calls so
-                        // cross-kernel unification sees one shape per local.
-                        let mut signature = if subchain_has_runtime_shaped_buffer(
-                            &synthetic,
-                            &subchain.outputs,
-                            subchain_validation,
-                        ) {
-                            elementwise_subchain_signature_for_emission(
-                                &synthetic,
-                                subchain_validation,
-                                &subchain.outputs,
-                            )
-                            .map_err(|error| {
-                                DeviceProgramBuildError::KernelAbi {
-                                    function: function.id,
-                                    detail: error.message,
-                                }
-                            })?
-                        } else {
-                            MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
-                                &synthetic,
-                                subchain_validation,
-                                self.interner,
-                            )
-                            .map_err(|error| DeviceProgramBuildError::KernelAbi {
-                                function: function.id,
-                                detail: error.message,
-                            })?
-                        };
-                        // A plain return carries no param identity, so the
-                        // ABI leaves the output slot's source local unset —
-                        // stamp the subchain's declared output local so the
-                        // (function, local) join wires the producing child's
-                        // product to the consuming subchain's input.
-                        if signature.output.source_local.is_none()
-                            && let Some(&output_local) = subchain.outputs.first()
-                        {
-                            signature.output.source_local = Some(output_local);
-                        }
-                        signature
-                    }
-                }
-            };
+            let signature =
+                self.subchain_signature(function, &synthetic, subchain, subchain_validation)?;
             let entry = if decomposition.subchains.len() == 1 {
                 base_entry.to_owned()
             } else {
@@ -1580,6 +1762,9 @@ impl<'a> KernelBuilder<'a> {
                 reads: resource.access == MirKernelResourceAccess::Read,
                 cross_kernel: false,
             };
+            let local_buffer = resource
+                .source_local
+                .and_then(|local| self.local_buffers.get(&(kernel_source.id, local)).copied());
             // Explicit alias facts precede compatibility-based joins. Role compatibility is
             // only an access guard, not evidence that two logical values share storage.
             let buffer_id = if let Some(alias) = alias_param {
@@ -1597,20 +1782,15 @@ impl<'a> KernelBuilder<'a> {
                 alias
             } else if let Some(entry) = self.buffers.iter_mut().find(|entry| {
                 // Forward-save identity: when the slot carries a source
-                // local, the (function, local) origin fact joins the
-                // producing and consuming decomposition subchains even when
-                // the role-based fallback names differ. The role guard keeps
-                // the join honest exactly as it guards the name+shape wiring.
-                let same_local_identity = resource.source_local.is_some_and(|local| {
-                    matches!(
-                        entry.origin,
-                        SemanticValueOrigin::MirLocal {
-                            function: origin_function,
-                            local: origin_local,
-                        } if origin_function == kernel_source.id && origin_local == local.0
-                    )
-                });
-                same_local_identity && unify_roles(entry.role, role)
+                // local, the buffer an earlier slot of this function bound
+                // that local to joins the producing and consuming
+                // decomposition subchains even when the role-based fallback
+                // names differ. The binding is recorded for every resolution
+                // path, so a local first joined to another function's buffer
+                // by name still keeps one buffer across its units. The role
+                // guard keeps the join honest exactly as it guards the
+                // name+shape wiring.
+                local_buffer == Some(entry.id) && unify_roles(entry.role, role)
             }) {
                 merge_slot_facts(entry, role, resource, shape.as_deref(), is_param_input);
                 entry.id
@@ -1685,6 +1865,11 @@ impl<'a> KernelBuilder<'a> {
                 });
                 id
             };
+            if let Some(local) = resource.source_local {
+                self.local_buffers
+                    .entry((kernel_source.id, local))
+                    .or_insert(buffer_id);
+            }
             if is_param_input && let Some(local) = resource.source_local {
                 param_buffer_by_local.insert(local, buffer_id);
             }
@@ -1739,6 +1924,11 @@ impl<'a> KernelBuilder<'a> {
             plan,
             launch,
             resources,
+            emission: super::types::KernelEmission {
+                function: synthetic.clone(),
+                signature: signature.clone(),
+                types: self.subchain_types.clone(),
+            },
         });
         Ok(())
     }

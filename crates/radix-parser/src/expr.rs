@@ -1030,14 +1030,22 @@ impl Parser {
 
         while self.check_keyword_ident(TokenKind::Vel) {
             self.advance();
+            // `vel singula v` reaches one level in: each none cell becomes `v`.
+            let op = if self.is_keyword_key("singula") {
+                self.advance();
+                BinOp::CoalesceEach
+            } else {
+                BinOp::Coalesce
+            };
             let right = self.parse_vel_rhs()?;
-            left = self.binary_expr(start, left, BinOp::Coalesce, right)?;
+            left = self.binary_expr(start, left, op, right)?;
         }
 
         Ok(left)
     }
 
-    /// `RHS` of `vel`: a unary value, or an interval constructor `lo‥hi` / `lo…hi`.
+    /// `RHS` of `vel`, and a reduction's source: a unary value, or an interval constructor
+    /// `lo‥hi` / `lo…hi`.
     ///
     /// Interval bounds stay unary-tight so broad bound expressions require
     /// parentheses: `maybeRange vel (lo + 1‥hi - 1)`.
@@ -2181,13 +2189,10 @@ impl Parser {
         matches!(self.peek().kind, TokenKind::Ident(sym) if self.keyword_claim_key(sym) == Some(key))
     }
 
-    /// Parse `reducta via Op ex source` and its optional reduction clauses.
+    /// Parse `reducta via Op ex source` and its remaining optional clauses.
     ///
-    /// The cursor is on the already-claimed head. `apud` clauses, group key,
-    /// `thread` name, binder/body, and identity are retained for semantic checking;
-    /// this does not evaluate the reduction or validate source shape. Absent
-    /// clauses use empty vectors or `None`. With no body the mutability field is
-    /// immutable and does not describe the source's actual access posture.
+    /// coordinate binders, group key, `thread` name, and binder/body are retained for
+    /// semantic checking; this does not evaluate the reduction or validate source shape.
     /// A barred loop-source context must not consume the loop's binder as a body.
     /// Missing introducers and unknown operators return named parse errors.
     fn parse_reducta_expr(&mut self) -> Result<Expr, ParseError> {
@@ -2217,7 +2222,10 @@ impl Parser {
         // Captured before the source parses (see `parse_sort_expr`): a loop
         // head's `fixum name {` binder is not this expression's body.
         let body_barred = self.sort_body_barred_at == Some(self.expression_contexts);
-        let mut source = self.parse_expression()?;
+        // The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or
+        // a written range with operand bounds. A following operator, including `vel`, applies to
+        // the reduction's result, so `reducta via summa ex xs + 1` is `(… ex xs) + 1`.
+        let source = self.parse_vel_rhs()?;
         let apud = if self.eat_keyword_ident(TokenKind::Apud) {
             self.parse_apud_clause()?
         } else {
@@ -2228,8 +2236,8 @@ impl Parser {
             let group = if self.check(&TokenKind::LBracket) {
                 self.parse_primary()?
             } else {
-                // GRAMMAR: group_key := unary. Stopping above `vel` leaves
-                // the reduction's optional identity for `reducta_identity`.
+                // GRAMMAR: group_key := unary. A trailing `vel` is not
+                // part of the key: it coalesces the reduction's result.
                 self.parse_unary_inner()?
             };
             Some(Box::new(group))
@@ -2252,27 +2260,9 @@ impl Parser {
         } else {
             (AstMutability::Immutable, None, None)
         };
-        let mut identity = if self.eat_keyword_ident(TokenKind::Vel) {
-            Some(Box::new(self.parse_expression()?))
-        } else {
-            None
-        };
-        // Source parsing already claims tight `vel` as coalescing. With no
-        // intervening body/group/apud clauses, reinterpret that outermost node
-        // as the reduction's identity instead of defaulting its input source.
-        if identity.is_none()
-            && body.is_none()
-            && group.is_none()
-            && apud.is_empty()
-            && let ExprKind::Binary(BinaryExpr {
-                op: BinOp::Coalesce,
-                lhs,
-                rhs,
-            }) = source.kind
-        {
-            source = *lhs;
-            identity = Some(rhs);
-        }
+        // A following `vel` is the ordinary coalesce operator on the reduction's result,
+        // parsed by the caller; the reduction owns no identity slot.
+        let identity = None;
         Ok(Expr {
             id: self.next_id(),
             kind: ExprKind::Reducta(Box::new(ReductaExpr {
@@ -2920,6 +2910,7 @@ impl Parser {
                 {
                     constructor
                 } else if self.check(&TokenKind::LBrace)
+                    && !self.empty_brace_starts_loop_body()
                     && self.looks_like_typed_constructor_fields()
                 {
                     let type_span = ident.span;
@@ -3613,7 +3604,7 @@ impl Parser {
     /// of the type grammar. Duplicate parameter names are not checked here.
     fn parse_clausura_param(&mut self) -> Result<ClausuraParam, ParseError> {
         let param_start = self.current_span();
-        let ty = self.parse_type()?;
+        let ty = self.parse_type_before_name()?;
         let name = if self.check(&TokenKind::Question) {
             let span = self.advance().span;
             Ident {
@@ -3917,6 +3908,7 @@ impl Parser {
                 | TokenKind::FloatText { .. }
                 | TokenKind::MathAtom(_)
                 | TokenKind::String(_)
+                | TokenKind::LParen
                 | TokenKind::LBracket
         ) && !matches!(
             self.peek_at(2).kind,
@@ -4317,6 +4309,14 @@ impl Parser {
         matches!(self.peek().kind, TokenKind::LBrace)
             && matches!(self.peek_at(1).kind, TokenKind::String(_))
             && matches!(self.peek_at(2).kind, TokenKind::Colon)
+    }
+
+    /// Empty braces after an iteration source introduce its body, not an empty
+    /// typed constructor. Parentheses preserve an empty constructor in that slot.
+    fn empty_brace_starts_loop_body(&self) -> bool {
+        self.itera_source_and_barred_at == Some(self.expression_contexts)
+            && self.check(&TokenKind::LBrace)
+            && self.peek_at(1).kind == TokenKind::RBrace
     }
 
     /// Apply field-list lookahead at the current brace, without consuming it.

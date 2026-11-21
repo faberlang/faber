@@ -862,9 +862,9 @@ impl Lowerer<'_> {
     /// nominal type. The class generic row encloses member and implemented-contract lowering.
     /// Field defaults use compile-time initializer lowering regardless of field modifier;
     /// member trivia and authored field types are recorded on the presentation sidecar.
-    /// The `annotatio` marker is omitted from item annotations because contract collection has
-    /// already consumed it. Other class annotations lower directly, without item-level
-    /// authored annotation-type capture. Empty member lists remain empty HIR collections here.
+    /// The `annotatio` marker lowers to its target-only record, kept so source re-emission
+    /// can write it back; contract collection has already consumed it. Other class annotations
+    /// lower directly, without item-level authored annotation-type capture. Empty member lists remain empty HIR collections here.
     /// Fields and methods retain source order within their separate rows, not a combined
     /// interleaving; trivia ownership uses their individual definition IDs.
     ///
@@ -894,7 +894,9 @@ impl Lowerer<'_> {
         );
         let mut annotations = Vec::new();
         for annotation in &stmt.annotations {
-            if !self.annotation_ast_family_is(annotation, "annotatio") {
+            if self.annotation_ast_family_is(annotation, "annotatio") {
+                annotations.push(self.lower_annotatio_marker(annotation));
+            } else {
                 annotations.push(self.lower_annotation(annotation));
             }
         }

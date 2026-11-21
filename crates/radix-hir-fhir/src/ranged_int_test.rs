@@ -61,6 +61,16 @@ fn the_wire_schema_version_moved_with_the_new_type_variant() {
 }
 
 #[test]
+fn the_wire_schema_version_covers_authored_affine_range_bounds() {
+    const {
+        assert!(
+            crate::artifact::SCHEMA_VERSION >= 74,
+            "HirRangeBound::Affine is part of the serialized authored type form from schema 74"
+        );
+    }
+}
+
+#[test]
 fn a_ranged_type_round_trips_through_the_msgpack_envelope() {
     // The envelope has no 128-bit integer: the ends of a range travel as two
     // 64-bit halves, including a u64 range past `i64::MAX` and a negative end.

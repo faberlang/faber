@@ -162,6 +162,7 @@ fn norma_modules_pass_faber_check_individually() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn norma_sink_collector_operator_matches_method_on_runner() {
     let dir = tempfile::tempdir().expect("create the aliased Collector probe directory");
@@ -169,7 +170,7 @@ fn norma_sink_collector_operator_matches_method_on_runner() {
     fs::write(&probe, ALIASED_COLLECTOR_OPERATOR_PROBE).expect("write the aliased Collector probe");
 
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["run", "--device", "reference"])
+        .args(["run", "--device", "interpreter"])
         .arg(&probe)
         .stdin(Stdio::null())
         .output()
@@ -187,6 +188,7 @@ fn norma_sink_collector_operator_matches_method_on_runner() {
     );
 }
 
+#[cfg(feature = "interpreter")]
 /// Run the `norma:sink` Collector exemplar end to end. The module-level check
 /// above only parses and checks `sink.fab`; this proves the class it declares
 /// collects, reads back and copies what it was given.
@@ -197,7 +199,7 @@ fn norma_sink_collector_collects_reads_and_copies() {
     fs::write(&probe, COLLECTOR_PROBE).expect("write the Collector probe");
 
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["run", "--device", "reference"])
+        .args(["run", "--device", "interpreter"])
         .arg(&probe)
         .stdin(Stdio::null())
         .output()

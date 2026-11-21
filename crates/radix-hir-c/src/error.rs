@@ -48,7 +48,11 @@ pub(crate) fn constant_cycle(cycle: &str) -> CodegenError {
     }
 }
 
-/// Build a C-target rejection with a human-readable description and named diagnostic facts.
+/// Build a C-target error with a human-readable description and named diagnostic facts.
+///
+/// This is for errors that are not feature refusals: broken invariants, internal consistency
+/// checks, malformed input and type mismatches. A feature refusal uses `impossible` or
+/// `not_yet`, which build the same value.
 ///
 /// `construct` should identify the unsupported form or missing prerequisite without relying on
 /// localized message text. It is copied into both the message and the `construct` argument;
@@ -67,4 +71,21 @@ pub(crate) fn unsupported(construct: &str) -> CodegenError {
             DiagnosticArg::new("target", "c"),
         ],
     }
+}
+
+/// A feature this crate will never support (language rule, target or ABI limit, or operator
+/// ruling).
+///
+/// Builds exactly the value `unsupported` builds. Each call site states which rule applies.
+#[must_use]
+pub(crate) fn impossible(construct: &str) -> CodegenError {
+    unsupported(construct)
+}
+
+/// A valid feature this crate has not implemented yet.
+///
+/// Builds exactly the value `unsupported` builds.
+#[must_use]
+pub(crate) fn not_yet(construct: &str) -> CodegenError {
+    unsupported(construct)
 }

@@ -1,5 +1,6 @@
 //! Subprocess checks for the FHIR package surface (`faber build --target
 //! fhir`, portable default, capability rows, clean-room run).
+#![cfg(feature = "hir-fhir")]
 
 use std::fs;
 use std::io::Read;
@@ -130,6 +131,7 @@ entry = "main.fab"
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn run_fhir_package_loads_and_runs_in_process() {
     let package = temp_dir("fhir-run");
@@ -152,7 +154,7 @@ entry = "main.fab"
     let (stdout, stderr, ok) = run_faber(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         package.to_str().expect("utf8 package path"),
     ]);
     assert!(ok, "fhir run failed:\n{stderr}");
@@ -162,6 +164,7 @@ entry = "main.fab"
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 #[ignore = "clean-room gate: scrubs PATH and spawns faber; run in periodic end-to-end coverage"]
 fn portable_default_init_check_build_run_clean_room() {
@@ -191,7 +194,7 @@ fn portable_default_init_check_build_run_clean_room() {
     );
 
     let (run_stdout, stderr, ok) =
-        run_faber_clean_room(&["run", "--device", "reference", package_str]);
+        run_faber_clean_room(&["run", "--device", "interpreter", package_str]);
     assert!(ok, "clean-room run failed:\n{stderr}");
     assert_eq!(
         run_stdout, "Hello, world!\n",

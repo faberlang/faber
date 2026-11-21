@@ -11,6 +11,7 @@ locale = "en"
 
 +++ faber
 import from "./io" const report
+
 import from "./io" io
 
 fn run((string) → void sink) → void {

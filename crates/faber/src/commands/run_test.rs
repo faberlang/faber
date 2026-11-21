@@ -47,6 +47,7 @@ fn run_args(path: PathBuf, device: Option<DeviceChoice>) -> RunArgs {
         threads: None,
         partitions: None,
         safe: false,
+        deterministic: false,
         stats: false,
         stats_file: None,
         shuffle_seed: None,
@@ -262,9 +263,9 @@ fn route_selection_reference_flag_selects_the_reference_route() {
     let dir = temp_dir("device-reference-cli");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
-    let args = run_args(dir.to_path_buf(), Some(DeviceChoice::Reference));
+    let args = run_args(dir.to_path_buf(), Some(DeviceChoice::Interpreter));
     let selection = resolve_route_selection(&args, &dir).expect("reference resolves");
-    assert_eq!(selection, DeviceSelection::Reference);
+    assert_eq!(selection, DeviceSelection::Interpreter);
     // Same route semantics as `cpu` today.
     assert_eq!(
         selection.kernel_lowering(),
@@ -277,11 +278,11 @@ fn route_selection_reference_flag_selects_the_reference_route() {
 
     let manifest_dir = temp_dir("device-reference-manifest");
     std::fs::write(manifest_dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
-    write_manifest(&manifest_dir, Some("reference"));
+    write_manifest(&manifest_dir, Some("interpreter"));
     let manifest_args = run_args(manifest_dir.to_path_buf(), None);
     assert_eq!(
         resolve_route_selection(&manifest_args, &manifest_dir).expect("manifest reference"),
-        DeviceSelection::Reference
+        DeviceSelection::Interpreter
     );
 }
 
@@ -389,13 +390,13 @@ fn route_selection_allows_stats_with_auto_or_absent_device() {
         DeviceSelection::Cpu
     );
 
-    // `reference` is the same interpreted route.
-    let mut reference_args = run_args(dir.to_path_buf(), Some(DeviceChoice::Reference));
+    // `interpreter` is the same interpreted route.
+    let mut reference_args = run_args(dir.to_path_buf(), Some(DeviceChoice::Interpreter));
     reference_args.stats = true;
     assert_eq!(
         resolve_route_selection(&reference_args, &dir)
             .expect("reference keeps the interpreted route"),
-        DeviceSelection::Reference
+        DeviceSelection::Interpreter
     );
 }
 
@@ -406,14 +407,14 @@ fn run_threads_requires_the_cpu_route() {
     let dir = temp_dir("threads-requires-cpu");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
-    let mut args = run_args(dir.to_path_buf(), Some(DeviceChoice::Reference));
+    let mut args = run_args(dir.to_path_buf(), Some(DeviceChoice::Interpreter));
     args.threads = Some(2);
     let err =
         resolve_route_selection(&args, &dir).expect_err("threads with reference must fail closed");
     assert_eq!(err.issue(), Some("E_THREADS_REQUIRES_CPU"));
     assert!(
         err.args
-            .contains(&DiagnosticArg::new("device", "reference"))
+            .contains(&DiagnosticArg::new("device", "interpreter"))
     );
 }
 
@@ -437,14 +438,14 @@ fn run_partitions_requires_the_cpu_route() {
     let dir = temp_dir("partitions-requires-cpu");
     std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
     write_manifest(&dir, None);
-    let mut args = run_args(dir.to_path_buf(), Some(DeviceChoice::Reference));
+    let mut args = run_args(dir.to_path_buf(), Some(DeviceChoice::Interpreter));
     args.partitions = Some(2);
     let err = resolve_route_selection(&args, &dir)
         .expect_err("partitions with reference must fail closed");
     assert_eq!(err.issue(), Some("E_PARTITIONS_REQUIRES_CPU"));
     assert!(
         err.args
-            .contains(&DiagnosticArg::new("device", "reference"))
+            .contains(&DiagnosticArg::new("device", "interpreter"))
     );
 }
 
@@ -491,6 +492,42 @@ fn run_partitions_pass_on_the_cuda_route_and_still_refuse_auto() {
 }
 
 #[test]
+fn route_selection_reads_amd_from_the_manifest_and_the_cli() {
+    let dir = temp_dir("device-amd-selection");
+    std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
+    write_manifest(&dir, Some("amd"));
+    let args = run_args(dir.to_path_buf(), None);
+    assert_eq!(
+        resolve_route_selection(&args, &dir).expect("manifest amd"),
+        DeviceSelection::Amd
+    );
+    write_manifest(&dir, Some("cuda"));
+    let args = run_args(dir.to_path_buf(), Some(DeviceChoice::Amd));
+    assert_eq!(
+        resolve_route_selection(&args, &dir).expect("the CLI flag wins"),
+        DeviceSelection::Amd
+    );
+}
+
+#[test]
+fn run_partitions_on_amd_accept_one_and_refuse_more_by_name() {
+    let dir = temp_dir("partitions-amd-route");
+    std::fs::write(dir.join("main.fab"), "incipit {\n}\n").expect("write entry");
+    write_manifest(&dir, None);
+    let mut args = run_args(dir.to_path_buf(), Some(DeviceChoice::Amd));
+    args.partitions = Some(1);
+    assert_eq!(
+        resolve_route_selection(&args, &dir).expect("one partition is the whole device"),
+        DeviceSelection::Amd
+    );
+    args.partitions = Some(2);
+    let err = resolve_route_selection(&args, &dir).expect_err("amd spanning is not built");
+    assert_eq!(err.issue(), Some("E_AMD_PARTITIONS"));
+    assert!(err.args.contains(&DiagnosticArg::new("device", "amd")));
+    assert!(err.args.contains(&DiagnosticArg::new("partitions", "2")));
+}
+
+#[test]
 fn run_emitted_host_target_accepts_threads_and_ignored_partitions() {
     let parsed = <crate::cli::Cli as clap::Parser>::try_parse_from([
         "faber",
@@ -523,7 +560,7 @@ fn emitted_target_reference_device_refuses_threads_by_issue_name() {
     std::fs::write(&source, "main { print 1 }\n").expect("write entry");
     let output = run_faber_binary(
         &dir,
-        &["--target", "ts", "--device", "reference", "--threads", "2"],
+        &["--target", "ts", "--device", "interpreter", "--threads", "2"],
     );
     assert!(!output.status.success(), "reference plus threads must fail");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -639,7 +676,7 @@ main {
         serde_json::from_slice(&std::fs::read(&file).expect("read stats file"))
             .expect("stats-file JSON");
 
-    // `--shuffle-seed` is an interpreter-only option: without `--device reference` the run is
+    // `--shuffle-seed` is an interpreter-only option: without `--device interpreter` the run is
     // refused before any kernel launches, never measured on the interpreter.
     let interpreted = run_faber_binary(
         dir.path(),
@@ -740,7 +777,7 @@ fn run_reports_engine_for_explicit_clif_and_reference_routes() {
         String::from_utf8_lossy(&default_jit.stderr)
     );
 
-    let runner = run_faber_binary(&entry, &["--device", "reference"]);
+    let runner = run_faber_binary(&entry, &["--device", "interpreter"]);
     assert!(
         runner.status.success(),
         "{}",
@@ -749,7 +786,7 @@ fn run_reports_engine_for_explicit_clif_and_reference_routes() {
     assert!(
         String::from_utf8_lossy(&runner.stderr)
             .lines()
-            .any(|line| line == "engine: runner (explicit reference)"),
+            .any(|line| line == "engine: interpreter"),
         "reference route line is explicit: {}",
         String::from_utf8_lossy(&runner.stderr)
     );
@@ -958,7 +995,10 @@ fn the_safe_flag_lowers_kernels_to_the_default_tier() {
         None,
         None,
         radix::module::driver::DeviceMode::Explicit,
-        false,
+        KernelSwitches {
+            safe: false,
+            deterministic: false,
+        },
     )
     .expect("config")
     .0;
@@ -968,7 +1008,10 @@ fn the_safe_flag_lowers_kernels_to_the_default_tier() {
         None,
         None,
         radix::module::driver::DeviceMode::Explicit,
-        true,
+        KernelSwitches {
+            safe: true,
+            deterministic: false,
+        },
     )
     .expect("config")
     .0;
@@ -983,7 +1026,10 @@ fn the_manifest_device_safe_key_lowers_kernels_to_the_default_tier() {
         None,
         None,
         radix::module::driver::DeviceMode::Explicit,
-        false,
+        KernelSwitches {
+            safe: false,
+            deterministic: false,
+        },
     )
     .expect("config")
     .0;
@@ -995,7 +1041,10 @@ fn the_manifest_device_safe_key_lowers_kernels_to_the_default_tier() {
         None,
         None,
         radix::module::driver::DeviceMode::Explicit,
-        false,
+        KernelSwitches {
+            safe: false,
+            deterministic: false,
+        },
     )
     .expect("config")
     .0;
@@ -1011,11 +1060,38 @@ fn the_safe_flag_can_only_lower_a_tier_never_raise_one() {
         None,
         None,
         radix::module::driver::DeviceMode::Explicit,
-        true,
+        KernelSwitches {
+            safe: true,
+            deterministic: false,
+        },
     )
     .expect("config")
     .0;
     assert!(config.deny_kernel_tiers);
+}
+
+#[test]
+fn the_deterministic_flag_and_manifest_key_make_kernels_deterministic() {
+    let off = safe_package("deterministic-off", "");
+    let switches = |deterministic| KernelSwitches {
+        safe: false,
+        deterministic,
+    };
+    let config = |dir: &std::path::Path, deterministic| {
+        script_package_config(
+            dir,
+            None,
+            None,
+            radix::module::driver::DeviceMode::Explicit,
+            switches(deterministic),
+        )
+        .expect("config")
+        .0
+    };
+    assert!(!config(&off, false).deterministic_kernels);
+    assert!(config(&off, true).deterministic_kernels);
+    let on = safe_package("deterministic-manifest", "[device]\ndeterministic = true\n");
+    assert!(config(&on, false).deterministic_kernels);
 }
 
 // ── run dispatch: the package-MIR runner with a selection ────────────────
@@ -1057,7 +1133,10 @@ fn run_single_file_under(
         None,
         None,
         radix::module::driver::DeviceMode::Explicit,
-        false,
+        KernelSwitches {
+            safe: false,
+            deterministic: false,
+        },
     )
     .expect("single-file config")
     .0;
@@ -1319,7 +1398,7 @@ main {
     )
     .expect("write record-tensor fixture");
 
-    let (result, stdout) = run_single_file_under(&entry, DeviceSelection::Reference, Vec::new());
+    let (result, stdout) = run_single_file_under(&entry, DeviceSelection::Interpreter, Vec::new());
     assert!(result.is_ok(), "reference run failed: {result:?}");
     assert_eq!(stdout, vec!["4.5".to_owned(), "7.5".to_owned()]);
 }
@@ -1384,7 +1463,7 @@ fn device_mode_source_commands_reject_required_helpers_before_execution() {
                 ]);
             }
             if command == "run" {
-                argv.push("--device=reference".to_owned());
+                argv.push("--device=interpreter".to_owned());
             }
             let output = Command::new(std::env::current_exe().expect("test executable"))
                 .args([
@@ -1433,9 +1512,18 @@ fn device_mode_source_run_config_retains_selected_policy() {
             radix::module::driver::DeviceMode::Explicit,
             radix::module::driver::DeviceMode::Eligible,
         ] {
-            let config = script_package_config(input, None, None, mode, false)
-                .expect("source config")
-                .0;
+            let config = script_package_config(
+                input,
+                None,
+                None,
+                mode,
+                KernelSwitches {
+                    safe: false,
+                    deterministic: false,
+                },
+            )
+            .expect("source config")
+            .0;
             assert_eq!(config.device_mode, mode);
         }
     }
@@ -1465,7 +1553,7 @@ mod default_engine_fallback_tests {
     #[test]
     fn the_reference_device_is_the_oracle_and_names_no_fallback() {
         let (_dir, path) = plain_file("oracle", "main { print 1 }\n");
-        let mut args = run_args(path.clone(), Some(DeviceChoice::Reference));
+        let mut args = run_args(path.clone(), Some(DeviceChoice::Interpreter));
         assert_eq!(interpreter_reason(&args, &path), None);
         // The oracle stays quiet even when other interpreter-only options ride along.
         args.stats = true;
@@ -1501,8 +1589,12 @@ mod default_engine_fallback_tests {
         assert_eq!(refused.status.code(), Some(69), "{refused:?}");
         assert!(refused.stdout.is_empty(), "the program never ran");
         let stderr = String::from_utf8_lossy(&refused.stderr);
-        assert!(stderr.contains("ENGINE001"), "{stderr}");
-        assert!(stderr.contains("runtime call Sermo"), "{stderr}");
+        assert!(
+            stderr
+                .lines()
+                .any(|line| line.starts_with("error[ENGINE001:refused]")),
+            "{stderr}"
+        );
 
         let reason = HostFallback::JitDeclined("test decline detail".to_owned());
         let diagnostic = faber_cli::engine_route::host_interpreter_diagnostic(&reason);
@@ -1515,7 +1607,7 @@ mod default_engine_fallback_tests {
         // Reference guidance is the renderer's contract; code, issue and detail identify
         // this refusal independently of the diagnostic wording.
 
-        let reference = run_faber_binary(&path, &["--device", "reference"]);
+        let reference = run_faber_binary(&path, &["--device", "interpreter"]);
         assert_eq!(reference.status.code(), Some(0), "{reference:?}");
         assert_eq!(reference.stdout, b"salve\n1\nvale\n");
     }
@@ -1548,6 +1640,50 @@ mod default_engine_fallback_tests {
     }
 
     #[test]
+    fn package_runner_traps_print_their_shared_one_line_text() {
+        let package = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../corpus/norma/trap-messages/math-shift-overflow");
+        let output = run_faber_binary(&package, &["--device", "interpreter"]);
+        assert_eq!(output.status.code(), Some(70));
+        let trap_lines = String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .filter(|line| !line.starts_with("engine:"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        assert_eq!(trap_lines, ["error: numerus overflow"]);
+    }
+
+    #[test]
+    fn package_runner_traps_use_the_shared_one_line_text() {
+        let diagnostics = [
+            Diagnostic::error("numerus overflow")
+                .with_code("PKG001")
+                .with_arg("exit_status", "70"),
+            Diagnostic::error("list range 0‥9 outside 0‥3")
+                .with_code("PKG001")
+                .with_arg("exit_status", "70"),
+        ];
+        assert_eq!(
+            runner_trap_lines(&diagnostics),
+            Some(vec![
+                "error: numerus overflow".to_owned(),
+                "error: list range 0‥9 outside 0‥3".to_owned(),
+            ])
+        );
+    }
+
+    #[test]
+    fn aborts_and_non_trap_package_diagnostics_keep_their_renderer() {
+        let abort = Diagnostic::error("abort: assertion failed")
+            .with_code("PKG001")
+            .with_arg("exit_status", "70");
+        assert_eq!(runner_trap_lines(&[abort]), None);
+
+        let ordinary = Diagnostic::error("invalid manifest").with_code("PKG001");
+        assert_eq!(runner_trap_lines(&[ordinary]), None);
+    }
+
+    #[test]
     fn a_route_error_and_a_test_only_file_are_left_to_the_interpreter_to_report() {
         let (_path_dir, path) = plain_file("route-error", "main { print 1 }\n");
         let mut args = run_args(path.clone(), Some(DeviceChoice::Metal));
@@ -1566,4 +1702,24 @@ mod default_engine_fallback_tests {
             None
         );
     }
+}
+
+#[test]
+fn amd_is_a_device_choice_on_the_command_line() {
+    use clap::Parser;
+    let cli = crate::cli::Cli::try_parse_from(["faber", "run", "--device", "amd", "."])
+        .expect("faber run accepts --device amd");
+    let Some(crate::cli::Command::Run(args)) = cli.command else {
+        panic!("not a run command");
+    };
+    assert_eq!(args.device, Some(DeviceChoice::Amd));
+    assert_eq!(DeviceChoice::Amd.spelling(), "amd");
+    assert_eq!(DeviceChoice::Amd.run_target_spelling(), Some("llvm-text"));
+    assert_eq!(
+        DeviceChoice::from_spelling(DeviceChoice::Amd.spelling()),
+        Some(DeviceChoice::Amd)
+    );
+    // `faber check --device amd` reaches the advice path too.
+    crate::cli::Cli::try_parse_from(["faber", "check", "--device", "amd", "."])
+        .expect("faber check accepts --device amd");
 }

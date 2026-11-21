@@ -7,8 +7,8 @@ JSON writer, plus the producer for the columns this repository can measure
 itself.
 
 A column is measurable here when its backend ships in this repository. Today
-that is `faber` (the HIR application lane's Faber source emitter) and `runner`
-(the MIR lane's in-process runner); `crates/radix/examples/compat_measure.rs`
+that is `faber` (the HIR application lane's Faber source emitter) and `interpreter`
+(the MIR lane's in-process interpreter); `crates/radix/examples/compat_measure.rs`
 produces their verdicts. The other columns need backends this repository does
 not ship; a checkout that builds them measures them with its own producer.
 
@@ -39,14 +39,14 @@ MIR_TARGETS = [
     "wgsl-text",
     "sexp-struct",
     "sexp",
-    "runner",
+    "interpreter",
 ]
 ALL_TARGETS = HIR_TARGETS + MIR_TARGETS
 LANE_OF = {**{t: "hir" for t in HIR_TARGETS}, **{t: "mir" for t in MIR_TARGETS}}
 
 # Columns whose backends ship in this repository, so any checkout can measure
 # them. Every other column is measured only where its backend is built.
-PUBLIC_TARGETS = ["faber", "runner"]
+PUBLIC_TARGETS = ["faber", "interpreter"]
 
 GENERATED_BY = "scripta/emit-compat-json.py"
 

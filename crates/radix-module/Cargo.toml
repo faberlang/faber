@@ -56,8 +56,12 @@ radix-hir-faber = { path = "../radix-hir-faber", optional = true }
 radix-mir = { path = "../radix-mir", optional = true }
 radix-mir-lower = { path = "../radix-mir-lower", optional = true }
 radix-mir-clif = { path = "../radix-mir-clif", optional = true }
+# Build-time `praefixum` evaluation runs the lowered MIR on the Cranelift JIT in this process,
+# so the compiler links the CLIF runtime beside the backend (`mir-clif`).
+faber-host-clif = { path = "../../runtime/clif", optional = true }
 radix-abi = { path = "../radix-abi" }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
+radix-mir-interpreter = { path = "../radix-mir-interpreter", optional = true }
 radix-parser = { path = "../radix-parser" }
 radix-diagnostics = { path = "../radix-diagnostics" }
 radix-lexer = { path = "../radix-lexer" }
@@ -81,18 +85,21 @@ tempfile = { version = "3", optional = true }
 radix-hygiene = { path = "../radix-hygiene" }
 tempfile = "3"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 metal = "0.33"
 
 [features]
 default = ["full-targets"]
-full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "runner"]
+full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "interpreter"]
 hir-faber = ["dep:radix-hir-faber", "radix-target/hir-faber"]
 hir-fhir = ["mir-core", "dep:radix-hir-fhir", "radix-target/hir-fhir", "radix-semantic/hir-fhir"]
 mir-fmir = ["mir-core"]
-mir-clif = ["mir-core", "dep:radix-mir-clif", "radix-target/mir-clif"]
+mir-clif = ["mir-core", "dep:radix-mir-clif", "dep:faber-host-clif", "radix-target/mir-clif"]
 mir-core = ["dep:radix-mir", "dep:radix-mir-lower"]
-runner = ["mir-core"]
+interpreter = ["mir-core", "dep:radix-mir-interpreter"]
 test-support = ["dep:tempfile"]
 hir-c = ["dep:radix-hir-c", "radix-target/hir-c"]
 

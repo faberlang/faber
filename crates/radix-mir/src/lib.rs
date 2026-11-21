@@ -10,7 +10,7 @@
 //! (cost, parity, readiness) that record what each target supports.
 //!
 //! It deliberately does not own HIR→MIR lowering (`radix-mir-lower`),
-//! execution (`radix-mir-runner`), portable images (`radix-mir-fmir`), or
+//! execution (`radix-mir-interpreter`), portable images (`radix-mir-fmir`), or
 //! target text emission (`radix-mir-wgsl`, `radix-mir-metal`, `radix-mir-llvm`,
 //! `radix-mir-clif`); those crates consume the model defined here. The
 //! `radix` façade package re-exports part of this surface for library
@@ -47,6 +47,7 @@ pub mod dump;
 pub mod elementwise_plan;
 /// The exact float summation law shared by the interpreter and native backends.
 mod float_sum;
+pub mod generator_frame;
 pub mod generic;
 pub mod gradient;
 pub mod host_partition;
@@ -95,6 +96,8 @@ mod device_copy_into_test;
 mod figura;
 #[cfg(test)]
 mod function_index_test;
+#[cfg(test)]
+mod generator_frame_test;
 #[cfg(test)]
 mod inf_test;
 #[cfg(test)]
@@ -187,8 +190,8 @@ pub use device::{
 pub use device_program::{
     Binding, BufferId, BufferIdentity, BufferLifetime, BufferRegistry, BufferRole, BufferVersion,
     DataFlowPair, DeviceProgram, DeviceProgramError, DeviceProgramLifetime, DeviceResource,
-    KernelLaunchPlan, KernelUnit, LaunchId, LaunchUnit, ObservationCadence, RegistryBuffer,
-    RegistryVersion, ResultBuffer,
+    KernelEmission, KernelLaunchPlan, KernelUnit, LaunchId, LaunchUnit, ObservationCadence,
+    RegistryBuffer, RegistryVersion, ResultBuffer,
 };
 // Launch descriptors and executor-plan mapping for device programs.
 pub use device_program_plans::{
@@ -228,6 +231,7 @@ pub use inference_blocker_matrix::{
 // Fusion-group decomposition of multi-recipe kernel bodies.
 pub use kernel_decomposition::{
     KernelDecomposition, KernelSubchain, decompose_kernel_function,
+    decompose_kernel_function_matching, decompose_kernel_function_split,
     decompose_kernel_function_with_limit, decompose_kernel_function_with_options,
 };
 // Collection kernel plans: matmul, reduction, quantized, transpose recipes.

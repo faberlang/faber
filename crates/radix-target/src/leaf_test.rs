@@ -136,6 +136,23 @@ fn supported_leaves_typescript_is_stdio_only() {
 }
 
 #[test]
+fn python_emitter_refuses_filesystem_and_process_effects_by_contract() {
+    // The Python HIR target emits a source subset without a native effect-route
+    // runtime. Keep the case's two host effects outside its declared capability until that
+    // runtime exists; Python's standard library alone is not a Faber leaf implementation.
+    for (route, leaf) in [
+        ("solum:lege", Leaf::Fs),
+        ("processus:identitas", Leaf::Process),
+    ] {
+        assert_eq!(Leaf::from_route(route), Some(leaf));
+        assert!(
+            !Target::HirPython.supports_leaf(leaf),
+            "python must refuse {route} until its effect runtime serves the route"
+        );
+    }
+}
+
+#[test]
 fn supported_leaves_other_emit_targets_refuse_every_leaf() {
     for target in Target::ALL {
         if matches!(

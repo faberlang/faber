@@ -56,13 +56,16 @@ fn reader_locale_example_root(locale: &str) -> PathBuf {
 
 /// Target for the reader-locale input-shape rejection tests. The rejection happens before any
 /// target-specific work, so it holds for every target; the test names a target the build has
-/// (the generated-Rust default where the full build carries it, otherwise `c`) so that a public
-/// build reaches the shape check instead of refusing the target first (`target_not_in_this_build`).
+/// (generated Rust when `hir-rust` is enabled, else `c` when only `hir-c` is, else the default
+/// `clif`) so that a public build reaches the shape check instead of refusing the target first
+/// (`target_not_in_this_build`).
 fn reader_locale_reject_target() -> &'static str {
     if cfg!(feature = "hir-rust") {
         "rust"
-    } else {
+    } else if cfg!(feature = "hir-c") {
         "c"
+    } else {
+        "clif"
     }
 }
 
@@ -315,6 +318,7 @@ fn emit_reflection_prints_wgsl_sidecar_json() {
     assert!(stdout.contains(r#""entry_name": "scala""#), "{stdout}");
 }
 
+#[cfg(feature = "hir-faber")]
 #[test]
 fn emit_faber_target_routes_to_canonical_faber_output() {
     let output = run_faber_emit_faber_stdin("main {\n  print \"ok\"\n}\n");
@@ -663,6 +667,7 @@ fn emit_reader_locale_rejects_multiple_direct_inputs() {
     );
 }
 
+#[cfg(feature = "hir-faber")]
 #[test]
 fn emit_faber_target_localizes_reader_locale() {
     // Phase 2: `faber emit -t faber --locale=<X>` emits localized Faber
@@ -719,6 +724,63 @@ fn tensor_fragment_package_emit_failures_name_their_issue() {
         assert!(
             !stderr.contains("error[PKG001]:"),
             "`faber emit -t {target}` rendered an issue-less PKG001 header:\n{stderr}"
+        );
+    }
+}
+
+#[cfg(all(feature = "hir-rust", feature = "hir-go"))]
+#[test]
+fn warning_only_single_file_emit_succeeds_on_rust_and_go() {
+    const SOURCE: &str = "fn unused() → int { return 1 }\nmain { print 0 }\n";
+    let dir = temp_dir("warning-only-single-file-emit");
+    let input = dir.join("warning.fab");
+    fs::write(&input, SOURCE).expect("write warning-only source");
+    let path = input.to_str().expect("source path");
+
+    for target in ["rust", "go"] {
+        let (stdout, stderr, ok) = run_faber_emit(&["emit", "-t", target, path]);
+        assert!(
+            ok,
+            "faber emit -t {target} should accept warnings: {stderr}"
+        );
+        assert!(
+            !stdout.is_empty(),
+            "faber emit -t {target} produced no output"
+        );
+        // ALLOW_DIAGNOSTIC_RENDER_TEXT: subprocess CLI stderr renderer contract.
+        assert!(
+            stderr.contains("WARN003"),
+            "warning should remain visible: {stderr}"
+        );
+    }
+}
+
+#[cfg(all(feature = "hir-rust", feature = "hir-go"))]
+#[test]
+fn in_process_single_file_emit_keeps_warning_without_failing() {
+    use radix::module::codegen::Target;
+
+    const SOURCE: &str = "fn unused() → int { return 1 }\nmain { print 0 }\n";
+    let dir = temp_dir("warning-only-in-process-emit");
+    let input = dir.join("warning.fab");
+    fs::write(&input, SOURCE).expect("write warning-only source");
+    let inputs = vec![input.to_string_lossy().into_owned()];
+
+    for target in [Target::HirRust, Target::HirGo] {
+        let result = radix::services::compile_cli_input(&inputs, false, target);
+        assert!(
+            result.success(),
+            "{target} emission failed: {:?}",
+            result.diagnostics
+        );
+        assert!(result.output.is_some(), "{target} returned no output");
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| { diagnostic.code == Some("WARN003") && !diagnostic.is_error() }),
+            "{target} should retain its unused-function warning: {:?}",
+            result.diagnostics
         );
     }
 }

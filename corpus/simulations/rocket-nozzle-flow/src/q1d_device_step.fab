@@ -226,7 +226,7 @@ kernel commit_candidate<size N, size L>(tensor<i32, [L]> status_log, i32 k, tens
     let i32 accepted ← 0 ∷ i32
     let i32 halt_default ← 1 ∷ i32
     for from density at [cell] thread lane let unused {
-        if status_log.get([k]) ⊥ halt_default ≡ accepted {
+        if (status_log.get([k]) ⊥ halt_default) ≡ accepted {
             density[[cell]] ← candidate_density[[cell]]
             momentum_x[[cell]] ← candidate_momentum[[cell]]
             total_energy[[cell]] ← candidate_energy[[cell]]
@@ -793,8 +793,8 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
         if not initial_snapshot_pending and result.accepted_dt.length() ≻ 0 {
             let f64 next_event ← minimum_f64(options.horizon, minimum_f64(next_diagnostic_time, next_snapshot_time))
             let f64 remaining ← next_event - time
-            let f64 last_dt ← (result.accepted_dt[result.accepted_dt.length() - 1] ↦ f64)
-            let int event_steps ← (remaining / last_dt) ↦ int via Floor ⊥ 0
+            let f64 last_dt ← result.accepted_dt[result.accepted_dt.length() - 1] ↦ f64
+            let int event_steps ← remaining / last_dt ↦ int via Floor ⊥ 0
             let int step_allowance ← minimum_int(options.max_steps - accepted_steps, options.segment_steps - segment_steps)
             let int stride_steps ← minimum_int(minimum_int(event_steps, step_allowance), 512)
             if stride_steps ≥ 1 {
@@ -802,7 +802,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                 q1d_step.copy_component(momentum_x, mut stride_backup_momentum)
                 q1d_step.copy_component(total_energy, mut stride_backup_energy)
                 stride_pending(mut stride_status_log, stride_steps ↦ i32 ⊥ 0)
-                for range 0‥stride_steps let k {
+                for range 0 ‥ stride_steps let k {
                     device_fields.spatial_operator_flow(density, momentum_x, total_energy, center_x, face_x, face_area, cell_volume, gamma, stagnation_pressure, stagnation_density, back_pressure, order, mut cell_pressure, mut current_mass_flux, mut current_momentum_flux, mut current_energy_flux, mut current_density_rhs, mut current_momentum_rhs, mut current_energy_rhs, mut stride_boundary_summary, mut stride_inlet_validity, mut stride_outlet_validity, mut stride_left_face_x, mut stride_right_face_x, mut stride_rho_left, mut stride_velocity_left, mut stride_pressure_left, mut stride_rho_right, mut stride_velocity_right, mut stride_pressure_right, mut stride_inlet_density, mut stride_inlet_momentum, mut stride_inlet_energy, mut stride_outlet_density, mut stride_outlet_momentum, mut stride_outlet_energy, mut stride_density_left, mut stride_momentum_left, mut stride_energy_left, mut stride_density_right, mut stride_momentum_right, mut stride_energy_right)
                     momentum_source_partials(cell_pressure, face_area, mut source_partials)
                     sum_momentum_source(source_partials, mut source_start)
@@ -830,7 +830,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                     device_fields.boundary_validity_summary(inlet_validity, outlet_validity, mut endpoint_validity)
                     step_verdict(stride_stage_maximum, bad_maximum, stride_boundary_summary, endpoint_validity, dt_lane, k ↦ i32 ⊥ 0, mut stride_dt_log, mut stride_status_log)
                     commit_candidate(stride_status_log, k ↦ i32 ⊥ 0, candidate_density, candidate_momentum, candidate_energy, mut density, mut momentum_x, mut total_energy)
-                    gather_flux_pair(current_mass_flux, (k * 14) ↦ f32, mut stride_diagnostics)
+                    gather_flux_pair(current_mass_flux, k * 14 ↦ f32, mut stride_diagnostics)
                     gather_flux_pair(current_momentum_flux, (k * 14 + 2) ↦ f32, mut stride_diagnostics)
                     gather_flux_pair(current_energy_flux, (k * 14 + 4) ↦ f32, mut stride_diagnostics)
                     gather_flux_pair(stage_mass_flux, (k * 14 + 6) ↦ f32, mut stride_diagnostics)
@@ -852,7 +852,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                     if logged_status[replay_steps] ≢ 0 {
                         break
                     }
-                    let f64 dt_value ← (logged_dt[replay_steps] ↦ f64)
+                    let f64 dt_value ← logged_dt[replay_steps] ↦ f64
                     let f64 step_remaining ← next_event - stride_clock
                     if not finite_f64(step_remaining) or step_remaining ≤ dt_value {
                         stride_crossed ← true
@@ -866,10 +866,10 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                     q1d_step.copy_component(stride_backup_momentum, mut momentum_x)
                     q1d_step.copy_component(stride_backup_energy, mut total_energy)
                 }
-                for range 0‥replay_steps let i {
+                for range 0 ‥ replay_steps let i {
                     result.accepted_dt.append(logged_dt[i])
                     result.retry_counts.append(0)
-                    for range 0‥14 let slot {
+                    for range 0 ‥ 14 let slot {
                         result.boundary_diagnostics.append(logged_flux[i * 14 + slot])
                     }
                 }
@@ -964,6 +964,9 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                 q1d_time.reduce_maximum(radius_partials, mut maximum_radius)
                 q1d_time.make_dt(maximum_radius, options.cfl, mut dt_lane)
                 mut f32 active_dt ← dt_lane[[0]]
+                mut bool event_clipped ← false
+                mut f64 clipped_event_time ← 0.0
+                mut f32 clipped_event_dt ← 0.0
                 if not finite_positive_f32(active_dt) {
                     batch_issue ← "q1d_device_step.invalid_cfl_timestep"
                     failed ← true
@@ -980,7 +983,10 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                     }
                     else {
                         if remaining ≤ (active_dt ↦ f64) {
-                            active_dt ← clip_remaining_f32(remaining)
+                            event_clipped ← true
+                            clipped_event_time ← next_event_time
+                            clipped_event_dt ← clip_remaining_f32(remaining)
+                            active_dt ← clipped_event_dt
                         }
                         if not finite_positive_f32(active_dt) {
                             batch_issue ← "q1d_device_step.clipped_timestep_not_positive"
@@ -1087,7 +1093,13 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                                             }
                                             elif decision.action ≡ "accept" {
                                                 let f64 next_time ← time + (decision.dt ↦ f64)
-                                                if not finite_f64(next_time) or next_time ≤ time {
+                                                # The clipped f32 step may undershoot the f64 event by one ulp.
+                                                # Snap only when this candidate was accepted without a retry.
+                                                mut f64 accepted_time ← next_time
+                                                if event_clipped and decision.dt ≡ clipped_event_dt {
+                                                    accepted_time ← clipped_event_time
+                                                }
+                                                if not finite_f64(accepted_time) or accepted_time ≤ time {
                                                     batch_issue ← "q1d_device_step.accepted_dt_did_not_advance_clock"
                                                     failed ← true
                                                     failure_termination ← "invalid_timestep"
@@ -1111,7 +1123,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                                                     }
                                                     accepted_steps ← accepted_steps + 1
                                                     segment_steps ← segment_steps + 1
-                                                    time ← next_time
+                                                    time ← accepted_time
                                                     current_spatial_ready ← false
                                                     accepted ← true
                                                 }

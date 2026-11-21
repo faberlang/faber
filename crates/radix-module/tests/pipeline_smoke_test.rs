@@ -10,8 +10,6 @@
 
 #[cfg(feature = "mir-llvm")]
 use radix_module::LlvmTextOutput;
-#[cfg(feature = "mir-metal")]
-use radix_module::MetalTextOutput;
 #[cfg(feature = "mir-sexp")]
 use radix_module::SexpOutput;
 #[cfg(feature = "mir-wasm")]
@@ -177,45 +175,6 @@ fn wgsl_text_includes_reflection() {
         panic!("expected WgslText output");
     };
     assert!(reflection.is_some(), "WGSL output should include a GPU reflection sidecar");
-}
-
-// ── Metal backend (lane: mir-metal) ───────────────────────────────────────
-
-#[cfg(feature = "mir-metal")]
-#[test]
-fn metal_text_emits_nonempty_output() {
-    let session = Session::new(
-        Config::default()
-            .with_target(Target::MirMetal)
-            .with_latin_locale(),
-    );
-    let result = compile(&session, "smoke.fab", KERNEL_SOURCE, ModuleCompileRequest::default());
-    assert!(result.success(), "compile failed: {:?}", result.diagnostics);
-
-    let Output::MetalText(MetalTextOutput { code, .. }) = result.output.expect("Metal output missing") else {
-        panic!("expected MetalText output");
-    };
-    assert!(!code.is_empty(), "Metal text output is empty");
-}
-
-#[cfg(feature = "mir-metal")]
-#[test]
-fn metal_text_contains_kernel_declaration() {
-    let session = Session::new(
-        Config::default()
-            .with_target(Target::MirMetal)
-            .with_latin_locale(),
-    );
-    let result = compile(&session, "smoke.fab", KERNEL_SOURCE, ModuleCompileRequest::default());
-    assert!(result.success(), "compile failed: {:?}", result.diagnostics);
-
-    let Output::MetalText(MetalTextOutput { code, .. }) = result.output.expect("Metal output missing") else {
-        panic!("expected MetalText output");
-    };
-    assert!(
-        code.contains("kernel void"),
-        "Metal output should contain a kernel declaration:\n{code}"
-    );
 }
 
 // ── Wasm backend (lane: mir-wasm) ────────────────────────────────────────

@@ -616,15 +616,16 @@ impl TypeChecker<'_> {
     /// computed exactly by the decimal model, so a slot must round and
     /// range-check it.
     fn is_decimal_arithmetic(&self, expr: &HirExpression, ty: TypeId) -> bool {
-        self.decimal_slot_type(ty).is_some() && Self::carries_exact_decimal(expr)
+        self.decimal_slot_type(ty).is_some() && self.carries_exact_decimal(expr)
     }
 
     /// Whether `expr` can evaluate to an unrounded decimal intermediate:
-    /// decimal `+ - * / ÷ %` and unary `-`, or a conditional, `discerne` or
+    /// decimal `+ - * / ÷ %` and unary `-`, an extremum (`minimus`, `maximus`) with
+    /// one such operand, or a conditional, `discerne` or
     /// block that yields one from any branch. `÷` over decimal
     /// operands is `/` in decimal arithmetic, so its store rounds like one; an
     /// integer `÷` is float-typed and never reaches this gate.
-    fn carries_exact_decimal(expr: &HirExpression) -> bool {
+    fn carries_exact_decimal(&self, expr: &HirExpression) -> bool {
         match &expr.kind {
             HirExpressionKind::Binary(
                 radix_hir::HirBinOp::Add
@@ -636,10 +637,24 @@ impl TypeChecker<'_> {
                 ..,
             )
             | HirExpressionKind::Unary(radix_hir::HirUnOp::Neg, _) => true,
+            // `minimus` / `maximus` select one exact operand without rounding it, so the
+            // selected value is an unrounded intermediate when either operand is one.
+            HirExpressionKind::MethodCall(receiver, name, _, args, _)
+                if args.len() == 1 && self.is_extremum_method(*name) =>
+            {
+                self.carries_exact_decimal(receiver) || self.carries_exact_decimal(&args[0].expr)
+            }
             _ => radix_hir::tails::branch_tails(expr)
                 .into_iter()
-                .any(Self::carries_exact_decimal),
+                .any(|tail| self.carries_exact_decimal(tail)),
         }
+    }
+
+    /// Whether `name` is the canonical (post-typecheck) `minimus` or `maximus` method symbol.
+    fn is_extremum_method(&self, name: Symbol) -> bool {
+        self.interner.is_some_and(|interner| {
+            matches!(interner.resolve(name), "minimus" | "maximus")
+        })
     }
 
     /// The `d64` type of a concrete slot type (aliases and access markers

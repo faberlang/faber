@@ -1,4 +1,4 @@
-#![cfg(feature = "runner")]
+#![cfg(feature = "interpreter")]
 
 //! Unwind boundary for returning interpreted exit/abort requests to the script caller.
 //!

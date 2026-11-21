@@ -1,7 +1,7 @@
 use super::run_stats::{
     self, FunctionMetadata, IntrinsicMetadata, PackageMetadata, RunStatsArtifact,
 };
-use radix_mir_runner::{FunctionStats, IntrinsicStats, RunnerStats};
+use radix_mir_values::{FunctionStats, IntrinsicStats, RunnerStats};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -109,6 +109,22 @@ kind = "bin"
 }
 
 fn run_faber(package: &Path, flags: &[&str]) -> Output {
+    run_faber_with_route(package, flags)
+}
+
+fn run_faber_with_route(package: &Path, flags: &[&str]) -> Output {
+    Command::new(faber_binary())
+        .arg("run")
+        // Host-only statistics fixtures intentionally exercise the reference route.
+        .args(["--device", "interpreter"])
+        .args(flags)
+        .arg(package)
+        .output()
+        .expect("run faber")
+}
+
+/// Keep fixture device selection untouched for checks of non-reference routes.
+fn run_faber_with_flags(package: &Path, flags: &[&str]) -> Output {
     Command::new(faber_binary())
         .arg("run")
         .args(flags)
@@ -149,7 +165,7 @@ fn framed_artifact(stdout: &[u8]) -> (Vec<u8>, RunStatsArtifact) {
 #[test]
 fn engine_route_fields_round_trip_host_decline_and_kernel_shape() {
     let artifact = fixture_artifact().with_engine(
-        "runner",
+        "interpreter",
         Some("clif-jit declined: @ cli entry".to_owned()),
         Some(super::run_stats::KernelEngineMetadata {
             engine: "cpu".to_owned(),
@@ -159,7 +175,7 @@ fn engine_route_fields_round_trip_host_decline_and_kernel_shape() {
     );
     let encoded = run_stats::encode(&artifact).expect("encode engine metadata");
     let value: Value = serde_json::from_str(&encoded).expect("engine metadata JSON");
-    assert_eq!(value["host_engine"], "runner");
+    assert_eq!(value["host_engine"], "interpreter");
     assert_eq!(value["decline_reason"], "clif-jit declined: @ cli entry");
     assert_eq!(value["kernel_engine"], "cpu");
     assert_eq!(value["workers"], 4);
@@ -255,8 +271,10 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
 
     artifact.device = Some(run_stats::DeviceMetadata {
         cluster: None,
+        kir: None,
         admit_ns: 11,
         prepare_ns: 12,
+        host_compile_ns: Some(23),
         image_build_ns: 13,
         module_compile_ns: 14,
         execution_ns: 15,
@@ -267,11 +285,16 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
         gpu_timer_available: Some(true),
         gpu_sample_launch_capacity: Some(1_024),
         host_encode_ns: 16,
+        launch_plan_ns: Some(3),
+        launch_submit_ns: Some(4),
         host_blocked_ns: Some(20),
+        transfer_write_api_ns: 21,
+        transfer_read_api_ns: 22,
         host_fresh_output_bytes: 96,
         uploads: 2,
         downloads: 1,
         uploaded_bytes: 64,
+        device_cleared_bytes: 0,
         downloaded_bytes: 32,
         runtime: run_stats::DeviceRuntimeMetadata {
             cpu_launch_count: 0,
@@ -321,7 +344,12 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     assert_eq!(value["device"]["entries"][0]["entry"], "quadratum");
     assert_eq!(value["device"]["gpu_busy_ns"], 18);
     assert_eq!(value["device"]["host_encode_ns"], 16);
+    assert_eq!(value["device"]["host_compile_ns"], 23);
+    assert_eq!(value["device"]["launch_plan_ns"], 3);
+    assert_eq!(value["device"]["launch_submit_ns"], 4);
     assert_eq!(value["device"]["host_blocked_ns"], 20);
+    assert_eq!(value["device"]["transfer_write_api_ns"], 21);
+    assert_eq!(value["device"]["transfer_read_api_ns"], 22);
     assert_eq!(value["device"]["host_fresh_output_bytes"], 96);
     assert_eq!(value["device"]["gpu_timer_available"], true);
     assert_eq!(value["device"]["gpu_sample_launch_capacity"], 1_024);
@@ -350,6 +378,11 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     device.remove("gpu_timer_available");
     device.remove("gpu_sample_launch_capacity");
     device.remove("host_blocked_ns");
+    device.remove("host_compile_ns");
+    device.remove("launch_plan_ns");
+    device.remove("launch_submit_ns");
+    device.remove("transfer_write_api_ns");
+    device.remove("transfer_read_api_ns");
     device.remove("host_fresh_output_bytes");
     let runtime = device
         .get_mut("runtime")
@@ -375,6 +408,11 @@ fn device_stats_artifact_round_trips_counters_phases_and_entries() {
     // An artifact from before the encode/blocked split reads as unsplit: its
     // `host_encode_ns` still includes the waits.
     assert_eq!(old_device.host_blocked_ns, None);
+    assert_eq!(old_device.host_compile_ns, None);
+    assert_eq!(old_device.launch_plan_ns, None);
+    assert_eq!(old_device.launch_submit_ns, None);
+    assert_eq!(old_device.transfer_write_api_ns, 0);
+    assert_eq!(old_device.transfer_read_api_ns, 0);
     assert_eq!(old_device.host_encode_ns, 16);
     // An artifact from before the fresh-twin deferral reads as zero: no host
     // twin bytes were materialized (launches allocated them eagerly then).
@@ -687,11 +725,12 @@ fn named_consumer_proof_discovers_hot_function_conversion_and_cursor_rows() {
 #[cfg(feature = "device-runtime")]
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
-fn device_refusal_is_observed_before_launch_with_no_artifact() {
-    const DEVICE_REFUSALS: [&str; 2] = ["E_DEVICE_NONE_ADMITTED", "E_DEVICE_UNAVAILABLE"];
+fn kernel_free_device_selection_with_stats_is_refused_before_launch_with_no_artifact() {
+    const REFUSAL_CODE: &str = "ENGINE001:refused";
 
-    // Device-bearing fixture (manifest-declared selection): the seam receives
-    // the stats request and refuses before any device callback/launch.
+    // The manifest selects Metal, but this fixture has no kernel to dispatch. Run statistics for
+    // a kernel-free program require the interpreter, so the default route must refuse rather than
+    // silently fall back to it.
     let (dir, package) = write_package("device-refusal", "main { print 1 }\n");
     fs::write(
         dir.path().join("faber.toml"),
@@ -716,18 +755,16 @@ device = "metal"
     let output_dir = tempfile::tempdir().expect("create stats output directory");
     let stats_file = output_dir.path().join("refused.json");
     let stats_arg = stats_file.to_str().expect("UTF-8 stats path");
-    let output = run_faber(&package, &["--stats", "--stats-file", stats_arg]);
+    let output = run_faber_with_flags(&package, &["--stats", "--stats-file", stats_arg]);
     assert!(
         !output.status.success(),
-        "device route + stats request must refuse: {:?}",
+        "kernel-free device route + stats request must refuse: {:?}",
         output.status
     );
     let stderr = String::from_utf8_lossy(&output.stderr);
-    // The explicit device selection fails closed with a device-admission issue
-    // before launch, regardless of which admission/no-kernel refusal applies.
     assert!(
-        DEVICE_REFUSALS.iter().any(|code| stderr.contains(code)),
-        "a device selection with --stats must fail closed with one of {DEVICE_REFUSALS:?}: {stderr}"
+        stderr.contains(REFUSAL_CODE),
+        "a kernel-free device selection with stats must fail closed with {REFUSAL_CODE}: {stderr}"
     );
     assert!(
         !output
@@ -967,8 +1004,10 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
     let mut artifact = fixture_artifact();
     artifact.device = Some(run_stats::DeviceMetadata {
         cluster: None,
+        kir: None,
         admit_ns: 1,
         prepare_ns: 1,
+        host_compile_ns: Some(1),
         image_build_ns: 1,
         module_compile_ns: 1,
         execution_ns: 1,
@@ -979,11 +1018,16 @@ fn device_cpu_partition_stats_carry_scheduled_and_completed_coverage() {
         gpu_timer_available: Some(false),
         gpu_sample_launch_capacity: None,
         host_encode_ns: 1,
+        launch_plan_ns: Some(0),
+        launch_submit_ns: Some(1),
         host_blocked_ns: Some(0),
+        transfer_write_api_ns: 1,
+        transfer_read_api_ns: 1,
         host_fresh_output_bytes: 0,
         uploads: 1,
         downloads: 1,
         uploaded_bytes: 4,
+        device_cleared_bytes: 0,
         downloaded_bytes: 4,
         runtime: run_stats::DeviceRuntimeMetadata {
             cpu_launch_count: 1,
@@ -1098,7 +1142,7 @@ fn device_span_stats_appear_only_for_a_spanned_device() {
 /// `span.syncs` and per entry, and one `span.avoidable[]` row per classified
 /// (entry, kind) the run synced. Every field name is pinned, and an artifact
 /// written before the audit (no `syncs`, no `avoidable`) still decodes.
-#[cfg(all(feature = "device-runtime", feature = "runner"))]
+#[cfg(all(feature = "device-runtime", feature = "run"))]
 #[test]
 fn device_span_stats_carry_the_sync_audit_schema() {
     use faber_cli::package::mir::SpanAvoidable;
@@ -1435,4 +1479,51 @@ fn cluster_stats_projection_keeps_process_identity_and_completed_ranges() {
     assert_eq!(value["worker_image_sha256"], "09".repeat(32));
     let decoded: run_stats::DeviceClusterMetadata = serde_json::from_value(value).unwrap();
     assert_eq!(decoded, projected);
+}
+
+/// The `device.kir` block round-trips, names every launched class program,
+/// and omits an empty not-yet list.
+#[test]
+fn the_kir_launch_block_round_trips() {
+    let kir = run_stats::DeviceKirMetadata {
+        launches: vec![run_stats::DeviceKirLaunchMetadata {
+            entry: "k3".into(),
+            class: "k3.narrow".into(),
+            target: "nvptx-sm80".into(),
+            calls: 2,
+        }],
+        not_yet: Vec::new(),
+        stage_launches: 0,
+        old_path: Vec::new(),
+    };
+    let text = serde_json::to_string(&kir).unwrap();
+    assert!(!text.contains("not_yet"), "{text}");
+    assert!(!text.contains("old_path"), "{text}");
+    assert!(!text.contains("stage_launches"), "{text}");
+    let back: run_stats::DeviceKirMetadata = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, kir);
+}
+
+/// The old-path rows round-trip beside the KIR launches, and a block written before they
+/// existed still reads.
+#[test]
+fn the_old_path_rows_round_trip() {
+    let kir = run_stats::DeviceKirMetadata {
+        launches: Vec::new(),
+        not_yet: Vec::new(),
+        stage_launches: 3,
+        old_path: vec![run_stats::DeviceOldPathMetadata {
+            entry: "k0".into(),
+            target: "cpu".into(),
+            calls: 4,
+            launches: 4,
+            reason: "the CPU device runs matrix product kernels on their native body".into(),
+        }],
+    };
+    let text = serde_json::to_string(&kir).unwrap();
+    let back: run_stats::DeviceKirMetadata = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, kir);
+    let before: run_stats::DeviceKirMetadata =
+        serde_json::from_str(r#"{"launches":[]}"#).unwrap();
+    assert!(before.old_path.is_empty() && before.stage_launches == 0);
 }

@@ -43,7 +43,7 @@ pub mod module {
         AnalyzeRequest, AnalyzedModule, ModuleCompileRequest, ModuleImportContract, TargetBindings,
         analyze_source,
     };
-    /// External LLVM tool discovery, verification, and linking from `radix_module::llvm_host`.
+    /// External LLVM tool discovery from `radix_module::llvm_host`.
     /// These helpers can launch tools; they are not the LLVM IR emitter.
     #[cfg(feature = "mir-llvm")]
     pub use radix_module::llvm_host;
@@ -134,7 +134,7 @@ pub mod program {
     /// Package MIR linking, arena remapping, validation, image, and runner APIs in
     /// `radix_program::mir`. Individual consumers remain gated by their own features and
     /// capabilities; exposing this namespace alone is not permission to execute an image.
-    #[cfg(any(feature = "mir-fmir", feature = "runner", feature = "device"))]
+    #[cfg(any(feature = "mir-fmir", feature = "interpreter", feature = "device"))]
     pub use radix_program::mir;
     /// Whole-package WebAssembly assembly and artifact writing in `radix_program::wasm`.
     /// External tool conversion and execution are separate product operations.
@@ -256,3 +256,6 @@ pub use radix_module::mir;
 pub use radix_module::{
     CompileResult, Compiler, Config, Diagnostic, Output, Session, Target, is_known_diagnostic_code,
 };
+
+/// Typed device-kernel IR, target facts, builders and validation.
+pub use radix_kir as kir;

@@ -15,4 +15,5 @@ exit = 255
 exit = 255
 
 +++ faber
-main exit 255 { }
+main exit 255 {
+}

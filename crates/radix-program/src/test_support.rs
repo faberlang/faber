@@ -176,7 +176,6 @@ fn test_executed_lane_target(
         Target::MirStepper
             | Target::MirWasm
             | Target::MirLlvm
-            | Target::MirLlvmHost
             | Target::MirClif
             | Target::MirMetal
             | Target::MirWgsl

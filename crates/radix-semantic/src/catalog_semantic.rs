@@ -395,6 +395,11 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
     // TypeMismatch spans independent rules; issue-specific advice keeps ordinary
     // compatibility help from obscuring the remedy for a named restriction.
     if kind == SemanticErrorKind::TypeMismatch
+        && let Some(help) = semantic_range_reduction_help(args)
+    {
+        return Some(help);
+    }
+    if kind == SemanticErrorKind::TypeMismatch
         && arg_value(args, "issue") == Some("runtime_extent_fixed_call_unsupported")
     {
         return Some(
@@ -465,6 +470,37 @@ pub fn semantic_help(kind: SemanticErrorKind, args: &[DiagnosticArg]) -> Option<
         SemanticErrorKind::Warning(
             WarningKind::UnionNoCommonMembers | WarningKind::UnionMethodSignatureShadowed,
         ) => semantic_union_guardrail_help(args),
+        _ => None,
+    }
+}
+
+/// Return English catalog remediation for reductions that cannot use a range source.
+///
+/// These identities are emitted by range typechecking and have specific localized issue rows;
+/// recognizing them here keeps the catalog's issue-based help lookup in step. Unknown slugs
+/// remain unhandled rather than receiving an unrelated generic type-mismatch recommendation.
+fn semantic_range_reduction_help(args: &[DiagnosticArg]) -> Option<String> {
+    match arg_value(args, "issue")? {
+        "reducta_range_source_apud" => Some(
+            "drop the `at` clause: the binder already holds the range's value at each step"
+                .to_owned(),
+        ),
+        "reducta_range_source_grouped" => Some(
+            "a range has no buckets; reduce over a tensor to group, or fold the range into one result"
+                .to_owned(),
+        ),
+        "reducta_range_source_filum" => Some(
+            "drop `thread`: the enclosing lane loop runs in parallel, and each lane folds its range in order"
+                .to_owned(),
+        ),
+        "reducta_range_source_positional" => Some(
+            "over a range the selected position is the binder's own value; fold it with max, min or count instead"
+                .to_owned(),
+        ),
+        "reducta_range_source_requires_body" => Some(
+            "bind the range value and return the term: `reduce via … from a ‥ b let k { return … }`"
+                .to_owned(),
+        ),
         _ => None,
     }
 }

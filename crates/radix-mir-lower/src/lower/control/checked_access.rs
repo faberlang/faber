@@ -43,16 +43,18 @@ impl FunctionBuilder<'_> {
         let resource_depth = self.resource_scope_depth();
 
         self.capture_depth += 1;
-        self.traps.push(TrapContext {
+        let trap = TrapContext {
             destination: MirPlace::temp(error_temp),
             join_block: fail_block,
             error_paths: false,
             depth: self.capture_depth,
             carrier: TrapCarrier::RawError,
             resource_depth,
+        };
+        let (_, trap) = self.with_trap(trap, |builder| {
+            builder.lower_block_to_destination_in_resource_scope(body, destination.clone(), ty, span)
         });
-        self.lower_block_to_destination_in_resource_scope(body, destination.clone(), ty, span);
-        let error_paths = self.traps.pop().is_some_and(|trap| {
+        let error_paths = trap.is_some_and(|trap| {
             self.drop_inner_resource_scopes(trap.resource_depth);
             trap.error_paths
         });

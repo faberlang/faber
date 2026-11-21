@@ -205,7 +205,10 @@ fn reserved_names_cover_every_namespace_with_a_row() {
 fn reserved_names_for_rust_and_go_are_the_package_names() {
     assert_eq!(reserved_names(Target::HirRust, &synthetic()), ["faber"]);
     assert_eq!(reserved_names(Target::HirGo, &synthetic()), ["rt"]);
-    assert!(reserved_names(Target::HirHaskell, &synthetic()).is_empty());
+    assert_eq!(
+        reserved_names(Target::HirHaskell, &synthetic()),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -224,7 +227,7 @@ fn reserved_names_skip_namespaces_the_target_does_not_carry() {
         ["exact", "regex"]
     );
     assert_eq!(reserved_names(Target::HirPython, &rows), ["exact"]);
-    assert!(reserved_names(Target::HirPython, &[]).is_empty());
+    assert_eq!(reserved_names(Target::HirPython, &[]), Vec::<String>::new());
 }
 
 #[test]
@@ -239,7 +242,7 @@ fn namespaces_are_unique_lower_snake_and_alphabetical_in_sets() {
 #[test]
 fn runtime_refs_return_a_sorted_set() {
     let refs = RuntimeRefs::new();
-    assert!(refs.used().is_empty());
+    assert_eq!(refs.used(), Vec::<Namespace>::new());
     refs.note(Namespace::Valor);
     refs.note(Namespace::Exact);
     refs.note(Namespace::Valor);
@@ -316,7 +319,7 @@ fn spelling_through_the_refs_records_the_namespace_only_on_success() {
         refs.spell(Target::HirGo, &store),
         Err(SpellError::StoreOnly)
     );
-    assert!(refs.used().is_empty());
+    assert_eq!(refs.used(), Vec::<Namespace>::new());
     assert_eq!(
         refs.spell(Target::HirGo, &DISPLAY_LIST),
         Ok("rt.DisplayList".to_owned())
@@ -330,7 +333,7 @@ fn the_exact_rows_spell_as_faber_exact_functions_in_rust() {
         .iter()
         .filter(|row| row.ns == Namespace::Exact && row.targets.contains(&Target::HirRust))
         .collect();
-    assert_eq!(rows.len(), 17);
+    assert_eq!(rows.len(), 19);
     for row in rows {
         assert_eq!(
             spell_any(Target::HirRust, row),

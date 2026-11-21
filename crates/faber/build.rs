@@ -14,9 +14,9 @@
 //! Norma library (`lib/norma` source, locale packs and manifests) so an
 //! installed binary resolves `norma:*` without a checkout.
 //!
-//! With the `prebuilt-llvm-runtime` and `prebuilt-clif-runtime` features
-//! (release builds) it also builds the `llvm-host` and `clif` runtime
-//! archives for the target triple and embeds them, so a release `faber`
+//! With the `prebuilt-clif-runtime` feature
+//! (release builds) it also builds the `clif` runtime
+//! archive for the target triple and embeds it, so a release `faber`
 //! links native programs without a Rust toolchain.
 
 use std::env;
@@ -53,7 +53,6 @@ fn main() {
 
     embed_reference(&manifest_dir.join("../../corpus/reference"), &out_dir);
     embed_runtime(&manifest_dir.join("../.."), &out_dir);
-    embed_llvm_runtime_archive(&manifest_dir.join("../.."), &out_dir);
     embed_clif_runtime_archive(&manifest_dir.join("../.."), &out_dir);
 }
 
@@ -69,78 +68,12 @@ fn ambient_env() -> build_env::AmbientEnv {
     }
 }
 
-/// Write `llvm_runtime_prebuilt.rs`: `PREBUILT_LLVM_RUNTIME`, the target triple
-/// and bytes of the `runtime/llvm` static archive when the
-/// `prebuilt-llvm-runtime` feature is on, else `None`. The archive is built
-/// here, once per release build, with the same `cargo` that runs this script
-/// (`--locked`, release, its own target directory under `OUT_DIR`).
-fn embed_llvm_runtime_archive(repo_root: &Path, out_dir: &Path) {
-    let generated = out_dir.join("llvm_runtime_prebuilt.rs");
-    if env::var_os("CARGO_FEATURE_PREBUILT_LLVM_RUNTIME").is_none() {
-        fs::write(
-            &generated,
-            "pub(crate) static PREBUILT_LLVM_RUNTIME: Option<(&str, &[u8])> = None;\n",
-        )
-        .unwrap_or_else(|err| panic!("write {}: {err}", generated.display()));
-        return;
-    }
-    let repo_root = repo_root.canonicalize().unwrap_or_else(|err| {
-        panic!("repository root {}: {err}", repo_root.display());
-    });
-    let llvm_root = repo_root.join("runtime/llvm");
-    println!("cargo:rerun-if-changed={}", llvm_root.display());
-    let manifest = llvm_root.join("Cargo.toml");
-    println!("cargo:rerun-if-changed={}", manifest.display());
-    let target = env::var("TARGET").expect("TARGET");
-    let target_dir = out_dir.join("llvm-runtime-target");
-    let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let status = std::process::Command::new(cargo)
-        .args(["build", "--release", "--locked", "--manifest-path"])
-        .arg(&manifest)
-        .arg("--target-dir")
-        .arg(&target_dir)
-        .args(["--target", &target])
-        // The outer build's flags and jobserver belong to the outer build —
-        // except the path-hygiene remaps: the archive is embedded in the
-        // shipped binary, so an unremapped checkout or registry path in a
-        // runtime crate's panic location leaks into the release binary
-        // (scan-release-leakage). `nested_runtime_env` forwards exactly the
-        // `--remap-path-prefix` flags and the ambient RUSTFLAGS are removed
-        // so nothing else crosses the boundary.
-        .env_remove("RUSTFLAGS")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .envs(build_env::nested_runtime_env(&ambient_env()))
-        .status()
-        .unwrap_or_else(|err| panic!("run cargo for the llvm-host runtime archive: {err}"));
-    assert!(
-        status.success(),
-        "building the llvm-host runtime archive for {target} failed"
-    );
-    let archive = target_dir
-        .join(&target)
-        .join("release")
-        .join("libfaber_host_llvm.a");
-    assert!(
-        archive.is_file(),
-        "the llvm-host runtime archive is missing at {}",
-        archive.display()
-    );
-    fs::write(
-        &generated,
-        format!(
-            "pub(crate) static PREBUILT_LLVM_RUNTIME: Option<(&str, &[u8])> = Some(({target:?}, include_bytes!({:?})));\n",
-            archive.to_str().expect("utf-8 archive path")
-        ),
-    )
-    .unwrap_or_else(|err| panic!("write {}: {err}", generated.display()));
-}
-
 /// Write `clif_runtime_prebuilt.rs`: `PREBUILT_CLIF_RUNTIME`, the target triple
 /// and bytes of the `runtime/clif` static archive when the
 /// `prebuilt-clif-runtime` feature is on, else `None`. The archive is built
 /// here, once per release build, with the same `cargo` that runs this script
 /// (`--locked`, release, its own target directory under `OUT_DIR`), exactly
-/// like the llvm-host archive above.
+/// `runtime/clif` archive is built with `--locked` and its own target directory.
 fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
     let generated = out_dir.join("clif_runtime_prebuilt.rs");
     if env::var_os("CARGO_FEATURE_PREBUILT_CLIF_RUNTIME").is_none() {
@@ -167,9 +100,8 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
         .arg("--target-dir")
         .arg(&target_dir)
         .args(["--target", &target])
-        // Same env policy as the llvm-host archive above: only the remaps
-        // cross the nested-build boundary, and the ambient RUSTFLAGS are
-        // removed so nothing else crosses it.
+        // Only the path-hygiene remaps cross the nested-build boundary, and
+        // the ambient RUSTFLAGS are removed so nothing else crosses it.
         .env_remove("RUSTFLAGS")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .envs(build_env::nested_runtime_env(&ambient_env()))
@@ -205,7 +137,6 @@ const RUNTIME_ROOTS: &[&str] = &[
     "runtime/go",
     "runtime/typescript",
     "runtime/swift",
-    "runtime/llvm",
     "runtime/c",
     "crates/radix-abi",
     "crates/faber-leaf",

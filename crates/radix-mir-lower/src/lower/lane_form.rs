@@ -43,7 +43,7 @@ use super::{
     HirExpressionLoweringVisitor, HirId, HirIteraMode, HirVisitor, LocalBinding, LoweringFailure, LoweringProbe,
     MirBinOp, MirCollectionOp, MirConstant, MirError, MirFilumForm, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand,
     MirPlace, MirPlaceBase, MirProjection, MirStatement, MirStatementKind, MirTerminatorKind, MirType, MirValueKind,
-    NumericWidth, OpenBlock, Primitive, Span, Symbol, TypeId, TypeTable,
+    NumericWidth, OpenBlock, Primitive, Span, Symbol, Type, TypeId, TypeTable,
 };
 use radix_codegen_shared::lane_region::{LaneRegionError, grid_reduction_from_expr, select_lane_region};
 
@@ -245,11 +245,12 @@ impl FunctionBuilder<'_> {
         )
     }
 
-    /// Lower a selected coalesce as a grid reduction with an inactive-lane identity operand.
+    /// Lower a coalesce over a device reduction as one reduction node whose identity operand is
+    /// the coalesce's right side: the selected grid region, or a reduction nested in a lane loop.
     ///
     /// `reduction` must be the direct reduction on the left, `identity` the right side, and `expr`
     /// the analyzed outer expression supplying the result type/span. Callers must supply an
-    /// ungrouped reduction: this constructs a grid request with no grouping keys. It is not an
+    /// ungrouped reduction: this constructs a request with no grouping keys. It is not an
     /// ordinary optional-value fallback evaluated after the node.
     /// Success returns the materialized node result.
     ///
@@ -261,6 +262,7 @@ impl FunctionBuilder<'_> {
         reduction: &HirExpression,
         identity: &HirExpression,
         expr: &HirExpression,
+        form: MirFilumForm,
     ) -> Option<MirOperand> {
         let HirExpressionKind::Reduction { op, source, coordinates, filum: Some(filum), binding, body, .. } =
             &reduction.kind
@@ -270,7 +272,7 @@ impl FunctionBuilder<'_> {
         self.lower_filum_reduce_expr(
             &super::control::FilumReduceLowering {
                 op: *op,
-                form: MirFilumForm::Grid,
+                form,
                 source,
                 group: None,
                 coordinates,
@@ -478,6 +480,27 @@ impl FunctionBuilder<'_> {
         read.projections.push(MirProjection::Index(lane));
         self.assign(MirPlace::local(element_local), MirOperand::Place(read), element_ty, span);
 
+        let previous_positive_params = self.lane_positive_size_params.clone();
+        let shape = match self.normalized_type(iter_ty) {
+            Type::Tensor(_, shape) => Some(*shape),
+            _ => None,
+        };
+        if let Some(shape) = shape {
+            let dimensions = match self.types.get_index(shape) {
+                radix_types::IndexExpr::Tuple(dimensions) => dimensions.clone(),
+                _ => vec![shape],
+            };
+            for dimension in dimensions {
+                if let radix_types::IndexExpr::Param(name) = self.types.get_index(dimension) {
+                    self.lane_positive_size_params.extend(
+                        self.size_params
+                            .iter()
+                            .filter_map(|(def_id, parameter)| (parameter == name).then_some(*def_id)),
+                    );
+                }
+            }
+        }
+
         // Break and continue both finish this invocation's single iteration. A normal fallthrough
         // joins them; there is no back-edge that would run another lane on the same invocation.
         self.breakables.push(BreakableContext {
@@ -487,6 +510,7 @@ impl FunctionBuilder<'_> {
             resource_depth: self.resource_scopes.len(),
         });
         self.visit_block(body);
+        self.lane_positive_size_params = previous_positive_params;
         self.breakables.pop();
         self.terminate_open_current(MirTerminatorKind::Goto(done_id), span);
         self.switch_to(done_id);
@@ -594,7 +618,7 @@ impl FunctionBuilder<'_> {
         else {
             return None;
         };
-        let [(a, _), (b, _)] = coordinates.as_slice() else {
+        let [(row_index, _), (column_index, _)] = coordinates.as_slice() else {
             return None;
         };
         let path = |expr: &HirExpression| match &expr.kind {
@@ -602,7 +626,7 @@ impl FunctionBuilder<'_> {
             _ => None,
         };
         // `T[[p, q]]` read or written at exactly the coordinate names `p` and `q`.
-        let indexed = |expr: &'h HirExpression, p: DefId, q: DefId| -> Option<&'h HirExpression> {
+        let indexed = |expr: &'h HirExpression, first_index: DefId, second_index: DefId| -> Option<&'h HirExpression> {
             let HirExpressionKind::Index(object, index) = &expr.kind else {
                 return None;
             };
@@ -612,7 +636,7 @@ impl FunctionBuilder<'_> {
             let [HirArrayElement::Expr(first), HirArrayElement::Expr(second)] = items.as_slice() else {
                 return None;
             };
-            (path(first)? == p && path(second)? == q).then_some(&**object)
+            (path(first)? == first_index && path(second)? == second_index).then_some(&**object)
         };
         let y_def = path(iter)?;
         if body.expr.is_some() || body.statements.len() != 1 {
@@ -624,7 +648,7 @@ impl FunctionBuilder<'_> {
         let HirExpressionKind::Assign(target, value) = &store.kind else {
             return None;
         };
-        if path(indexed(target, *a, *b)?)? != y_def {
+        if path(indexed(target, *row_index, *column_index)?)? != y_def {
             return None;
         }
         let HirExpressionKind::Reduction {
@@ -633,7 +657,7 @@ impl FunctionBuilder<'_> {
             coordinates: reduce_coordinates,
             group: None,
             filum: None,
-            binding: Some((k, _)),
+            binding: Some((inner_index, _)),
             body: Some(term_body),
             identity: None,
             ..
@@ -657,11 +681,15 @@ impl FunctionBuilder<'_> {
         let HirExpressionKind::Binary(HirBinOp::Mul, lhs, rhs) = &term.kind else {
             return None;
         };
-        let factors =
-            |left: &'h HirExpression, right: &'h HirExpression| Some((indexed(left, *a, *k)?, indexed(right, *k, *b)?));
-        let (x, w) = factors(lhs, rhs).or_else(|| factors(rhs, lhs))?;
-        let (x_def, w_def) = (path(x)?, path(w)?);
-        if x_def == y_def || w_def == y_def {
+        let factors = |left: &'h HirExpression, right: &'h HirExpression| {
+            Some((
+                indexed(left, *row_index, *inner_index)?,
+                indexed(right, *inner_index, *column_index)?,
+            ))
+        };
+        let (left_factor, right_factor) = factors(lhs, rhs).or_else(|| factors(rhs, lhs))?;
+        let (left_def, right_def) = (path(left_factor)?, path(right_factor)?);
+        if left_def == y_def || right_def == y_def {
             return None;
         }
         // Shapes: Y [A, B], X [A, K], W [K, B], one float element.
@@ -679,40 +707,48 @@ impl FunctionBuilder<'_> {
             Some((*element, *rows, *columns))
         };
         let (y_element, y_rows, y_columns) = matrix(iter)?;
-        let (x_element, x_rows, inner) = matrix(x)?;
-        let (w_element, w_inner, w_columns) = matrix(w)?;
+        let (left_element, left_rows, inner) = matrix(left_factor)?;
+        let (right_element, right_inner, right_columns) = matrix(right_factor)?;
         let float = matches!(
             self.normalized_type(y_element),
             radix_types::Type::Primitive(Primitive::Fractus) | radix_types::Type::SizedNumeric(Primitive::Fractus, _)
         );
-        if !float || x_element != y_element || w_element != y_element {
+        if !float || left_element != y_element || right_element != y_element {
             return None;
         }
         // Extents are compared by value: one size parameter or one literal, however many
         // times its index node was interned.
-        let same = |p: radix_types::IndexId, q: radix_types::IndexId| {
-            p == q
+        let same = |left_dimension: radix_types::IndexId, right_dimension: radix_types::IndexId| {
+            left_dimension == right_dimension
                 || matches!(
-                    (self.types.get_index(p), self.types.get_index(q)),
-                    (radix_types::IndexExpr::Param(m), radix_types::IndexExpr::Param(n)) if m == n
+                    (
+                        self.types.get_index(left_dimension),
+                        self.types.get_index(right_dimension)
+                    ),
+                    (radix_types::IndexExpr::Param(left_param), radix_types::IndexExpr::Param(right_param)) if left_param == right_param
                 )
                 || matches!(
-                    (self.types.get_index(p), self.types.get_index(q)),
-                    (radix_types::IndexExpr::Literal(m), radix_types::IndexExpr::Literal(n)) if m == n
+                    (
+                        self.types.get_index(left_dimension),
+                        self.types.get_index(right_dimension)
+                    ),
+                    (radix_types::IndexExpr::Literal(left_extent), radix_types::IndexExpr::Literal(right_extent)) if left_extent == right_extent
                 )
         };
-        if !same(inner, w_inner) || !same(x_rows, y_rows) || !same(w_columns, y_columns) {
+        if !same(inner, right_inner) || !same(left_rows, y_rows) || !same(right_columns, y_columns) {
             return None;
         }
         // The range walks exactly the shared extent K.
         let walks_inner = match (&end.kind, self.types.get_index(inner)) {
-            (HirExpressionKind::Literal(HirLiteral::Int(n)), radix_types::IndexExpr::Literal(m)) => n == m,
+            (HirExpressionKind::Literal(HirLiteral::Int(end_value)), radix_types::IndexExpr::Literal(inner_extent)) => {
+                end_value == inner_extent
+            }
             (HirExpressionKind::Path(def), radix_types::IndexExpr::Param(name)) => {
                 self.size_params.get(def) == Some(name)
             }
             _ => false,
         };
-        walks_inner.then_some(Contraction { y: iter, x, w })
+        walks_inner.then_some(Contraction { y: iter, x: left_factor, w: right_factor })
     }
 
     /// Lower a recognized [`Contraction`] as `Y ⇇ X · W`: the same runtime product the

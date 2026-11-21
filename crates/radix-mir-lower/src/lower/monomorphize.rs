@@ -70,6 +70,8 @@ struct Rewrite {
     location: CallLocation,
     /// Reused or newly minted concrete callee.
     target: MirFunctionId,
+    /// Runtime size values appended after the authored arguments.
+    shape_carriers: Vec<MirOperand>,
     /// True when `ensure_instance` created a fresh instance for this call.
     fresh_instance: bool,
 }
@@ -169,33 +171,42 @@ fn shape_check_before_call(
     Some(check.clone())
 }
 
-/// Append repeated tensor size parameters bound to unequal runtime origins.
-/// Peel references/aliases and compare matching tensor shapes; this deliberately
-/// does not classify arbitrary type mismatches as shape conflicts. The recorded
-/// axis is in the current argument and will need call-boundary equality evidence.
+/// A repeated runtime size witness that may be retried when a call-boundary
+/// shape check proves the two origins equal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RuntimeShapeConflict {
+    parameter: Symbol,
+    axis: u32,
+    /// The size occurs as a generic argument on an applied nominal value rather
+    /// than as an axis of the tensor directly passed to the call.
+    applied_size: bool,
+}
+
+/// Collect repeated generic size parameters whose runtime origins differ.
+/// Traverses list elements and applied nominal arguments as well as tensors;
+/// unrelated type mismatches remain the ordinary witness check's concern.
 fn collect_runtime_shape_conflicts(
     types: &TypeTable,
     expected: TypeId,
     actual: TypeId,
     bindings: &MirShapeBindings,
-    conflicts: &mut Vec<(Symbol, u32)>,
+    conflicts: &mut Vec<RuntimeShapeConflict>,
 ) {
-    // Access posture and aliases do not change the tensor axes being compared.
     fn payload(types: &TypeTable, mut ty: TypeId) -> TypeId {
         while let Type::Ref(_, inner) | Type::Alias(_, inner) = types.get(ty) {
             ty = *inner;
         }
         ty
     }
-    // Only a repeated formal parameter can be retried with a different origin;
-    // literal mismatches and mismatched tuple ranks remain ordinary failures.
-    fn visit(
+
+    fn visit_index(
         types: &TypeTable,
         expected: IndexId,
         actual: IndexId,
         axis: usize,
+        applied_size: bool,
         bindings: &MirShapeBindings,
-        conflicts: &mut Vec<(Symbol, u32)>,
+        conflicts: &mut Vec<RuntimeShapeConflict>,
     ) -> bool {
         match (types.get_index(expected), types.get_index(actual)) {
             (IndexExpr::Param(parameter), _) => {
@@ -207,12 +218,12 @@ fn collect_runtime_shape_conflicts(
                     let Ok(axis) = u32::try_from(axis) else {
                         return false;
                     };
-                    conflicts.push((*parameter, axis));
+                    conflicts.push(RuntimeShapeConflict { parameter: *parameter, axis, applied_size });
                 }
             }
             (IndexExpr::Tuple(expected), IndexExpr::Tuple(actual)) if expected.len() == actual.len() => {
                 for (axis, (expected, actual)) in expected.iter().zip(actual).enumerate() {
-                    if !visit(types, *expected, *actual, axis, bindings, conflicts) {
+                    if !visit_index(types, *expected, *actual, axis, applied_size, bindings, conflicts) {
                         return false;
                     }
                 }
@@ -221,12 +232,45 @@ fn collect_runtime_shape_conflicts(
         }
         true
     }
-    let (Type::Tensor(_, expected), Type::Tensor(_, actual)) =
-        (types.get(payload(types, expected)), types.get(payload(types, actual)))
-    else {
-        return;
-    };
-    if !visit(types, *expected, *actual, 0, bindings, conflicts) {
+
+    fn visit_type(
+        types: &TypeTable,
+        expected: TypeId,
+        actual: TypeId,
+        bindings: &MirShapeBindings,
+        conflicts: &mut Vec<RuntimeShapeConflict>,
+    ) -> bool {
+        let (expected, actual) = (payload(types, expected), payload(types, actual));
+        match (types.get(expected), types.get(actual)) {
+            (Type::Tensor(_, expected_shape), Type::Tensor(_, actual_shape)) => {
+                visit_index(types, *expected_shape, *actual_shape, 0, false, bindings, conflicts)
+            }
+            (Type::Array(expected), Type::Array(actual)) => visit_type(types, *expected, *actual, bindings, conflicts),
+            (Type::Applied(expected_base, expected_args), Type::Applied(actual_base, actual_args))
+                if types.equals(*expected_base, *actual_base) && expected_args.len() == actual_args.len() =>
+            {
+                expected_args
+                    .iter()
+                    .zip(actual_args)
+                    .all(|(expected, actual)| match (expected, actual) {
+                        (radix_types::AppliedArg::Type(expected), radix_types::AppliedArg::Type(actual)) => {
+                            visit_type(types, *expected, *actual, bindings, conflicts)
+                        }
+                        (radix_types::AppliedArg::Size(expected), radix_types::AppliedArg::Size(actual)) => {
+                            visit_index(types, *expected, *actual, 0, true, bindings, conflicts)
+                        }
+                        _ => true,
+                    })
+            }
+            (Type::Tuple(expected), Type::Tuple(actual)) if expected.len() == actual.len() => expected
+                .iter()
+                .zip(actual)
+                .all(|(expected, actual)| visit_type(types, *expected, *actual, bindings, conflicts)),
+            _ => true,
+        }
+    }
+
+    if !visit_type(types, expected, actual, bindings, conflicts) {
         // An unrepresentable axis cannot authorize a shape-check retry.
         conflicts.clear();
     }
@@ -245,29 +289,40 @@ fn formal_runtime_witness(types: &TypeTable, witness: IndexId) -> bool {
     )
 }
 
+/// Convert a formal size witness to the shape expression used at a call boundary.
+fn formal_shape_expr(types: &TypeTable, witness: IndexId) -> Option<MirShapeExpr> {
+    match types.get_index(witness) {
+        IndexExpr::Runtime(
+            RuntimeExtentId::FunctionParameterAxis { parameter, axis }
+            | RuntimeExtentId::FunctionParameterElementAxis { parameter, axis },
+        ) => Some(MirShapeExpr::TensorAxis { argument: *parameter, axis: *axis }),
+        IndexExpr::Runtime(RuntimeExtentId::FunctionParameterFieldAxis { parameter, fields, axis }) => {
+            Some(MirShapeExpr::TensorFieldAxis { argument: *parameter, fields: fields.clone(), axis: *axis })
+        }
+        _ => None,
+    }
+}
+
 /// Require the preceding check to prove every conflicting runtime axis equal
-/// to the size parameter's formal carrier. An absent check or empty conflict
-/// list is not evidence. Size-binding ordinals use the full generic parameter
-/// list, whereas tensor-axis ordinals address call arguments.
-///
-/// Although formal-witness classification includes field axes, the equality
-/// proof here currently accepts only direct `FunctionParameterAxis` witnesses.
+/// to the size parameter's formal carrier. Field-backed class axes use the
+/// same field path on the current argument; ordinary tensor axes use the
+/// conflicting axis recorded during the structural walk.
 fn shape_check_authorizes_runtime_conflicts(
     types: &TypeTable,
     check: Option<&MirShapeCheck>,
     params: &[OrderedParam],
-    conflicts: &[(Symbol, u32)],
+    conflicts: &[RuntimeShapeConflict],
     current_argument: u32,
 ) -> bool {
     let Some(check) = check else {
         return false;
     };
     !conflicts.is_empty()
-        && conflicts.iter().all(|(symbol, current_axis)| {
+        && conflicts.iter().all(|conflict| {
             let Some((ordinal, param)) = params
                 .iter()
                 .enumerate()
-                .find(|(_, param)| param.name == *symbol && param.kind == ParamKind::Magnitudo)
+                .find(|(_, param)| param.name == conflict.parameter && param.kind == ParamKind::Magnitudo)
             else {
                 return false;
             };
@@ -287,16 +342,27 @@ fn shape_check_authorizes_runtime_conflicts(
             else {
                 return false;
             };
-            let IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis { parameter, axis }) =
-                types.get_index(witness)
-            else {
+            let Some(first) = formal_shape_expr(types, witness) else {
                 return false;
             };
-            let first = MirShapeExpr::TensorAxis { argument: *parameter, axis: *axis };
             if !check.proves_equal(&binding.witness, &first) {
                 return false;
             }
-            let current = MirShapeExpr::TensorAxis { argument: current_argument, axis: *current_axis };
+            let current = if conflict.applied_size {
+                match &first {
+                    MirShapeExpr::TensorFieldAxis { fields, axis, .. } => MirShapeExpr::TensorFieldAxis {
+                        argument: current_argument,
+                        fields: fields.clone(),
+                        axis: *axis,
+                    },
+                    MirShapeExpr::TensorAxis { axis, .. } => {
+                        MirShapeExpr::TensorAxis { argument: current_argument, axis: *axis }
+                    }
+                    _ => return false,
+                }
+            } else {
+                MirShapeExpr::TensorAxis { argument: current_argument, axis: conflict.axis }
+            };
             check.proves_equal(&first, &current)
         })
 }
@@ -412,6 +478,17 @@ enum ExplicitShapeWitness {
     MissingUnreported,
 }
 
+/// Origin of a hidden scalar argument that carries one runtime size into an instance.
+#[derive(Debug, Clone, Copy)]
+enum RuntimeCarrierSource {
+    /// Value local selected by an explicit size name at the call site.
+    Binding(DefId),
+    /// Existing caller parameter, used when forwarding a runtime size parameter.
+    Parameter(u32),
+    /// Literal explicit size passed into a hidden scalar formal.
+    Literal(u64),
+}
+
 impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
     /// Snapshot local templates and enrich parameter order with analyzed formal
     /// size witnesses. Missing retained fields or exhausted initial function-ID
@@ -435,6 +512,57 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 {
                     param.runtime_witness = Some(binding.witness);
                 }
+            }
+        }
+        // Function bodies with an uncarried size declaration receive a hidden scalar formal.
+        // Recover its stable runtime witness from the appended MIR parameter position.
+        for function in &lowerer.functions {
+            let Some(source) = function.source else {
+                continue;
+            };
+            let Some(params) = generic_param_order.get_mut(&source) else {
+                continue;
+            };
+            let authored_params = lowerer
+                .unit
+                .hir
+                .items
+                .iter()
+                .find(|item| item.def_id == source)
+                .and_then(|item| match &item.kind {
+                    radix_hir::HirItemKind::Function(function) => Some(function.params.len()),
+                    _ => None,
+                })
+                .unwrap_or(function.params.len());
+            for param in params
+                .iter_mut()
+                .filter(|param| param.kind == ParamKind::Magnitudo && param.runtime_witness.is_none())
+            {
+                let Some(position) = function
+                    .params
+                    .iter()
+                    .enumerate()
+                    .skip(authored_params)
+                    .find_map(|(position, candidate)| (candidate.name == Some(param.name)).then_some(position))
+                else {
+                    continue;
+                };
+                let Ok(parameter) = u32::try_from(position) else {
+                    continue;
+                };
+                let witness = (0..lowerer.types.index_count()).find_map(|ordinal| {
+                    let Ok(ordinal) = u32::try_from(ordinal) else {
+                        return None;
+                    };
+                    let index = IndexId(ordinal);
+                    matches!(
+                        lowerer.types.get_index(index),
+                        IndexExpr::Runtime(RuntimeExtentId::ScalarParameter { parameter: found })
+                            if *found == parameter
+                    )
+                    .then_some(index)
+                });
+                param.runtime_witness = witness;
             }
         }
         let struct_fields = lowerer.struct_field_types.take().unwrap_or_else(|| {
@@ -740,6 +868,40 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         )
     }
 
+    /// Recognize a generic size call whose argument is a closure capture that carries a
+    /// runtime scalar extent. Such a call must remain generic so its own formal carrier, rather
+    /// than a caller-local runtime binding, names the extent inside the callee body.
+    fn is_closure_capture_size_call(&self, caller: MirFunctionId, source: DefId, args: &[MirOperand]) -> bool {
+        if !self.generic_param_order.get(&source).is_some_and(|params| {
+            params
+                .iter()
+                .any(|param| param.kind == ParamKind::Magnitudo)
+        }) {
+            return false;
+        }
+        self.lowerer
+            .closure_environments
+            .iter()
+            .find(|environment| environment.function == caller)
+            .is_some_and(|environment| {
+                environment.captures.iter().any(|capture| {
+                    args.iter().any(|argument| {
+                        let MirOperand::Place(place) = argument else {
+                            return false;
+                        };
+                        place.projections.iter().any(|projection| {
+                            matches!(projection, MirProjection::ClosureCapture { environment: id, source: found }
+                                if *id == environment.id && *found == capture.source)
+                        })
+                    }) && !super::callable::runtime_scalar_bindings_in_type(
+                        self.lowerer.types,
+                        capture.ty.semantic_id(),
+                    )
+                    .is_empty()
+                })
+            })
+    }
+
     /// Recognize a generic generator named inside a cursor-stream intrinsic;
     /// this route has no `MirCallee` field for the seed predicate to inspect.
     fn is_generic_cursor_stream(&self, intrinsic: &MirIntrinsic) -> bool {
@@ -772,6 +934,15 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         if !self.generic_param_order.contains_key(source) {
             return None;
         }
+        // A runtime-sized value read from a closure environment carries its concrete scalar
+        // binding in the capture type. Generic size instances use the callee's formal carrier as
+        // their stable key, which is not the same type-level origin as that captured binding. Keep
+        // this call against the generic template: its parameter's runtime field carrier supplies
+        // the size inside the function, while ordinary generic-call validation binds the actual
+        // captured extent at this call site.
+        if self.is_closure_capture_size_call(function, *source, &args) {
+            return None;
+        }
 
         let template = self.templates.get(source).cloned().or_else(|| {
             let error = if self.lowerer.unit.radix_lanes.lane_for(*source) == Some(radix_semantic::RadixLane::Air) {
@@ -799,9 +970,14 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             shape_check: shape_check.as_ref(),
         };
         let parent_shape_bindings = self.instance_shape_bindings(function);
-        let key = self.key_for_call(&template, explicit_type_args, &witness, &parent_shape_bindings)?;
+        let key_and_carriers = self.key_for_call(&template, explicit_type_args, &witness, &parent_shape_bindings)?;
+        let (key, carrier_sources) = key_and_carriers;
+        let shape_carriers = carrier_sources
+            .iter()
+            .map(|source| self.runtime_carrier_operand(function, *source, span))
+            .collect::<Option<Vec<_>>>()?;
         let (target, fresh_instance) = self.ensure_instance(&template, &key, span)?;
-        Some(Rewrite { function, block_index, location, target, fresh_instance })
+        Some(Rewrite { function, block_index, location, target, shape_carriers, fresh_instance })
     }
 
     /// Reconstruct the concrete shape environment of the instance containing
@@ -839,10 +1015,20 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         explicit_type_args: &[MirType],
         witness: &CallWitness<'_>,
         parent_shape_bindings: &MirShapeBindings,
-    ) -> Option<MirMonomorphizationKey> {
+    ) -> Option<(MirMonomorphizationKey, Vec<RuntimeCarrierSource>)> {
         let CallWitness { caller_source, args, destination, error_place, span, scope, shape_check } = *witness;
         let (source, params, mut bindings, mut shape_bindings) =
             self.prepare_call_bindings(template, explicit_type_args, caller_source, span)?;
+        let explicit_size_count = explicit_type_args
+            .iter()
+            .filter(|argument| self.explicit_arg_is_size(**argument))
+            .count();
+        let explicit_shape_params = params
+            .iter()
+            .filter(|param| param.kind == ParamKind::Magnitudo)
+            .take(explicit_size_count)
+            .map(|param| param.name)
+            .collect::<FxHashSet<_>>();
         for (index, arg) in args.iter().enumerate() {
             let Some(expected) = template.params.get(index) else {
                 continue;
@@ -882,7 +1068,7 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 // origins, then preserve the first origin as the key witness.
                 let conflicting_params = conflicts
                     .iter()
-                    .map(|(parameter, _)| *parameter)
+                    .map(|conflict| conflict.parameter)
                     .collect::<FxHashSet<_>>();
                 let mut retry_bindings = bindings.clone();
                 let mut retry_shapes = shape_bindings.clone();
@@ -925,9 +1111,16 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             self.bind_call_error_place(expected, error_place, scope, span, &mut bindings, &mut shape_bindings)?;
         }
 
-        let (type_args, shape_args) =
-            self.build_call_type_args(&params, &bindings, &shape_bindings, parent_shape_bindings, span)?;
-        Some(MirMonomorphizationKey { source, type_args, shape_args })
+        let (type_args, shape_args, carrier_sources) = self.build_call_type_args(
+            &params,
+            &bindings,
+            &shape_bindings,
+            parent_shape_bindings,
+            &explicit_shape_params,
+            template.params.len(),
+            span,
+        )?;
+        Some((MirMonomorphizationKey { source, type_args, shape_args }, carrier_sources))
     }
 
     /// Start inference with explicit arguments only; omitted kinds remain for
@@ -999,8 +1192,8 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             );
             let mut retry_bindings = bindings.clone();
             let mut retry_shapes = shape_bindings.clone();
-            for (parameter, _) in &conflicts {
-                retry_shapes.remove(parameter);
+            for conflict in &conflicts {
+                retry_shapes.remove(&conflict.parameter);
             }
             if conflicts.is_empty()
                 || !bind_generic_type_witness_with_shapes(
@@ -1058,10 +1251,13 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         bindings: &MirGenericBindings,
         shape_bindings: &MirShapeBindings,
         parent_shape_bindings: &MirShapeBindings,
+        explicit_shape_params: &FxHashSet<Symbol>,
+        authored_params: usize,
         span: Span,
-    ) -> Option<(Vec<MirType>, Vec<IndexId>)> {
+    ) -> Option<(Vec<MirType>, Vec<IndexId>, Vec<RuntimeCarrierSource>)> {
         let mut type_args = Vec::with_capacity(params.len());
         let mut shape_args = Vec::with_capacity(params.len());
+        let mut carrier_sources = Vec::new();
         for param in params {
             match param.kind {
                 ParamKind::Typus => {
@@ -1082,17 +1278,52 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                         ));
                         return None;
                     };
+                    let explicitly_supplied = explicit_shape_params.contains(&param.name);
+                    let direct_source = if explicitly_supplied {
+                        match self.types().get_index(bound) {
+                            IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(binding)) => {
+                                Some(RuntimeCarrierSource::Binding(*binding))
+                            }
+                            IndexExpr::Runtime(RuntimeExtentId::ScalarParameter { parameter }) => {
+                                Some(RuntimeCarrierSource::Parameter(*parameter))
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
                     let contains_runtime =
                         super::index_contains_runtime_extent(self.types(), bound, &mut FxHashSet::default());
+                    let formal_scalar = param.runtime_witness.filter(|witness| {
+                        matches!(
+                            self.types().get_index(*witness),
+                            IndexExpr::Runtime(RuntimeExtentId::ScalarParameter { .. })
+                        )
+                    });
                     let concrete = if contains_runtime {
-                        // A runtime-bearing bound without a formal carrier
-                        // witness stays fail-closed: the origin key would be
-                        // unstable across monomorphization sites.
-                        param.runtime_witness
+                        if explicitly_supplied {
+                            param.runtime_witness.or_else(|| {
+                                direct_source.and_then(|source| {
+                                    self.runtime_carrier_shape_index(
+                                        authored_params,
+                                        &mut carrier_sources,
+                                        source,
+                                        span,
+                                    )
+                                })
+                            })
+                        } else if param
+                            .runtime_witness
+                            .is_some_and(|witness| formal_runtime_witness(self.types(), witness))
+                        {
+                            param.runtime_witness
+                        } else {
+                            None
+                        }
                     } else {
                         resolve_parent_shape_binding(self.types(), bound, parent_shape_bindings)
                     };
-                    let Some(concrete) = concrete else {
+                    let Some(mut concrete_index) = concrete else {
                         self.lowerer.errors.push(MirError::validation(
                             span,
                             if contains_runtime {
@@ -1103,11 +1334,90 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                         ));
                         return None;
                     };
-                    shape_args.push(canonical_index(self.types(), concrete));
+                    let parent_scalar = match self.types().get_index(concrete_index) {
+                        IndexExpr::Runtime(RuntimeExtentId::ScalarParameter { parameter }) => Some(*parameter),
+                        _ => None,
+                    };
+                    if let Some(formal) = formal_scalar {
+                        if let Some(source) = direct_source {
+                            carrier_sources.push(source);
+                            concrete_index = formal;
+                        } else if explicitly_supplied
+                            && !contains_runtime
+                            && let Some(parameter) = parent_scalar
+                        {
+                            carrier_sources.push(RuntimeCarrierSource::Parameter(parameter));
+                            concrete_index = formal;
+                        } else if !contains_runtime
+                            && let IndexExpr::Literal(value) = self.types().get_index(concrete_index)
+                        {
+                            carrier_sources.push(RuntimeCarrierSource::Literal(*value));
+                        }
+                    }
+                    if !explicitly_supplied
+                        && parent_scalar.is_some()
+                        && let Some(witness) = param.runtime_witness
+                        && formal_runtime_witness(self.types(), witness)
+                    {
+                        concrete_index = witness;
+                    }
+                    if !explicitly_supplied
+                        && let Some(_parameter) = parent_scalar
+                        && !param
+                            .runtime_witness
+                            .is_some_and(|witness| formal_runtime_witness(self.types(), witness))
+                    {
+                        self.lowerer.errors.push(MirError::validation(
+                            span,
+                            "runtime generic shape has no stable formal carrier witness",
+                        ));
+                        return None;
+                    }
+                    shape_args.push(canonical_index(self.types(), concrete_index));
                 }
             }
         }
-        Some((type_args, shape_args))
+        Some((type_args, shape_args, carrier_sources))
+    }
+
+    /// Intern the stable scalar-parameter extent used by a shape carrier formal.
+    /// The argument position follows authored parameters and earlier runtime sizes.
+    fn runtime_carrier_shape_index(
+        &mut self,
+        authored_params: usize,
+        carrier_sources: &mut Vec<RuntimeCarrierSource>,
+        source: RuntimeCarrierSource,
+        span: Span,
+    ) -> Option<IndexId> {
+        let parameter = authored_params
+            .checked_add(carrier_sources.len())
+            .and_then(|index| u32::try_from(index).ok());
+        let Some(parameter) = parameter else {
+            self.lowerer.errors.push(MirError::validation(
+                span,
+                "generic call signature has unresolved type parameter",
+            ));
+            return None;
+        };
+        let index = (0..self.types().index_count()).find_map(|ordinal| {
+            let Ok(ordinal) = u32::try_from(ordinal) else {
+                return None;
+            };
+            let index = IndexId(ordinal);
+            matches!(
+                self.types().get_index(index),
+                IndexExpr::Runtime(RuntimeExtentId::ScalarParameter { parameter: found }) if *found == parameter
+            )
+            .then_some(index)
+        });
+        let Some(index) = index else {
+            self.lowerer
+                .errors
+                .push(MirError::validation(span, "missing pre-interned scalar shape carrier index"));
+            return None;
+        };
+        carrier_sources.push(source);
+        Some(index)
     }
 
     /// Partition explicit arguments by their encoded size marker, then bind each
@@ -1201,9 +1511,149 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         Some(())
     }
 
+    /// Add the scalar formals referenced by runtime-size key terms. Their
+    /// positions are encoded in `ScalarParameter`, which lets ordinary shape
+    /// substitution and execution carry the caller's value without a tensor proxy.
+    fn append_runtime_carrier_params(
+        &mut self,
+        function: &mut MirFunction,
+        key: &MirMonomorphizationKey,
+        span: Span,
+    ) -> bool {
+        let mut positions = key
+            .shape_args
+            .iter()
+            .filter_map(|shape| match self.types().get_index(*shape) {
+                IndexExpr::Runtime(RuntimeExtentId::ScalarParameter { parameter }) => Some(*parameter),
+                _ => None,
+            })
+            .filter(|parameter| (*parameter as usize) >= function.params.len())
+            .collect::<Vec<_>>();
+        positions.sort_unstable();
+        positions.dedup();
+        let next_local = match function.locals.iter().map(|local| local.id.0).max() {
+            Some(maximum) => maximum.checked_add(1),
+            None => Some(0),
+        };
+        let Some(mut next_local) = next_local else {
+            self.lowerer.errors.push(MirError::validation(
+                span,
+                "generic call signature has unresolved type parameter",
+            ));
+            return false;
+        };
+        let ty = MirType::semantic(self.types().primitive(Primitive::Numerus));
+        for position in positions {
+            if position as usize != function.params.len() {
+                self.lowerer.errors.push(MirError::validation(
+                    span,
+                    "generic call signature has unresolved type parameter",
+                ));
+                return false;
+            }
+            let local = MirLocalId(next_local);
+            let Some(following_local) = next_local.checked_add(1) else {
+                self.lowerer.errors.push(MirError::validation(
+                    span,
+                    "generic call signature has unresolved type parameter",
+                ));
+                return false;
+            };
+            next_local = following_local;
+            function
+                .locals
+                .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span: function.span });
+            function
+                .params
+                .push(MirParam { local, name: None, ty, mode: MirParamMode::Owned, span: function.span });
+        }
+        true
+    }
+
+    /// Resolve a hidden size carrier from the corresponding local or forwarded
+    /// parameter in its caller. Missing storage is an unresolved witness, not
+    /// permission to specialize using the caller's local identity.
+    fn runtime_carrier_operand(
+        &mut self,
+        caller: MirFunctionId,
+        source: RuntimeCarrierSource,
+        span: Span,
+    ) -> Option<MirOperand> {
+        let Some(function) = self
+            .lowerer
+            .functions
+            .iter()
+            .find(|function| function.id == caller)
+        else {
+            self.lowerer.errors.push(MirError::validation(
+                span,
+                "generic call signature has unresolved type parameter",
+            ));
+            return None;
+        };
+        let local = match source {
+            RuntimeCarrierSource::Parameter(parameter) => function
+                .params
+                .get(parameter as usize)
+                .map(|param| param.local),
+            RuntimeCarrierSource::Binding(binding) => {
+                let name = self.value_binding_symbol(binding);
+                name.and_then(|name| {
+                    function
+                        .params
+                        .iter()
+                        .find(|param| param.name == Some(name))
+                        .map(|param| param.local)
+                        .or_else(|| {
+                            function
+                                .locals
+                                .iter()
+                                .find(|local| local.name == Some(name))
+                                .map(|local| local.id)
+                        })
+                })
+            }
+            RuntimeCarrierSource::Literal(value) => {
+                let value = i64::try_from(value).ok()?;
+                return Some(MirOperand::Constant(MirConstant::Int(value)));
+            }
+        };
+        let Some(local) = local else {
+            self.lowerer
+                .errors
+                .push(MirError::validation(span, "runtime size caller value has no MIR local"));
+            return None;
+        };
+        Some(MirOperand::Place(MirPlace::local(local)))
+    }
+
+    /// Recover a local's source name by its resolved HIR identity, not by a global spelling guess.
+    fn value_binding_symbol(&self, binding: DefId) -> Option<Symbol> {
+        struct NameFinder {
+            binding: DefId,
+            name: Option<Symbol>,
+        }
+        impl radix_hir::visit::HirVisitor for NameFinder {
+            fn visit_param(&mut self, param: &radix_hir::HirParam) {
+                if param.def_id == self.binding {
+                    self.name = Some(param.name);
+                }
+            }
+
+            fn visit_local(&mut self, local: &radix_hir::HirLocal) {
+                if local.def_id == self.binding {
+                    self.name = Some(local.name);
+                }
+                radix_hir::visit::walk_local(self, local);
+            }
+        }
+        let mut finder = NameFinder { binding, name: None };
+        finder.visit_program(self.lowerer.unit.hir);
+        finder.name
+    }
+
     /// Whether an explicit call argument is a `size` argument: the marker
-    /// reaches MIR in the spelling of the lowered `Type::Param`
-    /// (`radix_types::parse_explicit_size`).
+    /// reaches MIR in the spelling of the lowered `Type::Param`.
     fn explicit_arg_is_size(&self, concrete: MirType) -> bool {
         self.explicit_size_of(concrete).is_some()
     }
@@ -1359,6 +1809,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         self.next_id = MirFunctionId(self.next_id.0 + 1);
         let mut instance = template.clone();
         instance.id = id;
+        if !self.append_runtime_carrier_params(&mut instance, key, span) {
+            return None;
+        }
         if !self.substitute_function(&mut instance, &bindings, span) {
             return None;
         }
@@ -1896,15 +2349,17 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             };
             match rewrite.location {
                 CallLocation::Statement(statement_index) => {
-                    if let Some(MirStatement { kind: MirStatementKind::Call { callee, .. }, .. }) =
+                    if let Some(MirStatement { kind: MirStatementKind::Call { callee, args, .. }, .. }) =
                         block.statements.get_mut(statement_index)
                     {
                         *callee = MirCallee::Function(rewrite.target);
+                        args.extend(rewrite.shape_carriers);
                     }
                 }
                 CallLocation::Terminator => {
-                    if let MirTerminatorKind::TryCall { callee, .. } = &mut block.terminator.kind {
+                    if let MirTerminatorKind::TryCall { callee, args, .. } = &mut block.terminator.kind {
                         *callee = MirCallee::Function(rewrite.target);
+                        args.extend(rewrite.shape_carriers);
                     }
                 }
             }
@@ -2036,13 +2491,25 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 ));
                 None
             }
-            MirProjection::ClosureCapture { .. } => {
-                self.lowerer.errors.push(MirError::validation(
-                    span,
-                    "generic monomorphization through closure-capture projections is unsupported",
-                ));
-                None
-            }
+            MirProjection::ClosureCapture { environment, source } => self
+                .lowerer
+                .closure_environments
+                .iter()
+                .find(|descriptor| descriptor.id == *environment)
+                .and_then(|descriptor| {
+                    descriptor
+                        .captures
+                        .iter()
+                        .find(|capture| capture.source == *source)
+                })
+                .map(|capture| capture.ty)
+                .or_else(|| {
+                    self.lowerer.errors.push(MirError::validation(
+                        span,
+                        "generic monomorphization closure capture is missing its environment type",
+                    ));
+                    None
+                }),
             MirProjection::SharedCell => Some(base_ty),
             MirProjection::VectorLane(_) => {
                 self.lowerer.errors.push(MirError::validation(
@@ -2407,7 +2874,7 @@ pub(super) fn resolve_parent_shape_binding(
     parent_shape_bindings: &MirShapeBindings,
 ) -> Option<IndexId> {
     match types.get_index(shape) {
-        IndexExpr::Literal(_) | IndexExpr::Runtime(_) => Some(shape),
+        IndexExpr::Literal(_) | IndexExpr::Runtime(_) | IndexExpr::LengthRange { .. } => Some(shape),
         IndexExpr::Param(name) => parent_shape_bindings.get(name).copied().and_then(|bound| {
             (bound != shape)
                 .then(|| resolve_parent_shape_binding(types, bound, parent_shape_bindings))
@@ -3120,6 +3587,7 @@ fn tensor_element_and_rank(types: &TypeTable, mut ty: TypeId) -> Option<(TypeId,
         IndexExpr::Literal(_)
         | IndexExpr::Param(_)
         | IndexExpr::Runtime(_)
+        | IndexExpr::LengthRange { .. }
         | IndexExpr::Affine { .. }
         | IndexExpr::Divide { .. } => 1,
         IndexExpr::Infer(_) | IndexExpr::Unspecified => return None,

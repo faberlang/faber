@@ -11,8 +11,8 @@ use radix_hir::{
 };
 use radix_lexer::Span;
 use radix_mir::MirFunctionId;
-use radix_mir_runner::kernel_dispatch::{KernelDispatcher, ResidencyHook};
-use radix_mir_runner::{BufferHost, RunnerError, Value, run_function_with_kernel_dispatcher};
+use radix_mir_interpreter::kernel_dispatch::{KernelDispatcher, ResidencyHook};
+use radix_mir_interpreter::{BufferHost, RunnerError, Value, run_function_with_kernel_dispatcher};
 use radix_types::Primitive;
 use std::cell::RefCell;
 use std::rc::Rc;

@@ -5,7 +5,7 @@
 //! selection fails closed on the runner route (gpu-reset C2 U7).
 
 use super::*;
-use radix_mir_runner::BufferHost;
+use radix_mir_interpreter::BufferHost;
 
 // ── fixtures ────────────────────────────────────────────────────────────────
 

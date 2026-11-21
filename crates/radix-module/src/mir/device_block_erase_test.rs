@@ -3,7 +3,7 @@
 //! kernel emits on every MIR text target without the markers leaking into the
 //! text or refusing the program.
 
-use super::test_support::{compile_metal_text, compile_target_result, compile_target_text_or_panic, compile_wgsl_text};
+use super::test_support::{compile_target_result, compile_target_text_or_panic, compile_wgsl_text};
 use crate::codegen::Target;
 
 /// A scalar `⇥ string` kernel and a `do all` caller: the unit declares a `⇥`
@@ -82,13 +82,6 @@ fn wasm_erases_the_markers_and_keeps_the_handler() {
     let text = compile_target_text_or_panic(Target::MirWasm, "markers.fab", &en(SCALAR));
     assert_no_markers(&text);
     assert!(text.contains("diagnostic_nota"), "the handler survives: {text}");
-}
-
-#[test]
-fn metal_text_carries_no_marker_for_a_throwing_kernel_unit() {
-    let text = compile_metal_text(&en(TENSOR)).unwrap_or_else(|error| panic!("metal text: {error}"));
-    assert_no_markers(&text);
-    assert!(text.contains("u9_fault"), "the throw site is emitted: {text}");
 }
 
 /// The device text targets emit kernels only, so the host-side markers never

@@ -373,10 +373,9 @@ pub struct LayerNormalizationPlan {
     pub dims: RowOpDims,
     /// Zero-based normalization axis; construction requires the last tensor axis.
     pub axis: u64,
-    /// Epsilon as f32 bits, or zero when the epsilon is a dynamic scalar MIR operand. A literal
-    /// positive zero is also accepted and has zero bits; consult the MIR operand rather than using
-    /// this field alone to distinguish literal from dynamic epsilon.
-    pub epsilon_bits: u32,
+    /// The epsilon: a literal rounded once to the program's precision, or the dynamic scalar MIR
+    /// operand. A literal zero is a literal, distinct from a dynamic epsilon.
+    pub epsilon: PlanEpsilon,
 }
 
 /// Row selection from a rank-2 `[table_rows, table_cols]` table by `id_count` ids.
@@ -405,9 +404,9 @@ pub struct RmsNormalizationPlan {
     pub dims: RowOpDims,
     /// Zero-based normalization axis; construction requires the last tensor axis.
     pub axis: u64,
-    /// Epsilon as f32 bits; zero denotes a dynamic scalar MIR operand. Construction accepts only
-    /// positive finite f32 values for literal RMS epsilon.
-    pub epsilon_bits: u32,
+    /// The epsilon: a literal rounded once to the program's precision, or the dynamic scalar MIR
+    /// operand. Construction accepts only positive finite literals.
+    pub epsilon: PlanEpsilon,
     /// Literal gamma/normalization width when known. For runtime plans, zero denotes an unavailable
     /// width; a known literal may remain nonzero.
     pub width: u64,
@@ -516,9 +515,11 @@ fn row_reduction_admission(rows: u64, width: u64) -> Option<RowReductionFacts> {
 pub struct CausalMaskedSoftmaxPlan {
     /// Whether the extents are compile-time literals or bound at run time.
     pub dims: RowOpDims,
-    /// Literal query-row extent if known; zero can mark an unavailable runtime extent.
+    /// Literal query-row extent if known; zero can mark an unavailable runtime extent. The
+    /// [`RowShape`] in `dims` is the full per-axis statement.
     pub rows: u64,
-    /// Literal key-column extent if known; zero can mark an unavailable runtime extent.
+    /// Literal key-column extent if known; zero can mark an unavailable runtime extent. The
+    /// [`RowShape`] in `dims` is the full per-axis statement.
     pub cols: u64,
 }
 
@@ -837,16 +838,155 @@ pub enum MatMulClass {
 /// Literal or launch-bound rows for softmax and normalization recipes.
 ///
 /// Runtime construction selects [`RowOpClass::Generic1D`] or [`RowOpClass::RowMapped`] according to
-/// the result's MIR use, not only its dimensions. Any separate scalar width/row fields may retain
-/// known literals while representing unavailable extents as zero.
+/// the result's MIR use, not only its dimensions, and carries the input's [`RowShape`]: the rank
+/// and, for every axis, whether it is a literal or bound at launch. A shape with some literal axes
+/// (`[4, T, 64]`) is a runtime plan whose literal axes stay literal. Any separate scalar width/row
+/// fields may retain known literals while representing unavailable extents as zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowOpDims {
     /// Compile-time extents: `rows` is the product of leading axes (one at rank one), and `width`
     /// is the final axis. These numbers do not validate the accompanying tensor type.
     Literal { rows: u64, width: u64 },
-    /// Launch-bound extents; `class` records the selected row-body family. Zero scalar placeholders
-    /// elsewhere in the plan are unavailable values, not empty rows.
-    Runtime { class: RowOpClass },
+    /// Launch-bound extents; `class` records the selected row-body family and `shape` the input's
+    /// per-axis extents. Zero scalar placeholders elsewhere in the plan are unavailable values,
+    /// not empty rows.
+    Runtime { class: RowOpClass, shape: RowShape },
+}
+
+impl RowOpDims {
+    /// The runtime form over `shape`.
+    #[must_use]
+    pub const fn runtime(class: RowOpClass, shape: RowShape) -> Self {
+        Self::Runtime { class, shape }
+    }
+
+    /// The input's per-axis extents when they are launch-bound, `None` for a literal plan.
+    #[must_use]
+    pub const fn shape(&self) -> Option<&RowShape> {
+        match self {
+            Self::Runtime { shape, .. } => Some(shape),
+            Self::Literal { .. } => None,
+        }
+    }
+}
+
+/// The highest tensor rank a row operation takes.
+pub const ROW_OP_MAX_RANK: usize = 4;
+
+/// The per-axis extents of a runtime row operation's input tensor, in axis order.
+///
+/// Each axis is a literal or launch-bound ([`PlanDim`]); the last axis is the row. A launch-bound
+/// axis `k` is bound by the `TensorAxisExtent { tensor_binding: <input>, axis: k }` resource of the
+/// kernel signature, which carries a resource for each launch-bound axis and none for a literal
+/// one, so the rank is the plan's to state: the signature's extents alone do not say it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RowShape {
+    rank: u8,
+    axes: [PlanDim; ROW_OP_MAX_RANK],
+}
+
+impl RowShape {
+    /// The shape of `axes`, or `None` for rank zero or above [`ROW_OP_MAX_RANK`].
+    #[must_use]
+    pub fn new(axes: &[PlanDim]) -> Option<Self> {
+        if axes.is_empty() || axes.len() > ROW_OP_MAX_RANK {
+            return None;
+        }
+        let mut stored = [PlanDim::Literal(0); ROW_OP_MAX_RANK];
+        stored[..axes.len()].copy_from_slice(axes);
+        Some(Self {
+            rank: u8::try_from(axes.len()).ok()?,
+            axes: stored,
+        })
+    }
+
+    /// A shape of `rank` launch-bound axes, or `None` for rank zero or above [`ROW_OP_MAX_RANK`].
+    #[must_use]
+    pub fn all_runtime(rank: usize) -> Option<Self> {
+        Self::new(&vec![PlanDim::Runtime; rank])
+    }
+
+    /// The axes, outermost first.
+    #[must_use]
+    pub fn axes(&self) -> &[PlanDim] {
+        &self.axes[..usize::from(self.rank)]
+    }
+
+    /// The tensor rank.
+    #[must_use]
+    pub const fn rank(&self) -> usize {
+        self.rank as usize
+    }
+
+    /// The last axis, the row width.
+    #[must_use]
+    pub fn width(&self) -> PlanDim {
+        self.axes[usize::from(self.rank) - 1]
+    }
+
+    /// The launch-bound axes, in order.
+    pub fn runtime_axes(&self) -> impl Iterator<Item = u32> + '_ {
+        self.axes()
+            .iter()
+            .enumerate()
+            .filter(|(_, dim)| dim.is_runtime())
+            .filter_map(|(axis, _)| u32::try_from(axis).ok())
+    }
+}
+
+/// The precision a row operation computes in: `f64` for an `f64` tensor, `f32` for every other
+/// float element (a narrower element widens to `f32`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComputePrecision {
+    F32,
+    F64,
+}
+
+/// A normalization's epsilon as the plan holds it.
+///
+/// A literal is rounded once, to the program's [`ComputePrecision`]: an `f64` program keeps the
+/// call's value, an `f32` program holds it rounded to `f32`. Every route reads this value, so
+/// routes agree; none rounds it again to a narrower type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanEpsilon {
+    /// A scalar MIR operand bound at launch.
+    Dynamic,
+    /// A literal in `f32`, as bits.
+    F32(u32),
+    /// A literal in `f64`, as bits.
+    F64(u64),
+}
+
+impl PlanEpsilon {
+    /// The literal `value` in `precision`, rounded once. No admission check: finite and positive
+    /// are the recipe's.
+    #[must_use]
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "an f32 program computes with the epsilon rounded once to f32"
+    )]
+    pub fn literal(value: f64, precision: ComputePrecision) -> Self {
+        match precision {
+            ComputePrecision::F32 => Self::F32((value as f32).to_bits()),
+            ComputePrecision::F64 => Self::F64(value.to_bits()),
+        }
+    }
+
+    /// The literal widened exactly to `f64`, or `None` for a dynamic epsilon.
+    #[must_use]
+    pub fn value(self) -> Option<f64> {
+        match self {
+            Self::Dynamic => None,
+            Self::F32(bits) => Some(f64::from(f32::from_bits(bits))),
+            Self::F64(bits) => Some(f64::from_bits(bits)),
+        }
+    }
+
+    /// Whether the epsilon is a scalar operand rather than a literal.
+    #[must_use]
+    pub const fn is_dynamic(self) -> bool {
+        matches!(self, Self::Dynamic)
+    }
 }
 
 /// Row-operation body families carried beside runtime extents.

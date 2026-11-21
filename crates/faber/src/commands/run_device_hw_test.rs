@@ -8,7 +8,7 @@
 use radix::program::mir::DeviceSelection;
 use radix_device_core::registry::DeviceRegistry;
 use radix_device_metal::{FakeMetalDriver, MetalDeviceInfo, MetalRuntime};
-use radix_mir_runner::BufferHost;
+use radix_mir_values::BufferHost;
 use std::path::PathBuf;
 
 fn fake_registry(times: Vec<(u64, u64)>) -> DeviceRegistry {

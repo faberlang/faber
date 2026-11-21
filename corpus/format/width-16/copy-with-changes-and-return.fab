@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
++++ faber
+class Point {
+    mut int x
+    mut int y
+    mut int z
+}
+
+fn shifted(Point origin) → Point {
+    let Point q ← Point { x = 1, y = 2, z = 3 } from origin
+    return q
+}
+
+fn sum5(int alpha, int beta, int gamma, int delta, int epsilon) → int {
+    return alpha + beta + gamma + delta + epsilon
+}
+
+main {
+    print shifted(Point { x = 0, y = 0, z = 0 }).x
+    print sum5(1, 2, 3, 4, 5)
+}

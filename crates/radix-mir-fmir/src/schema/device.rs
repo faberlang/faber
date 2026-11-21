@@ -96,6 +96,37 @@ pub struct FmirDeviceProgramSection {
     pub v: u32,
     /// Typed kernels, launches, resources, lifetimes, results, and dependency/semantic facts.
     pub program: WireDeviceProgram,
+    /// The KIR class records of the kernels whose launch KIR owns, ordered by
+    /// entry. Per-target launch facts, so they ride beside the
+    /// canonical program rather than inside it; empty when no kernel is KIR's.
+    pub kir: Vec<WireKirKernel>,
+}
+
+/// The KIR class records of one kernel unit, for every target it was printed
+/// for (launch ownership: the dispatcher launches these records and replays
+/// no planner logic).
+///
+/// A record has no body: the printed class programs ride the section's
+/// artifacts. Each target's list is an ordered class list, the shape
+/// `radix_kir::check_classes` accepts (one target, the last class `Always`,
+/// no other class `Always`); admission checks it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireKirKernel {
+    /// The unit's entry; names a kernel of the program, once.
+    pub entry: String,
+    /// That kernel's MIR function.
+    pub function: u32,
+    /// One ordered class list per target, in target-name order.
+    pub targets: Vec<WireKirClasses>,
+}
+
+/// One target's ordered class list of a kernel: tried in order, the first
+/// class whose predicate holds is launched, and the last is `Always`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WireKirClasses {
+    pub classes: Vec<radix_kir::DispatchRecord>,
 }
 
 /// Static executor selections carried in [`FmirDeviceSection::executor_plan`].

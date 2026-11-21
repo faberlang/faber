@@ -4,7 +4,7 @@
 //! Contract: the body runs on the MIR runner, the literal replaces the
 //! initializer, constants that read it fold after it, and a `_` type slot
 //! takes its type from the body's `redde`.
-#![cfg(feature = "runner")]
+#![cfg(feature = "mir-clif")]
 
 use crate::driver::{AnalyzeRequest, AnalyzedModule, Config, Session, analyze_source};
 use crate::hir::{HirExpressionKind, HirItemKind, HirLiteral};

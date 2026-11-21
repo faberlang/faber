@@ -123,10 +123,10 @@ fn cli_parses_targets_subcommand() {
 #[cfg(all(feature = "full-targets", feature = "hir-rust"))]
 #[test]
 fn targets_table_reports_capability_truth_for_the_default_build() {
-    // The cli_test binary builds under default features (full-targets): the
+    // The full-targets test build compiles every target leaf: the
     // rust host lane must be present, and so must the device-runtime
     // capability row — `device-runtime` is part of full-targets again (A2
-    // closeout), so a stock `cargo build -p faber` can dispatch to Metal.
+    // closeout), so `faber run` can dispatch to Metal.
     let table = crate::commands::targets::rendered_targets_table()
         .expect("every CLI target maps to a faber feature");
     assert!(
@@ -139,7 +139,7 @@ fn targets_table_reports_capability_truth_for_the_default_build() {
             table
                 .lines()
                 .any(|line| line.starts_with(&format!("{row_name} "))),
-            "missing {row_name} capability row under the default build:\n{table}"
+            "missing {row_name} capability row under the full-targets build:\n{table}"
         );
     }
 }
@@ -1822,20 +1822,6 @@ fn test_timeout_zero_is_rejected_fail_closed() {
     assert!(
         rendered.contains("positive"),
         "zero timeout must be rejected fail-closed: {rendered}"
-    );
-}
-
-#[test]
-fn test_stats_flags_parse() {
-    let cli = Cli::try_parse_from(["faber", "test", "--stats", "--stats-file", "out.json"])
-        .expect("parse stats flags");
-    let Some(crate::cli::Command::Test(args)) = cli.command else {
-        panic!("expected test subcommand");
-    };
-    assert!(args.stats);
-    assert_eq!(
-        args.stats_file.as_deref(),
-        Some(std::path::Path::new("out.json"))
     );
 }
 

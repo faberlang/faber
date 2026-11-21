@@ -21,7 +21,7 @@
 //! the generated program, not to expression emission.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{not_yet, unsupported};
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
 use radix_codegen_shared::CodegenError;
@@ -199,7 +199,7 @@ impl Emitter<'_> {
             HirBinOp::GtEq if integer(&r) => {
                 (|a, b| format!("faber_int_le_float({b}, {a})"), Value::Truth)
             }
-            _ => return Err(unsupported("float operation outside the subset")),
+            _ => return Err(not_yet("float operation outside the subset")),
         };
         let mut operands = [l, r];
         let prelude = self.sequence(&mut operands)?;
@@ -251,7 +251,7 @@ impl Emitter<'_> {
         let Some(entry) =
             radix_intrinsics::lookup_method_for_type_id(receiver_ty, self.types, &name, args.len())
         else {
-            return Err(unsupported("method call"));
+            return Err(not_yet("method call"));
         };
         let is32 = receiver.value == Value::Float32;
         let suffix = if is32 { "f32" } else { "f64" };
@@ -354,7 +354,7 @@ impl Emitter<'_> {
             )
         };
         if !numeric(&other) || !numeric(&tolerance) {
-            return Err(unsupported("approximate comparison of a non-numeric value"));
+            return Err(not_yet("approximate comparison of a non-numeric value"));
         }
         self.support.need(Helper::Float);
         let effect = receiver.effect || other.effect || tolerance.effect;
@@ -388,7 +388,7 @@ impl Emitter<'_> {
         };
         let exponent = self.expr(&arg.expr)?;
         if !matches!(exponent.value, Value::Float | Value::Float32) {
-            return Err(unsupported("float potentia exponent that is not a float"));
+            return Err(not_yet("float potentia exponent that is not a float"));
         }
         self.support.need(Helper::Float);
         let effect = receiver.effect || exponent.effect;
@@ -429,7 +429,7 @@ impl Emitter<'_> {
             }
             IntrinsicMirKind::Collection(MirCollectionOp::Minimum | MirCollectionOp::Maximum) => {
                 let Some(arg) = args.first() else {
-                    return Err(unsupported("float method outside the subset"));
+                    return Err(not_yet("float method outside the subset"));
                 };
                 let helper =
                     if matches!(kind, IntrinsicMirKind::Collection(MirCollectionOp::Minimum)) {
@@ -439,7 +439,7 @@ impl Emitter<'_> {
                     };
                 let mut operands = [receiver, self.expr(&arg.expr)?];
                 if !matches!(operands[1].value, Value::Float | Value::Float32) {
-                    return Err(unsupported("float method argument that is not a float"));
+                    return Err(not_yet("float method argument that is not a float"));
                 }
                 let prelude = self.sequence(&mut operands)?;
                 let [left, right] = operands;
@@ -449,11 +449,11 @@ impl Emitter<'_> {
             }
             IntrinsicMirKind::Collection(MirCollectionOp::Atan2) => {
                 let Some(arg) = args.first() else {
-                    return Err(unsupported("float method outside the subset"));
+                    return Err(not_yet("float method outside the subset"));
                 };
                 let mut operands = [receiver, self.expr(&arg.expr)?];
                 if !matches!(operands[1].value, Value::Float | Value::Float32) {
-                    return Err(unsupported("float method argument that is not a float"));
+                    return Err(not_yet("float method argument that is not a float"));
                 }
                 self.support.need(Helper::Float);
                 let prelude = self.sequence(&mut operands)?;
@@ -467,7 +467,7 @@ impl Emitter<'_> {
                 };
                 return Ok(Operand::new(wrap(&prelude, &call), float_value).with_effect(effect));
             }
-            _ => return Err(unsupported("float method outside the subset")),
+            _ => return Err(not_yet("float method outside the subset")),
         };
         Ok(Operand::new(text, float_value).with_effect(effect))
     }

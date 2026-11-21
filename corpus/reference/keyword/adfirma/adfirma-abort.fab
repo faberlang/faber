@@ -9,6 +9,10 @@ syntax = "adfirma <expression> [mori <expression>]"
 related = ["adfirma", "mori", "proba"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "abort: values differ"
+
 +++ faber
 # =============================================================================
 # adfirma — A failed assert aborts the process: the run prints its earlier stdout and exits non-zero.

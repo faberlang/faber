@@ -189,6 +189,8 @@ quilibet = "any"
 argmaxima = "argmax"
 argminima = "argmin"
 prima = "first"
+# Element-wise coalesce modifier (`vel singula v`): fill each none cell.
+singula = "each"
 # Sort expression surface (`ordinata via Dir ex source`).
 ordinata = "sort"
 ascendens = "asc"
@@ -409,6 +411,8 @@ forma = "reshape"
 addita_bias = "added_bias"
 matmul = "matmul"
 media = "mean"
+maxima = "max"
+minima = "min"
 reple = "fill"
 crea = "create"
 planata = "flatten"
@@ -650,6 +654,10 @@ help = "Place the comment after a complete statement or opening brace; do not pu
 message = "source re-emission failed"
 help = "repair the source re-emission issue before formatting or conversion"
 
+[diagnostics.CODEGEN001.issues.c_constant_initialization_cycle]
+message = "cycle in C constant initialization: {cycle}"
+help = "break the cycle so each constant is initialized after the constants it reads"
+
 [diagnostics.PARSE000]
 message = "lexer error while parsing"
 help = "fix the lexer error first; parsing continues from clean tokens"
@@ -659,11 +667,11 @@ message = "expected token"
 help = "ensure the expected token is present in this position"
 
 [diagnostics.PARSE001.issues.ratio_field_list_hole_not_sole]
-message = "a `…` hole in a ratio field list must be the only element"
+message = "a `…` hole in a `{ratio}` field list must be the only element"
 help = "Use `{ratio}<*>` to infer the whole field list; do not combine `*` with named fields."
 
 [diagnostics.PARSE001.issues.ratio_type_arg_label_required]
-message = "a ratio type argument must be labeled"
+message = "a `{ratio}` type argument must be labeled"
 help = "Write each `{ratio}` type argument as `field: type`, for example `name: int`."
 
 [diagnostics.PARSE001.issues.annotation_field_name]
@@ -715,7 +723,7 @@ message = "expected {expected}"
 help = "choose `{ex}`, `{de}`, or `{ab}` before the iterable expression"
 
 [diagnostics.PARSE001.issues.itera_bare_comma_source]
-message = "a comma in an itera head must be followed by a new {ex} or {ab} clause"
+message = "a comma in a `{itera}` head must be followed by a new {ex} or {ab} clause"
 help = "use `{et}` between lockstep sources, or repeat `{ex}` / `{ab}` after the comma"
 
 [diagnostics.PARSE001.issues.itera_de_comma_clause]
@@ -727,7 +735,7 @@ message = "expected {expected}"
 help = "add let or mut before the binding name"
 
 [diagnostics.PARSE001.issues.itera_de_requires_fixum]
-message = "itera de bindings are always fixed; use {expected}"
+message = "`{itera}` `{de}` bindings are always fixed; use {expected}"
 help = "de binds an index or key, not a mutable element; use the let form"
 
 [diagnostics.PARSE001.issues.duplicate_rest_pattern]
@@ -1429,6 +1437,10 @@ help = "write `{bare}`, not `{form}`; a width marker is its own type"
 [diagnostics.PARSE040.issues.range_bound_required]
 message = "a range needs both ends"
 help = "write both ends with spaces: `0 ‥ 8` or `0 … 7`; ∞ or -∞ for an open end"
+
+[diagnostics.PARSE040.issues.nullable_type_suffix_retired]
+message = "`?` is not a nullable type suffix; write `{replacement}`"
+help = "nullable types use the union form `{replacement}`"
 
 [diagnostics.PARSE040.issues.iuncta_arity_exceeded]
 message = "iuncta arity {count} exceeds maximum of 16; use a class instead"
@@ -2769,6 +2781,14 @@ help = "make the fallback match the nullable value's inner type"
 [diagnostics.SEM010.issues.tensor_coalesce_element_nullable_required]
 message = "{vel} on a tensor needs elements that may be nihil"
 help = "use a tensor whose element type is `T ∪ {nihil}`, or drop the {vel}"
+
+[diagnostics.SEM010.issues.tensor_coalesce_requires_each]
+message = "{vel} acts on the whole value, and a tensor is never nihil"
+help = "use `{vel} {singula} v` to fill the tensor's nihil cells"
+
+[diagnostics.SEM010.issues.coalesce_each_requires_tensor]
+message = "{vel} {singula} fills the cells of a tensor whose cells may be nihil"
+help = "use a plain {vel} on a value that may itself be nihil"
 
 [diagnostics.SEM010.issues.common_type_mismatch]
 message = "incompatible types"
@@ -5407,7 +5427,7 @@ message = "`{praefixum}` initializer of `{name}` failed at build time: {message}
 help = "Fix the operation or condition that caused the build-time computation to fail"
 
 [diagnostics.SEM064.issues.praefixum_step_limit]
-message = "`{praefixum}` initializer of `{name}` did not finish within {limit} steps"
+message = "`{praefixum}` initializer of `{name}` did not finish within {limit}"
 help = "Reduce the work, and check for an endless loop or runaway recursion"
 
 [diagnostics.SEM064.issues.praefixum_no_result]
@@ -6319,6 +6339,10 @@ help = "write an integer or a string after '='"
 [diagnostics.PKG001]
 message = "package build failed"
 
+[diagnostics.PKG001.issues.package_target_unsupported]
+message = "Package compilation is unsupported for target `{target}`."
+help = "This target has no package-assembly route for the package source graph. Use a supported package target or compile a single source unit."
+
 [diagnostics.PKG001.issues.E_INVALID_ARGS]
 message = "device operation {code} failed: {detail}"
 help = "Check the named device, worker, resource, or budget facts before retrying."
@@ -6374,38 +6398,6 @@ help = "Check worker identities, device classes, partition counts and resource b
 [diagnostics.PKG001.issues.device_run_failed]
 message = "device operation {code} failed: {detail}"
 help = "Check the named device, worker, resource, or budget facts before retrying."
-
-[diagnostics.PKG001.issues.E_LLVMHOST_UNSUPPORTED_HOST]
-message = "llvm-host does not support the host {arch}-{os}"
-help = "llvm-host builds natively on aarch64 or x86_64 macOS and Linux only; build on a supported host or choose another target"
-
-[diagnostics.PKG001.issues.llvm_host_toolchain_unavailable]
-message = "llvm-host needs a coherent LLVM toolchain (llvm-as and clang of one version): {reason}"
-help = "Install matching LLVM tools so `llvm-as` and `clang` of the same version are on PATH"
-
-[diagnostics.PKG001.issues.llvm_host_runtime_archive_unavailable]
-message = "the faber-host-llvm runtime archive is unavailable ({cause}): {detail}"
-help = "Fix the reported cause: restore runtime sources, fix Cargo, or make the archive path writable, then build again"
-
-[diagnostics.PKG001.issues.llvm_host_runtime_archive_identity_mismatch]
-message = "the faber-host-llvm runtime archive failed identity verification: {detail}"
-help = "Check the archive named in the detail; if it is stale, remove it and its adjacent `.sha256` receipt, then rebuild"
-
-[diagnostics.PKG001.issues.llvm_host_verify_failed]
-message = "llvm-as rejected the module {path}: {detail}"
-help = "the emitted LLVM module is invalid; report it as a compiler defect with the module attached"
-
-[diagnostics.PKG001.issues.llvm_host_opt_failed]
-message = "opt failed on the module {path}: {detail}"
-help = "Check the reported detail and confirm `opt`, `llvm-as`, and `clang` come from the same LLVM install"
-
-[diagnostics.PKG001.issues.llvm_host_opt_unavailable]
-message = "a release llvm-host build needs the opt tool, but it was not found beside llvm-as or on PATH"
-help = "install LLVM's opt beside llvm-as or on PATH, then build again"
-
-[diagnostics.PKG001.issues.llvm_host_link_failed]
-message = "clang failed to link {path}: {detail}"
-help = "check that clang works and that the runtime archive matches this compiler; the detail is clang's own output"
 
 # Device-program failure rows (localized issue families, ruling 2026-10-31):
 # plain source language — the kernel calls and buffers the reader wrote, no
@@ -6474,10 +6466,6 @@ help = "Check the reason: splitting needs a linear lane grid, a lane range, and 
 message = "kernel `{kernel}`: whether it splits across the {partitions} partitions depends on run-time shapes"
 help = "Choose run-time shapes that give the lane grid and its writes matching ranges for predictable splitting."
 
-[diagnostics.INFO001.issues.whole_call]
-message = "kernel `{kernel}` runs as one sequential call on one CPU worker"
-help = "For independent per-item work, use an `@ {nucleum}` function with an `{itera}` loop and `{filum}` clause."
-
 [diagnostics.INFO001.issues.not_placed]
 message = "kernel `{kernel}` is not placed on the {device} device: {reason}"
 help = "Check the reason and use a kernel form supported by the selected device."
@@ -6511,7 +6499,7 @@ message = "tensor lockstep sources do not have proved equal shapes"
 help = "Use tensor sources with the same known rank and a proved equal extent on every axis; equal element counts are not enough."
 
 # Engine-route refusals (never a fault in the program): no program runs on an
-# interpreter unless the caller asked for it with `--device reference`. The
+# interpreter unless the caller asked for it with `--device interpreter`. The
 # cause is in `detail`. `ENGINE001` refuses the host half on the MIR
 # interpreter; `ENGINE002` refuses one device kernel on the interpreted CPU lane
 # engine (`kernel` is its name). Both are emitted with the `refused` issue.
@@ -6519,7 +6507,7 @@ help = "Use tensor sources with the same known rank and a proved equal extent on
 message = "refusing to run on the MIR interpreter: {detail}"
 
 [diagnostics.ENGINE001.issues.refused]
-message = "refusing to run on the MIR interpreter: {detail}; pass `--device reference` to run on the interpreter"
+message = "refusing to run on the MIR interpreter: {detail}; pass `--device interpreter` to run on the interpreter"
 
 [diagnostics.ENGINE002]
 message = "refusing to run kernel `{kernel}` on the interpreted lane engine: {detail}"
@@ -6588,3 +6576,44 @@ help = "Check whether the resource is available on this system."
 [diagnostics.ERR015]
 message = "operation was cancelled"
 help = "Retry only if the operation is safe to repeat."
+
+[diagnostics.SEM010.issues.reducta_identity_not_applicable]
+message = 'This reduction has an identity, so it takes no `{vel}` value'
+help = 'Remove `{vel}`; it is only taken by `{maxima}`, `{minima}`, `{argmaxima}` and `{argminima}` reductions.'
+
+[diagnostics.SEM010.issues.reducta_identity_type_mismatch]
+message = 'the `{vel}` value does not match the reduction result type'
+help = 'Use a `{vel}` value with the reduction result type.'
+
+[diagnostics.SEM010.issues.reducta_filum_requires_body]
+message = "a threaded reduction needs a body"
+help = "write a reduction body that returns each term"
+
+[diagnostics.SEM010.issues.reducta_group_requires_apud]
+message = "a grouped reduction needs coordinates"
+help = "add an `{apud}` clause to identify the source coordinates"
+
+[diagnostics.SEM010.issues.reducta_group_extent_unknown]
+message = "the grouped reduction result extent is unknown"
+help = "provide an expected tensor shape so the group extent can be determined"
+
+[diagnostics.SEM010.issues.reducta_group_op_unsupported]
+message = "this reduction operator is not supported with grouping"
+help = "use a supported grouped reduction operator"
+
+[diagnostics.SEM010.issues.reducta_term_type_not_bool]
+message = "the reduction term must have type `{bivalens}`"
+help = "return a boolean value from the reduction body"
+
+[diagnostics.SEM010.issues.reducta_nullable_result_requires_coalesce]
+message = "this reduction can produce no value"
+help = "follow the reduction with `coalesce` to give a plain value, or reduce over a provably non-empty source"
+
+[diagnostics.SEM010.issues.reducta_group_cells_may_be_empty]
+message = "a grouped {maxima} or {minima} leaves a bucket without a value when no element reaches it"
+help = "fill the empty buckets with `{vel} {singula} v`, or declare the result's cells `T ∪ {nihil}`"
+
+[diagnostics.SEM010.issues.reducta_group_key_not_integer]
+message = "a grouped reduction key must be an integer"
+help = "return an integer key from the grouping expression"
+

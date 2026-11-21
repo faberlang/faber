@@ -4,8 +4,8 @@ kind = "operator-group"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "comparison", "equality", "et_expr", "aut_expr", "unary_expr", "ternary", "vel_expr", "expression", "literal", "nota_stmt"]
 category = "tensor"
 canonical = true
-summary = "Tensor comparisons and logic lift per element: comparisons give a bool tensor, and/or/not and the ✓ ✗ select evaluate both sides, and vel fills the none elements."
-syntax = "tensor > tensor | tensor ≤ scalar | mask and mask | not mask | mask ✓ a ✗ b | tensor coalesce fallback"
+summary = "Tensor comparisons and logic lift per element: comparisons give a bool tensor, and/or/not and the ✓ ✗ select evaluate both sides, and coalesce each fills the none elements."
+syntax = "tensor > tensor | tensor ≤ scalar | mask and mask | not mask | mask ✓ a ✗ b | tensor coalesce each fallback"
 related = ["tensor", "vel", "✓ ✗"]
 locale = "en"
 
@@ -19,13 +19,13 @@ locale = "en"
 #   • Whole values — `≡` and `≢` compare the whole tensor and give one bool (see equality-whole)
 #   • Logic — `and`, `or`, `not` act per element on bool tensors and always evaluate both sides
 #   • Select — `mask ✓ a ✗ b` takes `a` where the mask is true and `b` elsewhere; both branches are evaluated
-#   • vel (spelled `coalesce` in English) — `t coalesce fallback` fills the `none` elements of a `T ∪ none` tensor
+#   • coalesce each (la `vel singula`) — `t coalesce each v` fills the `none` elements of a `T ∪ none` tensor; a plain `coalesce` acts on the whole tensor, which is never none
 #   • NaN compares false to everything, including itself
 #
 # Common mistakes:
 #   • using a tensor mask as an `if` condition — a mask is a tensor; select or reduce it
 #   • expecting `and` to skip its right side on a mask — both sides run
-#   • using `coalesce` on a tensor whose elements can never be none
+#   • using `coalesce each` on a tensor whose elements can never be none, or a plain `coalesce` on any tensor
 #
 # See also: tensor, vel, ✓ ✗, equality-whole
 # =============================================================================
@@ -46,7 +46,6 @@ locale = "en"
 #   [4.0, 3.0, 3.0, 4.0]
 #   [0.0, 0.0, 1.0, 1.0]
 #   [1, 0, 3, 0]
-#   [1, 20, 3, 40]
 
 main {
     let list<f32> flat_a ← [1.0, 2.0, 3.0, 4.0]
@@ -82,14 +81,9 @@ main {
     print clipped_out
     let list<int ∪ none> flat_h ← [1, null, 3, null]
     mut tensor<int ∪ none, [2, 2]> holes ← flat_h ↦ tensor<int ∪ none, [2, 2]>
-    let tensor<int, [2, 2]> zeroed ← holes coalesce 0
+    let tensor<int, [2, 2]> zeroed ← holes coalesce each 0
     let list<int> zeroed_out ← zeroed.flatten()
     print zeroed_out
-    let list<int> flat_d ← [10, 20, 30, 40]
-    mut tensor<int, [2, 2]> defaults ← flat_d ↦ tensor<int, [2, 2]>
-    let tensor<int, [2, 2]> filled ← holes coalesce defaults
-    let list<int> filled_out ← filled.flatten()
-    print filled_out
 }
 
 +++ text stdout
@@ -103,4 +97,3 @@ main {
 [4.0, 3.0, 3.0, 4.0]
 [0.0, 0.0, 1.0, 1.0]
 [1, 0, 3, 0]
-[1, 20, 3, 40]

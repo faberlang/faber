@@ -4,11 +4,10 @@ use radix_lexer::Span;
 use radix_types::Primitive;
 
 #[test]
-fn go_matrix_lifts_bypass_shared_admission_for_the_emitter() {
+fn shared_gate_defers_register_policy_to_owned_emitters() {
     assert!(emitter_owns_shaped_lift_policy(Target::HirGo));
     assert!(emitter_owns_shaped_lift_policy(Target::HirRust));
     assert!(emitter_owns_shaped_lift_policy(Target::HirTypeScript));
-    assert!(!emitter_owns_shaped_lift_policy(Target::HirSwift));
     assert!(!emitter_owns_shaped_lift_policy(Target::MirWasm));
 
     let mut types = TypeTable::new();
@@ -49,9 +48,10 @@ fn go_matrix_lifts_bypass_shared_admission_for_the_emitter() {
         reject_tensor_lift(&module, &types, &interner, Target::HirGo).is_ok(),
         "Go matrix lift admission belongs to its emitter"
     );
-    let refused = match reject_tensor_lift(&module, &types, &interner, Target::HirSwift) {
-        Err(error) => error,
-        Ok(()) => panic!("Swift keeps the shared matrix-lift refusal"),
+    let Err(refused) =
+        reject_emitter_owned_tensor_lift(&module, &types, &interner, Target::HirGo, |_| false)
+    else {
+        panic!("an emitter must refuse an unsupported matrix lift");
     };
     assert!(
         refused

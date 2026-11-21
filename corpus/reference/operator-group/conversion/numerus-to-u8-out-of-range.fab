@@ -8,9 +8,13 @@ syntax = "<expression> ↦ <type>"
 related = ["↦", "conversio"]
 locale = "en"
 
+[case.expect]
+exit = 65
+stderr_contains = "numerus to numerus conversion out of range"
+
 +++ faber
 # An explicit numeric cast beyond the target width is a conversion failure.
-# The runner and llvm-host both report exit 65.
+# The runner reports exit 65.
 main {
     print "before"
     mut int big ← 300

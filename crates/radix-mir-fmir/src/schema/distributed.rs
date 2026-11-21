@@ -49,7 +49,7 @@ use radix_mir::distributed::{
 use radix_mir::kernel_plan::{
     AxisReductionPlan, BarrierPhase, BarrierPoint, BatchedAttentionKind, BatchedAttentionPlan,
     CausalMaskedSoftmaxPlan, CollectionKernelPlan, GatherPlan, GroupedMatMulPlan,
-    LayerNormalizationPlan, MatMulPlan, MatMulSharedMemory, OobPaddingPolicy, PlanDim,
+    LayerNormalizationPlan, MatMulPlan, MatMulSharedMemory, OobPaddingPolicy, PlanDim, PlanEpsilon,
     QuantizedMatMulPlan, ReduceOp, ReductionPlan, RmsNormalizationPlan, RopePlan, RowOpDims,
     RowSoftmaxBatch, RowSoftmaxMask, RowSoftmaxPlan, SharedMemoryLayout, SsmConv1dPlan,
     SsmScanPlan, TransposePlan,
@@ -61,7 +61,7 @@ use radix_types::TypeId;
 use super::wire::{
     WireBarrierPhase, WireBarrierPoint, WireBatchedAttentionKind, WireBufferIdentity,
     WireBufferLifetime, WireBufferRole, WireBufferVersion, WireCollectionKernelPlan,
-    WireDeviceProgram, WireKernelUnit, WireMatMulLayout, WireOobPaddingPolicy,
+    WireDeviceProgram, WireEpsilon, WireKernelUnit, WireMatMulLayout, WireOobPaddingPolicy,
     WirePackedStorageLayout, WireProgramLifetime, WireReduceOp, WireResourceAccess,
     WireResultBuffer, WireSharedMemoryLayout, WireStorageLayout,
 };
@@ -649,7 +649,7 @@ fn wire_kernel_plan(plan: &WireCollectionKernelPlan) -> CollectionKernelPlan {
                 dims: RowOpDims::Literal { rows: 0, width: 0 },
                 axis: plan.axis,
                 // The legacy wire mirror carries no layer-norm epsilon.
-                epsilon_bits: 0,
+                epsilon: PlanEpsilon::Dynamic,
             })
         }
         // Rebuild only the literal dimensions present on the wire, not inferred runtime extents.
@@ -667,7 +667,11 @@ fn wire_kernel_plan(plan: &WireCollectionKernelPlan) -> CollectionKernelPlan {
                     width: plan.width,
                 },
                 axis: plan.axis,
-                epsilon_bits: plan.epsilon_bits,
+                epsilon: match plan.epsilon {
+                    WireEpsilon::Dynamic => PlanEpsilon::Dynamic,
+                    WireEpsilon::F32 { bits } => PlanEpsilon::F32(bits),
+                    WireEpsilon::F64 { bits } => PlanEpsilon::F64(bits),
+                },
                 width: plan.width,
             })
         }

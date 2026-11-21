@@ -1,44 +1,43 @@
-//! Product orchestration for `faber test`: discovery, selection, MIR execution, and reporting.
+//! Product orchestration for `faber test`: discovery, selection, JIT execution, and reporting.
 //!
-//! Available only with the binary's `runner` feature. The CLI supplies parsed options and a
-//! package path or source file. The package layer resolves manifests, locales, device policy,
-//! and analyzed HIR with its matching arenas and analysis side tables. Proba owns case inventory,
-//! modifiers, and interpreter execution; this module chooses cases, passes validated MIR to
-//! proba, records elapsed case-batch milliseconds, and renders text/JSON plus optional diagnostic
-//! statistics. It never emits a Rust test crate or invokes Cargo as the test engine.
+//! Available with the binary's `run` feature. The CLI supplies parsed options and a package path
+//! or source file. The package layer resolves manifests, locales, device policy, and analyzed HIR
+//! with its matching arenas and analysis side tables. Proba owns case inventory, modifiers, and
+//! verdict planning; this module chooses cases, lowers them to validated MIR, runs each case on
+//! the Cranelift JIT in its own process (`package::clif_cases`), records elapsed case-batch
+//! milliseconds, and renders text/JSON. No case ever runs on the MIR interpreter. It never emits a
+//! Rust test crate or invokes Cargo as the test engine.
 //!
 //! Package analysis precedes selection. Focus is package-wide, while MIR linking is per selected
 //! source unit's local import closure. Linked case identities must use the linker's function map;
 //! single-file MIR retains source identities. List mode still analyzes input but never lowers or
-//! executes cases. Case runs are serial; a CPU device session may dispatch kernels to workers.
-//! Reference execution and CPU runs without that session use host-form kernels; `auto` refuses
-//! kernels, and explicit Metal/CUDA selections are refused before any case executes.
+//! executes cases. Case runs are serial. `--device cpu` dispatches each case's kernels through a
+//! CPU device session, as `faber run --device cpu` does; `auto` opens none, so a case that reaches
+//! a kernel is refused by name. Explicit Metal/CUDA/AMD selections and `--device interpreter` are
+//! refused before any case executes.
 //!
 //! Input/configuration or package-analysis failure aborts the command with diagnostics. A unit
 //! setup/link failure instead marks selected cases blocked (preserving source skips), allowing
 //! unrelated units to run unless fail-fast is active. No selected cases is an error unless
-//! explicitly allowed. Execution supplies captured output and may perform effects through the
-//! runner/device host; this is not a sandbox and those effects are not rolled back. Reporting
-//! writes stdout/stderr and optional statistics files. The command sets proba's process-global
-//! environment selector when requested and terminates the process.
+//! explicitly allowed. Execution captures each case's output and may perform effects through the
+//! program itself; this is not a sandbox and those effects are not rolled back. A case the JIT
+//! declines is blocked by name, never passed. Reporting writes stdout/stderr. The command sets
+//! proba's process-global environment selector when requested and terminates the process.
 //!
 //! `cli::TestArgs` and `commands/mod.rs` own argument parsing and dispatch. Continue in
 //! `package::test_route` for source filtering/analysis, `radix::program::mir` for package
-//! linking/validation, `proba` for per-attempt execution, and `test_stats` for statistics sinks.
+//! linking/validation, `proba` for per-attempt planning, and `package::clif_cases` for execution.
 
-use super::run_stats;
-use super::test_stats::{self, TestStatsArtifact};
 use crate::cli::{TestArgs, TestOutputFormat};
 use faber_cli::exit_status;
 use faber_cli::input_shape::locale_without_package_error;
 use faber_cli::package;
+use faber_cli::package::{CaseDeviceSession, JitCaseExecutor, run_test_case};
 use proba::{
-    CaseKernels, CaseOutcome, CaseResult, ProbaCase, ProbaReport, TestSelection, format_summary,
-    has_solum_cases, inventory_cases, run_proba_on_validated,
-    run_proba_on_validated_with_function_ids, source_skip_reason,
+    CaseOutcome, CaseResult, CaseRunOptions, ProbaCase, ProbaReport, TestSelection,
+    format_summary, has_solum_cases, inventory_cases, run_proba_cases, source_skip_reason,
 };
 use radix::module::driver::{Config, Session};
-use radix::module::mir::RunnerKernelPolicy;
 use radix::program::mir::DeviceSelection;
 use radix::program::test_source_filter::TestSourceFilter;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -69,19 +68,11 @@ struct TestRunOptions {
     /// Stop execution after a failed or blocked case; unit failures produce a whole blocked report.
     fail_fast: bool,
     /// CLI `--test-timeout` wall-clock default (seconds) for cases without a
-    /// per-test `timeout` / `temporis` modifier. `None` supplies no wall deadline, but proba's
-    /// step guard still applies. The deadline is per repetition, not per whole command, and
-    /// cooperative runner checks cannot interrupt blocking native/device calls.
+    /// per-test `temporis` modifier. `None` supplies no wall deadline. The deadline is per
+    /// repetition, not per whole command, and an overrun case's process is killed.
     default_timeout_secs: Option<u64>,
-    /// Arm the interpreter diagnostic meter for each executed case.
-    collect_stats: bool,
-    /// Whether the runner executes `@ kernel` functions. `Execute` under
-    /// `--device reference` and `--device cpu` (host form); every other route
-    /// refuses. A package's kernels under the CPU device session
-    /// (`cpu_session`) are dispatched instead.
-    kernel_policy: RunnerKernelPolicy,
-    /// Dispatch a package's kernels through the CPU device session instead of using host form.
-    /// Enabled only for a package route with `--device cpu` and compiled device-runtime support.
+    /// Dispatch kernels through a CPU device session; enabled by `--device cpu`. Without it a case
+    /// that reaches a kernel is refused by name.
     cpu_session: bool,
     /// CPU device worker count: CLI `--threads` overrides manifest `[device] threads`.
     /// `None` delegates to the runtime default; only the CPU session consumes this value.
@@ -124,15 +115,6 @@ struct RunMetadata {
 /// unwind catcher; this entry point does not intercept either.
 pub(super) fn cmd_test(args: &TestArgs) {
     crate::commands::validate_deny_codes(&args.deny);
-    // Every test runs on the MIR interpreter until tests run on clif-jit, so executing them must
-    // be asked for by name (operator rule, 2026-11-10: zero interpreter fallback). Listing runs
-    // nothing.
-    if !args.list {
-        super::run::require_explicit_reference(
-            args.device,
-            &faber_cli::engine_route::HostFallback::Tests,
-        );
-    }
     if let Some(name) = args.only_in.as_deref() {
         proba::set_solum_in_environment(name);
     }
@@ -182,7 +164,7 @@ pub(super) fn cmd_test(args: &TestArgs) {
             exit_status::exit_for_diagnostic(&diag);
         }
     };
-    if let Some(message) = gpu_selection_refusal(selection) {
+    if let Some(message) = device_selection_refusal(selection) {
         eprintln!("{message}");
         exit_status::exit_usage();
     }
@@ -196,7 +178,7 @@ pub(super) fn cmd_test(args: &TestArgs) {
         }
     };
     let input_route = package::test_input_route(&input_path, args.no_package);
-    let cpu_session = cpu_session_route(selection, input_route);
+    let cpu_session = selection == DeviceSelection::Cpu;
 
     let mut filters = args.filter_flag.clone();
     if let Some(filter) = args.filter.clone() {
@@ -214,8 +196,6 @@ pub(super) fn cmd_test(args: &TestArgs) {
         list: args.list,
         fail_fast: args.fail_fast,
         default_timeout_secs: args.test_timeout,
-        collect_stats: args.stats || args.stats_file.is_some(),
-        kernel_policy: selection.kernel_policy(),
         cpu_session,
         cpu_workers,
         diagnostic_mode: if args.no_diagnostics {
@@ -239,15 +219,7 @@ pub(super) fn cmd_test(args: &TestArgs) {
     // not yet supported as a positive suite; document via fail-closed message.
     if args.ignored {
         eprintln!(
-            "error: --ignored is not supported on the MIR runner; use omitte/futurum cases with default run (they skip) or --include-ignored to list them"
-        );
-        exit_status::exit_usage();
-    }
-
-    let stats_requested = args.stats || args.stats_file.is_some();
-    if stats_requested && args.list {
-        eprintln!(
-            "error: test statistics require executing cases; --list does not run the interpreter"
+            "error: --ignored is not supported by faber test; use omitte/futurum cases with default run (they skip) or --include-ignored to list them"
         );
         exit_status::exit_usage();
     }
@@ -282,18 +254,6 @@ pub(super) fn cmd_test(args: &TestArgs) {
         }
     };
     options.diagnostics_locale_pack = diagnostics_locale_pack;
-    // `reference` (and `cpu` outside the CPU session) lower `@ kernel`
-    // functions as ordinary host functions; the runner policy in `options`
-    // then executes them. The CPU session keeps device-form kernels: its
-    // image is built from them.
-    let config =
-        if !cpu_session && matches!(selection, DeviceSelection::Cpu | DeviceSelection::Reference) {
-            config.with_host_kernels()
-        } else {
-            config
-        };
-
-    let started = Instant::now();
     let (report, unmatched_include, metadata) = match input_route {
         package::TestInputRoute::SingleFile => {
             crate::commands::configure_embedded_library_fallback_if_needed(true);
@@ -332,7 +292,6 @@ pub(super) fn cmd_test(args: &TestArgs) {
         if code == 0 {
             eprintln!("warning: {detail}");
             print_report(&report, args.nocapture, args.format, &metadata, args.list);
-            emit_test_stats_if_requested(args, &input_path, &report, &metadata, started, code);
         } else {
             eprintln!("error: {detail}");
         }
@@ -340,83 +299,23 @@ pub(super) fn cmd_test(args: &TestArgs) {
     }
 
     print_report(&report, args.nocapture, args.format, &metadata, args.list);
-    let code = i32::from(!report.success());
-    emit_test_stats_if_requested(args, &input_path, &report, &metadata, started, code);
-    std::process::exit(code);
+    std::process::exit(i32::from(!report.success()));
 }
 
-/// Whether `faber test` runs a package's kernels on the CPU device session:
-/// `--device cpu` over a package, in a build with the device runtime. A
-/// single file outside a package keeps the reference route, as `faber run`
-/// does. A build without the device runtime always returns false.
-fn cpu_session_route(selection: DeviceSelection, route: package::TestInputRoute) -> bool {
-    cfg!(feature = "device-runtime")
-        && selection == DeviceSelection::Cpu
-        && route == package::TestInputRoute::Package
-}
-
-/// The fail-closed message for a device selection `faber test` does not serve
-/// (`metal` / `cuda`), or `None` for `reference`, `cpu` and `auto`. This checks route policy,
-/// not whether the host has a compatible device; CPU kernel dispatch is selected separately.
-fn gpu_selection_refusal(selection: DeviceSelection) -> Option<String> {
+/// The fail-closed message for a device selection `faber test` does not serve, or `None` for
+/// `cpu` (a CPU device session per case) and `auto` (no session). This checks route policy, not whether the host has a compatible device.
+fn device_selection_refusal(selection: DeviceSelection) -> Option<String> {
     match selection {
-        DeviceSelection::Reference | DeviceSelection::Cpu | DeviceSelection::Auto => None,
-        DeviceSelection::Metal | DeviceSelection::Cuda => Some(
-            "error: faber test runs cases on the MIR runner; `--device` accepts `reference` or `cpu` (kernels in host form) or `auto`; device dispatch of proba cases is a follow-on"
+        DeviceSelection::Cpu | DeviceSelection::Auto => None,
+        DeviceSelection::Interpreter => Some(
+            "error: faber test runs cases on the Cranelift JIT and never on the MIR interpreter; `--device` accepts `cpu` or `auto`"
+                .to_owned(),
+        ),
+        DeviceSelection::Metal | DeviceSelection::Cuda | DeviceSelection::Amd => Some(
+            "error: faber test runs cases on the Cranelift JIT; `--device` accepts `cpu` or `auto`; device dispatch of proba cases is a follow-on"
                 .to_owned(),
         ),
     }
-}
-
-/// Emit diagnostic statistics after the regular report, without requiring discovery to succeed
-/// a second time. Metadata lookup failure falls back to the input's stem and filename labels.
-///
-/// No request means no clock read, serialization, or output here. Requested sink failures print
-/// an error and terminate through the shared run-statistics exit policy. The whole-run clock
-/// includes report printing and this metadata lookup, but excludes artifact construction and
-/// sink writes. It is independent of the sum of case-batch durations.
-fn emit_test_stats_if_requested(
-    args: &TestArgs,
-    input: &Path,
-    report: &ProbaReport,
-    metadata: &RunMetadata,
-    started: Instant,
-    exit: i32,
-) {
-    if !args.stats && args.stats_file.is_none() {
-        return;
-    }
-    let package = match run_stats::package_metadata(input) {
-        Ok(package) => package,
-        Err(_) => run_stats::PackageMetadata {
-            name: input
-                .file_stem()
-                .and_then(|name| name.to_str())
-                .unwrap_or("package")
-                .to_owned(),
-            entry: input
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("test")
-                .to_owned(),
-        },
-    };
-    let artifact = TestStatsArtifact::new(
-        package,
-        report,
-        &metadata.durations_ms,
-        elapsed_wall_ms(started),
-        exit,
-        result_key,
-    );
-    if let Err(error) = test_stats::emit(&artifact, args.stats, args.stats_file.as_ref()) {
-        super::run_stats::exit_for_emit_error("test statistics", &error);
-    }
-}
-
-/// Elapsed monotonic wall milliseconds, saturated to the artifact's `u64` carrier.
-fn elapsed_wall_ms(started: Instant) -> u64 {
-    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Zero selected cases after discovery/filtering. `--include` that matched no
@@ -450,6 +349,15 @@ where
             .any(|path| radix::program::source_files::is_proba_source_path(path.as_ref()))
 }
 
+/// Why a single-source run stopped before any case executed.
+#[derive(Debug)]
+enum SourceRunError {
+    /// Source preparation or semantic analysis failed.
+    Frontend(Vec<radix::module::diagnostics::Diagnostic>),
+    /// Whole-unit MIR lowering or validation failed.
+    Mir(Vec<String>),
+}
+
 /// Read one UTF-8 source, create its compiler session, and delegate inventory/execution.
 ///
 /// Read failures print an input error and exit; frontend/lowering errors use the configured
@@ -479,7 +387,12 @@ fn run_single_file_with_options(
                 options.diagnostic_mode,
                 options.diagnostics_locale_pack.as_ref(),
             );
-            std::process::exit(crate::script::status_for_run_source_error(&error));
+            std::process::exit(match &error {
+                SourceRunError::Frontend(diagnostics) => {
+                    faber_cli::exit_status::status_for_diagnostics(diagnostics)
+                }
+                SourceRunError::Mir(_) => faber_cli::exit_status::FAILURE,
+            });
         }
     }
 }
@@ -504,9 +417,9 @@ fn run_source_with_options(
     options: &TestRunOptions,
     include_ignored: bool,
     focused: bool,
-) -> Result<(ProbaReport, RunMetadata), radix::module::mir::RunSourceError> {
-    let analysis = radix::program::analyze_prepared_program_name(session, name, source)
-        .map_err(radix::module::mir::RunSourceError::Frontend)?;
+) -> Result<(ProbaReport, RunMetadata), SourceRunError> {
+    let mut analysis = radix::program::analyze_prepared_program_name(session, name, source)
+        .map_err(SourceRunError::Frontend)?;
     let all_cases = inventory_cases(&analysis.hir, &analysis.interner);
     // Focus must see the full inventory: filtering away a marked case must not reactivate
     // unmarked cases. Proba later sees singleton batches and cannot recover this scope.
@@ -528,6 +441,7 @@ fn run_source_with_options(
         return Ok((ProbaReport::default(), RunMetadata::default()));
     }
 
+    radix::module::mir::prepare_mir_lowering_interner(&mut analysis.interner);
     let lowered = radix::module::mir::lower_analyzed_unit(
         analysis.application_view(),
         radix::module::mir::MirLoweringOptions {
@@ -535,21 +449,45 @@ fn run_source_with_options(
             ..Default::default()
         },
     )
-    .map_err(radix::module::mir::RunSourceError::Mir)?;
+    .map_err(|errors| {
+        SourceRunError::Mir(errors.into_iter().map(|error| error.message).collect())
+    })?;
+    let Some(interner) = lowered.validated.validation().interner.as_interner() else {
+        return Err(SourceRunError::Mir(vec![
+            "test lowering produced no interner context".to_owned(),
+        ]));
+    };
+    let validated = &lowered.validated;
+    let session = if options.cpu_session {
+        CaseDeviceSession::Cpu {
+            input: Path::new(name),
+            lowered: &lowered,
+            workers: options.cpu_workers,
+        }
+    } else {
+        CaseDeviceSession::Absent
+    };
+    // Single-module MIR keeps each function's original source definition.
+    let mut executor = JitCaseExecutor::new(
+        |case| {
+            validated
+                .program()
+                .functions
+                .iter()
+                .find(|function| function.source == Some(case.def_id))
+                .map(|function| function.id)
+        },
+        |function| run_test_case(validated, interner, function, &session),
+    );
     let mut report = ProbaReport::default();
     let mut metadata = RunMetadata::default();
     for case in cases {
         let started = Instant::now();
-        let one = run_proba_on_validated(
-            &lowered.validated,
+        let one = run_proba_cases(
+            Path::new(name),
             std::slice::from_ref(&case),
-            &TestSelection::default(),
-            None,
-            false,
-            include_ignored,
-            options.default_timeout_secs,
-            options.collect_stats,
-            options.kernel_policy,
+            &case_run_options(options, include_ignored),
+            &mut executor,
         );
         let elapsed = started.elapsed().as_millis();
         let stop = record_case_results(&mut report, &mut metadata, one, Path::new(name), elapsed);
@@ -558,6 +496,23 @@ fn run_source_with_options(
         }
     }
     Ok((report, metadata))
+}
+
+/// Proba's selection inputs for one already-selected case: this module owns selection, so proba
+/// sees an unconstrained selection and decides only modifiers, skips, and verdicts.
+fn case_run_options(options: &TestRunOptions, include_ignored: bool) -> CaseRunOptions<'static> {
+    static NO_SELECTION: TestSelection = TestSelection {
+        name: None,
+        suite: None,
+        tag: None,
+    };
+    CaseRunOptions {
+        selection: &NO_SELECTION,
+        harness_filter: None,
+        exact: false,
+        include_ignored,
+        default_timeout_secs: options.default_timeout_secs,
+    }
 }
 
 /// Absorb one executed case batch: stamp the unit path on every result, note
@@ -749,10 +704,8 @@ enum UnitFailure {
 /// function-ID table, never a guessed conversion of the original HIR IDs. No selected cases
 /// returns an empty report without linking. Execution appends per-case wall time to `metadata`.
 ///
-/// CPU sessions retain device-form kernels and open a case dispatcher only when kernels are
-/// declared; otherwise the runner policy suffices. The dispatcher opener runs once per attempted
-/// body, including repetitions, not once per unit: proba resets execution state between attempts.
-/// Opening is included in case wall time but occurs before proba installs the runner deadline.
+/// CPU sessions retain device-form kernels; each attempt's child opens its own session when the
+/// case reaches kernels, so session setup is included in the case's wall time and its deadline.
 /// Link/lower failures are returned for the caller to turn into blocked results; runtime outcomes
 /// remain in the returned report.
 fn run_package_test_unit_with_options(
@@ -809,24 +762,33 @@ fn run_package_test_unit_with_options(
         .collect();
     let scope = radix::program::mir::TestPackageScope::for_program(&package, functions);
 
+    // Run the selected cases serially. `session` says how a case reaches device work: the CPU
+    // session over the linked package, or none (host tensors only, kernels refused by name).
     let mut run_cases = |validated: &radix::module::mir::ValidatedMir<'_>,
                          function_ids: &radix::program::mir::TestFunctionIds,
-                         kernels: CaseKernels<'_>| {
+                         session: CaseDeviceSession<'_, '_>| {
+        let Some(interner) = validated.validation().interner.as_interner() else {
+            return blocked_unit_report_with_options(
+                unit_path,
+                &cases,
+                options,
+                false,
+                "test lowering produced no interner context",
+            );
+        };
+        // The linker's map names each case's merged function; a case it did not map is blocked.
+        let mut executor = JitCaseExecutor::new(
+            |case| function_ids.get(&(unit_path.to_path_buf(), case.def_id)).copied(),
+            |function| run_test_case(validated, interner, function, &session),
+        );
         let mut report = ProbaReport::default();
         for case in &cases {
             let started = Instant::now();
-            let one = run_proba_on_validated_with_function_ids(
-                validated,
+            let one = run_proba_cases(
                 unit_path,
                 std::slice::from_ref(case),
-                function_ids,
-                &TestSelection::default(),
-                None,
-                false,
-                include_ignored,
-                options.default_timeout_secs,
-                options.collect_stats,
-                kernels,
+                &case_run_options(options, include_ignored),
+                &mut executor,
             );
             let elapsed = started.elapsed().as_millis();
             let stop = record_case_results(&mut report, metadata, one, unit_path, elapsed);
@@ -837,36 +799,20 @@ fn run_package_test_unit_with_options(
         report
     };
 
-    #[cfg(feature = "device-runtime")]
     if options.cpu_session {
-        use faber_cli::package::mir::cpu_proba;
-        return cpu_proba::with_linked_test_package_lowered_mir(
+        return faber_cli::package::mir::cpu_proba::with_linked_test_package_lowered_mir(
             package,
             &scope,
             config,
             |lowered, function_ids| {
-                if !cpu_proba::declares_kernels(lowered) {
-                    return run_cases(
-                        &lowered.validated,
-                        function_ids,
-                        CaseKernels::Runner(options.kernel_policy),
-                    );
-                }
-                let open = || {
-                    cpu_proba::open_case_dispatcher(input, lowered, options.cpu_workers).map_err(
-                        |diagnostics| {
-                            diagnostics
-                                .iter()
-                                .map(|diagnostic| diagnostic.message.clone())
-                                .collect::<Vec<_>>()
-                                .join("; ")
-                        },
-                    )
-                };
                 run_cases(
                     &lowered.validated,
                     function_ids,
-                    CaseKernels::Dispatch(&open),
+                    CaseDeviceSession::Cpu {
+                        input,
+                        lowered,
+                        workers: options.cpu_workers,
+                    },
                 )
             },
         )
@@ -877,13 +823,7 @@ fn run_package_test_unit_with_options(
         package,
         &scope,
         config,
-        |validated, function_ids| {
-            run_cases(
-                validated,
-                function_ids,
-                CaseKernels::Runner(options.kernel_policy),
-            )
-        },
+        |validated, function_ids| run_cases(validated, function_ids, CaseDeviceSession::Absent),
     )
     .map_err(UnitFailure::Link)
 }
@@ -920,7 +860,6 @@ fn blocked_unit_report_with_options(
                 },
                 stdout: Vec::new(),
                 stderr: Vec::new(),
-                stats: None,
             });
             continue;
         }
@@ -933,7 +872,6 @@ fn blocked_unit_report_with_options(
             },
             stdout: Vec::new(),
             stderr: Vec::new(),
-            stats: None,
         });
     }
     report
@@ -1049,7 +987,6 @@ fn list_report(unit_path: &Path, cases: &[ProbaCase]) -> ProbaReport {
                 },
                 stdout: Vec::new(),
                 stderr: Vec::new(),
-                stats: None,
             })
             .collect(),
     }
@@ -1171,6 +1108,10 @@ fn classify_blocking_gap(reason: &str) -> String {
     }
     if reason.contains("missing type information for MIR lowering") {
         return "missing type information for MIR lowering".to_owned();
+    }
+    if let Some(rest) = reason.strip_prefix("clif target declines: ") {
+        // The JIT's refusal repeats its shape after `; gaps:`; group by the first shape.
+        return rest.split("; gaps:").next().unwrap_or(rest).trim().to_owned();
     }
     if reason.contains("no lowered MIR function") {
         return "no lowered MIR function".to_owned();
@@ -1390,29 +1331,24 @@ fn render_package_analysis_diagnostics(
     lines.join("\n")
 }
 
-/// Print single-source frontend diagnostics with locale policy; MIR/stepper errors use their
-/// stored messages. Exit classification is deliberately left to the caller.
+/// Print single-source frontend diagnostics with locale policy; MIR errors use their stored
+/// messages. Exit classification is deliberately left to the caller.
 fn print_run_error(
-    error: &radix::module::mir::RunSourceError,
+    error: &SourceRunError,
     diagnostic_mode: radix::services::DiagnosticMode,
     diagnostics_locale_pack: Option<&radix::module::locale::LocalePack>,
 ) {
     match error {
-        radix::module::mir::RunSourceError::Frontend(diagnostics) => {
+        SourceRunError::Frontend(diagnostics) => {
             faber_cli::postprocess::print_diagnostics(
                 diagnostics,
                 diagnostic_mode,
                 diagnostics_locale_pack,
             );
         }
-        radix::module::mir::RunSourceError::Mir(errors) => {
-            for error in errors {
-                eprintln!("error: {}", error.message);
-            }
-        }
-        radix::module::mir::RunSourceError::Stepper(errors) => {
-            for error in errors {
-                eprintln!("error: {}", error.message);
+        SourceRunError::Mir(messages) => {
+            for message in messages {
+                eprintln!("error: {message}");
             }
         }
     }

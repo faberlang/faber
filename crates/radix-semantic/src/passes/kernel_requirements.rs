@@ -1176,6 +1176,7 @@ fn analyze_kernel(
         range_only_bindings: FxHashSet::default(),
         coordinate_ranges: FxHashMap::default(),
         expression_vectors: FxHashMap::default(),
+        lane_positive_extents: FxHashSet::default(),
         has_signed_coordinate_input: coordinate_ranges.is_some(),
         failures: Vec::new(),
         wide_intermediates: Vec::new(),
@@ -1350,6 +1351,7 @@ fn analyze_region(
         range_only_bindings: FxHashSet::default(),
         coordinate_ranges: FxHashMap::default(),
         expression_vectors: FxHashMap::default(),
+        lane_positive_extents: FxHashSet::default(),
         has_signed_coordinate_input: false,
         failures: Vec::new(),
         wide_intermediates: Vec::new(),
@@ -2014,6 +2016,9 @@ struct BodyFacts<'a> {
     /// Per-axis ranges of array-literal expressions, keyed by `HirId`: a
     /// coordinate vector `t[[a, b]]` is generated address arithmetic.
     expression_vectors: FxHashMap<HirId, Vec<AbstractRange>>,
+    /// Extents whose positivity follows from executing inside a nonempty
+    /// tensor lane domain. These facts are scoped to that lane body's walk.
+    lane_positive_extents: FxHashSet<IndexId>,
     /// Set while analyzing a `limes` callback seeded with signed lane
     /// coordinates: intermediates are then checked against the signed 32-bit
     /// envelope instead of the portable 32-bit one.
@@ -2292,11 +2297,15 @@ impl BodyFacts<'_> {
                 let left = self.evaluate(lhs);
                 let right = self.evaluate(rhs);
                 let mut assumed_divisor_max = None;
+                let mut lane_extent_divisor = None;
                 if is_integer_value_type(expr.ty, self.types) {
                     match op {
                         HirBinOp::Div | HirBinOp::Mod if !excludes_zero(&right) => {
-                            let positive = self.positive_parameter_divisor(rhs);
-                            if let Some((parameter, divisor_max)) = positive {
+                            if let Some(extent) = self.positive_lane_extent(&right) {
+                                lane_extent_divisor = Some(extent);
+                            } else if let Some((parameter, divisor_max)) =
+                                self.positive_parameter_divisor(rhs)
+                            {
                                 // The launch contract binds a positive size-class
                                 // parameter to [1, DEVICE_INTEGER_MAX], so neither the
                                 // quotient site nor the remainder site needs a zero
@@ -2377,6 +2386,22 @@ impl BodyFacts<'_> {
                             minimum: KernelRangeExpr::Constant(0),
                             maximum: KernelRangeExpr::Constant(divisor_max.saturating_sub(1)),
                         })),
+                    }
+                } else if let Some(extent) = lane_extent_divisor {
+                    match (*op, left.0.clone()) {
+                        (HirBinOp::Mod, _) => AbstractRange(Some(KernelValueRange {
+                            minimum: KernelRangeExpr::Constant(0),
+                            maximum: subtract(
+                                KernelRangeExpr::Shape(extent),
+                                KernelRangeExpr::Constant(1),
+                            ),
+                        })),
+                        (HirBinOp::Div, Some(lhs)) => AbstractRange(Some(KernelValueRange {
+                            minimum: minimum(lhs.minimum, KernelRangeExpr::Constant(0)),
+                            maximum: maximum(lhs.maximum, KernelRangeExpr::Constant(0)),
+                        })),
+                        (HirBinOp::Div, None) => AbstractRange::unknown(),
+                        _ => binary_range(*op, left, right),
                     }
                 } else {
                     binary_range(*op, left, right)
@@ -2588,11 +2613,12 @@ impl BodyFacts<'_> {
                 iter,
                 coordinates,
                 binding,
+                filum,
                 body,
                 ..
             } => {
                 self.evaluate(iter);
-                self.visit_tensor_loop(iter, coordinates, *binding, body, None);
+                self.visit_tensor_loop(iter, coordinates, *binding, body, None, filum.is_some());
                 expr.ty.map_or_else(AbstractRange::unknown, |ty| {
                     AbstractRange::from_type(ty, self.types)
                 })
@@ -2804,7 +2830,7 @@ impl BodyFacts<'_> {
         if let (Some((binding, _)), Some(body)) = (binding, body) {
             // The term's `redde` returns the term, not the kernel result.
             let return_type = self.return_type.take();
-            self.visit_tensor_loop(source, coordinates, *binding, body, group);
+            self.visit_tensor_loop(source, coordinates, *binding, body, group, false);
             self.return_type = return_type;
         } else {
             self.evaluate(source);
@@ -2884,7 +2910,7 @@ impl BodyFacts<'_> {
         binding: (DefId, Symbol),
         body: &HirBlock,
     ) -> AbstractRange {
-        self.visit_tensor_loop(source, coordinates, binding.0, body, group);
+        self.visit_tensor_loop(source, coordinates, binding.0, body, group, false);
         let declared = expr.ty.map_or_else(AbstractRange::unknown, |ty| {
             AbstractRange::from_type(ty, self.types)
         });
@@ -3065,6 +3091,7 @@ impl BodyFacts<'_> {
         binding: DefId,
         body: &HirBlock,
         group: Option<&HirExpression>,
+        lane_domain: bool,
     ) {
         let before = self.ranges.clone();
         self.widen_checked_local_ranges();
@@ -3091,7 +3118,15 @@ impl BodyFacts<'_> {
         } else {
             self.ranges.insert(binding, AbstractRange::unknown());
         }
+        let previous_positive_extents = self.lane_positive_extents.clone();
+        if lane_domain {
+            self.lane_positive_extents.extend(
+                iter.ty
+                    .map_or_else(Vec::new, |ty| shape_dimensions(ty, self.types)),
+            );
+        }
         self.visit_block_stateful(body);
+        self.lane_positive_extents = previous_positive_extents;
         let after = self.ranges.clone();
         self.ranges = merge_loop_ranges(before, &after);
     }
@@ -3194,9 +3229,10 @@ impl BodyFacts<'_> {
 
     /// The bounds a counted range gives its binder. A written step must be
     /// positive: one that is not fails the range's run-time check before the
-    /// first iteration, and a positive step only skips values, so
+    /// first iteration (the lowering emits that check unless it proves the
+    /// step positive), and a positive step only skips values, so
     /// `a ‥ b step s` visits a subset of what `a ‥ b` visits and the
-    /// unit-step bounds hold for any step. A literal step that is not
+    /// unit-step bounds hold for any run-time step. A literal step that is not
     /// positive can never run the body, so it gives no bounds.
     fn range_binding(&self, expr: &HirExpression) -> AbstractRange {
         let HirExpressionKind::Intervallum {
@@ -3230,6 +3266,26 @@ impl BodyFacts<'_> {
             minimum: start.minimum,
             maximum,
         }))
+    }
+
+    /// An extent-derived value is positive inside a lane domain only when the
+    /// value's upper bound names an axis in that active domain. A generic
+    /// extent is represented as `[0, Shape]`; runtime size witnesses may be
+    /// represented as `[Shape, Shape]`.
+    fn positive_lane_extent(&self, range: &AbstractRange) -> Option<IndexId> {
+        let range = range.0.as_ref()?;
+        let dimension = match (&range.minimum, &range.maximum) {
+            (KernelRangeExpr::Constant(0), KernelRangeExpr::Shape(dimension)) => *dimension,
+            (KernelRangeExpr::Shape(minimum), KernelRangeExpr::Shape(maximum))
+                if minimum == maximum =>
+            {
+                *minimum
+            }
+            _ => return None,
+        };
+        self.lane_positive_extents
+            .contains(&dimension)
+            .then_some(dimension)
     }
 
     /// Refine a path variable's range from a comparison against a bounded
@@ -3758,10 +3814,11 @@ impl BodyFacts<'_> {
             self.ranges.insert(
                 type_param.def_id,
                 AbstractRange(Some(KernelValueRange {
-                    minimum: extent.clone(),
+                    minimum: KernelRangeExpr::Constant(0),
                     maximum: extent,
                 })),
             );
+            self.range_only_bindings.insert(type_param.def_id);
         }
     }
 

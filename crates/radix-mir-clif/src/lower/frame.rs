@@ -3,12 +3,19 @@
 
 use super::{
     Block, Decline, FunctionLower, FxHashSet, InstBuilder, Lowered, MemFlagsData, MirBlockId,
-    MirClosureEnvironment, MirConstant, MirFunction, MirIntrinsic, MirOperand, MirPlaceBase,
-    MirRuntimeCall, MirStatementKind, MirTempId, MirValueKind, NumericWidth, Primitive, Rep, Slot,
-    Type, call, closure, rep_of, resolve, types, wide::bit_pattern_plan,
+    MirClosureEnvironment, MirConstant, MirFunction, MirIntrinsic, MirOperand, MirParamMode,
+    MirPlaceBase, MirRuntimeCall, MirStatementKind, MirTempId, MirValueKind, NumericWidth,
+    Primitive, Rep, Slot, Type, call, closure, rep_of, resolve, types, wide::bit_pattern_plan,
 };
 
 impl FunctionLower<'_, '_> {
+    /// Close all run-local function bookkeeping on every returning path.
+    pub(super) fn leave_function_frame(&mut self) -> Lowered<()> {
+        self.leave_tensor_roots()?;
+        self.call_runtime(&super::abi::CALL_LEAVE, &[])?;
+        Ok(())
+    }
+
     /// Cells/environments override carriers; exact integer temps use `i128`.
     pub(super) fn declare_function_slots(
         &mut self,
@@ -19,8 +26,9 @@ impl FunctionLower<'_, '_> {
         let (cells, environments) = closure::construction_slots(function);
         self.cells = cells;
         // The exact-value plan for `b64 ↦ u64` conversions: its slots stay `I128`, so a pattern
-        // above `i64::MAX` is never narrowed. A slot that cannot be declared wide voids the plan,
-        // and the conversion declines.
+        // above `i64::MAX` is never narrowed. Saturating `u64` locals and temporaries also use
+        // `I128` slots, preserving the full clamp endpoint `u64::MAX`. A slot that cannot be
+        // declared wide voids the bit-pattern plan, and that conversion declines.
         let environment_local = environment
             .as_ref()
             .map(|environment| environment.environment_local);
@@ -38,6 +46,10 @@ impl FunctionLower<'_, '_> {
         let bit_plan = bit_plan.unwrap_or_default();
         self.pattern_slots.clone_from(&bit_plan);
         let mut unsigned_literal_slots = FxHashSet::default();
+        // Parameter bindings keep their ABI carrier; mutable parameters also copy that carrier
+        // back through the saved address. A wide local declaration would mismatch both paths.
+        let parameter_locals: FxHashSet<_> =
+            function.params.iter().map(|param| param.local).collect();
         for block in &function.blocks {
             for statement in &block.statements {
                 let MirStatementKind::Assign { place, value } = &statement.kind else {
@@ -45,6 +57,7 @@ impl FunctionLower<'_, '_> {
                 };
                 if place.projections.is_empty()
                     && Self::is_u64_slot(table, function, Self::base_slot(place))
+                    && !matches!(&place.base, MirPlaceBase::Local(id) if parameter_locals.contains(id))
                     && matches!(
                         &value.kind,
                         MirValueKind::Operand(MirOperand::Constant(MirConstant::UInt(value)))
@@ -56,6 +69,14 @@ impl FunctionLower<'_, '_> {
             }
         }
         for (index, param) in function.params.iter().enumerate() {
+            if param.mode == MirParamMode::MutRef
+                && matches!(
+                    resolve(table, param.ty.semantic_id()),
+                    Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+                )
+            {
+                self.mutable_u64_params.insert(param.local);
+            }
             if self.state.patterns.param(function.id, index) {
                 self.pattern_params.insert(param.local);
             }
@@ -82,7 +103,15 @@ impl FunctionLower<'_, '_> {
                     self.state.param_type(function.id, index, local.ty)
                 });
             let slot = Slot::Local(local.id);
+            let saturating_u64 = matches!(
+                resolve(table, declared.semantic_id()),
+                Type::SaturatingWord(NumericWidth::U64)
+            );
             if bit_plan.contains(&slot)
+                || (saturating_u64
+                    && !parameter_locals.contains(&local.id)
+                    && !self.cells.contains(&slot)
+                    && !env_slot)
                 || (unsigned_literal_slots.contains(&slot)
                     && !self.cells.contains(&slot)
                     && !env_slot)
@@ -127,7 +156,13 @@ impl FunctionLower<'_, '_> {
             .collect();
         for temp in &function.temps {
             let slot = Slot::Temp(temp.id);
-            if (wide_temps.contains(&temp.id) || unsigned_literal_slots.contains(&slot))
+            let saturating_u64 = matches!(
+                resolve(table, temp.ty.semantic_id()),
+                Type::SaturatingWord(NumericWidth::U64)
+            );
+            if (wide_temps.contains(&temp.id)
+                || unsigned_literal_slots.contains(&slot)
+                || saturating_u64)
                 && !self.cells.contains(&slot)
                 && !environments.contains(&slot)
             {

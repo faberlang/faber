@@ -27,70 +27,43 @@ pub use radix_mir_lower::lower::*;
 pub use handroll::{FxHashMap, FxHashSet};
 /// HIR traversal hooks owned by `radix_hir::visit`, used to inspect lowered-source fixtures.
 #[cfg(test)]
-pub use radix_hir::visit::{HirVisitor, walk_expr, walk_program};
+pub use radix_hir::visit::HirVisitor;
 /// HIR node constructors and definition identities owned by `radix-hir`.
 #[cfg(test)]
 pub use radix_hir::{
-    DefId, HirArrayElement, HirBinOp, HirBlock, HirCape, HirCasuArm, HirConst, HirConversioTarget, HirExpression,
-    HirExpressionKind, HirField, HirFunction, HirItem, HirItemKind, HirIteraMode, HirLiteral, HirLocal, HirMethod,
-    HirNonNullKind, HirObjectField, HirObjectKey, HirOptionalChainKind, HirParamMode, HirPattern, HirRangeKind,
-    HirScribeKind, HirStatement, HirStatementKind, HirStruct, HirTypeParam, HirUnOp,
+    DefId, HirBinOp, HirExpression,
+    HirExpressionKind, HirItemKind, HirLiteral, HirParamMode, HirRangeKind,
 };
 /// Lexer-owned interner, symbols, and spans; fixtures must keep symbols with their interner.
 #[cfg(test)]
 pub use radix_lexer::{Interner, Span, Symbol};
 /// Device metadata and launch-entry classification owned by `radix_mir::device`.
 #[cfg(test)]
-pub use radix_mir::device::{MirDeviceFunctionMetadata, MirDeviceFunctionMetadataMap, is_public_entry};
-/// Device lane-operation vocabulary owned by `radix_mir::lane_op`.
-#[cfg(test)]
-pub use radix_mir::lane_op::LaneOp;
-/// Failure carrier for proof-consuming MIR patches, owned by `radix_mir::validate`.
-#[cfg(test)]
-pub use radix_mir::validate::PatchProgramError;
-/// Deferred vector expansion and typed zero construction owned by `radix_mir::vector_expand`.
-#[cfg(test)]
-pub use radix_mir::vector_expand::{expand_vector_ops, numeric_zero_constant};
+pub use radix_mir::device::MirDeviceFunctionMetadataMap;
 /// MIR construction and validation vocabulary owned by `radix-mir`, for companion fixtures.
 #[cfg(test)]
 pub use radix_mir::{
-    MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlock, MirBlockId,
-    MirBuiltinEdgePolicy, MirCallee, MirCaptureMode, MirClosureCallee, MirClosureCapture, MirClosureEnvironment,
-    MirClosureEnvironmentId, MirClosureValue, MirConstant, MirConversion, MirConversionFlavor, MirDeviceRole,
-    MirDiagnosticKind, MirEdgePolicy, MirFilumCoordinate, MirFilumForm, MirFilumReduceOp, MirFunction, MirFunctionId,
-    MirFunctionOrigin, MirFunctionVisibility, MirGenericBindings, MirIntrinsic, MirKernelShaderStage,
-    MirKeyValueOperand, MirLaneOp, MirLayoutTable, MirLiftOp, MirLocal as MirLocalDecl, MirLocalId,
-    MirMonomorphization, MirNamedOperand, MirOperand, MirOptionChainLink, MirOptionOp, MirOptionUnwrapMode, MirParam,
-    MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirProjection, MirProvider, MirProviderKind, MirReduceOp,
-    MirRuntimeCall, MirShapeBinding, MirShapeCheck, MirShapeExpr, MirShapeRelation, MirStatement, MirStatementKind,
-    MirStructFieldDefaults, MirSwitchCase, MirSyntheticFunctionIdentity, MirTemp, MirTempId, MirTerminator,
-    MirTerminatorKind, MirType, MirTypeCheckOp, MirUnOp, MirValidationContext, MirValue, MirValueId, MirValueKind,
-    MirVectorOp, ValidatedMir, dump_program, instantiate_existing_generic_type, type_contains_param,
+    MirAggregateFields, MirAggregateKind, MirBinOp, MirBlock, MirBlockId,
+    MirBuiltinEdgePolicy, MirCallee, MirConstant, MirEdgePolicy, MirFunction, MirFunctionId, MirGenericBindings, MirIntrinsic, MirKernelShaderStage, MirLocal as MirLocalDecl, MirLocalId, MirOperand,
+    MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirProjection, MirProviderKind,
+    MirRuntimeCall, MirShapeBinding, MirShapeCheck, MirShapeExpr, MirShapeRelation, MirStatement, MirStatementKind, MirTempId, MirTerminator,
+    MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind, dump_program,
 };
 /// Expression visitor contract owned by `radix_mir_lower::lower::expr`.
 #[cfg(test)]
 pub use radix_mir_lower::lower::expr::HirExpressionLoweringVisitor;
-/// Coherent analyzed-input view owned by `radix_semantic::analyzed_application`.
-#[cfg(test)]
-pub use radix_semantic::analyzed_application::AnalyzedModuleApplicationView;
-/// Analyzed CLI option, operand, and default descriptors owned by `radix_semantic::cli`.
-#[cfg(test)]
-pub use radix_semantic::cli::{CliDefault, CliOperand, CliOption, CliType};
-/// Imported constant values owned by `radix_semantic::file_interface`.
-#[cfg(test)]
-pub use radix_semantic::file_interface::InterfaceConstValue;
 /// Semantic types, shape facts, and arena-local identities for constructing analyzed fixtures.
 #[cfg(test)]
 pub use radix_semantic::{
-    ConversionPair, IndexExpr, IndexId, NumericWidth, Primitive, RuntimeExtentId, RuntimeSizeBinding, ShapeRelation,
+    IndexExpr, NumericWidth, Primitive, RuntimeExtentId, ShapeRelation,
     ShapeRelationBoundary, Type, TypeId, TypeTable,
 };
 /// Collection/kernel intrinsic identities and access posture owned by `radix-types`.
 #[cfg(test)]
-pub use radix_types::{MirCollectionOp, MirKernelBuiltin, SemanticMutability};
+pub use radix_types::MirCollectionOp;
 /// Standard shared-state carriers used in fixture metadata; not process-global lowering state.
 #[cfg(test)]
-pub use std::sync::{Arc, Mutex};
+pub use std::sync::Arc;
 
 // These child adapters keep driver-dependent tests above the lowering crate in the dependency
 // graph. Their glob imports provide test construction tools, not a second lowering implementation.
@@ -115,9 +88,6 @@ mod empty_dense_tests;
 #[cfg(test)]
 #[path = "lower/entry_args_test.rs"]
 mod entry_args_tests;
-#[cfg(test)]
-#[path = "lower/first_reduction_test.rs"]
-mod first_reduction_tests;
 #[cfg(test)]
 #[path = "lower_glyph_test.rs"]
 mod glyph_tests;

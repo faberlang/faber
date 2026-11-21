@@ -8,6 +8,8 @@ print identical hashes, summaries and snapshots.
 """
 import os
 import random
+import subprocess
+import sys
 import unittest
 
 import numpy as np
@@ -97,6 +99,20 @@ class Kernels(unittest.TestCase):
         xs += [rng.randrange(1, 10 ** 14) for _ in range(200)]
         for x in xs:
             self.assertEqual(int(sf.rsqrt(np.int64(x))), swarm.rsqrt(x), x)
+
+    def test_aim_returns_zero_when_squared_distance_rounds_to_zero(self):
+        # Run in a subprocess so a regression to rsqrt(0)'s non-terminating
+        # reduction loop fails with a timeout instead of hanging the test suite.
+        code = (
+            "import numpy as np; import swarm_fast as sf; "
+            "print(sf.aim(np.int64(1), np.int64(0), np.int64(0), np.int64(200000000)))"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code], cwd=HERE, capture_output=True, text=True,
+            timeout=15, check=True,
+        )
+        self.assertEqual(result.stdout.strip(), "(0, 0, 0)")
+        self.assertEqual(swarm.aim(1, 0, 0, 200000000), (0, 0, 0))
 
     def test_aim_and_cap_speed_match_the_reference_exactly(self):
         rng = random.Random(4)

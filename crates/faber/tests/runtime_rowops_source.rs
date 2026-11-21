@@ -4,7 +4,7 @@
 //! each GPU host. Hardware absence is a named skip, never an execution proof.
 //! Explicit device selection fails closed rather than falling back to the oracle.
 
-#![cfg(all(feature = "device-runtime", feature = "runner"))]
+#![cfg(all(feature = "device-runtime", feature = "run"))]
 
 use std::fs::{self, File};
 use std::path::Path;
@@ -60,7 +60,10 @@ fn run(package: &Path, device: &str, directory: &Path) -> String {
     let stats_path = directory.join(format!("{device}.json"));
     let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
     command.args(["run", "--device", device]);
-    if device != "reference" {
+    // The sequential references (the CPU device and the interpreter) print only the program's
+    // output; the GPU devices also write the receipt this proof checks.
+    let reference_run = matches!(device, "interpreter" | "cpu");
+    if !reference_run {
         command.arg("--stats-file").arg(&stats_path);
     }
     let mut child = command
@@ -92,7 +95,7 @@ fn run(package: &Path, device: &str, directory: &Path) -> String {
         status.success(),
         "{device}: faber run failed ({status}):\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
-    if device == "reference" {
+    if reference_run {
         return stdout;
     }
 
@@ -219,7 +222,7 @@ fn matches_reference(have: f64, want: f64) -> bool {
 fn compare(device: &str) {
     let directory = TempDir::new("faber-runtime-rowops", device);
     write_package(&directory);
-    let reference = observations(&run(&directory, "reference", &directory));
+    let reference = observations(&run(&directory, "cpu", &directory));
     let actual = observations(&run(&directory, device, &directory));
     assert_eq!(actual.len(), reference.len());
     let mut worst = std::collections::BTreeMap::<(&str, &str), f64>::new();
@@ -265,11 +268,12 @@ fn compare(device: &str) {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn runtime_rowops_reference_source_covers_changing_shapes() {
-    let directory = TempDir::new("faber-runtime-rowops", "reference");
+    let directory = TempDir::new("faber-runtime-rowops", "interpreter");
     write_package(&directory);
-    let reference = observations(&run(&directory, "reference", &directory));
+    let reference = observations(&run(&directory, "interpreter", &directory));
     assert_eq!(reference.len(), SHAPES.len() * METHODS.len() * FORMS.len());
     for observation in reference {
         assert_eq!(

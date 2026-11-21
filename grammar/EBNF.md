@@ -215,17 +215,17 @@ ut_field ::= 'ut' '=' IDENTIFIER
 # [102] omnia_field
 omnia_field ::= 'omnia' '=' IDENTIFIER
 # [103] importa_sugar
-importa_sugar ::= 'importa' ('ex' | import_target) STRING publica? (named_import | wildcard_import | selective_import)?
+importa_sugar ::= 'importa' 'ex' STRING publica? (named_import | wildcard_import | selective_import)? | 'importa' import_target STRING publica? (named_import | wildcard_import | selective_import)?
 # [104] import_target
 import_target ::= IDENTIFIER
 # [105] publica
 publica ::= 'publica'
 # [106] named_import
-named_import ::= IDENTIFIER ('ut' IDENTIFIER)?
+named_import ::= 'sit' IDENTIFIER | IDENTIFIER ('ut' IDENTIFIER)?
 # [107] wildcard_import
 wildcard_import ::= '*' 'ut' IDENTIFIER
 # [108] selective_import
-selective_import ::= 'fixum' import_value_binding (',' import_value_binding)*
+selective_import ::= 'sit' object_pattern | 'fixum' import_value_binding (',' import_value_binding)*
 # [109] import_value_binding
 import_value_binding ::= IDENTIFIER ('ut' IDENTIFIER)?
 # [110] type_annotation
@@ -253,7 +253,7 @@ type_head ::= IDENTIFIER | 'modulus'
 # [121] type_arguments
 type_arguments ::= '<' type_argument (',' type_argument)* '>'
 # [122] type_argument
-type_argument ::= labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | '[' figura_list? ']'
+type_argument ::= labeled_type_argument | range_argument | sized_range_argument | spelled_lift | type_annotation | NATURAL | shape_suffix
 # [123] labeled_type_argument
 labeled_type_argument ::= IDENTIFIER ':' type_annotation
 # [124] range_argument
@@ -279,7 +279,7 @@ figura_product ::= figura_primary ('/' NATURAL)*
 # [134] figura_primary
 figura_primary ::= '_' | NATURAL | IDENTIFIER | '[' figura_list? ']' | '(' figura ')'
 # [135] figura_list
-figura_list ::= figura (',' figura)*
+figura_list ::= figura (',' (figura | range_argument))*
 # [136] function_type
 function_type ::= '(' type_list? ')' '→' type_annotation alternate_exit_clause?
 # [137] type_list
@@ -297,7 +297,7 @@ else_arm ::= (block_stmt | ergo_joint statement) cape_clause?
 # [143] dum_stmt
 dum_stmt ::= 'dum' expression (block_stmt | ergo_joint statement) cape_clause?
 # [144] itera_stmt
-itera_stmt ::= 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? ('varia' itera_binding | 'sit'? itera_binding) (block_stmt | ergo_joint statement) cape_clause?
+itera_stmt ::= 'itera' (itera_clause (',' itera_clause)* | 'de' expression) apud_clause? filum_clause? ('varia' itera_binding | 'sit'? itera_binding)? (block_stmt | ergo_joint statement) cape_clause?
 # [145] itera_clause
 itera_clause ::= ('ex' | 'ab') expression ('et' expression)*
 # [146] itera_binding
@@ -417,7 +417,7 @@ additive_expr ::= multiplicative_expr (('+' | '-' | '⤒' | '⤓') multiplicativ
 # [203] multiplicative_expr
 multiplicative_expr ::= vel_expr (('*' | '/' | '÷' | '%' | '·' | '×' | '⊗' | '⊙' | '⊘') vel_expr)*
 # [204] vel_expr
-vel_expr ::= unary_expr ('vel' vel_rhs)*
+vel_expr ::= unary_expr ('vel' 'singula'? vel_rhs)*
 # [205] vel_rhs
 vel_rhs ::= unary_expr vel_range_tail?
 # [206] vel_range_tail
@@ -515,7 +515,7 @@ scriptum_expr ::= 'scriptum' '(' STRING (',' expression)* ')'
 # [252] lege_expr
 lege_expr ::= 'lege' 'lineam'?
 # [253] reducta_expr
-reducta_expr ::= 'reducta' 'via' reducta_op 'ex' expression apud_clause? reducta_group? (filum_clause? reducta_body)? reducta_identity?
+reducta_expr ::= 'reducta' 'via' reducta_op 'ex' vel_rhs apud_clause? reducta_group? (filum_clause? reducta_body)?
 # [254] reducta_op
 reducta_op ::= 'summa' | 'factum' | 'maxima' | 'minima' | 'argmaxima' | 'argminima' | 'omnia' | 'quilibet' | 'numeratio' | 'prima'
 # [255] reducta_group
@@ -524,111 +524,109 @@ reducta_group ::= 'pro' (group_key | '[' expression (',' expression)* ']')
 group_key ::= unary_expr
 # [257] reducta_body
 reducta_body ::= ('sit' | 'varia') IDENTIFIER block_stmt
-# [258] reducta_identity
-reducta_identity ::= 'vel' expression
-# [259] scan_expr
+# [258] scan_expr
 scan_expr ::= 'scan' 'via' scan_op ('scan_total' ('scan_inclusive' | 'scan_exclusive'))? 'ex' expression apud_clause scan_group? scan_order_clause? filum_clause 'sit' IDENTIFIER block_stmt
-# [260] scan_op
+# [259] scan_op
 scan_op ::= 'summa' | 'factum' | 'maxima' | 'minima' | 'omnia' | 'quilibet' | 'numeratio'
-# [261] scan_group
+# [260] scan_group
 scan_group ::= 'pro' expression
-# [262] scan_order_clause
+# [261] scan_order_clause
 scan_order_clause ::= 'scan_order' ('ascendens' | 'descendens')
-# [263] sort_expr
+# [262] sort_expr
 sort_expr ::= 'ordinata' 'via' sort_direction ('ex' | 'de') expression sort_body?
-# [264] sort_direction
+# [263] sort_direction
 sort_direction ::= 'ascendens' | 'descendens'
-# [265] sort_body
+# [264] sort_body
 sort_body ::= ('sit' | 'varia') IDENTIFIER block_stmt
-# [266] filum_clause
+# [265] filum_clause
 filum_clause ::= 'filum' IDENTIFIER
-# [267] capta_expr
+# [266] capta_expr
 capta_expr ::= 'capta' block_stmt
-# [268] object_pattern
+# [267] object_pattern
 object_pattern ::= '{' pattern_property (',' pattern_property)* '}'
-# [269] pattern_property
+# [268] pattern_property
 pattern_property ::= 'ceteri'? IDENTIFIER ('ut' IDENTIFIER)?
-# [270] array_pattern
+# [269] array_pattern
 array_pattern ::= '[' array_pattern_element (',' array_pattern_element)* ']'
-# [271] array_pattern_element
+# [270] array_pattern_element
 array_pattern_element ::= '?' | 'ceteri'? name_slot
-# [272] nota_stmt
+# [271] nota_stmt
 nota_stmt ::= ('nota' | 'vide' | 'mone' | 'scribe') expression (',' expression)*
-# [273] entry_header
+# [272] entry_header
 entry_header ::= ('argumenta' IDENTIFIER)? ('exitus' expression)?
-# [274] incipit_stmt
+# [273] incipit_stmt
 incipit_stmt ::= 'incipit' entry_header block_stmt
-# [275] incipiet_stmt
+# [274] incipiet_stmt
 incipiet_stmt ::= 'incipiet' entry_header block_stmt
-# [276] probandum_decl
+# [275] probandum_decl
 probandum_decl ::= 'probandum' STRING proba_modifier* '{' probandum_body '}'
-# [277] probandum_body
+# [276] probandum_body
 probandum_body ::= (praepara_block | probandum_decl | proba_stmt)*
-# [278] proba_stmt
+# [277] proba_stmt
 proba_stmt ::= 'proba' STRING proba_modifier* block_stmt
-# [279] proba_modifier
+# [278] proba_modifier
 proba_modifier ::= 'erratur' | 'omitte' STRING | 'futurum' STRING | 'solum' | 'tag' STRING | 'temporis' NATURAL | 'metior' | 'repete' NATURAL | 'fragilis' NATURAL | 'solum_in' STRING
-# [280] praepara_block
+# [279] praepara_block
 praepara_block ::= ('praepara' | 'praeparabit' | 'postpara' | 'postparabit') 'omnia'? block_stmt
-# [281] fac_stmt
+# [280] fac_stmt
 fac_stmt ::= 'fac' fac_modifier? block_stmt cape_clause? ('dum' expression)?
-# [282] fac_modifier
+# [281] fac_modifier
 fac_modifier ::= 'omnia' | 'gregatim' | 'machina' | 'idonea'
-# [283] IDENTIFIER
+# [282] IDENTIFIER
 IDENTIFIER ::=
-# [284] MATH_WORD
+# [283] MATH_WORD
 MATH_WORD ::=
-# [285] NUMBER
+# [284] NUMBER
 NUMBER ::=
-# [286] NATURAL
+# [285] NATURAL
 NATURAL ::=
-# [287] STRING
+# [286] STRING
 STRING ::=
-# [288] ASCII_STRING
+# [287] ASCII_STRING
 ASCII_STRING ::=
-# [289] BACKTICK_STRING
+# [288] BACKTICK_STRING
 BACKTICK_STRING ::=
-# [290] OCTETI_STRING
+# [289] OCTETI_STRING
 OCTETI_STRING ::=
-# [291] REGEX_TYPE_WORD
+# [290] REGEX_TYPE_WORD
 REGEX_TYPE_WORD ::=
-# [292] REGEX_BODY
+# [291] REGEX_BODY
 REGEX_BODY ::=
-# [293] NEWLINE
+# [292] NEWLINE
 NEWLINE ::=
-# [294] WIDTH_MARKER
+# [293] WIDTH_MARKER
 WIDTH_MARKER ::=
-# [295] LISTA_WIDTH_SUGAR
+# [294] LISTA_WIDTH_SUGAR
 LISTA_WIDTH_SUGAR ::=
-# [296] TENSOR_WIDTH_SUGAR
+# [295] TENSOR_WIDTH_SUGAR
 TENSOR_WIDTH_SUGAR ::=
-# [297] SPARSA_WIDTH_SUGAR
+# [296] SPARSA_WIDTH_SUGAR
 SPARSA_WIDTH_SUGAR ::=
-# [298] VECTOR_WIDTH_SUGAR
+# [297] VECTOR_WIDTH_SUGAR
 VECTOR_WIDTH_SUGAR ::=
-# [299] MATRIX_WIDTH_SUGAR
+# [298] MATRIX_WIDTH_SUGAR
 MATRIX_WIDTH_SUGAR ::=
-# [300] FRONTMATTER_DELIMITER
+# [299] FRONTMATTER_DELIMITER
 FRONTMATTER_DELIMITER ::=
-# [301] TOML_LINES
+# [300] TOML_LINES
 TOML_LINES ::=
-# [302] TOML_MARKER
+# [301] TOML_MARKER
 TOML_MARKER ::=
-# [303] FABER_MARKER
+# [302] FABER_MARKER
 FABER_MARKER ::=
-# [304] FABER_TEST_MARKER
+# [303] FABER_TEST_MARKER
 FABER_TEST_MARKER ::=
-# [305] STREAM_MARKER
+# [304] STREAM_MARKER
 STREAM_MARKER ::=
-# [306] STREAM_LINES
+# [305] STREAM_LINES
 STREAM_LINES ::=
-# [307] ANNOTATION_NAME
+# [306] ANNOTATION_NAME
 ANNOTATION_NAME ::=
-# [308] ANNOTATION_FIELD_NAME
+# [307] ANNOTATION_FIELD_NAME
 ANNOTATION_FIELD_NAME ::=
-# [309] NON_NEWLINE_TOKEN
+# [308] NON_NEWLINE_TOKEN
 NON_NEWLINE_TOKEN ::=
-# [310] NO_NEWLINE
+# [309] NO_NEWLINE
 NO_NEWLINE ::=
 ```
 
@@ -921,7 +919,6 @@ NO_NEWLINE ::=
 | [`reducta_group`](#reducta-group) | `#reducta-group` | live |
 | [`group_key`](#group-key) | `#group-key` | live |
 | [`reducta_body`](#reducta-body) | `#reducta-body` | live |
-| [`reducta_identity`](#reducta-identity) | `#reducta-identity` | live |
 | [`scan_expr`](#scan-expr) | `#scan-expr` | live |
 | [`scan_op`](#scan-op) | `#scan-op` | live |
 | [`scan_group`](#scan-group) | `#scan-group` | live |
@@ -965,7 +962,7 @@ driver. `capture-pending` rows intentionally carry no invented token shape.
 | `REGEX_TYPE_WORD` | `capture-pending` | the file locale's regex type word (English `regex`); the lexer opens a raw body at `/` only after this spelling or `_`; not a lexer token |
 | `REGEX_BODY` | `capture-pending` | scan.rs scan_slash; raw body between slashes, only after the regex type word or `_`; TokenKind::RegexString |
 | `NEWLINE` | `capture-pending` | scan.rs scan_line_break; LF or CRLF; TokenKind::Newline |
-| `WIDTH_MARKER` | `capture-pending` | parser type-position identifier i8/i16/i32/i64/u8/u16/u32/u64 and decimal d64 (numerus and exactus), f16/bf16/f32/f64 (fractus only); every integer width i8…u64 (modulus; no d64, no float); every integer width i8…u64 and float width f16…f64 (saturatus; no d64); integer widths, d64 and float widths (exactus; a float cell traps only when a non-finite value is stored or converted into it); the unbounded integer marker `inf` (numerus, exactus, modulus and saturatus all name the same type; locale-invariant, not a keyword; never prefixed sugar; not a float width; not a tensor, sparsa, vector or matrix element; host-only, so no kernel or AIR-lane position takes it); not a lexer token |
+| `WIDTH_MARKER` | `capture-pending` | parser type-position identifier i8/i16/i32/i64/u8/u16/u32/u64 and decimal d64 (numerus and exactus), f16/bf16/f32/f64 (fractus only); every integer width i8 … u64 (modulus; no d64, no float); every integer width i8 … u64 and float width f16 … f64 (saturatus; no d64); integer widths, d64 and float widths (exactus; a float cell traps only when a non-finite value is stored or converted into it); the unbounded integer marker `inf` (numerus, exactus, modulus and saturatus all name the same type; locale-invariant, not a keyword; never prefixed sugar; not a float width; not a tensor, sparsa, vector or matrix element; host-only, so no kernel or AIR-lane position takes it); not a lexer token |
 | `LISTA_WIDTH_SUGAR` | `capture-pending` | parser type-position l + numeric WIDTH_MARKER (except inf) or b8/b16/b32/b64: lb8/lb16/lb32/lb64 denote lista<b8>/lista<b16>/lista<b32>/lista<b64>; other collection prefixes do not accept bits widths; not a lexer token |
 | `TENSOR_WIDTH_SUGAR` | `capture-pending` | parser type-position t + WIDTH_MARKER; not a lexer token |
 | `SPARSA_WIDTH_SUGAR` | `capture-pending` | parser type-position s + WIDTH_MARKER; not a lexer token |
@@ -1119,6 +1116,7 @@ productions. It is not a second keyword authority.
 | Control | `secus` | else |
 | Control | `si` | if |
 | Control | `sin` | else-if |
+| Boolean | `singula` | element-wise `vel` modifier: fill each nihil cell (en `each`; contextual) |
 | Declarations | `sit` | write-once local |
 | Testing | `solum` | only |
 | Testing | `solum_in` | only-in |
@@ -1135,7 +1133,7 @@ productions. It is not a second keyword authority.
 | Params | `ut` | as / alias |
 | Declarations | `varia` | mutable binding |
 | Async | `variandum` | await-bind mutable |
-| Boolean | `vel` | nullable default / explicit reduction identity |
+| Boolean | `vel` | nullable default |
 | Boolean | `verum` | true |
 | Conversion | `via` | convert-hint clause, reduction operator clause, scan operator clause or sort direction clause (contextual) |
 | Diagnostics | `vide` | debug |
@@ -1617,6 +1615,15 @@ tier on anything but a kernel function `nucleum_tier_non_kernel`.
 `faber.toml` run every kernel at the default tier; they can only lower a tier
 and no environment variable controls them.
 
+**Kernel range proofs.** In `thread lane`, a coordinate for extent `E` is in
+`[0, E − 1]`. A size-generic local keeps `[0, E]`; its `i32` fit is a launch
+condition. `for range a ‥ b step s` gives `[min(a), max(b) − 1]` when `s ≥ 1`
+is proven: a positive step only skips values. A lane body's own extent proves
+its size generic positive; other unproven steps stay unknown. Arithmetic keeps
+symbolic bounds and records portable-envelope conditions. A size divisor is
+nonzero only inside a lane domain carrying that extent; otherwise the existing
+divide-by-zero refusal remains.
+
 ### Annotations
 
 The accepted legacy `@ nucleum fragment` is a modifier on the `nucleum`
@@ -1849,39 +1856,30 @@ It is also the **module doc anchor** (D7.3, D7.6): the comment block directly ab
 
 ### Imports
 
-
-Example:
+Canonical source-string imports use the module's path-derived default name or introduce a chosen binding with `sit`; selective members use the ordinary flat object-pattern shape:
 
 ```fab
-importa ex "hono" Hono
-importa ex "hono" Context
-# No marker: no re-export.
+importa ex "hono" sit Hono
 importa ex "norma:chorda"
 importa { ex = "norma:json/solve", ut = solve_mod }
-importa ex "norma:consolum" consolum
+importa ex "norma:consolum" sit consolum
 # Kernel manifest glob.
-importa ex "faber:*" faber
-importa ex "lodash" * ut _
-# Re-export.
-importa ex "./types" publica User
+importa ex "faber:*" sit faber
 # Selective imports (values and types).
-importa ex "norma:consolum" fixum dic ut output
+importa ex "norma:consolum" sit { dic ut output, funde ut output_bytes }
 ```
+
+`importa ex "path"` binds the module under its default name; `importa ex "path" sit name` chooses the module binding. A name that equals the default may be omitted. The brace form binds exported members into local bindings; an `ut` alias changes only the local name. The parser accepts the older unmarked name, `NAME ut X`, `* ut X`, and `fixum` member-selector tails for one migration window; formatting writes the canonical `sit` forms.
 
 A record import needs its `ex = "…"` source (`missing_import_source`), and `omnia` cannot be combined with `nomen` or `ut` (`mixed_wildcard_and_named_import`).
 
 The five record field names are reader-pack keywords like the rest of the surface: the `en` reader spells `ex`, `visibilitas`, `nomen`, `ut` and `omnia` as `from`, `visibility`, `name`, `as` and `all` (`import { from = "norma:text", name = text, as = t }`), and every other pack spells them with its own words. A field word from another locale is `PARSE050 wrong_locale_import_field`, not `unknown_import_field`.
 
-The `privata` import marker was removed (VM-U3); an import without a marker
-does not re-export, and `publica` is the re-export marker. Missing named binding
-defaults to the
-last import path segment when it is a valid, non-conflicting identifier. If the
-inferred name is invalid or collides with an existing top-level binding, spell an
-explicit `nomen` or `ut` binding.
+The `privata` import marker was removed (VM-U3); an import without a marker does not re-export, and `publica` is the re-export marker. Missing named binding defaults to the last import path segment when it is a valid, non-conflicting identifier. If the inferred name is invalid or collides with an existing top-level binding, use `sit` with an explicit module binding.
 
-**Selective imports** create ordinary immutable local bindings: `importa ex "norma:consolum" fixum dic ut output, funde ut output_bytes` imports one exported member per `fixum` local. The pre-`ut` identifier names an exported member in the imported file; the post-`ut` identifier is the caller-owned local binding; the imported file interface supplies the complete type. A member may be a value (a function or constant) or a type declaration; the syntax is the same for both. The bindings obey ordinary local-binding rules (duplicates, shadowing, lints), are locale-resolved through the imported module, and are never re-exports. Wildcard members cannot mix into the list. The current parser tolerates one trailing comma after the final member; the canonical spine keeps every comma required.
+**Selective imports** create ordinary immutable local bindings. The pre-`ut` identifier names an exported member in the imported file; the post-`ut` identifier is the caller-owned local binding; the imported file interface supplies the complete type. A member may be a value (a function or constant) or a type declaration; the syntax is the same for both. The bindings obey ordinary local-binding rules (duplicates, shadowing, lints), are locale-resolved through the imported module, and are never re-exports. Wildcard members cannot mix into the list.
 
-`importa ex "faber:*" faber` is kernel-specific sugar: the glob lives
+`importa ex "faber:*" sit faber` is kernel-specific sugar: the glob lives
 inside the import path string and expands the released binary's kernel manifest
 into `faber.<module>.<verb>` calls. It is not a wildcard re-export and does not create a runtime aggregate value.
 
@@ -1999,9 +1997,12 @@ and an unbounded integer has no word to wrap or clamp at, so `modulus<inf>` and
 fraction digits and a range of ±92,233,720,368.54775807, so `4.2 + 0.1` is
 exactly `4.3`. Arithmetic is exact until the store, the same model as integers:
 `+` and `-` are exact, `*` is exact and its scale grows (scale 8 × scale 8 is
-exact at scale 16), and `/` rounds half-even to the larger operand scale, all
-in a wide intermediate bounded by a 128-bit carrier at its scale (past it the
-operation traps). The `d64` slot applies its policy where the value lands: it
+exact at scale 16), and `/` rounds half-even to the larger operand scale. A
+decimal intermediate has no carrier bound: it stays exact however large it
+grows, and no operation traps except division by zero. **Shipped** on
+clif-jit, Cranelift, Go, Python, TypeScript and Racket (`sexp`); Rust, C and
+Swift still trap past a 128-bit carrier, a defect, and device kernels keep that
+bound. The `d64` slot applies its policy where the value lands: it
 rounds **half-even to scale 8** and traps when the value leaves the range, so
 `amount * rate * (1 + tax)` rounds once, at the store; per-step rounding is
 written as separate stores. `d64` takes only the trapping policy
@@ -2130,8 +2131,8 @@ parser continues to accept the earlier tight spelling.
   illegal as an integer value. Unsigned widths need a low end of at least 0;
   signed widths take negative ends (`-2 ‥ 3`). A range the width cannot hold, an
   empty range, or a float, decimal or `inf` width are named `SEM008` refusals. A named
-  range end may have one affine natural offset, as in `trapping<i32, 0 ‥ A - 1>`;
-  arbitrary expressions are not admitted as bounds.
+  range end may take one `+ NATURAL` or `- NATURAL` offset, optionally following
+  `size` (`A + 2`, `size B - 1`); arbitrary expressions are not bounds.
 - **The policy word is mandatory.** `u8<0 ‥ 8>` is
   `SEM008 ranged_policy_word_required`; the edge behaviour is always visible.
 - **Each existing form is sugar for one explicit form.** `saturating<u8>` is
@@ -2537,7 +2538,7 @@ prefer sugar. Choose per module or file.
 
 
 - `dum` = while
-- `itera` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `ex`/`from` clause, one or more list sources are joined lockstep by `et`/`and`, with one same-clause binder per source joined by `et`/`and`. An `ab`/`range` clause is one range; joining ranges with `et` is refused by name. `apud`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `varia`/`let mut` makes every head binder mutable; the write-once `sit`/`let` marker may be omitted in any head. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`et` is the source separator. `de` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
+- `itera` heads are comma-separated clauses: each comma opens the next loop inward, outermost first, and binder groups follow the same order. In an `ex`/`from` clause, one or more list sources are joined lockstep by `et`/`and`, with one same-clause binder per source joined by `et`/`and`. An `ab`/`range` clause is one range; joining ranges with `et` is refused by name. `apud`/`at [..]` coordinates are named clause by clause, outer first, and one coordinate set is shared by all sources in a lockstep clause. `varia`/`let mut` makes every head binder mutable; the write-once `sit`/`let` marker may be omitted in any head. The entire binder series may also be omitted when the body opens immediately after the head; every iterated value is then discarded. An empty typed constructor used as the source at that boundary must be parenthesized, as in `for from (Empty {}) value { … }`. A parenthesized boolean source remains a source expression; an unparenthesized `and`/`et` is the source separator. `de` remains a unary key loop and cannot occur in a comma head. A bare comma after a source is not a clause. `per` belongs to a range expression, as in `itera ab 0 ‥ 10 per 2 sit i { nota i }`.
 - In an `itera ... filum` lane body, `redde filum` (en `return thread`) ends only the current lane from any depth, including inside nested ordinary loops. Lanes are independent, so plain `redde` stays forbidden there; `redde filum` is forbidden outside a lane and inside a nested closure or reduction body. It takes no value: lanes publish results through their stores. `perge` (en `continue`) also ends the current lane when used at that lane's top level.
 
 **Range step and direction (`range_tail`, `per`).** The bounds alone pick the
@@ -2779,7 +2780,7 @@ supply a coordinate remap and optional value transform. English spells the
 method `edge`; Latin retains `limes`. This locale projection changes no policy
 semantics.
 
-**Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⤒`/`⤓` tensor against tensor, the comparisons `≺ ≻ ≤ ≥ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `et` / `aut` / `non` on `tensor<bivalens>`, the `✓ ✗` select with a `tensor<bivalens>` condition, and `vel` when the elements are nullable (`tensor_coalesce_element_nullable_required` otherwise). The math methods `abs sqrt cbrt exp ln log10 sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh` (Latin `absolutum radix radix_cubica exponentia logarithmus logarithmus_decimalis sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh`) lift the same way; the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `·` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≤ ≥ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
+**Tensor lifting (FLD K4, K5):** the scalar operators lift to tensors elementwise with no grammar change. Shipped: `+` and `-` (binary and unary) against a scalar or an equal-shape tensor, `*` by a scalar, `/` and `%` by a scalar, `÷` on any shape (with the per-element result widths of the [Numeric model](#numeric-model)), `⤒`/`⤓` tensor against tensor, the comparisons `≺ ≻ ≤ ≥ ≅ ≇` (each yields a `tensor<bivalens>`; `≡` and `≢` compare whole tensors and yield one `bivalens`), the logic words `et` / `aut` / `non` on `tensor<bivalens>`, the `✓ ✗` select with a `tensor<bivalens>` condition, and `vel singula v` (en `coalesce each v`) when the elements are nullable: each nihil cell becomes the cell value `v` (`tensor_coalesce_element_nullable_required` when no cell can be nihil). A plain `vel` acts on the whole value, and a tensor is never nihil, so `t vel v` on a tensor is `tensor_coalesce_requires_each` (ruling 2026-11-16). The math methods `abs sqrt cbrt exp ln log10 sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh` (Latin `absolutum radix radix_cubica exponentia logarithmus logarithmus_decimalis sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh`) lift the same way; the float functions need float elements, and a user function is never lifted (`tensor_function_not_lifted`). Tensor `≈`/`≉` are deferred (`tensor_approx_comparison_deferred`), and `*` or `/` between two tensors (or any two aggregates) is rejected naming the glyph (`tensor_multiply_requires_glyph`, `elementwise_division_requires_glyph`): write `⊙ ⊘` per element or `·` for contraction. Lifting runs on the MIR runner (the math methods also lower on Rust); every other emitter fails closed (`tensor_lift_unsupported_on_target`). A numeric `list` takes the same per-element comparisons `≺ ≻ ≤ ≥ ≅ ≇` against a list of equal length or a scalar and yields a `list<bivalens>`; `≡` and `≢` stay whole-value, and a list of bits has whole-value equality only (`lista_bits_whole_equality_only`).
 
 **Division (`/` and `÷`):** both bind at the multiplicative tier with `*`,
 left-associative. `/` floors on integers and `%` takes the divisor's sign; `÷`
@@ -3267,7 +3268,7 @@ call arguments. Copy-with-changes is planned as `Genus { … } ex source`.
 ### Special Expressions
 
 
-`reducta via <op> ex source [apud [coords]] [pro key | pro [key, …]] ([filum f] (fixum | varia) x { redde term })? [vel identity]?` is the general reduction form. The optional body may carry an optional `filum`; the optional identity follows the body or, when there is no body, the source. Without a body, the source elements are the terms. `via` is mandatory and selects exactly one of `summa`, `factum`, `maxima`, `minima`, `argmaxima`, `argminima`, `omnia`, `quilibet`, `numeratio`, or `prima`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `via` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.reducta(f)` (en `xs.reduce(f)`).
+`reducta via <op> ex source [apud [coords]] [pro key | pro [key, …]] ([filum f] (fixum | varia) x { redde term })?` is the general reduction form. The source is tight (ruling 2026-11-16): one operand, a parenthesized expression, or a written range with operand bounds. A following operator applies to the reduction's result, as with a big operator in math: `reducta via summa ex xs + 1` is `(reducta via summa ex xs) + 1`, and a compound source is parenthesized, `reducta via summa ex (a ⊙ b)`. A reduction ends with its body, or after its source and clauses when it has none; without a body, the source elements are the terms. There is no `coalesce` (`vel`) fallback clause on a reduction. A grouped `maxima` / `minima` (keyed by coordinates or by data) has per-bucket optional cells, `tensor<T ∪ nihil, [B]>`: a bucket no element reaches is nihil, and `vel singula v` fills exactly those buckets in the same grouped pass (ruling 2026-11-16); a destination whose cells cannot be nihil without that fill is `reducta_group_cells_may_be_empty`. Over a source not proven non-empty an extremum is optional; a following `vel v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `reducta via maxima ex xs vel 0.0`. `via` is mandatory and selects exactly one of `summa`, `factum`, `maxima`, `minima`, `argmaxima`, `argminima`, `omnia`, `quilibet`, `numeratio`, or `prima`. Each operator uses its locale pack's existing method spelling, or its keyword spelling where there is no method row. The operator word is claimed only after `via` and remains an ordinary identifier elsewhere. This does not change list folds such as `xs.reducta(f)` (en `xs.reduce(f)`).
 
 The source is a shaped tensor or matrix; lists keep their methods. An optional `apud [coords]` binds one integer coordinate per source axis. A body is claimed only when `(fixum | varia) IDENTIFIER '{'` follows, so a declaration such as `fixum numerus x ← 1` on the next line remains a separate statement. The body must be pure and yield exactly one `redde` term per element. Without a body, each source element is the term. `filum f` requires a body and a kernel context; it retains the existing sum path, while other `filum` operators fail closed by name until their lowering is implemented. Without `filum`, the reduction is sequential in row-major order. The numeric store rule still applies: width policies are observed at stores or conversions, never in the middle of a reduction expression.
 
@@ -3275,13 +3276,13 @@ The source is a shaped tensor or matrix; lists keep their methods. An optional `
 | --- | --- | --- | --- |
 | `summa` | numeric scalar | integer terms use the signed or unsigned 64-bit cap by the range rule outside device functions; otherwise the term type | identity `0` |
 | `factum` | numeric scalar | term type | identity `1` |
-| `maxima`, `minima` | numeric scalar | `T` when statically non-empty; otherwise `T ∪ nihil`; `T` with `vel` | `nihil` or the supplied identity |
-| `argmaxima`, `argminima` | numeric scalar | rank-one coordinate `numerus`; higher-rank `iuncta<numerus, …>` with one coordinate per axis; `∪ nihil` unless statically non-empty; plain coordinate result with `vel` | `nihil` or the supplied coordinate identity |
+| `maxima`, `minima` | numeric scalar | `T` when statically non-empty; otherwise `T ∪ nihil` | `nihil` |
+| `argmaxima`, `argminima` | numeric scalar | rank-one coordinate `numerus`; higher-rank `iuncta<numerus, …>` with one coordinate per axis; `∪ nihil` unless statically non-empty | `nihil` |
 | `omnia`, `quilibet` | `bivalens` | `bivalens` | `verum`, `falsum` |
 | `numeratio` | `bivalens` | `numerus`, the number of true terms | `0` |
 | `prima` | `bivalens` predicate, required body | the first element whose predicate holds: `T ∪ nihil`, always optional | `nihil` |
 
-`prima` (en `first`) takes a required body that is the predicate over the element and yields the first element in row-major order for which it holds, or `nihil` for an empty source or no match. Evaluation is total: the predicate runs on every element, including those after the first match, and a predicate error is never turned into `nihil`. It takes no `pro` group (`reducta_group_op_unsupported`) and no `vel` identity, and a source that is not a tensor or matrix, like every reduction source, is refused; first-match over lists is not a reduction source. `prima` is the one reduction operator whose result is always optional, even over a statically non-empty source. On `@ radix lane "air"` it is admitted over a statically bounded source only (`reducta_first_unbounded_source`), forward-only: it never becomes an AIR tensor op, so reverse AD stays closed.
+`prima` (en `first`) takes a required body that is the predicate over the element and yields the first element in row-major order for which it holds, or `nihil` for an empty source or no match. Evaluation is total: the predicate runs on every element, including those after the first match, and a predicate error is never turned into `nihil`. It takes no `pro` group (`reducta_group_op_unsupported`) and no fallback clause, and a source that is not a tensor or matrix, like every reduction source, is refused; first-match over lists is not a reduction source. `prima` is the one reduction operator whose result is always optional, even over a statically non-empty source. On `@ radix lane "air"` it is admitted over a statically bounded source only (`reducta_first_unbounded_source`), forward-only: it never becomes an AIR tensor op, so reverse AD stays closed.
 
 **List predicate methods.** `xs.all(pred)`, `xs.any(pred)` and `xs.find(pred)` (la `omnia`, `quilibet`, `reperta`) are list methods that take a closure, not reduction operators. They evaluate the predicate left to right in list order, once per element, and stop at the first decisive element: the first false for `all`, the first true for `any`, the first true for `find`. No element after the decisive one is visited, so a predicate side effect or error after it never runs; this is the opposite of the tensor `reduce via first`, which runs the predicate on every element. `all` is `true` and `any` is `false` for an empty list. `find` returns `T ∪ none` (la `T ∪ nihil`): the first element for which the predicate holds, or `none` when no element matches or the list is empty. The result stays optional even for a bounded list whose minimum size is at least one, because a match is not guaranteed. `xs.first()` (la `primus`) is unchanged, and `find` on a regex (la `inventa`) is a different method found by the receiver type.
 
@@ -3289,7 +3290,7 @@ The source is a shaped tensor or matrix; lists keep their methods. An optional `
 
 For arg-extrema, ties choose the lowest coordinate in row-major order. A NaN never wins while a number participates; an all-NaN source keeps its first coordinate. Runner sum and product visit terms sequentially in row-major order. Device reassociation and its numeric tolerance belong to the device contract, not this grammar.
 
-`pro key` or `pro [key, …]` groups terms into a new result tensor; it does not mutate the source or key tensor. A bare key is one key, while the bracketed form requires a non-empty expression list, with one key per axis of the result. One key (`pro k` or `pro [k]`) keeps the rank-one result `tensor<R, [K]>`; a bracketed list of N keys gives a result of rank N, `tensor<R, [K0, …, KN-1]>`, where `R` is the operator's result type. A bare key stops before `coalesce` (la `vel`), so a following identity belongs to the reduction. Each key is evaluated per element with the coordinates in scope and must be integral. The bucket extents come from the expected result type, so the key count must equal its rank (`reducta_group_rank_mismatch`), and a term lands in the row-major bucket its keys name. A multi-key list must be written as a literal `[k0, k1, …]` of plain keys: a key list held in a tensor or list value, an empty list, or a list with a spread element is refused (`reducta_group_keys_not_literal`). Inside the list a key is one scalar expression: `ka[i, j]` is `PARSE001` and `ka[i][j]` on a rank-two key tensor is `SEM011`, so read one rank-one key tensor per key, as in `pro [rows[i], cols[i]]`. A key outside its own extent uses the existing tensor-write failure. Grouped `summa`, `factum`, `numeratio`, `omnia`, and `quilibet` have empty-bucket identities; grouped `maxima` and `minima` require `vel identity`. Grouped `argmaxima` and `argminima` are unsupported by name because their result is a coordinate, not a tensor element. The Rust, TypeScript, and Go targets emit the multi-key group and the MIR runner runs it; no other target is claimed for it here.
+`pro key` or `pro [key, …]` groups terms into a new result tensor; it does not mutate the source or key tensor. A bare key is one key, while the bracketed form requires a non-empty expression list, with one key per axis of the result. One key (`pro k` or `pro [k]`) keeps the rank-one result `tensor<R, [K]>`; a bracketed list of N keys gives a result of rank N, `tensor<R, [K0, …, KN-1]>`, where `R` is the operator's result type. Each key is evaluated per element with the coordinates in scope and must be integral. The bucket extents come from the expected result type, so the key count must equal its rank (`reducta_group_rank_mismatch`), and a term lands in the row-major bucket its keys name. A multi-key list must be written as a literal `[k0, k1, …]` of plain keys: a key list held in a tensor or list value, an empty list, or a list with a spread element is refused (`reducta_group_keys_not_literal`). Inside the list a key is one scalar expression: `ka[i, j]` is `PARSE001` and `ka[i][j]` on a rank-two key tensor is `SEM011`, so read one rank-one key tensor per key, as in `pro [rows[i], cols[i]]`. A key outside its own extent uses the existing tensor-write failure. Grouped `summa`, `factum`, `numeratio`, `omnia`, and `quilibet` have empty-bucket identities. Grouped `argmaxima` and `argminima` are unsupported by name because their result is a coordinate, not a tensor element. The Rust, TypeScript, and Go targets emit the multi-key group and the MIR runner runs it; no other target is claimed for it here.
 
 The axis sugar `t.summa(axis n)` (en `t.sum(axis n)`) on a tensor of literal rank 2 to 8 is the grouped sum whose key list is the coordinates other than `n`, in order. `n` is a compile-time constant in `0..rank`, and the result is the receiver shape with axis `n` removed.
 

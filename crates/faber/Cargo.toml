@@ -46,6 +46,8 @@ radix-mir-fmir = { path = "../radix-mir-fmir" }
 # DDPP1-U2 (C2 feature isolation): gated `optional`, pulled only by `mir-metal`.
 radix-mir-clif = { path = "../radix-mir-clif", optional = true }
 # DDPP1-U2 (C2 feature isolation): gated `optional`, pulled only by `mir-llvm`.
+# The KIR printer for NVIDIA PTX: no LLVM at build or run time; pulled only by `kir-ptx`.
+radix-mir-interpreter = { path = "../radix-mir-interpreter", optional = true }
 # gpu-reset C1-e: the in-process device seam (`package::host_factory`) opens
 # radix-device-core's DeviceRegistry fail-closed. No hosts path dependency —
 # the parked `host-macos-arm64` feature is retired (bucket (d)); driver
@@ -81,7 +83,7 @@ faber-leaf = { path = "../faber-leaf" }
 # from an explicit table. `faber build --target clif` still links the archive.
 faber-host-clif = { path = "../../runtime/clif", optional = true }
 
-# Unix advisory locks protect shared llvm-host output and archive materialization.
+# libc: process control and load average (`clif_cases`, `perf`).
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
@@ -99,16 +101,16 @@ radix-semantic = { path = "../radix-semantic" }
 radix-hygiene = { path = "../radix-hygiene" }
 
 [features]
-default = ["full-targets", "hir-c"]
-prebuilt-llvm-runtime = []
+default = ["run", "prebuilt-clif-runtime"]
 prebuilt-clif-runtime = []
-full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "runner"]
+full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "run"]
 hir-faber = ["radix/hir-faber", "dep:radix-hir-faber"]
-hir-c = ["radix/hir-c", "runner"]
+hir-c = ["radix/hir-c"]
 hir-fhir = ["radix/hir-fhir"]
 mir-fmir = ["radix/mir-fmir"]
 mir-clif = ["radix/mir-clif", "dep:faber-host-clif", "dep:radix-mir-clif"]
-runner = ["radix/runner", "dep:proba", "proba/runner"]
+run = ["mir-clif", "dep:proba"]
+interpreter = ["run", "radix/interpreter", "dep:radix-mir-interpreter"]
 
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }

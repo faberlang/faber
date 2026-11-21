@@ -51,6 +51,13 @@ fn remap_symbol(name: Symbol, source: &Interner, target: &mut Interner) -> Symbo
     target.intern(source.resolve(name))
 }
 
+/// Remap literal payload text (string, ascii and regex contents, format templates) byte for
+/// byte. Payloads are data, not identifiers: NFKC would rewrite them (`…` to `...`, `²` to `2`).
+/// Source lookup can panic; foreign in-range handles cannot be detected by the interner.
+fn remap_payload(text: Symbol, source: &Interner, target: &mut Interner) -> Symbol {
+    target.intern_raw(source.resolve(text))
+}
+
 /// Translate function, parameter, local, and body text; leave all semantic/positional IDs intact.
 ///
 /// Optional names remain absent. Empty bodies and unnamed functions are still traversable;
@@ -307,7 +314,7 @@ pub(super) fn remap_runtime_call_text_symbols(
             provider.name = remap_symbol(provider.name, source, target);
         }
         MirIntrinsic::FormatString { template } | MirIntrinsic::FormatValue { spec: template } => {
-            *template = remap_symbol(*template, source, target);
+            *template = remap_payload(*template, source, target);
         }
         MirIntrinsic::Convert(conversion) => {
             for param in &mut conversion.params {
@@ -511,12 +518,12 @@ pub(super) fn remap_constant_text_symbols(
 ) {
     match constant {
         MirConstant::String(symbol) | MirConstant::Ascii(symbol) => {
-            *symbol = remap_symbol(*symbol, source, target);
+            *symbol = remap_payload(*symbol, source, target);
         }
         MirConstant::Regex { pattern, flags } => {
-            *pattern = remap_symbol(*pattern, source, target);
+            *pattern = remap_payload(*pattern, source, target);
             if let Some(flags) = flags {
-                *flags = remap_symbol(*flags, source, target);
+                *flags = remap_payload(*flags, source, target);
             }
         }
         MirConstant::Int(_)

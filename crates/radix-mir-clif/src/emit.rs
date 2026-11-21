@@ -27,8 +27,12 @@ use radix_mir::{MirProgram, MirType, ValidatedMir};
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{Type, TypeTable};
 
-use crate::capability::{DeviceRoute, SLUG_CLIF_SUBSET, classify_clif_reachable};
-use crate::lower::{JitProgram, ProgramInput, StructMeta, lower_program, lower_program_jit};
+use crate::capability::{
+    DeviceRoute, SLUG_CLIF_SUBSET, classify_clif_reachable, classify_clif_reachable_for_object,
+};
+use crate::lower::{
+    JitProgram, ProgramInput, StructMeta, lower_program, lower_program_jit, lower_program_jit_value,
+};
 
 /// Owned relocatable object for the compiler process's host triple, not a linked executable.
 ///
@@ -134,17 +138,25 @@ fn prepare(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
     device: Option<&DeviceRoute>,
+    object_runtime: bool,
+    explicit_entry: Option<radix_mir::MirFunctionId>,
 ) -> Result<Prepared, ClifError> {
     let program = validated.program();
     let types = validated.validation().types.as_table();
     // Use explicit-entry selection, not the naming API's fallback to an arbitrary unit function:
-    // a library with no synthetic entry must not execute one of its ordinary functions.
-    let entry = MirNames::new(program, types, interner)
-        .explicit_entry_function()
-        .map(|function| function.id);
-    if let Lowerability::Rejected(gaps) =
+    // a library with no synthetic entry must not execute one of its ordinary functions. A caller
+    // that runs a chosen function (a test case) names it, and only what it reaches is classified.
+    let entry = explicit_entry.or_else(|| {
+        MirNames::new(program, types, interner)
+            .explicit_entry_function()
+            .map(|function| function.id)
+    });
+    let lowerability = if object_runtime {
+        classify_clif_reachable_for_object(validated, entry, interner, device)
+    } else {
         classify_clif_reachable(validated, entry, interner, device)
-    {
+    };
+    if let Lowerability::Rejected(gaps) = lowerability {
         return Err(ClifError::from_gaps(&gaps));
     }
     let tokens = match entry {
@@ -155,8 +167,22 @@ fn prepare(
     // Nullable declarations keep their plain semantic field type in the validation metadata.
     // Widen only the backend's copy, preserving existing IDs while allowing option allocation.
     let mut table = types.clone();
-    // Both nominal structs and variants are runtime records. Their definition IDs remain
-    // the keys, while the validation context's field order keeps layout and display aligned.
+    // The route registry names source definitions, while CLIF dispatch needs program-local IDs.
+    // Keep only unique, actually lowered handlers; unresolved/imported handlers fail closed.
+    let handler_targets = validation
+        .ad_routes
+        .iter()
+        .filter_map(|(route, source)| {
+            let mut handlers = program
+                .functions
+                .iter()
+                .filter(|function| function.source == Some(*source));
+            let (Some(handler), None) = (handlers.next(), handlers.next()) else {
+                return None;
+            };
+            Some((route.clone(), handler.id))
+        })
+        .collect();
     let mut structs = StructMeta {
         order: validation
             .struct_field_order
@@ -176,6 +202,7 @@ fn prepare(
             .map(|(def, name)| (*def, name.clone()))
             .collect(),
         type_params: validation.struct_type_params.clone(),
+        enum_type_params: validation.enum_type_params.clone(),
         json_keys: validation.json_struct_field_keys.clone(),
         enum_variants: validation
             .enum_variants
@@ -183,8 +210,8 @@ fn prepare(
             .map(|(def, variants)| (*def, variants.clone()))
             .collect(),
         optional_params: handroll::FxHashMap::default(),
-        // Membership lets lowering refuse MIR handler dispatch without pretending that the
-        // native runtime can register those bodies or propagate their alternate exits.
+        // Native direct calls implement local routes; unresolved entries remain fail-closed.
+        handler_targets,
         handler_routes: validation.ad_routes.keys().cloned().collect(),
         environments: validation
             .closure_environments
@@ -253,7 +280,7 @@ pub fn emit_object(
     validated: &ValidatedMir<'_>,
     interner: &Interner,
 ) -> Result<ClifObject, ClifError> {
-    let prepared = prepare(validated, interner, None)?;
+    let prepared = prepare(validated, interner, None, true, None)?;
     emit_program(
         validated.program(),
         &prepared.table,
@@ -267,12 +294,14 @@ pub fn emit_object(
 /// [`emit_object`] with an embedder route, as [`emit_jit_with_device`] is to [`emit_jit`].
 ///
 /// A route admits the host-tensor shapes the tensor ABI serves: dense tensor
-/// values, the tensor collection operations and the elementwise add, subtract,
-/// multiply and matrix product lowerings. An empty [`DeviceRoute`] keeps every
-/// kernel dispatch refused by name while the runtime archive serves the tensor
-/// entries the object imports, so a kernel-free tensor program links and runs
-/// against `runtime/clif` alone. Everything else about [`emit_object`] applies
-/// unchanged, including the C `main` shim and the object-return convention.
+/// values, tensor collection operations and the elementwise add, subtract,
+/// multiply and matrix product lowerings. The object runtime has no shared-storage
+/// transpose-view facility, so `TensorTranspose` is refused by name rather than copied
+/// with different aliasing semantics. An empty [`DeviceRoute`] keeps every kernel dispatch
+/// refused by name while the runtime archive serves the supported tensor entries the object
+/// imports, so a kernel-free tensor program links and runs against `runtime/clif` alone.
+/// Everything else about [`emit_object`] applies unchanged, including the C `main` shim and
+/// the object-return convention.
 ///
 /// # Errors
 ///
@@ -283,8 +312,28 @@ pub fn emit_object_with_device(
     interner: &Interner,
     device: &crate::capability::DeviceRoute,
 ) -> Result<ClifObject, ClifError> {
-    let prepared = prepare(validated, interner, Some(device))?;
-    emit_program_with_device(
+    emit_object_with_cli_help(validated, interner, device, None)
+}
+
+/// [`emit_object_with_device`] for a program that has a generated `--help` text.
+///
+/// With `Some(text)` the object's `faber_clif_incipit` first asks the runtime to print `text`
+/// (no trailing newline) when the process arguments request help, and then returns status zero
+/// without running the entry or touching a device session. The caller renders the text from the
+/// program's CLI declaration; nothing here parses or checks it. `None` is exactly
+/// [`emit_object_with_device`].
+///
+/// # Errors
+///
+/// As [`emit_object_with_device`].
+pub fn emit_object_with_cli_help(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    device: &crate::capability::DeviceRoute,
+    cli_help: Option<String>,
+) -> Result<ClifObject, ClifError> {
+    let prepared = prepare(validated, interner, Some(device), true, None)?;
+    emit_program_with_cli_help(
         validated.program(),
         &prepared.table,
         interner,
@@ -292,6 +341,7 @@ pub fn emit_object_with_device(
         prepared.tokens,
         &prepared.structs,
         Some(device),
+        cli_help,
     )
 }
 
@@ -334,7 +384,7 @@ pub fn emit_jit(
     interner: &Interner,
     runtime: &[(&str, *const u8)],
 ) -> Result<JitProgram, ClifError> {
-    emit_jit_inner(validated, interner, runtime, None)
+    emit_jit_inner(validated, interner, runtime, None, None)
 }
 
 /// [`emit_jit`] with an embedder-installed device-session route.
@@ -355,7 +405,28 @@ pub fn emit_jit_with_device(
     runtime: &[(&str, *const u8)],
     device: &DeviceRoute,
 ) -> Result<JitProgram, ClifError> {
-    emit_jit_inner(validated, interner, runtime, Some(device))
+    emit_jit_inner(validated, interner, runtime, Some(device), None)
+}
+
+/// [`emit_jit`] (or [`emit_jit_with_device`] when `device` is given) with `function` as the entry
+/// instead of the program's synthetic entry.
+///
+/// `function` must be parameterless with the program-entry return convention (unit or integer
+/// status). Only what it reaches is classified and lowered, so a refusal names a shape that
+/// function can actually execute; the rest of the program is not examined. This is how a test
+/// case runs: each case is one image entered at its own body.
+///
+/// # Errors
+///
+/// As [`emit_jit`]; a function that is missing or takes parameters declines by name.
+pub fn emit_jit_function(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    runtime: &[(&str, *const u8)],
+    device: Option<&DeviceRoute>,
+    function: radix_mir::MirFunctionId,
+) -> Result<JitProgram, ClifError> {
+    emit_jit_inner(validated, interner, runtime, device, Some(function))
 }
 
 /// Shared JIT emission over an optional device route; see the public entries above.
@@ -364,8 +435,9 @@ fn emit_jit_inner(
     interner: &Interner,
     runtime: &[(&str, *const u8)],
     device: Option<&DeviceRoute>,
+    entry_override: Option<radix_mir::MirFunctionId>,
 ) -> Result<JitProgram, ClifError> {
-    let prepared = prepare(validated, interner, device)?;
+    let prepared = prepare(validated, interner, device, false, entry_override)?;
     // Lowering consumes borrowed metadata synchronously; the finished image owns its emitted
     // code and data, so these preparation-owned types and strings need not escape this call.
     let input = ProgramInput {
@@ -375,9 +447,51 @@ fn emit_jit_inner(
         interner,
         entry: prepared.entry,
         tokens: prepared.tokens.clone(),
+        cli_help: None,
         device,
     };
     lower_program_jit(&input, runtime).map_err(|decline| ClifError::late_decline(&decline.shape))
+}
+
+/// The late-decline shape of a value entry that returns no value (a unit result).
+pub const NO_VALUE_SHAPE: &str = "value entry returns no value";
+
+/// Emit an in-process image whose entry is the zero-parameter function `function`, exported as a
+/// value shim ([`JitProgram::value_entry`]) that hands back the function's result as a tagged
+/// runtime cell instead of a process status.
+///
+/// This is the build-time evaluation route: the function is an ordinary MIR function, not a
+/// program entry, and need not be unreferenced or unit-returning. Capability classification
+/// starts from `function`, so a shape the JIT does not support declines by name exactly as for
+/// [`emit_jit`]. The image never runs here; the caller owns runtime setup, the root arena and
+/// reading the result before the arena is released. Everything else about [`emit_jit`] applies.
+///
+/// # Errors
+///
+/// As [`emit_jit`]; additionally a function that returns no value or can fail declines.
+///
+/// # Panics
+///
+/// As [`emit_jit`].
+pub fn emit_jit_value(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    runtime: &[(&str, *const u8)],
+    function: radix_mir::MirFunctionId,
+) -> Result<JitProgram, ClifError> {
+    let prepared = prepare(validated, interner, None, false, Some(function))?;
+    let input = ProgramInput {
+        structs: &prepared.structs,
+        program: validated.program(),
+        types: &prepared.table,
+        interner,
+        entry: prepared.entry,
+        tokens: prepared.tokens.clone(),
+        cli_help: None,
+        device: None,
+    };
+    lower_program_jit_value(&input, runtime)
+        .map_err(|decline| ClifError::late_decline(&decline.shape))
 }
 
 /// Give `ty` an optional representation in the lowering-owned table when needed.
@@ -624,6 +738,28 @@ pub fn emit_program_with_device(
     structs: &StructMeta,
     device: Option<&crate::capability::DeviceRoute>,
 ) -> Result<ClifObject, ClifError> {
+    emit_program_with_cli_help(
+        program, types, interner, entry, tokens, structs, device, None,
+    )
+}
+
+/// [`emit_program_with_device`] with the program's generated `--help` text; see
+/// [`emit_object_with_cli_help`].
+///
+/// # Errors
+///
+/// As [`emit_program_with_device`].
+#[allow(clippy::too_many_arguments)]
+pub fn emit_program_with_cli_help(
+    program: &MirProgram,
+    types: &TypeTable,
+    interner: &Interner,
+    entry: Option<radix_mir::MirFunctionId>,
+    tokens: [String; 4],
+    structs: &StructMeta,
+    device: Option<&crate::capability::DeviceRoute>,
+    cli_help: Option<String>,
+) -> Result<ClifObject, ClifError> {
     let input = ProgramInput {
         structs,
         program,
@@ -631,6 +767,7 @@ pub fn emit_program_with_device(
         interner,
         entry,
         tokens,
+        cli_help,
         device,
     };
     lower_program(&input)

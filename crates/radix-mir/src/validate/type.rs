@@ -443,6 +443,7 @@ impl Validator<'_, '_> {
                 Some(MirType::semantic(value))
             }
             Type::Primitive(Primitive::Textus) => Some(self.project_textus_index(index, span)),
+            Type::Primitive(Primitive::Ascii) => Some(self.project_ascii_index(index, span)),
             Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
                 self.project_octeti_index(base_ty, index, span)
             }
@@ -505,6 +506,34 @@ impl Validator<'_, '_> {
             );
         }
         self.primitive(Primitive::Textus)
+    }
+
+    /// Index ascii text: a range keeps the `ascii` carrier, a scalar index reads one character.
+    /// Supplied scalar indices or range bounds must be integer-assignable; an absent index
+    /// type skips this check. Type errors do not suppress the result.
+    fn project_ascii_index(
+        &mut self,
+        index: Option<(&MirOperand, MirType)>,
+        span: Span,
+    ) -> MirType {
+        if let Some((_, index_ty)) = index {
+            if let Some(range_bound) = self.intervallum_bound(index_ty) {
+                self.require_assignable(
+                    MirType::semantic(range_bound),
+                    self.primitive(Primitive::Numerus),
+                    span,
+                    "ascii index range bounds are not numerus",
+                );
+                return self.primitive(Primitive::Ascii);
+            }
+            self.require_assignable(
+                index_ty,
+                self.primitive(Primitive::Numerus),
+                span,
+                "ascii index is not numerus",
+            );
+        }
+        self.primitive(Primitive::Littera)
     }
 
     /// Preserve the byte-buffer carrier for a range, or derive a scalar byte type.

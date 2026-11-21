@@ -1,0 +1,542 @@
+//! Straight-line dense tensor expressions, fused into their destination loop.
+//!
+//! Scalar broadcasts are captured when the MIR call executes. Typed lifts/math retain
+//! element rounding; legacy collection arithmetic and unary exp keep f64 intermediates,
+//! just like the runner. Fusion removes allocation, not semantic store boundaries.
+//! Control-flow joins require tensor phi values and deliberately remain a named decline.
+
+use std::rc::Rc;
+
+use super::{
+    FloatCC, InstBuilder, IntCC, KernelLowerer, MirBinOp, MirCollectionOp, MirIntrinsic,
+    MirMathFunction, MirOperand, MirPlace, MirPlaceBase, MirRuntimeCall, MirStatementKind, MirType,
+    Scalar, SemanticType, SlotKey, TensorBinding, Value, carrier_of, cell_carrier,
+    intrinsic_variant_name, owned_binding, rounds_f32, types,
+};
+
+pub(super) enum TensorExpression {
+    Source(TensorBinding),
+    Scalar(Scalar),
+    /// MIR unary exp maps logical f64 values without a typed element store.
+    Exp(Rc<TensorExpression>),
+    Transpose {
+        source: TensorBinding,
+        rows: Value,
+        cols: Value,
+    },
+    /// Rows of a rank-2 table picked by a rank-1 id vector. An id at or past the table's row
+    /// count reads an all-zero row, as on the Metal device.
+    Gather {
+        table: TensorBinding,
+        ids: TensorBinding,
+    },
+    Operation {
+        intrinsic: MirIntrinsic,
+        args: Vec<Rc<TensorExpression>>,
+        element: MirType,
+    },
+}
+
+impl TensorExpression {
+    fn source(&self) -> Option<&TensorBinding> {
+        match self {
+            Self::Source(binding)
+            | Self::Transpose {
+                source: binding, ..
+            }
+            | Self::Gather { table: binding, .. } => Some(binding),
+            Self::Exp(input) => input.source(),
+            Self::Scalar(_) => None,
+            Self::Operation { args, .. } => args.iter().find_map(|arg| arg.source()),
+        }
+    }
+}
+
+impl TensorExpression {
+    /// Logical output axes, which may differ from the underlying snapshot's axes.
+    fn extent_args(&self) -> Option<Vec<usize>> {
+        match self {
+            Self::Source(source) => Some(source.extent_args.clone()),
+            Self::Transpose { source, .. } => {
+                Some(source.extent_args.iter().rev().copied().collect())
+            }
+            Self::Gather { table, ids } => Some(vec![ids.extent_args[0], table.extent_args[1]]),
+            Self::Scalar(_) => None,
+            Self::Exp(input) => input.extent_args(),
+            Self::Operation { args, .. } => args.iter().find_map(|arg| arg.extent_args()),
+        }
+    }
+}
+
+impl KernelLowerer<'_, '_> {
+    pub(super) fn lower_tensor_exp(
+        &mut self,
+        destination: &MirPlace,
+        operand: &MirOperand,
+    ) -> Result<(), String> {
+        self.check_tensor_flow()?;
+        let input = self
+            .tensor_operand(operand)
+            .ok_or("kernel tensor exp source")?;
+        self.tensor_values.insert(
+            Self::slot_key(destination),
+            Rc::new(TensorExpression::Exp(input)),
+        );
+        Ok(())
+    }
+
+    /// New bulk reads must not silently observe an old launch snapshot after a body
+    /// write. Scratch-read dominance and cross-lane dependencies are separate proofs.
+    pub(super) fn require_unchanged_snapshot(&self, source: &TensorBinding) -> Result<(), String> {
+        let written = self.function.blocks.iter().flat_map(|block| &block.statements).any(|statement| {
+            let MirStatementKind::Assign { place, .. } = &statement.kind else { return false; };
+            let writes_storage = !place.projections.is_empty()
+                || matches!(place.base, MirPlaceBase::Local(local) if self.tensors.contains_key(&local));
+            writes_storage && self.tensor_binding_of(place).is_some_and(|target| target.binding == source.binding)
+        });
+        if written {
+            return Err("kernel bulk source is written by the body".to_owned());
+        }
+        Ok(())
+    }
+
+    pub(super) fn tensor_value_operand(&self, operand: &MirOperand) -> bool {
+        match operand {
+            MirOperand::Temp(temp) => self.tensor_values.contains_key(&SlotKey::Temp(*temp)),
+            MirOperand::Place(place) if place.projections.is_empty() => {
+                self.tensor_values.contains_key(&Self::slot_key(place))
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn tensor_operand(&self, operand: &MirOperand) -> Option<Rc<TensorExpression>> {
+        let place = match operand {
+            MirOperand::Place(place) if place.projections.is_empty() => place.clone(),
+            MirOperand::Temp(temp) => MirPlace::temp(*temp),
+            _ => return None,
+        };
+        if let Some(value) = self.tensor_values.get(&Self::slot_key(&place)) {
+            return Some(value.clone());
+        }
+        self.tensor_binding_of(&place)
+            .map(|binding| Rc::new(TensorExpression::Source(owned_binding(binding))))
+    }
+
+    pub(super) fn assign_tensor(
+        &mut self,
+        destination: &MirPlace,
+        operand: &MirOperand,
+    ) -> Result<(), String> {
+        let expression = self.tensor_operand(operand).ok_or("kernel tensor source")?;
+        if let MirPlaceBase::Local(local) = destination.base
+            && let Some(target) = self.tensors.get(&local).map(owned_binding)
+        {
+            self.check_tensor_flow()?;
+            // Until scratch reads have a dominance proof, a whole-buffer copy must end
+            // the body: subsequent reads must not silently see the launch snapshot.
+            let block = &self.function.blocks[self.current_statement.0];
+            if self.current_statement.1 + 1 != block.statements.len() {
+                return Err("kernel tensor copy must be the final statement".to_owned());
+            }
+            return self.emit_tensor_expression(&target, &expression);
+        }
+        self.check_tensor_flow()?;
+        self.tensor_values
+            .insert(Self::slot_key(destination), expression);
+        Ok(())
+    }
+
+    fn check_tensor_flow(&self) -> Result<(), String> {
+        if self.function.blocks.len() != 1 {
+            return Err("kernel tensor expression requires straight-line control flow".to_owned());
+        }
+        if self
+            .function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .any(|statement| {
+                matches!(&statement.kind, MirStatementKind::Assign { place, .. }
+                if !place.projections.is_empty() && self.tensor_binding_of(place).is_some())
+            })
+        {
+            return Err("kernel tensor expression mixed with indexed writes".to_owned());
+        }
+        Ok(())
+    }
+
+    pub(super) fn lower_tensor_expression(
+        &mut self,
+        destination: Option<&MirPlace>,
+        call: &MirRuntimeCall,
+    ) -> Result<(), String> {
+        self.check_tensor_flow()?;
+        let destination = destination.ok_or("kernel tensor expression without destination")?;
+        if !destination.projections.is_empty() {
+            return Err("kernel tensor expression destination projection".to_owned());
+        }
+        if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorGather) {
+            return self.lower_tensor_gather(destination, call);
+        }
+        let SemanticType::Tensor(element, _) = self.types.get(call.return_ty.semantic_id()) else {
+            return Err("kernel tensor expression result type".to_owned());
+        };
+        let element = MirType::semantic(*element);
+        // The first lowering covers IEEE float arithmetic only. Integer tensors need the
+        // exact, potentially wider intermediate carrier before their checked cell store.
+        if !carrier_of(self.types, element)?.is_float() {
+            return Err("kernel tensor expression requires float elements".to_owned());
+        }
+        if call.intrinsic == MirIntrinsic::Collection(MirCollectionOp::TensorTranspose) {
+            let [MirOperand::Place(input)] = call.args.as_slice() else {
+                return Err("kernel transpose requires a dense binding".to_owned());
+            };
+            let source = self
+                .tensor_binding_of(input)
+                .filter(|source| input.projections.is_empty() && source.extent_args.len() == 2)
+                .map(owned_binding)
+                .ok_or("kernel transpose requires a rank-2 dense binding")?;
+            self.require_unchanged_snapshot(&source)?;
+            let rows = self.load_u32_binding(source.extent_args[0]);
+            let rows = self.builder.ins().uextend(types::I64, rows);
+            let cols = self.load_u32_binding(source.extent_args[1]);
+            let cols = self.builder.ins().uextend(types::I64, cols);
+            let cells = self.builder.ins().imul(rows, cols);
+            let width = self
+                .builder
+                .ins()
+                .iconst(types::I64, i64::from(source.codec.width()));
+            let (bytes, overflow) = self.builder.ins().umul_overflow(cells, width);
+            self.branch_if(overflow, self.fatal_bounds);
+            let len = self.binding_len(source.binding);
+            let mismatch = self.builder.ins().icmp(IntCC::NotEqual, bytes, len);
+            self.branch_if(mismatch, self.fatal_bounds);
+            self.tensor_values.insert(
+                Self::slot_key(destination),
+                Rc::new(TensorExpression::Transpose { source, rows, cols }),
+            );
+            return Ok(());
+        }
+        let mut args = Vec::with_capacity(call.args.len());
+        for operand in &call.args {
+            args.push(if let Some(expression) = self.tensor_operand(operand) {
+                expression
+            } else {
+                Rc::new(TensorExpression::Scalar(self.eval_operand(operand)?))
+            });
+        }
+        let expression = Rc::new(TensorExpression::Operation {
+            intrinsic: call.intrinsic.clone(),
+            args,
+            element,
+        });
+        let axes = expression
+            .extent_args()
+            .ok_or("kernel tensor expression has no tensor")?;
+        self.check_expression_shapes(&expression, &axes)?;
+        self.tensor_values
+            .insert(Self::slot_key(destination), expression);
+        Ok(())
+    }
+
+    /// `table.gather(ids)`: a dense rank-2 table binding and a dense rank-1 id binding. The
+    /// packed-layout form (a third argument) has no native form and declines.
+    fn lower_tensor_gather(
+        &mut self,
+        destination: &MirPlace,
+        call: &MirRuntimeCall,
+    ) -> Result<(), String> {
+        let [MirOperand::Place(table), MirOperand::Place(ids)] = call.args.as_slice() else {
+            return Err("kernel gather requires a table and an id vector".to_owned());
+        };
+        if !table.projections.is_empty() || !ids.projections.is_empty() {
+            return Err("kernel gather operands must be whole dense bindings".to_owned());
+        }
+        let table = self
+            .tensor_binding_of(table)
+            .filter(|binding| binding.extent_args.len() == 2)
+            .map(owned_binding)
+            .ok_or("kernel gather table must be a rank-2 dense binding")?;
+        let ids = self
+            .tensor_binding_of(ids)
+            .filter(|binding| binding.extent_args.len() == 1)
+            .map(owned_binding)
+            .ok_or("kernel gather ids must be a rank-1 dense binding")?;
+        if cell_carrier(ids.codec) != super::Carrier::Int {
+            return Err("kernel gather ids must be integers".to_owned());
+        }
+        if cell_carrier(table.codec) == super::Carrier::Bool {
+            return Err("kernel gather table must be numeric".to_owned());
+        }
+        self.require_unchanged_snapshot(&table)?;
+        self.require_unchanged_snapshot(&ids)?;
+        self.tensor_values.insert(
+            Self::slot_key(destination),
+            Rc::new(TensorExpression::Gather { table, ids }),
+        );
+        Ok(())
+    }
+
+    fn check_expression_shapes(
+        &mut self,
+        expression: &TensorExpression,
+        domain: &[usize],
+    ) -> Result<(), String> {
+        match expression {
+            TensorExpression::Scalar(_) => Ok(()),
+            TensorExpression::Exp(input) => self.check_expression_shapes(input, domain),
+            TensorExpression::Source(source) | TensorExpression::Transpose { source, .. } => {
+                self.require_unchanged_snapshot(source)?;
+                let axes = expression.extent_args().ok_or("kernel tensor axes")?;
+                if axes.len() != domain.len() {
+                    return Err("kernel tensor operand rank mismatch".to_owned());
+                }
+                for (a, b) in axes.iter().zip(domain) {
+                    let a = self.load_u32_binding(*a);
+                    let b = self.load_u32_binding(*b);
+                    let mismatch = self.builder.ins().icmp(IntCC::NotEqual, a, b);
+                    self.branch_if(mismatch, self.fatal_bounds);
+                }
+                Ok(())
+            }
+            TensorExpression::Gather { .. } => {
+                let axes = expression.extent_args().ok_or("kernel tensor axes")?;
+                if axes.len() != domain.len() {
+                    return Err("kernel tensor operand rank mismatch".to_owned());
+                }
+                for (a, b) in axes.iter().zip(domain) {
+                    let a = self.load_u32_binding(*a);
+                    let b = self.load_u32_binding(*b);
+                    let mismatch = self.builder.ins().icmp(IntCC::NotEqual, a, b);
+                    self.branch_if(mismatch, self.fatal_bounds);
+                }
+                Ok(())
+            }
+            TensorExpression::Operation { args, .. } => {
+                for arg in args {
+                    self.check_expression_shapes(arg, domain)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    pub(super) fn emit_tensor_expression(
+        &mut self,
+        target: &TensorBinding,
+        expression: &TensorExpression,
+    ) -> Result<(), String> {
+        let source = expression.source().ok_or("kernel tensor copy source")?;
+        let axes = expression.extent_args().ok_or("kernel tensor copy axes")?;
+        self.check_expression_shapes(expression, &axes)?;
+        let count = if let TensorExpression::Gather { table, ids } = expression {
+            // One output row per id, each as wide as the table.
+            let tokens = self.total_elements(ids);
+            let cols = self.load_u32_binding(table.extent_args[1]);
+            let cols = self.builder.ins().uextend(types::I64, cols);
+            self.builder.ins().imul(tokens, cols)
+        } else {
+            self.total_elements(source)
+        };
+        let output_count = self.total_elements(target);
+        let mismatch = self
+            .builder
+            .ins()
+            .icmp(IntCC::NotEqual, count, output_count);
+        self.branch_if(mismatch, self.fatal_bounds);
+        if !target.extent_args.is_empty() {
+            self.check_expression_shapes(expression, &target.extent_args)?;
+        }
+        let index = self.builder.declare_var(types::I64);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        self.builder.def_var(index, zero);
+        let head = self.builder.create_block();
+        let body = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.ins().jump(head, &[]);
+        self.builder.switch_to_block(head);
+        let i = self.builder.use_var(index);
+        let more = self.builder.ins().icmp(IntCC::UnsignedLessThan, i, count);
+        self.builder.ins().brif(more, body, &[], done, &[]);
+        self.builder.switch_to_block(body);
+        let (value, carrier) = self.tensor_element(expression, i)?;
+        let value = self.coerce(value, carrier, cell_carrier(target.codec))?;
+        self.store_tensor_cell(target, i, value);
+        let next = self.builder.ins().iadd_imm_u(i, 1);
+        self.builder.def_var(index, next);
+        self.builder.ins().jump(head, &[]);
+        self.builder.switch_to_block(done);
+        Ok(())
+    }
+
+    /// One elementwise math function over an f64 intermediate, the same libm routine the
+    /// scalar and lane forms call; the caller rounds to the element width at the store.
+    fn tensor_math(&mut self, function: MirMathFunction, value: Value) -> Value {
+        let libm = &self.libm;
+        let routine = match function {
+            MirMathFunction::Abs => return self.builder.ins().fabs(value),
+            MirMathFunction::Sqrt => return self.builder.ins().sqrt(value),
+            MirMathFunction::Cbrt => libm.cbrt,
+            MirMathFunction::Exp => libm.exp,
+            MirMathFunction::Ln => libm.ln,
+            MirMathFunction::Log10 => libm.log10,
+            MirMathFunction::Sin => libm.sin,
+            MirMathFunction::Cos => libm.cos,
+            MirMathFunction::Tan => libm.tan,
+            MirMathFunction::Asin => libm.asin,
+            MirMathFunction::Acos => libm.acos,
+            MirMathFunction::Atan => libm.atan,
+            MirMathFunction::Sinh => libm.sinh,
+            MirMathFunction::Cosh => libm.cosh,
+            MirMathFunction::Tanh => libm.tanh,
+            MirMathFunction::Asinh => libm.asinh,
+            MirMathFunction::Acosh => libm.acosh,
+            MirMathFunction::Atanh => libm.atanh,
+        };
+        self.libm_unary(routine, value)
+    }
+
+    fn tensor_element(
+        &mut self,
+        expression: &TensorExpression,
+        index: Value,
+    ) -> Result<Scalar, String> {
+        match expression {
+            TensorExpression::Source(source) => Ok(self.load_tensor_cell(source, index)),
+            TensorExpression::Transpose { source, rows, cols } => {
+                // The enclosing loop excludes empty tensors, so rows is nonzero here.
+                let row = self.builder.ins().urem(index, *rows);
+                let col = self.builder.ins().udiv(index, *rows);
+                let offset = self.builder.ins().imul(row, *cols);
+                let offset = self.builder.ins().iadd(offset, col);
+                Ok(self.load_tensor_cell(source, offset))
+            }
+            TensorExpression::Gather { table, ids } => {
+                // The enclosing loop excludes empty tensors, so cols is nonzero here.
+                let rows = self.load_u32_binding(table.extent_args[0]);
+                let rows = self.builder.ins().uextend(types::I64, rows);
+                let cols = self.load_u32_binding(table.extent_args[1]);
+                let cols = self.builder.ins().uextend(types::I64, cols);
+                let token = self.builder.ins().udiv(index, cols);
+                let col = self.builder.ins().urem(index, cols);
+                let (id, _) = self.load_tensor_cell(ids, token);
+                // A negative id reads as a huge unsigned one: out of range like any other.
+                let in_range = self.builder.ins().icmp(IntCC::UnsignedLessThan, id, rows);
+                let present = self.builder.create_block();
+                let absent = self.builder.create_block();
+                let merge = self.builder.create_block();
+                self.builder.ins().brif(in_range, present, &[], absent, &[]);
+                self.builder.switch_to_block(present);
+                self.builder.seal_block(present);
+                let offset = self.builder.ins().imul(id, cols);
+                let at = self.builder.ins().iadd(offset, col);
+                let (value, carrier) = self.load_tensor_cell(table, at);
+                let value_type = self.builder.func.dfg.value_type(value);
+                self.builder.append_block_param(merge, value_type);
+                self.builder.ins().jump(merge, &[value.into()]);
+                self.builder.switch_to_block(absent);
+                self.builder.seal_block(absent);
+                let zero = match carrier {
+                    super::Carrier::F32 => self.builder.ins().f32const(0.0),
+                    super::Carrier::Float => self.builder.ins().f64const(0.0),
+                    _ => self.builder.ins().iconst(value_type, 0),
+                };
+                self.builder.ins().jump(merge, &[zero.into()]);
+                self.builder.switch_to_block(merge);
+                self.builder.seal_block(merge);
+                Ok((self.builder.block_params(merge)[0], carrier))
+            }
+            TensorExpression::Exp(input) => {
+                let (value, carrier) = self.tensor_element(input, index)?;
+                let value = self.widen_to_f64(value, carrier)?;
+                // exp is finite exactly for ordered inputs at or below this
+                // binary64 boundary (negative infinity maps to zero). Check the
+                // input before the libm call, rather than serializing all users
+                // behind a check of its result on the hot dependency chain.
+                let limit = self.builder.ins().f64const(709.782_712_893_384);
+                let invalid =
+                    self.builder
+                        .ins()
+                        .fcmp(FloatCC::UnorderedOrGreaterThan, value, limit);
+                self.branch_if(invalid, self.fatal_arithmetic);
+                let value = self.libm_unary(self.libm.exp, value);
+                Ok((value, super::Carrier::Float))
+            }
+            TensorExpression::Scalar(scalar) => Ok(*scalar),
+            TensorExpression::Operation {
+                intrinsic,
+                args,
+                element,
+            } => {
+                let mut values = Vec::with_capacity(args.len());
+                for arg in args {
+                    let (value, carrier) = self.tensor_element(arg, index)?;
+                    let value = self.widen_to_f64(value, carrier)?;
+                    // Lift arithmetic rounds operands at the declared element width; the
+                    // older Collection operations compute in f64 and round only the store.
+                    values.push(
+                        if matches!(intrinsic, MirIntrinsic::TensorLift(_))
+                            && rounds_f32(self.types, *element)
+                        {
+                            self.round_f32(value)
+                        } else {
+                            value
+                        },
+                    );
+                }
+                let binary = match intrinsic {
+                    MirIntrinsic::Collection(MirCollectionOp::TensorAdd)
+                    | MirIntrinsic::TensorLift(radix_mir::MirLiftOp::Add) => Some(MirBinOp::Add),
+                    MirIntrinsic::Collection(MirCollectionOp::TensorSub)
+                    | MirIntrinsic::TensorLift(radix_mir::MirLiftOp::Sub) => Some(MirBinOp::Sub),
+                    MirIntrinsic::Collection(MirCollectionOp::TensorMul)
+                    | MirIntrinsic::TensorLift(radix_mir::MirLiftOp::Mul) => Some(MirBinOp::Mul),
+                    MirIntrinsic::Collection(MirCollectionOp::TensorDiv)
+                    | MirIntrinsic::TensorLift(radix_mir::MirLiftOp::Div) => Some(MirBinOp::Div),
+                    _ => None,
+                };
+                let value = if let Some(op) = binary {
+                    let [a, b] = values.as_slice() else {
+                        return Err("kernel tensor binary arity".to_owned());
+                    };
+                    match op {
+                        MirBinOp::Add => self.builder.ins().fadd(*a, *b),
+                        MirBinOp::Sub => self.builder.ins().fsub(*a, *b),
+                        MirBinOp::Mul => self.builder.ins().fmul(*a, *b),
+                        _ => self.builder.ins().fdiv(*a, *b),
+                    }
+                } else {
+                    let [value] = values.as_slice() else {
+                        return Err("kernel tensor unary arity".to_owned());
+                    };
+                    match intrinsic {
+                        MirIntrinsic::Collection(MirCollectionOp::TensorNeg) => {
+                            self.builder.ins().fneg(*value)
+                        }
+                        MirIntrinsic::Collection(MirCollectionOp::TensorMath(function)) => {
+                            self.tensor_math(*function, *value)
+                        }
+                        _ => {
+                            return Err(format!(
+                                "kernel tensor operation {}",
+                                intrinsic_variant_name(intrinsic)
+                            ));
+                        }
+                    }
+                };
+                Ok(
+                    if matches!(
+                        intrinsic,
+                        MirIntrinsic::TensorLift(_)
+                            | MirIntrinsic::Collection(MirCollectionOp::TensorMath(_))
+                    ) {
+                        self.round_result(value, *element)
+                    } else {
+                        (value, super::Carrier::Float)
+                    },
+                )
+            }
+        }
+    }
+}

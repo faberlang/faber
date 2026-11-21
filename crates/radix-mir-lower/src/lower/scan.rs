@@ -118,17 +118,17 @@ impl FunctionBuilder<'_> {
         };
         if matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin | HirReductionOp::First) {
             self.errors
-                .push(MirError::unsupported(expr.span, "scan_operator_unsupported"));
+                .push(MirError::not_yet(expr.span, "scan_operator_unsupported"));
             return None;
         }
         if *total == HirScanTotal::Exclusive && matches!(op, HirReductionOp::Max | HirReductionOp::Min) {
             self.errors
-                .push(MirError::unsupported(expr.span, "scan_exclusive_extremum_unsupported"));
+                .push(MirError::not_yet(expr.span, "scan_exclusive_extremum_unsupported"));
             return None;
         }
         if group.is_some() && group_domain.is_none() {
             self.errors
-                .push(MirError::unsupported(expr.span, "scan_group_domain_unbounded"));
+                .push(MirError::not_yet(expr.span, "scan_group_domain_unbounded"));
             return None;
         }
         if !scan_term_is_total(body) {

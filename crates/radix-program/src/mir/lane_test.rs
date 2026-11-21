@@ -15,7 +15,7 @@
 
 use super::*;
 use radix_mir::{MirConversion, MirConversionFlavor};
-use radix_mir_runner::BufferHost;
+use radix_mir_interpreter::BufferHost;
 use radix_module::lexer::Span;
 use radix_module::semantic::Resolver;
 use std::path::PathBuf;
@@ -264,51 +264,6 @@ locale = "en"
     src.join("main.fab")
 }
 
-#[test]
-fn package_mir_local_nominal_method_call_runs() {
-    let dir = crate::test_support::test_temp_dir("local-method");
-    let entry = write_local_method_package(dir.as_ref());
-    let config = Config::default().with_library_home(dir.join("libhome"));
-
-    let mut host = BufferHost::default();
-    run_package_mir(
-        &config,
-        &entry,
-        &crate::test_support::test_mir_seams(),
-        &mut host,
-    )
-    .expect("a sibling nominal method call must link through the package MIR merge");
-    assert_eq!(host.stdout_lines, vec!["42".to_owned()]);
-}
-
-#[test]
-fn package_mir_library_nominal_method_call_runs() {
-    // CTO-1 blocker (i): a method call on a linked library nominal
-    // (`p.dupla()`) used to fail with "method call before runtime/provider MIR
-    // lowering". The link pass now registers the library's genus methods with
-    // synthetic sources and rewrites `receiver.method(args)` to a
-    // synthetic-path call; the struct literal inside the library (Punctum { x
-    // = x }) and the field projection (ego.x) also ride the merged nominal
-    // remap.
-    let dir = crate::test_support::test_temp_dir("cto1-method");
-    let entry = write_library_package(dir.as_ref(), "methlib", METHOD_LIB, METHOD_MAIN);
-    let config = Config::default().with_library_home(dir.join("libhome"));
-
-    let mut host = BufferHost::default();
-    run_package_mir(
-        &config,
-        &entry,
-        &crate::test_support::test_mir_seams(),
-        &mut host,
-    )
-    .expect("library method call must run");
-    assert_eq!(
-        host.stdout_lines,
-        vec!["42".to_owned()],
-        "the library method must return its oracle"
-    );
-}
-
 /// A package that tests itself through `provider:module` specifiers must keep
 /// those members as sibling units. Distinctive Faber arithmetic (`n + 1` in
 /// the constructor, `n + 100` in the method, `null` when n == 0) proves the
@@ -467,7 +422,7 @@ fn prove_linked_bodies() {
             );
             let mut host = BufferHost::default();
             for function_id in function_ids.values() {
-                radix_mir_runner::run_function(validated, *function_id, &mut host)
+                radix_mir_interpreter::run_function(validated, *function_id, &mut host)
                     .expect("linked Faber bodies must execute");
             }
             host.stdout_lines

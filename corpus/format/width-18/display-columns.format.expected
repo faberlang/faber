@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
++++ faber
+fn g(string a,
+    string b) →
+    void {
+    print a + b
+}
+
+fn narrow() →
+    void {
+    let string aaaaaa
+        ← "x"
+    let string bb
+        ← "y"
+    g(aaaaaa, bb)
+}
+
+fn wide() → void {
+    let string 日本語日本語
+        ← "x"
+    let string bb
+        ← "y"
+    g(日本語日本語,
+        bb)
+}
+
+main {
+    narrow()
+    wide()
+}

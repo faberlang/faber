@@ -485,13 +485,25 @@ pub fn cmd_emit_with_locale(command: EmitCommand, format: bool, linter: bool) {
     }
 
     #[cfg(faber_nvvm_emit)]
-    let result = if command.cuda_descriptor.is_some() {
+    let result = if let Some(diagnostic) = typescript_test_only_source_diagnostic(&command) {
+        radix::CompileResult {
+            output: None,
+            diagnostics: vec![diagnostic],
+        }
+    } else if command.cuda_descriptor.is_some() {
         compile_cuda_descriptor_emit(&command, code_pack.as_ref())
     } else {
         compile_regular_single_file_emit(&command, code_pack.as_ref(), &locale_base)
     };
     #[cfg(not(faber_nvvm_emit))]
-    let result = compile_regular_single_file_emit(&command, code_pack.as_ref(), &locale_base);
+    let result = if let Some(diagnostic) = typescript_test_only_source_diagnostic(&command) {
+        radix::CompileResult {
+            output: None,
+            diagnostics: vec![diagnostic],
+        }
+    } else {
+        compile_regular_single_file_emit(&command, code_pack.as_ref(), &locale_base)
+    };
 
     faber_cli::postprocess::print_diagnostics(
         &result.diagnostics,
@@ -510,9 +522,9 @@ pub fn cmd_emit_with_locale(command: EmitCommand, format: bool, linter: bool) {
     }
 
     if command.reflection {
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(feature = "run"))]
         super::exit_runner_feature_unavailable("emit --reflection");
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "run")]
         {
             let reflection_json = match radix::services::output_reflection_json(&output) {
                 Ok(Some(json)) => json,
@@ -562,6 +574,29 @@ pub fn cmd_emit_with_locale(command: EmitCommand, format: bool, linter: bool) {
         linter,
     );
     print!("{code}");
+}
+
+pub(super) fn typescript_test_only_source_diagnostic(
+    command: &EmitCommand,
+) -> Option<radix::module::diagnostics::Diagnostic> {
+    if command.target != radix::module::codegen::Target::HirTypeScript {
+        return None;
+    }
+    let path = retry_input_path(&command.input)?;
+    let source = std::fs::read_to_string(path).ok()?;
+    let split = radix::module::driver::split_frontmatter(&source).ok()?;
+    if !split.is_test_only() {
+        return None;
+    }
+    Some(
+        radix::module::diagnostics::Diagnostic::error(
+            "this file holds only a `+++ faber test` section; there is no program to build or run",
+        )
+        .with_code("PKG001")
+        .with_file(path.display().to_string())
+        .with_arg("issue", "test_only_source")
+        .with_arg("remediation", "use_faber_test"),
+    )
 }
 
 /// Serialize a single source file to the direct FHIR artifact format.

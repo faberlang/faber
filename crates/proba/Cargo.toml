@@ -2,19 +2,12 @@
 name = "proba"
 version = "0.1.0"
 edition = "2024"
-description = "Faber proba inventory and MIR-runner case execution"
+description = "Faber proba case inventory, selection, planning, and reporting"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-# The proba runner consumes compiler analysis and MIR values but does not own
-# another compiler pipeline. Keep the dependency downward and core builds
-# runner-free.
+# Proba reads compiler analysis (HIR test metadata) and owns no pipeline or engine.
 radix = { path = "../radix", default-features = false }
-# Stable runner issue identities used by the verdict classifier.
-
-[features]
-default = []
-runner = ["radix/runner"]
 
 [lints]
 workspace = true

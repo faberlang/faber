@@ -67,7 +67,6 @@ pub struct ArtifactCompatibilityRow {
 
 /// The declarative artifact-compatibility table: the rows the caller
 /// assembles from the compiled-in leaves (for example
-/// `radix_mir_metal::compat::metal_compatibility_rows` and
 /// `radix_mir_llvm::compat::cuda_compatibility_rows`) and passes into
 /// [`admit_device_section_with_compat`](crate::schema::admit_device_section_with_compat).
 /// A caller that does not assemble a leaf-owned table uses
@@ -78,57 +77,74 @@ pub struct ArtifactCompatibilityTable {
     pub rows: &'static [ArtifactCompatibilityRow],
 }
 
-/// The FMIR default compatibility table: the current Metal/CUDA/AMD facts
-/// as data — Metal artifacts carry `msl` (compiler-input) / `metallib`
-/// (finalized-binary) for target `macos-arm64` with the `metal` and
-/// `macos-arm64` features; CUDA artifacts carry `ptx` for target `sm_120`
-/// with the `cuda`, `sm_80`, and `sm_120` features; AMD artifacts carry
-/// `llvm-ir` for the explicit `gfx942` target with the `amdgpu`, `cdna3`,
-/// and `gfx942` features. It exists so decode paths that do not assemble a
-/// leaf-owned table (the crate-internal admission used by the codecs) still
-/// admit the known backends; the leaf crates export the same facts as their
-/// own rows for caller-supplied assembly.
+// Keep the architecture vocabulary shared by the default decoder and the LLVM leaf.
+// A selected target must be admitted by both, rather than relabeled as sm_120.
+macro_rules! cuda_ptx_rows {
+    ($($arch:literal),+ $(,)?) => {
+        &[
+            // Preserve the existing sm_120 feature row for already-produced packets.
+            ArtifactCompatibilityRow { backend: "cuda", format: "ptx", stage: "compiler-input", target: "sm_120", features: &["cuda", "sm_80", "sm_120"] },
+            ArtifactCompatibilityRow { backend: "cuda", format: "ptx", stage: "finalized-binary", target: "sm_120", features: &["cuda", "sm_80", "sm_120"] },
+            $(
+                ArtifactCompatibilityRow { backend: "cuda", format: "ptx", stage: "compiler-input", target: $arch, features: &["cuda", $arch] },
+                ArtifactCompatibilityRow { backend: "cuda", format: "ptx", stage: "finalized-binary", target: $arch, features: &["cuda", $arch] },
+            )+
+        ]
+    };
+}
+
+/// The closed PTX target vocabulary shared with the LLVM leaf. These rows declare
+/// artifact identity, not hardware availability or acceptance by an installed clang.
+/// Architecture-specific (`a`/`f`) targets require more than the driver's major/minor
+/// capability and are deliberately not inferred here.
+#[must_use]
+pub const fn cuda_ptx_compatibility_rows() -> &'static [ArtifactCompatibilityRow] {
+    cuda_ptx_rows!(
+        "sm_50", "sm_52", "sm_53", "sm_60", "sm_61", "sm_62", "sm_70", "sm_72", "sm_75", "sm_80",
+        "sm_86", "sm_87", "sm_89", "sm_90", "sm_100", "sm_101", "sm_103", "sm_110", "sm_121",
+    )
+}
+
+/// The FMIR default table: Metal macos-arm64, the concrete CUDA PTX targets,
+/// and AMD gfx942. Caller-assembled leaf tables use the same CUDA vocabulary,
+/// so offline sm_80 and driver-selected targets survive decoding unchanged.
 #[must_use]
 pub fn default_compatibility_table() -> ArtifactCompatibilityTable {
-    ArtifactCompatibilityTable {
-        rows: &[
-            ArtifactCompatibilityRow {
-                backend: "metal",
-                format: "msl",
-                stage: "compiler-input",
-                target: "macos-arm64",
-                features: &["metal", "macos-arm64"],
-            },
-            ArtifactCompatibilityRow {
-                backend: "metal",
-                format: "metallib",
-                stage: "finalized-binary",
-                target: "macos-arm64",
-                features: &["metal", "macos-arm64"],
-            },
-            ArtifactCompatibilityRow {
-                backend: "cuda",
-                format: "ptx",
-                stage: "compiler-input",
-                target: "sm_120",
-                features: &["cuda", "sm_80", "sm_120"],
-            },
-            ArtifactCompatibilityRow {
-                backend: "cuda",
-                format: "ptx",
-                stage: "finalized-binary",
-                target: "sm_120",
-                features: &["cuda", "sm_80", "sm_120"],
-            },
-            ArtifactCompatibilityRow {
-                backend: "amd",
-                format: "llvm-ir",
-                stage: "compiler-input",
-                target: "gfx942",
-                features: &["amdgpu", "cdna3", "gfx942"],
-            },
-        ],
-    }
+    const METAL_INPUT: ArtifactCompatibilityRow = ArtifactCompatibilityRow {
+        backend: "metal",
+        format: "msl",
+        stage: "compiler-input",
+        target: "macos-arm64",
+        features: &["metal", "macos-arm64"],
+    };
+    const CUDA: &[ArtifactCompatibilityRow] = cuda_ptx_compatibility_rows();
+    const ROWS: [ArtifactCompatibilityRow; CUDA.len() + 4] = {
+        let mut rows = [METAL_INPUT; CUDA.len() + 4];
+        rows[1] = ArtifactCompatibilityRow {
+            format: "metallib",
+            stage: "finalized-binary",
+            ..METAL_INPUT
+        };
+        let mut index = 0;
+        while index < CUDA.len() {
+            rows[index + 2] = CUDA[index];
+            index += 1;
+        }
+        rows[CUDA.len() + 2] = ArtifactCompatibilityRow {
+            backend: "amd",
+            format: "llvm-ir",
+            stage: "compiler-input",
+            target: "gfx942",
+            features: &["amdgpu", "cdna3", "gfx942"],
+        };
+        rows[CUDA.len() + 3] = ArtifactCompatibilityRow {
+            format: "elf",
+            stage: "finalized-binary",
+            ..rows[CUDA.len() + 2]
+        };
+        rows
+    };
+    ArtifactCompatibilityTable { rows: &ROWS }
 }
 
 /// Whether a target feature id is known to the assembled compatibility
@@ -318,3 +334,7 @@ pub fn validate_artifact_combination(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "requirements_test.rs"]
+mod cuda_build_target_tests;

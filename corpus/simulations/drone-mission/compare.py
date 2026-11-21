@@ -40,7 +40,7 @@ NAME = "drone-mission"
 MARKERS = ["trace", "summary", "rules"]
 
 # target -> (how to run, package build supported)
-TARGETS = ["runner", "rust", "ts", "go", "python", "llvm-host", "clif", "wasm"]
+TARGETS = ["runner", "rust", "ts", "go", "python", "clif", "wasm"]
 
 
 def sh(cmd, cwd, timeout):
@@ -100,7 +100,7 @@ def execute(faber, target, variant, d, tmp, timeout):
     if target == "runner":
         rc, so, se = sh([faber, "run", d], tmp, timeout)
         return ("ok", so, "") if rc == 0 else ("run", so, first_error(se))
-    if target in ("ts", "go", "llvm-host"):
+    if target in ("ts", "go"):
         rc, so, se = sh([faber, "run", "--target", target, d], tmp, timeout)
         return ("ok", so, "") if rc == 0 else ("build", so, first_error(se) if se.strip() else "exit %d, no message" % rc)
     if target in ("rust", "clif"):

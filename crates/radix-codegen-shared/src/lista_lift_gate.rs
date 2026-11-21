@@ -64,17 +64,17 @@ pub fn reject_lista_lift(
     walk_program(&mut gate, hir);
     match gate.found {
         None => Ok(()),
-        Some(label) => Err(CodegenError {
-            message: format!(
+        Some(label) => Err(CodegenError::not_yet(
+            format!(
                 "list elementwise {label} is not supported on the {target:?} target: \
                  the form has only the MIR runner as its executor"
             ),
-            args: vec![
+            vec![
                 DiagnosticArg::new("issue", ISSUE),
                 DiagnosticArg::new("op", label),
                 DiagnosticArg::new("target", format!("{target:?}")),
             ],
-        }),
+        )),
     }
 }
 

@@ -5,8 +5,8 @@
   "lane": "hir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 514,
-    "analyzable": 574
+    "capable": 529,
+    "analyzable": 593
   },
   "terms": [
     {
@@ -156,8 +156,8 @@
     {
       "term": "clausura",
       "rule": "keyword",
-      "capable": 7,
-      "analyzable": 7
+      "capable": 9,
+      "analyzable": 9
     },
     {
       "term": "cli",
@@ -474,8 +474,8 @@
     {
       "term": "itera",
       "rule": "keyword",
-      "capable": 24,
-      "analyzable": 26
+      "capable": 26,
+      "analyzable": 28
     },
     {
       "term": "iuncta",
@@ -510,8 +510,8 @@
     {
       "term": "lista",
       "rule": "keyword",
-      "capable": 25,
-      "analyzable": 25
+      "capable": 27,
+      "analyzable": 27
     },
     {
       "term": "manifest",
@@ -607,7 +607,7 @@
       "term": "numerus",
       "rule": "keyword",
       "capable": 6,
-      "analyzable": 10
+      "analyzable": 14
     },
     {
       "term": "numquam",
@@ -882,8 +882,8 @@
     {
       "term": "tabula",
       "rule": "keyword",
-      "capable": 7,
-      "analyzable": 7
+      "capable": 8,
+      "analyzable": 8
     },
     {
       "term": "tacebit",
@@ -918,8 +918,8 @@
     {
       "term": "tensor",
       "rule": "type",
-      "capable": 23,
-      "analyzable": 26
+      "capable": 29,
+      "analyzable": 32
     },
     {
       "term": "textus",
@@ -1098,8 +1098,8 @@
     {
       "term": "↦",
       "rule": "operator-group",
-      "capable": 40,
-      "analyzable": 45
+      "capable": 41,
+      "analyzable": 46
     },
     {
       "term": "⇇",
@@ -1134,8 +1134,8 @@
     {
       "term": "∈",
       "rule": "operator-group",
-      "capable": 4,
-      "analyzable": 4
+      "capable": 5,
+      "analyzable": 5
     },
     {
       "term": "∧",

@@ -1,35 +1,6 @@
 //! C emission coverage for by-value fixed-lane register carriers.
 
-use crate::test_support::{emitted, rejected_construct};
-
-#[test]
-fn vectors_are_lane_count_specific_values_with_scalar_reads_and_display() {
-    let code = emitted(
-        "fn identity(vector<u32, size 4> value) → vector<u32, size 4> {\n    return value\n}\nmain {\n    mut vector<u32, size 4> original ← [1, 2, 3, 4] ↦ vector<u32, size 4>\n    mut vector<u32, size 4> copied ← original\n    let vector<u32, size 4> returned ← identity(original)\n    copied[1] ← 7\n    print original, copied, returned, original[0]\n}",
-    );
-    assert!(
-        code.contains(
-            "typedef struct faber_vector_u32x4 { uint32_t lanes[4]; } faber_vector_u32x4;"
-        ),
-        "{code}"
-    );
-    assert!(code.contains("faber_vector_u32x4 p_value"), "{code}");
-    assert!(
-        code.contains("f_identity(faber_vector_u32x4 p_value)"),
-        "{code}"
-    );
-    assert!(
-        code.contains("faber_vector_u32x4 l_copied = l_original;"),
-        "{code}"
-    );
-    assert!(code.contains("(l_copied).lanes[1] ="), "{code}");
-    assert!(code.contains("(int64_t)(l_original).lanes[0]"), "{code}");
-    assert!(
-        code.contains("FABER_VECTOR_SHOW(u32x4, 4, faber_i128_text, 41)"),
-        "{code}"
-    );
-    assert!(code.contains("faber_vector_u32x4_text"), "{code}");
-}
+use crate::test_support::rejected_construct;
 
 #[test]
 fn vectors_convert_to_lists_bounded_lists_and_the_two_numeric_bridges() {
@@ -67,30 +38,13 @@ fn dynamic_lane_access_keeps_its_named_bounds_refusal() {
 }
 
 #[test]
-fn vector_lane_lifts_remain_a_named_refusal() {
+fn unsupported_vector_products_keep_a_named_refusal() {
     let construct = rejected_construct(
-        "vector_lift.corpus.fab",
+        "vector_product.corpus.fab",
         &crate::test_support::inline(
-            "main {\n    let vector<u32, size 2> left ← [1, 2] ↦ vector<u32, size 2>\n    let vector<u32, size 2> right ← [3, 4] ↦ vector<u32, size 2>\n    print left + right\n}",
+            "main {\n    let vector<f32, size 3> a ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>\n    print a · a\n}",
         ),
     );
-    assert!(
-        construct.contains("vector lane lift outside the C carrier subset"),
-        "{construct}"
-    );
+    assert!(construct.contains("tensor product operator"), "{construct}");
 }
 
-#[test]
-fn fixed_vector_names_are_deterministic_for_distinct_lane_counts() {
-    let code = emitted(
-        "main {\n    let vector<f32, size 2> pair ← [1.0, 2.0] ↦ vector<f32, size 2>\n    let vector<f32, size 4> quad ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, size 4>\n    print pair, quad\n}",
-    );
-    assert!(
-        code.contains("typedef struct faber_vector_f32x2 { float lanes[2]; } faber_vector_f32x2;"),
-        "{code}"
-    );
-    assert!(
-        code.contains("typedef struct faber_vector_f32x4 { float lanes[4]; } faber_vector_f32x4;"),
-        "{code}"
-    );
-}

@@ -18,9 +18,11 @@ releases, there is no compatibility promise, and a breaking change does not
 need an alias or a migration path to land. This repository takes no outside
 pull requests.
 
-The official release binary also contains code generators that are not in this
-repository (Rust, Go, TypeScript, Swift, Python, Haskell, LLVM, WebAssembly and
-GPU emitters). Do not look for them here and do not describe how they work.
+The repository contains the HIR source emitters present in this checkout
+(Rust, TypeScript, Go, Swift, Python, Haskell, Odin, COBOL, Pascal, Fortran and
+C), alongside the Faber source emitter listed in the crate map below. LLVM,
+WebAssembly and GPU source emitters belong to the separate official-release
+codebase; do not infer their implementation or support from this checkout.
 
 ## First decision
 
@@ -93,11 +95,11 @@ the root, and clippy pedantic is denied workspace-wide.
 | `radix-semantic` | collect, resolve, AST to HIR lowering, typecheck, post-typecheck analyses, the diagnostic catalog, reader-locale loading |
 | `radix-hir` | HIR nodes and visitors |
 | `radix-mir`, `radix-mir-lower` | MIR model and validation; HIR to MIR lowering |
-| `radix-mir-runner` | the in-process MIR interpreter behind `faber run --device reference` and `faber test --device reference`; its program-execution gate is closed for every other command |
+| `radix-mir-interpreter` | the in-process MIR interpreter behind `faber run --device interpreter` (`faber test` runs on the Cranelift JIT, one process per case); its program-execution gate is closed for every other command |
 | `radix-mir-fmir` | the portable MIR package image (FMIR) |
 | `radix-hir-fhir` | the portable analyzed-HIR artifact (FHIR) |
 | `radix-hir-faber` | the HIR-backed Faber source emitter used by `format` and `convert` |
-| `radix-hir-c` | the C emitter |
+| `radix-hir-rust`, `radix-hir-ts`, `radix-hir-go`, `radix-hir-swift`, `radix-hir-python`, `radix-hir-haskell`, `radix-hir-odin`, `radix-hir-cobol`, `radix-hir-pascal`, `radix-hir-fortran`, `radix-hir-c` | HIR source emitters for the listed target languages |
 | `radix-mir-clif`, `runtime/clif` (package `faber-host-clif`) | the Cranelift backend and the runtime a CLIF-compiled program links |
 | `radix-target` | compilation-target identity, spelling, feature gating |
 | `radix-codegen-shared` | shared text-emit utilities |
@@ -113,6 +115,29 @@ the root, and clippy pedantic is denied workspace-wide.
 
 Crate layout moves. Search the live tree before trusting this table;
 `references/source-map.md` lists first stops per concern.
+
+## HIR source binding names
+
+The HIR source emitters use one stable identifier prefix per lexical binding
+kind: `p_` for every parameter and `l_` for every local. The prefix is always
+present, not just for reserved words, builtins or names that shadow generated
+helpers. It keeps bindings distinct from target keywords, builtins and emitter
+runtime names, and prefix-plus-original-name is injective. A target may still
+sanitize characters or resolve collisions when its identifier rules require
+it; name policies for fields, generic type parameters, functions, types and
+modules are separate: fields are serialization keys, generic parameters use
+their target type-name policy, and functions/types/modules are caller-visible
+API.
+
+Swift has two-name parameter declarations: retain the authored external label
+and use `label p_name: Type` internally, so callers continue to write
+`label:`. Python has no external-label form; hand-written keyword-argument
+callers therefore use the emitted `p_name`, while generated calls are
+positional. Diagnostics and runtime messages retain the original Faber name.
+
+Use the per-target emitter tests and toolchain tests to check declaration and
+reference agreement. The previous `scripta/e2e` driver is retired; `scripta/test`
+no longer has an e2e/lint stage.
 
 ## Pipeline
 
@@ -220,9 +245,9 @@ English fragments of the message and never add a shim.
   cases live in `corpus/known-results.json`, keyed by path under `corpus/`.
 
 ```bash
-target/debug/faber corpus corpus/reference --target runner
+target/debug/faber corpus corpus/reference --target interpreter
 target/debug/faber corpus corpus/reference --target roundtrip
-target/debug/faber corpus corpus/reference --target runner --filter <substring>
+target/debug/faber corpus corpus/reference --target interpreter --filter <substring>
 target/debug/faber corpus corpus/<term>/<name>.fab      # one file against its stdout section
 ```
 
@@ -257,9 +282,30 @@ expectation, never something to silence.
   Lowering a budget is fine; raising one needs a stated reason.
 - Fix the phase that is wrong. A later phase compensating for an earlier one is
   a defect.
-- Width limits apply only at the store: arithmetic runs unbounded, and a
-  `wrapping`, `saturating` or `trapping` policy is applied once where the value
-  lands in a sized cell. Never clamp or trap per operation.
+- Width limits apply only at the store: integer arithmetic is exact inside the
+  64-bit envelope `[−2^63, 2^64−1]` (ruling 17; leaving it traps, `inf` lifts
+  it), and a `wrapping`, `saturating` or `trapping` policy is applied once where
+  the value lands in a sized cell. Never clamp or trap per operation.
+- Float rounding differs between host and kernels (operator ruling
+  2026-11-21):
+  - **Host lowering** computes float expressions in `f64` and rounds once at
+    the store. `f64` is the ceiling: `f64` arithmetic rounds per operation, no
+    software double-double or `f128`. Literal-only expressions fold exactly
+    (ruling 31). Built 2026-11-21 as the HIR pass `float_widen`
+    (`radix-semantic/src/passes/float_widen.rs`, run by `qualify_for_target`
+    after the literal fold), so every executable host route follows it. It
+    skips kernel and device-helper bodies, generic callables (instantiated
+    later) and the Faber/FHIR authored forms. Python does not round `f32`
+    stores at all (older gap). See `docs/design/numeric-model.md`.
+  - **Kernels** (every printer and device, the CPU device included) round
+    floats at their declared width per operation. Fused multiply-add and
+    reduction reordering are allowed at the default tier; `--deterministic`
+    pins the defined order and forbids contraction. Results are judged by the
+    tolerance policy, so kernel and host answers may differ in the last bits.
+  - **Tests:** a kernel's float output is checked within tolerance (a
+    self-checking case prints its verdict), never byte-compared against a
+    host-semantics value. Byte-exact expected output is for host semantics or
+    for `--deterministic` kernels on one target.
 - The `size` type is the exact naturals, including zero. Runtime `int` to
   `size` conversion is always an explicit lift at its checked store
   (`let size N ← n`, or `size n` in a tensor extent); a negative value is a

@@ -49,8 +49,6 @@ use super::manifest_build_target_for_input;
 use super::package_host_selection_diagnostic;
 #[cfg(any(feature = "hir-rust", feature = "hir-ts"))]
 use super::read_manifest;
-#[cfg(feature = "mir-llvm")]
-use super::{LlvmHostProfile, build_host_program_in};
 use super::{MANIFEST_FILE, config_with_locale};
 
 /// Adapt compiler-discovered layouts to the command's output-directory policy.
@@ -150,7 +148,7 @@ fn exit_target_feature_unavailable(target: Target) -> ! {
 /// Refuse a MIR package operation when this binary has no runner integration.
 ///
 /// Prints rebuild guidance to stderr and terminates with the unavailable exit class.
-#[cfg(not(feature = "runner"))]
+#[cfg(not(feature = "run"))]
 fn exit_runner_feature_unavailable() -> ! {
     eprintln!(
         "error: MIR package commands are not available in this faber build; rebuild with feature `runner`"
@@ -366,9 +364,9 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
     };
 
     if is_package && target == Target::MirScena {
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(feature = "run"))]
         exit_runner_feature_unavailable();
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "run")]
         {
             let artifact = match radix::program::mir::build_package_mir_artifact(
                 &config,
@@ -390,9 +388,9 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
     }
 
     if is_package && target == Target::MirFmir {
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(feature = "run"))]
         exit_runner_feature_unavailable();
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "run")]
         {
             let image = match radix::program::mir::build_package_fmir_text_image(
                 &config,
@@ -414,9 +412,9 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
     }
 
     if is_package && target == Target::MirFmirBinary {
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(feature = "run"))]
         exit_runner_feature_unavailable();
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "run")]
         {
             let image = match radix::program::mir::build_package_fmir_image(
                 &config,
@@ -460,32 +458,6 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
         return;
     }
 
-    // Native LLVM builds must use their own verification/linking path, not generated Rust
-    // or a fallback source compiler. The builder reports toolchain and runtime failures.
-    if is_package && target == Target::MirLlvmHost {
-        #[cfg(not(feature = "mir-llvm"))]
-        exit_target_feature_unavailable(Target::MirLlvmHost);
-        #[cfg(feature = "mir-llvm")]
-        {
-            let profile = if command.release {
-                LlvmHostProfile::Release
-            } else {
-                LlvmHostProfile::Debug
-            };
-            let build = match build_host_program_in(&config, &input_path, profile, &command.out_dir)
-            {
-                Ok(build) => build,
-                Err(diagnostics) => super::build_recipe::report_and_exit_mode(
-                    &diagnostics,
-                    locale_pack.as_ref(),
-                    command.diagnostic_mode,
-                ),
-            };
-            println!("{}", build.binary_path.display());
-            return;
-        }
-    }
-
     // Package Wasm builds emit one package-aware module per unit and print the
     // module output directory. Linking/running is external (the product host's
     // job); the build artifact is the module set + link manifest. The `wasm`
@@ -522,8 +494,8 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
 
     // `.fab` metal-text builds use the package lane. The interpreted
     // merged consumer instantiates library imports so concrete imported device
-    // registrations join the entry-role map before the probe; the single-file
-    // lane has no registrations and fails the empty-kernels gate.
+    // kernels join the device program KIR lowers; the single-file lane has no
+    // registrations and fails the empty-kernels gate.
     if is_package && target == Target::MirMetal {
         #[cfg(not(feature = "mir-metal"))]
         exit_target_feature_unavailable(Target::MirMetal);
@@ -1051,16 +1023,24 @@ fn emitted_host_target(target: Target) -> bool {
 }
 
 fn resolve_build_target(command: &radix::services::BuildCommand, input_path: &Path) -> Target {
-    let manifest_target = match manifest_build_target_for_input(input_path) {
+    // A declared `[build] target` wins over the default. An omitted one does not fall back to the
+    // portable FHIR identity that checking uses: a binary package builds a native executable
+    // through the default target. A library keeps its FHIR package image, because it has no
+    // entry for an executable.
+    let declared = match super::manifest_declared_build_target(input_path) {
         Ok(target) => target,
+        Err(diag) => fail_with_diagnostic(&diag),
+    };
+    let is_library = match super::manifest_declares_library(input_path) {
+        Ok(is_library) => is_library,
         Err(diag) => fail_with_diagnostic(&diag),
     };
     if command.target_explicit {
         return command.target;
     }
-
-    match manifest_target {
+    match declared {
         Some(target) => target,
+        None if is_library => Target::HirFhir,
         None => command.target,
     }
 }
@@ -1122,7 +1102,6 @@ pub fn use_package_compiler_with_locale(
                 | Target::MirFmir
                 | Target::MirFmirBinary
                 | Target::HirFhir
-                | Target::MirLlvmHost
                 | Target::MirWasm
                 | Target::MirMetal
         ) {
@@ -1195,7 +1174,9 @@ pub fn use_package_compiler_for_build_with_locale(
 ///
 /// Rust retains package discovery for a lone file with any declared import, including selective
 /// imports from sibling and `norma:` modules whose emitted `crate::...` paths need package module
-/// assembly. FHIR, Metal text, Wasm text, and LLVM-host retain their direct single-file lane.
+/// assembly. FHIR and Wasm text retain their direct single-file lane. Metal text always takes the
+/// package lane: its single-file route was the old Metal emitter's lane, and the merged consumer
+/// is the one that joins imported concrete device registrations before emission.
 /// Explicit `--package`, directories, and manifest inputs retain package routing. All other target
 /// decisions continue through [`use_package_compiler_from_args`].
 pub fn use_package_compiler_for_emit_from_args(
@@ -1205,10 +1186,7 @@ pub fn use_package_compiler_for_emit_from_args(
 ) -> bool {
     if !force_package && !input.is_empty() && input[0] != "-" {
         let path = super::absolutize_path(std::path::Path::new(&input[0]));
-        let direct_file_target = matches!(
-            target.as_str(),
-            "rust" | "fhir" | "metal-text" | "wasm-text" | "llvm-host"
-        );
+        let direct_file_target = matches!(target.as_str(), "rust" | "fhir" | "wasm-text");
         if direct_file_target
             && !path.is_dir()
             && path.extension().is_some_and(|extension| extension == "fab")
@@ -1342,7 +1320,7 @@ pub fn cmd_check_package(
     // An explicit target still asks for the full refusal surface, even for a library.
     let refusal_target =
         if lower && check_target == Some(radix::module::codegen::Target::MirStepper) {
-            // `check --lower --target runner` asks for the runner's MIR admission and validation, not
+            // `check --lower --target interpreter` asks for the runner's MIR admission and validation, not
             // an emitted artifact: the stepper is an execution target and has no codegen artifact.
             None
         } else if let Some(target) = check_target {
@@ -1473,9 +1451,9 @@ pub fn cmd_check_package(
     // Backend probes come after the fatal-error decision: a recovered or permissively
     // accepted analysis is not itself a MIR validation token or a target capability proof.
     if fatal_errors == 0 && lower {
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(feature = "run"))]
         exit_runner_feature_unavailable();
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "run")]
         lower_checked_package(
             &config,
             &input_path,
@@ -1541,7 +1519,7 @@ pub const CHECKS_BUT_DOES_NOT_LOWER: &str = "checks but does not lower";
 /// Collects failures across all selected units before printing diagnostics and the
 /// `CHECKS_BUT_DOES_NOT_LOWER` summary, then exits with the classified compile-failure status.
 /// Successful lowering produces no artifact and no report here; `cmd_check_package` owns `ok`.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 fn lower_checked_package(
     config: &radix::module::Config,
     input_path: &Path,
@@ -1566,7 +1544,7 @@ fn lower_checked_package(
 /// Expanded mode uses `locale_pack` when present and prints an explain footer; `None` selects
 /// built-in messages. Normal mode uses plain diagnostics. Rendering failure exits as a software
 /// error; otherwise the diagnostic batch determines the compile-failure exit class.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 fn exit_does_not_lower(
     diagnostics: &[radix::module::diagnostics::Diagnostic],
     input_path: &Path,
@@ -1608,7 +1586,7 @@ fn exit_does_not_lower(
 pub struct DeviceAdviceRequest {
     /// Concrete device to advise for: CPU, Metal, or CUDA.
     ///
-    /// `Auto` and `Reference` are representable choices but are rejected with a usage error.
+    /// `Auto` and `Interpreter` are representable choices but are rejected with a usage error.
     pub device: super::DeviceChoice,
     /// Requested logical partition count; `None` means one unspanned partition.
     ///
@@ -1626,9 +1604,9 @@ pub struct DeviceAdviceRequest {
 
 /// Normalize an advice request to a concrete device and a default partition count of one.
 ///
-/// `Auto` and `Reference` cannot select a device for this static probe and terminate with a usage
+/// `Auto` and `Interpreter` cannot select a device for this static probe and terminate with a usage
 /// error. A supplied partition count is forwarded unchanged; positivity is the caller's contract.
-#[cfg(all(feature = "runner", feature = "device-runtime"))]
+#[cfg(all(feature = "run", feature = "device-runtime"))]
 fn advice_target(request: DeviceAdviceRequest) -> (super::device::AdviceDevice, u32) {
     use super::DeviceChoice;
     use super::device::AdviceDevice;
@@ -1636,8 +1614,19 @@ fn advice_target(request: DeviceAdviceRequest) -> (super::device::AdviceDevice, 
         DeviceChoice::Cpu => AdviceDevice::Cpu,
         DeviceChoice::Metal => AdviceDevice::Metal,
         DeviceChoice::Cuda => AdviceDevice::Cuda,
-        DeviceChoice::Auto | DeviceChoice::Reference => {
-            eprintln!("error: `check --device` names the device to advise for: cpu, metal or cuda");
+        DeviceChoice::Amd => {
+            if request.partitions.unwrap_or(1) > 1 {
+                let refusal =
+                    super::host_factory::amd_partitions_refusal(request.partitions.unwrap_or(1));
+                eprintln!("error: {}", refusal.message);
+                crate::exit_status::exit_usage();
+            }
+            AdviceDevice::Amd
+        }
+        DeviceChoice::Auto | DeviceChoice::Interpreter => {
+            eprintln!(
+                "error: `check --device` names the device to advise for: cpu, metal, cuda or amd"
+            );
             crate::exit_status::exit_usage();
         }
     };
@@ -1648,7 +1637,7 @@ fn advice_target(request: DeviceAdviceRequest) -> (super::device::AdviceDevice, 
 ///
 /// The placeholder device type keeps the feature-disabled command path type-correct; no value
 /// is returned because the request terminates with the unavailable exit class.
-#[cfg(not(all(feature = "runner", feature = "device-runtime")))]
+#[cfg(not(all(feature = "run", feature = "device-runtime")))]
 fn advice_target(_: DeviceAdviceRequest) -> ((), u32) {
     eprintln!("error: `check --device` needs a faber built with the device runtime");
     crate::exit_status::exit_unavailable();
@@ -1668,7 +1657,7 @@ fn advice_target(_: DeviceAdviceRequest) -> ((), u32) {
 /// a `placement_text` payload only for nonempty placement. Otherwise `mode` chooses plain or
 /// expanded diagnostics on stderr, with `locale_pack` used only by expanded rendering. Advice
 /// rows do not fail checking, but an expanded-render error terminates as a software error.
-#[cfg(all(feature = "runner", feature = "device-runtime"))]
+#[cfg(all(feature = "run", feature = "device-runtime"))]
 fn print_device_advice(
     config: &radix::module::Config,
     input_path: &Path,
@@ -1916,7 +1905,7 @@ fn print_region_report(
 }
 
 /// Type-compatible no-op for feature-disabled builds; `advice_target` rejects requests first.
-#[cfg(not(all(feature = "runner", feature = "device-runtime")))]
+#[cfg(not(all(feature = "run", feature = "device-runtime")))]
 fn print_device_advice(
     _: &radix::module::Config,
     _: &Path,
@@ -1932,7 +1921,7 @@ fn print_device_advice(
 ///
 /// These paths can differ: a manifest selects the package graph, but cycle spans refer to the
 /// package entry's source file. They are paths, not identities into a lowered MIR arena.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 struct LoweringUnit {
     /// Input passed to the package-MIR driver: source file, directory, or manifest.
     path: PathBuf,
@@ -1951,7 +1940,7 @@ struct LoweringUnit {
 /// as both paths so the lowering driver can diagnose the failed input. Thus `entry` is verified
 /// source text only after successful selection, not in that fallback. No output files or advice
 /// are produced by selection itself.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 fn lowering_units(config: &radix::module::Config, input_path: &Path) -> Vec<LoweringUnit> {
     let input_unit = || LoweringUnit {
         path: input_path.to_path_buf(),
@@ -2095,9 +2084,9 @@ pub fn cmd_emit_package(command: radix::services::EmitCommand, format: bool, lin
     };
 
     if command.reflection {
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(feature = "run"))]
         exit_runner_feature_unavailable();
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "run")]
         {
             let reflection_json = match radix::services::output_reflection_json(&output) {
                 Ok(Some(json)) => json,
@@ -2204,129 +2193,168 @@ pub fn compile_clif_package_input(input: &Path) -> CompileResult {
 ///
 /// Requires an absolute `input_path` and a `config` selecting `Target::MirMetal` with the desired
 /// reader locale and analysis policy. Uses interpreted package linking so imported concrete device
-/// instances join the merged program. Local entry roles come from explicit device-function
-/// metadata keyed by function identity, never name inference; imported roles are merged against
-/// the same validated MIR before emission. Functions without source identity or an entry role do
-/// not contribute a local role. Returns owned source only, discarding reflection metadata; an empty
-/// string has no special sentinel meaning in this adapter. This does not execute the program or
-/// write a finished artifact. Diagnostics are returned without rendering or process termination.
+/// instances join the merged program. The source is the KIR Metal library for the package's device
+/// kernels, printed by the same printer a Metal session compiles; it is not the retired
+/// MIR-to-Metal emitter's text. Kernels are lowered through the recipes KIR launches, so a kernel
+/// KIR does not take, or one the Metal requirement rows refuse, is named rather than silently
+/// omitted. Returns owned source only, discarding reflection metadata. This does not execute the
+/// program or write a finished artifact. Diagnostics are returned without rendering or process
+/// termination.
 ///
-/// The function exists even without backend integration so callers can handle unavailable targets
-/// through the same diagnostic result. Such a build returns `target_not_in_this_build` naming
-/// `config.target`; callers must supply the matching target rather than relying on a runtime check.
-/// The unused-variable allowance supports that feature-disabled implementation.
+/// The function exists even without the runner integration so callers can handle unavailable
+/// targets through the same diagnostic result. Such a build returns `target_not_in_this_build`
+/// naming `config.target`; callers must supply the matching target rather than relying on a
+/// runtime check. The unused-variable allowance supports that feature-disabled implementation.
 ///
 /// # Errors
 ///
-/// Returns package-analysis, MIR lowering/validation, conflicting entry-role, or emission-refusal
-/// diagnostics. Role-merge failures carry `issue`; emission refusals additionally carry `shape`,
-/// both located at `input_path`. A missing backend returns the target-gate diagnostic instead.
+/// Returns package-analysis, MIR lowering/validation, device-program construction, or
+/// emission-refusal diagnostics. A refused Metal requirement row carries
+/// `kernel_target_requirements_not_met`; a kernel no KIR recipe takes carries
+/// `E_DEVICE_UNSUPPORTED`, both located at `input_path`. A build without the KIR Metal route
+/// returns the target-gate diagnostic instead.
 #[allow(unused_variables)]
 pub fn compile_package_metal_text(
     config: &radix::module::Config,
     input_path: &Path,
 ) -> Result<String, Vec<radix::module::Diagnostic>> {
-    #[cfg(not(feature = "mir-metal"))]
+    // The runner feature carries the KIR lowering and device-program construction the Metal
+    // text is printed from.
+    #[cfg(not(feature = "run"))]
     {
         Err(vec![super::target_gate::target_not_in_this_build(
             config.target,
         )])
     }
-    #[cfg(feature = "mir-metal")]
+    #[cfg(feature = "run")]
     {
         radix::program::mir::with_interpreted_lowered_package_mir(
             config,
             input_path,
             &super::mir::faber_mir_seams(),
-            |lowered| -> Result<String, Vec<radix::module::Diagnostic>> {
-                // Entry-role merging uses source definition identities, while explicit metadata
-                // is keyed by the merged MIR function ID. Preserve that correspondence; names
-                // cannot distinguish imported registrations or synthetic functions reliably.
-                let mut local_entry_roles = radix::module::semantic::FxHashMap::default();
-                for function in &lowered.validated.program().functions {
-                    if let Some(source) = function.source
-                        && let Some(role) = lowered
-                            .device_function_metadata
-                            .get(&function.id)
-                            .and_then(radix_mir::device::MirDeviceFunctionMetadata::entry_role)
-                    {
-                        local_entry_roles.insert(source, role);
-                    }
-                }
-                let device_roles = radix_mir::device::merge_imported_entry_roles(
-                    local_entry_roles,
-                    &radix::program::mir::imported_entry_facts(lowered),
-                    lowered.validated.program(),
-                )
-                .map_err(|error| {
-                    vec![
-                        crate::package_diagnostic_error(error.message())
-                            .with_file(input_path.display().to_string())
-                            .with_arg("issue", error.issue()),
-                    ]
-                })?;
-                radix_mir_metal::emit_metal_text_probe_with_reflection_and_function_metadata(
-                    &device_roles,
-                    &lowered.device_function_metadata,
-                    &lowered.validated,
-                    &lowered.interner,
-                )
-                .map(|output| output.source)
-                .map_err(|error| {
-                    // Name the refused width's entry-source line beside the
-                    // probe's own message, mirroring the run route's refusal.
-                    let mut detail = None;
-                    let message = if error.issue == "kernel_target_requirements_not_met" {
-                        let shape = error.shape.clone();
-                        let location = lowered
-                            .validated
-                            .program()
-                            .functions
-                            .iter()
-                            .find(|function| {
-                                function
-                                    .name
-                                    .is_some_and(|name| lowered.interner.resolve(name) == shape)
-                            })
-                            .and_then(|function| {
-                                lowered
-                                    .device_function_metadata
-                                    .get(&function.id)
-                                    .and_then(|row| row.width_refusal)
-                            })
-                            .and_then(|refusal| {
-                                super::device::width_refusal_location(input_path, refusal)
-                                    .map(|at| (refusal.width.faber_marker(), at))
-                            });
-                        match location {
-                            Some((marker, at)) => {
-                                detail = Some(format!(
-                                    "the `{marker}` value it needs has no native Metal lane ({at})"
-                                ));
-                                format!("{} ({at})", error.message)
-                            }
-                            None => error.message.clone(),
-                        }
-                    } else {
-                        error.message.clone()
-                    };
-                    let mut diagnostic = crate::package_diagnostic_error(message)
-                        .with_file(input_path.display().to_string())
-                        .with_arg("issue", error.issue)
-                        .with_arg("shape", error.shape);
-                    for (name, value) in error.args {
-                        if name != "detail" || detail.is_none() {
-                            diagnostic = diagnostic.with_arg(name, value);
-                        }
-                    }
-                    if let Some(detail) = detail {
-                        diagnostic = diagnostic.with_arg("detail", detail);
-                    }
-                    vec![diagnostic]
-                })
-            },
+            |lowered| metal_text_kir_source(lowered, input_path),
         )?
     }
+}
+
+/// The KIR Metal library text for `lowered`'s device kernels.
+///
+/// The requirement rows stop a kernel Metal cannot carry before anything prints, and a kernel no
+/// KIR recipe takes is refused by name: Metal launches only through KIR, so there is no older body
+/// for a text artifact to carry.
+#[cfg(feature = "run")]
+fn metal_text_kir_source(
+    lowered: &radix::module::mir::LoweredMirUnit<'_>,
+    input_path: &Path,
+) -> Result<String, Vec<radix::module::Diagnostic>> {
+    let diag = |message: String| {
+        vec![crate::package_diagnostic_error(message).with_file(input_path.display().to_string())]
+    };
+    let Some((device, _, _, emissions)) = super::device::device_program_with_emissions(
+        &lowered.validated,
+        &lowered.interner,
+        &lowered.companions,
+        super::device::DEFAULT_TRAINING_STEPS,
+        &lowered.device_function_metadata,
+        // The Metal image's own plans: shared-input GEMV, resident transposes and a product or row
+        // operation split from the computation fused around it. Metal-text prints that program's
+        // KIR, not a differently planned one.
+        &radix_mir::device_program::DeviceProgramBuildOptions {
+            shared_input_gemv: true,
+            resident_transposes: true,
+            split_recipes: true,
+        },
+        None,
+    )?
+    else {
+        return Err(diag(
+            "metal-text requires at least one device kernel".to_owned(),
+        ));
+    };
+    // The Metal requirement rows refuse a kernel by name before printing, exactly as the run and
+    // image routes refuse it; a refused width names its entry-source line beside the message.
+    if let Some((id, reason)) = super::device::metal_refused_kernels(lowered)
+        .iter()
+        .find(|(id, _)| device.kernels.iter().any(|kernel| kernel.function == *id))
+    {
+        let located = lowered
+            .device_function_metadata
+            .get(id)
+            .and_then(|row| row.width_refusal)
+            .and_then(|refusal| super::device::width_refusal_location(input_path, refusal))
+            .map_or_else(|| reason.clone(), |at| format!("{reason} ({at})"));
+        let kernel = lowered
+            .validated
+            .program()
+            .functions
+            .iter()
+            .find(|function| function.id == *id)
+            .and_then(|function| function.name)
+            .map_or_else(
+                || id.0.to_string(),
+                |name| lowered.interner.resolve(name).to_owned(),
+            );
+        return Err(vec![
+            crate::package_diagnostic_error(located.clone())
+                .with_file(input_path.display().to_string())
+                .with_arg("issue", super::device::TARGET_REQUIREMENTS_ISSUE)
+                .with_arg("target", "Metal")
+                .with_arg("kernel", kernel)
+                .with_arg("detail", located),
+        ]);
+    }
+    let emissions: std::collections::BTreeMap<String, radix_mir::KernelEmission> = device
+        .kernels
+        .iter()
+        .zip(emissions)
+        .map(|(unit, emission)| (unit.entry.clone(), emission))
+        .collect();
+    let target = radix_kir::Target::metal();
+    let Some(kir_device) = super::device::nominal_device(&target) else {
+        return Err(diag(
+            "the Metal KIR target has no nominal device".to_owned(),
+        ));
+    };
+    let mut sink = super::device::ModuleSink::default();
+    let mut units = super::device::kir_session_units(
+        super::device::KirProgram {
+            units: &device.kernels,
+            emissions: &emissions,
+            functions: &lowered.validated.program().functions,
+            validation: lowered.validated.validation(),
+            metadata: &lowered.device_function_metadata,
+        },
+        super::device::KirSelection {
+            determinism: radix_kir::Determinism::Bounded,
+            device: kir_device,
+            spanned: false,
+            gpu_library: None,
+        },
+        &mut sink,
+    )
+    .map_err(diag)?;
+    let owned: std::collections::BTreeSet<String> = device
+        .kernels
+        .iter()
+        .map(|unit| unit.entry.clone())
+        .collect();
+    super::device::refuse_unlaunched_kir_owned(&mut units, &device.kernels, &owned);
+    if let Some((_, reason)) = units.refused.first() {
+        return Err(vec![
+            crate::package_diagnostic_error(reason.clone())
+                .with_file(input_path.display().to_string())
+                .with_arg("issue", "E_DEVICE_UNSUPPORTED")
+                .with_arg("code", "E_DEVICE_UNSUPPORTED"),
+        ]);
+    }
+    let (modules, _) = sink.finish();
+    let mut text = String::new();
+    for module in modules {
+        let source = std::str::from_utf8(module.source())
+            .map_err(|_| diag("the Metal printer returned text that is not UTF-8".to_owned()))?;
+        text.push_str(source);
+    }
+    Ok(text)
 }
 
 /// Compile a path-backed package request and retain its diagnostic-message locale pack.

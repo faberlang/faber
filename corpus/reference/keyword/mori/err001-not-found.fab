@@ -8,6 +8,10 @@ syntax = "mori <expression>"
 related = ["mori", "adfirma"]
 locale = "en"
 
+[case.expect]
+exit = 66
+stderr_contains = "abort: ERR001 missing"
+
 +++ faber
 # Coded fault reasons keep the runner's IO-fault exit class (66).
 main {

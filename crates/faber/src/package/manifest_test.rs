@@ -27,10 +27,11 @@ fn absent_device_key_is_none() {
 fn valid_device_spellings_parse() {
     for (spelling, expected) in [
         ("auto", DeviceChoice::Auto),
-        ("reference", DeviceChoice::Reference),
+        ("interpreter", DeviceChoice::Interpreter),
         ("cpu", DeviceChoice::Cpu),
         ("metal", DeviceChoice::Metal),
         ("cuda", DeviceChoice::Cuda),
+        ("amd", DeviceChoice::Amd),
     ] {
         let result =
             manifest_device_choice(Some(spelling), Path::new("faber.toml")).expect("parses");
@@ -130,7 +131,7 @@ fn invalid_threads_fail_closed_with_issue() {
 
 #[test]
 fn threads_beside_a_non_cpu_device_fail_closed() {
-    for device in ["auto", "reference", "metal", "cuda"] {
+    for device in ["auto", "interpreter", "metal", "cuda", "amd"] {
         let body = format!("device = \"{device}\"\nthreads = 2\n");
         let err = manifest_device_threads(&device_table(&body), Path::new("faber.toml"))
             .expect_err("threads with a non-cpu device must fail closed");
@@ -239,8 +240,8 @@ fn emitted_host_threads_resolve_flag_then_manifest_then_runtime_default() {
 
 #[test]
 fn manifest_threads_apply_only_on_the_cpu_device() {
-    let dir = threads_package("reference", "threads = 4\n");
-    for selection in [DeviceSelection::Reference, DeviceSelection::Auto] {
+    let dir = threads_package("interpreter", "threads = 4\n");
+    for selection in [DeviceSelection::Interpreter, DeviceSelection::Auto] {
         assert_eq!(
             resolve_cpu_threads(None, selection, &dir).expect("resolves"),
             None,
@@ -252,12 +253,12 @@ fn manifest_threads_apply_only_on_the_cpu_device() {
 #[test]
 fn threads_flag_requires_the_cpu_device() {
     let dir = threads_package("flag-reference", "");
-    let err = resolve_cpu_threads(Some(2), DeviceSelection::Reference, &dir)
+    let err = resolve_cpu_threads(Some(2), DeviceSelection::Interpreter, &dir)
         .expect_err("--threads with reference must fail closed");
     assert_eq!(err.issue(), Some("E_THREADS_REQUIRES_CPU"));
     assert!(
         err.args
-            .contains(&DiagnosticArg::new("device", "reference"))
+            .contains(&DiagnosticArg::new("device", "interpreter"))
     );
 }
 
@@ -366,4 +367,58 @@ fn format_width_unknown_format_key_fails_closed() {
     let dir = format_package("unknown-key", Some("width = 80\nindent = 4\n"));
     let err = resolve_format_width(None, &dir).expect_err("unknown [format] key");
     assert_eq!(err.issue(), Some("invalid_package_manifest"));
+}
+
+// ── `--device amd` and `[device] amd_device_libs` ─────────────────────────
+
+#[cfg(feature = "run")]
+#[test]
+fn amd_choice_converts_to_the_amd_route_selection() {
+    use radix::program::mir::DeviceSelection;
+    assert_eq!(DeviceChoice::Amd.selection(), DeviceSelection::Amd);
+    assert_eq!(
+        DeviceSelection::from_spelling("amd"),
+        Some(DeviceSelection::Amd)
+    );
+    assert_eq!(DeviceSelection::Amd.spelling(), "amd");
+}
+
+#[test]
+fn absent_amd_device_libs_key_is_none() {
+    let device = device_table("device = \"amd\"\n");
+    assert_eq!(
+        manifest_device_amd_device_libs(&device, Path::new("/pkg/faber.toml")).expect("absent key"),
+        None
+    );
+}
+
+#[test]
+fn amd_device_libs_resolves_against_the_manifest_directory() {
+    let device = device_table("amd_device_libs = \"vendor/bitcode\"\n");
+    assert_eq!(
+        manifest_device_amd_device_libs(&device, Path::new("/pkg/faber.toml"))
+            .expect("relative path"),
+        Some(std::path::PathBuf::from("/pkg/vendor/bitcode"))
+    );
+    let device = device_table("amd_device_libs = \"/opt/rocm/amdgcn/bitcode\"\n");
+    assert_eq!(
+        manifest_device_amd_device_libs(&device, Path::new("/pkg/faber.toml"))
+            .expect("absolute path"),
+        Some(std::path::PathBuf::from("/opt/rocm/amdgcn/bitcode"))
+    );
+}
+
+#[test]
+fn empty_amd_device_libs_key_fails_closed() {
+    let device = device_table("amd_device_libs = \" \"\n");
+    let err = manifest_device_amd_device_libs(&device, Path::new("/pkg/faber.toml"))
+        .expect_err("a blank directory must fail closed");
+    assert_eq!(err.issue(), Some("package_device_amd_device_libs_empty"));
+    assert!(
+        err.args
+            .contains(&DiagnosticArg::new("key", "device.amd_device_libs"))
+    );
+    // Package validation rejects it too, so a bad key never reaches a build.
+    let manifest = manifest_with_target_tables("\n[device]\namd_device_libs = \"\"\n");
+    validate_manifest(&manifest, Path::new("faber.toml")).expect_err("validation rejects it");
 }

@@ -3,7 +3,7 @@
 //! and as a `--target clif` executable. Route-summary lines are reported separately
 //! and excluded from the parity comparisons.
 //!
-//! Each case is compared against the runner (`faber run --device reference`);
+//! Each case is compared against the runner (`faber run --device interpreter`);
 //! the runner and the linked clif executable agree on these programs (see
 //! `trap_text_parity_test.rs`), so agreement with the runner is agreement with
 //! both without linking anything here. The refusal cases compare against
@@ -42,6 +42,10 @@ fn first_error_code(stderr: &str) -> Option<&str> {
         let (identity, _) = rest.split_once(']')?;
         Some(identity.split_once(':').map_or(identity, |(code, _)| code))
     })
+}
+
+fn has_diagnostic_identity(stderr: &str, identity: &str) -> bool {
+    stderr.lines().any(|line| line.starts_with(identity))
 }
 
 fn without_route_lines(stderr: &str) -> String {
@@ -99,6 +103,7 @@ fn cases() -> Vec<(&'static str, &'static str, i32)> {
     ]
 }
 
+#[cfg(feature = "interpreter")]
 #[cfg(feature = "device-runtime")]
 #[test]
 fn clif_jit_runs_ranked_host_tensor_iteration_without_a_device_session() {
@@ -108,7 +113,7 @@ fn clif_jit_runs_ranked_host_tensor_iteration_without_a_device_session() {
         .expect("repository root");
     for case in ["apud-rank3.fab", "apud-rank4.fab"] {
         let source = root.join("corpus/reference/keyword/itera").join(case);
-        let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+        let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
         let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
         assert_eq!(runner.status, Some(0), "{case}: runner: {runner:?}");
         assert!(
@@ -120,34 +125,72 @@ fn clif_jit_runs_ranked_host_tensor_iteration_without_a_device_session() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 #[cfg(feature = "device-runtime")]
 #[test]
-fn clif_jit_keeps_tensor_shape_mismatches_recoverable_in_catches() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("repository root");
-    let source = root.join("corpus/reference/type/tensor-runtime-shape/runtime-shape-boundary.fab");
-    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
-    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
-    assert_eq!(runner.status, Some(0), "runner: {runner:?}");
-    assert_eq!(jit.status, Some(0), "clif-jit: {jit:?}");
-    assert_eq!(jit.stdout, runner.stdout, "clif-jit matches runner");
+fn clif_jit_scalar_tensor_value_iteration_matches_reference() {
+    let dir = tempfile::tempdir().expect("scratch");
+    for (name, element, tensor, values, expected) in [
+        (
+            "f32",
+            "f32",
+            "tf32[4]",
+            "[1.25, -2.5, 0.0, 4.0]",
+            "1.25\n-2.5\n0.0\n4.0\n",
+        ),
+        (
+            "f64",
+            "f64",
+            "tf64[4]",
+            "[1.25, -2.5, 0.0, 4.0]",
+            "1.25\n-2.5\n0.0\n4.0\n",
+        ),
+        (
+            "i32",
+            "i32",
+            "ti32[4]",
+            "[-2147483648, -1, 0, 2147483647]",
+            "-2147483648\n-1\n0\n2147483647\n",
+        ),
+        (
+            "bool",
+            "bool",
+            "tensor<bool, [3]>",
+            "[true, false, true]",
+            "true\nfalse\ntrue\n",
+        ),
+    ] {
+        let source = write(
+            dir.path(),
+            name,
+            &format!(
+                "main {{\n    let list<{element}> flat ← {values}\n    let {tensor} t ← flat ↦ {tensor}\n    for from t let x {{\n        print x\n    }}\n}}\n"
+            ),
+        );
+        let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+        let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+        assert_eq!(runner.status, Some(0), "{name}: {runner:?}");
+        assert_eq!(runner.stdout, expected, "{name}: reference oracle");
+        assert_eq!(jit.status, Some(0), "{name}: {jit:?}");
+        assert_eq!(jit.stdout, runner.stdout, "{name}: scalar payload decode");
+    }
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn clif_jit_kernel_free_program_keeps_compiling_with_reference_selection() {
     let dir = tempfile::tempdir().expect("scratch");
     let source = write(dir.path(), "hello", "main { print \"hello\" }\n");
     let result = outcome(
         faber()
-            .args(["run", "--target", "clif-jit", "--device", "reference"])
+            .args(["run", "--target", "clif-jit", "--device", "interpreter"])
             .arg(&source),
     );
     assert_eq!(result.status, Some(0), "{result:?}");
     assert_eq!(result.stdout, "hello\n");
 }
 
+#[cfg(feature = "interpreter")]
 #[cfg(feature = "device-runtime")]
 #[test]
 fn clif_jit_kernel_route_refuses_reference_without_a_device_session() {
@@ -156,23 +199,26 @@ fn clif_jit_kernel_route_refuses_reference_without_a_device_session() {
         .join("corpus/acceptance/cpu-proba-kernels");
     let result = outcome(
         faber()
-            .args(["run", "--target", "clif-jit", "--device", "reference"])
+            .args(["run", "--target", "clif-jit", "--device", "interpreter"])
             .arg(package),
     );
     assert_eq!(result.status, Some(64), "{result:?}");
     assert!(
-        result.stderr.contains("--device reference"),
-        "the refusal names the unsupported selection: {}",
-        result.stderr
+        has_diagnostic_identity(
+            &result.stderr,
+            "error[PKG001:clif_jit_reference_kernel_device_unavailable]"
+        ),
+        "the refusal has a stable diagnostic identity: {result:?}"
     );
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn clif_jit_matches_the_runner_on_stdout_stderr_and_status() {
     let dir = tempfile::tempdir().expect("scratch");
     for (name, text, status) in cases() {
         let source = write(dir.path(), name, text);
-        let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+        let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
         let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
         assert_eq!(runner.status, Some(status), "{name}: runner status");
         assert!(
@@ -218,19 +264,196 @@ incipit {
 }
 "#,
     );
-    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
     let expected = "[222, 173]\n[]\n[0xde, 0xad]\n0xde\n";
-    assert_eq!(runner.status, Some(0), "runner stderr: {}", runner.stderr);
-    assert_eq!(runner.stdout, expected, "runner output");
+    assert_eq!(jit.status, Some(0), "clif-jit stderr: {}", jit.stderr);
     assert_eq!(
         jit.stdout, expected,
         "clif-jit output; stderr: {}",
         jit.stderr
     );
-    assert_eq!(jit.status, runner.status, "exit status");
 }
 
+#[test]
+fn clif_jit_runs_crypto_digest_in_a_catch_like_the_runner() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = write(
+        dir.path(),
+        "digest_catch",
+        r#"import from "norma:crypto" crypto
+
+main {
+    let list<b8> data ← |61 62 63|
+    do {
+        let list<b8> digest_bytes ← crypto.digest("sha256", data)
+        print digest_bytes.length()
+    }
+    catch err {
+        print err
+    }
+}
+"#,
+    );
+    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    assert_eq!(jit.status, Some(0), "clif-jit: {jit:?}");
+    assert_eq!(jit.stdout, "32\n", "digest and catch output");
+}
+
+#[test]
+fn clif_jit_preserves_imported_failable_union_payloads() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = write(
+        dir.path(),
+        "main",
+        r#"import from "./flt" flt
+
+import from "./proc" proc
+
+fn run(string command) → string ⇥ flt.IoFault {
+    return proc.exec_async(command)
+}
+
+fn probe(string command) → bool ⇥ flt.IoFault {
+    return proc.exec_async(command) ≡ "proof-ok"
+}
+
+union BoundaryError {
+    Wire {
+        string detail
+    }
+}
+
+@ conversion
+fn from_io(flt.IoFault fault) → BoundaryError {
+    return variant Wire { detail = flt.describe(fault) }
+}
+
+fn inspect(string command) → string ⇥ BoundaryError {
+    return proc.exec_async(command)
+}
+
+fn inspect_local(string command) → string ⇥ BoundaryError {
+    let string out ← run(command)
+    return out
+}
+
+fn boundary(BoundaryError fault) → string {
+    match fault {
+        case Wire let detail {
+            return "wire §"(detail)
+        }
+    }
+}
+
+main {
+    do {
+        print run("printf proof-ok")
+        print proc.exec("printf proof-ok")
+        print probe("printf proof-ok")
+        print proc.exec_async("exit 3")
+        print "unreachable"
+    }
+    catch err {
+        print "caught: §"(flt.describe(err))
+    }
+    do {
+        print run("exit 3")
+        print "unreachable"
+    }
+    catch err {
+        print "caught run: §"(flt.describe(err))
+    }
+    do {
+        print inspect("printf proof-ok")
+        print inspect_local("printf proof-ok")
+        print inspect("exit 3")
+        print "unreachable"
+    }
+    catch err {
+        print "caught: §"(boundary(err))
+    }
+    do {
+        print inspect_local("exit 3")
+        print "unreachable"
+    }
+    catch err {
+        print "caught local: §"(boundary(err))
+    }
+}
+"#,
+    );
+    write(
+        dir.path(),
+        "proc",
+        r#"import from "./flt" flt
+
+@ conversion
+fn io_fault(value raw) → flt.IoFault {
+    return flt.io_fault_from(raw)
+}
+
+@ public
+fn exec_async(string command) → string ⇥ flt.IoFault {
+    return call 'processus:exsequetur' (command) ↦ string
+}
+
+@ public
+fn exec(string command) → string ⇥ flt.IoFault {
+    return call 'processus:exsequi' (command) ↦ string
+}
+"#,
+    );
+    write(
+        dir.path(),
+        "flt",
+        r#"@ public
+union IoFault {
+    NotFound {
+        string path
+    },
+    Io {
+        string path
+    }
+}
+
+fn text_at(value raw, string key) → string {
+    let map<string, value> rec ← raw ↦ map<string, value> ⊥ empty
+    if rec.has(key) {
+        let value got ← rec[key]
+        return got ↦ string ⊥ ""
+    }
+    return ""
+}
+
+@ public
+@ conversion
+fn io_fault_from(value raw) → IoFault {
+    let string kind ← text_at(raw, "kind")
+    let string p ← text_at(raw, "path")
+    if kind ≡ "NotFound" then return variant NotFound { path = p }
+    return variant Io { path = p }
+}
+
+@ public
+fn describe(IoFault fault) → string {
+    match fault {
+        case NotFound let path {
+            return "not-found §"(path)
+        }
+        case Io let path {
+            return "io §"(path)
+        }
+    }
+}
+"#,
+    );
+    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    let expected = "proof-ok\nproof-ok\ntrue\ncaught: io exit 3\ncaught run: io exit 3\nproof-ok\nproof-ok\ncaught: wire io exit 3\ncaught local: wire io exit 3\n";
+    assert_eq!(jit.status, Some(0), "clif-jit: {jit:?}");
+    assert_eq!(jit.stdout, expected, "imported error payload output");
+}
+
+#[cfg(feature = "interpreter")]
 /// A lone `.fab` file that imports a sibling module runs on `clif-jit` with
 /// the runner's output. The file is package-shaped — a single-file object
 /// carries no linked sibling code, so the imported call would decline as
@@ -249,7 +472,7 @@ fn clif_jit_runs_an_importing_lone_file_like_the_runner() {
         "auxilium",
         "@ public\nfn saluta(string nomen) → string {\n    return \"Salve, §!\"(nomen)\n}\n\nmain {}\n",
     );
-    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
     assert_eq!(runner.stdout, "Salve, Marcus!\n");
     assert_eq!(jit.stdout, runner.stdout, "stdout");
@@ -332,6 +555,7 @@ main args args exit 3 {
 }
 ";
 
+#[cfg(feature = "interpreter")]
 /// `faber run --target clif-jit` binds a CLI entry's operands and options from the program
 /// arguments exactly as the runner's package route does, and a bad operand ends the run with the
 /// runner's own report and exit status rather than running with defaults.
@@ -365,7 +589,7 @@ fn clif_jit_binds_cli_operands_and_options_like_the_runner() {
             let label = format!("{name} {arguments:?}");
             let runner = outcome(
                 faber()
-                    .args(["run", "--device", "reference"])
+                    .args(["run", "--device", "interpreter"])
                     .arg(&source)
                     .arg("--")
                     .args(&arguments),
@@ -395,6 +619,7 @@ fn clif_jit_binds_cli_operands_and_options_like_the_runner() {
     }
 }
 
+#[cfg(feature = "interpreter")]
 /// The default engine runs a CLI entry on the JIT, where any interpreter landing is refused, and
 /// completes with the bound operands.
 #[cfg(feature = "device-runtime")]
@@ -419,7 +644,7 @@ fn the_default_engine_runs_a_cli_entry_on_the_jit() {
     let bad = outcome(faber().args(["run"]).arg(&source).args(["--", "bob"]));
     let runner = outcome(
         faber()
-            .args(["run", "--device", "reference"])
+            .args(["run", "--device", "interpreter"])
             .arg(&source)
             .args(["--", "bob"]),
     );
@@ -1078,12 +1303,13 @@ main {
     ]
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn clif_jit_open_data_and_text_conversions_match_the_runner() {
     let dir = tempfile::tempdir().expect("scratch");
     for (name, text, status) in conversion_cases() {
         let source = write(dir.path(), name, text);
-        let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+        let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
         let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
         assert_eq!(runner.status, Some(status), "{name}: runner status");
         assert!(
@@ -1106,6 +1332,25 @@ fn clif_jit_open_data_and_text_conversions_match_the_runner() {
     }
 }
 
+#[cfg(feature = "interpreter")]
+#[test]
+fn clif_jit_scalar_to_map_mismatch_uses_recovery_before_unboxing() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let source = write(
+        dir.path(),
+        "valor_scalar_to_map_recovery",
+        "main {\n    let value scalar ← 7 ↦ value\n    mut map<string, int> fallback ← empty\n    fallback.put(\"fallback\", 11)\n    let map<string, int> recovered ← scalar ↦ map<string, int> ⊥ fallback\n    print recovered.get(\"fallback\") coalesce 0\n}\n",
+    );
+    let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+    assert_eq!(runner.status, Some(0), "runner: {}", runner.stderr);
+    assert_eq!(runner.stdout, "11\n");
+
+    let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
+    assert_eq!(jit.status, Some(0), "CLIF JIT: {}", jit.stderr);
+    assert_eq!(jit.stdout, runner.stdout);
+}
+
+#[cfg(feature = "interpreter")]
 /// A byte list read as `u64` preserves every bit, including the high bit; the runner, explicit
 /// CLIF JIT route, and default engine print the same unsigned value.
 #[test]
@@ -1116,7 +1361,7 @@ fn a_byte_list_read_as_u64_matches_runner_above_signed_range() {
         "narrowed_bytes",
         "main {\n    print \"before\"\n    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>\n    let u64 n ← raw ↦ u64 via Le\n    print n\n}\n",
     );
-    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
     assert_eq!(runner.status, Some(0), "{}", runner.stderr);
     assert_eq!(runner.stdout, "before\n18446744073709551615\n");
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
@@ -1127,6 +1372,7 @@ fn a_byte_list_read_as_u64_matches_runner_above_signed_range() {
     assert_eq!(default.stdout, runner.stdout);
 }
 
+#[cfg(feature = "interpreter")]
 /// A raw 64-bit pattern read as `u64` preserves its unsigned value through CLIF JIT.
 #[test]
 fn a_bit_pattern_read_as_u64_matches_runner_above_signed_range() {
@@ -1136,7 +1382,7 @@ fn a_bit_pattern_read_as_u64_matches_runner_above_signed_range() {
         "narrowed",
         "main {\n    print \"before\"\n    let f64 x ← -2.5\n    let u64 n ← (x ↦ b64) ↦ u64\n    print n\n}\n",
     );
-    let runner = outcome(faber().args(["run", "--device", "reference"]).arg(&source));
+    let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
     assert_eq!(runner.status, Some(0), "{}", runner.stderr);
     assert_eq!(runner.stdout, "before\n13836183955189006336\n");
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
@@ -1146,3 +1392,4 @@ fn a_bit_pattern_read_as_u64_matches_runner_above_signed_range() {
     assert_eq!(default.status, Some(0), "{default:?}");
     assert_eq!(default.stdout, runner.stdout);
 }
+

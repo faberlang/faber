@@ -502,6 +502,25 @@ fn device_program_composed_body_materializes_four_generic_children() {
     )
     .expect("the composed MLP body materializes through the generic path");
 
+    let mut observations = Vec::new();
+    let (observed, observed_semantics, _) = super::build_device_program_with_options_and_observer(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+        &super::DeviceProgramBuildOptions::default(),
+        Some(&mut |id, elapsed| observations.push((id, elapsed))),
+    )
+    .expect("observing construction preserves admission");
+    assert_eq!(observed, program, "observation must not change the image");
+    assert_eq!(observed_semantics, semantics);
+    assert_eq!(observations.len(), 1, "one source kernel, not four units");
+    assert_eq!(observations[0].0, MirFunctionId(0));
+    assert!(!observations[0].1.is_zero());
+
     // Four children with deterministic entries and plans by position: the
     // gate matmul, the up matmul, the elementwise SiLU join, the down matmul.
     assert_eq!(program.kernels.len(), 4);
@@ -709,6 +728,86 @@ fn constructor_decomposes_multi_recipe_body_into_subchain_kernels() {
     program
         .validate_with_semantics(&semantics)
         .expect("the decomposed program passes the shared semantic gate");
+}
+
+/// Each kernel's emission is the body, signature and subchain types it was
+/// emitted from: for a decomposed function, the subchain's own synthetic body
+/// (one recipe statement) and a signature whose resources are the kernel's
+/// own bindings, in kernel order.
+#[test]
+fn constructor_returns_each_kernels_emission_in_kernel_order() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let x8 = rank2_tensor_ty(&mut types, [2, 8]);
+    let w8 = rank2_tensor_ty(&mut types, [8, 2]);
+    let m2 = rank2_tensor_ty(&mut types, [2, 2]);
+    let function = device_function(
+        1,
+        &mut interner,
+        "mixio",
+        &[(0, "x", x8), (1, "w", w8), (2, "m", m2), (3, "s", m2)],
+        &[0, 1],
+        vec![
+            collection_statement(MirCollectionOp::TensorMatMul, &[0, 1], 2, m2),
+            collection_statement(MirCollectionOp::TensorSoftmax, &[2], 3, m2),
+        ],
+        Some(MirOperand::Place(MirPlace::local(MirLocalId(3)))),
+        Vec::new(),
+        m2,
+        true,
+    );
+    let validated = validated(&types, vec![function]);
+    let (program, _, _, emissions) = crate::device_program::build_device_program_with_emissions(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        None,
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+        &crate::device_program::DeviceProgramBuildOptions::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(emissions.len(), program.kernels.len());
+    for (kernel, emission) in program.kernels.iter().zip(&emissions) {
+        // A subchain carries the decomposition's types.
+        assert!(emission.types.is_some(), "{}", kernel.entry);
+        // The signature's storage bindings are the kernel's resources.
+        let mut bindings: Vec<u32> = std::iter::once(&emission.signature.input)
+            .chain(&emission.signature.extra_inputs)
+            .chain(std::iter::once(&emission.signature.output))
+            .chain(&emission.signature.extra_outputs)
+            .filter(|r| r.kind == crate::abi::MirKernelResourceKind::StorageBuffer)
+            .map(|r| r.binding)
+            .collect();
+        bindings.sort_unstable();
+        let mut resources: Vec<u32> = kernel.resources.iter().map(|r| r.binding.binding).collect();
+        resources.sort_unstable();
+        assert_eq!(bindings, resources, "{}", kernel.entry);
+    }
+    let softmax = program
+        .kernels
+        .iter()
+        .position(|kernel| kernel.entry == "k1__1")
+        .unwrap();
+    let body = &emissions[softmax].function;
+    let collections: Vec<_> = body
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| match &statement.kind {
+            MirStatementKind::RuntimeCall { call, .. } => Some(call.intrinsic.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        collections,
+        vec![crate::MirIntrinsic::Collection(
+            MirCollectionOp::TensorSoftmax
+        )],
+        "the softmax subchain's own body"
+    );
 }
 
 /// A runtime-shaped elementwise tail: two matmuls (`m = a · b`, `n = a · c`)
@@ -3876,4 +3975,88 @@ fn a_back_edge_over_a_long_chain_closes_the_exact_cycle() {
         cycle_from(cycle_launch(0), &dependents, &mut visited, &mut path).unwrap_or_default();
     let expected: Vec<LaunchId> = (CYCLE_START..LENGTH).map(cycle_launch).collect();
     assert_eq!(cycle, expected);
+}
+
+/// A source local keeps one program buffer across the units of its function,
+/// even when the first unit reached that buffer through another function's
+/// same-named slot. The parameter `w` has no name, so its slot name is the
+/// binding-based fallback: `input_1` in the first unit and `input_0` in the
+/// second. The second function's first unit joins the first function's
+/// `input_1` buffer by name; its second unit asks for `input_0`, which no
+/// buffer carries, and must still resolve to the buffer its local is bound to
+/// rather than mint a fresh one that no earlier unit produces.
+#[test]
+fn a_local_joined_by_name_keeps_one_buffer_across_its_function_units() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let square = rank2_tensor_ty(&mut types, [2, 2]);
+    let function_with_unnamed_w = |id: u32, interner: &mut Interner| {
+        let mut function = device_function(
+            id,
+            interner,
+            "twice",
+            &[
+                (0, "x", square),
+                (1, "w", square),
+                (2, "c", square),
+                (3, "e", square),
+            ],
+            &[0, 1],
+            vec![
+                collection_statement(MirCollectionOp::TensorMatMul, &[0, 1], 2, square),
+                collection_statement(MirCollectionOp::TensorMatMul, &[1, 2], 3, square),
+            ],
+            Some(MirOperand::Place(MirPlace::local(MirLocalId(3)))),
+            Vec::new(),
+            square,
+            true,
+        );
+        function.params[1].name = None;
+        function.locals[1].name = None;
+        function
+    };
+    let first = function_with_unnamed_w(1, &mut interner);
+    let second = function_with_unnamed_w(2, &mut interner);
+    let validated = validated(&types, vec![first, second]);
+    let facts = DeviceTrainingFacts {
+        step_count: 1,
+        ..DeviceTrainingFacts::default()
+    };
+
+    let (program, semantics, _) = build_device_program(
+        &validated,
+        &interner,
+        &MirCompanionMap::default(),
+        Some(&facts),
+        DeviceProgramLifetime::SingleRun,
+        0,
+        &fixture_metadata(&validated.program().functions),
+    )
+    .expect("two decomposed functions build");
+
+    for function in [MirFunctionId(1), MirFunctionId(2)] {
+        let w_buffers: BTreeSet<BufferId> = program
+            .kernels
+            .iter()
+            .filter(|kernel| kernel.function == function)
+            .flat_map(|kernel| {
+                kernel
+                    .resources
+                    .iter()
+                    .filter(|resource| {
+                        resource.access == MirKernelResourceAccess::Read
+                            && resource.buffer.name.starts_with("input_")
+                    })
+                    .map(|resource| resource.buffer.id)
+            })
+            .collect();
+        assert_eq!(
+            w_buffers.len(),
+            1,
+            "function {function:?}: the unnamed `w` is one buffer in both units: {w_buffers:?}"
+        );
+    }
+    program
+        .validate_with_semantics(&semantics)
+        .expect("the program passes the shared semantic gate");
 }

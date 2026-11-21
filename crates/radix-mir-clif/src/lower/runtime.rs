@@ -1,8 +1,8 @@
 //! Small runtime intrinsics: assert, duplicate, cede, abort, and result definition.
 
 use super::{
-    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirPlace, MirRuntimeCall, Rep, TrapCode,
-    Value, abi, types,
+    Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirPlace, MirRuntimeCall,
+    Rep, TrapCode, Value, abi, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -12,8 +12,30 @@ impl FunctionLower<'_, '_> {
         if let Some(error) = self.pending_shape_error.take() {
             let zero = self.builder.ins().iconst(types::I64, 0);
             let failed = self.builder.ins().icmp(IntCC::NotEqual, error, zero);
-            self.trap_if(failed, "tensor runtime shape check failed")?;
+            let failing = self.builder.create_block();
+            self.builder.set_cold_block(failing);
+            let next = self.builder.create_block();
+            self.builder.ins().brif(failed, failing, &[], next, &[]);
+            self.builder.switch_to_block(failing);
+            self.trap_with_text(error)?;
+            self.builder.switch_to_block(next);
         }
+        Ok(())
+    }
+
+    /// End the program with `error`, a bridge-created text handle, as the trap message. The
+    /// current block is terminated.
+    pub(super) fn trap_with_text(&mut self, error: Value) -> Lowered<()> {
+        let length = self
+            .builder
+            .ins()
+            .load(types::I64, MemFlagsData::new(), error, 0);
+        let bytes = self.builder.ins().iadd_imm_s(
+            error,
+            i64::try_from(abi::TEXT_HEADER).expect("text header fits an immediate"),
+        );
+        self.call_runtime(&abi::TRAP, &[bytes, length])?;
+        self.builder.ins().trap(TrapCode::unwrap_user(1));
         Ok(())
     }
 }
@@ -59,7 +81,10 @@ impl FunctionLower<'_, '_> {
             // A copied tensor is independent storage: a plain handle copy would
             // alias every element write through the other name.
             self.call_runtime(&abi::device::TENSOR_DUPLICATE, &[value])?
-        } else if matches!(rep, Rep::List | Rep::Record | Rep::Map | Rep::Set) {
+        } else if matches!(
+            rep,
+            Rep::List | Rep::Record | Rep::Map | Rep::Set | Rep::Opt
+        ) {
             let tag = self
                 .builder
                 .ins()
@@ -99,6 +124,13 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
+    /// Emit a record abort followed by a terminal trap if the runtime unexpectedly returns.
+    pub(super) fn abort_with_record(&mut self, record: Value) -> Lowered<()> {
+        self.call_runtime(&abi::ABORT_RECORD, &[record])?;
+        self.builder.ins().trap(TrapCode::unwrap_user(1));
+        Ok(())
+    }
+
     /// Whole matching-carrier destination required; `None` leaves storage unchanged.
     pub(super) fn define_result(
         &mut self,
@@ -111,6 +143,15 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("result representation mismatch"));
         }
         if let Some(value) = value {
+            // Integer runtime ABIs return I64 unless they explicitly supply both halves.
+            // Collection sums can retain an exact I128 destination; adapt the carrier at
+            // that boundary without changing the reduction or narrowing a wide result.
+            let value =
+                if rep == Rep::Int && self.wide_slots.contains(&Self::base_slot(destination)) {
+                    self.widen(value)
+                } else {
+                    value
+                };
             self.define_slot(variable, value);
         }
         Ok(())

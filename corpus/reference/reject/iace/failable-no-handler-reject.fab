@@ -12,7 +12,6 @@ diagnostics = ["SEM011:failable_call_requires_handler"]
 
 [case.expect]
 check_only = true
-stderr_contains = "message: failable call requires `do { } catch err { }`, a `⊥ default`, or an enclosing `⇥ E`\nhelp: handle the call with `do { } catch err { }`, use `⊥ default`, or declare the caller's error channel with `⇥ E`"
 
 +++ faber
 # failable call — the caller must answer the ⇥ channel

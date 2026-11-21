@@ -200,7 +200,7 @@ pub struct Cli {
     pub eval_source: Option<String>,
 
     /// Device for command-string evaluation. Command strings run only on the MIR interpreter,
-    /// so `reference` is required; anything else is refused (`ENGINE001`).
+    /// so `interpreter` is required; anything else is refused (`ENGINE001`).
     #[arg(long, value_enum, value_name = "DEVICE", requires = "eval_source")]
     pub device: Option<DeviceChoice>,
 
@@ -278,10 +278,10 @@ pub enum Command {
     /// Execute prepared device entries as a worker using an explicit membership configuration
     Worker(WorkerArgs),
 
-    /// Interactive runner REPL (accumulating cells, re-lowers each line); requires `--device reference`
+    /// Interactive runner REPL (accumulating cells, re-lowers each line); requires `--device interpreter`
     Repl(ReplArgs),
 
-    /// Run test cases on the MIR runner (no Cargo / rustc on the package); requires `--device reference`
+    /// Run test cases on the Cranelift JIT (no Cargo / rustc on the package)
     Test(TestArgs),
 
     /// Internal FMIR image runner used by generated executable bundles
@@ -427,7 +427,7 @@ pub(crate) fn build_installs_embedded_library_fallback(args: &BuildArgs) -> bool
 /// to the embedded home itself.
 ///
 /// The target is what `cmd_build` resolves: the explicit `--target` flag,
-/// else the manifest `[build] target`, else the Rust default. A manifest
+/// else the manifest's declared `[build] target`, else the Cranelift (`clif`) default. A manifest
 /// that cannot be read here is resolved again (and reported) by the command
 /// itself; this predicate only decides the fallback, so it treats the error
 /// as "no manifest target".
@@ -436,11 +436,11 @@ fn build_runs_a_single_file_lane(args: &BuildArgs) -> bool {
     let path = std::path::Path::new(&args.input);
     let target = match args.target {
         Some(target) => target.to_radix(),
-        None => faber_cli::package::manifest_build_target_for_input(path)
+        None => faber_cli::package::manifest_declared_build_target(path)
             .ok()
             .flatten()
             // The same default `faber build` applies when no target is named.
-            .unwrap_or_else(|| FaberCliTarget::HirRust.to_radix()),
+            .unwrap_or_else(|| FaberCliTarget::MirClif.to_radix()),
     };
     !faber_cli::package::use_package_compiler(target, path, args.package)
 }
@@ -469,6 +469,15 @@ pub enum DebugCommand {
     CliIr(InputArgs),
     /// Print the host ABI contract emitted by this Faber compiler
     Abi(AbiArgs),
+    /// Dump device KIR and target text
+    DeviceKernels(DeviceKernelsArgs),
+}
+
+/// Device compiler inspection; never opens a runtime or executes user code.
+#[derive(clap::Args, Debug)]
+pub struct DeviceKernelsArgs {
+    /// Source file or package to inspect.
+    pub input: PathBuf,
 }
 
 /// Parsed `debug abi` command payload.
@@ -669,7 +678,7 @@ pub struct FieldModifierCodemodArgs {
 
 /// File/package build policy and output destination.
 ///
-/// The handler resolves the effective target from the flag, manifest, or Rust default, checks
+/// The handler resolves the effective target from the flag, manifest, or Cranelift default, checks
 /// compiled-in support, and selects a package or single-file route. Artifact writing, optional
 /// formatter/linter calls, and any target toolchain processes belong to that route. None occurs
 /// during parsing; `package` requests routing rather than certifying a valid package.
@@ -683,7 +692,7 @@ pub struct BuildArgs {
     #[arg(long)]
     pub no_diagnostics: bool,
 
-    /// Output target; `None` uses the manifest's target when declared, otherwise `rust`.
+    /// Output target; `None` uses the manifest's target when declared, otherwise `clif` (a native executable, no Rust toolchain).
     /// This selection does not establish backend availability.
     #[arg(short = 't', long = "target", value_enum)]
     pub target: Option<FaberCliTarget>,
@@ -792,8 +801,8 @@ pub struct CorpusArgs {
     /// expected output is read from the input's own sections (`+++ text stdout`, ...)
     pub input: PathBuf,
 
-    /// Target to verify (runner, rust, or a target named in corpus.toml)
-    #[arg(long, default_value = "runner")]
+    /// Target to verify (clif-jit, interpreter, rust, or a target named in corpus.toml)
+    #[arg(long, default_value = "clif-jit")]
     pub target: String,
 
     /// Only run suite cases whose id contains this substring. Selectors
@@ -972,7 +981,7 @@ pub struct CheckArgs {
 
     /// Report stored eligibility for every callable and advise where the
     /// package's kernels run serialized on this device
-    /// (`cpu`, `metal` or `cuda`): a single-lane kernel, a kernel the device
+    /// (`cpu`, `metal`, `cuda` or `amd`): a single-lane kernel, a kernel the device
     /// runs as one sequential call, a kernel it cannot place, and with
     /// `--partitions` a kernel that will not split across the partitions.
     /// With `--device cuda --partitions N` (N above 1) it also prints the
@@ -1087,7 +1096,7 @@ pub struct ExplainArgs {
 /// The handler accumulates source cells and re-lowers them for evaluation after each input line.
 #[derive(clap::Args, Debug)]
 pub struct ReplArgs {
-    /// Device for the REPL. The REPL runs only on the MIR interpreter, so `reference` is
+    /// Device for the REPL. The REPL runs only on the MIR interpreter, so `interpreter` is
     /// required; anything else is refused (`ENGINE001`).
     #[arg(long, value_enum, value_name = "DEVICE")]
     pub device: Option<DeviceChoice>,
@@ -1103,8 +1112,8 @@ pub struct ReplArgs {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
 pub enum RunTarget {
     /// Retired spelling retained only to provide a clear migration error.
-    #[value(name = "runner", hide = true)]
-    Runner,
+    #[value(name = "interpreter", hide = true)]
+    Interpreter,
     /// Build and run the package as a Python program.
     #[value(name = "python")]
     Python,
@@ -1120,9 +1129,6 @@ pub enum RunTarget {
     /// Build the package as a Go module and run the built program.
     #[value(name = "go")]
     Go,
-    /// Build the package as a native LLVM program and run the built program.
-    #[value(name = "llvm-host")]
-    LlvmHost,
     /// Compile the package to native code in memory (Cranelift JIT) and run it
     /// in this process: no object file, no linker, nothing else installed.
     #[value(name = "clif-jit")]
@@ -1137,7 +1143,7 @@ pub enum RunTarget {
 /// program execution; traps or nonzero exits after execution starts are never retried.
 ///
 /// An explicit `clif-jit` target requires the JIT rather than falling back. Other targets build
-/// and launch their package product. `--device reference` selects the MIR runner; other device
+/// and launch their package product. `--device interpreter` selects the MIR runner; other device
 /// selections apply to kernel programs, while kernel-free programs use the ordinary host route.
 /// Parseable engine names do not establish compiled-in support. `commands/run.rs` owns source
 /// discovery, locale/device policy, program arguments and streams, statistics writes, and process
@@ -1166,7 +1172,7 @@ pub struct RunArgs {
     pub library: LibraryHomeArgs,
 
     /// Explicit execution engine; `None` runs on the Cranelift JIT, refusing (never interpreting) a
-    /// program it declines. Only `--device reference` runs a program on the MIR interpreter.
+    /// program it declines. Only `--device interpreter` runs a program on the MIR interpreter.
     #[arg(long = "target", short = 't', value_enum, value_name = "TARGET")]
     pub target: Option<RunTarget>,
 
@@ -1178,26 +1184,31 @@ pub struct RunArgs {
     #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
     pub diagnostics_locale: Option<String>,
 
-    /// Device selection for programs with kernels: `auto`, `reference`,
-    /// `cpu`, `metal`, or `cuda`. When omitted, the manifest `[device] device`
+    /// Device selection for programs with kernels: `auto`, `interpreter`,
+    /// `cpu`, `metal`, `cuda`, or `amd`. When omitted, the manifest `[device] device`
     /// wins; otherwise the default `auto` applies. Precedence: CLI > manifest
     /// > `auto`. An explicit device request for a kernel program never
     /// silently falls back: it fails closed before launch
     /// (`E_DEVICE_UNAVAILABLE` when this machine has no runtime for it,
     /// `E_DEVICE_NONE_ADMITTED` when the runtime finds no usable device).
-    /// Kernel-free programs do not open a device: `reference` uses the MIR
-    /// runner; explicit `cpu`, `metal`, or `cuda` selections use the ordinary
+    /// Kernel-free programs do not open a device: `interpreter` uses the MIR
+    /// runner; explicit `cpu`, `metal`, `cuda`, or `amd` selections use the ordinary
     /// default host engine. `auto` retains its automatic device policy.
-    /// `reference` on a program with kernels is plain sequential code on the
+    /// `interpreter` on a program with kernels is plain sequential code on the
     /// MIR runner, the oracle device results are checked against: it lowers
     /// `@ kernel` functions as ordinary functions and runs them single-threaded.
     /// `cpu` runs kernels through the same device session as `metal` and
     /// `cuda`, using `--threads` workers shared across `--partitions` logical
     /// partitions. `auto` never picks `cpu`, and without an explicit
-    /// `reference` or `cpu` a program that calls a kernel on a machine with no
-    /// GPU is refused. `metal` and `cuda` run kernels in process: Metal on
+    /// `interpreter` or `cpu` a program that calls a kernel on a machine with no
+    /// GPU is refused. `metal`, `cuda` and `amd` run kernels in process: Metal on
     /// Apple GPUs, CUDA through the NVIDIA driver with a PTX image built at
-    /// run time (`clang` with the NVPTX target on `PATH`).
+    /// run time (`clang` with the NVPTX target on `PATH`), AMD through the HIP
+    /// runtime (`libamdhip64`, loaded at run time) with a gfx942 code object
+    /// built at run time (`clang` with the AMDGPU target and `ld.lld`). A kernel that
+    /// calls `exp`, `log`, `sin` or `cos` links the ROCm device libraries from
+    /// `[device] amd_device_libs`, else `ROCM_PATH`, else `/opt/rocm`. `amd` runs one
+    /// partition: `--partitions` above 1 is refused.
     #[arg(long = "device", value_enum, value_name = "DEVICE")]
     pub device: Option<DeviceChoice>,
 
@@ -1240,6 +1251,14 @@ pub struct RunArgs {
     #[arg(long)]
     pub safe: bool,
 
+    /// Make every kernel deterministic: bit-reproducible on one target, with
+    /// no floating-point contraction and each reduction in its defined
+    /// order. Without it a kernel is checked within the tolerance bound.
+    /// `[device] deterministic = true` in `faber.toml` sets it for the
+    /// package; no environment variable does.
+    #[arg(long)]
+    pub deterministic: bool,
+
     /// Emit diagnostic runner statistics after a package run.
     #[arg(long)]
     pub stats: bool,
@@ -1250,7 +1269,7 @@ pub struct RunArgs {
 
     /// Seed for the runner's map/set iteration-order shuffle; 0 turns it off;
     /// default is a random seed per run. The shuffle exists only on the MIR
-    /// interpreter, so it needs `--device reference` (refused otherwise)
+    /// interpreter, so it needs `--device interpreter` (refused otherwise)
     #[arg(long = "shuffle-seed", value_name = "N")]
     pub shuffle_seed: Option<u64>,
 
@@ -1314,9 +1333,9 @@ pub enum TestOutputFormat {
     Json,
 }
 
-/// Arguments for `faber test`, whose handler executes selected cases through MIR services.
+/// Arguments for `faber test`, whose handler runs each selected case on the Cranelift JIT.
 ///
-/// Package/source discovery, filtering, lowering, and runner/device effects occur in the handler;
+/// Package/source discovery, filtering, lowering, and execution effects occur in the handler;
 /// this grammar does not launch Cargo or rustc on the tested package. Empty selection options add
 /// no constraint. Clap rejects zero timeouts and `ignored`/`include_ignored` together, but other
 /// unsupported harness options are refused later by the runner adapter.
@@ -1344,11 +1363,12 @@ pub struct TestArgs {
     #[arg(long = "diagnostics-locale", value_name = "LOCALE")]
     pub diagnostics_locale: Option<String>,
 
-    /// Device selection. Every test runs on the MIR interpreter, so executing
-    /// tests requires `--device reference` on the command line: kernels then
-    /// run in host form, in sequence, on the MIR runner (the oracle). Without
-    /// it, or with any other device, the run is refused (`ENGINE001`) before a
-    /// test runs; `--list` executes nothing and needs no device.
+    /// Device selection. Every case runs on the Cranelift JIT, in its own
+    /// process. `cpu` dispatches its kernels through a CPU device session, as
+    /// `faber run --device cpu` does; `auto` opens none and refuses a case that
+    /// reaches a kernel by name. `interpreter` and the GPU devices
+    /// are refused before a test runs; `--list` executes nothing and needs no
+    /// device.
     #[arg(long = "device", value_enum, value_name = "DEVICE")]
     pub device: Option<DeviceChoice>,
 
@@ -1440,11 +1460,11 @@ pub struct TestArgs {
     #[arg(long)]
     pub nocapture: bool,
 
-    /// Reserved (serial execution only; ignored by the runner)
+    /// Reserved (cases run serially; ignored)
     #[arg(long, value_name = "N")]
     pub test_threads: Option<usize>,
 
-    /// Not supported on the runner (exits with an error)
+    /// Not supported (exits with an error)
     #[arg(long, conflicts_with = "include_ignored")]
     pub ignored: bool,
 
@@ -1452,7 +1472,7 @@ pub struct TestArgs {
     #[arg(long, conflicts_with = "ignored")]
     pub include_ignored: bool,
 
-    /// Interpret a single `.fab` / `.proba` file without package analysis
+    /// Test a single `.fab` / `.proba` file without package analysis
     #[arg(long = "no-package")]
     pub no_package: bool,
 
@@ -1461,17 +1481,10 @@ pub struct TestArgs {
     pub allow_no_tests: bool,
 
     /// Wall-clock timeout (seconds) applied to every test case that has no
-    /// per-test `timeout` modifier. 0 is rejected fail-closed.
+    /// per-test `temporis` modifier; an overrun case is killed. 0 is rejected
+    /// fail-closed.
     #[arg(long = "test-timeout", value_name = "SECONDS", value_parser = parse_test_timeout_secs)]
     pub test_timeout: Option<u64>,
-
-    /// Emit diagnostic runner statistics after the test report.
-    #[arg(long)]
-    pub stats: bool,
-
-    /// Write diagnostic runner statistics to a JSON file.
-    #[arg(long = "stats-file", value_name = "PATH")]
-    pub stats_file: Option<PathBuf>,
 }
 
 /// Parse whole positive seconds for `--test-timeout`, with no I/O or duration conversion.

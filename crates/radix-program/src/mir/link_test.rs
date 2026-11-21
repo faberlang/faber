@@ -290,7 +290,7 @@ fn linker_allocates_distinct_const_sources_and_exposes_only_public_members() {
 fn linker_refusal_diagnostics_keep_issue_args_and_consumer_policy() {
     let unit = PathBuf::from("caller.fab");
     let mut diagnostics = Vec::new();
-    push_library_import_unsupported(
+    push_library_import_not_yet(
         &mut diagnostics,
         &unit,
         "provider:module",
@@ -308,7 +308,7 @@ fn linker_refusal_diagnostics_keep_issue_args_and_consumer_policy() {
     );
 
     let mut external_diagnostics = Vec::new();
-    push_library_import_unsupported(
+    push_library_import_not_yet(
         &mut external_diagnostics,
         &unit,
         "provider:module",

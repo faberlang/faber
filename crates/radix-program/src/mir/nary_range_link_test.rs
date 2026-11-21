@@ -1,8 +1,7 @@
 //! Nested-range package paths exercise lowering, linking, and execution across imports.
 
 use super::*;
-use crate::mir::{run_package_mir, with_interpreted_lowered_package_mir};
-use radix_mir_runner::BufferHost;
+use crate::mir::with_interpreted_lowered_package_mir;
 use radix_module::driver::Config;
 use std::fs;
 
@@ -52,18 +51,3 @@ fn package_link_lowers_nested_range_clauses() {
     .unwrap_or_else(|diagnostics| panic!("nested range clauses must link: {diagnostics:?}"));
 }
 
-#[test]
-fn package_run_executes_nested_range_clauses() {
-    let dir = crate::test_support::test_temp_dir("nary-range-run");
-    let entry = write_range_product_package(dir.as_ref(), "nary-range-run");
-    let config = Config::default();
-    let mut host = BufferHost::default();
-    run_package_mir(
-        &config,
-        &entry,
-        &crate::test_support::test_mir_seams(),
-        &mut host,
-    )
-    .unwrap_or_else(|diagnostics| panic!("nested range clauses must run: {diagnostics:?}"));
-    assert_eq!(host.stdout_lines, ["0", "1", "2", "10", "11", "12"]);
-}

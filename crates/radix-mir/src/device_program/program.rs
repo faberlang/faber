@@ -45,6 +45,37 @@ impl DeviceProgram {
         })
     }
 
+    /// The number of kernel units built from `function`: its decomposition's subchain count, or
+    /// one for a whole-function kernel. An emitter re-deriving the decomposition matches it
+    /// against this ([`crate::kernel_decomposition::decompose_kernel_function_matching`]).
+    #[must_use]
+    pub fn function_kernel_count(&self, function: crate::MirFunctionId) -> usize {
+        self.kernels
+            .iter()
+            .filter(|kernel| kernel.function == function)
+            .count()
+    }
+
+    /// Whether `function` is a product or row operation split from the computation around it
+    /// (`DeviceProgramBuildOptions::split_recipes`): it has more than one kernel unit, one of them
+    /// a recipe the whole-function plan would carry. Such a function is never emitted whole.
+    #[must_use]
+    pub fn function_splits_recipes(&self, function: crate::MirFunctionId) -> bool {
+        use crate::kernel_plan::CollectionKernelPlan as Plan;
+        self.function_kernel_count(function) > 1
+            && self.kernels.iter().any(|kernel| {
+                kernel.function == function
+                    && matches!(
+                        &kernel.plan,
+                        Plan::TiledMatMul(_)
+                            | Plan::RowSoftmax(_)
+                            | Plan::CausalMaskedSoftmax(_)
+                            | Plan::RmsNormalization(_)
+                            | Plan::LayerNormalization(_)
+                    )
+            })
+    }
+
     /// Create an empty assembly container with the caller's execution-lifetime regime.
     ///
     /// Kernels, launches, and results start empty. This is not yet a valid nonempty device program:

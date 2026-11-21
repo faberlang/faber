@@ -83,6 +83,18 @@ fn format_figura_at_precedence(
         IndexExpr::Literal(value) => (value.to_string(), 3),
         IndexExpr::Param(symbol) => (interner.resolve(*symbol).to_owned(), 3),
         IndexExpr::Runtime(source) => (format!("<runtime:{source:?}>"), 3),
+        IndexExpr::LengthRange {
+            min,
+            max,
+            inclusive,
+        } => {
+            let glyph = if *inclusive { "…" } else { "‥" };
+            let high = max.map_or_else(
+                || "∞".to_owned(),
+                |value| (if *inclusive { value } else { value + 1 }).to_string(),
+            );
+            (format!("{min} {glyph} {high}"), 3)
+        }
         IndexExpr::Affine { base, offset } => {
             let (base, _) = format_figura_at_precedence(*base, types, interner, 1);
             let text = match (*offset).cmp(&0) {

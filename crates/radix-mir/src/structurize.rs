@@ -119,6 +119,13 @@ pub enum StructurizeError {
     SharedTail { block: MirBlockId },
 }
 
+impl StructurizeError {
+    /// A valid terminator the structurizer has not implemented a structured form for yet.
+    fn not_yet_terminator(block: MirBlockId, kind: &'static str) -> Self {
+        Self::UnsupportedTerminator { block, kind }
+    }
+}
+
 // Internal missing-position sentinel; checked before using an edge target as a vector index.
 const NOT_FOUND: usize = usize::MAX;
 
@@ -256,10 +263,7 @@ impl Graph {
                 ..
             } => vec![*then_block, *else_block],
             other => {
-                return Err(StructurizeError::UnsupportedTerminator {
-                    block: block.id,
-                    kind: terminator_name(other),
-                });
+                return Err(StructurizeError::not_yet_terminator(block.id, terminator_name(other)));
             }
         };
         for target in targets {
@@ -614,10 +618,7 @@ impl Walker<'_> {
                 MirTerminatorKind::Goto(_) => at = self.graph.targets[at][0],
                 MirTerminatorKind::Branch { condition, .. } => {
                     let [then_at, else_at] = self.graph.targets[at][..] else {
-                        return Err(StructurizeError::UnsupportedTerminator {
-                            block: block.id,
-                            kind: terminator_name(&block.terminator.kind),
-                        });
+                        return Err(StructurizeError::not_yet_terminator(block.id, terminator_name(&block.terminator.kind)));
                     };
                     let join = self.join(then_at, else_at);
                     let arm_stop = join.or(stop);
@@ -645,10 +646,7 @@ impl Walker<'_> {
                     }
                 }
                 other => {
-                    return Err(StructurizeError::UnsupportedTerminator {
-                        block: block.id,
-                        kind: terminator_name(other),
-                    });
+                    return Err(StructurizeError::not_yet_terminator(block.id, terminator_name(other)));
                 }
             }
         }

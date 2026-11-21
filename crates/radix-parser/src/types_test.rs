@@ -293,6 +293,49 @@ fn parses_tensor_with_literal_and_infer_shape() {
 }
 
 #[test]
+fn parses_bare_length_ranges_only_in_tensor_shape_slots() {
+    let result = parse_ok_la("functio f<magnitudo R>(tensor<f32, [R, 1 … ∞]> value) → vacuum {}");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected function");
+    };
+    let TypeExprKind::Tensor(_, FiguraExpr::Tuple(dims)) = &func.params[0].ty.kind else {
+        panic!("expected tensor shape tuple");
+    };
+    assert!(matches!(dims[0], FiguraExpr::Var(_)));
+    let FiguraExpr::Range(range) = &dims[1] else {
+        panic!("expected bare length range");
+    };
+    assert!(!range.sized);
+
+    let rejected = parse_program_la("functio f(vector<f32, [1 … ∞]> value) → vacuum {}");
+    assert!(
+        rejected
+            .errors
+            .iter()
+            .any(|error| error.args.iter().any(|arg| {
+                arg.name == "issue" && arg.value == "figura_range_requires_tensor_shape"
+            })),
+        "expected named refusal outside a tensor shape: {:?}",
+        rejected.errors
+    );
+}
+
+#[test]
+fn parses_tensor_shape_length_range_through_width_sugar() {
+    let result = parse_ok_la("functio f(tf32[_, 1 ‥ 5] value) → vacuum {}");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected function");
+    };
+    let TypeExprKind::Tensor(_, FiguraExpr::Tuple(dims)) = &func.params[0].ty.kind else {
+        panic!("expected tensor sugar shape");
+    };
+    assert!(matches!(dims[0], FiguraExpr::Infer));
+    assert!(matches!(dims[1], FiguraExpr::Range(_)));
+}
+
+#[test]
 fn parses_affine_tensor_dimensions_with_division_precedence() {
     let result = parse_ok_la("functio f(tensor<f32, [N - 1, D / 2 + 3]> value) → vacuum {}");
     let program = result.program.as_ref().expect("program");

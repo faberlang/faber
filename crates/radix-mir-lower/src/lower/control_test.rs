@@ -45,10 +45,24 @@ fn lower_range_walk(
     binder_ty: Option<TypeId>,
     i64_edges: bool,
 ) -> FunctionBuilder<'_> {
+    lower_range_walk_for_role(types, start, end, step, kind, binder_ty, i64_edges, Some(MirDeviceRole::Kernel))
+}
+
+fn lower_range_walk_for_role(
+    types: &TypeTable,
+    start: u64,
+    end: u64,
+    step: Option<u64>,
+    kind: HirRangeKind,
+    binder_ty: Option<TypeId>,
+    i64_edges: bool,
+    device_role: Option<MirDeviceRole>,
+) -> FunctionBuilder<'_> {
     let numerus = types.primitive(Primitive::Numerus);
     let vacuum = types.primitive(Primitive::Vacuum);
 
     let mut builder = FunctionBuilder::new(types);
+    builder.device_role = device_role;
     builder.context = FunctionBuilderContext { range_guard_i64_edges: i64_edges, ..builder.context };
     let entry = builder.fresh_block(Span::default());
     builder.switch_to(entry);
@@ -657,6 +671,17 @@ fn range_increment_stops_before_out_of_bound() {
     assert_guarded_walk(&descending);
 }
 
+#[test]
+fn ordinary_host_ranges_keep_the_general_signed_stride_walk() {
+    let types = TypeTable::new();
+    let walk = lower_range_walk_for_role(&types, 0, 4, None, HirRangeKind::Exclusive, None, true, None);
+    let (_, _, stride) = advance_block(&walk);
+    assert!(
+        tests_stride_sign(&walk, stride),
+        "direction-only specialization stays with kernel walks"
+    );
+}
+
 /// An exclusive ascending unit walk admits only counters below its bound, so
 /// the next counter always fits the carrier: the add is plain, and the walk
 /// never tests its stride's sign.
@@ -1171,4 +1196,49 @@ fn range_increment_without_i64_edge_constants_walks_unguarded() {
     // one at the i64 edge).
     let walk = lower_range_walk(&types, 0, 4, None, HirRangeKind::Exclusive, None, false);
     assert_unguarded_walk(&walk);
+}
+
+/// Bodyless floating-point matrix reductions use the portable sequential fold:
+/// the `FilumReduce` runtime helper only accepts tensor sources.
+#[test]
+fn host_kernel_bodyless_matrix_sum_uses_sequential_fold() {
+    let mut types = TypeTable::new();
+    let fractus = types.primitive(Primitive::Fractus);
+    let rows = types.intern_index(IndexExpr::Literal(2));
+    let columns = types.intern_index(IndexExpr::Literal(3));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![rows, columns]));
+    let matrix = types.matrix_with_shape(fractus, shape);
+    let source_def = DefId(211);
+    let source = HirExpression {
+        id: HirId(212),
+        kind: HirExpressionKind::Path(source_def),
+        ty: Some(matrix),
+        span: Span::default(),
+    };
+    let result = HirExpression {
+        id: HirId(213),
+        kind: HirExpressionKind::Path(DefId(214)),
+        ty: Some(fractus),
+        span: Span::default(),
+    };
+    let mut builder = FunctionBuilder::new(&types);
+    builder.context.kernel_lowering = KernelLowering::Host;
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    builder.add_test_binding(source_def, MirType::semantic(matrix), false);
+
+    let lowered = builder.lower_reduction_expr(
+        radix_hir::HirReductionOp::Sum,
+        &source,
+        &[],
+        None,
+        None,
+        None,
+        None,
+        None,
+        &result,
+    );
+
+    assert!(lowered.is_some(), "matrix sum should lower through the sequential fold");
+    assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
 }

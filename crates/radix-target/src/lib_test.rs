@@ -22,7 +22,6 @@ fn universe_spelling(target: Target) -> &'static str {
         Target::HirFhir => "fhir",
         Target::MirWasm => "wasm-text",
         Target::MirLlvm => "llvm-text",
-        Target::MirLlvmHost => "llvm-host",
         Target::MirClif => "clif",
         Target::MirAmd => "amd",
         Target::MirMetal => "metal-text",
@@ -60,7 +59,6 @@ fn all_is_exactly_the_variant_set() {
         "fhir",
         "wasm-text",
         "llvm-text",
-        "llvm-host",
         "clif",
         "amd",
         "metal-text",
@@ -122,10 +120,8 @@ fn from_spelling_rejects_non_canonical_input() {
     }
 }
 
-/// Every target declares availability spellings, and the only spelling
-/// shared across targets is the deliberate LLVM family sharing between
-/// `MirLlvm` and `MirLlvmHost`. A duplicate inside one slice also fails:
-/// sharing is only legal between the two LLVM variants.
+/// Every target declares availability spellings, and no spelling is shared
+/// across targets.
 #[test]
 fn availability_spellings_cover_every_target() {
     let mut seen: Vec<(&'static str, Target)> = Vec::new();
@@ -137,14 +133,8 @@ fn availability_spellings_cover_every_target() {
         );
         for &spelling in spellings {
             for (existing, owner) in &seen {
-                if *existing != spelling {
-                    continue;
-                }
-                let llvm_share = *owner != *target
-                    && matches!(owner, Target::MirLlvm | Target::MirLlvmHost)
-                    && matches!(target, Target::MirLlvm | Target::MirLlvmHost);
                 assert!(
-                    llvm_share,
+                    *existing != spelling,
                     "spelling '{spelling}' is shared by {owner} and {target}"
                 );
             }
@@ -265,6 +255,32 @@ fn output_mode_variants_are_distinct() {
     assert_ne!(OutputMode::Application, OutputMode::Library);
 }
 
+#[test]
+fn list_window_support_matches_the_declared_target_routes() {
+    let capable: Vec<Target> = Target::ALL
+        .iter()
+        .copied()
+        .filter(|target| target.supports_list_windows())
+        .collect();
+    assert_eq!(
+        capable,
+        [
+            Target::MirStepper,
+            Target::HirRust,
+            Target::HirTypeScript,
+            Target::HirGo,
+            Target::HirSwift,
+            Target::HirPython,
+            Target::HirC,
+            Target::HirFaber,
+            Target::MirWasm,
+            Target::MirLlvm,
+            Target::MirClif,
+            Target::MirSexp,
+        ]
+    );
+}
+
 /// The CLI-entry capability is exactly Rust, TypeScript, Python, Go, Swift,
 /// C, wasm text, the CLIF object emitter, and the s-expression text emitter:
 /// the driver gate refuses every other target by name with
@@ -313,6 +329,12 @@ fn resource_identity_is_supported_only_on_owned_resource_execution_paths() {
 }
 
 #[test]
+fn clif_admits_ranged_integer_stores_and_list_carriers() {
+    assert!(Target::MirClif.lowers_ranged_list());
+    assert!(Target::MirClif.lowers_ranged_int());
+}
+
+#[test]
 fn import_words_name_source_languages_only() {
     assert_eq!(Target::from_import_word("python"), Some(Target::HirPython));
     assert_eq!(Target::from_import_word("ts"), Some(Target::HirTypeScript));
@@ -339,6 +361,14 @@ fn import_words_name_source_languages_only() {
     assert_eq!(Target::nearest_import_word("🦀"), Some("c"));
     assert_eq!(Target::nearest_import_word("zzzzzzzz"), None);
     assert_eq!(Target::nearest_import_word(&"x".repeat(100_000)), None);
+}
+
+#[test]
+fn ranged_integer_and_list_lowering_is_admitted_on_clif_execution() {
+    assert!(Target::MirClif.lowers_ranged_int());
+    assert!(Target::MirClif.lowers_ranged_list());
+    assert!(!Target::MirMetal.lowers_ranged_int());
+    assert!(!Target::MirMetal.lowers_ranged_list());
 }
 
 #[test]

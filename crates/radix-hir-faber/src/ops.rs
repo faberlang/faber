@@ -49,25 +49,37 @@ impl super::FaberCodegen<'_> {
             {
                 14
             }
+            // Authored math-prefix calls print as unary words (`sin x`),
+            // rather than as postfix method calls. HIR method names are the
+            // canonical intrinsic keys; localization only changes the word.
+            HirExpressionKind::MethodCall(_, name, type_args, args, _)
+                if type_args.is_empty()
+                    && args.is_empty()
+                    && self.glyph_ids.contains(&expr.id)
+                    && radix_lexer::MATH_PREFIX_KEYS.contains(&self.interner.resolve(*name)) =>
+            {
+                12
+            }
             HirExpressionKind::Assign(_, _) | HirExpressionKind::ConversioAssign { .. } => 1,
             // `⇇` sits between assignment and the ternary level: the target
             // and value are complete ternaries (parser locks it just above
             // assignment), so it shares the Si/Conversio level.
             //
-            // `reducta via … ex <source>`, `scan via … ex <source>`, and
-            // `ordinata via … ex <source>` end
-            // in an open tail (the source, then `vel <identity>`): a following
-            // operator or postfix member would be absorbed into that tail
-            // (`reduce via sum from a / 4.0` re-parses as a sum of `a / 4.0`).
-            // Parenthesize them as an operand of anything tighter than the
-            // ternary level.
+            // `scan via … ex <source>` and `ordinata via … ex <source>` end in
+            // an open tail (the source): a following operator or postfix
+            // member would be absorbed into that tail. Parenthesize them as an
+            // operand of anything tighter than the ternary level.
             HirExpressionKind::Si { .. }
             | HirExpressionKind::Conversio { .. }
             | HirExpressionKind::CallDefault { .. }
             | HirExpressionKind::CopyInto { .. }
-            | HirExpressionKind::Reduction { .. }
             | HirExpressionKind::Scan { .. }
             | HirExpressionKind::Sort { .. } => 2,
+            // A reduction's source is one operand or a written range, and a body
+            // or its clauses end it (ruling 2026-11-16), so an operator after it
+            // applies to its result: it is a bare operand. Only a postfix owner
+            // still groups it.
+            HirExpressionKind::Reduction { .. } => 13,
             HirExpressionKind::Binary(op, _, _) => self.binop_precedence(*op),
             // TypeCheck (`expr est <type>`) behaves like Is (precedence 4):
             // both are relational-style checks spelled with `est`.

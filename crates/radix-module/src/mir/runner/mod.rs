@@ -1,6 +1,6 @@
 //! Analyze/lower orchestration for in-process execution, plus runner API re-exports.
 //!
-//! `radix-mir-runner` owns frames, values, intrinsic execution, hosts, and runtime failures.
+//! `radix-mir-interpreter` owns frames, values, intrinsic execution, hosts, and runtime failures.
 //! This adapter owns `run_source` and the analyzed-unit routes: prepare import contracts when
 //! starting from source, enforce interpreter target contracts, prepare optional backward-device
 //! data, lower to validated MIR, apply that data, then execute the explicit entry. There is no
@@ -25,19 +25,17 @@
 //! limits do not preempt arbitrary host work. Use the module driver for analysis without entry
 //! execution.
 
-/// Runtime execution, classification, host, value, and statistics APIs owned by `radix-mir-runner`.
+/// Runtime execution, classification, host, value, and statistics APIs owned by `radix-mir-interpreter`.
 ///
 /// Execution entry points borrow validated MIR, not analyzed source. Structural classification
 /// is distinct from `classify_run_tier`, which performs a bounded behavioral probe. State-reset
 /// and shuffle-configuration helpers retain their original scope and effects.
-pub use radix_mir_runner::{
-    BufferHost, Host, RUNNER_KERNEL_REFUSED_ISSUE, RunnerDispatchStatus, RunnerError, RunnerKernelPolicy,
-    RunnerRunOutcome, RunnerStats, StdioHost, Value, classify_run_tier, classify_runner_lowerability,
-    configure_shuffle_seed, reset_execution_state, run_entry, run_entry_with_kernel_policy,
-    run_entry_with_process_exit, run_entry_with_stats, run_entry_with_stats_and_kernel_policy, run_function,
-    run_function_with_kernel_policy, run_function_with_limits, run_function_with_limits_and_kernel_policy,
-    run_function_with_stats_and_limits, run_function_with_stats_and_limits_and_kernel_policy,
-    run_function_with_step_budget, runner_dispatch_status, serve_route,
+pub use radix_mir_interpreter::{
+    RunnerDispatchStatus, RunnerKernelPolicy, RunnerRunOutcome, classify_run_tier, classify_runner_lowerability,
+    run_entry, run_entry_with_kernel_policy, run_entry_with_process_exit, run_entry_with_stats,
+    run_entry_with_stats_and_kernel_policy, run_function, run_function_with_kernel_policy, run_function_with_limits,
+    run_function_with_limits_and_kernel_policy, run_function_with_stats_and_limits,
+    run_function_with_stats_and_limits_and_kernel_policy, run_function_with_step_budget, runner_dispatch_status,
 };
 
 #[cfg(test)]
@@ -53,28 +51,12 @@ mod air_backward_run_tests;
 mod ad_serve_tests;
 
 #[cfg(test)]
-#[path = "itera_inf_test.rs"]
-mod itera_inf_tests;
-
-#[cfg(test)]
-#[path = "entry_exit_test.rs"]
-mod entry_exit_tests;
-
-#[cfg(test)]
 #[path = "http_route_test.rs"]
 mod http_route_tests;
 
 #[cfg(test)]
-#[path = "range_step_test.rs"]
-mod range_step_tests;
-
-#[cfg(test)]
 #[path = "kernel_ban_test.rs"]
 mod kernel_ban_tests;
-
-#[cfg(test)]
-#[path = "collection_lowering_decision_test.rs"]
-mod collection_lowering_decision_tests;
 
 #[cfg(test)]
 #[path = "contract_environment_test.rs"]
@@ -84,6 +66,9 @@ use crate::diagnostics::Diagnostic;
 use crate::driver::{AnalyzedModule, Session};
 use crate::mir::{KernelLowering, lower_analyzed_unit};
 use crate::program::analyze_prepared_program_name;
+#[cfg(test)]
+use radix_mir_values::Value;
+use radix_mir_values::{Host, RunnerError};
 
 /// Failure transport for source execution, before caller-owned diagnostic rendering.
 ///

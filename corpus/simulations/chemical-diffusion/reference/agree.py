@@ -102,7 +102,7 @@ def check_faber_vs_baseline() -> None:
     routes = {
         "rust-release": [str(RUST_RELEASE), *argv_tail],
         "runner-cpu-4": [str(FABER), "run", "--device", "cpu", "--threads", "4", str(SIM), "--", *argv_tail],
-        "runner-reference": [str(FABER), "run", "--device", "reference", str(SIM), "--", *argv_tail],
+        "runner-reference": [str(FABER), "run", "--device", "interpreter", str(SIM), "--", *argv_tail],
     }
     outputs = {}
     for label, argv in routes.items():
@@ -134,7 +134,7 @@ def check_smoke_oracle_bytes() -> None:
     print("== smoke +++ text stdout oracle, byte-exact per route ==")
     oracle = smoke_oracle()
     routes = {
-        "runner-reference": [str(FABER), "run", "--device", "reference", str(SMOKE)],
+        "runner-reference": [str(FABER), "run", "--device", "interpreter", str(SMOKE)],
         "runner-cpu-2": [str(FABER), "run", "--device", "cpu", "--threads", "2", str(SMOKE)],
         "rust-release": [str(RUST_RELEASE_SMOKE)],
     }

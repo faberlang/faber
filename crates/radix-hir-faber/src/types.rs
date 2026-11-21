@@ -1455,6 +1455,20 @@ impl super::FaberCodegen<'_> {
                     name
                 }
             }
+            HirRangeBound::Affine {
+                name,
+                lifted,
+                offset,
+            } => {
+                let name = self.symbol_to_string(*name);
+                let name = if *lifted {
+                    format!("size {name}")
+                } else {
+                    name
+                };
+                let sign = if *offset < 0 { "-" } else { "+" };
+                format!("{name} {sign} {}", offset.unsigned_abs())
+            }
         };
         let glyph = if range.inclusive { "…" } else { "‥" };
         // Keep range spacing consistent with expression positions.

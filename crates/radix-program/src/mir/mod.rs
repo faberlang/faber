@@ -50,10 +50,10 @@ pub(crate) mod link;
 pub(crate) mod lower;
 /// Source-backed artifact metadata, trusted output paths, and filesystem writes.
 pub(crate) mod manifest;
-#[cfg(feature = "runner")]
+#[cfg(feature = "mir-clif")]
 /// Linked scratch-function execution for deferred imported compile-time initializers.
 pub(crate) mod praefixum_link;
-#[cfg(all(test, feature = "runner"))]
+#[cfg(all(test, feature = "mir-clif"))]
 #[path = "praefixum_link_test.rs"]
 mod praefixum_link_test;
 /// Program-text symbol translation into the merged interner.
@@ -67,8 +67,6 @@ mod remap_test;
 #[cfg(test)]
 mod remap_sentinel_test;
 
-#[cfg(test)]
-mod json_import_test;
 /// Runtime name declaration and catalog recognition, not host capability probing.
 pub(crate) mod requirements;
 /// Public artifact builders and fail-closed image runner selection/admission.
@@ -162,10 +160,9 @@ use radix_mir_lower::lower::{
     MirRuntimeRecordField, MirRuntimeRecordValue, MirTensorEdgePolicyMetadata,
     MirTensorEdgePolicySelector, lower_analyzed_unit,
 };
-use radix_mir_runner::{
-    Host, RunnerError, RunnerKernelPolicy, RunnerStats, run_entry_with_process_exit,
-    run_entry_with_stats_and_kernel_policy,
-};
+#[cfg(feature = "interpreter")]
+use radix_mir_interpreter::{run_entry_with_process_exit, run_entry_with_stats_and_kernel_policy};
+use radix_mir_values::{Host, RunnerError, RunnerKernelPolicy, RunnerStats};
 use radix_module::cli::{
     CliCommand, CliDefault, CliExit, CliMode, CliOperand, CliOption, CliProgram, CliType,
 };
@@ -256,7 +253,7 @@ pub enum DeviceSelection {
     /// runner routes admit this only for images without a device section and refuse kernels.
     Auto,
     /// Explicit sequential host reference execution, never an implicit fallback from a GPU.
-    Reference,
+    Interpreter,
     /// Explicit CPU request. A product device session may use workers; these package runner
     /// routes execute sequentially and request host-form kernels when lowering source.
     Cpu,
@@ -264,20 +261,23 @@ pub enum DeviceSelection {
     Metal,
     /// Explicit CUDA request; runner-only routes reject it rather than silently use the CPU.
     Cuda,
+    /// Explicit AMD request; runner-only routes reject it rather than silently use the CPU.
+    Amd,
 }
 
 impl DeviceSelection {
-    /// Parse a selection from its stable spelling (`auto` / `reference` /
-    /// `cpu` / `metal` / `cuda`). Matching is exact and case-sensitive; an unknown or empty
+    /// Parse a selection from its stable spelling (`auto` / `interpreter` /
+    /// `cpu` / `metal` / `cuda` / `amd`). Matching is exact and case-sensitive; an unknown or empty
     /// spelling returns `None`, not `Auto`. No capability probe is performed.
     #[must_use]
     pub fn from_spelling(spelling: &str) -> Option<Self> {
         match spelling {
             "auto" => Some(Self::Auto),
-            "reference" => Some(Self::Reference),
+            "interpreter" => Some(Self::Interpreter),
             "cpu" => Some(Self::Cpu),
             "metal" => Some(Self::Metal),
             "cuda" => Some(Self::Cuda),
+            "amd" => Some(Self::Amd),
             _ => None,
         }
     }
@@ -288,10 +288,11 @@ impl DeviceSelection {
     pub const fn spelling(self) -> &'static str {
         match self {
             Self::Auto => "auto",
-            Self::Reference => "reference",
+            Self::Interpreter => "interpreter",
             Self::Cpu => "cpu",
             Self::Metal => "metal",
             Self::Cuda => "cuda",
+            Self::Amd => "amd",
         }
     }
 
@@ -303,8 +304,10 @@ impl DeviceSelection {
     #[must_use]
     pub const fn kernel_lowering(self) -> radix_types::KernelLowering {
         match self {
-            Self::Reference | Self::Cpu => radix_types::KernelLowering::Host,
-            Self::Auto | Self::Metal | Self::Cuda => radix_types::KernelLowering::Device,
+            Self::Interpreter | Self::Cpu => radix_types::KernelLowering::Host,
+            Self::Auto | Self::Metal | Self::Cuda | Self::Amd => {
+                radix_types::KernelLowering::Device
+            }
         }
     }
 
@@ -313,8 +316,8 @@ impl DeviceSelection {
     #[must_use]
     pub const fn kernel_policy(self) -> RunnerKernelPolicy {
         match self {
-            Self::Reference | Self::Cpu => RunnerKernelPolicy::Execute,
-            Self::Auto | Self::Metal | Self::Cuda => RunnerKernelPolicy::Refuse,
+            Self::Interpreter | Self::Cpu => RunnerKernelPolicy::Execute,
+            Self::Auto | Self::Metal | Self::Cuda | Self::Amd => RunnerKernelPolicy::Refuse,
         }
     }
 }
@@ -327,6 +330,8 @@ impl DeviceSelection {
 /// program or its context. Device fields are the product's manifest projection, not proof of a
 /// built device payload.
 pub struct PreparedPackageMir<'a> {
+    /// Wall nanoseconds in source package analysis. Reconstructed package routes report zero.
+    pub timing: MirPreparationTiming,
     /// Compilation authority from the effective config: explicit device declarations only, or
     /// additionally proved eligible functions. Independent of the requested execution backend.
     pub device_mode: radix_types::DeviceMode,
@@ -344,6 +349,10 @@ pub struct PreparedPackageMir<'a> {
     /// Runtime operand-binding metadata for image-style CLI planning; `None` on other plans or
     /// when no such CLI entry exists. Parsed source arguments may already be embedded in MIR.
     pub fmir_text_cli: Option<FmirTextCliSection>,
+    /// The entry's generated `--help` text for a native process entry; `None` when the entry is
+    /// not a single-command CLI. A native executable only recognizes a help request and prints
+    /// this text, since its arguments are not parsed at build time.
+    pub native_help: Option<String>,
     /// Named manifest inputs converted by the product to `f32` vectors; empty declares none.
     pub device_inputs: BTreeMap<String, Vec<f32>>,
     /// Declared device request, if any; `None` leaves selection to the consuming route's default.
@@ -356,6 +365,19 @@ pub struct PreparedPackageMir<'a> {
     pub device_declared: bool,
     /// Tie the carrier to the driver's callback lifetime without borrowing a specific arena.
     _marker: std::marker::PhantomData<&'a ()>,
+}
+
+/// Source package-analysis and subsequent MIR preparation wall clocks.
+///
+/// `package_analysis_ns` covers package analysis before linking. `mir_lowering_ns` covers
+/// qualification, CLI planning, linking, HIR-to-MIR lowering, and MIR validation. Reconstructed
+/// package routes have no source-analysis interval and report zero for that field.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MirPreparationTiming {
+    /// Source package analysis time, or zero for reconstructed package inputs.
+    pub package_analysis_ns: u64,
+    /// Qualification/linking/lowering/validation time following analysis.
+    pub mir_lowering_ns: u64,
 }
 
 /// Compiler-owned device policy projected by a product manifest reader.
@@ -500,6 +522,9 @@ struct CliPackagePlan {
     uses_cli_runtime: bool,
     /// Deferred operand schema for image-style planning, absent for parsed/check-only plans.
     fmir_text_cli: Option<FmirTextCliSection>,
+    /// The entry's generated `--help` text for a native process entry, rendered by the shared
+    /// help renderer; absent when the entry is not a single-command CLI.
+    native_help: Option<String>,
 }
 
 /// Select when CLI values become concrete, without conflating checking with empty runtime argv.
@@ -617,7 +642,7 @@ struct LibraryLinkTarget {
 impl FmirPackageImage {
     /// Resolve the stored selection, defaulting to auto only when no device section exists.
     ///
-    /// AMD and unknown wire selections return diagnostics because this route has no matching
+    /// Unknown wire selections return diagnostics because this route has no matching
     /// product backend. Representability in the format must not silently broaden execution
     /// support. Resolves the stored request only: an explicit route override bypasses this
     /// lookup, but not outer image decoding or runner admission.
@@ -629,11 +654,7 @@ impl FmirPackageImage {
             FmirDeviceSelection::Auto => Ok(DeviceSelection::Auto),
             FmirDeviceSelection::Metal => Ok(DeviceSelection::Metal),
             FmirDeviceSelection::Cuda => Ok(DeviceSelection::Cuda),
-            FmirDeviceSelection::Amd => Err(vec![mir_diag(
-                &self.diagnostic_path,
-                "device section records an explicit `amd` backend selection; faber's productized backend set is `metal` + `cuda` (AMDGPU is a compiler leaf, not a product backend — amd-gpu-target boundary); an explicit selection must name a productized backend or `auto` (never guessed, never silently remapped)"
-                    .to_owned(),
-            )]),
+            FmirDeviceSelection::Amd => Ok(DeviceSelection::Amd),
             FmirDeviceSelection::Unknown(id) => Err(vec![mir_diag(
                 &self.diagnostic_path,
                 format!(
@@ -697,17 +718,19 @@ pub fn source_identity(
 use cli_bind::bind_fmir_text_runtime_cli;
 use cli_plan::{
     NominalImportContext, build_nominal_remap, build_variant_remap, command_cli_args_type,
-    exported_nominal_names, import_semantic_type_with_nominal, intern_param_symbols,
-    intern_record_field_symbols, parse_cli_arguments, plan_cli_package, planned_cli_operands,
-    planned_cli_options, push_type_rewrite, record_shared_nominals, source_nominal_names,
+    declared_nominal_defs, exported_nominal_names, import_semantic_type_with_nominal,
+    intern_param_symbols, intern_record_field_symbols, parse_cli_arguments, plan_cli_package,
+    planned_cli_operands, planned_cli_options, push_type_rewrite, record_shared_nominals,
+    source_nominal_names,
 };
 use cli_values::{
     MissingOperandPolicy, cli_default_value, cli_operand_consumes_many, cli_operand_record_fields,
     cli_option_is_nullable, cli_option_value, cli_record_type, command_has_unsupported_options,
     command_in_unit, command_unit_id, has_unsupported_package_mir_operands,
     is_package_mir_supported_option, matching_cli_command, package_mir_cli_exit_code,
-    plan_cli_command_records, push_cli_option_default_diagnostic, unsupported_cli_diagnostic,
+    plan_cli_command_records, push_cli_option_default_diagnostic, not_yet_cli_diagnostic,
 };
+#[cfg_attr(not(feature = "interpreter"), allow(unused_imports))]
 use diag::{
     mir_error_diag, mir_issue_diag, mir_lowering_diag, mir_validation_diag, runner_diagnostics,
 };
@@ -717,8 +740,10 @@ use driver::{
 };
 use image::{
     FmirValidationMetadata, fmir_package_image_from_lowered, package_fmir_binary_image,
-    package_fmir_text_image, run_fmir_package_image, run_fmir_package_image_with_stats,
+    package_fmir_text_image,
 };
+#[cfg(feature = "interpreter")]
+use image::{run_fmir_package_image, run_fmir_package_image_with_stats};
 use link::{
     local_namespace_call_targets, rewrite_analysis_namespace_calls, rewrite_unit_namespace_calls,
 };
@@ -741,10 +766,14 @@ pub use image::{load_fmir_image, load_fmir_text_image};
 /// Metadata escaping/path display policy, implemented in `manifest`.
 pub use manifest::{escape_toml_basic_string, relative_or_display};
 
+/// The help text a command line asks of the entry's `@ cli` program, implemented in `driver`.
+pub use driver::cli_help_request;
 /// CLI-checking interpreted probe used by `faber check --lower`.
 pub use driver::with_check_lowered_package_mir;
 /// Interpreted-consumer probe with linked library bodies, implemented in `driver`.
 pub use driver::with_interpreted_lowered_package_mir;
+/// [`with_interpreted_lowered_package_mir`] that also lends the entry's native `--help` text.
+pub use driver::with_interpreted_lowered_package_mir_and_native_help;
 /// [`with_linked_test_package_mir`] with the whole lowered unit (device
 /// session test routes).
 pub use driver::with_linked_test_package_lowered_mir;
@@ -802,24 +831,32 @@ pub fn imported_entry_facts(
 /// Binary image route-inspection result, owned by `routes`.
 pub use routes::FmirImageRouteDecision;
 /// Loaded-HIR package execution, implemented in `routes`.
-#[cfg(feature = "hir-fhir")]
+#[cfg(all(feature = "hir-fhir", feature = "interpreter"))]
 pub use routes::run_package_mir_from_loaded;
-/// Interpreted CLI binding callback, implemented in `routes`.
-pub use routes::with_interpreted_bound_package_mir;
 /// Source-backed artifact/check/run APIs and started-run statistics, implemented in `routes`.
-#[allow(unused_imports)]
 pub use routes::{
     PackageRunStats, build_package_mir_artifact, check_package_fmir_route,
-    check_package_scena_route, run_package_mir, run_package_mir_artifact,
-    run_package_mir_with_selection, run_package_mir_with_selection_and_stats,
+    check_package_scena_route,
 };
 /// FMIR image build/load/run APIs, implemented in `routes`.
 #[allow(unused_imports)] // FMIR stages consume this crate-visible image API.
 pub use routes::{
     build_package_fmir_image, build_package_fmir_text_image, fmir_image_route_decision,
+};
+#[cfg(feature = "interpreter")]
+pub use routes::{
     run_fmir_image_path, run_fmir_image_path_with_selection, run_package_fmir_built_image,
     run_package_fmir_image, run_package_fmir_image_with_selection, run_package_fmir_text_image,
     run_package_fmir_text_image_with_selection,
+};
+#[cfg(feature = "interpreter")]
+pub use routes::{
+    run_package_mir, run_package_mir_artifact, run_package_mir_with_selection,
+    run_package_mir_with_selection_and_stats,
+};
+/// Interpreted CLI binding callback, implemented in `routes`.
+pub use routes::{
+    with_interpreted_bound_package_mir, with_interpreted_bound_package_mir_with_timing,
 };
 
 /// Decode-only artifact summaries for package tests; these do not establish execution admission.
@@ -833,20 +870,16 @@ mod tests;
 #[path = "nominal_test.rs"]
 mod nominal_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "reachability_test.rs"]
 mod reachability_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "transitive_generic_reach_test.rs"]
 mod transitive_generic_reach_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "lane_test.rs"]
 mod lane_tests;
-
-#[cfg(test)]
-#[path = "receiver_method_lane_test.rs"]
-mod receiver_method_lane_tests;
 
 #[cfg(test)]
 #[path = "mixed_shape_link_test.rs"]
@@ -859,6 +892,10 @@ mod generic_field_argument_link_tests;
 #[cfg(test)]
 #[path = "local_module_device_metadata_test.rs"]
 mod local_module_device_metadata_tests;
+
+#[cfg(test)]
+#[path = "imported_grouped_reduction_link_test.rs"]
+mod imported_grouped_reduction_link_tests;
 
 #[cfg(test)]
 #[path = "helper_order_device_test.rs"]
@@ -884,7 +921,7 @@ mod kernel_import_calls_tests;
 #[path = "consumer_device_composition_test.rs"]
 mod consumer_device_composition_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "method_call_mir_test.rs"]
 mod method_call_mir_tests;
 
@@ -899,11 +936,11 @@ mod namespace_type_arg_link_tests;
 #[path = "imported_failable_call_test.rs"]
 mod imported_failable_call_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "imported_function_value_test.rs"]
 mod imported_function_value_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "imported_optional_default_test.rs"]
 mod imported_optional_default_tests;
 
@@ -911,23 +948,23 @@ mod imported_optional_default_tests;
 #[path = "generic_size_forwarding_test.rs"]
 mod generic_size_forwarding_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "generic_pin_link_test.rs"]
 mod generic_pin_link_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "mut_param_link_test.rs"]
 mod mut_param_link_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "tensor_edge_policy_link_test.rs"]
 mod tensor_edge_policy_link_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "const_member_lane_test.rs"]
 mod const_member_lane_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "closure_env_link_test.rs"]
 mod closure_env_link_tests;
 
@@ -938,11 +975,11 @@ mod display_tokens_link_tests;
 #[path = "private_helper_link_test.rs"]
 mod private_helper_link_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "stats_route_test.rs"]
 mod stats_route_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "routes_test.rs"]
 mod routes_tests;
 
@@ -954,14 +991,11 @@ mod device_matrix_tests;
 #[path = "lowering_symbol_remap_test.rs"]
 mod lowering_symbol_remap_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "praefixum_clone_link_test.rs"]
 mod praefixum_clone_link_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "const_index_link_test.rs"]
 mod const_index_link_tests;
 
-#[cfg(test)]
-#[path = "selective_library_import_link_test.rs"]
-mod selective_library_import_link_tests;

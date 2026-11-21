@@ -1,6 +1,6 @@
 //! Focused tests for `faber test` selection and report parity.
 
-#![cfg(feature = "runner")]
+#![cfg(feature = "run")]
 
 use super::*;
 use clap::Parser;
@@ -120,7 +120,6 @@ fn blocked_result(unit: &str, name: &str, suite: &str, reason: &str) -> CaseResu
         },
         stdout: Vec::new(),
         stderr: Vec::new(),
-        stats: None,
     }
 }
 
@@ -225,7 +224,6 @@ fn fail_fast_stops_on_failed_or_blocked_outcomes() {
         },
         stdout: Vec::new(),
         stderr: Vec::new(),
-        stats: None,
     };
     let blocked = CaseResult {
         outcome: CaseOutcome::Blocked {
@@ -288,38 +286,21 @@ fn cli_parses_device_choice_and_defaults_to_none() {
     };
     assert_eq!(parse(&["--device", "cpu"]), Some(DeviceChoice::Cpu));
     assert_eq!(
-        parse(&["--device", "reference"]),
-        Some(DeviceChoice::Reference)
+        parse(&["--device", "interpreter"]),
+        Some(DeviceChoice::Interpreter)
     );
     assert_eq!(parse(&["--device", "metal"]), Some(DeviceChoice::Metal));
     assert_eq!(parse(&[]), None);
 }
 
 #[test]
-fn gpu_selection_refusal_covers_only_device_selections() {
-    assert!(gpu_selection_refusal(DeviceSelection::Metal).is_some());
-    assert!(gpu_selection_refusal(DeviceSelection::Cuda).is_some());
-    assert!(gpu_selection_refusal(DeviceSelection::Cpu).is_none());
-    assert!(gpu_selection_refusal(DeviceSelection::Reference).is_none());
-    assert!(gpu_selection_refusal(DeviceSelection::Auto).is_none());
-}
-
-#[test]
-fn only_the_cpu_and_reference_selections_execute_kernels() {
-    assert_eq!(
-        DeviceSelection::Cpu.kernel_policy(),
-        RunnerKernelPolicy::Execute
-    );
-    assert_eq!(
-        DeviceSelection::Reference.kernel_policy(),
-        RunnerKernelPolicy::Execute
-    );
-    assert_eq!(
-        DeviceSelection::Auto.kernel_policy(),
-        RunnerKernelPolicy::Refuse
-    );
-    assert_eq!(
-        TestRunOptions::default().kernel_policy,
-        RunnerKernelPolicy::Refuse
-    );
+fn device_selection_refusal_admits_only_cpu_and_auto() {
+    assert!(device_selection_refusal(DeviceSelection::Metal).is_some());
+    assert!(device_selection_refusal(DeviceSelection::Cuda).is_some());
+    assert!(device_selection_refusal(DeviceSelection::Amd).is_some());
+    assert!(device_selection_refusal(DeviceSelection::Cpu).is_none());
+    assert!(device_selection_refusal(DeviceSelection::Auto).is_none());
+    let interpreter = device_selection_refusal(DeviceSelection::Interpreter)
+        .expect("the interpreter is refused by name");
+    assert!(interpreter.contains("never on the MIR interpreter"), "{interpreter}");
 }

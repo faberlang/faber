@@ -222,6 +222,18 @@ fn convert_multi_file_kernel_package_then_check_converted_package() {
         "whole-package conversion must succeed:\n{}",
         String::from_utf8_lossy(&conversion.stderr)
     );
+    let converted_kernel =
+        fs::read_to_string(package.join("src/kernels.fab")).expect("read converted kernel module");
+    let converted_main =
+        fs::read_to_string(package.join("src/main.fab")).expect("read converted package entry");
+    assert!(
+        converted_kernel.contains("functio fill"),
+        "package conversion must rewrite the imported module:\n{converted_kernel}"
+    );
+    assert!(
+        converted_main.contains("importa"),
+        "package conversion must rewrite the entry module:\n{converted_main}"
+    );
     let check = Command::new(&binary)
         .args(["check", package.to_str().expect("utf8 package path")])
         .output()

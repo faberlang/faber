@@ -8,6 +8,10 @@ syntax = "<expression> ↦ <type>"
 related = ["↦", "⊥", "fallibilis"]
 locale = "en"
 
+[case.expect]
+exit = 65
+stderr_contains = "textus to numerus conversion failed"
+
 +++ faber
 # =============================================================================
 # ↦ — A failing conversion in `main` with no handler aborts the run: stdout before it is printed, the run exits non-zero.

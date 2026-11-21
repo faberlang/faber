@@ -82,7 +82,7 @@ pub use frontmatter::{
     StreamSection, TestSection, normalize_section_text, split_frontmatter, stream_section_text,
 };
 /// Linked build-time constant evaluation operations implemented in `praefixum`.
-#[cfg(feature = "runner")]
+#[cfg(feature = "mir-clif")]
 pub use praefixum::{evaluate_deferred, run_linked_function};
 /// Target qualification and authored-form policy implemented in `qualify`.
 pub use qualify::{evaluate_praefixum_for_importers, keeps_authored_form, qualify_for_target};
@@ -430,8 +430,11 @@ pub fn compile_analyzed(session: &Session, name: &str, source: &str, analyzed: A
     // A loaded FHIR unit still needs target qualification. With the same
     // configuration, repeating qualification on source-analyzed facts is a no-op.
     if let Err(qualify_errors) = qualify::qualify_for_target(&mut analysis, &session.config, name, source) {
+        let has_errors = qualify_errors.iter().any(Diagnostic::is_error);
         analysis.diagnostics.extend(qualify_errors);
-        return CompileResult { output: None, diagnostics: analysis.diagnostics };
+        if has_errors {
+            return CompileResult { output: None, diagnostics: analysis.diagnostics };
+        }
     }
 
     if analysis.cli_program.is_some() {
@@ -584,7 +587,14 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
             let Some(cli_program) = analysis.cli_program.as_ref() else {
                 return missing_cli_program(analysis, name);
             };
-            match codegen::generate_swift_cli(&analysis.hir, &analysis.types, &analysis.interner, cli_program) {
+            match codegen::generate_swift_cli(
+                &analysis.hir,
+                &analysis.types,
+                &analysis.interner,
+                cli_program,
+                &analysis.tensor_edge_policies,
+                &analysis.display_tokens,
+            ) {
                 Ok(output) => {
                     CompileResult { output: Some(crate::Output::Swift(output)), diagnostics: analysis.diagnostics }
                 }
@@ -602,6 +612,7 @@ fn compile_cli_program(config: &Config, name: &str, source: &str, analysis: Anal
                 &analysis.interner,
                 cli_program,
                 &analysis.presentation,
+                &analysis.tensor_edge_policies,
                 &analysis.display_tokens,
             ) {
                 Ok(output) => {
@@ -980,15 +991,14 @@ fn generate_output(
         #[cfg(not(feature = "mir-wasm"))]
         Target::MirWasm => Err(unavailable_target_spanned(Target::MirWasm)),
         #[cfg(feature = "mir-llvm")]
-        Target::MirLlvm | Target::MirLlvmHost => {
-            // llvm-host-parity emit boundary: the LLVM text target now lowers
-            // the modular-word family (modulus<u8|u16|u32|u64>) as unsigned
-            // integral scalars. All other unsupported targets keep the gate.
-            // `llvm-host` is the product routing name for the SAME emitter.
+        Target::MirLlvm => {
+            // The LLVM text target lowers the modular-word family
+            // (modulus<u8|u16|u32|u64>) as unsigned integral scalars. All
+            // other unsupported targets keep the gate.
             generate_llvm_text_output(analysis, no_fuse, device_mode, emit_nvvm_device_module)
         }
         #[cfg(not(feature = "mir-llvm"))]
-        Target::MirLlvm | Target::MirLlvmHost => Err(unavailable_target_spanned(Target::MirLlvm)),
+        Target::MirLlvm => Err(unavailable_target_spanned(Target::MirLlvm)),
         #[cfg(feature = "mir-clif")]
         Target::MirClif => generate_clif_output(analysis, no_fuse, device_mode, clif_engine),
         #[cfg(not(feature = "mir-clif"))]
@@ -1003,22 +1013,24 @@ fn generate_output(
             }
             #[cfg(feature = "mir-amd")]
             {
-                Err(codegen::CodegenError {
-                    message: "the amdgpu emit lane is not yet wired into the radix driver (the `mir-amd` leaf compiles under the feature; the emit route is a follow-on unit)".to_owned(),
-                    args: vec![
-                        DiagnosticArg::new("issue", "amdgpu_emit_lane_not_wired"),
-                        DiagnosticArg::new("target", "mir-amd"),
-                    ],
-                }
-                .into())
+                let mut error = codegen::not_yet(
+                    "the amdgpu emit lane is not yet wired into the radix driver (the `mir-amd` leaf compiles under the feature; the emit route is a follow-on unit)",
+                    "amdgpu_emit_lane_not_wired",
+                );
+                error.args.push(DiagnosticArg::new("target", "mir-amd"));
+                Err(error.into())
             }
         }
+        // A Metal launch goes only through KIR, and the old Metal emitter is
+        // reserved for the product's inspection route. This driver lane
+        // produced that emitter's MSL text alone and nothing launches it, so
+        // it is retired here rather than kept as a second Metal front end.
         #[cfg(feature = "mir-metal")]
-        Target::MirMetal => {
-            reject_kernel_target_requirements(analysis, "Metal text", Target::MirMetal)?;
-            reject_saturating_word_target(analysis, "Metal text")?;
-            generate_metal_text_output(analysis, no_fuse, device_mode)
-        }
+        Target::MirMetal => Err(codegen::not_yet(
+            "the radix driver no longer emits Metal text: a Metal launch goes only through KIR, and `faber emit --target metal-text` is the product's inspection route",
+            "metal_text_emit_lane_retired",
+        )
+        .into()),
         #[cfg(not(feature = "mir-metal"))]
         Target::MirMetal => Err(unavailable_target_spanned(Target::MirMetal)),
         #[cfg(feature = "mir-wgsl")]
@@ -1196,10 +1208,10 @@ fn reject_kernel_target_requirements(
 fn reject_saturating_word_target(analysis: &AnalyzedModule, target_name: &str) -> Result<(), codegen::CodegenError> {
     if let Some(width) = analysis.types.first_saturating_word_width() {
         let marker = width.faber_marker();
-        return Err(codegen::CodegenError {
-            message: format!("saturatus<{marker}> is not supported by the {target_name} target"),
-            args: vec![DiagnosticArg::new("issue", "saturating_word_target_unsupported")],
-        });
+        return Err(codegen::not_yet(
+            format!("saturatus<{marker}> is not supported by the {target_name} target"),
+            "saturating_word_target_unsupported",
+        ));
     }
     Ok(())
 }
@@ -1366,6 +1378,11 @@ fn generate_clif_output(
     engine: &crate::ClifEngine,
 ) -> Result<crate::Output, SpannedCodegenError> {
     prepare_mir_lowering_interner(analysis);
+    // A native entry carries the program's help text; the lowering borrows the analysis mutably.
+    let cli_help = analysis
+        .cli_program
+        .as_ref()
+        .and_then(codegen::cli_ir::native_entry_help);
     let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
     let codegen_error = |error: radix_mir_clif::ClifError| codegen::CodegenError {
         message: error.message,
@@ -1382,7 +1399,7 @@ fn generate_clif_output(
             // (dense tensor values, the tensor collection and arithmetic
             // operations); kernel dispatch stays refused by name.
             let route = radix_mir_clif::capability::DeviceRoute::default();
-            let object = radix_mir_clif::emit_object_with_device(&mir.validated, &mir.interner, &route)
+            let object = radix_mir_clif::emit_object_with_cli_help(&mir.validated, &mir.interner, &route, cli_help)
                 .map_err(codegen_error)?;
             Ok(crate::Output::ClifObject(crate::ClifObjectOutput { bytes: object.bytes }))
         }
@@ -1491,40 +1508,6 @@ pub fn partition_record_json(session: &Session, name: &str, source: &str) -> Res
             error.to_string(),
         )]
     })
-}
-
-/// Lower a compute module and return source plus reflection from the same entry-role map.
-#[cfg(feature = "mir-metal")]
-fn generate_metal_text_output(
-    analysis: &mut AnalyzedModule,
-    no_fuse: bool,
-    device_mode: DeviceMode,
-) -> Result<crate::Output, SpannedCodegenError> {
-    prepare_mir_lowering_interner(analysis);
-    let local_device_roles = crate::mir::device_entry_roles_from_hir(&analysis.hir, &analysis.interner);
-    let mir = lower_mir_with_context_for_target(analysis, no_fuse, device_mode)?;
-    // KPC-EMIT target-role handoff: concrete imported registrations join
-    // the local entry map before the probe — the spike-3 zero-entry red
-    // is the omission this merge removes.
-    let device_roles =
-        merged_target_entry_roles(local_device_roles, &mir).map_err(|error| imported_entry_error_spanned(&error))?;
-    let output = radix_mir_metal::emit_metal_text_probe_with_reflection_and_function_metadata(
-        &device_roles,
-        &mir.device_function_metadata,
-        &mir.validated,
-        &mir.interner,
-    )
-    .map_err(|error| codegen::CodegenError {
-        message: error.message,
-        args: vec![
-            DiagnosticArg::new("issue", error.issue),
-            DiagnosticArg::new("shape", error.shape),
-        ],
-    })?;
-    Ok(crate::Output::MetalText(crate::MetalTextOutput {
-        code: output.source,
-        reflection: Some(output.reflection),
-    }))
 }
 
 /// Lower validated MIR and return a textual listing; this does not invoke an interpreter.
@@ -2997,7 +2980,7 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
     };
     crate::program::apply_default_import_names(&mut program, &mut interner, &contract.default_import_names);
 
-    collect_target_policy_diagnostics(session.config.target, &program, name, &interner, &mut diagnostics);
+    collect_target_policy_diagnostics(session.config.target, &program, name, &mut diagnostics);
     // Recovered-parse continuation: parse-phase diagnostics must not stop the
     // pipeline before semantic analysis — the recovered items' semantic errors
     // co-report with them. Target-policy (and below, CLI) errors still stop.
@@ -3065,8 +3048,11 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
     // folds and build-time evaluation before emission. Source-preserving Faber
     // and FHIR routes keep authored constant forms instead.
     if let Err(qualify_errors) = qualify::qualify_for_target(&mut unit, &session.config, name, body) {
+        let has_errors = qualify_errors.iter().any(Diagnostic::is_error);
         unit.diagnostics.extend(qualify_errors);
-        return Err(unit.diagnostics);
+        if has_errors {
+            return Err(unit.diagnostics);
+        }
     }
     if !rust_omit.is_empty() {
         unit.hir
@@ -3466,27 +3452,22 @@ pub(crate) fn recovered_program_items(mut program: Program, parse_error_spans: &
 }
 
 /// Apply syntax-level target restrictions before semantics; other targets add no checks here.
-fn collect_target_policy_diagnostics(
-    target: Target,
-    program: &Program,
-    name: &str,
-    interner: &Interner,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
+fn collect_target_policy_diagnostics(target: Target, program: &Program, name: &str, diagnostics: &mut Vec<Diagnostic>) {
     match target {
-        Target::HirGo => diagnostics.extend(target_policy::collect_go_unsupported_errors(program, name, interner)),
         Target::HirRust => {
             diagnostics.extend(target_policy::collect_rust_unsupported_errors(program, name));
         }
+        // Go async streams lower through the ordinary lazy iterator emitter; awaits are
+        // synchronous materialization, so this target needs no syntax-level refusal.
         // Remaining targets have no syntax-level target-policy checks yet.
         // Listed explicitly so new Target variants force consideration here.
-        Target::HirFaber
+        Target::HirGo
+        | Target::HirFaber
         | Target::HirFhir
         | Target::MirStepper
         | Target::MirFmirBinary
         | Target::MirFmir
         | Target::MirLlvm
-        | Target::MirLlvmHost
         | Target::MirClif
         | Target::MirAmd
         | Target::MirMetal
@@ -3999,6 +3980,7 @@ fn empty_presentation() -> HirPresentation {
         guard_si_ids: Vec::new(),
         elige_expr_ids: Vec::new(),
         glyph_ids: Vec::new(),
+        coalesce_each_ids: Vec::new(),
         radical_quarta_ids: Vec::new(),
         numeric_twin_ids: Vec::new(),
         empty_dense_ids: Vec::new(),
@@ -4019,6 +4001,19 @@ fn empty_presentation() -> HirPresentation {
         test_hooks: Vec::new(),
         region: None,
     }
+}
+
+/// Rebuild the source-stage shader summaries and contract rows carried only by HIR.
+///
+/// FHIR intentionally omits this derived table. Recollecting it from the reconstructed HIR
+/// keeps backend emission independent of whether the analyzed unit came from source or an artifact.
+#[cfg(feature = "mir-core")]
+pub(crate) fn rebuild_graphics_source_facts(
+    analysis: &AnalyzedModule,
+    name: &str,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> GraphicsSourceFacts {
+    collect_graphics_source_facts(&analysis.hir, &analysis.types, &analysis.interner, name, diagnostics)
 }
 
 /// Collect stage summaries and identity-resolved contract rows, appending contract diagnostics.
@@ -4343,29 +4338,9 @@ mod rope_norm_intrinsic_tests;
 mod rope_half_intrinsic_tests;
 
 #[cfg(test)]
-#[cfg(feature = "mir-metal")]
-#[path = "rope_half_metal_reachability_test.rs"]
-mod rope_half_metal_reachability_tests;
-
-#[cfg(test)]
-#[cfg(feature = "device")]
-#[path = "causal_softmax_intrinsic_test.rs"]
-mod causal_softmax_intrinsic_tests;
-
-#[cfg(test)]
-#[cfg(all(feature = "device", feature = "mir-metal"))]
-#[path = "causal_softmax_metal_reachability_test.rs"]
-mod causal_softmax_metal_reachability_tests;
-
-#[cfg(test)]
 #[cfg(feature = "mir-llvm")]
 #[path = "causal_softmax_nvvm_reachability_test.rs"]
 mod causal_softmax_nvvm_reachability_tests;
-
-#[cfg(test)]
-#[cfg(all(feature = "device", feature = "mir-metal"))]
-#[path = "batched_matmul_metal_reachability_test.rs"]
-mod batched_matmul_metal_reachability_tests;
 
 #[cfg(test)]
 #[cfg(feature = "mir-llvm")]

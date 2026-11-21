@@ -19,7 +19,7 @@
 //! field arithmetic must fit `u32`; the size ceiling is checked only after packing. The resulting
 //! layout accompanies ABI resource reflection; resolving it alone does not admit a device program.
 //! Device layout admission uses it from `abi/resource.rs`, while record-row serialization lives
-//! in `radix-mir-runner/src/dense.rs` (`RecordLayout`). Neither consumer should infer field order
+//! in `radix-mir-interpreter/src/dense.rs` (`RecordLayout`). Neither consumer should infer field order
 //! from a map.
 
 use crate::{
@@ -360,7 +360,7 @@ fn bounded_array_spec(
 fn scalar_size_align(scalar: MirScalarLayout) -> Result<(u32, u32), StructLayoutRefusal> {
     match scalar {
         MirScalarLayout::F32 | MirScalarLayout::I32 | MirScalarLayout::U32 => Ok((4, 4)),
-        MirScalarLayout::I64 | MirScalarLayout::U64 => Ok((8, 8)),
+        MirScalarLayout::I64 | MirScalarLayout::U64 | MirScalarLayout::D64 => Ok((8, 8)),
         MirScalarLayout::Bool => Err(StructLayoutRefusal::Bool),
         MirScalarLayout::I8 | MirScalarLayout::U8 => Ok((1, 1)),
         MirScalarLayout::I16
@@ -368,7 +368,7 @@ fn scalar_size_align(scalar: MirScalarLayout) -> Result<(u32, u32), StructLayout
         | MirScalarLayout::F16
         | MirScalarLayout::Bf16 => Ok((2, 2)),
         MirScalarLayout::F64 => Err(StructLayoutRefusal::F64),
-        MirScalarLayout::I128 | MirScalarLayout::Magnus | MirScalarLayout::D64 => {
+        MirScalarLayout::I128 | MirScalarLayout::Magnus => {
             Err(StructLayoutRefusal::UnsupportedField)
         }
     }

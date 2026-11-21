@@ -176,7 +176,7 @@ impl FunctionBuilder<'_> {
         };
         let span = expr.span;
         if signature.is_async || signature.is_generator || !signature.type_params.is_empty() {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 span,
                 "async, generator, or generic function used as a value",
             ));
@@ -350,11 +350,11 @@ impl FunctionBuilder<'_> {
             }
             if signature.err.is_some() {
                 self.errors
-                    .push(MirError::unsupported(closure.span, FAILABLE_CALLBACK_MESSAGE));
+                    .push(MirError::not_yet(closure.span, FAILABLE_CALLBACK_MESSAGE));
                 return None;
             }
             if signature.is_async || signature.is_generator || !signature.type_params.is_empty() {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     closure.span,
                     "async, generator, or generic collection callbacks are unsupported",
                 ));
@@ -368,7 +368,7 @@ impl FunctionBuilder<'_> {
         };
         if err_ty.is_some() {
             self.errors
-                .push(MirError::unsupported(closure.span, FAILABLE_CALLBACK_MESSAGE));
+                .push(MirError::not_yet(closure.span, FAILABLE_CALLBACK_MESSAGE));
             return None;
         }
         if params.len() != expected_params {
@@ -668,6 +668,7 @@ impl FunctionBuilder<'_> {
             diagnostic_take_out_of_range: context.diagnostic_take_out_of_range,
             diagnostic_ranged_push_past_maximum: context.diagnostic_ranged_push_past_maximum,
             diagnostic_ranged_remove_below_minimum: context.diagnostic_ranged_remove_below_minimum,
+            diagnostic_bounded_push_past_capacity: context.diagnostic_bounded_push_past_capacity,
             fault_delivery: context.fault_delivery,
             function_errors: Arc::clone(&context.function_errors),
             function_params: Arc::clone(&context.function_params),
@@ -701,6 +702,7 @@ impl FunctionBuilder<'_> {
             static_fields: Arc::clone(&context.static_fields),
             imported_static_fields: Arc::clone(&context.imported_static_fields),
             imported_constants: Arc::clone(&context.imported_constants),
+            imported_constant_bindings: Arc::clone(&context.imported_constant_bindings),
             provider_imports: Arc::clone(&context.provider_imports),
             imported_type_members: Arc::clone(&context.imported_type_members),
             method_targets: Arc::clone(&context.method_targets),
@@ -854,54 +856,195 @@ impl ClosureCaptureCollector<'_, '_> {
         }
         // A shared binding is captured as its cell, so the closure and the
         // enclosing scope alias one storage location.
-        if let (Some(cell), Some((name, ty))) = (
+        let capture = if let (Some(cell), Some((name, ty))) = (
             self.parent.shared_cells.get(&def_id),
             self.parent.captured_binding_metadata.get(&def_id),
         ) {
-            self.captures.push(MirClosureCapture {
+            Some(MirClosureCapture {
                 source: def_id,
                 name: *name,
                 ty: *ty,
                 source_place: cell.clone(),
                 mode: MirCaptureMode::Shared,
-            });
-            return;
-        }
-        // Inherited captures already address the parent's environment. Reuse that
-        // place as the source; the child's descriptor will name its own slot.
-        if let (Some(source_place), Some((name, ty))) = (
+            })
+        } else if let (Some(source_place), Some((name, ty))) = (
             self.parent.captured_bindings.get(&def_id),
             self.parent.captured_binding_metadata.get(&def_id),
         ) {
-            self.captures.push(MirClosureCapture {
+            // Inherited captures already address the parent's environment. Reuse that
+            // place as the source; the child's descriptor will name its own slot.
+            Some(MirClosureCapture {
                 source: def_id,
                 name: *name,
                 ty: *ty,
                 source_place: source_place.clone(),
                 mode: MirCaptureMode::Value,
-            });
+            })
+        } else {
+            self.parent
+                .bindings
+                .get(&def_id)
+                .copied()
+                .and_then(|binding| {
+                    let local = self
+                        .parent
+                        .locals
+                        .iter()
+                        .find(|local| local.id == binding.local)?;
+                    let name = local.name?;
+                    Some(MirClosureCapture {
+                        source: def_id,
+                        name,
+                        ty: binding.ty,
+                        source_place: MirPlace::local(binding.local),
+                        mode: MirCaptureMode::Value,
+                    })
+                })
+        };
+        let Some(capture) = capture else {
             return;
+        };
+        let capture_ty = capture.ty.semantic_id();
+        self.captures.push(capture);
+
+        // A captured generic value can use a runtime scalar binding in its type (for example,
+        // `Weights<size D>`). Capture that size local as an ordinary value too: shape lowering
+        // already resolves `ScalarBinding` through `captured_bindings`, while deriving it from a
+        // tensor carrier would not cover generic values whose shape is represented only by their
+        // applied size argument.
+        for extent_binding in runtime_scalar_bindings_in_type(self.parent.types, capture_ty) {
+            self.capture_path(extent_binding);
         }
-        let Some(binding) = self.parent.bindings.get(&def_id).copied() else {
-            return;
-        };
-        let Some(local) = self
-            .parent
-            .locals
-            .iter()
-            .find(|local| local.id == binding.local)
-        else {
-            return;
-        };
-        let Some(name) = local.name else {
-            return;
-        };
-        self.captures.push(MirClosureCapture {
-            source: def_id,
-            name,
-            ty: binding.ty,
-            source_place: MirPlace::local(binding.local),
-            mode: MirCaptureMode::Value,
-        });
     }
 }
+
+/// Find runtime scalar locals carried by a captured semantic type, preserving type/index DAG reuse.
+pub(super) fn runtime_scalar_bindings_in_type(types: &TypeTable, root: TypeId) -> Vec<DefId> {
+    fn visit_index(types: &TypeTable, index: IndexId, seen: &mut FxHashSet<IndexId>, output: &mut Vec<DefId>) {
+        if !seen.insert(index) {
+            return;
+        }
+        match types.get_index(index) {
+            IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(binding)) => output.push(*binding),
+            IndexExpr::Affine { base, .. } => visit_index(types, *base, seen, output),
+            IndexExpr::Divide { numerator, .. } => visit_index(types, *numerator, seen, output),
+            IndexExpr::Tuple(dimensions) => {
+                for dimension in dimensions {
+                    visit_index(types, *dimension, seen, output);
+                }
+            }
+            IndexExpr::Literal(_)
+            | IndexExpr::LengthRange { .. }
+            | IndexExpr::Param(_)
+            | IndexExpr::Runtime(_)
+            | IndexExpr::Infer(_)
+            | IndexExpr::Unspecified => {}
+        }
+    }
+
+    fn visit_type(
+        types: &TypeTable,
+        ty: TypeId,
+        seen_types: &mut FxHashSet<TypeId>,
+        seen_indices: &mut FxHashSet<IndexId>,
+        output: &mut Vec<DefId>,
+    ) {
+        if !seen_types.insert(ty) {
+            return;
+        }
+        match types.get(ty) {
+            Type::Array(element)
+            | Type::Queue(element)
+            | Type::Stack(element)
+            | Type::Set(element)
+            | Type::Promissum(element)
+            | Type::Cursor(element)
+            | Type::Atomic(element)
+            | Type::Option(element)
+            | Type::Ref(_, element)
+            | Type::RangedArray { element, .. } => {
+                visit_type(types, *element, seen_types, seen_indices, output);
+            }
+            Type::BoundedArray { element, capacity }
+            | Type::BoundedQueue { element, capacity }
+            | Type::BoundedStack { element, capacity } => {
+                visit_type(types, *element, seen_types, seen_indices, output);
+                visit_index(types, *capacity, seen_indices, output);
+            }
+            Type::BoundedTextus { capacity } | Type::BoundedAscii { capacity } | Type::BoundedOcteti { capacity } => {
+                visit_index(types, *capacity, seen_indices, output);
+            }
+            Type::Map(key, value)
+            | Type::Ledger(key, value)
+            | Type::PromissumFailable(key, value)
+            | Type::AsyncCursor(key, value) => {
+                visit_type(types, *key, seen_types, seen_indices, output);
+                visit_type(types, *value, seen_types, seen_indices, output);
+            }
+            Type::Record(fields) => {
+                for field in fields.values() {
+                    visit_type(types, *field, seen_types, seen_indices, output);
+                }
+            }
+            Type::Tensor(element, shape)
+            | Type::Vector(element, shape)
+            | Type::Matrix(element, shape)
+            | Type::Sparsa(element, shape)
+            | Type::Intervallum(element, shape) => {
+                visit_type(types, *element, seen_types, seen_indices, output);
+                visit_index(types, *shape, seen_indices, output);
+            }
+            Type::Alias(_, target) => visit_type(types, *target, seen_types, seen_indices, output),
+            Type::Func(signature) => {
+                for param in &signature.params {
+                    visit_type(types, param.ty, seen_types, seen_indices, output);
+                }
+                visit_type(types, signature.ret, seen_types, seen_indices, output);
+                if let Some(error) = signature.err {
+                    visit_type(types, error, seen_types, seen_indices, output);
+                }
+            }
+            Type::Applied(base, args) => {
+                visit_type(types, *base, seen_types, seen_indices, output);
+                for arg in args {
+                    match arg {
+                        AppliedArg::Type(arg_ty) => {
+                            visit_type(types, *arg_ty, seen_types, seen_indices, output);
+                        }
+                        AppliedArg::Size(arg_index) => visit_index(types, *arg_index, seen_indices, output),
+                    }
+                }
+            }
+            Type::Union(members) | Type::Intersection(members) | Type::Tuple(members) => {
+                for member in members {
+                    visit_type(types, *member, seen_types, seen_indices, output);
+                }
+            }
+            Type::Primitive(_)
+            | Type::TensorEdgePolicy(_)
+            | Type::SizedNumeric(_, _)
+            | Type::Bits(_)
+            | Type::ModularWord(_)
+            | Type::SaturatingWord(_)
+            | Type::RangedInt { .. }
+            | Type::PolicyFloat(_, _)
+            | Type::SizedInstans(_)
+            | Type::Struct(_)
+            | Type::Enum(_)
+            | Type::Interface(_)
+            | Type::Param(_)
+            | Type::Infer(_)
+            | Type::InferUnion(_)
+            | Type::MarkerHole { .. }
+            | Type::Error => {}
+        }
+    }
+
+    let mut output = Vec::new();
+    visit_type(types, root, &mut FxHashSet::default(), &mut FxHashSet::default(), &mut output);
+    output
+}
+
+#[cfg(test)]
+#[path = "callable_test.rs"]
+mod callable_test;

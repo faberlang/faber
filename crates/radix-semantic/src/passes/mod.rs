@@ -89,6 +89,8 @@ pub mod device_region;
 pub mod exhaustive;
 /// Fold literal-only float trees with one exact rounding at the selected width.
 pub mod float_literal_fold;
+/// Compute narrow-float host arithmetic in `f64` and round once at the store.
+pub mod float_widen;
 /// Validate fragment bodies against device-safe effects and summarize those effects.
 pub mod fragment_definition;
 /// Reject malformed parsed import specifiers using caller-supplied path templates.
@@ -187,6 +189,10 @@ mod borrow_test;
 #[cfg(test)]
 #[path = "borrow_alias_test.rs"]
 mod borrow_alias_test;
+
+#[cfg(test)]
+#[path = "borrow_imported_mut_forward_test.rs"]
+mod borrow_imported_mut_forward_test;
 
 #[cfg(test)]
 #[path = "borrow_nonmut_tensor_write_test.rs"]

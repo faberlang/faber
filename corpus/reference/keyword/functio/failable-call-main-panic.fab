@@ -4,10 +4,14 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "type_annotation", "owned_type", "base_type", "si_stmt", "arm", "iace_stmt", "iace_expr", "comparison", "additive_expr", "redde_stmt", "incipit_stmt", "fixum_decl", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
 category = "error"
 canonical = false
-summary = "An unhandled failable call directly in main panics: exit code 1, the error value as the message."
+summary = "An unhandled failable call directly in main panics: exit code 70, the error value as the message."
 syntax = "<failable call>  (in main, outside fac/cape)"
 related = ["functio", "⇥", "fac", "cape", "iace"]
 locale = "en"
+
+[case.expect]
+exit = 70
+stderr_contains = "abort: negative input"
 
 +++ faber
 # =============================================================================
@@ -16,7 +20,7 @@ locale = "en"
 #
 # What this teaches:
 #   • `main` is the top frame: a failable call there (`→ T ⇥ E`) needs no
-#     handler. If it fails, the program panics — exit code 1, the error value
+#     handler. If it fails, the program panics — exit code 70, the error value
 #     reported as the message — instead of being a compile error.
 #   • Output before the failing call is kept: `3` below prints, `99` never does.
 #   • Only `main` is exempt. A helper function calling a failable function still

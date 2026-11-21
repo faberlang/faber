@@ -45,7 +45,28 @@ from `grammar/sources/source.fg`), mirror a `corpus/reference/` exemplar, and
 confirm with `faber check`. Diagnostics teach
 the actual error; guessing the next spelling teaches nothing.
 
-Generated source uses `p_` for every parameter and `l_` for every local, regardless of whether the source spelling is a target keyword. These are binding-kind markers, not Faber syntax; other names retain target-specific naming rules. Swift keeps its caller label separately, and Python keyword-argument callers use the emitted `p_` parameter name.
+Generated HIR source uses `p_` for every parameter and `l_` for every local, regardless of whether the original spelling is a target keyword, builtin or emitter helper name. These are binding-kind markers, not Faber syntax; fields and caller-visible function/type names keep their separate target naming rules. Swift keeps the original caller label separately from the prefixed parameter binding (`width p_width: Int64`, called as `width:`). Python has no separate label, so hand-written keyword-argument callers use the emitted `p_` parameter name; generated code calls positionally. Diagnostics and runtime messages keep the original source spelling.
+
+## Type hole `_` and name hole `?`
+
+These holes occupy different slots and never substitute for each other.
+
+- `_` is the type/shape inference hole: `let _ value ← expr`, `_ { field = expr }`,
+  `tf32[_]`, and `ascii<_>`. It also remains the inline-regex type hole in
+  `_ /pattern/`, and `_` remains the catch-all match pattern in `case _`.
+- `?` is the name hole: it occupies a positional name slot and binds nothing.
+  Examples are `let int ? ← expr`, a parameter `fn f(int ?) { … }`, an array
+  pattern `let [first, ?] ← pair`, and a loop binder `for from xs ? { … }`.
+  It cannot be read, may repeat in one scope, and raises no unused-name warning.
+- In particular, `let _ x ← expr` infers `x`'s type; it does not discard the
+  name. Conversely, `let int ? ← expr` discards the value but does not infer
+  its type. `_` is retired as a loop binder and as an array-pattern element;
+  use `?` in those name slots. `let` may be omitted from every `for` head; the
+  entire binder series may also be omitted to discard all loop values, as in
+  `for from xs { … }`. A written binder series covers the complete head.
+
+The question mark has other punctuation uses outside a name slot, including
+optional access (`x?.field`); those are not name holes.
 
 ## Common wrong guesses (mainstream-language priors)
 
@@ -57,11 +78,11 @@ product default); `la` spellings differ (`print` is `nota`, `fn` is `functio`).
 | `x = 5`, `x += 1`, `x++` | the only runtime store is `←` (`x ← x + 1`); postfix `x ↑` / `x ↓` are statements. `=` exists only for compile-time-known values: field defaults, `type` aliases, enum members, annotation metadata, module constants. A bare `x = 6` statement reports only `PARSE030 expected_expression` |
 | `out[:] = x`, `memcpy`, `out ← x` into a `mut` tensor param | `←` only rebinds a name; writing into existing tensor storage is the copy-into statement `out ⇇ x` (rules in `references/grammar.md`, Copy-Into; inside a kernel, a whole-tensor `←` into a `mut` tensor param is `SEM057 mut_tensor_param_rebind` (a kernel param is a device buffer; write it with `⇇`); on the host a whole-param `←` is an ordinary rebind). `sink ⇇ "text"` (the old callable sink) is `SEM012 transfer_sink_retired`: output is `print x` |
 | `bytes`, `byte` (la `octeti`, `octetus`) | not Faber types, just unknown names: write `list<b8>` (short form `lb8`) for a byte string (la `lista<b8>` or `lb8`), `b8` for a raw byte, `u8` for a numeric byte |
-| `print(x)` / `println(x)` | the builtin is the line-level statement `print x` (en) / `nota x` (la). `print(x)` is legal only when a function named `print` is in scope, such as `import from "norma:console" const print` (a failable `print(string)`, distinct from the statement); with none it is `SEM001 scribe_callee`. `println` does not exist |
+| `print(x)` / `println(x)` | the builtin is the line-level statement `print x` (en) / `nota x` (la). `print(x)` is legal only when a function named `print` is in scope, such as `import from "norma:console" let { print }` (a failable `print(string)`, distinct from the statement); with none it is `SEM001 scribe_callee`. `println` does not exist |
 | `==`, `!=`, `!x`, `&&`, `\|\|`, `->`, `<-` | the glyph and word forms: equality is `≡` (negation `≢`), logic is `and` / `or` / `not` (la `et` / `aut` / `non`), a return type follows `→`, a store is `←`. `==` inside an `if` condition ends the condition and reports `PARSE022`; elsewhere `==`, `!=`, `!x` and `<-` report `PARSE030 expected_expression`; `&&` and `\|\|` report `LEX004 unexpected_character`; `fn f(int a) -> int { … }` leaves the function without a body (`PARSE012`) |
 | `x qua T`, `x innatum T`, `novum T { … }`, `x ⊕ 2`, `x ⊛ 3` | old cast, construction and operator spellings that no longer exist. The three words are ordinary identifiers now, so the error appears as unknown names (`SEM001`), not as a syntax error; `⊕` and `⊛` report `LEX004 unexpected_character`. Convert with `x ↦ T`, construct with `T { field = expr }` |
 | `name: T` declarations and params | type-first: `string name`, `fn greet(string name) → string` |
-| `const x ← 5`, `var x ← 5`, `const T x ← e` | the run-time binding words are `let` (fixed name, write-once: `let int x ← 5`, inferred `let _ x ← 5`; may be declared without an initializer and assigned once), `mut` (writable: `mut int n ← 0`, inferred `mut _ n ← 0`) and `ref` (re-pointable read-only name over a place; reference types only). `const` is compile-time only and goes with `=`: `const int N = 5`, and `const size N = 64` for a static size. A run-time `const T x ← e` or `const size N ← n` is `PARSE010 runtime_const_retired`; use `let` or `let size N ← n` respectively. A run-time size witness is write-once and needs an initializer; `mut size` and `ref size` are not witnesses. `var` is `PARSE010 var_retired`, and every declaration writes its type slot (`_` infers): `let x ← 5`, `mut x`, `ref x` and `const x` are `PARSE010 binding_type_slot_required` (write `let _ x ← 5`); binders (`for … let j`) take no type slot. la: `sit` / `varia` / `de` / `fixum` |
+| `const x ← 5`, `var x ← 5`, `const T x ← e` | the run-time binding words are `let` (fixed name, write-once: `let int x ← 5`, inferred `let _ x ← 5`; may be declared without an initializer and assigned once), `mut` (writable: `mut int n ← 0`, inferred `mut _ n ← 0`) and `ref` (re-pointable read-only name over a place; reference types only). `const` is compile-time only and goes with `=`: `const int N = 5`, and `const size N = 64` for a static size. A run-time `const T x ← e` or `const size N ← n` is `PARSE010 runtime_const_retired`; use `let` or `let size N ← n` respectively. A run-time size witness is write-once and needs an initializer; `mut size` and `ref size` are not witnesses. `var` is `PARSE010 var_retired`, and every declaration writes its type slot (`_` infers): `let x ← 5`, `mut x`, `ref x` and `const x` are `PARSE010 binding_type_slot_required` (write `let _ x ← 5`). Use `?`, not `_`, for an intentionally unused binding name; see the type-hole/name-hole rule above. Binders take no type slot, and `let` is optional in a `for` head. la: `sit` / `varia` / `de` / `fixum` |
 | `T?` optional types | `T ∪ none` in en (la `T ∪ nihil`); the null value is `null` (la `nulla`). Never mixed in one file. `T ∪ null` in a type is `PARSE040 null_value_in_type_position` |
 | `{ key: value }` anonymous objects | JSON document `{ "key": constant }` (typed `json`, quoted keys and colons) or construction with `=`: `Type { field = expr }`, `_ { field = expr }` or bare `{ field = expr }` (the destination supplies the type; without one the bare form is an inferred `record<*>`, `_ { … }` is `SEM016 inferred_constructor_no_expected_type`). `P { x: 1 }` is a parse error |
 | `fn main()`, a top-level entry function | the entry is the block `main { … }` (la `incipit`); `fn main()` checks but run reports no entry |
@@ -71,7 +92,7 @@ product default); `la` spellings differ (`print` is `nota`, `fn` is `functio`).
 | a sidecar `.expected` / `.stdin` beside a case (there are none: write a `+++ text stdout` section; a reject exemplum's oracle is the `diagnostics = ["CODE:issue", …]` header key), or `+++` used to close a `+++ toml` header | a file can carry its own stdin, stdout and stderr sections in `text`, `json`, `jsonl` or `base64` (`+++ json stdout`, `+++ base64 stdout sha256:…`; any order; see `references/grammar.md`, File Header and Sections). `+++ toml` is closed by `+++ faber`; only the line-1 bare pair `+++` … `+++` uses bare markers. Expectations live only in the file: output in its sections, a `kind = "reject"` oracle in its header |
 | try/catch | `do { … } catch err { … }` (la `fac { … } cape err { … }`); `tempta`/`demum` are retracted |
 | `c ? a : b` / `c yields a else b` ternary (la `sic … secus`) | `c ✓ a ✗ b`; both old forms report a migration diagnostic (`PARSE030`) |
-| `for (i = 0; …)`, `for x in xs` | `for from xs let x { … }`; `for range 0 ‥ 5 let i { … }` (en; la `itera ex xs sit x`, `itera ab 0 ‥ 5 sit i`). The binder `let`/`mut` is mandatory (`ref` is refused there: `PARSE010 ref_binder_refused`; the old `const` binder is `PARSE010 binder_fixum_retired`). A comma opens the next loop inward, with binders grouped by commas; `and`/`et` joins lockstep sources and binders within one `from`/`ex` clause. `at [...]` coordinates follow clauses outer-first. `let mut`/`varia` makes every head binder mutable. No parentheses around conditions: `if c { } elif c { } else { }` |
+| `for (i = 0; …)`, `for x in xs` | `for from xs let x { … }`; `for range 0 ‥ 5 let i { … }` (en; la `itera ex xs sit x`, `itera ab 0 ‥ 5 sit i`). The binder mutability is `let`/`mut` (`ref` is refused there: `PARSE010 ref_binder_refused`; the old `const` binder is `PARSE010 binder_fixum_retired`); `let` may be omitted in any `for` head. Use `?` for a discarded loop name; `_` loop binders are retired. A comma opens the next loop inward, with binders grouped by commas; `and`/`et` joins lockstep sources and binders within one `from`/`ex` clause. `at [...]` coordinates follow clauses outer-first. `let mut`/`varia` makes every head binder mutable. No parentheses around conditions: `if c { } elif c { } else { }` |
 | `if c ∴ return x` one-liner | `if c then return x` (la `si c ergo redde x`); `∴` is only the compact-closure joint (`PARSE026` elsewhere) |
 | `class P { int x }` | every `class` field (la `genus`) carries a modifier: `class P { let int x; mut int y; const int Z = 1 }` (la `sit`/`varia`/`fixum`); `let` is set once in the construction literal, `mut` is reassignable, and `const T X = e` is the type-level compile-time constant (read as `P.Z`; a store is `SEM020 assignment_to_const_member`, a missing `=` is `PARSE010 const_member_requires_initializer`). A bare field is `PARSE010 field_modifier_missing`; `ref` on a field is `PARSE010 ref_field_refused`; the old `var` field word is `var_retired`; `static`/`generis` members are `PARSE010 static_member_retired`. Construct with `P { x = 1 }`; a missing required field is `SEM004` |
 | `import … "norma:solum"`, `norma:consolum`, `norma:hal/*` | module names are the English source names (`norma:fs`, `norma:text`, `norma:json`, `norma:console`, `norma:process`, `norma:time`, …; the list is `lib/norma/src/*.fab`) in every locale; Latin and `hal` names are `PKG001 unknown_library_module`. The `privata` import marker is gone (`PARSE050`) |
@@ -99,6 +120,8 @@ product default); `la` spellings differ (`print` is `nota`, `fn` is `functio`).
 | `u8 + u8` wraps or traps at the `+` | arithmetic is exact (`u8 + u8` is `u16`, value 400); the slot checks at the store: a trapping slot traps (`400 does not fit in u8`), `wrapping<W>` reduces, `saturating<W>` clamps |
 | `u8<0 ‥ 8>` or `saturating<u8, 0 …>` is a range type | a range needs its policy word and both ends: `saturating<u8, 0 ‥ 8>` (`‥` half open, `…` inclusive, `∞`/`-∞` for no bound on that side); canonical formatting spaces both sides of each range glyph in types too, though tight input still parses. `u8<0 ‥ 8>` is `ranged_policy_word_required` and `0 …` is `range_bound_required`. The range applies at the store only (saturating clamps into it, trapping traps, wrapping reduces modulo `hi - lo` offset by `lo`); integer widths only, runner and Rust only (other executable targets and kernels refuse it by name), a `size` end is not built. Cross-policy stores still need an explicit `↦` in 1.17 |
 | `saturating` clamps every step | it clamps **once, at the store**: `x + 200 - 100` with `x = 250` is `255` (exact 350 clamped), not `155` |
+| floats round after every operation everywhere, and a kernel gives the host's bits | host and kernels differ (ruling 2026-11-21). **Host:** float expressions compute in `f64` and round once at the store; `f64` is the ceiling, so an `f64` expression rounds at `f64` after each operation, and literal-only expressions fold exactly (`corpus/reference/literal/float-fold`). **Kernels**, on every device (`--device cpu` too): floats round at their declared width after each operation, with fused multiply-add and reduction reordering allowed at the default tier (`--deterministic` pins both), and results are judged against the tolerance policy. So check kernel output within tolerance, never byte for byte against a host value. Status: host `f32` widening is built (`corpus/behavior/host-float-round-once`); kernels are unchanged |
+| integer intermediates are unbounded | exact, but only inside the 64-bit envelope `[−2^63, 2^64−1]` (ruling 17): `(u64_max + 1) / 2` traps with `numerus overflow` even though the result would fit. `↦ inf` lifts the cap; a `wrapping<W>` destination may reduce at every step |
 | shifts mask the count | on numbers unmasked: `x ⇐ n` is `x·2ⁿ`, `x ⇒ n` is `floor(x / 2ⁿ)`; `¬ x` is `-x - 1` (`¬ 250` is `-251`); fixed-width complement is `wrapping<W>`. Raw bits `b8`/`b16`/`b32`/`b64` are not numbers and act at their own width every operation: `(b ⇐ 4)` on a `b8` drops the high bits, `¬` flips exactly N bits, a shift by N or more gives zeros, a negative count is an error (`0xF0 ⇐ 4` is `0x00`, `¬ 0xF0` is `0x0f`) |
 | `u64 + i8` widens somewhere | compile error (`u64_signed_arithmetic_requires_conversion`); convert one side with `↦`. A constant is exempt (`x - 1` on `u64` is fine) |
 | `↦ saturating<u8>` can fail / take `⊥` | for integer widths `↦` into `wrapping<W>` reduces and into `saturating<W>` clamps; neither fails or takes `⊥`. A float `saturating<f32>` cell keeps IEEE results (infinity, NaN) and does not clamp to max-finite; `trapping<f32>` checks non-finite values only at the store or conversion |
@@ -162,13 +185,13 @@ The stable core:
 ```bash
 faber check <file-or-package>        # full check; prints ok or diagnostics; exit 65 on error
 cat file.fab | faber check -         # stdin, import-free sources only; reads en unless frontmatter says otherwise
-faber run <file-or-package>          # MIR runner by default (`faber run -` is not supported; see the run routes below)
+faber run <file-or-package>          # Cranelift JIT by default (`faber run -` is not supported; see the run routes below). The MIR interpreter exists only in a build with cargo feature `interpreter`; without it `--device interpreter` is refused by name
 faber -c '+++ toml
 locale = "en"
 
 +++ faber
 main { print 1 }'                    # one-liner through the runner (reads en unless the frontmatter says otherwise)
-faber test --device reference <file-or-package>  # test cases on the runner (`--device reference` required): a file's `+++ faber test` section, test-only `.fab` files, and `.proba` files alike
+faber test <file-or-package>       # test cases on the Cranelift JIT, one process per case: a file's `+++ faber test` section, test-only `.fab` files, and `.proba` files alike; `--device cpu` runs kernels on a CPU device session
 faber parse <file>                   # parse-only AST JSON (`faber lex|hir|mir|emit` likewise)
 faber init <dir>                     # scaffold: faber.toml ([package], [paths], [build] kind = "bin") + src/main.fab
 faber doctor                         # resolved library home and per-library availability (`norma:*` is embedded in the binary)
@@ -181,20 +204,24 @@ faber format <path> --width 100      # opt-in wrapping (`[format] width = N`); u
 formatted output differs. `--check` explicitly selects the same drift check;
 use `--write` to apply changes or `--stdout` to print the formatted output
 (for exactly one input file).
-Formatting keeps the blank lines you wrote between statements and items (a run
-becomes one) and drops any right after `{`, before `}`, or at the program start.
+Formatting adds exactly one empty line before and after block statements and nested
+function declarations, collapses runs of empty lines between other statements to one,
+and writes none right after `{` or directly before `}`. `else`/`elif`, `catch`, and
+the `while` of a do-while stay attached; when one has a leading comment, the separator
+sits above the comment. Other statements keep their authored spacing apart from collapsing
+runs. The retracted `finally` form is not accepted by the parser.
 
 Run routes beyond the runner (all take program arguments after `--`, and pass standard streams and the program's own exit status through):
 
 ```bash
-faber run <package> --target go|ts|llvm-host   # build the project, then run it (needs go; tsc and node; LLVM tools)
+faber run <package> --target go|ts            # build the project, then run it (needs go; tsc and node)
 faber run <package> --target clif-jit          # compile and run in memory; same language limits as `clif`; build/emit refuse it
-faber run <package> --device cpu --threads 4   # package kernels on CPU workers (`[device] threads`); `--device reference` is sequential
+faber run <package> --device cpu --threads 4   # package kernels on CPU workers (`[device] threads`); `--device interpreter` is sequential
 faber check <package> --device cpu|metal|cuda  # build the device image without running; INFO001 placement advice, not an error
 faber run <package> --safe                     # lower every kernel to the default tier (also `build --safe`, `[device] safe = true`)
-faber run <package>                            # never falls back: a run that would land on the MIR interpreter (JIT decline, `--stats` on a kernel-free program, `--shuffle-seed`, archive, `--cluster`) is refused with `ENGINE001`, a CPU kernel without a native executor with `ENGINE002` (exit 69); `--device reference` is the interpreter by request
-faber test <package> --device reference         # tests run on the MIR interpreter, so `--device reference` is required (refused with `ENGINE001` otherwise); `--only-in <environment>`; `--solum-in` is retired
-faber --device reference -c '<source>'          # command strings and `faber repl --device reference` run only on the interpreter and require it
+faber run <package>                            # never falls back: a run that would land on the MIR interpreter (JIT decline, `--stats` on a kernel-free program, `--shuffle-seed`, archive, `--cluster`) is refused with `ENGINE001`, a CPU kernel without a native executor with `ENGINE002` (exit 69); `--device interpreter` is the interpreter by request
+faber test <package>                            # every case runs on the Cranelift JIT in its own process; a case the JIT declines is blocked by name, never passed; `--device interpreter` and the GPU devices are refused; `--test-timeout <s>` kills an overrun case; `--only-in <environment>`; `--solum-in` is retired
+faber --device interpreter -c '<source>'          # command strings and `faber repl --device interpreter` run only on the interpreter and require it
 ```
 
 `fmir-bin` is retired; `fmir` and `fmir-text` are image outputs, not inputs to `faber run`.

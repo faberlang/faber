@@ -2,6 +2,7 @@
 
 // Fixture casts are small known-in-range numbers.
 #![allow(clippy::cast_possible_truncation)]
+use crate::kernel_plan::PlanEpsilon;
 use super::*;
 use crate::abi::{MirKernelResourceAccess, MirKernelWorkgroupCount, MirWorkgroupSize};
 use crate::device_program::{
@@ -261,15 +262,16 @@ fn rowop_runtime_geometry() {
     let layer = CollectionKernelPlan::LayerNormalization(LayerNormalizationPlan {
         dims: RowOpDims::Runtime {
             class: crate::kernel_plan::RowOpClass::RowReduction,
+            shape: crate::kernel_plan::RowShape::all_runtime(2).unwrap(),
         },
         axis: 1,
-        epsilon_bits: 1e-5_f32.to_bits(),
+        epsilon: PlanEpsilon::F32(1e-5_f32.to_bits()),
     });
     let rms = |dims, width| {
         CollectionKernelPlan::RmsNormalization(crate::kernel_plan::RmsNormalizationPlan {
             dims,
             axis: 1,
-            epsilon_bits: 1e-5_f32.to_bits(),
+            epsilon: PlanEpsilon::F32(1e-5_f32.to_bits()),
             width,
         })
     };
@@ -282,6 +284,7 @@ fn rowop_runtime_geometry() {
         rms(
             RowOpDims::Runtime {
                 class: crate::kernel_plan::RowOpClass::RowReduction,
+                shape: crate::kernel_plan::RowShape::all_runtime(2).unwrap(),
             },
             0,
         ),
@@ -294,10 +297,10 @@ fn rowop_runtime_geometry() {
     rms_unit.launch.workgroup = row_workgroup;
 
     // A single run-time plan handles different row counts and widths on successive calls.
-    for (rows, width) in [(3, 960), (5, 2560)] {
+    for (rows, width) in [(3_u64, 960_u64), (5, 2560)] {
         // Layer normalization takes the widened generic block.
         let layer_expected = Ok(CallGeometry {
-            grid: [(rows * width as u64).div_ceil(128) as u32, 1, 1],
+            grid: [(rows * width).div_ceil(128) as u32, 1, 1],
             block: [128, 1, 1],
         });
         let row_expected = Ok(CallGeometry {
@@ -351,17 +354,21 @@ fn causal_softmax_geometry_tracks_runtime_and_row_reduction_bodies() {
         CollectionKernelPlan::CausalMaskedSoftmax(CausalMaskedSoftmaxPlan {
             dims: RowOpDims::Runtime {
                 class: RowOpClass::Generic1D,
+                shape: crate::kernel_plan::RowShape::all_runtime(2).unwrap(),
             },
             rows: 0,
             cols: 0,
         }),
         vec![resource(0, Read, None), resource(1, Write, None)],
     );
+    // The run-time body is the row softmax's guarded flat body, so its one-lane
+    // placeholder workgroup widens to 128 lanes like the row softmax's: six
+    // elements fit one workgroup.
     assert_eq!(
         geometry_for_call(&runtime, &[vec![2, 3], vec![2, 3]]),
         Ok(CallGeometry {
-            grid: [6, 1, 1],
-            block: [1, 1, 1],
+            grid: [1, 1, 1],
+            block: [128, 1, 1],
         })
     );
     let mut stale_row_workgroup = runtime.clone();
@@ -370,11 +377,13 @@ fn causal_softmax_geometry_tracks_runtime_and_row_reduction_bodies() {
         y: 1,
         z: 1,
     };
+    // A stale row-reduction workgroup does not select the literal plan's
+    // row-per-workgroup launch: the run-time plan keeps its flat body.
     assert_eq!(
         geometry_for_call(&stale_row_workgroup, &[vec![2, 3], vec![2, 3]]),
         Ok(CallGeometry {
-            grid: [6, 1, 1],
-            block: [1, 1, 1],
+            grid: [1, 1, 1],
+            block: [128, 1, 1],
         })
     );
 
@@ -422,7 +431,7 @@ fn layer_normalization_geometry_tracks_the_per_element_or_row_mapped_body() {
             width: 512,
         },
         axis: 1,
-        epsilon_bits: 1e-5_f32.to_bits(),
+        epsilon: PlanEpsilon::F32(1e-5_f32.to_bits()),
     });
     let resources = vec![
         resource(0, MirKernelResourceAccess::Read, Some(vec![3, 512])),
@@ -597,7 +606,7 @@ fn rms_normalization_generic_body_has_flat_output_geometry() {
     let plan = CollectionKernelPlan::RmsNormalization(RmsNormalizationPlan {
         dims: RowOpDims::Literal { rows: 3, width: 4 },
         axis: 1,
-        epsilon_bits: 1e-5_f32.to_bits(),
+        epsilon: PlanEpsilon::F32(1e-5_f32.to_bits()),
         width: 4,
     });
     let unit = unit(
@@ -650,7 +659,7 @@ fn layer_normalization_generic_geometry_uses_flat_output_count() {
         CollectionKernelPlan::LayerNormalization(crate::kernel_plan::LayerNormalizationPlan {
             dims: crate::kernel_plan::RowOpDims::Literal { rows: 1, width: 4 },
             axis: 0,
-            epsilon_bits: 0,
+            epsilon: PlanEpsilon::Dynamic,
         });
     let unit = unit(
         plan,
@@ -1421,4 +1430,29 @@ fn tree_reduction_grid_past_u32_is_an_extent_overflow() {
         result.map_err(|error| error.code),
         Err(GEOMETRY_EXTENT_OVERFLOW)
     );
+}
+
+#[test]
+fn direct_gemv_effective_launch_keeps_64_lanes_and_retiles_rows() {
+    for m in [2, 3, 4, 7, 320, 960, 1023] {
+        let mut unit = matmul();
+        let CollectionKernelPlan::TiledMatMul(plan) = &mut unit.plan else {
+            unreachable!()
+        };
+        plan.m = m;
+        plan.k = 37;
+        plan.n = 1;
+        plan.dims = MatMulDims::Literal { m, k: 37, n: 1 };
+        unit.launch.workgroup = MirWorkgroupSize { x: 16, y: 4, z: 1 };
+        let shapes = [vec![m, 37], vec![37, 1], vec![m, 1]];
+        let geometry = geometry_for_call(&unit, &shapes).expect("four-row GEMV");
+        assert_eq!(geometry.grid, [1, m.div_ceil(4) as u32, 1]);
+        assert_eq!(geometry.block, [16, 4, 1]);
+        let mut wrong = shapes;
+        wrong[0][0] += 1;
+        assert_eq!(
+            geometry_for_call(&unit, &wrong).unwrap_err().code,
+            GEOMETRY_SHAPE_NOT_COVERED
+        );
+    }
 }

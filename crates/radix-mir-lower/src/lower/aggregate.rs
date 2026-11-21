@@ -102,7 +102,7 @@ impl FunctionBuilder<'_> {
         expr: &HirExpression,
     ) -> Option<MirOperand> {
         if recovery.is_some() {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "interval clamp recovery before interval MIR lowering",
             ));
@@ -427,9 +427,22 @@ impl FunctionBuilder<'_> {
         if let Some(def_id) = applied_struct {
             return self.lower_verte_struct(def_id, target, entries, expr);
         }
+        // Typed matrix zeros arrive as `verte` over nested rows, not a runtime conversion.
+        // Preserve the register aggregate here, as the explicit conversion path does.
+        if let Type::Matrix(_, shape) = self.normalized_type(target)
+            && let Some((rows, columns)) = radix_semantic::literal_matrix_shape(*shape, self.types)
+            && let HirExpressionKind::Array(elements) = &source.kind
+        {
+            return self.lower_matrix_from_nested_lista(elements, rows, columns, MirType::semantic(target), expr);
+        }
         match self.types.get(target) {
             Type::Struct(def_id) => {
                 let def_id = *def_id;
+                // A struct value already of the target type (`Plain { n = 5 } ∷ Plain`) has no
+                // entries of its own to construct from: it is the value.
+                if entries.is_none() && source.ty == Some(target) {
+                    return self.lower_expr_value(source);
+                }
                 self.lower_verte_struct(def_id, target, entries, expr)
             }
             Type::Record(field_tys) => {
@@ -514,7 +527,7 @@ impl FunctionBuilder<'_> {
                     return None;
                 };
                 let HirExpressionKind::Path(def_id) = &callee.kind else {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         expr.span,
                         "enum construction from indirect variant before aggregate MIR lowering",
                     ));
@@ -542,7 +555,7 @@ impl FunctionBuilder<'_> {
             _ => {
                 if entries.is_some() {
                     self.errors
-                        .push(MirError::unsupported(expr.span, "verte cast before aggregate MIR lowering"));
+                        .push(MirError::not_yet(expr.span, "verte cast before aggregate MIR lowering"));
                     return None;
                 }
                 let operand = self.lower_expr_value(source)?;
@@ -658,7 +671,7 @@ impl FunctionBuilder<'_> {
             let name = match &entry.key {
                 HirObjectKey::Ident(name) | HirObjectKey::String(name) => *name,
                 HirObjectKey::Computed(expr) => {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         expr.span,
                         "computed struct keys before aggregate MIR lowering",
                     ));
@@ -695,7 +708,7 @@ impl FunctionBuilder<'_> {
             let name = match &entry.key {
                 HirObjectKey::Ident(name) | HirObjectKey::String(name) => *name,
                 HirObjectKey::Computed(expr) | HirObjectKey::Spread(expr) => {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         expr.span,
                         "computed or spread record keys before aggregate MIR lowering",
                     ));
@@ -776,7 +789,8 @@ impl FunctionBuilder<'_> {
     /// Classify inherited fields that need `Duplicate` on copy-with-changes.
     ///
     /// Peel aliases and options, then accept bare structs, records, tuples, or
-    /// the containers recognized by `TypeTable::is_aliasing_container`. Other
+    /// the containers recognized by `TypeTable::is_aliasing_container` and the
+    /// register-class vectors and matrices. Other
     /// wrappers, including applied nominal types and unions, are not traversed.
     /// This predicate selects a runtime copy; it does not emit one or recursively
     /// inspect a struct's field definitions.
@@ -786,7 +800,10 @@ impl FunctionBuilder<'_> {
             match self.types.get(ty) {
                 Type::Alias(_, inner) | Type::Option(inner) => ty = *inner,
                 Type::Struct(_) | Type::Record(_) | Type::Tuple(_) => return true,
-                _ => return self.types.is_aliasing_container(ty),
+                _ => {
+                    return self.types.is_aliasing_container(ty)
+                        || self.types.is_register_class_value(ty);
+                }
             }
         }
     }
@@ -887,7 +904,7 @@ impl FunctionBuilder<'_> {
                 HirObjectKey::Computed(expr) => self.lower_expr_value(expr)?,
                 HirObjectKey::Spread(expr) => {
                     self.errors
-                        .push(MirError::unsupported(expr.span, "map spread before aggregate MIR lowering"));
+                        .push(MirError::not_yet(expr.span, "map spread before aggregate MIR lowering"));
                     return None;
                 }
             };

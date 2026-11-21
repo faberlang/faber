@@ -357,6 +357,6 @@ fn write_owned_record(output_dir: &Path, owned: &BTreeSet<String>) -> Result<(),
     })
 }
 
-#[cfg(test)]
+#[cfg(all(feature = "interpreter", test))]
 #[path = "python_build_test.rs"]
 mod tests;

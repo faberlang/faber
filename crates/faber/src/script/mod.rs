@@ -21,30 +21,32 @@
 //! affect real resources, so this is not a sandbox. No execution budget is installed. The explicit
 //! reporting/exiting helpers additionally write stderr or terminate the embedding process.
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 mod trap;
+#[cfg(feature = "interpreter")]
+use crate::source_probe::{source_declares_cli_entry, source_declares_non_kernel_import};
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 use radix::module::codegen::Target;
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 use radix::module::driver::Session;
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 use radix::module::mir::run_source as radix_run_source;
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 use radix::program::mir::DeviceSelection;
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 use std::panic::AssertUnwindSafe;
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 use std::process::ExitCode;
 
-#[cfg(all(test, feature = "runner"))]
+#[cfg(all(test, feature = "interpreter"))]
 /// Buffered test host owned by `radix::module::mir`.
 ///
 /// Script wrappers intercept exit/abort instead of invoking this host's panic-based methods;
 /// in particular, an intercepted abort does not populate its `last_abort` field. Native routes
 /// still use the shared dispatcher, not this host's custom buffering or virtual process state.
 pub use radix::module::mir::BufferHost;
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 /// Host interfaces and execution-error transport owned by `radix::module::mir`.
 ///
 /// `StdioHost` exposes real process effects; this adapter wraps a host to intercept nonreturning
@@ -52,7 +54,7 @@ pub use radix::module::mir::BufferHost;
 /// runner's error variant. All package-route diagnostics become `RunSourceError::Frontend`, even
 /// for execution failures, so that variant alone is not proof that nothing ran.
 pub use radix::module::mir::{Host, RunSourceError, StdioHost};
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 /// Convert a returned process-style status into the integer expected by process exit.
 /// The implementation lives with the script exit/abort trap.
 pub use trap::raw_exit_code;
@@ -63,7 +65,7 @@ pub use trap::raw_exit_code;
 /// scratch entry rather than disk-file context. The label is not reserved: an actual file with
 /// this name can be read instead of the supplied text when the package route is selected.
 #[cfg_attr(not(test), allow(dead_code))]
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 pub const EMBED_SOURCE_NAME: &str = "<source>";
 
 /// Analyze, lower, and interpret Faber source; return a process-style exit code.
@@ -93,7 +95,7 @@ pub const EMBED_SOURCE_NAME: &str = "<source>";
 /// Propagates panics other than the adapter's own interpreted exit/abort traps. Trapping
 /// requires unwinding; it cannot recover from process aborts or arbitrary host termination.
 #[cfg_attr(not(test), allow(dead_code))]
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 pub fn run_source(source: &str, host: &mut dyn Host) -> Result<ExitCode, RunSourceError> {
     run_named(EMBED_SOURCE_NAME, source, host)
 }
@@ -119,7 +121,7 @@ pub fn run_source(source: &str, host: &mut dyn Host) -> Result<ExitCode, RunSour
 ///
 /// # Panics
 /// Non-trap panics propagate as in `run_with_session`; execution may leave host effects.
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 pub fn run_named(
     name: &str,
     source: &str,
@@ -167,7 +169,7 @@ pub fn run_named(
 /// # Panics
 /// Only adapter-owned exit/abort payloads are converted to statuses. Other panics are resumed,
 /// not swallowed; trapping requires panic unwinding and does not restore mutated host state.
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 pub fn run_with_session(
     session: &Session,
     name: &str,
@@ -213,10 +215,10 @@ pub fn run_with_session(
 /// Directory-name collisions return before a guard is constructed, avoiding reuse of another
 /// run's scratch tree. Covers write/preparation failures and the `HostTrap` unwind as well as
 /// normal return, but not process termination or panic abort.
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 struct ScratchPackageDir(std::path::PathBuf);
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 impl Drop for ScratchPackageDir {
     fn drop(&mut self) {
         // Best effort: a leftover scratch directory must not mask the run result.
@@ -241,7 +243,7 @@ impl Drop for ScratchPackageDir {
 /// Returns `RunSourceError::Frontend` for directory/entry writes and all package diagnostics,
 /// including host-argument reads, analysis, linking, lowering, admission, and runtime failures.
 /// Write diagnostics carry the product's output-creation class. No diagnostics are printed here.
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 fn run_as_package_source(
     session: &Session,
     name: &str,
@@ -291,88 +293,6 @@ fn run_as_package_source(
     // exit/abort unwind also passes through its best-effort cleanup.
 }
 
-/// Whether `source` declares an import outside the kernel namespace: such a
-/// unit needs local/provider module bodies, which only the package route links.
-/// Peeling failure, an unavailable default pack, or no recovered parse program returns false;
-/// parse/lex diagnostics themselves are not checked. Only top-level imports are examined.
-/// The probe does not use a session or the peeled source's locale metadata, and it does not
-/// return diagnostics. Thus `false` is not proof that imports are absent under the source's
-/// actual reader locale. The actual runner remains responsible for analysis and reporting.
-#[cfg_attr(not(test), allow(dead_code))]
-#[cfg(feature = "runner")]
-pub(crate) fn source_declares_non_kernel_import(name: &str, source: &str) -> bool {
-    let Ok(peeled) = radix::module::driver::peel_raw_source(name, source) else {
-        return false;
-    };
-    // Routing uses the product default, not the peeled locale. If the pack is unavailable,
-    // do not guess a fallback spelling; the execution path still owns the actual diagnostic.
-    let Some(code_pack) =
-        faber_cli::package::default_config_with_locale(radix::module::Target::HirTypeScript)
-            .ok()
-            .and_then(|config| config.locale_pack)
-    else {
-        return false;
-    };
-    let lex = radix::module::lexer::lex_with_locale_pack(peeled.body, &code_pack);
-    let parse = radix::module::parser::parse(lex);
-    let Some(program) = parse.program else {
-        return false;
-    };
-    program.statements.iter().any(|statement| {
-        let radix::module::syntax::StmtKind::Import(import) = &statement.kind else {
-            return false;
-        };
-        !radix::module::kernel::is_kernel_import_path(parse.interner.resolve(import.path))
-    })
-}
-
-/// Detect a top-level `@ cli` annotation that requires package CLI argument planning.
-///
-/// A single-source CLI program needs the same operand/option binding as a package entry; plain
-/// interpretation does not install that package CLI plan. The predicate gates only on the `cli`
-/// root, matching semantic CLI discovery, rather than treating a stray `option` or `operand`
-/// annotation as sufficient to select the route.
-///
-/// Only top-level statements are scanned, including parser-canonicalized braced `cli`
-/// annotations. Like the import probe, this uses the default pack, not source/session locale,
-/// and returns false for peeling/pack failure or no recovered program. `false` therefore does
-/// not prove the source lacks a CLI entry under its actual reader locale. Parse diagnostics are
-/// not an admission check here; the chosen execution route reports them.
-#[cfg_attr(not(test), allow(dead_code))]
-#[cfg(feature = "runner")]
-pub(crate) fn source_declares_cli_entry(name: &str, source: &str) -> bool {
-    let Ok(peeled) = radix::module::driver::peel_raw_source(name, source) else {
-        return false;
-    };
-    // Routing uses the product default, not the peeled locale. If the pack is unavailable,
-    // do not guess a fallback spelling; the execution path still owns the actual diagnostic.
-    let Some(code_pack) =
-        faber_cli::package::default_config_with_locale(radix::module::Target::HirTypeScript)
-            .ok()
-            .and_then(|config| config.locale_pack)
-    else {
-        return false;
-    };
-    let lex = radix::module::lexer::lex_with_locale_pack(peeled.body, &code_pack);
-    let parse = radix::module::parser::parse(lex);
-    let Some(program) = parse.program else {
-        return false;
-    };
-    program.statements.iter().any(|statement| {
-        statement.annotations.iter().any(|annotation| {
-            match &annotation.kind {
-                radix::module::syntax::AnnotationKind::Cli(_) => true,
-                // Braced names use the parser's canonical annotation identity rather than
-                // the authored spelling, matching the dedicated Cli variant above.
-                radix::module::syntax::AnnotationKind::Braced(braced) => {
-                    parse.interner.resolve(braced.name.name) == "cli"
-                }
-                _ => false,
-            }
-        })
-    })
-}
-
 /// Print [`RunSourceError`] diagnostics to stderr. Front-end diagnostics use
 /// the same renderer as `faber check`, with LOCALE002 notes normalized to one
 /// per file ahead of the errors they explain; MIR and stepper errors print only their message
@@ -382,7 +302,7 @@ pub(crate) fn source_declares_cli_entry(name: &str, source: &str) -> bool {
 ///
 /// # Panics
 /// Standard stderr printing can panic if writing fails; no fallback renderer is installed.
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 pub fn print_run_source_error(error: &RunSourceError) {
     match error {
         RunSourceError::Frontend(diagnostics) => {
@@ -420,7 +340,7 @@ pub fn print_run_source_error(error: &RunSourceError) {
 ///
 /// # Panics
 /// Propagates non-trap panics as `run_named` does.
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 pub fn interpret_source<H: Host>(
     name: &str,
     source: &str,
@@ -437,7 +357,7 @@ pub fn interpret_source<H: Host>(
 /// the first runner error's runtime exit class, or status 1 for an empty vector. `Mir` always
 /// uses status 1. Later runner errors do not influence this choice. This is a pure classifier:
 /// it neither prints nor terminates, and it does not classify successful interpreted statuses.
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 pub fn status_for_run_source_error(error: &RunSourceError) -> i32 {
     match error {
         RunSourceError::Frontend(diagnostics) => {
@@ -466,7 +386,7 @@ pub fn status_for_run_source_error(error: &RunSourceError) -> i32 {
 ///
 /// # Panics
 /// Propagates non-trap panics as `run_named` does; diagnostic stderr printing can also panic.
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 pub fn interpret_source_or_exit(name: &str, source: &str, host: &mut StdioHost) {
     match run_named(name, source, host) {
         Ok(status) => {

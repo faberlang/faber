@@ -196,6 +196,70 @@ fn optional_union_preserves_authored_ranged_list_form() {
 }
 
 #[test]
+fn authored_affine_range_bounds_keep_their_offsets() {
+    let source = "incipit { sit exactus<u32, A - 1…magnitudo B + 2> value ← 0 }\n";
+    let pack = crate::locale::latin_locale_pack();
+    let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
+    assert!(parsed.success(), "parse diagnostics: {:?}", parsed.errors);
+    let program = parsed.program.take().expect("parsed program");
+    let mut resolver = crate::Resolver::new();
+    let mut types = crate::TypeTable::new();
+    let (lowered, _errors) = crate::lower::lower(crate::lower::LowerRequest {
+        program: &program,
+        resolver: &mut resolver,
+        types: &mut types,
+        interner: &mut parsed.interner,
+        cli_program: None,
+        locale_pack: Some(&pack),
+        annotation_contracts: None,
+    });
+    let entry = lowered.hir.entry.as_ref().expect("entry");
+    let local = entry
+        .statements
+        .iter()
+        .find_map(|statement| match &statement.kind {
+            radix_hir::HirStatementKind::Local(local)
+                if parsed.interner.resolve(local.name) == "value" =>
+            {
+                Some(local)
+            }
+            _ => None,
+        })
+        .expect("value local");
+    let form = lowered
+        .presentation
+        .authored_type_at(&radix_hir::HirTypeSite {
+            owner: HirOwnerRef::Def(local.def_id),
+            slot: HirTypeSlot::Declared,
+        })
+        .expect("authored type form");
+    let [HirTypeFormArg::Range(range)] = form.args.as_slice() else {
+        panic!("expected one authored range argument, got {:?}", form.args);
+    };
+    let radix_hir::HirRangeBound::Affine {
+        name: lo_name,
+        lifted: false,
+        offset: -1,
+    } = &range.lo
+    else {
+        panic!("expected lower endpoint A - 1, got {:?}", range.lo);
+    };
+    let radix_hir::HirRangeBound::Affine {
+        name: hi_name,
+        lifted: true,
+        offset: 2,
+    } = &range.hi
+    else {
+        panic!(
+            "expected upper endpoint magnitudo B + 2, got {:?}",
+            range.hi
+        );
+    };
+    assert_eq!(parsed.interner.resolve(*lo_name), "A");
+    assert_eq!(parsed.interner.resolve(*hi_name), "B");
+}
+
+#[test]
 fn tensor_forms_record_shape_children() {
     let fixture = analyze_ok(concat!(
         "functio probe() {\n",

@@ -7,7 +7,7 @@
 //! runner sees a call-argument count mismatch.
 
 use super::*;
-use radix_mir_runner::BufferHost;
+use radix_mir_interpreter::BufferHost;
 
 const UTIL: &str = r#"@ public
 fn plus(int a optional coalesce 5) → int {

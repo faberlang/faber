@@ -572,6 +572,79 @@ fn format_width_wraps_the_long_lines_fixture() {
     );
 }
 
+/// Pinned wrapped output: every `corpus/format/width-<N>/<name>.fab` formatted
+/// at N display columns is byte-identical to its `<name>.format.expected`,
+/// re-formatting that output at N changes nothing, and a width wider than every
+/// line leaves the unwrapped canonical bytes.
+#[test]
+fn format_width_fixtures_match_their_pinned_wrapped_output() {
+    let mut failures = Vec::new();
+    let mut checked = 0usize;
+    let mut dirs = fs::read_dir(corpus_dir())
+        .expect("read corpus/format")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect::<Vec<_>>();
+    dirs.sort();
+    for dir in dirs {
+        let Some(columns) = dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("width-"))
+            .and_then(|digits| digits.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let mut fixtures = fs::read_dir(&dir)
+            .expect("read width directory")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("fab"))
+            .collect::<Vec<_>>();
+        fixtures.sort();
+        for fixture in fixtures {
+            let stem = format!("width-{columns}/{}", fixture_stem(&fixture));
+            let source = fs::read_to_string(&fixture).expect("read fixture source");
+            let expected = fs::read_to_string(fixture.with_extension("format.expected"))
+                .unwrap_or_else(|err| panic!("{stem}: missing expectation: {err}"));
+            let format_at = |input: &str, limit: Option<std::num::NonZeroU32>| {
+                format_single_doc(&fixture, input, limit, DiagnosticMode::Normal, false)
+                    .map(FormatDoc::into_document)
+            };
+            checked += 1;
+            match format_at(&source, width(columns)) {
+                Ok(wrapped) if wrapped == expected => {}
+                Ok(wrapped) => failures.push(format!(
+                    "{stem}: wrapped output differs from its pin\n===== expected\n{expected}===== actual\n{wrapped}"
+                )),
+                Err(status) => failures.push(format!("{stem}: wrap refused with status {status}")),
+            }
+            match format_at(&expected, width(columns)) {
+                Ok(again) if again == expected => {}
+                Ok(_) => failures.push(format!("{stem}: wrapped format is not idempotent")),
+                Err(status) => failures.push(format!("{stem}: second pass status {status}")),
+            }
+            match (format_at(&source, None), format_at(&source, width(100_000))) {
+                (Ok(plain), Ok(wide)) if plain == wide && plain != expected => {}
+                (Ok(plain), Ok(wide)) if plain == wide => failures.push(format!(
+                    "{stem}: the pin equals the unwrapped output, so it proves no wrapping"
+                )),
+                (Ok(_), Ok(_)) => failures.push(format!(
+                    "{stem}: a width wider than every line must not change the output"
+                )),
+                _ => failures.push(format!("{stem}: unwrapped format failed")),
+            }
+        }
+    }
+    assert!(checked >= 7, "expected the width fixtures, found {checked}");
+    assert!(
+        failures.is_empty(),
+        "width fixture failures:\n{}",
+        failures.join("\n")
+    );
+}
+
 /// Real exempla at the tightest width: every legal break is taken, and the
 /// result still re-emits to the canonical bytes (the refusal path would
 /// surface here as `Err`). The regex exemplum pins `regex /p/` staying

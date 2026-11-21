@@ -22,8 +22,8 @@
 //!     test-support convention already excludes `test_support` files).
 //!
 //! Documented out of scope (non-emit spawn surfaces, deliberately unpinned):
-//!   - `radix-module/src/llvm_host.rs` — product toolchain discovery + link
-//!     helper (llvm-config/llvm-as/clang), invoked from the faber pipeline.
+//!   - `radix-module/src/llvm_host.rs` — toolchain discovery helper
+//!     (llvm-config/llvm-as/clang), invoked from the faber GPU code compilers.
 //!   - `radix-module/src/aspect/lean_checker.rs` — lake/lean aspect
 //!     verifier runner.
 //!   - `crates/corpus-matrix` — corpus e2e harness (not an emit crate).
@@ -119,7 +119,6 @@ fn allowlisted_and_out_of_scope_surfaces_still_spawn() {
         "crates/radix-hir-python/src/golden.rs",
         "crates/radix-module/src/llvm_host.rs",
         "crates/radix-module/src/aspect/lean_checker.rs",
-        "crates/corpus-matrix/src/exempla_e2e/llvm_runtime.rs",
     ] {
         let path = workspace.join(rel);
         // The public export ships a subset of files and no private crates.

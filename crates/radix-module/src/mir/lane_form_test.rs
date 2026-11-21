@@ -309,30 +309,6 @@ fn lane_id_and_grid_arithmetic_are_u32_while_binders_stay_int() {
     );
 }
 
-/// Gpu-reset C4-2g: the lane-form `copy` passes the device admission gate
-/// (its linear address is bounded by an extent-product condition) and reaches
-/// the Metal lane emitter (C4-2f), which emits it.
-#[cfg(feature = "mir-metal")]
-#[test]
-fn lane_form_copy_is_admitted_and_emits_on_metal() {
-    let msl = crate::mir::test_support::compile_metal_text(&english(COPY))
-        .unwrap_or_else(|error| panic!("lane-form copy must emit: {error}"));
-    // ca2499dc-3.1: the compiler owns the device entry name; the author's
-    // `copy` is decoration only and the emitted entry is `k<function id>`.
-    let entry = msl
-        .split_once("kernel void ")
-        .map(|(_, rest)| rest)
-        .expect("the Metal source declares a kernel entry");
-    assert!(
-        entry
-            .strip_prefix('k')
-            .is_some_and(|id| id.starts_with(|c: char| c.is_ascii_digit())),
-        "the entry is k<id>: {msl}"
-    );
-    assert!(msl.contains("thread_position_in_grid"), "{msl}");
-    assert!(msl.contains("b0_extent0"), "extent resources are declared: {msl}");
-}
-
 #[test]
 fn coordinate_float_conversions_use_checked_views_of_int_binders() {
     use radix_mir::{MirIntrinsic, MirStatementKind};
@@ -597,7 +573,7 @@ main {}
 }
 
 /// The host form (the sequential oracle) prints one tensor line per call.
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 fn host_form_lines(source: &str) -> Vec<String> {
     let session = Session::new(
         Config::default()
@@ -610,9 +586,9 @@ fn host_form_lines(source: &str) -> Vec<String> {
     host.stdout_lines
 }
 
-#[cfg(feature = "runner")]
-fn device_form_lanes(source: &str, args: Vec<radix_mir_runner::Value>, grid: u32) -> Vec<radix_mir_runner::Value> {
-    use radix_mir_runner::kernel_lanes::run_device_form_lanes;
+#[cfg(feature = "interpreter")]
+fn device_form_lanes(source: &str, args: Vec<radix_mir_interpreter::Value>, grid: u32) -> Vec<radix_mir_interpreter::Value> {
+    use radix_mir_interpreter::kernel_lanes::run_device_form_lanes;
     let unit = analyze(source);
     let options = MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..Default::default() };
     let lowered = lower_analyzed_unit(unit.application_view(), options)
@@ -637,21 +613,21 @@ fn device_form_lanes(source: &str, args: Vec<radix_mir_runner::Value>, grid: u32
     args
 }
 
-#[cfg(feature = "runner")]
-fn tensor_argument(values: &[f32], shape: &[i64]) -> radix_mir_runner::Value {
-    use radix_mir_runner::value::TensorValue;
+#[cfg(feature = "interpreter")]
+fn tensor_argument(values: &[f32], shape: &[i64]) -> radix_mir_interpreter::Value {
+    use radix_mir_interpreter::value::TensorValue;
     let data = values
         .iter()
-        .map(|value| radix_mir_runner::Value::Float(f64::from(*value)))
+        .map(|value| radix_mir_interpreter::Value::Float(f64::from(*value)))
         .collect();
-    radix_mir_runner::Value::Tensor(std::rc::Rc::new(std::cell::RefCell::new(
+    radix_mir_interpreter::Value::Tensor(std::rc::Rc::new(std::cell::RefCell::new(
         TensorValue::try_contiguous(data, shape.to_vec()).expect("contiguous tensor"),
     )))
 }
 
-#[cfg(feature = "runner")]
-fn tensor_contents(argument: &radix_mir_runner::Value) -> Vec<f32> {
-    let radix_mir_runner::Value::Tensor(tensor) = argument else {
+#[cfg(feature = "interpreter")]
+fn tensor_contents(argument: &radix_mir_interpreter::Value) -> Vec<f32> {
+    let radix_mir_interpreter::Value::Tensor(tensor) = argument else {
         panic!("not a tensor");
     };
     tensor
@@ -660,21 +636,21 @@ fn tensor_contents(argument: &radix_mir_runner::Value) -> Vec<f32> {
         .to_values()
         .iter()
         .map(|element| match element {
-            radix_mir_runner::Value::Float(value) => *value as f32,
+            radix_mir_interpreter::Value::Float(value) => *value as f32,
             other => panic!("non-float element {other:?}"),
         })
         .collect()
 }
 
 /// Row `s` of the expected output: `(s + 1) * [1, 2, 3, 4]`.
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 fn row_major_rows() -> Vec<f32> {
     (1..=6)
         .flat_map(|row| [1, 2, 3, 4].map(|column| row as f32 * column as f32))
         .collect()
 }
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 #[test]
 fn row_write_device_form_matches_the_host_form_lane_by_lane() {
     let source = ROW_LOOPED.replace(
@@ -714,7 +690,7 @@ main {
     assert_eq!(tensor_contents(&args[2]), printed, "device form equals the host form");
 }
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 #[test]
 fn tail_range_loop_device_form_matches_the_host_form_lane_by_lane() {
     let source = SUM_INSIDE.replace(

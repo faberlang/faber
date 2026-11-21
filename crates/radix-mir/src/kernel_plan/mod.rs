@@ -32,6 +32,7 @@ mod build;
 mod packed;
 mod packed_dequant;
 mod plan;
+mod row_call;
 mod validate;
 
 /// Recipe construction and static-check entry points from `build.rs`.
@@ -45,6 +46,8 @@ pub use packed::*;
 pub use packed_dequant::*;
 /// Backend-neutral recipe types, constants, and shape classes from `plan.rs`.
 pub use plan::*;
+/// The named operands of a row-operation call, from `row_call.rs`.
+pub use row_call::RowCall;
 /// Static recipe validation errors from `validate.rs`.
 pub use validate::*;
 

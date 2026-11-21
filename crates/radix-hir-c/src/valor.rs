@@ -6,13 +6,14 @@
 //! and serialization remain outside this emitter surface.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{impossible, not_yet, unsupported};
 use crate::expr::{Operand, Value};
 use crate::helpers::Helper;
 use crate::ty::{Elem, Ty};
 use radix_codegen_shared::CodegenError;
 use radix_hir::HirLiteral;
 use radix_types::BitsWidth;
+use std::fmt::Write as _;
 
 impl Emitter<'_> {
     /// Lower a compile-time JSON value to recursively arena-owned tagged nodes.
@@ -99,7 +100,7 @@ impl Emitter<'_> {
             format!("faber_valor *{temp} = faber_valor_lista_new(faber_a, INT64_C({count})); ");
         for (index, element) in elements.iter().enumerate() {
             let radix_hir::HirArrayElement::Expr(expression) = element else {
-                return Err(unsupported("spread in a valor list literal"));
+                return Err(not_yet("spread in a valor list literal"));
             };
             let item = self.expr(expression)?;
             let source = expression
@@ -137,7 +138,8 @@ impl Emitter<'_> {
             L::JsonValor(value) => return self.valor_json_literal(value),
             L::Int(value) => {
                 let Ok(value) = i64::try_from(*value) else {
-                    return Err(unsupported("valor numerus outside signed 64-bit range"));
+                    // ruling: integers are capped at 64 bits (ruling 17)
+                    return Err(impossible("valor numerus outside signed 64-bit range"));
                 };
                 format!(
                     "faber_valor_numerus(faber_a, {})",
@@ -161,9 +163,10 @@ impl Emitter<'_> {
                 if *value { "true" } else { "false" }
             ),
             L::Nil => "faber_valor_nihil(faber_a)".to_owned(),
-            L::BigInt(_) => return Err(unsupported("integer literal beyond u64")),
-            L::Octeti(_) => return Err(unsupported("byte buffer literal as valor")),
-            L::Regex(..) => return Err(unsupported("regex literal as valor")),
+            // ruling: integers are capped at 64 bits (ruling 17)
+            L::BigInt(_) => return Err(impossible("integer literal beyond u64")),
+            L::Octeti(_) => return Err(not_yet("byte buffer literal as valor")),
+            L::Regex(..) => return Err(not_yet("regex literal as valor")),
         };
         Ok(Operand::new(text, Value::Valor).with_effect(true))
     }
@@ -179,6 +182,7 @@ impl Emitter<'_> {
         source: Option<Ty>,
         target: Ty,
         recovery: Option<&radix_hir::HirExpression>,
+        allow_missing_defaults: bool,
     ) -> Result<Operand, CodegenError> {
         self.support.need(Helper::Valor);
         if target == Ty::Valor && value.value == Value::Valor {
@@ -188,15 +192,26 @@ impl Emitter<'_> {
             return self.valor_box(value, source);
         }
         if value.value != Value::Valor {
-            return Err(unsupported("conversion to valor from this value class"));
+            return Err(not_yet("conversion to valor from this value class"));
         }
         self.need_class(target);
+        if let Ty::Genus(def_id) = target {
+            return self.valor_genus_conversion(&value, def_id, recovery, allow_missing_defaults);
+        }
         let (extract, result_type, helper) = match target {
             Ty::Int => (
                 "faber_valor_numerus_i64",
                 "int64_t",
                 "valor to numerus conversion failed",
             ),
+            Ty::Inf => {
+                self.support.need(Helper::Magnus);
+                (
+                    "faber_valor_inf",
+                    "faber_magnus",
+                    "valor to numerus conversion failed",
+                )
+            }
             Ty::Float => (
                 "faber_valor_numerus_f64",
                 "double",
@@ -212,14 +227,25 @@ impl Emitter<'_> {
                 "faber_map_text_i64 *",
                 "valor tabula to numerus conversion failed",
             ),
-            _ => return Err(unsupported("conversion from valor to this type")),
+            _ => return Err(not_yet("conversion from valor to this type")),
         };
         let temp = format!("faber_valor_result_{}", self.temps);
         self.temps += 1;
         let (declaration, success_expr) = match target {
-            Ty::Int | Ty::Float => (
-                format!("{result_type} {temp} = 0; "),
-                format!("{extract}({}, &{temp})", value.text),
+            Ty::Int | Ty::Float | Ty::Inf => (
+                format!(
+                    "{result_type} {temp} = {}; ",
+                    if target == Ty::Inf {
+                        "(faber_magnus){0}"
+                    } else {
+                        "0"
+                    }
+                ),
+                if target == Ty::Inf {
+                    format!("{extract}(faber_a, {}, &{temp})", value.text)
+                } else {
+                    format!("{extract}({}, &{temp})", value.text)
+                },
             ),
             Ty::List(Elem::Int) | Ty::Map(Elem::Text, Elem::Int) => (
                 format!(
@@ -228,7 +254,7 @@ impl Emitter<'_> {
                 ),
                 format!("{temp} != NULL"),
             ),
-            _ => return Err(unsupported("conversion from valor to this type")),
+            _ => return Err(not_yet("conversion from valor to this type")),
         };
         let (tail, effect) = if let Some(recovery) = recovery {
             let fallback = self.expr(recovery)?;
@@ -259,9 +285,148 @@ impl Emitter<'_> {
         .with_effect(effect))
     }
 
+    /// Decode an object-shaped dynamic value into a class, consulting each field's JSON wire key.
+    /// Valor-origin values may omit fields with a natural zero; JSON-origin values may not.
+    fn valor_genus_conversion(
+        &mut self,
+        value: &Operand,
+        def_id: radix_hir::DefId,
+        recovery: Option<&radix_hir::HirExpression>,
+        allow_missing_defaults: bool,
+    ) -> Result<Operand, CodegenError> {
+        let (c_name, fields) = {
+            let genus = self
+                .genera
+                .get(&def_id)
+                .ok_or_else(|| unsupported("genus outside the program"))?;
+            if !matches!(genus.shape, crate::genus::Shape::Class) || genus.fields.is_empty() {
+                return Err(not_yet("valor conversion to an empty or tagged genus"));
+            }
+            (genus.c_name.clone(), genus.fields.clone())
+        };
+        let input = format!("faber_valor_source_{}", self.temps);
+        let output = format!("faber_valor_genus_{}", self.temps);
+        let object = format!("faber_valor_object_{}", self.temps);
+        self.temps += 1;
+        let mut body = format!(
+            "const faber_valor *{input} = {}; bool faber_valor_ok = {input} != NULL && {input}->tag == FABER_VALOR_TABULA; {c_name} *{object} = NULL; if (faber_valor_ok) {{ {object} = faber_alloc(faber_a, sizeof *{object}); ",
+            value.text
+        );
+        for (index, field) in fields.iter().enumerate() {
+            if matches!(field.ty, Ty::Opt(_) | Ty::None) {
+                return Err(not_yet("optional genus field in valor conversion"));
+            }
+            let wire = format!("faber_valor_field_{index}");
+            let key = crate::expr::c_string(&field.json_key)?;
+            let destination = format!("{object}->{}", field.c_name);
+            let field_type = self.c_type(field.ty)?;
+            write!(
+                body,
+                "const faber_valor *{wire} = faber_valor_tabula_get({input}, {key}); if (faber_valor_ok && {wire} != NULL) {{ ",
+            )
+            .ok();
+            match field.ty {
+                Ty::Int => {
+                    write!(
+                        body,
+                        "if (!faber_valor_numerus_i64({wire}, &{destination})) faber_valor_ok = false; "
+                    )
+                    .ok();
+                }
+                Ty::Sized(width) => {
+                    let temp = format!("faber_valor_integer_{index}");
+                    let (low, high) = width.range();
+                    let low = i64::try_from(low.max(i128::from(i64::MIN)))
+                        .map_err(|_| not_yet("sized genus field lower bound"))?;
+                    let high = i64::try_from(high.min(i128::from(i64::MAX)))
+                        .map_err(|_| not_yet("sized genus field upper bound"))?;
+                    write!(
+                        body,
+                        "int64_t {temp} = 0; if (!faber_valor_numerus_i64({wire}, &{temp}) || {temp} < {} || {temp} > {}) faber_valor_ok = false; else {destination} = ({field_type}){temp}; ",
+                        crate::expr::c_int64(low),
+                        crate::expr::c_int64(high),
+                    )
+                    .ok();
+                }
+                Ty::Float => {
+                    write!(
+                        body,
+                        "if (!faber_valor_numerus_f64({wire}, &{destination})) faber_valor_ok = false; "
+                    )
+                    .ok();
+                }
+                Ty::Float32 => {
+                    let temp = format!("faber_valor_number_{index}");
+                    write!(
+                        body,
+                        "double {temp} = 0.0; if (!faber_valor_numerus_f64({wire}, &{temp})) faber_valor_ok = false; else {destination} = ({field_type}){temp}; "
+                    )
+                    .ok();
+                }
+                Ty::Text => {
+                    write!(
+                        body,
+                        "if (!faber_valor_textus_text({wire}, &{destination})) faber_valor_ok = false; "
+                    )
+                    .ok();
+                }
+                Ty::Bool => {
+                    write!(
+                        body,
+                        "if (!faber_valor_bivalens_bool({wire}, &{destination})) faber_valor_ok = false; "
+                    )
+                    .ok();
+                }
+                _ => return Err(not_yet("genus field in valor conversion")),
+            }
+            body.push_str("} else if (faber_valor_ok) { ");
+            if let Some(default) = &field.default {
+                let fallback = self.field_value(default, field.ty)?;
+                write!(body, "{destination} = {}; ", fallback.text).ok();
+            } else if allow_missing_defaults {
+                let natural = match field.ty {
+                    Ty::Int | Ty::Sized(_) => "INT64_C(0)".to_owned(),
+                    Ty::Float => "0.0".to_owned(),
+                    Ty::Float32 => "0.0f".to_owned(),
+                    Ty::Bool => "false".to_owned(),
+                    Ty::Text => self.text_literal("")?,
+                    _ => return Err(not_yet("genus field without a valor missing default")),
+                };
+                write!(body, "{destination} = {natural}; ").ok();
+            } else {
+                body.push_str("faber_valor_ok = false; ");
+            }
+            body.push_str("} ");
+        }
+        body.push_str("} ");
+        let target_type = self.c_type(Ty::Genus(def_id))?;
+        let failure = if let Some(recovery) = recovery {
+            let fallback = self.expr(recovery)?;
+            if fallback.value != Value::Genus(def_id) {
+                return Err(unsupported("recovery value of a different class"));
+            }
+            format!(
+                "if (!faber_valor_ok) {output} = {}; else {output} = {object}; ",
+                fallback.text
+            )
+        } else {
+            let route = self.fault_route("\"valor to genus conversion failed\"");
+            format!("if (!faber_valor_ok) {{ {route} }} {output} = {object}; ")
+        };
+        let text = format!(
+            "(__extension__ ({{ {body}{target_type}{output} = NULL; {failure}{output}; }}))"
+        );
+        let effect = value.effect || recovery.is_some();
+        Ok(Operand::new(text, Value::Genus(def_id)).with_effect(effect))
+    }
+
     /// Box a statically typed scalar or byte list into a fresh dynamic node tree.
     fn valor_box(&mut self, value: Operand, source: Option<Ty>) -> Result<Operand, CodegenError> {
         let text = match (source, value.value) {
+            (Some(Ty::Inf), Value::Inf) => {
+                self.support.need(Helper::Magnus);
+                format!("faber_valor_magnus(faber_a, {})", value.text)
+            }
             (Some(Ty::Int | Ty::Sized(_) | Ty::Modular(_) | Ty::Saturating(_)), Value::Int) => {
                 format!("faber_valor_numerus(faber_a, (int64_t)({}))", value.text)
             }
@@ -296,7 +461,7 @@ impl Emitter<'_> {
                 )
                 .with_effect(true));
             }
-            _ => return Err(unsupported("conversion to valor from this value class")),
+            _ => return Err(not_yet("conversion to valor from this value class")),
         };
         Ok(Operand::new(text, Value::Valor).with_effect(true))
     }

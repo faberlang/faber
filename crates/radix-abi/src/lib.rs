@@ -290,6 +290,30 @@ abi_string_family! {
         SYMBOL_SCALAR_MATH_ATANH = "__faber_rt_v1_scalar_math_atanh",
         SYMBOL_SCALAR_ATAN2 = "__faber_rt_v1_scalar_atan2",
         SYMBOL_ASCII_TRUTHY = "__faber_rt_v1_ascii_truthy",
+        // Opaque `inf` handles own unbounded Magnus values. Arithmetic rows never narrow to an
+        // LLVM scalar; operation errors return a non-OK status for the caller to trap or recover.
+        // `(ctx, value: i64) -> ptr_result`; `value` is widened exactly.
+        SYMBOL_INF_INT = "__faber_rt_v1_inf_int",
+        // `(ctx, low: i64, high: i64) -> ptr_result`; the words form a two's-complement i128.
+        SYMBOL_INF_WIDE = "__faber_rt_v1_inf_wide",
+        // `(ctx, text: slice, radix: i32) -> ptr_result`; radix is 2, 8, 10 or 16.
+        SYMBOL_INF_PARSE = "__faber_rt_v1_inf_parse",
+        // `(ctx, value: f64, rounding: u32) -> ptr_result`; non-finite input is invalid.
+        SYMBOL_INF_FROM_FLOAT = "__faber_rt_v1_inf_from_float",
+        // `(ctx, lhs: ptr, rhs: ptr, op: u32) -> ptr_result`; codes are INF_BINARY_*.
+        SYMBOL_INF_BINARY = "__faber_rt_v1_inf_binary",
+        // `(ctx, value: ptr, count: ptr, direction: u32) -> ptr_result`; codes are INF_SHIFT_*.
+        SYMBOL_INF_SHIFT = "__faber_rt_v1_inf_shift",
+        // `(ctx, value: ptr) -> ptr_result`.
+        SYMBOL_INF_NEG = "__faber_rt_v1_inf_neg",
+        // `(ctx, lhs: ptr, rhs: ptr, out: ptr<i32>) -> status`; output is -1, 0 or 1.
+        SYMBOL_INF_COMPARE = "__faber_rt_v1_inf_compare",
+        // `(ctx, value: ptr) -> ptr_result` containing the decimal text handle.
+        SYMBOL_INF_TEXT = "__faber_rt_v1_inf_text",
+        // `(ctx, value: ptr, out: ptr<f64>) -> status`.
+        SYMBOL_INF_TO_FLOAT = "__faber_rt_v1_inf_to_float",
+        // `(ctx, value: ptr, float: f64, out: ptr<i32>) -> status`; 2 is unordered (NaN).
+        SYMBOL_INF_FLOAT_COMPARE = "__faber_rt_v1_inf_float_compare",
         // Filesystem effects belong to the host. Returned text, line arrays, and byte sequences are
         // different carriers even when their source is the same file.
         SYMBOL_SOLUM_READ_TEXT = "__faber_rt_v1_solum_read_text",
@@ -422,6 +446,8 @@ abi_string_family! {
         SYMBOL_MAP_IS_EMPTY = "__faber_rt_v1_map_is_empty",
         SYMBOL_MAP_KEYS = "__faber_rt_v1_map_keys",
         SYMBOL_MAP_VALUES = "__faber_rt_v1_map_values",
+        // Canonicalize a tuple key by its typed fields so separately built equal tuples share a handle.
+        SYMBOL_MAP_TUPLE_KEY = "__faber_rt_v1_map_tuple_key",
         // Specialized indexed assignment for a text key and i64 value; ptr denotes the key carrier,
         // not a promise of arbitrary aggregate layout support.
         SYMBOL_AGGREGATE_SET_INDEX_PTR_I64 = "__faber_rt_v1_aggregate_set_index_ptr_i64",
@@ -507,11 +533,6 @@ abi_string_family! {
         SYMBOL_MATCH_NAMED = "__faber_rt_v1_match_named",
         // Input reads return a host text carrier; `0` counts value arguments, not the context.
         SYMBOL_READ_LINE_0_TO_PTR = "__faber_rt_v1_read_line_0_to_ptr",
-        // Shared cursor-stream materialization. One fixed symbol; the callee-encoded
-        // `cursor_stream_{callee}` LLVM dialect is retired. The host runs the generator to
-        // completion and collects `cede` yields into a `lista<T>` (`eval_cursor_stream` is the
-        // reference semantics).
-        SYMBOL_CURSOR_STREAM = "__faber_rt_v1_cursor_stream",
         // Interval construction retains bound inclusivity and optional step information;
         // materialization explicitly chooses an array or tensor result carrier.
         SYMBOL_INTERVAL_NEW = "__faber_rt_v1_interval_new",
@@ -552,6 +573,8 @@ abi_string_family! {
         // recovery for stream extraction.
         SYMBOL_SERMO_OPEN = "__faber_rt_v1_sermo_open",
         SYMBOL_SERMO_SET_OPENER = "__faber_rt_v1_sermo_set_opener",
+        // `(ctx, rows, count) -> status`: install emitted @ ad route adapters for this program.
+        SYMBOL_AD_ROUTES_REGISTER = "__faber_rt_v1_ad_routes_register",
         SYMBOL_SERMO_MATERIALIZE_TEXT = "__faber_rt_v1_sermo_materialize_text",
         SYMBOL_SERMO_MATERIALIZE_VALOR = "__faber_rt_v1_sermo_materialize_valor",
         SYMBOL_SERMO_MATERIALIZE_I64_OR = "__faber_rt_v1_sermo_materialize_i64_or",
@@ -564,10 +587,30 @@ abi_string_family! {
         SYMBOL_TENSOR_COPY_INTO = "__faber_rt_v1_tensor_copy_into",
         // `(ctx, lhs, rhs, op, result_kind) -> ptr_result`: pairwise elementwise lift of equal lists.
         SYMBOL_ARRAY_LIFT_ZIP = "__faber_rt_v1_array_lift_zip",
-        // `(ctx, array, scalar, op, scalar_left, result_kind) -> ptr_result`: broadcast a scalar.
+        // `(ctx, array, scalar, op, scalar_left, scalar_kind, result_kind) -> ptr_result`: broadcast a scalar.
         SYMBOL_ARRAY_LIFT_SCALAR = "__faber_rt_v1_array_lift_scalar",
         // `(ctx, array, op) -> ptr_result`: unary elementwise lift of a list.
         SYMBOL_ARRAY_LIFT_UNARY = "__faber_rt_v1_array_lift_unary",
+        // Scalar ASCII rendering of signed i64, returned as a NUL-terminated host-owned handle.
+        SYMBOL_ASCII_I64 = "__faber_rt_v1_ascii_i64",
+        // Fixed four-i64 template formatter, values in template argument order.
+        SYMBOL_FORMAT_I64_I64_I64_I64 = "__faber_rt_v1_format_i64_i64_i64_i64",
+        // Release host-owned resources associated with one opaque sermo stream handle.
+        SYMBOL_SERMO_RELEASE_STORAGE = "__faber_rt_v1_sermo_release_storage",
+        // `(extent: u64, chunk_entry: ptr, typed_arguments: ptr, result: ptr) -> void`.
+        // Synchronous parallel dispatch of native chunks. The chunk entry is
+        // `void(u64 first, u64 end, ptr typed_arguments, ptr result)`; it must
+        // keep reads on launch snapshots and writes disjoint between chunks.
+        SYMBOL_NATIVE_LANES = "__faber_rt_v1_native_lanes",
+        // `(ctx, bindings: ptr, count: u64) -> ptr_result`: validate dense numeric
+        // tensor bindings, retain launch-start reads, and stage private outputs.
+        SYMBOL_NATIVE_TENSORS_PREPARE = "__faber_rt_v1_native_tensors_prepare",
+        // `(invocation, ordinal: u64, read_out: ptr, write_out: ptr) -> status`.
+        // Resolve typed data pointers once per chunk, never per element.
+        SYMBOL_NATIVE_TENSORS_DATA = "__faber_rt_v1_native_tensors_data",
+        // `(ctx, invocation, status: i32) -> status`: consume a joined launch;
+        // publish all staged outputs only on success, otherwise discard them.
+        SYMBOL_NATIVE_TENSORS_FINISH = "__faber_rt_v1_native_tensors_finish",
     }
 }
 
@@ -584,6 +627,45 @@ abi_enum_family! {
         GENUS_FIELD_POLICY_MANDATORY = 0,
         // Keep the seeded output when the key is absent; do not mask a conversion failure.
         GENUS_FIELD_POLICY_DEFAULTABLE = 1,
+    }
+}
+
+abi_enum_family! {
+    INF_BINARY_OP_ROWS: type FaberRtInfBinaryOpV1 = u32 {
+        // Exact signed arbitrary-precision addition.
+        INF_BINARY_ADD = 0,
+        // Exact signed arbitrary-precision subtraction.
+        INF_BINARY_SUB = 1,
+        // Exact signed arbitrary-precision multiplication.
+        INF_BINARY_MUL = 2,
+        // Floor division; a zero divisor is an operation failure.
+        INF_BINARY_DIV = 3,
+        // Floor remainder (the divisor's sign); a zero divisor is an operation failure.
+        INF_BINARY_MOD = 4,
+    }
+}
+
+// Rounding codes for SYMBOL_INF_FROM_FLOAT.
+abi_enum_family! {
+    INF_FLOAT_ROUNDING_ROWS: type FaberRtInfFloatRoundingV1 = u32 {
+        // Round toward negative infinity.
+        INF_FLOAT_ROUND_FLOOR = 0,
+        // Round toward positive infinity.
+        INF_FLOAT_ROUND_CEIL = 1,
+        // Round to nearest integer, ties to even.
+        INF_FLOAT_ROUND_HALF_EVEN = 2,
+        // Round toward zero.
+        INF_FLOAT_ROUND_TRUNC = 3,
+    }
+}
+
+// Direction codes for SYMBOL_INF_SHIFT.
+abi_enum_family! {
+    INF_SHIFT_DIRECTION_ROWS: type FaberRtInfShiftDirectionV1 = u32 {
+        // Arithmetic shift left, with exact Magnus result semantics.
+        INF_SHIFT_LEFT = 0,
+        // Arithmetic shift right, rounding negative values toward negative infinity.
+        INF_SHIFT_RIGHT = 1,
     }
 }
 
@@ -628,6 +710,25 @@ abi_enum_family! {
         VALUE_KIND_INSTANS = 17,
         // Pointer to a NUL-terminated ASCII payload, not a text slice descriptor.
         VALUE_KIND_ASCII = 18,
+        // Pointer-carried arbitrary-precision Numerus (`Magnus`) handle.
+        VALUE_KIND_MAGNUS = 19,
+    }
+}
+
+abi_enum_family! {
+    AD_VALUE_KIND_ROWS: type FaberRtAdValueKindV1 = i32 {
+        // The route handler has no opener or returns vacuum.
+        AD_VALUE_KIND_NONE = 0,
+        // Signed 64-bit Faber numerus.
+        AD_VALUE_KIND_I64 = 1,
+        // 64-bit IEEE Faber fractus.
+        AD_VALUE_KIND_F64 = 2,
+        // Logical boolean (the LLVM callback carrier is i1).
+        AD_VALUE_KIND_I1 = 3,
+        // UTF-8 text, carried as a byte pointer and length.
+        AD_VALUE_KIND_TEXT = 4,
+        // A list, carried as an opaque pointer to the runtime's boxed Valor.
+        AD_VALUE_KIND_LIST = 5,
     }
 }
 

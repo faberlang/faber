@@ -1,7 +1,7 @@
 //! Bucket accumulators for a native grouped grid reduction.
 //!
 //! A grouped reduction folds every term into the bucket its keys name. The fold law is the
-//! interpreter's (`radix-mir-runner/src/filum_grid.rs`): a float `sum` bucket is the exact sum
+//! interpreter's (`radix-mir-interpreter/src/filum_grid.rs`): a float `sum` bucket is the exact sum
 //! of its terms rounded once (`radix_mir::ExactF64Sum`); an integer `sum` adds with overflow
 //! checks; `count` adds one per true term; `max`/`min` seed a bucket with its first term and keep
 //! the earlier value on ties, a number beating NaN. Exact float sums need arbitrary-precision bins,
@@ -21,6 +21,8 @@ pub(super) const OP_SUM: i32 = 0;
 pub(super) const OP_COUNT: i32 = 1;
 pub(super) const OP_MAX: i32 = 2;
 pub(super) const OP_MIN: i32 = 3;
+/// A scan's finite key domain need not be densely populated.
+pub(super) const OP_SCAN_SUM: i32 = 4;
 
 /// Status words returned to the compiled body.
 const OK: i32 = 0;
@@ -30,6 +32,10 @@ const INVALID: i32 = 2;
 /// One reduction's buckets.
 pub(super) enum GroupedState {
     FloatSum(Vec<ExactF64Sum>),
+    SparseFloatSum {
+        count: usize,
+        sums: std::collections::BTreeMap<usize, ExactF64Sum>,
+    },
     IntSum(Vec<i64>),
     Count(Vec<i64>),
     FloatExtremum {
@@ -54,6 +60,10 @@ pub(super) extern "C" fn faber_grouped_new(op: i32, float: i32, buckets: i64) ->
     let float = float != 0;
     let state = match (op, float) {
         (OP_SUM, true) => GroupedState::FloatSum(vec![ExactF64Sum::default(); count]),
+        (OP_SCAN_SUM, true) => GroupedState::SparseFloatSum {
+            count,
+            sums: std::collections::BTreeMap::new(),
+        },
         (OP_SUM, false) => GroupedState::IntSum(vec![0; count]),
         (OP_COUNT, false) => GroupedState::Count(vec![0; count]),
         (OP_MAX | OP_MIN, true) => GroupedState::FloatExtremum {
@@ -101,6 +111,11 @@ pub(super) unsafe extern "C" fn faber_grouped_add_f64(
         return INVALID;
     };
     match state {
+        GroupedState::SparseFloatSum { count, sums } if bucket < *count => sums
+            .entry(bucket)
+            .or_default()
+            .add(value)
+            .map_or(FAILED, |()| OK),
         GroupedState::FloatSum(sums) => match sums.get_mut(bucket) {
             Some(sum) => sum.add(value).map_or(FAILED, |()| OK),
             None => INVALID,
@@ -184,6 +199,15 @@ pub(super) unsafe extern "C" fn faber_grouped_result_f64(
         return INVALID;
     };
     match state {
+        GroupedState::SparseFloatSum { count, sums } if bucket < *count => {
+            let total = sums.get(&bucket).map_or(Some(0.0), ExactF64Sum::total);
+            if let Some(total) = total {
+                *out = total;
+                OK
+            } else {
+                INVALID
+            }
+        }
         GroupedState::FloatSum(sums) => match sums.get(bucket).map(ExactF64Sum::total) {
             Some(Some(total)) => {
                 *out = total;

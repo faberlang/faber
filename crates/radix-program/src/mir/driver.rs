@@ -48,6 +48,14 @@ struct PackageMirPreparation<'a> {
     /// would (same target, device mode, and locale-loader callback); otherwise they start fresh.
     /// `None` means no analysis cache is available, as on reconstructed-package routes.
     analysis_library_cache: Option<LibraryInterfaceCache>,
+    /// Timings captured before and during MIR preparation.
+    timing: super::MirPreparationTiming,
+}
+
+/// Convert elapsed wall time to nanoseconds for diagnostic reporting, saturating only at the
+/// unrepresentable extreme rather than wrapping a receipt counter.
+fn elapsed_nanoseconds(duration: std::time::Duration) -> u64 {
+    u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
 }
 
 /// Reuse analysis results only when `analyzes_like` accepts their target, device mode, and
@@ -141,6 +149,64 @@ pub fn with_interpreted_lowered_package_mir<R>(
         seams,
         |_, lowered| Ok(run(lowered)),
     )
+}
+
+/// [`with_interpreted_lowered_package_mir`] that also lends the entry's native `--help` text.
+///
+/// The text is the single-command root help a native process entry carries; see
+/// `PreparedPackageMir::native_help`. It is `None` for any other entry.
+///
+/// # Errors
+/// As [`with_interpreted_lowered_package_mir`].
+///
+/// # Panics
+/// Panics from the callback or product callbacks propagate without being caught.
+pub fn with_interpreted_lowered_package_mir_and_native_help<R>(
+    config: &Config,
+    input: &Path,
+    seams: &MirSeams,
+    run: impl for<'a> FnOnce(&LoweredMirUnit<'a>, Option<&str>) -> R,
+) -> Result<R, Vec<Diagnostic>> {
+    with_prepared_package_mir_with_cli_mode_and_consumer(
+        config,
+        input,
+        &[],
+        CliPlanningMode::Parsed,
+        PackageMirConsumer::Interpreted,
+        seams,
+        |prepared, lowered| Ok(run(lowered, prepared.native_help.as_deref())),
+    )
+}
+
+/// The help text `argumenta` ask of the entry's `@ cli` program, without planning or lowering.
+///
+/// Analyzes the package under the interpreted consumer's target policy, exactly as an interpreted
+/// run does, then asks the CLI plan's help rule whether the arguments request help: `--help` or
+/// `-h` before `--`, outside option values. `Some(text)` is the help to print on stdout with a
+/// line terminator before exiting zero, the same text the source targets print; `None` means the
+/// run proceeds normally. Source and library reads can occur; nothing runs.
+///
+/// # Errors
+/// Returns target-resolution or analysis diagnostics. A caller that only wants to know whether to
+/// print help may treat them as no request: the normal run reports the same failures.
+pub fn cli_help_request(
+    config: &Config,
+    input: &Path,
+    argumenta: &[String],
+    seams: &MirSeams,
+) -> Result<Option<String>, Vec<Diagnostic>> {
+    let target = (seams.executed_lane_target)(config, input).map_err(|diag| vec![*diag])?;
+    let config = config.clone().with_target(target);
+    let (package, _) =
+        crate::analyze::analyze_package_retaining_library_cache(&config, input, &seams.analysis)?;
+    if package
+        .diagnostics
+        .iter()
+        .any(radix_module::Diagnostic::is_error)
+    {
+        return Err(package.diagnostics);
+    }
+    Ok(super::cli_plan::cli_help_request(&package, argumenta))
 }
 
 /// Probe package lowering without requiring runtime CLI argument values.
@@ -431,8 +497,13 @@ pub(super) fn with_prepared_package_mir_with_cli_mode_and_consumer<R>(
         }
         PackageMirConsumer::ExternalTarget => config,
     };
+    let analysis_start = std::time::Instant::now();
     let (package, analysis_library_cache) =
         crate::analyze::analyze_package_retaining_library_cache(config, input, &seams.analysis)?;
+    let timing = super::MirPreparationTiming {
+        package_analysis_ns: elapsed_nanoseconds(analysis_start.elapsed()),
+        mir_lowering_ns: 0,
+    };
     prepare_package_mir(
         package,
         PackageMirPreparation {
@@ -442,6 +513,7 @@ pub(super) fn with_prepared_package_mir_with_cli_mode_and_consumer<R>(
             consumer,
             loaded_links: None,
             analysis_library_cache: Some(analysis_library_cache),
+            timing,
         },
         seams,
         || (seams.device_config_for_input)(input),
@@ -475,7 +547,9 @@ fn prepare_package_mir<R>(
         consumer,
         loaded_links,
         analysis_library_cache,
+        mut timing,
     } = preparation;
+    let mir_lowering_start = std::time::Instant::now();
     if package
         .diagnostics
         .iter()
@@ -578,15 +652,19 @@ fn prepare_package_mir<R>(
                 .collect::<Vec<_>>()
         },
     )?;
+    let mir_lowering_ns = elapsed_nanoseconds(mir_lowering_start.elapsed());
+    timing.mir_lowering_ns = mir_lowering_ns;
     let runtime_requirements = collect_package_runtime_requirements(&lowered, &cli_plan);
     let device_config = device_config()?;
     let prepared = PreparedPackageMir {
+        timing,
         device_mode: config.device_mode,
         entry_path: entry_path.clone(),
         source_paths,
         runtime_requirements,
         cli_exit_code: cli_plan.exit_code,
         fmir_text_cli: cli_plan.fmir_text_cli.clone(),
+        native_help: cli_plan.native_help.clone(),
         device_inputs: device_config.inputs,
         device_selection: device_config.selection,
         device_steps: device_config.steps,
@@ -629,6 +707,7 @@ pub(super) fn with_prepared_package_mir_from_loaded<R>(
             consumer: PackageMirConsumer::Interpreted,
             loaded_links: Some(loaded_links),
             analysis_library_cache: None,
+            timing: super::MirPreparationTiming::default(),
         },
         seams,
         || Ok(DeviceManifestConfig::default()),

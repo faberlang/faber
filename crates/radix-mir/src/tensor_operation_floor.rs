@@ -8,7 +8,7 @@
 //! The families are a reporting taxonomy, not an exhaustive inventory of tensor intrinsics:
 //! operations such as expansion and transpose are not classified by `mir_ops()` here.
 //! Operation-specific well-formedness checks live in `crate::validate`, and execution dispatch
-//! lives in `radix-mir-runner`; neither is derived from these records.
+//! lives in `radix-mir-interpreter`; neither is derived from these records.
 //!
 //! Accessors return immutable static slices with no I/O or diagnostics. The table is sparse:
 //! not every family has a row for every target, and a missing row supplies no support claim.
@@ -420,7 +420,7 @@ pub const TENSOR_OPERATION_FLOOR_ROWS: &[TensorOperationFloorRow] = &[
         family: TensorOperationFloorFamily::Activations,
         target: TensorOperationFloorTarget::MirStepper,
         status: TensorOperationFloorStatus::MirExecutable,
-        evidence: "crates/radix-mir-runner — MirUnOp dispatch (ReLU, Sqrt, Exp, Log, …) + TensorGelu (MirCollectionOp) dispatch via runtime.rs tensor_gelu",
+        evidence: "crates/radix-mir-interpreter — MirUnOp dispatch (ReLU, Sqrt, Exp, Log, …) + TensorGelu (MirCollectionOp) dispatch via runtime.rs tensor_gelu",
     },
     TensorOperationFloorRow {
         family: TensorOperationFloorFamily::Activations,
@@ -450,7 +450,7 @@ pub const TENSOR_OPERATION_FLOOR_ROWS: &[TensorOperationFloorRow] = &[
         family: TensorOperationFloorFamily::Normalizations,
         target: TensorOperationFloorTarget::MirStepper,
         status: TensorOperationFloorStatus::MirExecutable,
-        evidence: "crates/radix-mir-runner/src/runtime.rs — TensorLayerNorm dispatched via manual shape-loops (d-p-10-layernorm U2)",
+        evidence: "crates/radix-mir-interpreter/src/runtime.rs — TensorLayerNorm dispatched via manual shape-loops (d-p-10-layernorm U2)",
     },
     TensorOperationFloorRow {
         family: TensorOperationFloorFamily::Normalizations,
@@ -480,7 +480,7 @@ pub const TENSOR_OPERATION_FLOOR_ROWS: &[TensorOperationFloorRow] = &[
         family: TensorOperationFloorFamily::GradientHandles,
         target: TensorOperationFloorTarget::MirStepper,
         status: TensorOperationFloorStatus::MirExecutable,
-        evidence: "crates/radix-mir-runner/src/runtime.rs::eval_gradient — in-process gradient-handle dispatch (Create/Accumulate/Read/Zero over opaque handle storage); proof: crates/radix-mir-runner/src/lib_test.rs::runner_gradient_handle_create_accumulate_read_zero_round_trip",
+        evidence: "crates/radix-mir-interpreter/src/runtime.rs::eval_gradient — in-process gradient-handle dispatch (Create/Accumulate/Read/Zero over opaque handle storage); proof: crates/radix-mir-interpreter/src/lib_test.rs::runner_gradient_handle_create_accumulate_read_zero_round_trip",
     },
 ];
 

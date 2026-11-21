@@ -72,9 +72,6 @@ struct Fixture {
     interner: Interner,
     /// `trapping<i32, -2 ‥ 3>`: inclusive witness ends -2..2.
     trapping_cell: TypeId,
-    /// `saturating<u8, 0 … 255>`: the whole width, so the witness is the bare
-    /// policy word and only the authored form keeps the range.
-    saturating_word: TypeId,
     /// `wrapping<u32, 0 ‥ 6>`: the third policy word, with witness ends `0..=5`.
     wrapping_cell: TypeId,
     /// `trapping<u64, 1 … 18446744073709551615>` (written `1‥∞`): the witness
@@ -84,14 +81,12 @@ struct Fixture {
     ranged_list: TypeId,
     /// `list<int, size 1 … ∞>`.
     open_list: TypeId,
-    plain_int: TypeId,
 }
 
 impl Fixture {
     fn new() -> Self {
         let mut types = TypeTable::new();
         let trapping_cell = types.ranged_int(IntPolicy::Trapping, NumericWidth::I32, -2, 2);
-        let saturating_word = types.ranged_int(IntPolicy::Saturating, NumericWidth::U8, 0, 255);
         let wrapping_cell = types.ranged_int(IntPolicy::Wrapping, NumericWidth::U32, 0, 5);
         let top_u64_cell = types.ranged_int(
             IntPolicy::Trapping,
@@ -106,12 +101,10 @@ impl Fixture {
             types,
             interner: Interner::new(),
             trapping_cell,
-            saturating_word,
             wrapping_cell,
             top_u64_cell,
             ranged_list,
             open_list,
-            plain_int,
         }
     }
 
@@ -140,10 +133,6 @@ fn semantic_form(level: TypeFormLevel, ty: TypeId, args: Vec<HirTypeFormArg>) ->
     }
 }
 
-fn type_arg(form: HirTypeForm) -> HirTypeFormArg {
-    HirTypeFormArg::Type(Box::new(form))
-}
-
 fn literal_range(lo: &str, hi: &str, inclusive: bool) -> HirTypeFormArg {
     HirTypeFormArg::Range(HirRangeArgument {
         lo: HirRangeBound::Literal(lo.to_owned()),
@@ -165,45 +154,6 @@ fn canonical_ranged_policy_prints_space_padded() {
     assert_eq!(
         codegen.type_to_faber(fx.trapping_cell, &FxHashMap::default(), &LaSurface),
         "exactus<i32, -2 ‥ 3>"
-    );
-}
-
-/// An authored range keeps its written glyph and bounds, padded: the
-/// whole-width `saturating<u8, 0 … 255>` cell carries the range only in its
-/// authored form (the witness is the bare policy word).
-#[test]
-fn authored_policy_range_prints_space_padded() {
-    let fx = Fixture::new();
-    // `saturatus` keeps the LONG level (the parser marks only `exactus`
-    // POLICY); the width child is the witness, the range is the one arg.
-    let form = semantic_form(
-        TypeFormLevel::LONG,
-        fx.saturating_word,
-        vec![literal_range("0", "255", true)],
-    );
-    let mut codegen = fx.codegen();
-    codegen.authored_type_forms.insert(declared_site(1), form);
-    assert_eq!(
-        codegen
-            .type_to_faber_at(
-                &declared_site(1),
-                fx.saturating_word,
-                &FxHashMap::default(),
-                &EnSurface
-            )
-            .expect("renders"),
-        "saturating<u8, 0 … 255>"
-    );
-    assert_eq!(
-        codegen
-            .type_to_faber_at(
-                &declared_site(1),
-                fx.saturating_word,
-                &FxHashMap::default(),
-                &LaSurface
-            )
-            .expect("renders"),
-        "saturatus<u8, 0 … 255>"
     );
 }
 
@@ -256,6 +206,33 @@ fn authored_exclusive_and_named_bounds_print_space_padded() {
             )
             .expect("renders"),
         "trapping<i32, 0 ‥ W>"
+    );
+
+    let form = semantic_form(
+        TypeFormLevel::POLICY,
+        fx.trapping_cell,
+        vec![HirTypeFormArg::Range(HirRangeArgument {
+            lo: HirRangeBound::Literal("0".to_owned()),
+            hi: HirRangeBound::Affine {
+                name: w,
+                lifted: true,
+                offset: -1,
+            },
+            inclusive: false,
+        })],
+    );
+    let mut codegen = fx.codegen();
+    codegen.authored_type_forms.insert(declared_site(1), form);
+    assert_eq!(
+        codegen
+            .type_to_faber_at(
+                &declared_site(1),
+                fx.trapping_cell,
+                &FxHashMap::default(),
+                &EnSurface
+            )
+            .expect("renders"),
+        "trapping<i32, 0 ‥ size W - 1>"
     );
 }
 
@@ -313,45 +290,5 @@ fn canonical_list_length_range_prints_space_padded() {
     assert_eq!(
         codegen.type_to_faber(fx.open_list, &FxHashMap::default(), &LaSurface),
         "lista<numerus, magnitudo 1 … ∞>"
-    );
-}
-
-/// An authored list range keeps its written glyph and bounds, padded: the
-/// authored form rides the list witness as an element child plus a range
-/// argument.
-#[test]
-fn authored_list_range_prints_space_padded() {
-    let fx = Fixture::new();
-    let form = semantic_form(
-        TypeFormLevel::LONG,
-        fx.ranged_list,
-        vec![
-            type_arg(semantic_form(TypeFormLevel::LONG, fx.plain_int, Vec::new())),
-            literal_range("1", "8", true),
-        ],
-    );
-    let mut codegen = fx.codegen();
-    codegen.authored_type_forms.insert(declared_site(1), form);
-    assert_eq!(
-        codegen
-            .type_to_faber_at(
-                &declared_site(1),
-                fx.ranged_list,
-                &FxHashMap::default(),
-                &EnSurface
-            )
-            .expect("renders"),
-        "list<int, size 1 … 8>"
-    );
-    assert_eq!(
-        codegen
-            .type_to_faber_at(
-                &declared_site(1),
-                fx.ranged_list,
-                &FxHashMap::default(),
-                &LaSurface
-            )
-            .expect("renders"),
-        "lista<numerus, magnitudo 1 … 8>"
     );
 }

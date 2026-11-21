@@ -5,7 +5,7 @@
 //! Sites include module constants, struct field defaults, and constants nested in executable
 //! bodies.
 //! In dependency order, `praefixum_run` lowers each site's reachable code to validated MIR and runs
-//! it; `praefixum_literal` reconstructs the result as typed HIR for ordinary backend consumption.
+//! it on the Cranelift JIT; `praefixum_literal` reconstructs the result as typed HIR for ordinary backend consumption.
 //!
 //! Successful installation removes presentation and resolved-use records owned by the discarded
 //! body. Only module constants retain an authored-body copy. Source-preserving target routes in
@@ -15,7 +15,7 @@
 //! Import-reaching sites cannot execute locally. Deferral leaves the entire module untouched for
 //! package linking; otherwise those sites fail while independent sites may still evaluate. The
 //! public deferred entry point asks the package layer for imported effects and linked execution.
-//! Without the `runner` feature, local evaluation is a no-op; downstream emission must reject
+//! Without the `mir-clif` feature (no JIT to run on), local evaluation is a no-op; downstream emission must reject
 //! unevaluated bodies rather than treating them as literals.
 //!
 //! `AnalyzedModule` retains ownership of its HIR, type arena, interner, and diagnostic list.
@@ -33,10 +33,10 @@
 use crate::diagnostics::Diagnostic;
 use crate::driver::AnalyzedModule;
 
-/// Without the MIR runner, this entry point succeeds without inspecting or changing the unit.
+/// Without the Cranelift JIT, this entry point succeeds without inspecting or changing the unit.
 /// Analysis and Faber re-emission can retain bodies; executable emission must still reject an
 /// unevaluated `praefixum` rather than treating successful qualification as an evaluated value.
-#[cfg(not(feature = "runner"))]
+#[cfg(not(feature = "mir-clif"))]
 pub(crate) fn evaluate(
     _unit: &mut AnalyzedModule,
     _name: &str,
@@ -47,16 +47,16 @@ pub(crate) fn evaluate(
 }
 
 /// Local evaluation coordinator; semantic analysis owns admission and site ordering.
-#[cfg(feature = "runner")]
+#[cfg(feature = "mir-clif")]
 pub(crate) use evaluation::evaluate;
 /// Package-facing evaluator with explicit import-effect and linked-run callbacks.
-#[cfg(feature = "runner")]
+#[cfg(feature = "mir-clif")]
 pub use evaluation::evaluate_deferred;
 /// Shared bounded MIR execution adapter for local and package-linked evaluation.
-#[cfg(feature = "runner")]
+#[cfg(feature = "mir-clif")]
 pub use run::run_linked_function;
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "mir-clif")]
 mod evaluation {
     use super::{AnalyzedModule, Diagnostic};
     use crate::diagnostics::DiagnosticConvert;
@@ -69,13 +69,7 @@ mod evaluation {
         DefId, HirBlock, HirExpression, HirId, HirItemKind, HirLocal, HirOwnerRef, HirSourceAnchorId, HirStatement,
     };
     use radix_lexer::{Span, Symbol};
-    use radix_mir_runner::Value;
-
-    /// Maximum MIR basic-block visits per initializer, including nested calls.
-    ///
-    /// This limits block visits, not per-block cost, elapsed time, or allocation. Completion on
-    /// the final permitted visit succeeds; attempting another visit exhausts the budget.
-    pub(crate) const PRAEFIXUM_STEP_BUDGET: u64 = 10_000_000;
+    use radix_mir_values::Value;
 
     /// Evaluate the analyzed module's sites in dependency order and install typed literals.
     ///
@@ -410,6 +404,9 @@ mod evaluation {
             .glyph_ids
             .retain(|id| !dead.hirs.contains(id));
         unit.presentation
+            .coalesce_each_ids
+            .retain(|id| !dead.hirs.contains(id));
+        unit.presentation
             .radical_quarta_ids
             .retain(|id| !dead.hirs.contains(id));
         unit.presentation
@@ -507,19 +504,27 @@ mod evaluation {
     }
 }
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "mir-clif")]
 #[path = "praefixum_run.rs"]
 mod run;
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "mir-clif")]
 #[path = "praefixum_literal.rs"]
 mod literal;
+
+#[cfg(feature = "mir-clif")]
+#[path = "praefixum_value.rs"]
+mod value;
+
+#[cfg(feature = "mir-clif")]
+#[path = "praefixum_isolate.rs"]
+mod isolate;
 
 #[cfg(test)]
 #[path = "praefixum_test.rs"]
 mod tests;
 
-#[cfg(all(test, feature = "runner"))]
+#[cfg(all(test, feature = "mir-clif"))]
 #[path = "praefixum_deferred_test.rs"]
 mod deferred;
 

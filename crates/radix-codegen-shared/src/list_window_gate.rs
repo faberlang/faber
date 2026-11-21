@@ -1,11 +1,15 @@
-//! Target admission for interval indexing of list receivers.
+//! The list window gate: `xs[lo‥hi]` is refused with
+//! `list_window_unsupported_on_target` on emitters that do not carry it and
+//! admitted by emitters with a checked copy route, including the Wasm
+//! `array_window` host row; scalar indexing and byte-string windows are
+//! classified separately.
 //!
 //! A list window remains `HirExpressionKind::Index` with an interval index, so
 //! an emitter's exhaustive match on HIR kinds cannot by itself distinguish it
 //! from scalar indexing. This gate reads HIR and its matching type arena, peeling
 //! aliases/access markers, and refuses windows outside the explicit target policy.
-//! Unbounded, bounded, and ranged arrays are considered. Rust's receiver-based
-//! exemption, sexp's MIR support, and some targets' byte-list support are distinct.
+//! Unbounded, bounded, and ranged arrays are considered; byte-list support
+//! remains a separate receiver-specific exemption.
 //!
 //! The visitor stops at the first refused expression. Missing object/index types
 //! are skipped, not diagnosed; successful analysis is a caller precondition.
@@ -29,18 +33,7 @@ const ISSUE: &str = "list_window_unsupported_on_target";
 /// This policy is separate from compiled-in availability. Targets outside it
 /// still get the receiver-specific exemptions in `is_list_window`.
 fn target_admits_list_window(target: Target) -> bool {
-    matches!(
-        target,
-        Target::HirFaber
-            | Target::MirStepper
-            | Target::MirClif
-            | Target::MirSexp
-            | Target::HirGo
-            | Target::HirTypeScript
-            | Target::HirSwift
-            | Target::HirPython
-            | Target::HirC
-    )
+    target.supports_list_windows()
 }
 
 /// Additional exemptions for an unbounded array of `b8` elements.
@@ -79,16 +72,6 @@ fn is_list_window(types: &TypeTable, expr: &HirExpression, target: Target) -> bo
         return false;
     };
     if !matches!(resolved(types, index_ty), Type::Intervallum(..)) {
-        return false;
-    }
-    // Rust's receiver-specific exemption covers all three array shapes; it
-    // must not be limited to the unbounded byte-list case below.
-    if matches!(target, Target::HirRust)
-        && matches!(
-            resolved(types, object_ty),
-            Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
-        )
-    {
         return false;
     }
     match resolved(types, object_ty) {
@@ -146,16 +129,16 @@ pub fn reject_list_window(
     if !gate.found {
         return Ok(());
     }
-    Err(CodegenError {
-        message: format!(
+    Err(CodegenError::not_yet(
+        format!(
             "the list window `xs[lo ‥ hi]` is not supported on the {target:?} target: \
              this target has no list-window lowering"
         ),
-        args: vec![
+        vec![
             DiagnosticArg::new("issue", ISSUE),
             DiagnosticArg::new("target", format!("{target:?}")),
         ],
-    })
+    ))
 }
 
 #[cfg(test)]

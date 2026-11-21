@@ -1,0 +1,69 @@
++++ toml
+term = "est"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "variant_fields", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "fixum_decl", "redde_stmt", "equality", "equality_tail", "comparison", "finge_expr", "qualified_ident", "field_list", "field_init", "field_key", "cast_expr", "call_expr", "call_suffix", "argument_list", "argument", "template_argument", "expression", "literal", "nota_stmt"]
+category = "logic"
+canonical = false
+summary = "Qualified type tests distinguish same-named variants declared by different enums."
+syntax = "<expr> is <Enum>.<Variant>"
+related = ["est", "discretio", "discerne"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# est — Qualified type tests distinguish same-named variants of different enums.
+# =============================================================================
+#
+# What this teaches:
+#   • Variant identity — qualified targets name the case belonging to the
+#     subject's enum, not merely a variant with the same spelling elsewhere.
+#
+# Common mistakes:
+#   • Using an unqualified ambiguous variant name when multiple enums declare
+#     that name — qualify it with its enum.
+#
+# See also: est, discretio, discerne
+# =============================================================================
+
+union Alpha {
+    Shared,
+    Other
+}
+
+union Beta {
+    Shared,
+    Other
+}
+
+fn is_alpha_shared(Alpha value) → bool {
+    return value is Alpha.Shared
+}
+
+fn is_beta_shared(Beta value) → bool {
+    return value is Beta.Shared
+}
+
+fn alpha_is_beta_shared(Alpha value) → bool {
+    return value is Beta.Shared
+}
+
+fn beta_is_alpha_shared(Beta value) → bool {
+    return value is Alpha.Shared
+}
+
+main {
+    print is_alpha_shared(variant Alpha.Shared)
+    print is_alpha_shared(variant Alpha.Other)
+    print is_beta_shared(variant Beta.Shared)
+    print is_beta_shared(variant Beta.Other)
+    print alpha_is_beta_shared(variant Alpha.Shared)
+    print beta_is_alpha_shared(variant Beta.Shared)
+}
+
++++ text stdout
+true
+false
+true
+false
+false
+false

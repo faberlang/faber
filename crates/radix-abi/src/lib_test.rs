@@ -27,6 +27,71 @@ fn genus_field_policy_family_is_a_closed_two_row_contract() {
 }
 
 #[test]
+fn magnus_value_kind_is_a_distinct_pointer_carrier_row() {
+    use super::{VALUE_KIND_MAGNUS, VALUE_KIND_ROWS};
+
+    assert_eq!(VALUE_KIND_MAGNUS, 19);
+    assert!(
+        VALUE_KIND_ROWS
+            .iter()
+            .any(|(name, value)| *name == "VALUE_KIND_MAGNUS" && *value == 19)
+    );
+}
+
+#[test]
+fn inf_operation_codes_are_the_runtime_contract() {
+    use super::{
+        FaberRtInfBinaryOpV1, FaberRtInfFloatRoundingV1, FaberRtInfShiftDirectionV1,
+        INF_BINARY_ADD, INF_BINARY_DIV, INF_BINARY_MOD, INF_BINARY_MUL, INF_BINARY_OP_ROWS,
+        INF_BINARY_SUB, INF_FLOAT_ROUND_CEIL, INF_FLOAT_ROUND_FLOOR, INF_FLOAT_ROUND_HALF_EVEN,
+        INF_FLOAT_ROUND_TRUNC, INF_FLOAT_ROUNDING_ROWS, INF_SHIFT_DIRECTION_ROWS, INF_SHIFT_LEFT,
+        INF_SHIFT_RIGHT,
+    };
+    assert_eq!(
+        INF_BINARY_OP_ROWS,
+        &[
+            ("INF_BINARY_ADD", 0),
+            ("INF_BINARY_SUB", 1),
+            ("INF_BINARY_MUL", 2),
+            ("INF_BINARY_DIV", 3),
+            ("INF_BINARY_MOD", 4),
+        ]
+    );
+    assert_eq!(
+        INF_FLOAT_ROUNDING_ROWS,
+        &[
+            ("INF_FLOAT_ROUND_FLOOR", 0),
+            ("INF_FLOAT_ROUND_CEIL", 1),
+            ("INF_FLOAT_ROUND_HALF_EVEN", 2),
+            ("INF_FLOAT_ROUND_TRUNC", 3),
+        ]
+    );
+    assert_eq!(
+        INF_SHIFT_DIRECTION_ROWS,
+        &[("INF_SHIFT_LEFT", 0), ("INF_SHIFT_RIGHT", 1)]
+    );
+    let _: FaberRtInfBinaryOpV1 = INF_BINARY_ADD;
+    let _: FaberRtInfBinaryOpV1 = INF_BINARY_SUB;
+    let _: FaberRtInfBinaryOpV1 = INF_BINARY_MUL;
+    let _: FaberRtInfBinaryOpV1 = INF_BINARY_DIV;
+    let _: FaberRtInfBinaryOpV1 = INF_BINARY_MOD;
+    let _: FaberRtInfFloatRoundingV1 = INF_FLOAT_ROUND_FLOOR;
+    let _: FaberRtInfFloatRoundingV1 = INF_FLOAT_ROUND_CEIL;
+    let _: FaberRtInfFloatRoundingV1 = INF_FLOAT_ROUND_HALF_EVEN;
+    let _: FaberRtInfFloatRoundingV1 = INF_FLOAT_ROUND_TRUNC;
+    let _: FaberRtInfShiftDirectionV1 = INF_SHIFT_LEFT;
+    let _: FaberRtInfShiftDirectionV1 = INF_SHIFT_RIGHT;
+}
+
+#[test]
+fn cursor_stream_has_no_shared_symbol_row() {
+    assert!(
+        !all_rows().any(|(_, symbol)| symbol.starts_with("__faber_rt_v1_cursor_")),
+        "cursor-stream hosts are no longer part of the shared ABI symbol family"
+    );
+}
+
+#[test]
 fn symbol_names_and_values_are_unique() {
     let mut by_name: HashMap<&str, &str> = HashMap::new();
     let mut by_value: HashMap<&str, &str> = HashMap::new();
@@ -38,6 +103,50 @@ fn symbol_names_and_values_are_unique() {
         if let Some(previous) = by_value.insert(value, name) {
             panic!("symbol {value} is declared twice: {previous} and {name}");
         }
+    }
+}
+
+#[test]
+fn new_runtime_rows_have_their_stable_link_names() {
+    use super::{
+        SYMBOL_ASCII_I64, SYMBOL_FORMAT_I64_I64_I64_I64, SYMBOL_INF_BINARY, SYMBOL_INF_COMPARE,
+        SYMBOL_INF_FLOAT_COMPARE, SYMBOL_INF_FROM_FLOAT, SYMBOL_INF_INT, SYMBOL_INF_NEG,
+        SYMBOL_INF_PARSE, SYMBOL_INF_SHIFT, SYMBOL_INF_TEXT, SYMBOL_INF_TO_FLOAT, SYMBOL_INF_WIDE,
+        SYMBOL_NATIVE_LANES, SYMBOL_NATIVE_TENSORS_DATA, SYMBOL_NATIVE_TENSORS_FINISH,
+        SYMBOL_NATIVE_TENSORS_PREPARE, SYMBOL_SCALAR_MATH_LN, SYMBOL_SERMO_RELEASE_STORAGE,
+    };
+
+    for (name, symbol) in [
+        ("SYMBOL_ASCII_I64", SYMBOL_ASCII_I64),
+        (
+            "SYMBOL_FORMAT_I64_I64_I64_I64",
+            SYMBOL_FORMAT_I64_I64_I64_I64,
+        ),
+        ("SYMBOL_SERMO_RELEASE_STORAGE", SYMBOL_SERMO_RELEASE_STORAGE),
+        ("SYMBOL_SCALAR_MATH_LN", SYMBOL_SCALAR_MATH_LN),
+        ("SYMBOL_INF_INT", SYMBOL_INF_INT),
+        ("SYMBOL_INF_WIDE", SYMBOL_INF_WIDE),
+        ("SYMBOL_INF_PARSE", SYMBOL_INF_PARSE),
+        ("SYMBOL_INF_FROM_FLOAT", SYMBOL_INF_FROM_FLOAT),
+        ("SYMBOL_INF_BINARY", SYMBOL_INF_BINARY),
+        ("SYMBOL_INF_SHIFT", SYMBOL_INF_SHIFT),
+        ("SYMBOL_INF_NEG", SYMBOL_INF_NEG),
+        ("SYMBOL_INF_COMPARE", SYMBOL_INF_COMPARE),
+        ("SYMBOL_INF_TEXT", SYMBOL_INF_TEXT),
+        ("SYMBOL_INF_TO_FLOAT", SYMBOL_INF_TO_FLOAT),
+        ("SYMBOL_INF_FLOAT_COMPARE", SYMBOL_INF_FLOAT_COMPARE),
+        ("SYMBOL_NATIVE_LANES", SYMBOL_NATIVE_LANES),
+        (
+            "SYMBOL_NATIVE_TENSORS_PREPARE",
+            SYMBOL_NATIVE_TENSORS_PREPARE,
+        ),
+        ("SYMBOL_NATIVE_TENSORS_DATA", SYMBOL_NATIVE_TENSORS_DATA),
+        ("SYMBOL_NATIVE_TENSORS_FINISH", SYMBOL_NATIVE_TENSORS_FINISH),
+    ] {
+        assert!(
+            all_rows().any(|(row_name, row_symbol)| *row_name == name && *row_symbol == symbol),
+            "missing {name} ({symbol}) from ABI symbol rows"
+        );
     }
 }
 

@@ -1,6 +1,7 @@
 //! The `¶` format operator: one entry per subject kind. The spec arrives as a
 //! text handle; the layout parser and renderers are [`crate::format_spec`].
 
+use super::magnus::Magnus;
 use super::{display_fractus, exact_trap, join_wide, text_bytes, text_new, text_str};
 use crate::format_spec::{
     FormatSpec, LayoutSpec, parse_format_spec, render_decimal, render_float, render_instans_preset,
@@ -89,7 +90,10 @@ pub unsafe extern "C" fn __faber_clif_v1_format_dec(
     spec: *const u8,
 ) -> *const u8 {
     let layout = unsafe { layout(spec) };
-    let (carrier, scale) = unsafe { crate::dec::raw(value) };
+    let (carrier, scale) = match unsafe { crate::dec::num(value) } {
+        crate::dec::Num::Small(carrier, scale) => (Magnus::from_i128(carrier), scale),
+        crate::dec::Num::Big(carrier, scale) => (carrier, scale),
+    };
     text_new(arena, render_decimal(carrier, scale, &layout).as_bytes())
 }
 

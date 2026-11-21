@@ -63,6 +63,126 @@ fn assert_issue_kind(source: &str, kind: crate::SemanticErrorKind, issue: &str) 
 }
 
 #[test]
+fn lockstep_reuses_dominating_length_guards_on_immutable_bindings() {
+    let _ = test_support::analyze_ok(
+        r#"
+functio require_guard(lista<numerus> xs, lista<bivalens> keep) → numerus ⇥ textus {
+    requirit xs.longitudo() ≡ keep.longitudo() iace "lengths differ"
+    varia numerus n ← 0
+    itera ex xs et keep sit x et k {
+        si k { n ← n + 1 }
+    }
+    redde n
+}
+functio reject_guard(lista<numerus> xs, lista<numerus> ys) → vacuum ⇥ textus {
+    reice xs.longitudo() ≢ ys.longitudo() iace "lengths differ"
+    itera ex xs et ys sit x et y { nota x, y }
+}
+"#,
+    );
+}
+
+#[test]
+fn lockstep_guarded_equalities_do_not_survive_list_mutation() {
+    assert_issue_kind(
+        r#"
+functio changed(in lista<numerus> xs, lista<numerus> ys) → vacuum ⇥ textus {
+    sit lista<numerus> stable ← xs
+    requirit stable.longitudo() ≡ ys.longitudo() iace "lengths differ"
+    xs.appende(0)
+    itera ex stable et ys sit x et y { nota x, y }
+}
+"#,
+        crate::SemanticErrorKind::TypeMismatch,
+        "itera_lockstep_length_unproven",
+    );
+}
+
+#[test]
+fn lockstep_length_guards_must_dominate_the_walk_over_immutable_bindings() {
+    let diagnostics = test_support::analyze_and_get_diagnostics(
+        r#"
+functio mutable_bindings(in lista<numerus> a, in lista<numerus> b) → vacuum ⇥ textus {
+    requirit a.longitudo() ≡ b.longitudo() iace "lengths differ"
+    itera ex a et b sit x et y { nota x, y }
+}
+functio guarded_branch(lista<numerus> xs, lista<numerus> ys, bivalens gate) → vacuum ⇥ textus {
+    si gate {
+        requirit xs.longitudo() ≡ ys.longitudo() iace "lengths differ"
+    }
+    itera ex xs et ys sit x et y { nota x, y }
+}
+"#,
+    );
+    let unproven = diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
+                && diagnostic.issue() == Some("itera_lockstep_length_unproven")
+        })
+        .count();
+    assert_eq!(
+        unproven, 2,
+        "a guard over mutable names and a guard confined to one branch prove nothing: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn lockstep_admits_adjacent_pair_windows_of_one_immutable_list() {
+    let _ = test_support::analyze_ok(
+        r"
+functio adjacent(lista<numerus> xs) → vacuum {
+    sit numerus n ← xs.longitudo()
+    itera ex xs[0 ‥ n - 1] et xs[1 ‥ n] sit left et right {
+        nota left, right
+    }
+}
+",
+    );
+}
+
+#[test]
+fn lockstep_adjacent_windows_keep_length_refusals() {
+    assert_issue_kind(
+        r"
+functio other_binding(lista<numerus> xs, lista<numerus> ys) → vacuum {
+    sit numerus n ← xs.longitudo()
+    itera ex xs[0 ‥ n - 1] et ys[1 ‥ n] sit left et right {
+        nota left, right
+    }
+}
+",
+        crate::SemanticErrorKind::TypeMismatch,
+        "itera_lockstep_length_unproven",
+    );
+    assert_issue_kind(
+        r"
+functio mutable_binding() → vacuum {
+    varia lista<numerus> xs ← [1, 2, 3]
+    sit numerus n ← xs.longitudo()
+    itera ex xs[0 ‥ n - 1] et xs[1 ‥ n] sit left et right {
+        nota left, right
+    }
+}
+",
+        crate::SemanticErrorKind::TypeMismatch,
+        "itera_lockstep_length_unproven",
+    );
+    assert_issue_kind(
+        r"
+functio unequal_ranges(lista<numerus> xs) → vacuum {
+    sit numerus n ← xs.longitudo()
+    itera ex xs[0 ‥ n - 1] et xs[2 ‥ n] sit left et right {
+        nota left, right
+    }
+}
+",
+        crate::SemanticErrorKind::TypeMismatch,
+        "itera_lockstep_length_unproven",
+    );
+}
+
+#[test]
 fn lockstep_literals_must_have_equal_static_lengths() {
     assert_issue_kind(
         r#"

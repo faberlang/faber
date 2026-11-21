@@ -11,6 +11,7 @@ check_only = true
 
 +++ faber
 module module_with_tests
+
 @ public
 fn clamp(int x, int lo, int hi) → int {
     if x ≺ lo then return lo

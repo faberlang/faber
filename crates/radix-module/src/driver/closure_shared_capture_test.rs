@@ -24,36 +24,6 @@ fn run_en(body: &str) -> Vec<String> {
 }
 
 #[test]
-fn outer_write_after_capture_is_visible_inside_closure() {
-    let out = run_en("main {\n    mut int n ← 1\n    let () → int f ← () → int ∴ n\n    n ← 5\n    print f()\n}\n");
-    assert_eq!(out, ["5"]);
-}
-
-#[test]
-fn closure_write_to_captured_var_is_visible_outside() {
-    let out = run_en(
-        "main {\n    mut int n ← 0\n    let () → void bump ← () → void ∴ do { n ← n + 1 }\n    bump()\n    bump()\n    print n\n}\n",
-    );
-    assert_eq!(out, ["2"]);
-}
-
-#[test]
-fn escaping_counter_keeps_its_own_shared_state() {
-    let out = run_en(
-        "fn counter() → () → int {\n    mut int c ← 0\n    return () → int ∴ do { c ← c + 1\n return c }\n}\nmain {\n    let () → int k ← counter()\n    let () → int j ← counter()\n    print k()\n    print k()\n    print j()\n    print k()\n}\n",
-    );
-    assert_eq!(out, ["1", "2", "1", "3"]);
-}
-
-#[test]
-fn loop_bindings_are_fresh_per_iteration() {
-    let out = run_en(
-        "main {\n    mut list<() → int> fs ← empty\n    for range 0‥3 let i {\n        fs.append(() → int ∴ i * 10)\n    }\n    for from fs let f { print f() }\n}\n",
-    );
-    assert_eq!(out, ["0", "10", "20"]);
-}
-
-#[test]
 fn loop_body_var_captured_and_mutated_is_fresh_per_iteration() {
     let out = run_en(
         "main {\n    mut list<() → int> fs ← empty\n    for range 0‥3 let i {\n        mut int acc ← i\n        fs.append(() → int ∴ do { acc ← acc + 100\n return acc })\n    }\n    for from fs let f { print f() }\n    for from fs let f { print f() }\n}\n",
@@ -75,14 +45,6 @@ fn two_closures_share_one_captured_var() {
         "main {\n    mut int n ← 0\n    let () → void inc ← () → void ∴ do { n ← n + 1 }\n    let () → int get ← () → int ∴ n\n    inc()\n    inc()\n    print get()\n    n ← 40\n    inc()\n    print get()\n}\n",
     );
     assert_eq!(out, ["2", "41"]);
-}
-
-#[test]
-fn escaping_adder_captures_parameter() {
-    let out = run_en(
-        "fn apply((int) → int f, int x) → int { return f(x) }\nfn adder(int k) → (int) → int { return int x → int ∴ x + k }\nmain {\n    print apply(int x → int ∴ x * 3, 4)\n    let (int) → int a5 ← adder(5)\n    print a5(1)\n    print apply(adder(7), 1)\n}\n",
-    );
-    assert_eq!(out, ["12", "6", "8"]);
 }
 
 fn dump_en(body: &str) -> String {

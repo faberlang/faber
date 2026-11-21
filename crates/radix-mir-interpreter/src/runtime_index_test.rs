@@ -1,0 +1,197 @@
+//! Runner pins for map reads selected by the MIR operation's static result type, and for the
+//! bounded-list `est` tag check.
+
+use super::*;
+use handroll::FxHashMap;
+use radix_lexer::{Interner, Span};
+use radix_mir::{
+    MirBlockId, MirCollectionOp, MirFunction, MirFunctionId, MirIntrinsic, MirOperand, MirProgram,
+    MirRuntimeCall, MirType, MirTypeCheckOp, MirValidationContext, MirValueId,
+};
+use radix_types::{IndexExpr, Primitive, TypeTable};
+
+/// Index an empty `map<textus, element>` with `read` deciding the MIR call's declared result
+/// type from the element type.
+fn eval_missing_tabula_key_typed(
+    element: Primitive,
+    read: impl FnOnce(&mut TypeTable, TypeId) -> TypeId,
+) -> Result<Value, RunnerError> {
+    let mut type_table = TypeTable::new();
+    let key = type_table.primitive(Primitive::Textus);
+    let element = type_table.primitive(element);
+    let return_ty = read(&mut type_table, element);
+    let _declared = type_table.map(key, element);
+    let interner = Interner::new();
+    let context = MirValidationContext::new(&type_table);
+    let mut program = MirProgram::new();
+    program.functions.push(MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![],
+        return_ty: MirType::semantic(return_ty),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    });
+    let mut host = crate::host::BufferHost::default();
+    let mut runner = crate::Runner::new(&program, &context, &type_table, &interner, &mut host);
+    runner.push_frame(MirFunctionId(0), MirBlockId(0));
+    let frame = runner.frames.last_mut().unwrap();
+    frame.values.insert(
+        MirValueId(0),
+        Value::Map(Rc::new(RefCell::new(FxHashMap::default()))),
+    );
+    frame
+        .values
+        .insert(MirValueId(1), Value::Str("missing".into()));
+    let call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::Collection(MirCollectionOp::Index),
+        args: vec![
+            MirOperand::Value(MirValueId(0)),
+            MirOperand::Value(MirValueId(1)),
+        ],
+        return_ty: MirType::semantic(return_ty),
+    };
+    runner.eval_runtime_call(&call, Span::default())
+}
+
+fn eval_missing_tabula_key(optional: bool) -> Result<Value, RunnerError> {
+    eval_missing_tabula_key_typed(Primitive::Numerus, |table, element| {
+        if optional {
+            table.option(element)
+        } else {
+            element
+        }
+    })
+}
+
+#[test]
+fn non_optional_tabula_missing_key_is_a_hard_runner_error() {
+    let error = eval_missing_tabula_key(false)
+        .expect_err("tabula<textus, numerus> missing key must fail hard, not return nihil");
+    assert_eq!(error.code, "runner_internal");
+    assert_eq!(error.issue, "runner_tabula_missing_key");
+    assert_eq!(
+        error.args,
+        vec![("detail".to_owned(), "tabula missing key".to_owned())]
+    );
+}
+
+#[test]
+fn optional_tabula_missing_key_returns_none() {
+    let value = eval_missing_tabula_key(true)
+        .expect("tabula<textus, numerus union nihil> missing key must stay legal");
+    assert_eq!(value, Value::Nil);
+}
+
+#[test]
+fn value_tabula_missing_key_returns_nil() {
+    let value = eval_missing_tabula_key_typed(Primitive::Valor, |_, element| element)
+        .expect("tabula<textus, value> missing key must yield nihil, not a hard runner error");
+    assert_eq!(value, Value::Nil);
+}
+
+/// Evaluate `value est lista<numerus, magnitudo 8>` (or `non est`) against one runner value.
+fn eval_bounded_list_type_check(value: Value, positive: bool) -> Value {
+    let mut type_table = TypeTable::new();
+    let numerus = type_table.primitive(Primitive::Numerus);
+    let bool_ty = type_table.primitive(Primitive::Bivalens);
+    let capacity = type_table.intern_index(IndexExpr::Literal(8));
+    let bounded = type_table.bounded_array(numerus, capacity);
+    let interner = Interner::new();
+    let context = MirValidationContext::new(&type_table);
+    let mut program = MirProgram::new();
+    program.functions.push(MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![],
+        return_ty: MirType::semantic(bool_ty),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    });
+    let mut host = crate::host::BufferHost::default();
+    let mut runner = crate::Runner::new(&program, &context, &type_table, &interner, &mut host);
+    runner.push_frame(MirFunctionId(0), MirBlockId(0));
+    runner
+        .frames
+        .last_mut()
+        .unwrap()
+        .values
+        .insert(MirValueId(0), value);
+    let call = MirRuntimeCall {
+        intrinsic: MirIntrinsic::TypeCheck(MirTypeCheckOp {
+            positive,
+            ty: MirType::semantic(bounded),
+        }),
+        args: vec![MirOperand::Value(MirValueId(0))],
+        return_ty: MirType::semantic(bool_ty),
+    };
+    runner
+        .eval_runtime_call(&call, Span::default())
+        .expect("bounded lista type check evaluates")
+}
+
+#[test]
+fn a_boxed_list_is_a_bounded_list() {
+    let list = Value::Array(Rc::new(RefCell::new(vec![Value::Int(1), Value::Int(2)])));
+    assert_eq!(
+        eval_bounded_list_type_check(list.clone(), true),
+        Value::Bool(true)
+    );
+    assert_eq!(
+        eval_bounded_list_type_check(list, false),
+        Value::Bool(false)
+    );
+}
+
+#[test]
+fn a_non_list_is_not_a_bounded_list() {
+    assert_eq!(
+        eval_bounded_list_type_check(Value::Int(1), true),
+        Value::Bool(false)
+    );
+}
+
+#[test]
+fn fault_code_for_display_name_reads_the_registry() {
+    assert_eq!(
+        fault_code_for_display_name("IoFault.NotFound"),
+        Some("ERR001")
+    );
+    assert_eq!(
+        fault_code_for_display_name("IoFault.Permission"),
+        Some("ERR002")
+    );
+}
+
+#[test]
+fn fault_code_for_display_name_rejects_unregistered_shapes() {
+    assert_eq!(fault_code_for_display_name("IoFault.NoSuch"), None);
+    assert_eq!(fault_code_for_display_name("NotFound"), None);
+    assert_eq!(fault_code_for_display_name("Other.NotFound"), None);
+}
+
+/// `∛` is the real cube root, so it is defined for negatives (`∛ -8.0` is `-2.0`) and keeps
+/// the sign of a negative zero.
+#[test]
+fn cbrt_is_the_real_cube_root() {
+    assert_eq!(apply_math_function(MirMathFunction::Cbrt, -8.0), -2.0);
+    assert_eq!(apply_math_function(MirMathFunction::Cbrt, 8.0), 2.0);
+    assert!(
+        apply_math_function(MirMathFunction::Cbrt, -0.0).is_sign_negative(),
+        "cbrt(-0.0) must keep the negative sign"
+    );
+}

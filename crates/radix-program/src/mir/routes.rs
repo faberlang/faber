@@ -27,6 +27,7 @@
 use radix_types::KernelLowering;
 use std::borrow::Cow;
 
+#[cfg_attr(not(feature = "interpreter"), allow(unused_imports))]
 use super::{
     AnalyzedProgram, BTreeMap, CliPlanningMode, Config, DeviceSelection, Diagnostic,
     FMIR_IMAGE_FILE, FMIR_TEXT_IMAGE_FILE, FmirPackageImage, FmirPackageImageFormat, Host,
@@ -34,11 +35,12 @@ use super::{
     PackageMirArtifact, Path, PathBuf, RunnerKernelPolicy, RunnerStats,
     fmir_package_image_from_lowered, fs, load_fmir_image, load_fmir_text_image, mir_diag,
     mir_issue_diag, package_artifact_dir, package_artifact_root, package_fmir_binary_image,
-    package_fmir_text_image, package_mir_manifest, run_fmir_package_image,
-    run_fmir_package_image_with_stats, validate_package_mir_manifest, with_prepared_package_mir,
-    with_prepared_package_mir_from_loaded, with_prepared_package_mir_with_cli_mode,
-    write_package_image,
+    package_fmir_text_image, package_mir_manifest, validate_package_mir_manifest,
+    with_prepared_package_mir, with_prepared_package_mir_from_loaded,
+    with_prepared_package_mir_with_cli_mode, write_package_image,
 };
+#[cfg(feature = "interpreter")]
+use super::{run_fmir_package_image, run_fmir_package_image_with_stats};
 
 /// Diagnostic meter output and status for a package run that actually started.
 ///
@@ -53,6 +55,8 @@ pub struct PackageRunStats {
     /// Started-run success or runtime diagnostics. `Ok(())` is not the process exit status;
     /// successful return/CLI statuses are delivered through the supplied host's `exit` method.
     pub result: Result<(), Vec<Diagnostic>>,
+    /// Source-analysis and MIR preparation phase timings.
+    pub timing: super::MirPreparationTiming,
 }
 
 /// Clone config only for explicit reference/CPU requests, forcing host-form kernel lowering.
@@ -107,6 +111,34 @@ pub fn with_interpreted_bound_package_mir<R, H: Host + ?Sized>(
         &mut H,
     ) -> Result<R, Vec<Diagnostic>>,
 ) -> Result<R, Vec<Diagnostic>> {
+    with_interpreted_bound_package_mir_with_timing(
+        config,
+        input,
+        host,
+        seams,
+        |lowered, validated, exit_code, host, _timing| run(lowered, validated, exit_code, host),
+    )
+}
+
+/// Prepare an interpreted package as [`with_interpreted_bound_package_mir`] and additionally
+/// lend source-analysis and MIR-preparation wall timings to the callback.
+///
+/// Timing is diagnostic data: analysis and MIR preparation are separate non-overlapping windows,
+/// and the latter includes qualification, CLI planning, linking, lowering, and validation. The
+/// existing helper remains available to callers that do not need phase observations.
+pub fn with_interpreted_bound_package_mir_with_timing<R, H: Host + ?Sized>(
+    config: &Config,
+    input: &Path,
+    host: &mut H,
+    seams: &MirSeams,
+    run: impl for<'a, 'v> FnOnce(
+        &super::LoweredMirUnit<'a>,
+        &radix_mir::ValidatedMir<'v>,
+        Option<i32>,
+        &mut H,
+        super::MirPreparationTiming,
+    ) -> Result<R, Vec<Diagnostic>>,
+) -> Result<R, Vec<Diagnostic>> {
     let argumenta = host_argumenta(input, host)?;
     with_prepared_package_mir(config, input, &argumenta, seams, |prepared, lowered| {
         let (type_snapshot, interner_strings) = super::image::snapshot_context(lowered);
@@ -138,10 +170,17 @@ pub fn with_interpreted_bound_package_mir<R, H: Host + ?Sized>(
                 .map(|error| mir_diag(&prepared.entry_path, error.message))
                 .collect::<Vec<_>>()
         })?;
-        run(lowered, &validated, prepared.cli_exit_code, host)
+        run(
+            lowered,
+            &validated,
+            prepared.cli_exit_code,
+            host,
+            prepared.timing,
+        )
     })
 }
 
+#[cfg(feature = "interpreter")]
 /// Analyze a source package, assemble an in-memory image, and run it through runner admission.
 ///
 /// Uses host arguments for immediate CLI planning and the image's stored device selection (auto
@@ -178,6 +217,7 @@ pub fn run_package_mir<H: Host + ?Sized>(
     })
 }
 
+#[cfg(feature = "interpreter")]
 /// Run a source package with an explicit selection overriding any stored device request.
 ///
 /// Reference/CPU requests force host-form kernel lowering in a cloned config. Other selections
@@ -211,6 +251,7 @@ pub fn run_package_mir_with_selection<H: Host + ?Sized>(
     })
 }
 
+#[cfg(feature = "interpreter")]
 /// Run a source package with an explicit selection and opt-in diagnostic meter.
 ///
 /// Uses the same selection, host-form lowering, and admission rules as
@@ -243,10 +284,14 @@ pub fn run_package_mir_with_selection_and_stats<H: Host + ?Sized>(
             FmirPackageImageFormat::Source,
             seams,
         )?;
-        run_loaded_fmir_image_route_with_selection_and_stats(image, selection, host)
+        let mut outcome =
+            run_loaded_fmir_image_route_with_selection_and_stats(image, selection, host)?;
+        outcome.timing = prepared.timing;
+        Ok(outcome)
     })
 }
 
+#[cfg(feature = "interpreter")]
 /// Lower and run an already reconstructed FHIR package using its explicit local-import links.
 ///
 /// `loaded_links` maps each caller path and binding spelling to the linked unit path. Local
@@ -431,6 +476,7 @@ pub fn check_package_scena_route(
     with_prepared_package_mir(config, input, &[], seams, |_, _| Ok(()))
 }
 
+#[cfg(feature = "interpreter")]
 /// Write a binary FMIR artifact but execute the matching source-built in-memory image.
 ///
 /// Uses image-style runtime CLI binding, not the caller's current argv during preparation.
@@ -486,6 +532,7 @@ pub fn run_package_fmir_built_image<H: Host + ?Sized>(
     )
 }
 
+#[cfg(feature = "interpreter")]
 /// Check a scena artifact's manifest markers, then recompile and run its stored source entry.
 ///
 /// Reads `artifact.manifest_path` but does not deserialize its entry/source/requirement records.
@@ -530,6 +577,7 @@ fn load_fmir_text_image_from_file(
     load_fmir_text_image(&image_text, &image.image_path, seams.toolchain_version)
 }
 
+#[cfg(feature = "interpreter")]
 /// Read, production-decode, and run a text FMIR image using its stored selection.
 ///
 /// Checks against `seams.toolchain_version` and uses host arguments for any deferred CLI schema.
@@ -552,6 +600,7 @@ pub fn run_package_fmir_text_image<H: Host + ?Sized>(
     run_loaded_fmir_image_route(loaded, host)
 }
 
+#[cfg(feature = "interpreter")]
 /// Run a text FMIR file with an explicit override instead of its stored device selection.
 ///
 /// Shares decoding, binding, and revalidation with `run_package_fmir_text_image`. Reference/CPU
@@ -573,6 +622,7 @@ pub fn run_package_fmir_text_image_with_selection<H: Host + ?Sized>(
     run_loaded_fmir_image_route_with_selection(loaded, selection, host)
 }
 
+#[cfg(feature = "interpreter")]
 /// Run the binary file named by an artifact carrier using its stored selection.
 ///
 /// Delegates to `run_fmir_image_path`; possession of the path carrier bypasses no load, toolchain,
@@ -592,6 +642,7 @@ pub fn run_package_fmir_image<H: Host + ?Sized>(
     run_fmir_image_path(&image.image_path, seams, host)
 }
 
+#[cfg(feature = "interpreter")]
 /// Run a binary artifact with an explicit selection overriding its stored request.
 ///
 /// Delegates to `run_fmir_image_path_with_selection`. The override changes admission/kernel
@@ -611,12 +662,13 @@ pub fn run_package_fmir_image_with_selection<H: Host + ?Sized>(
     run_fmir_image_path_with_selection(&image.image_path, Some(selection), seams, host)
 }
 
+#[cfg(feature = "interpreter")]
 /// Admit a loaded image to the CPU/FMIR runner route, or fail closed.
 ///
 /// Device execution uses the product's in-process session, which needs a lowered unit that a
 /// loaded image does not carry. The former child-process route is not available here:
 ///
-/// - `reference` and `cpu` admit the runner and permit kernels, even with a device section;
+/// - `interpreter` and `cpu` admit the runner and permit kernels, even with a device section;
 ///   this does not re-lower MIR or guarantee that every intrinsic is runner-supported;
 /// - a device-bearing image under any other selection fails with
 ///   `E_DEVICE_IMAGE_ROUTE_RETIRED`;
@@ -625,7 +677,7 @@ fn admit_runner_route(
     image: &FmirPackageImage,
     selection: DeviceSelection,
 ) -> Result<(), Vec<Diagnostic>> {
-    if matches!(selection, DeviceSelection::Cpu | DeviceSelection::Reference) {
+    if matches!(selection, DeviceSelection::Cpu | DeviceSelection::Interpreter) {
         return Ok(());
     }
     if image.device.is_some() {
@@ -648,6 +700,7 @@ fn admit_runner_route(
     Ok(())
 }
 
+#[cfg(feature = "interpreter")]
 /// Resolve stored selection, then apply the explicit-selection runner admission path.
 ///
 /// No device section defaults to auto; unsupported stored selections return diagnostics before
@@ -660,6 +713,7 @@ pub(super) fn run_loaded_fmir_image_route<H: Host + ?Sized>(
     run_loaded_fmir_image_route_with_selection(image, selection, host)
 }
 
+#[cfg(feature = "interpreter")]
 /// Admit runner execution with an overriding request, then apply its kernel policy.
 ///
 /// Reference/CPU may run even with a device section; other device-bearing requests and GPU
@@ -674,6 +728,7 @@ pub(super) fn run_loaded_fmir_image_route_with_selection<H: Host + ?Sized>(
     run_fmir_package_image(image, host, selection.kernel_policy())
 }
 
+#[cfg(feature = "interpreter")]
 /// Apply the same admission policy as the unmetered route, then arm runner statistics.
 ///
 /// Admission and pre-entry failures use the outer diagnostic result; started-run failures are
@@ -687,6 +742,7 @@ pub(super) fn run_loaded_fmir_image_route_with_selection_and_stats<H: Host + ?Si
     run_fmir_package_image_with_stats(image, host, selection.kernel_policy())
 }
 
+#[cfg(feature = "interpreter")]
 /// Read and run a binary FMIR file with no selection override.
 ///
 /// Uses the stored device selection, defaulting to auto when no device section exists; unknown
@@ -723,6 +779,7 @@ fn load_fmir_image_from_path(
     load_fmir_image(&image_bytes, image_path, seams.toolchain_version)
 }
 
+#[cfg(feature = "interpreter")]
 /// Production-decode a binary FMIR file, admit its runner route, bind arguments, and execute.
 ///
 /// `Some(selection)` overrides the stored request, including an otherwise unsupported stored

@@ -30,7 +30,7 @@ The en forms writers most often need (all probed against the built binary):
 | en spelling | Canonical (la) | Use |
 | --- | --- | --- |
 | `for from x` / `for ref m` / `for range a ‥ b step k` | `itera ex x` / `itera de m` / `itera ab a ‥ b per k` | iterate values / map keys / integer range |
-| `for from a and b, range 0 ‥ n let x and y, i` | `itera ex a et b, ab 0 ‥ n sit x et y, i` | comma-separated clauses are nested loops (leftmost outermost); `and`/`et` joins lockstep sources and matching binders within one `from`/`ex` clause, while commas separate clauses and binder groups; each `range`/`ab` clause has one range and `ref`/`de` remains a single-source key loop |
+| `for from a and b, range 0 ‥ n let x and y, i` | `itera ex a et b, ab 0 ‥ n sit x et y, i` | comma-separated clauses are nested loops (leftmost outermost); `and`/`et` joins lockstep sources and matching binders within one `from`/`ex` clause, while commas separate clauses and binder groups; each `range`/`ab` clause has one range and `ref`/`de` remains a single-source key loop; `let` may be omitted, and the whole binder series may be omitted to discard values |
 | `for from a and b at [i]` | `itera ex a et b apud [i]` | coordinates are clause-by-clause, outer first; lockstep sources in one clause share a coordinate set |
 | `reduce via sum from x at [i]? thread f let s { … }` | `reducta via summa ex x apud? filum f sit s { … }` | device sum reduction (see below) |
 | `while` | `dum` | pre-test loop (`do … while` = post-test; la `fac … dum`) |
@@ -88,7 +88,7 @@ Stream formats: `text` (whitespace rule below), `json` (one document, compared b
 
 - A file may hold one test section beside its program, either order. A file whose only Faber section is the tests is a **test-only file** (start it with the `+++ faber test` marker, or a `+++ toml` header followed by it): `faber test` runs it, `faber run`/`faber check` refuse it by name (`PKG001 test_only_source`), `faber build` skips it, and nothing may import it (`test_only_import_forbidden`). Importing a file brings only its program section, never its tests.
 - The tests see the program section exactly as a separate sibling file would: its `@ public` items only, in scope by name (an implicit self-import; not extra access). Calling a private helper is the named `SEM001 test_section_module_private` diagnostic; a test-authored helper that shares an export's name wins. A called function needs `@ public`, even in a small single file.
-- Standalone single files work: `faber test --device reference file.fab` analyzes the file's directory as a package, so the self-import and sibling imports link in-package instead of hitting the runner's provider-route refusal. `--no-package` keeps the bare route (imports there block on the MIR runner).
+- Standalone single files work: `faber test file.fab` analyzes the file's directory as a package, so the self-import and sibling imports link in-package instead of hitting the runner's provider-route refusal. `--no-package` keeps the bare route (imports there are refused by name on the JIT).
 - Stream sections describe `faber run` of the program; test results are pass/fail and never compared against a stream section. A trap case's contract is its exit status plus a pinned code/class (`stderr_contains`); its `text stderr` section documents the reference wording and does not judge it.
 - `.proba` files keep working during the transition; prefer test sections or test-only `.fab` files for new tests.
 - `faber corpus` feeds a stdin section (text formats normalized, `base64` byte for byte, then closed) and compares stdout/stderr sections by format; `text` ignores trailing spaces, edge blank lines, CRLF and the final newline on both sides, and output that is not valid JSON against `json`/`jsonl` is its own failure. One stream has one section, whatever its format; a stream given both as a section and as a sidecar, `case.toml` key or `--expected` is an error.
@@ -178,6 +178,7 @@ Parameter and field markers:
 - ownership prefixes `ref` / `mut` / `own` / `copy` (la `de` / `in` / `own` / `copy`) appear in type position (`owned_type ::= ('de' | 'in' | 'own' | 'copy')? base_type` in the EBNF, which uses the Latin spellings), not as parameter prefixes — the parameter prefix slot is retired
 - call-site markers repeat the parameter's marker on the argument: a `mut` / `own` / `copy` parameter is called with `bump(mut a)`, `eat(own a)`, `dup(copy a)`; `ref` is optional (`argument ::= template_argument | call_marker? 'sparge'? expression`). It applies to every source-signature function and to a method's arguments (`obj.run(mut src)`, no receiver marker), and function-value calls use the modes in the function type; built-in/intrinsic methods are exempt. `SEM057` `call_marker_missing` / `call_marker_mismatch` / `call_marker_on_read_only`; a temporary to `mut` is `SEM020 mut_argument_not_writable`; `own`/`copy` take a fresh value (`eat(own make())`)
 - parameter writes follow the marker, never a binding word (parameters take no `let`/`mut`/`const`): unmarked and `ref` are read-only (`SEM020`), `mut` writes the caller's value, `own` and `copy` are always writable by the callee (method call, field store, reassignment, element store; an `own` tensor may be rebound whole, a `mut` tensor may not). Only a whole local binding may be passed as `own`: field/element, unmarked parameter, module constant, or `for` binder is `SEM057 own_argument_not_local_binding` / `own_argument_unmarked_parameter` / `own_argument_module_constant` / `own_argument_loop_binder` (`copy b.xs` is fine and keeps `b` alive); after `eat(own a)` a later read of `a` is `SEM050 use_after_own` (also `moved_in_loop`, `moved_name_captured_by_closure`; `own`/`copy` belong on the value side of a binding, `let b ← own a`, and a binding-position marker is `PARSE010 binding_marker_moved_to_value`)
+- `?` may replace a parameter's positional name (`fn f(int ?) { … }`): it binds nothing, cannot be read, may repeat in one scope, and raises no unused-name warning. `_` is not a parameter-name placeholder; it fills type/shape slots, while `?` fills name slots.
 - `rest` (la `ceteri`) — rest parameter
 - `optional` (la `sponte`) — optional/voluntary declaration slot (post-name)
 - `as` (la `ut`) — alias
@@ -345,7 +346,7 @@ nothing else. There is no more
 Imports:
 
 ```fab
-import from "norma:console" const print
+import from "norma:console" let { print }
 
 main {
     print("hello")
@@ -356,12 +357,12 @@ main {
 Other import shapes (they need their packages, or a sibling module, to exist):
 
 ```text
-import from "norma:console" console
+import from "norma:console" let console
 import from "norma:text"                       # binds `text`; no marker means no re-export
 import { from = "norma:json/solve", as = solve_mod }
 import from "./types" public User              # `public` re-exports a sibling module
-import from "norma:console" const write_partial as output
-import from "norma:fs" const write_file as out_file, write_bytes as out_bytes
+import from "norma:console" let { write_partial as output }
+import from "norma:fs" let { write_file as out_file, write_bytes as out_bytes }
 ```
 
 External packages and sibling modules must resolve. `import from "faber:*"` is script-only and not a package import, and the kernel namespace supplies no host-library modules: use the matching `norma:*` library.
@@ -429,8 +430,10 @@ Type forms:
 - tagged unions: `union`
 - function types: `(A) → B`, optionally `(A) → B ⇥ E`
 - ownership prefixes on types: `ref T`, `mut T`
-- inferred binding type: `let _ name ← value`, `mut _ name ← value`, `ref _ name ← place`, `const _ NAME = value`; there is no type-omitted declaration (`let name ← value`, `mut name`, `ref name`, `const name` are `PARSE010 binding_type_slot_required`); binders (`for … let x`) take no type slot
-- type holes: `_` infers one inhabitant; standalone `∪` infers a finite union
+- inferred binding type: `let _ name ← value`, `mut _ name ← value`, `ref _ name ← place`, `const _ NAME = value`; there is no type-omitted declaration (`let name ← value`, `mut name`, `ref name`, `const name` are `PARSE010 binding_type_slot_required`); binders take no type slot
+- type holes: `_` fills a type or shape slot (`let _ name`, `_ { … }`, `tf32[_]`, `ascii<_>`, `_ /pattern/`); `∪` is a standalone finite-union hole. `_` also remains the catch-all match pattern (`case _`).
+- name hole: `?` fills a positional name slot and binds nothing: `let int ? ← value`, `fn f(int ?) { … }`, array destructuring `[first, ?]`, and a loop name `for from xs ?`. It cannot be read, may repeat in one scope, and does not raise an unused warning. `_` is retired as a loop binder and as an array-pattern element; use `?` there. These holes are not interchangeable.
+- a `for` head may omit `let`: `for from xs x` is equivalent to `for from xs let x`; the entire binder series may also be omitted (`for from xs { … }`) to discard values, while a written series covers the complete head. `mut` continues to mark mutable loop names
 - inferred constructor: `_ { x = 1 }` builds the cell's class, `_ [1, "a"]` its tuple or list; a bare `{ x = 1 }` or `[1, "a"]` takes the cell's type (sugar for `_ shape`); with no typed cell a bare `{ x = 1 }` defaults to `record<*>`, while `_ { … }` is `SEM016 inferred_constructor_no_expected_type` (`corpus/reference/keyword/genus/inferred-constructor*.fab`, `inferred-literals.fab`)
 - labeled tuple forms: `tuple` (la `iuncta`) type arguments, construction, and member access
 - width / shape sugar (type position only, identical to the long form): `lu32` = `list<u32>`;
@@ -460,7 +463,7 @@ Banned:
 - `if` / `elif` / `else` (la `si` / `sin` / `secus`) — conditionals; `elif` takes its condition directly (`elif if b` and `else if b` are parse errors)
 - `then` (la `ergo`) — one-statement bodies of `if`/`while`/`for`/`case`/`default` arms, including `then return`; `∴` is **not** accepted there (`PARSE026`): `∴` is the compact-closure joint only (`(int a) ∴ a * 2`)
 - `while` — loops
-- `for from` / `for ref` / `for range` — iteration (values / keys / range, `range 0 ‥ 10 step 2` or `0 until 10`); commas open nested loop clauses from outer to inner, with one comma-separated binder group per clause. Within a `from` clause, `and` joins lockstep sources and matching name binders; a `range` clause has one range, and `ref` stays unary. `let`/`mut` is mandatory (the `ref` binder is refused, `PARSE010 ref_binder_refused`; the old `const` binder is `binder_fixum_retired`). A single-source clause may use a name or an array/object pattern; lockstep binders are names only. `at [..]` on `from` clauses binds coordinates clause-by-clause outer-first and shares one coordinate set across a lockstep clause; `let mut` applies mutability to every binder in the head.
+- `for from` / `for ref` / `for range` — iteration (values / keys / range, `range 0 ‥ 10 step 2` or `0 until 10`); commas open nested loop clauses from outer to inner, with one comma-separated binder group per clause. Within a `from` clause, `and` joins lockstep sources and matching name binders; a `range` clause has one range, and `ref` stays unary. The binder mutability is `let`/`mut` (`ref` is refused, `PARSE010 ref_binder_refused`; the old `const` binder is `binder_fixum_retired`); `let` may be omitted from every `for` head. The whole binder series may be omitted to discard values; if present, it covers the complete head. A single-source clause may use a name or an array/object pattern; lockstep binders are names only. `?` is the non-binding name hole; `_` as a loop binder is retired. `at [..]` on `from` clauses binds coordinates clause-by-clause outer-first and shares one coordinate set across a lockstep clause; `let mut` applies mutability to every binder in the head.
 - `switch` / `case` / `default` — switch-like dispatch
 - `match` / `case` — pattern-match dispatch, a statement not an expression; `match all` (la `discerne omnia`) is the exhaustive form and forbids `default` (`SEM044 catchall_arm`, `SEM040 missing_variants`); patterns are flat (no nesting, no guards, no range patterns)
   - Multi-subject form: `match a and b { case Circle let r and Square let s { … } case _ and _ { … } }`; subjects are paths into a closed set, as for one subject, and arms are tried in order—the first whose patterns all match runs. `_` matches anything for its subject; `default` is the catch-all. Text subjects are refused by name (`SEM010 discerne_subject_not_in_closed_set`).
@@ -473,8 +476,8 @@ Banned:
   }
   ```
 
-- concrete patterns bind in `match`/`case` clauses, `for` binders, and `←` destructuring: `_`, literals, `ID as alias`, multi-bind `(let|mut) a as b, c as d`, arrays `[a, _, rest tail]`, objects `{ f, f as alias, rest … }` (`pattern`, `array_pattern`, `object_pattern`)
-- `reduce via op from expr at? per? (thread? (let | mut) binder { … } | coalesce identity)?` (la `reducta via op ex …`) — shaped-source reduction expression (`reducta_expr`; `via` selects one of ten locale-pack operator words; `first` (la `prima`) is the first-match selection: its body is a boolean predicate written with `return`, the result is always `T ∪ none` (none for no match or an empty source), the predicate runs for every element, and it takes no `per` group and no `coalesce` identity; the source is a tensor or matrix)
+- concrete patterns bind in `match`/`case` clauses, `for` binders, and `←` destructuring: `_` remains the catch-all in `case _`; literals, `ID as alias`, multi-bind `(let|mut) a as b, c as d`, arrays `[a, ?, rest tail]`, objects `{ f, f as alias, rest … }` (`pattern`, `array_pattern`, `object_pattern`). `?` is the name hole in positional name slots and binds nothing; `_` array-pattern elements are retired.
+- `reduce via op from operand at? per? (thread? (let | mut) binder { … })?` (la `reducta via op ex …`) — shaped-source reduction expression (`reducta_expr`; the source is tight (ruling 2026-11-16): one operand, a parenthesized expression or a written range, and a following operator applies to the result, so `reduce via sum from xs + 1` is `(reduce via sum from xs) + 1`; `via` selects one of ten locale-pack operator words; `first` (la `prima`) is the first-match selection: its body is a boolean predicate written with `return`, the result is always `T ∪ none` (none for no match or an empty source), the predicate runs for every element, and it takes no `per` group and no `coalesce` identity; the source is a tensor or matrix)
 - `guard { if cond … }` — guard
 - `c ✓ a ✗ b` — the one value conditional ("`a` when `c` holds, else `b`"); replaces the retired
   `?:`/`sic … secus` ternary, which now reports a migration diagnostic
@@ -622,7 +625,7 @@ Grounded in `EBNF.md` and probes against the built binary.
 - `trap { … }` (la `capta`) — expression block that reifies the error channel: the trailing expression is the
   success value and the result type is the success type united with every escaping error type
   (`let r ← trap { f() }`); success and error types that coincide are rejected.
-- `reduce via max from t at? (coalesce identity)?` / `reduce via min from t …` (la `reducta via maxima ex t apud? (vel identity)?` / `reducta via minima ex t …`) — extrema over a shaped tensor or matrix, not a `list`.
+- `reduce via max from t at?` / `reduce via min from t …` (la `reducta via maxima ex t apud?` / `reducta via minima ex t …`) — extrema over a shaped tensor or matrix, not a `list`. Over a source not proven non-empty the result is `T ∪ none`; a following `coalesce v` (`vel v`) is the ordinary operator on that result and `v` is used only for an empty source (ruling 2026-11-12). The reduction owns no fallback slot: `reduce via max from xs coalesce v`. A grouped max/min (`per [k[i]]`, data or coordinate keys) has per-bucket optional cells, `tensor<T ∪ none, [B]>`; `coalesce each v` (la `vel singula v`) fills only the buckets no element reached, in the same pass (ruling 2026-11-16).
 - `reduce via first from t at? let x { return pred }` (la `reducta via prima ex t apud? sit x { redde pred }`) — first element of a shaped tensor or matrix whose predicate holds, as `T ∪ none` (none for no match or an empty source; `corpus/reference/concept/reducta-first-en/reducta-first-en.fab`); the former dedicated first-match form is retired, and a `list` is not a source.
 - Mixing plain (`§`, `§{name}`) and numbered (`§0`) holes is legal but warns `WARN035 mixed_plain_numbered_template_holes`; plain holes count from 0 independently (`"§0 and §"("a")` renders `a and a`), so number every hole.
 - `"§"(a)` renders a template; `format("§!", x)` (la `scriptum`) is its explicit desugaring. `read` / `read line` (la `lege` / `lege lineam`) are builtin read expressions (a user binding of the same spelling wins).
@@ -765,9 +768,9 @@ When asked whether syntax is valid:
 **1.17 command boundaries**
 
 - `check`, `build`, `run`, `test`, `emit`, `format` and `convert` show diagnostic message and help by default; `--no-diagnostics` gives the compact form and the old `--diagnostics` is removed. JSON output is unchanged.
-- `faber run --target go|ts|llvm-host` builds the package and runs it, forwarding arguments, standard streams and the program's status (Go needs its toolchain; TypeScript needs `tsc` and Node; LLVM host needs LLVM tools, and release binaries carry the runtime archive). `--target clif-jit` compiles and runs in memory with the Cranelift language limits; `build` and `emit` refuse it.
-- `faber run --device cpu --threads N` uses CPU workers (`[device] threads` is the default; `--threads` needs the CPU device); `--device reference` is sequential; `--partitions N` requests CPU, Metal or CUDA partitions. `faber check --device cpu|metal|cuda` checks the device image and prints informational `INFO001` advice without running it.
-- Package kernel tests take `--device cpu --threads N` or `--device reference`, never Metal or CUDA; the environment selector is `--only-in` (`--solum-in` is retired).
+- `faber run --target go|ts` builds the package and runs it, forwarding arguments, standard streams and the program's status (Go needs its toolchain; TypeScript needs `tsc` and Node). `--target clif-jit` compiles and runs in memory with the Cranelift language limits; `build` and `emit` refuse it.
+- `faber run --device cpu --threads N` uses CPU workers (`[device] threads` is the default; `--threads` needs the CPU device); `--device interpreter` is sequential; `--partitions N` requests CPU, Metal or CUDA partitions. `faber check --device cpu|metal|cuda` checks the device image and prints informational `INFO001` advice without running it.
+- Package kernel tests take `--device cpu --threads N` or `--device interpreter`, never Metal or CUDA; the environment selector is `--only-in` (`--solum-in` is retired).
 - `faber format --width N` opts into wrapping (`[format] width = N` is the package default; the flag wins; unwrapped otherwise).
 - Tool failure statuses: `64` bad arguments, `65` source errors, `66` missing input, `69` unavailable compiled support, `70` internal failure, `73` unwritable output, `78` bad configuration; failed tests and formatting drift return `1` and a program's own status passes through, so do not assume every trap exits `1` or Rust's `101`.
 - `fmir-bin` is removed; `fmir` and `fmir-text` are image outputs, not inputs to `faber run`. A relative `--library-home` resolves against the working directory.

@@ -160,7 +160,7 @@ impl FunctionBuilder<'_> {
                 Ok(expression) => expression,
                 Err(message) => {
                     self.errors
-                        .push(MirError::unsupported(binding.span, message));
+                        .push(MirError::not_yet(binding.span, message));
                     return None;
                 }
             };
@@ -177,7 +177,7 @@ impl FunctionBuilder<'_> {
                 Ok(expression) => expression,
                 Err(message) => {
                     self.errors
-                        .push(MirError::unsupported(relation.span, message));
+                        .push(MirError::not_yet(relation.span, message));
                     return None;
                 }
             };
@@ -191,7 +191,7 @@ impl FunctionBuilder<'_> {
                 Ok(expression) => expression,
                 Err(message) => {
                     self.errors
-                        .push(MirError::unsupported(relation.span, message));
+                        .push(MirError::not_yet(relation.span, message));
                     return None;
                 }
             };
@@ -282,6 +282,7 @@ impl FunctionBuilder<'_> {
                 };
                 Ok(MirShapeExpr::ScalarArgument { argument })
             }
+            IndexExpr::LengthRange { .. } => Err("bounded shape dimension has no runtime witness".to_owned()),
             IndexExpr::Tuple(_) => Err("runtime shape relation expected a scalar dimension".to_owned()),
             IndexExpr::Infer(_) | IndexExpr::Unspecified => {
                 Err("runtime shape relation retains an unresolved dimension".to_owned())
@@ -471,8 +472,12 @@ impl FunctionBuilder<'_> {
                     .filter(|(available, _)| *available == expression)
                     .map(|(_, operand)| operand.clone())
                     .ok_or_else(|| "runtime shape expression source is unavailable at this boundary".to_owned())?;
-                let argument = append_runtime_shape_argument(arguments, operand)?;
-                Ok(MirShapeExpr::TensorAxis { argument, axis })
+                let argument = append_runtime_shape_argument(arguments, operand.clone())?;
+                if let Some((fields, field_axis)) = self.expression_tensor_field_axis(&operand, axis) {
+                    Ok(MirShapeExpr::TensorFieldAxis { argument, fields, axis: field_axis })
+                } else {
+                    Ok(MirShapeExpr::TensorAxis { argument, axis })
+                }
             }
             RuntimeExtentId::ExpressionFieldAxis { expression, fields, axis } => {
                 let operand = expression_value
@@ -486,6 +491,40 @@ impl FunctionBuilder<'_> {
             }
             _ => Err("runtime shape relation reached an unexpected extent source".to_owned()),
         }
+    }
+
+    /// Resolve a generic class value's tensor-field axis when an expression-level shape source
+    /// points at the class value itself. Type checking records the expression root; its applied
+    /// size argument identifies the tensor field that physically carries that axis.
+    fn expression_tensor_field_axis(&self, operand: &MirOperand, axis: u32) -> Option<(Vec<Symbol>, u32)> {
+        let MirOperand::Temp(temp) = operand else {
+            return None;
+        };
+        let value_ty = self
+            .temps
+            .get(usize::try_from(temp.0).ok()?)?
+            .ty
+            .semantic_id();
+        let Type::Applied(base, args) = self.types.get(value_ty) else {
+            return None;
+        };
+        let Type::Struct(def_id) = self.types.get(*base) else {
+            return None;
+        };
+        let params = self.context.struct_type_params.get(def_id)?;
+        let fields = self.context.struct_field_types.get(def_id)?;
+        let mut candidates = Vec::new();
+        for (parameter, argument) in params.iter().zip(args) {
+            if !matches!(argument, AppliedArg::Size(_)) {
+                continue;
+            }
+            for (field, field_ty) in fields {
+                if tensor_field_axis_parameter(self.types, field_ty.semantic_id(), axis) == Some(*parameter) {
+                    candidates.push(*field);
+                }
+            }
+        }
+        (candidates.len() == 1).then(|| (vec![candidates[0]], axis))
     }
 
     /// Read the captured place, otherwise the lexical local, named by a shape binding.
@@ -502,6 +541,27 @@ impl FunctionBuilder<'_> {
     }
 }
 
+/// Name of the generic size parameter carried by one axis of a tensor field.
+fn tensor_field_axis_parameter(types: &TypeTable, mut ty: TypeId, axis: u32) -> Option<Symbol> {
+    loop {
+        match types.get(ty) {
+            Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+            Type::Tensor(_, shape) => {
+                let index = match types.get_index(*shape) {
+                    IndexExpr::Tuple(axes) => *axes.get(usize::try_from(axis).ok()?)?,
+                    _ if axis == 0 => *shape,
+                    _ => return None,
+                };
+                return match types.get_index(index) {
+                    IndexExpr::Param(parameter) => Some(*parameter),
+                    _ => None,
+                };
+            }
+            _ => return None,
+        }
+    }
+}
+
 /// The first element of a list operand, as an indexed place read. Only a place can be indexed;
 /// reading it out of an empty list fails as any other out-of-range index does.
 fn first_element_operand(list: MirOperand) -> Result<MirOperand, String> {
@@ -513,3 +573,7 @@ fn first_element_operand(list: MirOperand) -> Result<MirOperand, String> {
         .push(MirProjection::Index(MirOperand::Constant(MirConstant::Int(0))));
     Ok(MirOperand::Place(place))
 }
+
+#[cfg(test)]
+#[path = "shape_field_axis_test.rs"]
+mod shape_field_axis_test;

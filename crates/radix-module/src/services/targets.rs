@@ -20,7 +20,7 @@
 /// interpreter is not a source-emission row. The service test
 /// `discoverable_targets_equal_universe_minus_hidden` pins those three exclusions against the
 /// target universe so a new variant cannot silently disappear from discovery.
-const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 24] = [
+const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 23] = [
     crate::codegen::Target::HirRust,
     crate::codegen::Target::MirFmir,
     crate::codegen::Target::MirFmirBinary,
@@ -37,7 +37,6 @@ const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 24] = [
     crate::codegen::Target::HirC,
     crate::codegen::Target::MirWasm,
     crate::codegen::Target::MirLlvm,
-    crate::codegen::Target::MirLlvmHost,
     crate::codegen::Target::MirClif,
     crate::codegen::Target::MirMetal,
     crate::codegen::Target::MirWgsl,
@@ -113,7 +112,6 @@ pub fn target_extension(target: crate::codegen::Target) -> &'static str {
         crate::codegen::Target::HirC => "c",
         crate::codegen::Target::MirWasm => "wat",
         crate::codegen::Target::MirLlvm | crate::codegen::Target::MirAmd => "ll",
-        crate::codegen::Target::MirLlvmHost => "run",
         crate::codegen::Target::MirClif => "o",
         crate::codegen::Target::MirMetal => "metal",
         crate::codegen::Target::MirWgsl => "wgsl",
@@ -281,13 +279,6 @@ fn radix_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
             package: false,
             note: "supported MIR-backed LLVM IR staging (fail-closed subset); external toolchain verify/link; not native codegen or package runtime",
         },
-        crate::codegen::Target::MirLlvmHost => TargetCapabilities {
-            check: true,
-            build: false,
-            run: false,
-            package: false,
-            note: "native host executable product target delegated to `faber build --target llvm-host`; radix emit rejects this target",
-        },
         crate::codegen::Target::MirClif => TargetCapabilities {
             check: true,
             build: true,
@@ -448,16 +439,6 @@ fn faber_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
             note: "CUDA device execution via `faber run --device cuda` (in process through the NVIDIA driver; PTX built at run time with clang's NVPTX target; whole-tensor kernels, lane-form kernels execute through the NVVM lane emitter (statements, control flow, genus parameters, bounds faults, constant throws)); `-t llvm-text` remains emit-only",
         },
         crate::codegen::Target::HirRust => capabilities,
-        // The executable route belongs to the product's package-to-LLVM builder, not the
-        // text emitter. Reporting build/package here does not probe the host triple, LLVM
-        // tools, or runtime archive; those failures are diagnosed by the product builder.
-        crate::codegen::Target::MirLlvmHost => TargetCapabilities {
-            check: true,
-            build: true,
-            run: false,
-            package: true,
-            note: "native host executable via `faber build --target llvm-host` (MIR-to-LLVM emitter + llvm-as/clang from PATH + faber-host-llvm runtime archive on the local host triple); `faber run --target llvm-host` builds and runs it",
-        },
         _ => {
             capabilities.package = false;
             capabilities

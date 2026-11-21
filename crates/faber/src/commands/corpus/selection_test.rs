@@ -9,7 +9,6 @@ fn case(id: &str, category: Option<&str>) -> Case {
         id: id.to_owned(),
         category: category.map(str::to_owned),
         domain: None,
-        inherits_suite_group_not_applicable: false,
         dir: PathBuf::new(),
         input: PathBuf::new(),
         args: Vec::new(),
@@ -19,15 +18,10 @@ fn case(id: &str, category: Option<&str>) -> Case {
         target: TargetExpectation {
             outcome: Outcome::Pass,
             phase: None,
-            failure_kind: None,
-            observed_exit: None,
             args: None,
             device_mode: None,
-            diagnostic_contains: None,
             reason: None,
-            expect: None,
             timeout_secs: None,
-            known_fail_why: None,
             rejects: false,
             reject_tokens: Vec::new(),
         },
@@ -215,7 +209,7 @@ fn corpus_selection_every_domain_of_a_committed_suite_selects_the_suite() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../corpus")
             .join(name);
-        let loaded = load_suite(&root, "runner").unwrap_or_else(|message| panic!("{message}"));
+        let loaded = load_suite(&root, "interpreter").unwrap_or_else(|message| panic!("{message}"));
         let table = loaded.domains.expect("committed suite defines domains");
         let all: BTreeSet<String> = loaded.cases.iter().map(|case| case.id.clone()).collect();
         assert!(!all.is_empty());

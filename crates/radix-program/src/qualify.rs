@@ -113,7 +113,7 @@ pub fn qualify_program(
     program: &mut AnalyzedProgram,
     config: &Config,
 ) -> Result<(), Vec<Diagnostic>> {
-    #[cfg(feature = "runner")]
+    #[cfg(feature = "mir-clif")]
     let config = &config.clone().with_defer_imported_praefixum();
     let mut diagnostics = Vec::new();
     for node in program.nodes.values_mut() {
@@ -122,10 +122,11 @@ pub fn qualify_program(
             diagnostics.extend(errors);
         }
     }
-    if !diagnostics.is_empty() {
+    if diagnostics.iter().any(Diagnostic::is_error) {
         return Err(diagnostics);
     }
-    #[cfg(feature = "runner")]
+    program.diagnostics.extend(diagnostics);
+    #[cfg(feature = "mir-clif")]
     evaluate_deferred_sites(program, config)?;
     Ok(())
 }
@@ -135,7 +136,7 @@ pub fn qualify_program(
 /// Analysis must already have rejected import cycles; the seen set prevents repeated visits but
 /// does not diagnose cycles or make their ordering topological. Missing graph nodes can appear in
 /// the result and are skipped by the evaluation pass.
-#[cfg(feature = "runner")]
+#[cfg(feature = "mir-clif")]
 fn dependency_order(program: &AnalyzedProgram) -> Vec<crate::analyze::ModuleId> {
     // Append after successors so a deferred importer sees dependencies' installed replacements.
     // The seen set also bounds traversal on a malformed cycle, without certifying its ordering.
@@ -168,7 +169,7 @@ fn dependency_order(program: &AnalyzedProgram) -> Vec<crate::analyze::ModuleId> 
 /// A failed module contributes diagnostics but does not stop unrelated later modules. One library
 /// cache is reused across the pass; it can read library sources through the package resolver.
 /// Authored-form targets return before allocating that cache or walking dependencies.
-#[cfg(feature = "runner")]
+#[cfg(feature = "mir-clif")]
 fn evaluate_deferred_sites(
     program: &mut AnalyzedProgram,
     config: &Config,

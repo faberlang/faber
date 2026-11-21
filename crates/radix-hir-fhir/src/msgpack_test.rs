@@ -300,6 +300,13 @@ fn tensor_edge_policy_facts_survive_named_msgpack_round_trip() {
             lhs: HirId(0),
             rows: vec![(DefId(0), 10), (DefId(0), -3), (DefId(0), i64::MIN)],
         }],
+        word_routes: vec![crate::artifact::WordRouteWire {
+            site: HirId(0),
+            route: radix_hir::WordRouteFact {
+                policy: radix_hir::WordDivisionPolicy::Modular,
+                width: radix_types::NumericWidth::U32,
+            },
+        }],
     };
 
     let bytes = encode_msgpack(&artifact).expect("encode populated policy table");

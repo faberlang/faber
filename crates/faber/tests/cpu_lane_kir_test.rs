@@ -1,0 +1,284 @@
+//! Lane kernels on the CPU device run through KIR when KIR takes them, and the run stats name
+//! the path each kernel took (design unit 9b).
+//!
+//! The package has two lane kernels. `fill` is plain. `floor_all` declares an error channel, so it
+//! has a fault record, which its KIR stage writes. Both launch through KIR, so their calls appear
+//! in `device.kir.launches`, and the CPU device names no kernel as left to another path. Both give
+//! the program's own output.
+
+#![cfg(all(feature = "device-runtime", feature = "run", feature = "mir-clif"))]
+
+use std::fs;
+use std::process::{Command, Stdio};
+
+const SOURCE: &str = r#"@ kernel
+@ public
+fn fill(mut tensor<f32, [8]> f, f32 value) → void {
+    for from f at [i] thread lane let old {
+        f[[i]] ← value
+    }
+}
+
+@ kernel
+@ public
+fn floor_all(tensor<f32, [8]> x, mut tensor<i32, [8]> oi) → void ⇥ string {
+    for from x at [i] thread lane let v {
+        oi[[i]] ← v ↦ i32 via Floor
+    }
+}
+
+@ cli "cpu-lane-kir"
+@ operand int rounds
+main args args {
+    mut tensor<f32, [8]> x ← tf32[8] {}
+    mut tensor<i32, [8]> oi ← ti32[8] {}
+    for range 0 ‥ args.rounds let r {
+        fill(mut x, 2.75)
+    }
+    floor_all(x, mut oi)
+    print oi[[3]]
+    fill(mut x, 3.0e10)
+    do {
+        floor_all(x, mut oi)
+        print "converted"
+    }
+    catch err {
+        print err
+    }
+}
+"#;
+
+#[test]
+fn a_plain_lane_kernel_and_a_faulting_one_both_launch_through_kir() {
+    let directory = tempfile::tempdir().expect("create package");
+    let source = directory.path().join("src");
+    fs::create_dir_all(&source).expect("create source directory");
+    fs::write(source.join("main.fab"), SOURCE).expect("write source");
+    fs::write(
+        directory.path().join("faber.toml"),
+        r#"[package]
+name = "cpu-lane-kir"
+version = "0.1.0"
+edition = "2026"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("write manifest");
+    let stats = directory.path().join("stats.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "cpu", "--stats-file"])
+        .arg(&stats)
+        .arg(directory.path())
+        .args(["--", "3"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout={stdout:?} stderr={stderr:?}"
+    );
+    // The stats receipt lines come first; the program's own lines are the rest.
+    assert!(
+        stdout.ends_with("2\nfractus to numerus conversion out of range\n"),
+        "stdout={stdout:?}"
+    );
+
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
+    let kir = &artifact["device"]["kir"];
+    let launches = kir["launches"].as_array().expect("KIR launches");
+    assert_eq!(launches.len(), 2, "{kir}");
+    assert!(
+        launches
+            .iter()
+            .all(|launch| launch["target"] == "cranelift"),
+        "{kir}"
+    );
+    // `fill` ran three rounds and once more for the out-of-range value; `floor_all` ran twice,
+    // the second time through the fault record the program catches.
+    let mut calls: Vec<u64> = launches
+        .iter()
+        .map(|launch| launch["calls"].as_u64().expect("calls"))
+        .collect();
+    calls.sort_unstable();
+    assert_eq!(calls, [2, 4], "{kir}");
+    assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
+}
+
+/// A kernel in a wrapping integer word launches through KIR and gives the reference hash: the
+/// ring product of two 32-bit words is reduced at the store, so the result is the wrapped word.
+#[test]
+fn a_wrapping_word_kernel_launches_through_kir_and_gives_the_reference_hash() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+    let case = root.join("reference/kernel/wrapping-u32-lane-hash.fab");
+    let directory = tempfile::tempdir().expect("create stats directory");
+    let stats = directory.path().join("stats.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "cpu", "--stats-file"])
+        .arg(&stats)
+        .arg(&case)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout={stdout:?} stderr={stderr:?}"
+    );
+    assert!(
+        stdout.ends_with("3235911000.0\n984285300.0\n2514390500.0\n2499183900.0\n"),
+        "stdout={stdout:?}"
+    );
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
+    let kir = &artifact["device"]["kir"];
+    let launches = kir["launches"].as_array().expect("KIR launches");
+    assert_eq!(launches.len(), 1, "{kir}");
+    assert_eq!(launches[0]["target"], "cranelift", "{kir}");
+    assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
+}
+
+/// An unsigned 32-bit product can pass `2^63 - 1`: the kernel launches through KIR and still
+/// computes the exact wide product, not a wrapped one.
+#[test]
+fn an_unsigned_product_kernel_launches_through_kir_and_computes_the_wide_product() {
+    let source = r#"@ kernel
+@ public
+fn umul(tensor<u32, [4]> a, mut tensor<f32, [4]> o) → void {
+    for from a at [i] thread lane let x {
+        o[[i]] ← (x * x) ↦ f32
+    }
+}
+
+@ cli "cpu-lane-kir-umul"
+@ operand int unused
+main args args {
+    let list<u32> al ← [3, 4, 4294967295, 2]
+    let tensor<u32, [4]> a ← al ↦ tensor<u32, [4]>
+    mut tensor<f32, [4]> o ← tf32[4] {}
+    umul(a, mut o)
+    print o[[0]]
+    print o[[2]]
+}
+"#;
+    let directory = tempfile::tempdir().expect("create package");
+    let src = directory.path().join("src");
+    fs::create_dir_all(&src).expect("create source directory");
+    fs::write(src.join("main.fab"), source).expect("write source");
+    fs::write(
+        directory.path().join("faber.toml"),
+        "[package]\nname = \"cpu-lane-kir-umul\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n\n[locale]\nlocale = \"en\"\n",
+    )
+    .expect("write manifest");
+    let stats = directory.path().join("stats.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "cpu", "--stats-file"])
+        .arg(&stats)
+        .arg(directory.path())
+        .args(["--", "0"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout={stdout:?} stderr={stderr:?}"
+    );
+    // 4294967295 squared is 2^64 - 2^33 + 1: about 1.8446744e19 as an f32, not a wrapped word.
+    assert!(
+        stdout.ends_with("9.0\n18446744000000000000.0\n"),
+        "stdout={stdout:?}"
+    );
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
+    let kir = &artifact["device"]["kir"];
+    let launches = kir["launches"].as_array().expect("KIR launches");
+    assert_eq!(launches.len(), 1, "{kir}");
+    assert_eq!(launches[0]["target"], "cranelift", "{kir}");
+    assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
+}
+
+/// A record built in the lane (field writes, a nested record, an integer field) runs through KIR
+/// on the CPU device, scalarized to one variable per field. The old native path has no record
+/// locals, so the kernel runs only through KIR.
+#[test]
+fn a_record_local_in_a_lane_kernel_launches_through_kir() {
+    let case = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/acceptance/kir-lane-records");
+    let directory = tempfile::tempdir().expect("create stats directory");
+    let stats = directory.path().join("stats.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "cpu", "--stats-file"])
+        .arg(&stats)
+        .arg(&case)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout={stdout:?} stderr={stderr:?}"
+    );
+    assert!(
+        stdout.ends_with("7.0\n15.0\n43.0\n147.0\n"),
+        "stdout={stdout:?}"
+    );
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
+    let kir = &artifact["device"]["kir"];
+    let launches = kir["launches"].as_array().expect("KIR launches");
+    assert_eq!(launches.len(), 1, "{kir}");
+    assert_eq!(launches[0]["target"], "cranelift", "{kir}");
+    assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
+}
+
+/// A kernel the native-body ABI cannot bind (a generated backward companion over tensor
+/// parameters) is admitted by the CPU image and launches through KIR: every launch is KIR's, none
+/// is left to another path, and the package's own assertions hold. No GPU is involved.
+#[test]
+fn a_kernel_the_native_abi_cannot_bind_launches_through_kir() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+    let case = root.join("acceptance/air-lane-vjp");
+    let directory = tempfile::tempdir().expect("create stats directory");
+    let stats = directory.path().join("stats.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "cpu", "--stats-file"])
+        .arg(&stats)
+        .arg(&case)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout={stdout:?} stderr={stderr:?}"
+    );
+    assert!(
+        stdout.ends_with("PASS: all 32 gradient elements match the hand-derived VJP\n"),
+        "stdout={stdout:?}"
+    );
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
+    let kir = &artifact["device"]["kir"];
+    let launches = kir["launches"].as_array().expect("KIR launches");
+    assert!(!launches.is_empty(), "{kir}");
+    assert!(
+        launches
+            .iter()
+            .all(|launch| launch["target"] == "cranelift"),
+        "{kir}"
+    );
+    assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
+}

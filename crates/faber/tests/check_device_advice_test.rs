@@ -5,7 +5,7 @@
 //! Identity assertions target the rendered label (`INFO001:<issue>`) and the
 //! back-quoted kernel and entry names, never prose. The rows are read from the
 //! compact form (`--no-diagnostics`), one line per advice row.
-#![cfg(all(feature = "runner", feature = "device-runtime"))]
+#![cfg(all(feature = "run", feature = "device-runtime"))]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -145,8 +145,10 @@ fn a_metal_check_prints_no_sync_audit() {
     assert!(!stderr.contains("INFO001:avoidable_sync"), "{stderr}");
 }
 
-/// The placement table (need, S4): weights are a row slab, and a
-/// lane output a single-lane kernel reads is a replica forced by that kernel.
+/// The placement table (need, S4) names every multi-element buffer of
+/// the KIR launch image. KIR prints a globally addressed kernel and states no
+/// slab origin, so no binding proposes a slab: every buffer is a replica and
+/// none is forced by a whole-buffer reader.
 #[test]
 fn a_cuda_check_prints_the_placement_table() {
     let (stderr, code) = faber_check(
@@ -158,13 +160,19 @@ fn a_cuda_check_prints_the_placement_table() {
         .lines()
         .skip_while(|line| !line.starts_with("placement"))
         .skip(1)
+        .take_while(|line| line.starts_with("  "))
         .map(str::trim)
         .collect();
-    assert!(table.contains(&"w: slab axis 0 align 8"), "{stderr}");
-    assert!(
-        table
-            .iter()
-            .any(|line| line.starts_with("t: replica, forced_by bump")),
+    assert_eq!(
+        table,
+        vec![
+            "a: replica",
+            "o: replica",
+            "t: replica",
+            "u: replica",
+            "w: replica",
+            "x: replica",
+        ],
         "{stderr}"
     );
 }

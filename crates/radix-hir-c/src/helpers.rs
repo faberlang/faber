@@ -49,6 +49,8 @@ pub(crate) enum Helper {
     Regex,
     /// Tagged dynamic-value tree construction and display, backed by the current arena.
     Valor,
+    /// Runtime Magnus arbitrary-precision integer values; construction and arithmetic allocate.
+    Magnus,
     /// A concrete element family and operation; allocation depends on the operation.
     List(Elem, ListOp),
     /// A concrete tensor element family; unlike arena collections it allocates on the C heap.
@@ -57,6 +59,8 @@ pub(crate) enum Helper {
     TensorArith(TensorElem),
     /// The exact whole-tensor sum over a float tensor family.
     TensorSum(TensorElem),
+    /// Canonical blockwise binary32/binary64 grid reductions and their worker dispatch.
+    GridReduce,
     /// Checked exact integer addition.
     Add,
     /// Checked exact integer subtraction.
@@ -168,6 +172,7 @@ impl Helper {
             | Helper::TextAlloc
             | Helper::Regex
             | Helper::Valor
+            | Helper::Magnus
             | Helper::List(_, ListOp::New | ListOp::Of | ListOp::Push | ListOp::Show) => true,
             Helper::Types
             | Helper::Trap
@@ -200,7 +205,8 @@ impl Helper {
             | Helper::Float
             | Helper::Tensor(_)
             | Helper::TensorArith(_)
-            | Helper::TensorSum(_) => false,
+            | Helper::TensorSum(_)
+            | Helper::GridReduce => false,
         }
     }
 }
@@ -247,6 +253,17 @@ impl Support {
         self.helpers.insert(helper);
     }
 
+    /// Whether Magnus list storage needs its generated family declaration.
+    pub(crate) fn has_magnus_list_family(&self) -> bool {
+        self.helpers
+            .contains(&Helper::List(Elem::Inf, ListOp::Struct))
+    }
+
+    /// Whether regex runtime support was requested by emitted code.
+    pub(crate) fn uses_regex(&self) -> bool {
+        self.helpers.contains(&Helper::Regex)
+    }
+
     /// Whether any requested facility may allocate and therefore requires the hidden arena ABI.
     /// Empty requirements and standard-header-only requests return `false`. A separately forced
     /// package ABI is not recorded here and does not change this discovery result.
@@ -289,6 +306,12 @@ impl Support {
         // follow faber.h even when their prefix would sort before it.
         if self.helpers.contains(&Helper::Regex) {
             out.push_str("#include \"faber_regex.h\"\n");
+        }
+        if self.helpers.contains(&Helper::GridReduce) {
+            out.push_str("#include \"faber_grid_reduce.h\"\n");
+        }
+        if self.helpers.contains(&Helper::Magnus) {
+            out.push_str("#include \"faber_magnus.h\"\n");
         }
         for helper in &self.helpers {
             if let Helper::LeafHeader(prefix) = helper {

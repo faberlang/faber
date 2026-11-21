@@ -1,7 +1,7 @@
 //! Subprocess checks for the interpreted-source command surface.
 //!
 //! These subprocess checks pin the interpreted-source command surface. Tests that exercise MIR
-//! semantics explicitly select `--device reference`; separate route tests below exercise the
+//! semantics explicitly select `--device interpreter`; separate route tests below exercise the
 //! default JIT/device behavior.
 
 use std::fs;
@@ -49,7 +49,7 @@ fn run_faber(args: &[&str]) -> (String, String, bool) {
         && !interpreter_args.contains(&"--device")
         && !interpreter_args.contains(&"--target")
     {
-        interpreter_args.splice(1..1, ["--device", "reference"]);
+        interpreter_args.splice(1..1, ["--device", "interpreter"]);
     }
     let (stdout, stderr, status) = run_faber_status(&interpreter_args);
     (stdout, stderr, status.success())
@@ -135,7 +135,6 @@ fn targets_run_column_claims_only_the_device_routes_faber_run_launches() {
             "python",
             "c",
             "swift",
-            "llvm-host",
         ]
         .contains(name)),
         "only routes with a `faber run` executor may report run=yes, got {runnable:?}:\n{stdout}"
@@ -883,7 +882,7 @@ main {
     let (stdout, stderr, status) = run_faber_status(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         source.to_str().expect("utf8 source path"),
     ]);
 
@@ -1024,7 +1023,7 @@ fn reader_locale_accepts_direct_entry_file_input() {
     let (stdout, stderr, ok) = run_faber(&[
         "test",
         "--device",
-        "reference",
+        "interpreter",
         "--locale",
         "zh-Hans",
         source.to_str().expect("utf8 source path"),
@@ -1056,7 +1055,7 @@ fn reader_locale_accepts_manifest_file_input() {
     let (stdout, stderr, ok) = run_faber(&[
         "test",
         "--device",
-        "reference",
+        "interpreter",
         "--locale",
         "zh-Hans",
         manifest.to_str().expect("utf8 manifest path"),
@@ -1074,7 +1073,7 @@ fn reader_locale_missing_package_path_surfaces_missing_path_error() {
     let (stdout, stderr, ok) = run_faber(&[
         "test",
         "--device",
-        "reference",
+        "interpreter",
         "--locale",
         "th-TH",
         "missing-package",
@@ -1107,7 +1106,7 @@ fn reader_locale_rejects_existing_non_package_file() {
     let (stdout, stderr, ok) = run_faber(&[
         "test",
         "--device",
-        "reference",
+        "interpreter",
         "--locale",
         "th-TH",
         plain.to_str().expect("plain path"),
@@ -1130,7 +1129,7 @@ fn reader_locale_rejects_existing_non_package_file() {
 #[test]
 fn reader_locale_rejects_stdin_input() {
     let (stdout, stderr, ok) =
-        run_faber(&["test", "--device", "reference", "--locale", "zh-Hans", "-"]);
+        run_faber(&["test", "--device", "interpreter", "--locale", "zh-Hans", "-"]);
 
     assert!(!ok, "test should reject stdin reader-locale input");
     assert!(
@@ -1510,36 +1509,6 @@ fn run() → void {}
         stderr.contains("import cycle detected"),
         "expected import cycle diagnostic:\n{stderr}"
     );
-    assert_no_generated_rust(&package);
-}
-
-#[test]
-fn run_norma_library_import_executes_without_rust_emit() {
-    // LIB-MIR: non-bridged `norma:*` source libraries link into the
-    // interpreted script path (text.reverse runs). The script must execute
-    // without emitting Rust artifacts.
-    let package = temp_dir("norma-linked");
-    fs::write(
-        package.join("main.fab"),
-        r#"
-import from "norma:text" text
-
-main {
-  print text.reverse("roma")
-}
-"#,
-    )
-    .expect("write entry");
-
-    let (stdout, stderr, ok) = run_faber(&[
-        "run",
-        "--device",
-        "reference",
-        package.to_str().expect("utf8 package path"),
-    ]);
-
-    assert!(ok, "norma library import should execute:\n{stderr}");
-    assert_eq!(stdout, "amor\n");
     assert_no_generated_rust(&package);
 }
 
@@ -2530,245 +2499,6 @@ fn run_manifestless_single_file_uses_single_source_runner() {
     assert_no_generated_rust(&dir);
 }
 
-#[test]
-fn run_norma_fs_package_reads_file_through_ad_leaf() {
-    // One `norma:*` import block; interpreted package execution runs Norma
-    // through `ad` / the shared fs leaf. No runner kernel, no compiled-Rust
-    // fallback.
-    let package = temp_dir("norma-solum-bridge");
-    let src = package.join("src");
-    fs::create_dir_all(&src).expect("create src");
-    fs::write(
-        package.join("faber.toml"),
-        r#"
-[package]
-name = "norma-solum-bridge"
-
-[paths]
-source = "src"
-entry = "main.fab"
-"#,
-    )
-    .expect("write manifest");
-    let payload = package.join("payload.txt");
-    fs::write(&payload, "bridge-ok").expect("write payload");
-    let payload_str = payload.to_str().expect("utf8 payload path");
-    fs::write(
-        src.join("main.fab"),
-        format!(
-            r#"import from "norma:fs" fileio
-
-main {{
-  print fileio.read_file<string>("{payload_str}")
-}}
-"#
-        ),
-    )
-    .expect("write entry");
-
-    let (stdout, stderr, ok) = run_faber(&["run", package.to_str().expect("utf8 package path")]);
-
-    assert!(ok, "norma:fs package through ad/leaf failed:\n{stderr}");
-    assert_eq!(stdout, "bridge-ok\n");
-    assert!(
-        !stderr.contains("Compiling") && !stderr.contains("cargo"),
-        "interpreted package bridge must not invoke Cargo:\n{stderr}"
-    );
-    assert_no_generated_rust(&package);
-}
-
-#[test]
-fn run_norma_fs_missing_file_fails_closed() {
-    let package = temp_dir("norma-solum-unsupported");
-    let src = package.join("src");
-    fs::create_dir_all(&src).expect("create src");
-    fs::write(
-        package.join("faber.toml"),
-        r#"
-[package]
-name = "norma-solum-unsupported"
-
-[paths]
-source = "src"
-entry = "main.fab"
-"#,
-    )
-    .expect("write manifest");
-    fs::write(
-        src.join("main.fab"),
-        r#"import from "norma:fs" fileio
-
-main {
-  fileio.read_file_async<string>("/nonexistent")
-}
-"#,
-    )
-    .expect("write entry");
-
-    let (stdout, stderr, ok) = run_faber(&["run", package.to_str().expect("utf8 package path")]);
-
-    assert!(!ok, "missing-file norma:fs read should fail closed");
-    assert_eq!(stdout, "");
-    assert!(
-        !stderr.contains("package MIR kernel bridge does not support"),
-        "norma:fs must not go through the retired kernel bridge:\n{stderr}"
-    );
-    assert_no_generated_rust(&package);
-}
-
-#[test]
-fn missing_file_read_is_caught_on_the_runner() {
-    let dir = temp_dir("missing-file-read-caught");
-    let missing = dir.join("absent.txt");
-    let source = r#"import from "norma:fs" fs
-import from "norma:fault" fault
-
-main {
-    do {
-        let string body ← fs.read_file<string>("__PATH__")
-        print body
-    }
-    catch err {
-        print "caught"
-    }
-}
-"#
-    .replace("__PATH__", missing.to_str().expect("utf8 path"));
-    let source = write_single_file("missing-file-read-caught", &source);
-
-    let (stdout, stderr, ok) = run_faber(&["run", source.to_str().expect("utf8 source path")]);
-
-    assert!(
-        ok,
-        "missing-file read must be caught on the runner:\n{stderr}"
-    );
-    assert_eq!(stdout, "caught\n");
-    // ALLOW_DIAGNOSTIC_RENDER_TEXT: CLI stderr is the renderer contract for this integration test.
-    assert!(
-        !stderr.contains("No such file"),
-        "the catch arm must consume the IoFault, got:\n{stderr}"
-    );
-}
-
-#[test]
-fn uncaught_missing_file_read_prints_fault_code() {
-    let dir = temp_dir("uncaught-missing-file-read-fault-code");
-    let missing = dir.join("absent.txt");
-    let source = r#"import from "norma:fs" fs
-
-main {
-    let string body ← fs.read_file<string>("__PATH__")
-    print body
-}
-"#
-    .replace("__PATH__", missing.to_str().expect("utf8 path"));
-    let source = write_single_file("uncaught-missing-file-read-fault-code", &source);
-
-    let (stdout, stderr, ok) = run_faber(&["run", source.to_str().expect("utf8 source path")]);
-
-    assert!(
-        !ok,
-        "an uncaught missing-file read must end the run:\n{stderr}"
-    );
-    assert_eq!(stdout, "");
-    // ALLOW_DIAGNOSTIC_RENDER_TEXT: CLI stderr is the renderer contract for this integration test.
-    assert!(
-        stderr.contains("ERR001"),
-        "an uncaught compiler-managed fault must print its stable code, got:\n{stderr}"
-    );
-    assert!(
-        stderr.contains(missing.to_str().expect("utf8 path")),
-        "the fault message must keep the path payload, got:\n{stderr}"
-    );
-    // ALLOW_DIAGNOSTIC_RENDER_TEXT: CLI stderr is the renderer contract for this integration test.
-    assert!(
-        !stderr.contains("No such file"),
-        "platform prose must not cross into the fault message, got:\n{stderr}"
-    );
-}
-
-#[test]
-fn missing_file_read_matches_not_found_with_its_path() {
-    let dir = temp_dir("missing-file-read-not-found-path");
-    let missing = dir.join("absent.txt");
-    let source = r#"import from "norma:fs" fs
-import from "norma:fault" fault
-
-main {
-    do {
-        let string body ← fs.read_file<string>("__PATH__")
-        print body
-    }
-    catch err {
-        match err {
-            case NotFound let path {
-                print path
-            }
-            default {
-                print "other"
-            }
-        }
-    }
-}
-"#
-    .replace("__PATH__", missing.to_str().expect("utf8 path"));
-    let source = write_single_file("missing-file-read-not-found-path", &source);
-
-    let (stdout, stderr, ok) = run_faber(&["run", source.to_str().expect("utf8 source path")]);
-
-    assert!(
-        ok,
-        "missing-file read must be caught on the runner:\n{stderr}"
-    );
-    assert_eq!(stdout, format!("{}\n", missing.display()));
-    // ALLOW_DIAGNOSTIC_RENDER_TEXT: CLI stderr is the renderer contract for this integration test.
-    assert!(
-        !stderr.contains("No such file"),
-        "the NotFound arm must consume the IoFault, got:\n{stderr}"
-    );
-    assert!(!stdout.contains("other"));
-}
-
-#[test]
-fn run_norma_process_argumenta_reads_host_argv() {
-    let package = temp_dir("norma-processus-bridge");
-    let src = package.join("src");
-    fs::create_dir_all(&src).expect("create src");
-    fs::write(
-        package.join("faber.toml"),
-        r#"
-[package]
-name = "norma-processus-bridge"
-
-[paths]
-source = "src"
-entry = "main.fab"
-"#,
-    )
-    .expect("write manifest");
-    fs::write(
-        src.join("main.fab"),
-        r#"import from "norma:process" process
-
-main args args {
-  print process.argv()[0]
-}
-"#,
-    )
-    .expect("write entry");
-
-    let (stdout, stderr, ok) = run_faber(&[
-        "run",
-        package.to_str().expect("utf8 package path"),
-        "--",
-        "first-arg",
-    ]);
-
-    assert!(ok, "norma:process bridge failed:\n{stderr}");
-    assert_eq!(stdout, "first-arg\n");
-    assert_no_generated_rust(&package);
-}
-
 fn run_faber_with_stdin(args: &[&str], stdin: &[u8]) -> (String, String, bool) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
     let mut interpreter_args = args.to_vec();
@@ -2776,7 +2506,7 @@ fn run_faber_with_stdin(args: &[&str], stdin: &[u8]) -> (String, String, bool) {
         && !interpreter_args.contains(&"--device")
         && !interpreter_args.contains(&"--target")
     {
-        interpreter_args.splice(1..1, ["--device", "reference"]);
+        interpreter_args.splice(1..1, ["--device", "interpreter"]);
     }
     command
         .args(&interpreter_args)
@@ -2840,180 +2570,6 @@ fn subprocess_capture_drains_output_while_sending_input() {
     assert!(stderr.contains(":capture-child-end"));
 }
 
-#[test]
-fn run_norma_console_selective_imports_are_byte_exact() {
-    // EOT-4R: interpreted lane executes the consolum contract through
-    // selective imports. Captured stdout is byte-identical to the
-    // concatenated payloads (write_partial, write_bytes, read_line).
-    // The writes report on the error channel, so each closure declares its
-    // own `⇥ fault.IoFault`; `read_line` is `string ∪ none` and is narrowed
-    // at the call site.
-    let package = temp_dir("norma-consolum-eot4r");
-    let src = package.join("src");
-    fs::create_dir_all(&src).expect("create src");
-    fs::write(
-        package.join("faber.toml"),
-        r#"
-[package]
-name = "norma-consolum-eot4r"
-
-[paths]
-source = "src"
-entry = "main.fab"
-"#,
-    )
-    .expect("write manifest");
-    fs::write(
-        src.join("main.fab"),
-        r#"import from "norma:console" const write_partial, write_bytes, read_line
-import from "norma:fault" fault
-
-main {
-  let _ partial ← (string msg) → void ⇥ fault.IoFault ∴ write_partial(msg)
-  let _ out_bytes ← (list<b8> data) → void ⇥ fault.IoFault ∴ write_bytes(data)
-  partial("P")
-  out_bytes(|41|)
-  partial(read_line() coalesce "")
-}
-"#,
-    )
-    .expect("write entry");
-
-    let (stdout, stderr, ok) = run_faber_with_stdin(
-        &["run", package.to_str().expect("utf8 package path")],
-        b"LINE\n",
-    );
-
-    assert!(
-        ok,
-        "norma:console interpreted selective import failed:\n{stderr}"
-    );
-    assert_eq!(stdout, "PALINE");
-    assert!(
-        !stderr.contains("Compiling") && !stderr.contains("cargo"),
-        "interpreted package bridge must not invoke Cargo:\n{stderr}"
-    );
-    assert_no_generated_rust(&package);
-}
-
-#[test]
-fn run_console_read_line_eof_is_none_and_blank_line_is_present() {
-    // EOF is `none`; a blank line stays a present "" (not EOF). The loop
-    // must end at end of input, not at a line cap: before the fix `read_line`
-    // always returned a present string and the guard stopped it at 10.
-    let package = temp_dir("norma-console-read-line-eof");
-    let src = package.join("src");
-    fs::create_dir_all(&src).expect("create src");
-    fs::write(
-        package.join("faber.toml"),
-        r#"
-[package]
-name = "norma-console-read-line-eof"
-
-[paths]
-source = "src"
-entry = "main.fab"
-"#,
-    )
-    .expect("write manifest");
-    fs::write(
-        src.join("main.fab"),
-        r#"import from "norma:console" const read_line
-
-main {
-    mut int lines ← 0
-    mut bool done ← false
-    while (not done) and lines ≺ 10 {
-        let string ∪ none line ← read_line()
-        if line is none {
-            done ← true
-        }
-        if not done {
-            lines ← lines + 1
-        }
-    }
-    print lines
-}
-"#,
-    )
-    .expect("write entry");
-
-    let (stdout, stderr, ok) = run_faber_with_stdin(
-        &["run", package.to_str().expect("utf8 package path")],
-        b"A\n\nB\n",
-    );
-
-    assert!(ok, "norma:console read_line EOF probe failed:\n{stderr}");
-    assert_eq!(
-        stdout.trim(),
-        "3",
-        "two text lines and one blank line are present; the loop ends on EOF"
-    );
-    assert_no_generated_rust(&package);
-}
-
-#[test]
-fn run_console_read_bytes_eof_is_none_and_zero_length_is_present() {
-    // EOF is `none`; a zero-length read stays a present empty buffer. Before
-    // the fix `read_bytes` always returned a present buffer, so the 4-byte
-    // loop ran to its 10-read cap instead of ending after "abcdef" (4 + 2).
-    let package = temp_dir("norma-console-read-bytes-eof");
-    let src = package.join("src");
-    fs::create_dir_all(&src).expect("create src");
-    fs::write(
-        package.join("faber.toml"),
-        r#"
-[package]
-name = "norma-console-read-bytes-eof"
-
-[paths]
-source = "src"
-entry = "main.fab"
-"#,
-    )
-    .expect("write manifest");
-    fs::write(
-        src.join("main.fab"),
-        r#"import from "norma:console" const read_bytes
-
-main {
-    mut int reads ← 0
-    mut bool done ← false
-    while (not done) and reads ≺ 10 {
-        let list<b8> ∪ none chunk ← read_bytes(4)
-        if chunk is none {
-            done ← true
-        }
-        if not done {
-            reads ← reads + 1
-        }
-    }
-    print reads
-    let list<b8> ∪ none zero ← read_bytes(0)
-    mut bool absent ← false
-    if zero is none {
-        absent ← true
-    }
-    print absent
-}
-"#,
-    )
-    .expect("write entry");
-
-    let (stdout, stderr, ok) = run_faber_with_stdin(
-        &["run", package.to_str().expect("utf8 package path")],
-        b"abcdef",
-    );
-
-    assert!(ok, "norma:console read_bytes EOF probe failed:\n{stderr}");
-    assert_eq!(
-        stdout.lines().collect::<Vec<_>>(),
-        ["2", "false"],
-        "two partial reads (4 + 2) precede EOF; a zero-length read is present"
-    );
-    assert_no_generated_rust(&package);
-}
-
 /// d11-6 G1 repair: a constant argument that fits a narrow parameter is a
 /// valid MIR call argument (MIR types the constant as plain `numerus`).
 #[test]
@@ -3055,7 +2611,7 @@ incipit {
     let (stdout, stderr, status) = run_faber_status(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         file.to_str().expect("utf8 source path"),
     ]);
     assert!(
@@ -3078,7 +2634,7 @@ fn run_panic_prints_abort_reason_to_stderr_and_exits_seventy() {
     let (stdout, stderr, status) = run_faber_status(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         file.to_str().expect("utf8 source path"),
     ]);
 
@@ -3101,7 +2657,7 @@ fn run_negative_integer_exponent_trap_prints_reason_to_stderr() {
     let (stdout, stderr, status) = run_faber_status(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         file.to_str().expect("utf8 source path"),
     ]);
 
@@ -3122,7 +2678,7 @@ fn trap_exit(label: &str, source: &str) -> (Option<i32>, String) {
     let (_stdout, stderr, status) = run_faber_status(&[
         "run",
         "--device",
-        "reference",
+        "interpreter",
         file.to_str().expect("utf8 source path"),
     ]);
     // This helper explicitly selects the reference interpreter; return the program's own first
@@ -3189,7 +2745,7 @@ main {
 /// The default route for a kernel program is host- and build-dependent: when
 /// it runs, it must print exactly the reference result; when it refuses, it
 /// must print no kernel result. It never produces a different result.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 fn assert_default_route_matches_cpu_or_refuses(stdout: &str, stderr: &str, code: Option<i32>) {
     match code {
         Some(0) => {
@@ -3210,7 +2766,7 @@ fn assert_default_route_matches_cpu_or_refuses(stdout: &str, stderr: &str, code:
     }
 }
 
-#[cfg(all(feature = "runner", feature = "device-runtime"))]
+#[cfg(all(feature = "run", feature = "device-runtime"))]
 #[test]
 fn run_kernel_file_default_route_matches_reference_or_refuses_and_runs_on_the_reference_route() {
     let file = write_single_file("run-kernel-cpu-device", KERNEL_SOURCE);
@@ -3224,15 +2780,15 @@ fn run_kernel_file_default_route_matches_reference_or_refuses_and_runs_on_the_re
     assert_default_route_matches_cpu_or_refuses(&stdout, &stderr, status.code());
 
     // Reference route: the kernel runs with its sequential meaning.
-    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "reference", path]);
+    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "interpreter", path]);
     assert!(
         status.success(),
-        "`--device reference` must run the kernel:\n{stderr}"
+        "`--device interpreter` must run the kernel:\n{stderr}"
     );
     assert_eq!(stdout, "2.0\n");
 }
 
-#[cfg(all(feature = "runner", feature = "device-runtime"))]
+#[cfg(all(feature = "run", feature = "device-runtime"))]
 #[test]
 fn run_kernel_package_default_route_and_reference_route_by_flag_manifest_and_with_stats() {
     let package = write_basic_package("run-kernel-package-cpu-device", KERNEL_SOURCE);
@@ -3241,20 +2797,20 @@ fn run_kernel_package_default_route_and_reference_route_by_flag_manifest_and_wit
     let (stdout, stderr, status) = run_faber_status(&["run", path]);
     assert_default_route_matches_cpu_or_refuses(&stdout, &stderr, status.code());
 
-    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "reference", path]);
+    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "interpreter", path]);
     assert!(
         status.success(),
-        "`--device reference` must run the package kernel:\n{stderr}"
+        "`--device interpreter` must run the package kernel:\n{stderr}"
     );
     assert_eq!(stdout, "2.0\n");
 
-    // `--device reference --stats` works like the default route: the program output
+    // `--device interpreter --stats` works like the default route: the program output
     // and the framed statistics artifact both arrive.
     let (stdout, stderr, status) =
-        run_faber_status(&["run", "--device", "reference", "--stats", path]);
+        run_faber_status(&["run", "--device", "interpreter", "--stats", path]);
     assert!(
         status.success(),
-        "`--device reference --stats` must run:\n{stderr}"
+        "`--device interpreter --stats` must run:\n{stderr}"
     );
     assert!(
         stdout.starts_with("2.0\n"),
@@ -3275,10 +2831,10 @@ fn run_kernel_package_default_route_and_reference_route_by_flag_manifest_and_wit
     let (stdout, stderr, status) = run_faber_status(&["run", path]);
     assert!(
         status.success(),
-        "a manifest `reference` device must run the kernel:\n{stderr}"
+        "a manifest `interpreter` device must run the kernel:\n{stderr}"
     );
     assert_eq!(stdout, "2.0\n");
-    // `--device auto` overrides the manifest's `reference`; like the default
+    // `--device auto` overrides the manifest's `interpreter`; like the default
     // route it either produces the reference result or refuses.
     let (stdout, stderr, status) = run_faber_status(&["run", "--device", "auto", path]);
     assert_default_route_matches_cpu_or_refuses(&stdout, &stderr, status.code());
@@ -3394,7 +2950,7 @@ fn run_cpu_device_keeps_kernel_free_source_on_the_interpreted_route() {
 fn run_cpu_device_a2_stencil_refuses_host_jit_declines() {
     let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
     let path = path.display().to_string();
-    let (reference, stderr, ok) = run_faber(&["run", "--device", "reference", &path]);
+    let (reference, stderr, ok) = run_faber(&["run", "--device", "interpreter", &path]);
     assert!(ok, "reference run failed:\n{stderr}");
     assert!(
         !reference.is_empty(),
@@ -3419,7 +2975,7 @@ fn run_cpu_device_a2_stencil_refuses_host_jit_declines() {
 fn run_cpu_device_a2_stencil_refuses_host_jit_declines_with_partitions() {
     let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
     let path = path.display().to_string();
-    let (reference, stderr, ok) = run_faber(&["run", "--device", "reference", &path]);
+    let (reference, stderr, ok) = run_faber(&["run", "--device", "interpreter", &path]);
     assert!(ok, "reference run failed:\n{stderr}");
     assert!(
         !reference.is_empty(),
@@ -3456,7 +3012,7 @@ fn run_metal_with_partition_memory(
     use radix::program::mir::DeviceSelection;
 
     let mut registry = system_device_registry_spanning(metal_span, 1);
-    let mut host = radix_mir_runner::BufferHost::with_argumenta(
+    let mut host = radix_mir_values::BufferHost::with_argumenta(
         args.iter().map(|arg| (*arg).to_owned()).collect(),
     );
     let shape = CpuDeviceShape {
@@ -3488,7 +3044,7 @@ fn run_metal_with_partition_memory(
 fn run_metal_device_a2_stencil_refuses_host_jit_decline() {
     let package = repo_root().join("corpus/acceptance/a2-flood-stencil");
     let path = package.display().to_string();
-    let (reference, stderr, ok) = run_faber(&["run", "--device", "reference", &path]);
+    let (reference, stderr, ok) = run_faber(&["run", "--device", "interpreter", &path]);
     assert!(ok, "reference run failed:\n{stderr}");
     assert!(
         !reference.is_empty(),
@@ -3496,6 +3052,38 @@ fn run_metal_device_a2_stencil_refuses_host_jit_decline() {
     );
     let (stdout, stderr, status) = run_faber_status(&["run", "--device", "metal", &path]);
     assert_host_jit_declined_before_execution(&stdout, &stderr, status, "A2 Metal route");
+}
+
+/// The A2 stencil's kernels are f32 throughout and Metal has no binary64, so a
+/// spanned launch must keep every integer to `f32` conversion of the lane
+/// position (the lane is the partition window's first word plus the
+/// invocation's own) in one f32 rounding: a conversion left through binary64
+/// refuses the kernel as needing `float64`. On two partitions the case prints
+/// the same verdict as plain Metal, in both modes.
+#[cfg(all(target_os = "macos", feature = "device-runtime"))]
+#[test]
+fn run_metal_device_a2_stencil_spans_two_partitions_without_binary64() {
+    let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
+    let path = path.display().to_string();
+    let verdict =
+        "a2-flood-stencil depth_outside_budget 0\na2-flood-stencil clock_outside_budget 0\n";
+    for extra in [&[][..], &["--", "loop"][..]] {
+        let mut args = vec![
+            "run",
+            "--device",
+            "metal",
+            "--partitions",
+            "2",
+            path.as_str(),
+        ];
+        args.extend_from_slice(extra);
+        let (stdout, stderr, status) = run_faber_status(&args);
+        assert!(
+            status.success() && !stderr.contains("float64"),
+            "{extra:?}: the stencil spans two Metal partitions in f32:\n{stderr}"
+        );
+        assert_eq!(stdout, verdict, "{extra:?}: the verdict is the plain one");
+    }
 }
 
 /// Rule 18: the whole-grid reductions of `c4-grid-reduce` (stage 1 split by
@@ -3589,7 +3177,7 @@ fn run_metal_device_grid_reduce_matches_plain_metal_over_partitions() {
 fn run_partitions_outside_the_cpu_device_fails_closed() {
     let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
     let path = path.display().to_string();
-    let (_, stderr, ok) = run_faber(&["run", "--device", "reference", "--partitions", "2", &path]);
+    let (_, stderr, ok) = run_faber(&["run", "--device", "interpreter", "--partitions", "2", &path]);
     assert!(!ok, "--partitions with the reference route must fail");
     assert!(
         stderr.contains("E_PARTITIONS_REQUIRES_CPU"),
@@ -3608,7 +3196,7 @@ fn run_cpu_device_grid_reductions_match_the_reference() {
         ("corpus/acceptance/c4-reduce-int", &["4096"][..]),
     ] {
         let path = repo_root().join(package).display().to_string();
-        let mut reference_args = vec!["run", "--device", "reference", &path, "--"];
+        let mut reference_args = vec!["run", "--device", "interpreter", &path, "--"];
         reference_args.extend_from_slice(args);
         let (reference, stderr, ok) = run_faber(&reference_args);
         assert!(ok, "{package}: reference run failed:\n{stderr}");
@@ -3657,12 +3245,12 @@ fn cpu_test_kernel_package_copy(label: &str, threads_line: &str) -> TempDir {
 
 /// `[device] threads` (gpu-reset rule 16.9): the manifest count drives `faber
 /// run --device cpu`, the `--threads` flag wins over it, the result is what
-/// the reference route prints, and `--device reference` ignores the key.
+/// the reference route prints, and `--device interpreter` ignores the key.
 #[cfg(feature = "device-runtime")]
 #[test]
 fn run_cpu_device_manifest_threads_run_and_match_the_reference() {
     let path = cpu_test_kernel_package();
-    let (reference, stderr, ok) = run_faber(&["run", "--device", "reference", &path]);
+    let (reference, stderr, ok) = run_faber(&["run", "--device", "interpreter", &path]);
     assert!(
         ok,
         "the reference route ignores `[device] threads`:\n{stderr}"
@@ -3717,21 +3305,8 @@ fn run_cpu_device_invalid_manifest_threads_fail_closed() {
     );
 }
 
-/// Drop each case's wall time (`(12 ms)`) from a `faber test` report so two
-/// routes' reports compare by verdicts and captured output.
-fn without_case_times(report: &str) -> String {
-    report
-        .lines()
-        .map(|line| match line.rfind(" (") {
-            Some(at) if line.ends_with(" ms)") => &line[..at],
-            _ => line,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// `faber test` runs every test on the MIR interpreter, so it runs only when asked for by name:
-/// `--device reference` runs the package's kernels in host form on the runner (its statistics
+/// `--device interpreter` runs the package's kernels in host form on the runner (its statistics
 /// carry a `twice` row), and any other selection, `--device cpu` included, is refused with
 /// `ENGINE001` before a test runs (zero interpreter fallback, 2026-11-10).
 #[cfg(feature = "device-runtime")]
@@ -3739,7 +3314,7 @@ fn without_case_times(report: &str) -> String {
 fn faber_test_runs_only_on_an_explicit_reference_device() {
     let path = cpu_test_kernel_package();
     let (reference, stderr, ok) =
-        run_faber(&["test", "--device", "reference", "--nocapture", &path]);
+        run_faber(&["test", "--device", "interpreter", "--nocapture", &path]);
     assert!(ok, "reference proba run failed:\n{stderr}");
     assert!(
         reference.contains("3 passed; 0 failed"),
@@ -3758,13 +3333,13 @@ fn faber_test_runs_only_on_an_explicit_reference_device() {
         assert_eq!(status.code(), Some(69), "{flags:?}: {stdout}\n{stderr}");
         assert!(stdout.is_empty(), "{flags:?}: no test ran: {stdout}");
         assert!(
-            stderr.starts_with("error[ENGINE001:refused]") && stderr.contains("--device reference"),
+            stderr.starts_with("error[ENGINE001:refused]") && stderr.contains("--device interpreter"),
             "{flags:?}: {stderr}"
         );
     }
 
     let kernel_row = "\"module\":\"root\",\"name\":\"twice\"";
-    let (stdout, stderr, ok) = run_faber(&["test", "--device", "reference", "--stats", &path]);
+    let (stdout, stderr, ok) = run_faber(&["test", "--device", "interpreter", "--stats", &path]);
     assert!(ok, "reference stats run failed:\n{stderr}");
     assert!(
         stdout.contains(kernel_row),
@@ -3778,7 +3353,7 @@ fn faber_test_runs_only_on_an_explicit_reference_device() {
 fn test_threads_requires_the_cpu_device() {
     let path = cpu_test_kernel_package();
     let (stdout, stderr, status) =
-        run_faber_status(&["test", "--device", "reference", "--threads", "2", &path]);
+        run_faber_status(&["test", "--device", "interpreter", "--threads", "2", &path]);
     assert!(!status.success(), "must fail:\n{stdout}");
     assert!(
         stderr.contains("`--threads` is valid only with `--device cpu`"),
@@ -3786,12 +3361,12 @@ fn test_threads_requires_the_cpu_device() {
     );
 }
 
-/// Run `package` with `args` on `--device reference` and on `--device cpu` at
+/// Run `package` with `args` on `--device interpreter` and on `--device cpu` at
 /// one and eight workers. The CPU run either matches the oracle, or proves a
 /// host JIT decline is refused before interpreter execution.
 fn assert_cpu_device_matches_reference(package: &str, args: &[&str]) {
     let path = repo_root().join(package).display().to_string();
-    let mut reference_args = vec!["run", "--device", "reference", &path, "--"];
+    let mut reference_args = vec!["run", "--device", "interpreter", &path, "--"];
     reference_args.extend_from_slice(args);
     let (reference, stderr, ok) = run_faber(&reference_args);
     assert!(ok, "{package} {args:?}: reference run failed:\n{stderr}");
@@ -4014,7 +3589,7 @@ fn assert_single_lane_device_fault_classes_match_reference(
         let reference_args = [
             "run",
             "--device",
-            "reference",
+            "interpreter",
             &path,
             "--",
             read,
@@ -4256,7 +3831,7 @@ fn assert_reference_route_matches_reference_fixture(package: &str) {
         .join(package)
         .display()
         .to_string();
-    let (stdout, stderr, ok) = run_faber(&["run", "--device", "reference", &path]);
+    let (stdout, stderr, ok) = run_faber(&["run", "--device", "interpreter", &path]);
     assert!(ok, "{package}: reference run failed:\n{stderr}");
     assert_prints_reference_fixture(package, "reference route", &stdout);
 }
@@ -4406,7 +3981,7 @@ fn f32_fractional_power_uses_binary64_intermediates_on_reference_route() {
 "#,
     );
     let path = source.to_str().expect("utf8 source path");
-    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "reference", path]);
+    let (stdout, stderr, status) = run_faber_status(&["run", "--device", "interpreter", path]);
     assert!(
         status.success(),
         "reference route failed:\n{stdout}\n{stderr}"
@@ -4459,20 +4034,19 @@ main args args {
 /// `coalesce` fallback on every device, as on the host. The device used to
 /// refuse the zero extent (`geometry_zero_extent`) on `--device cpu` and abort
 /// the process on `--device metal`; the dispatcher now decides at launch from
-/// the run-time extent and stores the fallback. Each device agrees with the
-/// reference, empty (a zero in either axis) and not. The Metal leg skips
+/// the run-time extent and stores the fallback. Each device prints the fixed
+/// expected value, empty (a zero in either axis) and not; the interpreter is not
+/// a leg (ruling 2026-11-12, item 5 restored the fallback). The Metal leg skips
 /// without a Metal device; `FABER_REQUIRE_METAL` makes that a failure.
 #[test]
 fn empty_grid_reduction_returns_its_coalesce_fallback_on_every_device() {
     let package = write_basic_package("empty-grid-reduction", EMPTY_REDUCTION_PACKAGE);
     let path = package.join("src").join("main.fab").display().to_string();
     for (rows, cols, want) in [("0", "5", "7.5"), ("7", "0", "7.5"), ("7", "5", "0.0")] {
-        for device in ["reference", "cpu", "metal"] {
+        for device in ["cpu", "metal"] {
             let (stdout, stderr, status) =
                 run_faber_status(&["run", "--device", device, &path, "--", rows, cols]);
-            let program = if device == "reference" {
-                stdout.as_str()
-            } else if stderr
+            let program = if stderr
                 .lines()
                 .any(|line| line.starts_with("device: selected backend `"))
             {

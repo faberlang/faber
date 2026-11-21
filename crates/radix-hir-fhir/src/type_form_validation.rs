@@ -1451,7 +1451,7 @@ fn range_endpoint(
         radix_hir::HirRangeBound::Unbounded { negative: false } => {
             Some(radix_types::numeric_width::RangeEnd::PosInf)
         }
-        radix_hir::HirRangeBound::Name { .. } => None,
+        radix_hir::HirRangeBound::Name { .. } | radix_hir::HirRangeBound::Affine { .. } => None,
     }
 }
 
@@ -1470,7 +1470,9 @@ fn validate_policy_range(
         return Err(type_presentation_issue("policy_range_arity", site));
     };
     for bound in [&range.lo, &range.hi] {
-        if let radix_hir::HirRangeBound::Name { name, .. } = bound {
+        if let radix_hir::HirRangeBound::Name { name, .. }
+        | radix_hir::HirRangeBound::Affine { name, .. } = bound
+        {
             check_symbol(*name)?;
         }
     }

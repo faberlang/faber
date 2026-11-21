@@ -66,6 +66,62 @@ main {
 }
 
 #[test]
+fn mut_tensor_param_forwarded_mut_to_a_kernel_is_used() {
+    let source = r"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+fn step<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> scratch) → void {
+    fill(dom, mut scratch)
+}
+main {
+}";
+    assert_eq!(unused_mut_params(source), 0);
+}
+
+#[test]
+fn mut_tensor_param_forwarded_mut_through_an_optional_kernel_call_is_used() {
+    // The callee is a kernel function value, so the call has no indexed
+    // signature; the explicit `mut` marker at the call still makes the
+    // parameter's mutability necessary.
+    let source = r"@ kernel
+@ public
+fn fill(tensor<f32, [4]> dom, mut tensor<f32, [4]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+type Fill = (tensor<f32, [4]>, mut tensor<f32, [4]>) → void
+fn step(tensor<f32, [4]> dom, mut tensor<f32, [4]> scratch) → void {
+    let Fill ∪ none k ← fill
+    k?(dom, mut scratch)
+}
+main {
+}";
+    assert_eq!(unused_mut_params(source), 0);
+}
+
+#[test]
+fn mut_tensor_param_not_forwarded_or_written_still_warns() {
+    let source = r"@ kernel
+@ public
+fn fill<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> out) → void {
+    for from dom at [i] thread lane let e {
+        out[[i]] ← 1.0
+    }
+}
+fn step<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> scratch) → void {
+    print 1.0
+}
+main {
+}";
+    assert_eq!(unused_mut_params(source), 1);
+}
+
+#[test]
 fn bound_fill_through_a_mut_param_is_not_a_write() {
     let source = r"fn fresh(mut tf32[2, 3] t) → tf32[2, 3] {
     let tf32[2, 3] filled ← t.fill(4.0)

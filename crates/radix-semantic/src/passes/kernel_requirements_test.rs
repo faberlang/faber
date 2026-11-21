@@ -882,7 +882,7 @@ fn rank_one_argmax_over_a_literal_extent_stores_into_i32() {
 @ kernel
 @ public
 fn peak(tensor<f32, [32]> src, mut tensor<i32, [1]> out) → void {
-    out[0] ← reduce via argmax from src at [i] thread lane let v { return v } coalesce 0
+    out[0] ← reduce via argmax from src at [i] thread lane let v { return v }
 }
 main {}
 ",
@@ -897,29 +897,25 @@ main {}
 }
 
 #[test]
-fn rank_one_argmin_over_a_symbolic_extent_is_admitted_under_an_extent_condition() {
-    let (fixture, report) = reduction_store_report(
+fn rank_one_argmin_over_a_symbolic_extent_keeps_its_nullable_result() {
+    let fixture = analyze_en(
         r"
 @ kernel
 @ public
 fn trough(tensor<f32, [_]> src, mut tensor<i32, [1]> out) → void {
-    out[0] ← reduce via argmin from src at [i] thread lane let v { return v } coalesce 0
+    out[0] ← reduce via argmin from src at [i] thread lane let v { return v }
 }
 main {}
 ",
-        "trough",
     );
-    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
-    // Operator ruling: a launch-time extent condition counts as proof, so a
-    // symbolic extent is admitted rather than an unproven integer range.
-    assert!(report.admitted, "{:?}", report.failures);
     assert!(
-        report
-            .extent_conditions
+        fixture
+            .diagnostics
             .iter()
-            .any(|condition| condition.maximum == i128::from(i32::MAX)),
-        "the symbolic extent is bounded by the cell: {:?}",
-        report.extent_conditions
+            .any(|diagnostic| diagnostic.issue()
+                == Some("reducta_nullable_result_requires_coalesce")),
+        "a symbolic extent may be empty, so the argmin result remains optional: {:?}",
+        fixture.diagnostics
     );
 }
 
@@ -947,7 +943,7 @@ fn an_integer_max_reduction_into_i32_is_a_checked_store() {
 @ kernel
 @ public
 fn widest(tensor<int, [32]> src, mut tensor<i32, [1]> out) → void {
-    out[0] ← reduce via max from src at [i] thread lane let v { return v } coalesce 0
+    out[0] ← reduce via max from src at [i] thread lane let v { return v }
 }
 main {}
 ",
@@ -2281,4 +2277,185 @@ main {}
         "a size read is no 64-bit value, so even a 32-bit target admits it: {:?}",
         row.failures
     );
+}
+
+#[test]
+fn stepped_size_generic_ranges_keep_lane_and_extent_bounds() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn part_f2<size N, size P, size K>(
+    tensor<f32, [K]> gpx,
+    tensor<f32, [N, K]> gpw,
+    mut tensor<f32, [N, P]> gpo
+) → void {
+    for from gpo at [i, p] thread lane let e {
+        let i32 stride ← P
+        let i32 kn ← K
+        mut f32 acc ← 0.0
+        for range p ‥ kn step stride let k {
+            acc ← acc + gpw[[i, k]] * gpx[[k]]
+            let i32 extended ← k + P + P
+            let i32 remainder ← (k + P) % P
+        }
+        gpo[[i, p]] ← acc
+    }
+}
+main {}
+",
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    assert!(
+        !fixture.diagnostics.iter().any(|error| matches!(
+            error.issue(),
+            Some("nucleum_extent_unproven" | "unproven_kernel_index")
+        )),
+        "the stepped range and tensor indexes are proven: {:?}",
+        fixture.diagnostics
+    );
+    let report = target_row(&fixture, "part_f2", Target::MirMetal);
+    assert!(report.admitted, "{:?}", report.failures);
+    assert!(
+        report.extent_conditions.iter().any(|condition| {
+            condition.minimum == i128::from(i32::MIN) && condition.maximum == i128::from(i32::MAX)
+        }),
+        "generic-to-i32 fits and symbolic address/intermediate fits are launch conditions: {report:?}"
+    );
+}
+
+#[test]
+fn lane_extent_remainder_and_generic_sum_keep_symbolic_bounds() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn lane_math<size K, size H>(
+    tensor<f32, [K, H]> input,
+    mut tensor<i32, [K, H]> output
+) → void {
+    for from input at [qd, h] thread lane let value {
+        let i32 extended ← qd + H + H
+        let i32 remainder ← qd % H
+        output[[qd, h]] ← remainder
+    }
+}
+main {}
+",
+    );
+    assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
+    let row = target_row(&fixture, "lane_math", Target::MirMetal);
+    assert!(row.admitted, "{:?}", row.failures);
+    assert!(
+        row.extent_conditions
+            .iter()
+            .any(|condition| condition.range.maximum != condition.range.minimum),
+        "symbolic sums and remainder bounds are retained: {row:?}"
+    );
+    assert!(
+        !fixture.diagnostics.iter().any(|error| matches!(
+            error.issue(),
+            Some("nucleum_extent_unproven" | "unproven_kernel_index")
+        )),
+        "the lane extent proves the divisor and indexes: {:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
+fn a_run_time_range_step_keeps_the_unit_step_bounds() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn run_time_step<size K>(tensor<f32, [K]> input, i32 step) → void {
+    for range 0 ‥ K step step let k {
+        let f32 value ← input[[k]]
+    }
+}
+main {}
+",
+    );
+    // A non-positive step fails the range's run-time check before the first
+    // iteration, so the binder keeps the unit-step bounds for any step.
+    let step = target_row(&fixture, "run_time_step", Target::MirMetal);
+    assert!(
+        !step.failures.iter().any(|failure| matches!(
+            failure,
+            KernelRequirementFailure::UnsupportedIntegerRange { .. }
+        )),
+        "a run-time step does not leave the binder unbounded: {:?}",
+        step.failures
+    );
+    assert!(
+        !fixture
+            .diagnostics
+            .iter()
+            .any(|error| error.issue() == Some("nucleum_extent_unproven")),
+        "a run-time step is not an unproven extent: {:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
+fn end_and_divisor_proofs_stay_conservative_without_lane_facts() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn bad_end<size K>(tensor<f32, [K]> input, i32 p) → void {
+    let i32 kn ← K
+    for range p ‥ kn + 1 let k {
+        let f32 value ← input[[k]]
+    }
+}
+
+@ kernel
+@ public
+fn bad_divisor<size H>(tensor<f32, [H]> input, i32 qd) → i32 {
+    let i32 result ← qd % H
+    return result
+}
+main {}
+",
+    );
+    let index_warnings = fixture
+        .diagnostics
+        .iter()
+        .filter(|error| error.issue() == Some("unproven_kernel_index"))
+        .count();
+    assert!(
+        index_warnings >= 1,
+        "the end-past-tensor index retains WARN033: {:?}",
+        fixture.diagnostics
+    );
+    let divisor = target_row(&fixture, "bad_divisor", Target::MirMetal);
+    assert!(
+        divisor.failures.iter().any(|failure| matches!(
+            failure,
+            KernelRequirementFailure::DivideByZeroPossible { .. }
+        )),
+        "an extent outside a lane domain may be zero: {:?}",
+        divisor.failures
+    );
+}
+
+#[test]
+fn unscoped_size_extent_keeps_zero_possible() {
+    let fixture = analyze_en(
+        r"
+@ kernel
+@ public
+fn bad_divisor<size H>(tensor<f32, [H]> input) → i32 {
+    let i32 result ← 9 % H
+    return result
+}
+main {}
+",
+    );
+    let row = target_row(&fixture, "bad_divisor", Target::MirMetal);
+    assert!(row.failures.iter().any(|failure| matches!(
+        failure,
+        KernelRequirementFailure::DivideByZeroPossible { .. }
+    )));
 }

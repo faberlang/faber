@@ -19,8 +19,9 @@
 //! root-arena lifetime, and flushing; `jit.rs` owns the finished object bytes or in-memory image.
 
 use super::{
-    AbiParam, DataId, EntryMode, FuncId, FunctionBuilder, FunctionBuilderContext, InstBuilder,
-    IntCC, Linkage, Lowered, ModuleState, TrapCode, abi, cranelift_error, types,
+    AbiParam, DataId, Decline, EntryMode, FuncId, FunctionBuilder, FunctionBuilderContext,
+    FunctionLower, InstBuilder, IntCC, Linkage, Lowered, MemFlagsData, ModuleState, Rep, TrapCode,
+    abi, cranelift_error, rep_of, types,
 };
 
 /// Define the incipit and, in process mode, C `main`; return the incipit's module-local ID.
@@ -43,11 +44,20 @@ pub(super) fn define_entry_shims(
     mode: EntryMode,
 ) -> Lowered<FuncId> {
     let tokens = state.input.tokens.clone();
+    // Only a process entry honors a help request; an in-process host owns its own arguments.
+    let help = state
+        .input
+        .cli_help
+        .clone()
+        .filter(|_| mode == EntryMode::Process);
     let token_data: Vec<DataId> = tokens
         .iter()
         .map(|token| state.string_data(token.as_bytes()))
         .collect::<Lowered<_>>()?;
     let set_tokens = state.runtime_id(&abi::SET_DISPLAY_TOKENS)?;
+    if mode == EntryMode::InProcessValue {
+        return define_value_shim(state, entry, &token_data, set_tokens);
+    }
 
     // The incipit accepts an existing arena, so JIT hosts need not enter through process startup.
     let mut incipit_signature = state.module.make_signature();
@@ -77,6 +87,29 @@ pub(super) fn define_entry_shims(
         // Request the vocabulary before any entry output; the runtime owns its one-time policy.
         let set_ref = state.module.declare_func_in_func(set_tokens, builder.func);
         builder.ins().call(set_ref, &args);
+        // Every path reaches `done` with its status, so a help request and an ordinary run share
+        // the device finish and the return below.
+        let done = builder.create_block();
+        builder.append_block_param(done, types::I32);
+        let run = builder.create_block();
+        if let Some(help) = &help {
+            // A help request prints the program's usage and returns zero before the entry runs.
+            let help_data = state.string_data(help.as_bytes())?;
+            let global = state.module.declare_data_in_func(help_data, builder.func);
+            let pointer = builder.ins().symbol_value(state.pointer, global);
+            let length = builder
+                .ins()
+                .iconst(types::I64, i64::try_from(help.len()).unwrap_or(0));
+            let cli_help = state.runtime_id(&abi::CLI_HELP)?;
+            let help_ref = state.module.declare_func_in_func(cli_help, builder.func);
+            let call = builder.ins().call(help_ref, &[arena, pointer, length]);
+            let printed = builder.inst_results(call)[0];
+            let zero = builder.ins().iconst(types::I32, 0);
+            builder.ins().brif(printed, done, &[zero.into()], run, &[]);
+        } else {
+            builder.ins().jump(run, &[]);
+        }
+        builder.switch_to_block(run);
         let mut status = builder.ins().iconst(types::I32, 0);
         if let Some(entry) = entry {
             let returns_status = state
@@ -118,6 +151,9 @@ pub(super) fn define_entry_shims(
                 status = builder.ins().ireduce(types::I32, code);
             }
         }
+        builder.ins().jump(done, &[status.into()]);
+        builder.switch_to_block(done);
+        let status = builder.block_params(done)[0];
         // A device-session route finishes before the status leaves: flush launched work,
         // surface an unhandled recoverable fault, and release the session. The bridge
         // symbol belongs to the embedder's table; a device-free program never declares it.
@@ -162,6 +198,7 @@ pub(super) fn define_entry_shims(
         let values = builder.block_params(block)[1];
         let target = state.module.declare_func_in_func(main_target, builder.func);
         let incipit_ref = state.module.declare_func_in_func(incipit_id, builder.func);
+        state.runtime_addresses.insert(incipit_id);
         let incipit_address = builder.ins().func_addr(state.pointer, incipit_ref);
         let call = builder
             .ins()
@@ -176,4 +213,88 @@ pub(super) fn define_entry_shims(
         .define_function(main_id, &mut context)
         .map_err(cranelift_error)?;
     Ok(incipit_id)
+}
+
+/// Define the exported `faber_clif_incipit(arena, out) -> i32` value shim of
+/// [`EntryMode::InProcessValue`]: install the display tokens, call the entry and store its result
+/// as an `i64` runtime cell tag then the `i64` payload bits at `out`.
+///
+/// The entry must return one value of a carrier that has a runtime cell tag; a unit entry or a
+/// failable entry (whose status and error would also cross) declines. Object payloads stay in the
+/// arena; the host reads them before releasing it.
+fn define_value_shim(
+    state: &mut ModuleState<'_>,
+    entry: Option<FuncId>,
+    token_data: &[DataId],
+    set_tokens: FuncId,
+) -> Lowered<FuncId> {
+    let entry = entry.ok_or_else(|| Decline::new("value image without an entry"))?;
+    let function = state
+        .input
+        .entry
+        .and_then(|id| state.input.program.functions.iter().find(|f| f.id == id))
+        .ok_or_else(|| Decline::new("value image without an entry"))?;
+    if function.error_ty.is_some() || function.is_generator {
+        return Err(Decline::not_yet("value entry with an alternate exit"));
+    }
+    let rep = rep_of(state.input.types, function.return_ty)?;
+    if rep.cl_type().is_none() {
+        return Err(Decline::new(crate::NO_VALUE_SHAPE));
+    }
+    let tag = FunctionLower::cell_tag(state.input.types, rep, function.return_ty)?;
+    let tokens = state.input.tokens.clone();
+
+    let mut signature = state.module.make_signature();
+    signature.params.push(AbiParam::new(state.pointer));
+    signature.params.push(AbiParam::new(state.pointer));
+    signature.returns.push(AbiParam::new(types::I32));
+    let id = state
+        .module
+        .declare_function(abi::PROGRAM_INCIPIT, Linkage::Export, &signature)
+        .map_err(cranelift_error)?;
+    let mut context = state.module.make_context();
+    context.func.signature = signature;
+    let mut builder_context = FunctionBuilderContext::new();
+    {
+        let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let block = builder.create_block();
+        builder.append_block_params_for_function_params(block);
+        builder.switch_to_block(block);
+        let arena = builder.block_params(block)[0];
+        let out = builder.block_params(block)[1];
+        let mut args = vec![arena];
+        for (data, token) in token_data.iter().zip(&tokens) {
+            let global = state.module.declare_data_in_func(*data, builder.func);
+            args.push(builder.ins().symbol_value(state.pointer, global));
+            args.push(
+                builder
+                    .ins()
+                    .iconst(types::I64, i64::try_from(token.len()).unwrap_or(0)),
+            );
+        }
+        let set_ref = state.module.declare_func_in_func(set_tokens, builder.func);
+        builder.ins().call(set_ref, &args);
+        let entry_ref = state.module.declare_func_in_func(entry, builder.func);
+        let call = builder.ins().call(entry_ref, &[arena]);
+        let value = builder.inst_results(call)[0];
+        let bits = match rep {
+            Rep::Float => builder
+                .ins()
+                .bitcast(types::I64, MemFlagsData::new(), value),
+            Rep::Bool => builder.ins().uextend(types::I64, value),
+            _ => value,
+        };
+        let tag = builder.ins().iconst(types::I64, tag);
+        builder.ins().store(MemFlagsData::new(), tag, out, 0);
+        builder.ins().store(MemFlagsData::new(), bits, out, 8);
+        let status = builder.ins().iconst(types::I32, 0);
+        builder.ins().return_(&[status]);
+        builder.seal_all_blocks();
+        builder.finalize(state.module.isa().frontend_config());
+    }
+    state
+        .module
+        .define_function(id, &mut context)
+        .map_err(cranelift_error)?;
+    Ok(id)
 }

@@ -4,6 +4,7 @@
 //! subchain emission signatures. A folded elementwise prefix must bind the
 //! recipe operands, never the first collection statement.
 
+use crate::kernel_plan::PlanEpsilon;
 use super::*;
 use crate::abi::{
     CollectionOpContract, MatMulDispatch, MirKernelDispatchSize, MirKernelResource,
@@ -2345,7 +2346,7 @@ fn layer_norm_function_resolves_layer_normalization_plan() {
         CollectionKernelPlan::LayerNormalization(crate::kernel_plan::LayerNormalizationPlan {
             dims: crate::kernel_plan::RowOpDims::Literal { rows: 4, width: 4 },
             axis: 1,
-            epsilon_bits: 1e-5_f32.to_bits(),
+            epsilon: PlanEpsilon::F32(1e-5_f32.to_bits()),
         });
     assert!(carried_plan_agrees(&carried, Some(&derived)));
 }
@@ -2401,7 +2402,7 @@ fn transformer_recipe_kinds_are_typed() {
             crate::kernel_plan::LayerNormalizationPlan {
                 dims: crate::kernel_plan::RowOpDims::Literal { rows: 1, width: 1 },
                 axis: 1,
-                epsilon_bits: 0,
+                epsilon: PlanEpsilon::Dynamic,
             }
         )),
         RecipeKind::LayerNormalization
@@ -2850,7 +2851,7 @@ fn layer_norm_descriptor_reserves_no_shared_reduction_memory() {
         CollectionKernelPlan::LayerNormalization(crate::kernel_plan::LayerNormalizationPlan {
             dims: crate::kernel_plan::RowOpDims::Literal { rows: 3, width: 37 },
             axis: 1,
-            epsilon_bits: 1e-5_f32.to_bits(),
+            epsilon: PlanEpsilon::F32(1e-5_f32.to_bits()),
         });
     assert_eq!(plan_shared_memory_bytes(&plan), 0);
 }
@@ -3828,8 +3829,8 @@ fn rms_norm_function_resolves_rms_normalization_plan() {
     };
     assert_eq!(plan.axis, 1, "RMSNorm normalizes over the last axis");
     assert_eq!(
-        plan.epsilon_bits,
-        (1e-5_f32).to_bits(),
+        plan.epsilon,
+        PlanEpsilon::F32((1e-5_f32).to_bits()),
         "eps is the f32 const operand bits (the pinned row's 1e-5)"
     );
     assert_eq!(plan.width, 960, "the normalization width is the hidden dim");
@@ -3841,7 +3842,7 @@ fn rms_norm_function_resolves_rms_normalization_plan() {
                 width: 960,
             },
             axis: 1,
-            epsilon_bits: (1e-5_f32).to_bits(),
+            epsilon: PlanEpsilon::F32((1e-5_f32).to_bits()),
             width: 960,
         });
     assert!(carried_plan_agrees(&carried, Some(&derived)));
@@ -4135,7 +4136,7 @@ fn inference_recipe_kinds_are_typed() {
                     width: 960,
                 },
                 axis: 1,
-                epsilon_bits: (1e-5_f32).to_bits(),
+                epsilon: PlanEpsilon::F32((1e-5_f32).to_bits()),
                 width: 960,
             }
         )),
@@ -4502,7 +4503,7 @@ fn layer_norm_output_coverage_uses_flat_dispatch_lanes() {
                 width: 512,
             },
             axis: 1,
-            epsilon_bits: 1e-5_f32.to_bits(),
+            epsilon: PlanEpsilon::F32(1e-5_f32.to_bits()),
         });
     for output in &mut kernel.resources {
         output.version.element_count = 512;

@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+term = "reducta-store-policy-en"
+kind = "concept"
+category = "reduction"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "reducta_expr", "reducta_op", "reducta_body", "range_expr", "redde_stmt", "literal", "conversio_expr", "nota_stmt"]
+canonical = false
+summary = "An integer range reduction checks each bounded intermediate before its wrapping destination store; totals within the exact carrier still reach the store policy."
+syntax = "let wrapping<W> value ← reduce via sum from <a> ‥ <b> let <binder> { return <term> }"
+related = ["reduce", "wrapping", "integer"]
+no_expected = "traps-by-design"
+
+[case.expect]
+exit = 70
+stderr_contains = "numerus overflow"
+
++++ faber
+main {
+    let int max ← 9223372036854775807
+    let wrapping<u8> wrapped ← (reduce via sum from 0 ‥ 2 let i {
+        return max
+    }) ↦ wrapping<u8>
+    print wrapped
+    let wrapping<u8> overflow ← (reduce via sum from 0 ‥ 3 let i {
+        return max
+    }) ↦ wrapping<u8>
+    print overflow
+}
+
++++ text stdout
+254
+
++++ text stderr
+error: numerus overflow

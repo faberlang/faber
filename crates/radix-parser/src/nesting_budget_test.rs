@@ -11,8 +11,9 @@ use crate::test_support::{
 use crate::{MAX_PARSE_DEPTH, MAX_PARSE_OPERATORS, ParseError, ParseErrorKind, ParseResult};
 use radix_syntax::{DepthExceeded, Visitor};
 
-/// Depth past the budget used by the rejection pins. Well below the point where
-/// an unguarded descent would exhaust the test thread's stack.
+/// Depth past the budget used by the rejection pins. Deep enough to pass the
+/// budget, and well below the point where an unguarded descent would exhaust
+/// the small stack the hostile-shape probes run on.
 const OVER_BUDGET_DEPTH: usize = MAX_PARSE_DEPTH as usize + 64;
 
 /// Folded operators past the budget used by the rejection pins.
@@ -25,16 +26,19 @@ const OVER_BUDGET_OPERATORS: usize = MAX_PARSE_OPERATORS + 64;
 /// fired instead of the stack.
 const PROBE_STACK_BYTES: usize = 512 * 1024;
 
-/// Stack the walker-alignment probes run on: the 8 MiB production compile stack
+/// Stack the deep-tree probes run on: the 8 MiB production compile stack
 /// (`faber` main thread, package analysis) the budgets are sized for.
 ///
-/// Those probes parse the deepest tree the budget admits, and an unoptimised
-/// parser spends tens of KB of stack per grammar level (measured: `parse_primary`
-/// 12 KB, `parse_postfix_inner` 11 KB, ~70 KB for one paren level), so the
-/// admitted depth no longer fits the 2 MiB test thread. The walker-alignment
-/// contract is about the tree, not about that thread, so these probes run on
-/// the stack the budget is documented against; the fail-closed probes above
-/// stay on [`PROBE_STACK_BYTES`].
+/// The walker-alignment probes parse the deepest tree the budget admits, and an
+/// unoptimised parser spends tens of KB of stack per grammar level (measured:
+/// `parse_primary` 12 KB, `parse_postfix_inner` 11 KB, ~70 KB for one paren
+/// level), so the admitted depth no longer fits the 2 MiB test thread. Block
+/// nesting costs more per level still, because each level re-enters
+/// `parse_stmt`'s dispatcher: the first rejected block level (33) needs about
+/// 2.6 MiB, so the block rejection pins run here too and not on the default
+/// test thread. Both contracts are about the budget firing on the stack it is
+/// documented against, so the admitted and rejected shapes run there; the
+/// hostile-shape probes above stay on [`PROBE_STACK_BYTES`].
 const PRODUCTION_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// One nesting shape under test: a name and a source generator for a depth.
@@ -162,13 +166,14 @@ fn parse_on_stack(source: &str, stack_bytes: usize) -> Vec<ParseError> {
 }
 
 /// Run `probe` on a thread with the production stack, re-raising its panic.
-fn on_production_stack(probe: impl FnOnce() + Send + 'static) {
+fn on_production_stack<T: Send + 'static>(probe: impl FnOnce() -> T + Send + 'static) -> T {
     let handle = std::thread::Builder::new()
         .stack_size(PRODUCTION_STACK_BYTES)
         .spawn(probe)
         .expect("probe thread spawns");
-    if let Err(panic) = handle.join() {
-        std::panic::resume_unwind(panic);
+    match handle.join() {
+        Ok(value) => value,
+        Err(panic) => std::panic::resume_unwind(panic),
     }
 }
 
@@ -218,10 +223,12 @@ fn assignment_chain_past_the_budget_reports_a_nesting_diagnostic() {
 
 #[test]
 fn block_nesting_past_the_budget_reports_a_nesting_diagnostic() {
-    assert_parse_error_matches_la(
-        &nested_blocks(OVER_BUDGET_DEPTH),
-        ParseExpectation::Issue("nesting_too_deep"),
-    );
+    on_production_stack(|| {
+        assert_parse_error_matches_la(
+            &nested_blocks(OVER_BUDGET_DEPTH),
+            ParseExpectation::Issue("nesting_too_deep"),
+        );
+    });
 }
 
 #[test]
@@ -420,6 +427,10 @@ fn deepest_admitted_fold_chain_stays_inside_the_walker_budget() {
 /// loops must not re-enter the refused position level by level.
 #[test]
 fn spent_budget_reports_one_diagnostic_and_stops() {
+    on_production_stack(spent_budget_reports_once);
+}
+
+fn spent_budget_reports_once() {
     for source in [
         nested_parens(OVER_BUDGET_DEPTH * 8),
         nested_blocks(OVER_BUDGET_DEPTH * 4),

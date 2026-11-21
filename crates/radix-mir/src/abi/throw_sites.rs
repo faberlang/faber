@@ -7,7 +7,7 @@
 //! refusal; ABI signature and reflection construction consume the recognized sites.
 //!
 //! Each `ReturnError`, including one in an unreachable block, must contain a string
-//! literal or read a projection-free slot whose sole write is a string-literal
+//! literal (text or ASCII) or read a projection-free slot whose sole write is a literal
 //! assignment. The whole-function scan is not a dominance or reachability proof:
 //! callers must supply well-formed MIR. Site order is block-vector order, not
 //! block-ID order; equal messages remain separate sites.
@@ -83,7 +83,9 @@ pub fn throw_sites(function: &MirFunction, types: &TypeTable) -> Option<Vec<Thro
                     let key = BaseKey::of(&place.base);
                     if let (
                         true,
-                        MirValueKind::Operand(MirOperand::Constant(MirConstant::String(text))),
+                        MirValueKind::Operand(MirOperand::Constant(
+                            MirConstant::String(text) | MirConstant::Ascii(text),
+                        )),
                     ) = (place.projections.is_empty(), &value.kind)
                         && !constants.contains_key(&key)
                     {
@@ -121,7 +123,9 @@ pub fn throw_sites(function: &MirFunction, types: &TypeTable) -> Option<Vec<Thro
             continue;
         };
         let (text, slot) = match operand {
-            MirOperand::Constant(MirConstant::String(text)) => (*text, None),
+            MirOperand::Constant(MirConstant::String(text) | MirConstant::Ascii(text)) => {
+                (*text, None)
+            }
             other => {
                 // Only a base slot has a whole-function write history above. A
                 // projected place or block-local value needs a different proof.

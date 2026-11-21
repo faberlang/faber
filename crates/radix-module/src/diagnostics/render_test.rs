@@ -107,6 +107,7 @@ fn en_pkg001_issue_rows_render_with_raising_site_arguments() {
 
     for issue in rows.keys() {
         let names: &[&str] = match issue.as_str() {
+            "package_target_unsupported" => &["target"],
             "contract_target_mismatch" => &["required", "target"],
             "E_INVALID_ARGS"
             | "E_DEVICE_NONE_ADMITTED"
@@ -122,12 +123,7 @@ fn en_pkg001_issue_rows_render_with_raising_site_arguments() {
             | "device_run_failed" => &["code", "detail"],
             "kernel_target_requirements_not_met" => &["kernel", "target", "detail"],
             "cluster_configuration_invalid" => &["detail"],
-            "E_LLVMHOST_UNSUPPORTED_HOST" => &["arch", "os"],
-            "llvm_host_toolchain_unavailable" => &["reason"],
-            "llvm_host_runtime_archive_unavailable" => &["cause", "detail"],
-            "llvm_host_runtime_archive_identity_mismatch" => &["detail"],
-            "llvm_host_verify_failed" | "llvm_host_opt_failed" | "llvm_host_link_failed" => &["path", "detail"],
-            "llvm_host_opt_unavailable" | "c_compiler_unavailable" => &[],
+            "c_compiler_unavailable" => &[],
             "device_dependency_cycle" => &["writer", "reader", "buffer", "writer_at", "reader_at"],
             "device_buffer_uninitialized" => &["buffer"],
             "device_kernel_abi_unsupported" | "device_kernel_decomposition_unsupported" => &["kernel", "device"],

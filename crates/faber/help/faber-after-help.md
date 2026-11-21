@@ -50,7 +50,8 @@ Common flows:
 
   Check or build current directory:
     faber check .
-    faber build . -t rust -o dist/
+    faber build . -o dist/        # native executable via Cranelift (default)
+    faber build . -t rust -o dist/   # Rust target (needs cargo)
     faber build . --release
 
   Run with arguments forwarded after `--`:
@@ -61,7 +62,7 @@ Common flows:
     faber run --device cuda  <device-package>   # NVIDIA CUDA (driver + clang
                                                 # with the NVPTX target)
     faber run --device auto  <device-package>   # exactly one admitted device
-    faber run --device reference <input>        # plain sequential code on the MIR
+    faber run --device interpreter <input>        # plain sequential code on the MIR
                                                 # runner; the oracle device
                                                 # results are checked against
     faber run --device cpu   <input>            # processor cores as one device:
@@ -73,7 +74,7 @@ Common flows:
                                                 # sets of 2 workers; same result
                                                 # at any partition count
 
-    `--device` takes auto|reference|cpu|metal|cuda. Precedence: `--device` > manifest
+    `--device` takes auto|interpreter|cpu|metal|cuda. Precedence: `--device` > manifest
     `[device] device` > auto. The cpu worker count: `--threads N` > manifest
     `[device] threads = N` > half the cores.
 
@@ -89,20 +90,6 @@ Common flows:
     or no kernel lowers; E_NO_DEVICE_PROGRAM).
     See `faber targets` (metal-text/llvm-text rows).
 
-  Native host executables (llvm-host-parity):
-    faber build --target llvm-host <input>             # native executable
-
-    `llvm-host` is a distinct target name (no alias). Build = shared
-    package-to-LLVM builder (one .ll per unit) + llvm-as verify + pinned
-    `opt -O2` (release) + one clang link against the faber-host-llvm runtime
-    archive; never Rust codegen for the program, never a cc fallback. Artifacts
-    land in target/faber-llvm/{debug|release}/ (modules/, link-manifest.toml,
-    runtime/identity.toml, binary). Compiled artifacts are executed by the
-    target ecosystem, not by faber. Requires a coherent LLVM toolchain
-    (llvm-as + clang, plus opt for release) and a buildable runtime/llvm
-    staticlib (the in-tree faber-host-llvm crate); unsupported host triples
-    fail with a structured diagnostic. `-t llvm-text` stays emit-only (radix emit).
-
   Test selection (test cases run on the runner, not a Cargo harness):
     faber test .
     faber test path/to/file.fab
@@ -110,7 +97,7 @@ Common flows:
     faber test . --suite suite/path
     faber test . --tag slow
     faber test . --device cpu --threads 4    # kernels on the cpu device
-    faber test . --device reference          # kernels in sequence (oracle)
+    faber test . --device interpreter          # kernels in sequence (oracle)
 
   Explain corpus:
     faber explain --list

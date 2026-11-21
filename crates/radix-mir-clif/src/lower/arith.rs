@@ -43,7 +43,7 @@ impl FunctionLower<'_, '_> {
             [left, right, relative, absolute, negated] => {
                 let (negated, negated_rep) = self.scalar(negated)?;
                 if negated_rep != Rep::Bool {
-                    return Err(Decline::new("approximate negation flag"));
+                    return Err(Decline::not_yet("approximate negation flag"));
                 }
                 let default_tolerance = matches!(
                     (relative, absolute),
@@ -138,6 +138,11 @@ impl FunctionLower<'_, '_> {
         let value = match rep {
             Rep::Dec => return Ok(value),
             Rep::Int => self.narrow(value)?,
+            Rep::Float => {
+                return self
+                    .call_runtime(&abi::DEC_FROM_FLOAT, &[value])?
+                    .ok_or_else(|| Decline::new("decimal operand result"));
+            }
             _ => return Err(Decline::new("decimal and non-decimal operands")),
         };
         let symbol = if carrier {
@@ -172,12 +177,25 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<(Value, Rep)> {
         let a = self.inf_operand(lhs.0, lhs.1)?;
         let b = self.inf_operand(rhs.0, rhs.1)?;
+        if matches!(op, MirBinOp::Shl | MirBinOp::Shr) {
+            let direction = self
+                .builder
+                .ins()
+                .iconst(types::I32, i64::from(op == MirBinOp::Shr));
+            let result = self
+                .call_runtime(&abi::INF_SHIFT, &[a, b, direction])?
+                .ok_or_else(|| Decline::new("inf shift result"))?;
+            return Ok((result, Rep::Inf));
+        }
         let arithmetic = match op {
             MirBinOp::Add => Some(0),
             MirBinOp::Sub => Some(1),
             MirBinOp::Mul => Some(2),
             MirBinOp::Div => Some(3),
             MirBinOp::Mod => Some(4),
+            MirBinOp::BitAnd => Some(5),
+            MirBinOp::BitOr => Some(6),
+            MirBinOp::BitXor => Some(7),
             _ => None,
         };
         if let Some(code) = arithmetic {
@@ -194,13 +212,92 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Gt => IntCC::SignedGreaterThan,
             MirBinOp::LtEq => IntCC::SignedLessThanOrEqual,
             MirBinOp::GtEq => IntCC::SignedGreaterThanOrEqual,
-            _ => return Err(Decline::new("inf operation")),
+            _ => return Err(Decline::not_yet(format!("inf operation {op:?}"))),
         };
         let order = self
             .call_runtime(&abi::INF_COMPARE, &[a, b])?
             .ok_or_else(|| Decline::new("inf comparison result"))?;
         let zero = self.builder.ins().iconst(types::I32, 0);
         Ok((self.builder.ins().icmp(cc, order, zero), Rep::Bool))
+    }
+
+    /// Compare an unbounded integer and a decimal without joining either operand at `d64`.
+    pub(super) fn inf_dec_compare(
+        &mut self,
+        op: MirBinOp,
+        lhs: (Value, Rep),
+        rhs: (Value, Rep),
+    ) -> Lowered<(Value, Rep)> {
+        let (integer, decimal, reversed) = if lhs.1 == Rep::Inf {
+            (lhs.0, rhs.0, false)
+        } else {
+            (rhs.0, lhs.0, true)
+        };
+        let mut order = self
+            .call_runtime(&abi::INF_DEC_COMPARE, &[integer, decimal])?
+            .ok_or_else(|| Decline::new("inf decimal comparison result"))?;
+        if reversed {
+            let zero = self.builder.ins().iconst(types::I32, 0);
+            order = self.builder.ins().isub(zero, order);
+        }
+        let cc = match op {
+            MirBinOp::Eq => IntCC::Equal,
+            MirBinOp::NotEq => IntCC::NotEqual,
+            MirBinOp::Lt => IntCC::SignedLessThan,
+            MirBinOp::Gt => IntCC::SignedGreaterThan,
+            MirBinOp::LtEq => IntCC::SignedLessThanOrEqual,
+            MirBinOp::GtEq => IntCC::SignedGreaterThanOrEqual,
+            _ => return Err(Decline::not_yet("inf decimal operation")),
+        };
+        let zero = self.builder.ins().iconst(types::I32, 0);
+        Ok((self.builder.ins().icmp(cc, order, zero), Rep::Bool))
+    }
+
+    /// Compare an inf and a float without rounding the integer to the float carrier.
+    pub(super) fn inf_float_compare(
+        &mut self,
+        op: MirBinOp,
+        lhs: (Value, Rep),
+        rhs: (Value, Rep),
+    ) -> Lowered<(Value, Rep)> {
+        let (integer, float, reversed) = if lhs.1 == Rep::Inf {
+            (lhs.0, rhs.0, false)
+        } else {
+            (rhs.0, lhs.0, true)
+        };
+        let mut order = self
+            .call_runtime(&abi::INF_FLOAT_COMPARE, &[integer, float])?
+            .ok_or_else(|| Decline::new("inf float comparison result"))?;
+        let unordered = self.builder.ins().iconst(types::I32, 2);
+        if reversed {
+            let zero = self.builder.ins().iconst(types::I32, 0);
+            let reverse = self.builder.ins().isub(zero, order);
+            let is_unordered = self.builder.ins().icmp(IntCC::Equal, order, unordered);
+            order = self.builder.ins().select(is_unordered, order, reverse);
+        }
+        let zero = self.builder.ins().iconst(types::I32, 0);
+        let minus_one = self.builder.ins().iconst(types::I32, -1);
+        let plus_one = self.builder.ins().iconst(types::I32, 1);
+        let result = match op {
+            MirBinOp::Eq => self.builder.ins().icmp(IntCC::Equal, order, zero),
+            MirBinOp::NotEq => self.builder.ins().icmp(IntCC::NotEqual, order, zero),
+            MirBinOp::Lt => self.builder.ins().icmp(IntCC::Equal, order, minus_one),
+            MirBinOp::Gt => self.builder.ins().icmp(IntCC::Equal, order, plus_one),
+            MirBinOp::LtEq => self
+                .builder
+                .ins()
+                .icmp(IntCC::SignedLessThanOrEqual, order, zero),
+            MirBinOp::GtEq => {
+                let at_least =
+                    self.builder
+                        .ins()
+                        .icmp(IntCC::SignedGreaterThanOrEqual, order, zero);
+                let ordered = self.builder.ins().icmp(IntCC::NotEqual, order, unordered);
+                self.builder.ins().band(at_least, ordered)
+            }
+            _ => return Err(Decline::not_yet("inf float operation")),
+        };
+        Ok((result, Rep::Bool))
     }
 
     /// Decimal arithmetic uses scale-8 integer operands, comparisons whole integers.
@@ -218,6 +315,29 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Mod => Some(4),
             _ => None,
         };
+        if arithmetic.is_none()
+            && matches!(
+                (lhs.1, rhs.1),
+                (Rep::Dec, Rep::Float) | (Rep::Float, Rep::Dec)
+            )
+        {
+            let (decimal, float, flipped) = if lhs.1 == Rep::Dec {
+                (lhs.0, rhs.0, false)
+            } else {
+                (rhs.0, lhs.0, true)
+            };
+            let order = self
+                .call_runtime(&abi::DEC_FLOAT_COMPARE, &[decimal, float])?
+                .ok_or_else(|| Decline::new("decimal float comparison result"))?;
+            let op = match (op, flipped) {
+                (MirBinOp::Lt, true) => MirBinOp::Gt,
+                (MirBinOp::Gt, true) => MirBinOp::Lt,
+                (MirBinOp::LtEq, true) => MirBinOp::GtEq,
+                (MirBinOp::GtEq, true) => MirBinOp::LtEq,
+                (other, _) => other,
+            };
+            return self.numeric_comparison_result(op, order);
+        }
         let a = self.decimal_operand(lhs.0, lhs.1, arithmetic.is_some())?;
         let b = self.decimal_operand(rhs.0, rhs.1, arithmetic.is_some())?;
         if let Some(code) = arithmetic {
@@ -234,7 +354,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Gt => IntCC::SignedGreaterThan,
             MirBinOp::LtEq => IntCC::SignedLessThanOrEqual,
             MirBinOp::GtEq => IntCC::SignedGreaterThanOrEqual,
-            _ => return Err(Decline::new("decimal operation")),
+            _ => return Err(Decline::not_yet("decimal operation")),
         };
         let order = self
             .call_runtime(&abi::DEC_COMPARE, &[a, b])?
@@ -250,12 +370,28 @@ impl FunctionLower<'_, '_> {
         lhs: (Value, Rep),
         rhs: (Value, Rep),
     ) -> Lowered<(Value, Rep)> {
-        let (int, float, flipped) = if lhs.1 == Rep::Int {
-            (lhs.0, rhs.0, false)
+        let (integer, float, flipped, symbol) = if lhs.1 == Rep::Inf {
+            (
+                self.inf_operand(lhs.0, lhs.1)?,
+                rhs.0,
+                false,
+                &abi::INF_FLOAT_COMPARE,
+            )
+        } else if rhs.1 == Rep::Inf {
+            (
+                self.inf_operand(rhs.0, rhs.1)?,
+                lhs.0,
+                true,
+                &abi::INF_FLOAT_COMPARE,
+            )
         } else {
-            (rhs.0, lhs.0, true)
+            let (integer, float, flipped) = if lhs.1 == Rep::Int {
+                (self.narrow(lhs.0)?, rhs.0, false)
+            } else {
+                (self.narrow(rhs.0)?, lhs.0, true)
+            };
+            (integer, float, flipped, &abi::INT_FLOAT_COMPARE)
         };
-        let int = self.narrow(int)?;
         let op = match (op, flipped) {
             (MirBinOp::Lt, true) => MirBinOp::Gt,
             (MirBinOp::Gt, true) => MirBinOp::Lt,
@@ -264,8 +400,13 @@ impl FunctionLower<'_, '_> {
             (other, _) => other,
         };
         let order = self
-            .call_runtime(&abi::INT_FLOAT_COMPARE, &[int, float])?
+            .call_runtime(symbol, &[integer, float])?
             .ok_or_else(|| Decline::new("comparison result"))?;
+        self.numeric_comparison_result(op, order)
+    }
+
+    /// Compare an exact runtime order; unordered (2) is unequal and orders nowhere.
+    fn numeric_comparison_result(&mut self, op: MirBinOp, order: Value) -> Lowered<(Value, Rep)> {
         let at = |this: &mut Self, cc: IntCC, value: i64| {
             let value = this.builder.ins().iconst(types::I32, value);
             this.builder.ins().icmp(cc, order, value)
@@ -285,7 +426,7 @@ impl FunctionLower<'_, '_> {
                 let same = at(self, IntCC::Equal, 0);
                 self.builder.ins().bor(more, same)
             }
-            _ => return Err(Decline::new("mixed integer and float operation")),
+            _ => return Err(Decline::not_yet("mixed integer and float operation")),
         };
         Ok((result, Rep::Bool))
     }
@@ -339,11 +480,21 @@ impl FunctionLower<'_, '_> {
         Ok((value, rep))
     }
 
-    /// Unsigned quotient or remainder of two 64-bit patterns; a zero divisor fails.
     pub(super) fn unsigned_div(&mut self, a: Value, b: Value, remainder: bool) -> Lowered<Value> {
+        self.unsigned_div_with_message(a, b, remainder, trap_text::MODULUS_DIVISION_FAILED)
+    }
+
+    /// Unsigned quotient or remainder with a caller-specific zero-divisor diagnostic.
+    pub(super) fn unsigned_div_with_message(
+        &mut self,
+        a: Value,
+        b: Value,
+        remainder: bool,
+        zero_message: &'static str,
+    ) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
-        self.trap_if(is_zero, "numerus division failed")?;
+        self.trap_if(is_zero, zero_message)?;
         Ok(if remainder {
             self.builder.ins().urem(a, b)
         } else {
@@ -372,7 +523,7 @@ impl FunctionLower<'_, '_> {
             }
             MirValueKind::Binary { op, lhs, rhs }
                 if matches!(
-                    op,
+                    op.without_word_route(),
                     MirBinOp::Add
                         | MirBinOp::Sub
                         | MirBinOp::Mul
@@ -390,9 +541,9 @@ impl FunctionLower<'_, '_> {
                 if a_rep != Rep::Int || b_rep != Rep::Int {
                     return Ok(None);
                 }
-                match op {
+                match op.without_word_route() {
                     MirBinOp::Div | MirBinOp::Mod if unsigned => {
-                        self.unsigned_div(a, b, *op == MirBinOp::Mod)?
+                        self.unsigned_div(a, b, op.without_word_route() == MirBinOp::Mod)?
                     }
                     MirBinOp::Shr if unsigned => {
                         let zero = self.builder.ins().iconst(types::I64, 0);
@@ -408,9 +559,14 @@ impl FunctionLower<'_, '_> {
                     MirBinOp::Sub => self.builder.ins().isub(a, b),
                     MirBinOp::Mul => self.builder.ins().imul(a, b),
                     // Divide reduced representatives first; only then reduce the result (`-128 /
-                    // -1` wraps).
-                    MirBinOp::Div => self.floor_div(a, b, false)?,
-                    MirBinOp::Mod => self.floor_div(a, b, true)?,
+                    // -1` wraps). Modular arithmetic reports the language-level word operation,
+                    // rather than leaking the underlying signed numerus carrier's trap wording.
+                    MirBinOp::Div | MirBinOp::Mod => self.floor_div_with_message(
+                        a,
+                        b,
+                        *op == MirBinOp::Mod,
+                        trap_text::MODULUS_DIVISION_FAILED,
+                    )?,
                     MirBinOp::BitAnd => self.builder.ins().band(a, b),
                     MirBinOp::BitOr => self.builder.ins().bor(a, b),
                     MirBinOp::BitXor => self.builder.ins().bxor(a, b),
@@ -437,6 +593,54 @@ impl FunctionLower<'_, '_> {
         Ok(Some((self.reduce_word(computed, reduction), Rep::Int)))
     }
 
+    /// Compute an admitted wrapping-store region while keeping a left-shift count exact.
+    /// Reduction commutes with the shifted value, not with the count: the count is checked before
+    /// narrowing and oversized nonnegative counts shift every bit out.
+    pub(super) fn wrapping_store_word_value(
+        &mut self,
+        value: &MirValue,
+        reduction: Reduction,
+    ) -> Lowered<Option<(Value, Rep)>> {
+        if let MirValueKind::Binary {
+            op: MirBinOp::Shl,
+            lhs,
+            rhs,
+        } = &value.kind
+        {
+            let (a, a_rep) = self.word_operand(lhs, true)?;
+            let (count, count_rep) = self.scalar_wide(rhs)?;
+            if a_rep != Rep::Int || count_rep != Rep::Int {
+                return Ok(None);
+            }
+            let (large, narrow_count) = if self.is_wide(count) {
+                let zero = self.builder.ins().iconst(types::I128, 0);
+                let limit = self.builder.ins().iconst(types::I128, 64);
+                let negative = self.builder.ins().icmp(IntCC::SignedLessThan, count, zero);
+                let large = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::SignedGreaterThanOrEqual, count, limit);
+                self.trap_if(negative, trap_text::NEGATIVE_SHIFT_COUNT)?;
+                (large, self.builder.ins().ireduce(types::I64, count))
+            } else {
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let limit = self.builder.ins().iconst(types::I64, 64);
+                let negative = self.builder.ins().icmp(IntCC::SignedLessThan, count, zero);
+                let large = self
+                    .builder
+                    .ins()
+                    .icmp(IntCC::SignedGreaterThanOrEqual, count, limit);
+                self.trap_if(negative, trap_text::NEGATIVE_SHIFT_COUNT)?;
+                (large, count)
+            };
+            let shifted = self.builder.ins().ishl(a, narrow_count);
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            let shifted = self.builder.ins().select(large, zero, shifted);
+            return Ok(Some((self.reduce_word(shifted, reduction), Rep::Int)));
+        }
+        self.word_value(value, reduction)
+    }
+
     /// Handle/wide cases precede narrow instructions and guards.
     pub(super) fn unary(
         &mut self,
@@ -450,6 +654,36 @@ impl FunctionLower<'_, '_> {
         let read = self.scalar_wide(operand);
         self.raw_optional_read = previous;
         let (value, rep) = read?;
+        if rep == Rep::Tensor && op == MirUnOp::Exp {
+            let Type::Tensor(element, _) = resolve(
+                self.state.input.types,
+                self.operand_type(operand)?.semantic_id(),
+            ) else {
+                return Err(Decline::new("tensor exp element type"));
+            };
+            let kind = super::tensor_kind_code(self.state.input.types, *element)
+                .ok_or_else(|| Decline::not_yet("tensor exp element kind"))?;
+            let operation = self.builder.ins().iconst(types::I64, 103);
+            let kind = self.builder.ins().iconst(types::I64, kind);
+            let result = self
+                .call_runtime(&abi::device::TENSOR_MAP, &[value, operation, kind])?
+                .ok_or_else(|| Decline::new("tensor exp result"))?;
+            return Ok((result, Rep::Tensor));
+        }
+        if rep == Rep::Inf && op == MirUnOp::BitNot {
+            let negative = self
+                .call_runtime(&abi::INF_NEG, &[value])?
+                .ok_or_else(|| Decline::new("inf result"))?;
+            let one_value = self.builder.ins().iconst(types::I64, 1);
+            let one = self
+                .call_runtime(&abi::INF_INT, &[one_value])?
+                .ok_or_else(|| Decline::new("inf result"))?;
+            let subtract = self.builder.ins().iconst(types::I32, 1);
+            let inverted = self
+                .call_runtime(&abi::INF_BINARY, &[negative, one, subtract])?
+                .ok_or_else(|| Decline::new("inf result"))?;
+            return Ok((inverted, Rep::Inf));
+        }
         if rep == Rep::Inf && op == MirUnOp::Neg {
             let negated = self.call_runtime(&abi::INF_NEG, &[value])?;
             return Ok((negated.ok_or_else(|| Decline::new("inf result"))?, Rep::Inf));
@@ -525,7 +759,7 @@ impl FunctionLower<'_, '_> {
                 let mask = self.builder.ins().iconst(types::I64, mask);
                 Ok((self.builder.ins().bxor(value, mask), Rep::Bits(width)))
             }
-            _ => Err(Decline::new(format!("unary operation {op:?} on {rep:?}"))),
+            _ => Err(Decline::not_yet(format!("unary operation {op:?} on {rep:?}"))),
         }
     }
 
@@ -577,17 +811,93 @@ impl FunctionLower<'_, '_> {
         cap: bool,
         narrow: bool,
     ) -> Lowered<(Value, Rep)> {
+        let division_failure =
+            if self.operand_word_width(lhs).is_some() || self.operand_word_width(rhs).is_some() {
+                trap_text::MODULUS_DIVISION_FAILED
+            } else {
+                trap_text::NUMERUS_DIVISION_FAILED
+            };
+        // Word-origin tags retain the ordinary exact arithmetic and strength reductions.
+        let op = op.without_word_route();
         let (mut a, a_rep) = self.scalar_wide(lhs)?;
         let (mut b, b_rep) = self.scalar_wide(rhs)?;
+        let modular_operand = [lhs, rhs].into_iter().any(|operand| {
+            self.operand_type(operand)
+                .is_ok_and(|ty| self.word_reduction(ty).is_some())
+        });
+        if matches!((a_rep, b_rep), (Rep::Inf, Rep::Dec) | (Rep::Dec, Rep::Inf))
+            && matches!(
+                op,
+                MirBinOp::Eq
+                    | MirBinOp::NotEq
+                    | MirBinOp::Lt
+                    | MirBinOp::Gt
+                    | MirBinOp::LtEq
+                    | MirBinOp::GtEq
+            )
+        {
+            return self.inf_dec_compare(op, (a, a_rep), (b, b_rep));
+        }
+        if matches!(
+            (a_rep, b_rep),
+            (Rep::Inf, Rep::Float) | (Rep::Float, Rep::Inf)
+        ) && matches!(
+            op,
+            MirBinOp::Eq
+                | MirBinOp::NotEq
+                | MirBinOp::Lt
+                | MirBinOp::Gt
+                | MirBinOp::LtEq
+                | MirBinOp::GtEq
+        ) {
+            return self.inf_float_compare(op, (a, a_rep), (b, b_rep));
+        }
         if (a_rep == Rep::Dec || b_rep == Rep::Dec || result == Rep::Dec)
             && op != MirBinOp::Coalesce
             && a_rep != Rep::Opt
             && b_rep != Rep::Opt
         {
+            if matches!(
+                op,
+                MirBinOp::Eq
+                    | MirBinOp::NotEq
+                    | MirBinOp::Lt
+                    | MirBinOp::Gt
+                    | MirBinOp::LtEq
+                    | MirBinOp::GtEq
+            ) && (a_rep == Rep::Inf || b_rep == Rep::Inf)
+            {
+                return self.inf_dec_compare(op, (a, a_rep), (b, b_rep));
+            }
             return self.dec_binary(op, (a, a_rep), (b, b_rep));
         }
         if a_rep == Rep::Ins && b_rep == Rep::Ins {
             return self.instant_compare(op, a, b);
+        }
+        if matches!(op, MirBinOp::Div | MirBinOp::Mod)
+            && [lhs, rhs].into_iter().any(|operand| {
+                self.operand_type(operand).is_ok_and(|ty| {
+                    matches!(
+                        resolve(self.state.input.types, ty.semantic_id()),
+                        Type::ModularWord(_)
+                    )
+                })
+            })
+            && b_rep == Rep::Int
+        {
+            let zero = if self.is_wide(b) {
+                self.wide_const(0)
+            } else {
+                self.builder.ins().iconst(types::I64, 0)
+            };
+            let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
+            self.trap_if(is_zero, "modulus division failed")?;
+        }
+        if matches!(
+            (a_rep, b_rep),
+            (Rep::Int | Rep::Inf, Rep::Float) | (Rep::Float, Rep::Int | Rep::Inf)
+        ) {
+            return self.int_float_compare(op, (a, a_rep), (b, b_rep));
         }
         if (a_rep == Rep::Inf || b_rep == Rep::Inf || result == Rep::Inf)
             && op != MirBinOp::Coalesce
@@ -595,6 +905,23 @@ impl FunctionLower<'_, '_> {
             && b_rep != Rep::Opt
         {
             return self.inf_binary(op, (a, a_rep), (b, b_rep));
+        }
+        if modular_operand
+            && matches!(op, MirBinOp::Div | MirBinOp::Mod)
+            && a_rep == Rep::Int
+            && b_rep == Rep::Int
+        {
+            // Modular values are already reduced by their typed stores. Keep this operation exact;
+            // only the modular result path (`word_value`) or a later wrapping store reduces it.
+            // Retain the modular-origin zero-divisor diagnostic without changing nonzero operands.
+            let zero = if self.is_wide(b) {
+                self.wide_const(0)
+            } else {
+                self.builder.ins().iconst(types::I64, 0)
+            };
+            let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
+            self.trap_if(is_zero, trap_text::MODULUS_DIVISION_FAILED)?;
+            return self.int_binary(op, a, b, cap, division_failure);
         }
         if matches!(
             (a_rep, b_rep),
@@ -614,11 +941,11 @@ impl FunctionLower<'_, '_> {
                         let mask = self.builder.ins().iconst(types::I64, (1i64 << shift) - 1);
                         self.builder.ins().band(a, mask)
                     }
-                    _ => return self.int_binary(op, a, b, cap),
+                    _ => return self.int_binary(op, a, b, cap, division_failure),
                 };
                 return Ok((computed, Rep::Int));
             }
-            return self.int_binary(op, a, b, cap);
+            return self.int_binary(op, a, b, cap, division_failure);
         }
         if a_rep == Rep::Int {
             a = self.narrow(a)?;
@@ -644,9 +971,15 @@ impl FunctionLower<'_, '_> {
         }
         if matches!(
             (a_rep, b_rep),
-            (Rep::Record, Rep::Record) | (Rep::List, Rep::List) | (Rep::Tuple, Rep::Tuple)
+            (Rep::Record, Rep::Record)
+                | (Rep::List, Rep::List)
+                | (Rep::Tuple, Rep::Tuple)
+                | (Rep::Map, Rep::Map)
         ) && matches!(op, MirBinOp::Eq | MirBinOp::NotEq)
         {
+            if a_rep == Rep::Map {
+                return self.map_structural_equal(op, a, b, lhs, rhs);
+            }
             return self.structural_equal(op, a, b, a_rep);
         }
         if let Some(width) = [a_rep, b_rep, result]
@@ -666,7 +999,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("mixed-representation operands"));
         }
         match a_rep {
-            Rep::Int => self.int_binary(op, a, b, cap),
+            Rep::Int => self.int_binary(op, a, b, cap, division_failure),
             Rep::Float => self.float_binary(op, a, b, narrow),
             Rep::Bool => self.bool_binary(op, a, b),
             Rep::Text => self.text_binary(op, a, b),
@@ -705,13 +1038,50 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Gt => IntCC::SignedGreaterThan,
             MirBinOp::LtEq => IntCC::SignedLessThanOrEqual,
             MirBinOp::GtEq => IntCC::SignedGreaterThanOrEqual,
-            _ => return Err(Decline::new("instant operation")),
+            _ => return Err(Decline::not_yet("instant operation")),
         };
         let order = self
             .call_runtime(&abi::INS_COMPARE, &[a, b])?
             .ok_or_else(|| Decline::new("instant comparison result"))?;
         let zero = self.builder.ins().iconst(types::I32, 0);
         Ok((self.builder.ins().icmp(cc, order, zero), Rep::Bool))
+    }
+
+    /// Use map equality independently of ledger equality and invert for inequality.
+    pub(super) fn map_structural_equal(
+        &mut self,
+        op: MirBinOp,
+        a: Value,
+        b: Value,
+        lhs: &MirOperand,
+        rhs: &MirOperand,
+    ) -> Lowered<(Value, Rep)> {
+        let left_ty = self.operand_type(lhs)?;
+        let right_ty = self.operand_type(rhs)?;
+        let left_ledger = matches!(
+            resolve(self.state.input.types, left_ty.semantic_id()),
+            Type::Ledger(..)
+        );
+        let right_ledger = matches!(
+            resolve(self.state.input.types, right_ty.semantic_id()),
+            Type::Ledger(..)
+        );
+        if left_ledger != right_ledger {
+            return Err(Decline::not_yet("mixed map and ledger equality"));
+        }
+        let symbol = if left_ledger {
+            &abi::LEDGER_EQ
+        } else {
+            &abi::MAP_EQ
+        };
+        let same = self
+            .call_runtime(symbol, &[a, b])?
+            .ok_or_else(|| Decline::new("map equality result"))?;
+        if op == MirBinOp::Eq {
+            return Ok((same, Rep::Bool));
+        }
+        let one = self.builder.ins().iconst(types::I8, 1);
+        Ok((self.builder.ins().bxor(same, one), Rep::Bool))
     }
 
     /// Recursive record/list/tuple equality; invert for inequality.
@@ -744,6 +1114,7 @@ impl FunctionLower<'_, '_> {
         a: Value,
         b: Value,
         cap: bool,
+        division_failure: &'static str,
     ) -> Lowered<(Value, Rep)> {
         // Operand width matters: `(max + 1) % 1000` has a narrow result type but a wide dividend.
         if wide::arithmetic(op) && (cap || self.is_wide(a) || self.is_wide(b)) {
@@ -754,8 +1125,14 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Add => (self.checked_add(a, b)?, Rep::Int),
             MirBinOp::Sub => (self.checked_sub(a, b)?, Rep::Int),
             MirBinOp::Mul => (self.checked_mul(a, b)?, Rep::Int),
-            MirBinOp::Div => (self.floor_div(a, b, false)?, Rep::Int),
-            MirBinOp::Mod => (self.floor_div(a, b, true)?, Rep::Int),
+            MirBinOp::Div => (
+                self.floor_div_with_message(a, b, false, division_failure)?,
+                Rep::Int,
+            ),
+            MirBinOp::Mod => (
+                self.floor_div_with_message(a, b, true, division_failure)?,
+                Rep::Int,
+            ),
             MirBinOp::BitAnd => (self.builder.ins().band(a, b), Rep::Int),
             MirBinOp::BitOr => (self.builder.ins().bor(a, b), Rep::Int),
             MirBinOp::BitXor => (self.builder.ins().bxor(a, b), Rep::Int),
@@ -767,7 +1144,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Gt => compare(self, IntCC::SignedGreaterThan),
             MirBinOp::LtEq => compare(self, IntCC::SignedLessThanOrEqual),
             MirBinOp::GtEq => compare(self, IntCC::SignedGreaterThanOrEqual),
-            _ => return Err(Decline::new("integer operation")),
+            _ => return Err(Decline::not_yet("integer operation")),
         })
     }
 
@@ -775,7 +1152,7 @@ impl FunctionLower<'_, '_> {
     pub(super) fn int_shift_left(&mut self, a: Value, count: Value) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let negative = self.builder.ins().icmp(IntCC::SignedLessThan, count, zero);
-        self.trap_if(negative, "negative shift count")?;
+        self.trap_if(negative, trap_text::NEGATIVE_SHIFT_COUNT)?;
         let limit = self.builder.ins().iconst(types::I64, 63);
         let large = self
             .builder
@@ -796,7 +1173,7 @@ impl FunctionLower<'_, '_> {
     pub(super) fn int_shift_right(&mut self, a: Value, count: Value) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let negative = self.builder.ins().icmp(IntCC::SignedLessThan, count, zero);
-        self.trap_if(negative, "negative shift count")?;
+        self.trap_if(negative, trap_text::NEGATIVE_SHIFT_COUNT)?;
         let limit = self.builder.ins().iconst(types::I64, 63);
         let clamped = self.builder.ins().umin(count, limit);
         Ok(self.builder.ins().sshr(a, clamped))
@@ -841,7 +1218,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Gt => compare(self, FloatCC::GreaterThan),
             MirBinOp::LtEq => compare(self, FloatCC::LessThanOrEqual),
             MirBinOp::GtEq => compare(self, FloatCC::GreaterThanOrEqual),
-            _ => return Err(Decline::new(format!("float operation {op:?}"))),
+            _ => return Err(Decline::not_yet(format!("float operation {op:?}"))),
         })
     }
 
@@ -906,7 +1283,7 @@ impl FunctionLower<'_, '_> {
                 let zero = self.builder.ins().iconst(types::I64, 0);
                 self.builder.ins().icmp(IntCC::SignedLessThan, count, zero)
             };
-            self.trap_if(negative, "negative shift count")?;
+            self.trap_if(negative, trap_text::NEGATIVE_SHIFT_COUNT)?;
             let limit = self.builder.ins().iconst(types::I64, bits);
             let inside = self
                 .builder
@@ -935,7 +1312,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Gt => compare(self, IntCC::UnsignedGreaterThan),
             MirBinOp::LtEq => compare(self, IntCC::UnsignedLessThanOrEqual),
             MirBinOp::GtEq => compare(self, IntCC::UnsignedGreaterThanOrEqual),
-            _ => return Err(Decline::new("bits operation")),
+            _ => return Err(Decline::not_yet("bits operation")),
         })
     }
 
@@ -974,7 +1351,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Gt => order(self, IntCC::SignedGreaterThan),
             MirBinOp::LtEq => order(self, IntCC::SignedLessThanOrEqual),
             MirBinOp::GtEq => order(self, IntCC::SignedGreaterThanOrEqual),
-            _ => Err(Decline::new("text operation")),
+            _ => Err(Decline::not_yet("text operation")),
         }
     }
 
@@ -990,7 +1367,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Or => (self.builder.ins().bor(a, b), Rep::Bool),
             MirBinOp::Eq => (self.builder.ins().icmp(IntCC::Equal, a, b), Rep::Bool),
             MirBinOp::NotEq => (self.builder.ins().icmp(IntCC::NotEqual, a, b), Rep::Bool),
-            _ => return Err(Decline::new("bool operation")),
+            _ => return Err(Decline::not_yet("bool operation")),
         })
     }
 
@@ -1047,12 +1424,17 @@ impl FunctionLower<'_, '_> {
         self.trap_if(flag, trap_text::NUMERUS_OVERFLOW)
     }
 
-    /// Guard zero, substitute safe divisor for -1, then adjust to floor. Guarded negation checks
-    /// `MIN / -1` even for remainder.
-    pub(super) fn floor_div(&mut self, a: Value, b: Value, remainder: bool) -> Lowered<Value> {
+    /// Perform floor division using a caller-specific zero-divisor diagnostic.
+    pub(super) fn floor_div_with_message(
+        &mut self,
+        a: Value,
+        b: Value,
+        remainder: bool,
+        zero_message: &'static str,
+    ) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
-        self.trap_if(is_zero, "numerus division failed")?;
+        self.trap_if(is_zero, zero_message)?;
         let minus_one = self.builder.ins().iconst(types::I64, -1);
         let is_minus_one = self.builder.ins().icmp(IntCC::Equal, b, minus_one);
         let one = self.builder.ins().iconst(types::I64, 1);

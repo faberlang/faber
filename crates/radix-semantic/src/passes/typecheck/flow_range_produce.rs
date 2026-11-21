@@ -364,7 +364,10 @@ impl TypeChecker<'_> {
     fn path_range(&self, def_id: DefId) -> IntRange {
         if let Some(key) = self.size_param_bound(def_id) {
             let mut range = IntRange::exact(key);
-            range.lo = Some(Endpoint::new(BoundKey::Const(0), false));
+            range.lo = Some(Endpoint::new(
+                BoundKey::Const(i128::from(self.lane_positive_size_params.contains(&def_id))),
+                false,
+            ));
             return range;
         }
         let Some(binding) = self.lookup_binding(def_id) else {
@@ -718,18 +721,29 @@ impl TypeChecker<'_> {
     /// directions contribute to a hull. Inclusive ranges include the end in either direction.
     fn range_loop_interval(&self, iter: &HirExpression) -> Option<IntRange> {
         let HirExpressionKind::Intervallum {
-            start, end, kind, ..
+            start,
+            end,
+            step,
+            kind,
         } = &iter.kind
         else {
             return None;
         };
         let (start, end) = (self.range_of_expr(start), self.range_of_expr(end));
         let inclusive = matches!(kind, HirRangeKind::Inclusive);
-        // Ascending: start ≤ i, and i < end (i ≤ end when inclusive).
         let ascending = IntRange {
             lo: lower_through(false, start.lo.as_ref()),
             hi: lower_through(!inclusive, end.hi.as_ref()),
         };
+        // An explicit step is positive on every path that enters its body.
+        // A lane-domain size generic supplies that fact statically; other
+        // steps retain the sign-split interval below.
+        if step.as_deref().is_some_and(|step| {
+            self.range_of_expr(step)
+                .proves_at_least(&BoundKey::Const(1), false)
+        }) {
+            return Some(ascending.normalized()).filter(|range| !range.is_unbounded());
+        }
         // Descending: i ≤ start, and end < i (end ≤ i when inclusive).
         let descending = IntRange {
             lo: lower_through(!inclusive, end.lo.as_ref()),

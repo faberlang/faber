@@ -881,7 +881,112 @@ fn resolver_snapshot_orders_import_state_independently_of_insertion_order() {
     let reversed = resolver_with_order(true).to_snapshot();
     assert_eq!(forward, reversed);
 
+    // Pin the wire order as well as equality: a missing sort can otherwise go
+    // unnoticed when two hash-table layouts happen to iterate alike.
+    assert_eq!(
+        forward
+            .namespace_exports
+            .iter()
+            .map(|(namespace, _)| *namespace)
+            .collect::<Vec<_>>(),
+        [LexSymbol(3), LexSymbol(8)]
+    );
+    assert_eq!(forward.namespace_exports[0].1, [LexSymbol(1), LexSymbol(9)]);
+    assert_eq!(forward.namespace_exports[1].1, [LexSymbol(2), LexSymbol(4)]);
+    assert_eq!(
+        forward
+            .file_interfaces
+            .iter()
+            .map(|(namespace, _)| *namespace)
+            .collect::<Vec<_>>(),
+        [LexSymbol(3), LexSymbol(8)]
+    );
+    assert_eq!(
+        forward.used_namespaces,
+        [LexSymbol(3), LexSymbol(5), LexSymbol(8)]
+    );
+    assert_eq!(
+        forward.imported_nominal_types,
+        [
+            ((NominalKind::Struct, LexSymbol(9)), TypeId(19)),
+            ((NominalKind::Enum, LexSymbol(2)), TypeId(12)),
+            ((NominalKind::Interface, LexSymbol(7)), TypeId(17)),
+        ]
+    );
+    assert_eq!(
+        forward.ambiguous_imported_nominal_types,
+        [
+            (NominalKind::Struct, LexSymbol(9)),
+            (NominalKind::Enum, LexSymbol(2)),
+            (NominalKind::Interface, LexSymbol(7)),
+        ]
+    );
+    assert_eq!(
+        forward
+            .conversion_rows
+            .iter()
+            .map(|row| (row.destination, row.source, row.span.start))
+            .collect::<Vec<_>>(),
+        [
+            (TypeId(8), TypeId(5), 2),
+            (TypeId(8), TypeId(5), 20),
+            (TypeId(9), TypeId(4), 10),
+        ]
+    );
+    assert_eq!(
+        forward.module_bindings,
+        [(DefId(12), LexSymbol(7)), (DefId(80), LexSymbol(2))]
+    );
+
     let interface = &forward.file_interfaces[0].1;
+    assert_eq!(
+        interface
+            .eligibility_contracts
+            .iter()
+            .map(|(member, _)| *member)
+            .collect::<Vec<_>>(),
+        [LexSymbol(20), LexSymbol(21)]
+    );
+    assert_eq!(
+        interface
+            .device_contracts
+            .iter()
+            .map(|(member, _)| *member)
+            .collect::<Vec<_>>(),
+        [LexSymbol(20), LexSymbol(21)]
+    );
+    assert_eq!(
+        interface
+            .exports
+            .iter()
+            .map(|(member, _)| *member)
+            .collect::<Vec<_>>(),
+        [LexSymbol(20), LexSymbol(21), LexSymbol(22), LexSymbol(23)]
+    );
+    assert_eq!(
+        interface
+            .unavailable
+            .iter()
+            .map(|(member, _)| *member)
+            .collect::<Vec<_>>(),
+        [LexSymbol(20), LexSymbol(21)]
+    );
+    assert_eq!(
+        interface
+            .const_values
+            .iter()
+            .map(|(member, _)| *member)
+            .collect::<Vec<_>>(),
+        [LexSymbol(50), LexSymbol(51)]
+    );
+    assert_eq!(interface.const_members, [LexSymbol(50), LexSymbol(51)]);
+    assert_eq!(
+        interface.canonical_exports.to_vec(),
+        [
+            (LexSymbol(60), LexSymbol(20)),
+            (LexSymbol(61), LexSymbol(21))
+        ]
+    );
     let FileExportSnapshot::Struct {
         type_params,
         fields,
@@ -1766,4 +1871,58 @@ fn ordinary_eligibility_contract_survives_resolver_snapshot() {
         EligibilityProofWire::ScalarF32V1
     );
     assert!(roundtrip.file_interfaces[0].1.device_contracts.is_empty());
+}
+
+#[test]
+fn imported_constant_text_payloads_are_interned_raw() {
+    use crate::file_interface::{
+        FileExport, FileExportKind, FileInterface, InterfaceConstValue, InterfaceTypeSnapshot,
+    };
+    use crate::types::{Primitive, TypeTable};
+    use radix_lexer::Interner;
+    use std::collections::BTreeMap;
+
+    let namespace = "constantia";
+    let member = "LABEL";
+    let payload = "½ x² …";
+    let interfaces = BTreeMap::from([(
+        namespace.to_owned(),
+        FileInterface {
+            identity: None,
+            exports: BTreeMap::from([(
+                member.to_owned(),
+                FileExport {
+                    name: member.to_owned(),
+                    kind: FileExportKind::Const(
+                        InterfaceTypeSnapshot::Primitive(Primitive::Textus),
+                        Some(InterfaceConstValue::Text(payload.to_owned())),
+                    ),
+                },
+            )]),
+            unavailable: BTreeMap::new(),
+            routes: BTreeMap::new(),
+        },
+    )]);
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let mut resolver = Resolver::new();
+
+    resolver
+        .set_file_interfaces_from_snapshots(&interfaces, &mut interner, &mut types)
+        .expect("text constant interface installs");
+
+    let symbol = interner
+        .lookup(payload)
+        .expect("raw imported payload is interned");
+    assert_eq!(interner.resolve(symbol), payload);
+    assert!(
+        interner.lookup("1⁄2 x2 ...").is_none(),
+        "payload must not be identifier-normalized"
+    );
+    let namespace_symbol = interner.intern(namespace);
+    let member_symbol = interner.intern(member);
+    assert_eq!(
+        resolver.namespace_file_const_value_canonical(namespace_symbol, member_symbol),
+        Some(&InterfaceConstValue::Text(payload.to_owned()))
+    );
 }

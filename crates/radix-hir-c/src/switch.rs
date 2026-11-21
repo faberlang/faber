@@ -24,7 +24,7 @@
 
 use crate::Emitter;
 use crate::Local;
-use crate::error::unsupported;
+use crate::error::{not_yet, unsupported};
 use crate::expr::{Operand, Value};
 use crate::ty::Ty;
 use handroll::FxHashSet;
@@ -105,9 +105,9 @@ impl Emitter<'_> {
             let ty = match operand.value {
                 Value::Int => Ty::Int,
                 Value::Text => Ty::Text,
-                Value::Valor => return Err(unsupported("switch over a valor value")),
-                Value::Regex => return Err(unsupported("switch over a regex value")),
-                Value::Match => return Err(unsupported("switch over a regex match value")),
+                Value::Valor => return Err(not_yet("switch over a valor value")),
+                Value::Regex => return Err(not_yet("switch over a regex value")),
+                Value::Match => return Err(not_yet("switch over a regex match value")),
                 Value::Truth => Ty::Bool,
                 Value::Float => Ty::Float,
                 Value::Float32 => Ty::Float32,
@@ -116,19 +116,23 @@ impl Emitter<'_> {
                 Value::Set(elem) => Ty::Set(elem),
                 Value::Map(k, v) => Ty::Map(k, v),
                 Value::Genus(def_id) => Ty::Genus(def_id),
-                Value::Record(_) => return Err(unsupported("switch over a structural record")),
+                Value::Record(_) => return Err(not_yet("switch over a structural record")),
                 Value::Opt(inner) => Ty::Opt(inner),
                 Value::Tensor(_) => {
-                    return Err(unsupported("switch over a tensor value"));
+                    return Err(not_yet("switch over a tensor value"));
                 }
                 Value::Vector(_, _) => {
-                    return Err(unsupported("switch over a vector value"));
+                    return Err(not_yet("switch over a vector value"));
+                }
+                Value::Matrix(_, _, _) => {
+                    return Err(not_yet("switch over a matrix value"));
                 }
                 Value::Exact | Value::Void | Value::None => {
                     return Err(unsupported("switch over a value with no class"));
                 }
+                Value::Inf => return Err(not_yet("switch over an inf value")),
                 Value::Func(_) => {
-                    return Err(unsupported("switch over a function value"));
+                    return Err(not_yet("switch over a function value"));
                 }
             };
             let value = operand.value;
@@ -330,7 +334,7 @@ impl Emitter<'_> {
                     };
                     self.pattern(subject, alternative, &mut inner)?;
                     if !inner.binds.is_empty() {
-                        return Err(unsupported("alternative pattern that binds a name"));
+                        return Err(not_yet("alternative pattern that binds a name"));
                     }
                     // An alternative that matches everything makes the whole
                     // pattern match everything.
@@ -345,7 +349,7 @@ impl Emitter<'_> {
             HirPattern::Variant(def_id, parts) => {
                 self.variant_pattern(subject, *def_id, parts, arm)
             }
-            HirPattern::TypeTest { .. } => Err(unsupported("type-test pattern")),
+            HirPattern::TypeTest { .. } => Err(not_yet("type-test pattern")),
         }
     }
 
@@ -456,7 +460,7 @@ impl Emitter<'_> {
                     ty: field.ty,
                     text: format!("{}->{}", subject.name, field.c_name),
                 }),
-                _ => return Err(unsupported("nested pattern inside a variant pattern")),
+                _ => return Err(not_yet("nested pattern inside a variant pattern")),
             }
         }
         Ok(())

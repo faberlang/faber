@@ -361,6 +361,12 @@ impl super::FaberCodegen<'_> {
                 self.write_expr_prec(lhs, lhs_prec, names, surface, writer);
                 writer.write(" ");
                 writer.write(&self.binop_to_faber(*op, surface));
+                // An authored `coalesce each` keeps its modifier.
+                if *op == radix_hir::HirBinOp::Coalesce && self.coalesce_each_ids.contains(&expr.id)
+                {
+                    writer.write(" ");
+                    writer.write(surface.contextual_keyword("singula"));
+                }
                 writer.write(" ");
                 self.write_expr_prec(rhs, op_prec, names, surface, writer);
             }
@@ -720,7 +726,14 @@ impl super::FaberCodegen<'_> {
                         self.write_stmts(body_stmts, names, surface, writer);
                         self.write_block_end_trivia(block, writer);
                     });
-                    writer.write("} ");
+                    writer.write("}");
+                    if self.trivia.for_continuation(cond.id).is_some() {
+                        writer.newline();
+                        writer.newline();
+                        self.write_hir_continuation_trivia(cond.id, writer);
+                    } else {
+                        writer.write(" ");
+                    }
                     writer.write(surface.contextual_keyword("dum"));
                     writer.write(" ");
                     self.write_expr(cond, names, surface, writer);
@@ -1206,8 +1219,9 @@ impl super::FaberCodegen<'_> {
                 // Rejected up front by `reject_unsupported_legacy_hir`; if a
                 // caller bypasses that gate, fail closed through the recorded
                 // emission error instead of emitting bad source.
+                // Error, not a refusal: retired legacy cede HIR must never reach codegen.
                 let placeholder = self.record_type_emission_error(CodegenError {
-                    message: "cannot emit legacy context-dependent cede HIR".to_owned(),
+                    message: "cannot emit legacy context-dependent cede HIR".into(),
                     args: vec![DiagnosticArg::new(
                         "issue",
                         "legacy_cede_reached_faber_codegen",
@@ -1425,6 +1439,11 @@ impl super::FaberCodegen<'_> {
                 if let Some(identity) = identity {
                     writer.write(" ");
                     writer.write(surface.contextual_keyword("vel"));
+                    // A grouped extremum's fill was authored as `coalesce each`.
+                    if self.coalesce_each_ids.contains(&expr.id) {
+                        writer.write(" ");
+                        writer.write(surface.contextual_keyword("singula"));
+                    }
                     writer.write(" ");
                     self.write_expr(identity, names, surface, writer);
                 }
@@ -1937,6 +1956,14 @@ impl super::FaberCodegen<'_> {
             // `dum cond` is rejected on re-parse (PARSE020 `fac_cape_after_dum`).
             writer.write("}");
             writer.newline();
+            if self
+                .trivia
+                .for_continuation_def(catch.binding_def_id)
+                .is_some()
+            {
+                writer.newline();
+                self.write_cape_continuation_trivia(catch, writer);
+            }
             writer.write(surface.keyword(TokenKind::Cape));
             writer.write(" ");
             self.write_cape_block_named(
@@ -1946,7 +1973,13 @@ impl super::FaberCodegen<'_> {
                 surface,
                 writer,
             );
-            writer.write(" ");
+            if self.trivia.for_continuation(cond.id).is_some() {
+                writer.newline();
+                writer.newline();
+                self.write_hir_continuation_trivia(cond.id, writer);
+            } else {
+                writer.write(" ");
+            }
             writer.write(surface.contextual_keyword("dum"));
             writer.write(" ");
             self.write_expr(cond, names, surface, writer);
@@ -1961,7 +1994,17 @@ impl super::FaberCodegen<'_> {
             && self.accepts_attached_cape(expr)
         {
             self.write_expr(expr, names, surface, writer);
-            writer.write(" ");
+            if self
+                .trivia
+                .for_continuation_def(catch.binding_def_id)
+                .is_some()
+            {
+                writer.newline();
+                writer.newline();
+                self.write_cape_continuation_trivia(catch, writer);
+            } else {
+                writer.write(" ");
+            }
             writer.write(surface.keyword(TokenKind::Cape));
             writer.write(" ");
             self.write_cape_block_named(
@@ -1998,6 +2041,14 @@ impl super::FaberCodegen<'_> {
         });
         writer.write("}");
         writer.newline();
+        if self
+            .trivia
+            .for_continuation_def(catch.binding_def_id)
+            .is_some()
+        {
+            writer.newline();
+            self.write_cape_continuation_trivia(catch, writer);
+        }
         writer.write(surface.keyword(TokenKind::Cape));
         writer.write(" ");
         self.write_cape_block_named(
@@ -2381,14 +2432,30 @@ impl super::FaberCodegen<'_> {
     ) -> Option<(&'e HirExpression, radix_hir::HirAxisSugar)> {
         let sugar = self.axis_sugar.get(&expr.id)?.clone();
         let reduction = match sugar.method {
-            radix_hir::HirAxisMethod::Mean => {
-                let radix_hir::HirExpressionKind::Binary(radix_hir::HirBinOp::Div, numerator, _) =
-                    &expr.kind
-                else {
-                    return None;
-                };
-                strip_conversion_wrappers(numerator)
-            }
+            radix_hir::HirAxisMethod::Mean => match &expr.kind {
+                radix_hir::HirExpressionKind::Binary(
+                    radix_hir::HirBinOp::Div
+                    | radix_hir::HirBinOp::HadamardDiv
+                    | radix_hir::HirBinOp::TrueDiv,
+                    numerator,
+                    _,
+                ) => strip_conversion_wrappers(numerator),
+                radix_hir::HirExpressionKind::Block(block) => {
+                    let tail = block.expr.as_deref()?;
+                    let radix_hir::HirExpressionKind::Binary(
+                        radix_hir::HirBinOp::Div
+                        | radix_hir::HirBinOp::HadamardDiv
+                        | radix_hir::HirBinOp::TrueDiv,
+                        numerator,
+                        _,
+                    ) = &strip_conversion_wrappers(tail).kind
+                    else {
+                        return None;
+                    };
+                    strip_conversion_wrappers(numerator)
+                }
+                _ => return None,
+            },
             radix_hir::HirAxisMethod::Sum
             | radix_hir::HirAxisMethod::Max
             | radix_hir::HirAxisMethod::Min => expr,
@@ -2396,6 +2463,24 @@ impl super::FaberCodegen<'_> {
         let radix_hir::HirExpressionKind::Reduction { source, .. } = &reduction.kind else {
             return None;
         };
+        // A runtime mean binds an arbitrary receiver once so its sum and grouped
+        // count cannot repeat an effectful call. Inline that compiler-created
+        // local for presentation, restoring the authored `receiver.mean(axis n)`.
+        if let (
+            radix_hir::HirExpressionKind::Block(block),
+            radix_hir::HirExpressionKind::Path(def_id),
+        ) = (&expr.kind, &source.kind)
+            && let Some(radix_hir::HirStatement {
+                kind: radix_hir::HirStatementKind::Local(local),
+                ..
+            }) = block
+                .statements
+                .iter()
+                .find(|statement| matches!(&statement.kind, radix_hir::HirStatementKind::Local(local) if local.def_id == *def_id))
+            && let Some(receiver) = local.init.as_ref()
+        {
+            return Some((receiver, sugar));
+        }
         Some((source, sugar))
     }
 
@@ -2418,8 +2503,8 @@ impl super::FaberCodegen<'_> {
         let canonical = match sugar.method {
             radix_hir::HirAxisMethod::Sum => "summa",
             radix_hir::HirAxisMethod::Mean => "media",
-            radix_hir::HirAxisMethod::Max => "maximus",
-            radix_hir::HirAxisMethod::Min => "minimus",
+            radix_hir::HirAxisMethod::Max => "maxima",
+            radix_hir::HirAxisMethod::Min => "minima",
         };
         writer.write(
             &surface

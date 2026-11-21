@@ -286,10 +286,29 @@ fn select_needs_a_boolean_mask_and_same_shape_branches() {
 
 // --- vel ----------------------------------------------------------------------
 
+/// Ruling 2026-11-16: a plain `vel` acts on the whole tensor, which is never nihil.
 #[test]
-fn fallback_on_a_tensor_with_non_nullable_elements_is_an_error() {
+fn plain_vel_on_a_tensor_is_an_error() {
     rejects(
-        "functio f(tensor<f32, [2, 2]> a, tensor<f32, [2, 2]> b) → tensor<f32, [2, 2]> { redde a vel b }",
+        "functio f(tensor<numerus ∪ nihil, [2]> a) → tensor<numerus, [2]> { redde a vel 0 }",
+        SemanticErrorKind::TypeMismatch,
+        "tensor_coalesce_requires_each",
+        &[],
+    );
+}
+
+/// `vel singula v` fills each nihil cell with one value of the cell's type.
+#[test]
+fn vel_singula_fills_each_nihil_cell() {
+    accepts(
+        "functio f(tensor<numerus ∪ nihil, [2]> a) → tensor<numerus, [2]> { redde a vel singula 0 }",
+    );
+}
+
+#[test]
+fn vel_singula_on_a_tensor_with_non_nullable_elements_is_an_error() {
+    rejects(
+        "functio f(tensor<f32, [2, 2]> a) → tensor<f32, [2, 2]> { redde a vel singula 0.0 }",
         SemanticErrorKind::TypeMismatch,
         "tensor_coalesce_element_nullable_required",
         &[],
@@ -297,9 +316,19 @@ fn fallback_on_a_tensor_with_non_nullable_elements_is_an_error() {
 }
 
 #[test]
+fn vel_singula_needs_a_tensor() {
+    rejects(
+        "functio f(f32 ∪ nihil a) → f32 { redde a vel singula 0.0 }",
+        SemanticErrorKind::TypeMismatch,
+        "coalesce_each_requires_tensor",
+        &[],
+    );
+}
+
+#[test]
 fn fallback_type_must_match_the_element() {
     rejects(
-        "functio f(tensor<numerus ∪ nihil, [2]> a) → tensor<numerus, [2]> { redde a vel \"x\" }",
+        "functio f(tensor<numerus ∪ nihil, [2]> a) → tensor<numerus, [2]> { redde a vel singula \"x\" }",
         SemanticErrorKind::TypeMismatch,
         "coalesce_fallback_type_mismatch",
         &[],

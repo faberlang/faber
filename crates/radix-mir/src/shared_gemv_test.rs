@@ -55,3 +55,11 @@ fn shared_gemv_rejects_zero_overflow_and_written_operand_aliases() {
     bad.products.truncate(1);
     assert!(!bad.is_valid());
 }
+
+#[test]
+fn shared_gemv_target_row_tiles_are_checked_and_keep_buffer_boundaries() {
+    let p = plan();
+    assert_eq!(p.tiles_for_rows(4), Some(4));
+    assert_eq!(p.tiles_for_rows(2), Some(7));
+    assert_eq!(p.tiles_for_rows(0), None);
+}

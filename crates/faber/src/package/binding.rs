@@ -553,11 +553,13 @@ fn prove_rust_bindings(
         return Ok(());
     }
     if target != "rust" {
-        return Err(vec![diagnostic(
-            binding_path,
-            format!("binding contract probes are not supported for target `{target}`"),
-            "binding_probe_target_unsupported",
-        )]);
+        return Err(vec![
+            crate::package_not_yet(format!(
+                "binding contract probes are not supported for target `{target}`"
+            ))
+            .with_file(binding_path.display().to_string())
+            .with_arg("issue", "binding_probe_target_unsupported"),
+        ]);
     }
 
     let by_key = declarations

@@ -140,19 +140,24 @@ impl Validator<'_, '_> {
                 let lhs_ty = self.validate_operand(scope, lhs, value.span);
                 let rhs_ty = self.validate_operand(scope, rhs, value.span);
                 match op {
-                    MirBinOp::Add | MirBinOp::Sub | MirBinOp::Mul | MirBinOp::Div => {
+                    MirBinOp::Add
+                    | MirBinOp::Sub
+                    | MirBinOp::Mul
+                    | MirBinOp::Div
+                    | MirBinOp::DivWord(_) => {
+                        let op = (*op).without_word_route();
                         if let Some(ty) = lhs_ty
-                            && !self.is_arithmetic_operand_type(*op, ty)
+                            && !self.is_arithmetic_operand_type(op, ty)
                         {
                             self.error(value.span, "binary arithmetic lhs is not numeric");
                         }
                         if let Some(ty) = rhs_ty
-                            && !self.is_arithmetic_operand_type(*op, ty)
+                            && !self.is_arithmetic_operand_type(op, ty)
                         {
                             self.error(value.span, "binary arithmetic rhs is not numeric");
                         }
                     }
-                    MirBinOp::Mod => {
+                    MirBinOp::Mod | MirBinOp::ModWord(_) => {
                         if let Some(ty) = lhs_ty
                             && !self.is_numeric_integral_type(ty)
                             && !self.is_float_type(ty)
@@ -846,16 +851,10 @@ impl Validator<'_, '_> {
             if types.index_equals(*expected_dim, *actual_dim) {
                 continue;
             }
-            let (parameter, formal_axis, element) = match types.get_index(*expected_dim) {
-                IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
-                    parameter,
-                    axis: formal_axis,
-                }) => (*parameter, *formal_axis, false),
-                IndexExpr::Runtime(RuntimeExtentId::FunctionParameterElementAxis {
-                    parameter,
-                    axis: formal_axis,
-                }) => (*parameter, *formal_axis, true),
-                _ => return false,
+            let Some((parameter, formal_axis, element, derived)) =
+                formal_axis_of(types, *expected_dim)
+            else {
+                return false;
             };
             // The formal names this argument's own axis only when both are the same kind of
             // carrier: a list's element axis for a list argument, a tensor axis for a tensor.
@@ -871,7 +870,7 @@ impl Validator<'_, '_> {
             else {
                 return false;
             };
-            if !types.index_equals(carrier, *actual_dim) {
+            if !derived && !types.index_equals(carrier, *actual_dim) {
                 return false;
             }
             wildcard = true;
@@ -1019,7 +1018,8 @@ impl Validator<'_, '_> {
         args: &[MirOperand],
         shape_check: Option<&MirRuntimeCall>,
     ) -> bool {
-        let (Some(destination), Some(expected), Some(_)) = (destination, expected, shape_check)
+        let (Some(destination), Some(expected), Some(shape_check)) =
+            (destination, expected, shape_check)
         else {
             return false;
         };
@@ -1028,6 +1028,25 @@ impl Validator<'_, '_> {
             return false;
         };
         let types = self.context.types.as_table();
+        if let (
+            Type::Applied(expected_base, expected_args),
+            Type::Applied(actual_base, actual_args),
+        ) = (
+            types.get(expected.semantic_id()),
+            types.get(actual.semantic_id()),
+        ) {
+            let MirIntrinsic::TensorShapeCheck(check) = &shape_check.intrinsic else {
+                return false;
+            };
+            return Self::applied_destination_matches_shape_check(
+                types,
+                *expected_base,
+                expected_args,
+                *actual_base,
+                actual_args,
+                check,
+            );
+        }
         let (Some((element, expected_dims)), Some((actual_element, actual_dims))) = (
             tensor_type_dims(types, expected.semantic_id()),
             tensor_type_dims(types, actual.semantic_id()),
@@ -1064,7 +1083,7 @@ impl Validator<'_, '_> {
                     expected,
                     carrier_ty,
                     *parameter,
-                    shape_check,
+                    Some(shape_check),
                 )
             {
                 return false;
@@ -1072,6 +1091,79 @@ impl Validator<'_, '_> {
             mapped_runtime_axis = true;
         }
         mapped_runtime_axis
+    }
+
+    /// Compare generic aggregate applications whose runtime size arguments are
+    /// tied to explicit call-boundary checks. The check must connect each
+    /// differing formal tensor axis to that size parameter's scalar witness.
+    fn applied_destination_matches_shape_check(
+        types: &TypeTable,
+        expected_base: TypeId,
+        expected_args: &[radix_types::AppliedArg],
+        actual_base: TypeId,
+        actual_args: &[radix_types::AppliedArg],
+        check: &crate::MirShapeCheck,
+    ) -> bool {
+        if !types.equals(expected_base, actual_base) || expected_args.len() != actual_args.len() {
+            return false;
+        }
+        let mut authorized = false;
+        for (ordinal, (expected, actual)) in expected_args.iter().zip(actual_args).enumerate() {
+            match (expected, actual) {
+                (
+                    radix_types::AppliedArg::Type(expected),
+                    radix_types::AppliedArg::Type(actual),
+                ) => {
+                    if !types.equals(*expected, *actual) {
+                        return false;
+                    }
+                }
+                (
+                    radix_types::AppliedArg::Size(expected),
+                    radix_types::AppliedArg::Size(actual),
+                ) => {
+                    if types.index_equals(*expected, *actual) {
+                        continue;
+                    }
+                    let IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
+                        parameter,
+                        axis,
+                    }) = types.get_index(*expected)
+                    else {
+                        return false;
+                    };
+                    if !index_has_runtime_extent(types, *actual) {
+                        return false;
+                    }
+                    let Ok(ordinal) = u32::try_from(ordinal) else {
+                        return false;
+                    };
+                    let Some(binding) = check
+                        .size_bindings
+                        .iter()
+                        .find(|binding| binding.parameter == ordinal)
+                    else {
+                        return false;
+                    };
+                    let carrier = MirShapeExpr::TensorAxis {
+                        argument: *parameter,
+                        axis: *axis,
+                    };
+                    let connected = check.relations.iter().any(|relation| {
+                        (check.proves_equal(&relation.left, &carrier)
+                            && check.proves_equal(&relation.right, &binding.witness))
+                            || (check.proves_equal(&relation.right, &carrier)
+                                && check.proves_equal(&relation.left, &binding.witness))
+                    });
+                    if !connected {
+                        return false;
+                    }
+                    authorized = true;
+                }
+                _ => return false,
+            }
+        }
+        authorized
     }
 
     /// Make `actual` a witness for the generic parameters of `expected`.
@@ -1285,6 +1377,32 @@ fn shape_expr_uses_witness(expression: &MirShapeExpr, witness: &MirShapeExpr) ->
         }
 }
 
+/// The formal axis a callee's parameter dimension is built on, and whether it is derived.
+///
+/// A bare `FunctionParameterAxis` (or element axis) is the axis itself. An affine offset or exact
+/// division over one (`N + 2`, `D / 2`) is derived from it: the callee's entry check relates the
+/// argument's extent to the formal axis, so the call site holds no static extent to compare.
+/// Returns `(parameter, axis, element, derived)`; any other term has no formal axis.
+fn formal_axis_of(types: &TypeTable, index: IndexId) -> Option<(u32, u32, bool, bool)> {
+    match types.get_index(index) {
+        IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis { parameter, axis }) => {
+            Some((*parameter, *axis, false, false))
+        }
+        IndexExpr::Runtime(RuntimeExtentId::FunctionParameterElementAxis { parameter, axis }) => {
+            Some((*parameter, *axis, true, false))
+        }
+        IndexExpr::Affine { base, .. } => {
+            let (parameter, axis, element, _) = formal_axis_of(types, *base)?;
+            Some((parameter, axis, element, true))
+        }
+        IndexExpr::Divide { numerator, divisor } if *divisor != 0 => {
+            let (parameter, axis, element, _) = formal_axis_of(types, *numerator)?;
+            Some((parameter, axis, element, true))
+        }
+        _ => None,
+    }
+}
+
 /// Whether an index is transitively built on a runtime extent: affine offsets
 /// and divisions are peeled until a leaf is reached. The walk is bounded by
 /// the table's index count, so even a cyclic index terminates as non-runtime.
@@ -1452,6 +1570,18 @@ fn spell_index_at_precedence(
     match types.get_index(id) {
         IndexExpr::Literal(n) => (n.to_string(), 3),
         IndexExpr::Runtime(source) => (format!("<runtime:{source:?}>"), 3),
+        IndexExpr::LengthRange {
+            min,
+            max,
+            inclusive,
+        } => {
+            let glyph = if *inclusive { "…" } else { "‥" };
+            let high = max.map_or_else(
+                || "∞".to_owned(),
+                |value| (if *inclusive { value } else { value + 1 }).to_string(),
+            );
+            (format!("{min} {glyph} {high}"), 3)
+        }
         IndexExpr::Affine { base, offset } => {
             let (base, _) = spell_index_at_precedence(types, *base, depth + 1, 1);
             let text = match (*offset).cmp(&0) {

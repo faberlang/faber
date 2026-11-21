@@ -11,7 +11,7 @@
 //! Runtime paths resolve from the build checkout when it still stands beside
 //! the binary (`CARGO_MANIFEST_DIR/../..`, baked at compile time, so a worktree
 //! serves its own runtimes) and from the embedded runtime cache otherwise —
-//! the same preference the LLVM host builder applies to its support sources.
+//! the same preference the other native builders apply to their support sources.
 //! These are the recipes the corpus suites run on (the reference, product and
 //! simulation suites carry no recipe tables of their own). `clif` additionally needs
 //! `scripta/clif-link` and `runtime/clif`, which are not embedded: away from a
@@ -26,6 +26,7 @@
 
 use super::SuiteTarget;
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// The invocation-scoped standard target set: every target the harness can
@@ -38,7 +39,6 @@ pub(super) const STANDARD_TARGETS: &[&str] = &[
     "ts",
     "python",
     "wasm",
-    "llvm",
     "clif",
     "sexp",
     "c",
@@ -110,7 +110,6 @@ pub(super) fn default_recipe_in(
         },
         "python" => Ok(Some(python_recipe())),
         "wasm" => Ok(Some(wasm_recipe())),
-        "llvm" => Ok(Some(llvm_recipe())),
         "sexp" => Ok(Some(sexp_recipe())),
         "roundtrip" => Ok(Some(shell(None).with_mode("roundtrip"))),
         "mir" => Ok(Some(shell(None).with_mode("mir"))),
@@ -119,11 +118,51 @@ pub(super) fn default_recipe_in(
     }
 }
 
+/// Return a named refusal when an external target runtime is not on PATH.
+pub(super) fn require_runtime_tool(runtime_tool: &str) -> Result<(), String> {
+    require_runtime_tool_in(runtime_tool, std::env::var_os("PATH").as_deref())
+}
+
+/// PATH-injected form used by the loader and its missing-tool regression test.
+pub(super) fn require_runtime_tool_in(
+    runtime_tool: &str,
+    path: Option<&OsStr>,
+) -> Result<(), String> {
+    let found = path
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .map(|directory| directory.join(runtime_tool))
+        .any(|candidate| {
+            if !candidate.is_file() {
+                return false;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                candidate
+                    .metadata()
+                    .is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
+            }
+            #[cfg(not(unix))]
+            {
+                true
+            }
+        });
+    if found {
+        Ok(())
+    } else {
+        Err(format!(
+            "{runtime_tool} runtime unavailable: required executable `{runtime_tool}` was not found on PATH"
+        ))
+    }
+}
+
 /// An empty recipe shell carrying only its runtime; per-target constructors
 /// fill the rest.
 fn shell(runtime: Option<PathBuf>) -> SuiteTarget {
     SuiteTarget {
         runtime,
+        runtime_tool: None,
         mode: None,
         emit: None,
         extension: None,
@@ -243,6 +282,7 @@ fn c_recipe(runtime: PathBuf) -> SuiteTarget {
         "-Wextra",
         "-Werror",
         "-Wno-unused-variable",
+        "-pthread",
         "-fsanitize=undefined,address",
         "-fno-sanitize-recover=all",
         "-I",
@@ -296,24 +336,14 @@ fn python_recipe() -> SuiteTarget {
     recipe
 }
 
-/// WebAssembly: build only (`wat2wasm`), never run — the full suite's shape.
+/// WebAssembly: assemble WAT and invoke the exported Faber entry through wasmtime.
 fn wasm_recipe() -> SuiteTarget {
-    let mut recipe = shell(None).with_mode("build");
+    let mut recipe = shell(None);
+    recipe.runtime_tool = Some("wasmtime".to_owned());
     recipe.emit = Some("wasm-text".to_owned());
     recipe.extension = Some("wat".to_owned());
     recipe.build = args(&["wat2wasm", "{source}", "-o", "{artifact}"]);
-    recipe
-}
-
-/// LLVM: the product build (`faber build -t llvm-host`) emits, verifies and
-/// links one native program per input and prints it; the lane runs that
-/// program. No hand-written emit-and-link recipe.
-fn llvm_recipe() -> SuiteTarget {
-    let mut recipe = shell(None);
-    recipe.emit = Some("llvm-host".to_owned());
-    recipe.extension = Some("ll".to_owned());
-    recipe.product = true;
-    recipe.run = args(&["{artifact}"]);
+    recipe.run = args(&["wasmtime", "run", "--invoke", "incipit", "{artifact}"]);
     recipe
 }
 

@@ -20,7 +20,7 @@
 #    point of f64 is the exact result; A2's f64 diagnostic twin is
 #    bit-exact against A2's independent f64 reference).
 #  * Routes: `--device cpu` (multi-threaded, the correctness route),
-#    `--device reference` (the interpreter, small grids), `--device cuda`
+#    `--device interpreter` (the interpreter, small grids), `--device cuda`
 #    (scale; f64 needs a datacenter GPU). Metal and WGSL have no f64.
 #  * Native CPU lanes need scalar kernel bodies (GAPS.md has each gap and
 #    its probe): no `vector` or class value constructed in a kernel (GF2), no
@@ -944,7 +944,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                 let f64 hd01 ← rot ≡ 0.0 ✓ cur_h[[dr0, dc1]] ✗ base_h[[dr0, dc1]]
                 let f64 hd10 ← rot ≡ 0.0 ✓ cur_h[[dr1, dc0]] ✗ base_h[[dr1, dc0]]
                 let f64 hd11 ← rot ≡ 0.0 ✓ cur_h[[dr1, dc1]] ✗ base_h[[dr1, dc1]]
-                interp ← (hd00 ≥ h_dry and hd01 ≥ h_dry and hd10 ≥ h_dry and hd11 ≥ h_dry) ✓ 1.0 ✗ 0.0
+                interp ← hd00 ≥ h_dry and hd01 ≥ h_dry and hd10 ≥ h_dry and hd11 ≥ h_dry ✓ 1.0 ✗ 0.0
                 if hd00 ≺ h_dry {
                     if hd01 ≥ h_dry {
                         fc ← dc1
@@ -1201,10 +1201,11 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                 let f64 efy ← -rad * (al_z * cnx - al_x * cnz)
                 let f64 efz ← -rad * (al_x * cny - al_y * cnx)
                 let f64 euler ← h0 ≥ h_dry ✓ h0 ✗ 0.0
-                mut f64 hn ← a0 * base_h[[fr, fc]] + a1 * (h0 + dt * mass[[i, j]] / cell_area)
-                let f64 r_x ← rx[[i, j]] + euler * efx * cell_area
-                let f64 r_y ← ry[[i, j]] + euler * efy * cell_area
-                let f64 r_z ← rz[[i, j]] + euler * efz * cell_area
+                # Copy the selected donor's update, including its own RHS.
+                mut f64 hn ← a0 * base_h[[fr, fc]] + a1 * (h0 + dt * mass[[fr, fc]] / cell_area)
+                let f64 r_x ← rx[[fr, fc]] + euler * efx * cell_area
+                let f64 r_y ← ry[[fr, fc]] + euler * efy * cell_area
+                let f64 r_z ← rz[[fr, fc]] + euler * efz * cell_area
                 mut f64 qxn ← a0 * base_qx[[fr, fc]] + a1 * (cur_qx[[fr, fc]] + dt * r_x / cell_area)
                 mut f64 qyn ← a0 * base_qy[[fr, fc]] + a1 * (cur_qy[[fr, fc]] + dt * r_y / cell_area)
                 mut f64 qzn ← a0 * base_qz[[fr, fc]] + a1 * (cur_qz[[fr, fc]] + dt * r_z / cell_area)
@@ -1323,7 +1324,7 @@ kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock,
             let f64 hd01 ← cur_h[[dr0, dc1]]
             let f64 hd10 ← cur_h[[dr1, dc0]]
             let f64 hd11 ← cur_h[[dr1, dc1]]
-            interp ← (hd00 ≥ h_dry and hd01 ≥ h_dry and hd10 ≥ h_dry and hd11 ≥ h_dry) ✓ 1.0 ✗ 0.0
+            interp ← hd00 ≥ h_dry and hd01 ≥ h_dry and hd10 ≥ h_dry and hd11 ≥ h_dry ✓ 1.0 ✗ 0.0
             # the fallback copies the FIRST WET donor (all dry -> the
             # corner), the same branch combine's fills take
             if hd00 ≺ h_dry {
@@ -1372,10 +1373,7 @@ kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock,
             let f64 o3 ← om_x * a3x + om_y * a3y + om_z * a3z
             let f64 i3d ← ix * a3x + iy * a3y + iz * a3z
             let f64 d3 ← c2 * (om2 - o3 * o3 - (i2 - i3d * i3d))
-            bed[[i, j]] ← (1.0 - wx) * (1.0 - wy) * (bed_static[[dr0, dc0]] + d0)
-                + wx * (1.0 - wy) * (bed_static[[dr0, dc1]] + d1)
-                + (1.0 - wx) * wy * (bed_static[[dr1, dc0]] + d2)
-                + wx * wy * (bed_static[[dr1, dc1]] + d3)
+            bed[[i, j]] ← (1.0 - wx) * (1.0 - wy) * (bed_static[[dr0, dc0]] + d0) + wx * (1.0 - wy) * (bed_static[[dr0, dc1]] + d1) + (1.0 - wx) * wy * (bed_static[[dr1, dc0]] + d2) + wx * wy * (bed_static[[dr1, dc1]] + d3)
         }
         else {
             if kind[[i, j]] ≡ 1 {

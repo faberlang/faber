@@ -58,8 +58,7 @@ pub enum FaberCliTarget {
     /// Novelty Odin program (default-off `hir-odin` feature).
     #[value(name = "odin")]
     HirOdin,
-    /// C source emission through the HIR backend. The `hir-c` feature is enabled by default in
-    /// this package; an explicitly reduced-feature binary can still lack it.
+    /// C source emission through the HIR backend (default-off `hir-c` feature).
     #[value(name = "c")]
     HirC,
 
@@ -101,10 +100,6 @@ pub enum FaberCliTarget {
     #[value(name = "fhir")]
     HirFhir,
 
-    /// Native host executable product target.
-    #[value(name = "llvm-host")]
-    MirLlvmHost,
-
     /// Public Cranelift native object (host triple); `faber build --target clif` links it.
     #[value(name = "clif", alias = "cranelift")]
     MirClif,
@@ -116,9 +111,9 @@ pub enum FaberCliTarget {
     ClifJit,
 
     /// The MIR interpreter's legacy artifact spelling, retained so `build` and `emit` can refuse it
-    /// by name. Source `run` selects interpretation with `--device reference` instead.
-    #[value(name = "runner", hide = true)]
-    Runner,
+    /// by name. Source `run` selects interpretation with `--device interpreter` instead.
+    #[value(name = "interpreter", hide = true)]
+    Interpreter,
 
     /// Legacy source-backed MIR package artifact runtime.
     #[value(name = "scena", hide = true)]
@@ -143,18 +138,18 @@ impl FaberCliTarget {
     }
 
     /// Whether this spelling names an engine that runs in memory and has no build or emit output:
-    /// `clif-jit` (Cranelift, in this process) and the legacy `runner` spelling (the MIR
+    /// `clif-jit` (Cranelift, in this process) and the `interpreter` spelling (the MIR
     /// interpreter). `build` and `emit` refuse both by name; source `run` selects the interpreter
-    /// with `--device reference`.
+    /// with `--device interpreter`.
     pub fn is_in_memory_engine(self) -> bool {
-        matches!(self, Self::ClifJit | Self::Runner)
+        matches!(self, Self::ClifJit | Self::Interpreter)
     }
 
     /// Map this spelling to compiler identity without checking availability or input policy.
     ///
     /// Every spelling maps, including the engine-only ones: `clif-jit`
     /// lowers exactly as `clif` does (the difference is the execution
-    /// route), and `runner` maps onto the MIR interpreter target. Callers
+    /// route), and `interpreter` maps onto the MIR interpreter target. Callers
     /// that produce artifacts must refuse those two spellings first
     /// (`is_in_memory_engine`); the mapping itself does not guard them.
     pub fn to_radix(self) -> Target {
@@ -179,11 +174,10 @@ impl FaberCliTarget {
             FaberCliTarget::MirEvm => Target::MirEvm,
             FaberCliTarget::HirSwift => Target::HirSwift,
             FaberCliTarget::HirFhir => Target::HirFhir,
-            FaberCliTarget::MirLlvmHost => Target::MirLlvmHost,
             FaberCliTarget::MirClif | FaberCliTarget::ClifJit => Target::MirClif,
             // Artifact commands reject engine spellings before this total mapping. Keep the
             // interpreter identity distinct from the compiled Cranelift target above.
-            FaberCliTarget::Runner => Target::MirStepper,
+            FaberCliTarget::Interpreter => Target::MirStepper,
             FaberCliTarget::MirScena => Target::MirScena,
             FaberCliTarget::MirFmir => Target::MirFmir,
             FaberCliTarget::MirFmirBinary => Target::MirFmirBinary,
@@ -220,7 +214,7 @@ pub fn faber_target_row_specs() -> Result<Vec<FaberTargetRowSpec>, String> {
     for variant in FaberCliTarget::value_variants() {
         if matches!(
             variant,
-            FaberCliTarget::MirScena | FaberCliTarget::ClifJit | FaberCliTarget::Runner
+            FaberCliTarget::MirScena | FaberCliTarget::ClifJit | FaberCliTarget::Interpreter
         ) {
             // Execution engines are not additional emit products. A plain run can try JIT and
             // fall back to interpretation before execution; neither deserves a separate emit row.
@@ -273,7 +267,7 @@ fn faber_row_feature(target: Target) -> Result<&'static str, String> {
 /// Each feature returned by the row mapping needs a corresponding `cfg!` arm here, so enabled
 /// product features are not confused with neutral target availability. Missing arms silently
 /// report their rows unavailable; `every_row_feature_is_compiled_in_the_default_test_build`
-/// checks the expected default surface. The set is recomputed, not cached or read from the user's
+/// checks the expected full-targets surface. The set is recomputed, not cached or read from the user's
 /// environment, and an empty set is valid for a build without these features. No host probes occur.
 pub fn compiled_features() -> BTreeSet<&'static str> {
     let mut compiled = BTreeSet::new();

@@ -6,7 +6,7 @@
 //! leaf that issued it. Copying or dropping a carrier does not acquire, close, or reap the resource
 //! named by an id. Dispatch and error classification live in `lib.rs` and `error.rs`.
 //!
-//! The interpreter bridge is `radix-mir-runner/src/routes.rs`; generated Rust uses
+//! The interpreter bridge is `radix-mir-interpreter/src/routes.rs`; generated Rust uses
 //! `runtime/rust/src/leaf.rs`, and native conversations use `runtime/clif/src/sermo.rs`. These
 //! adapters, not this module, choose opener flattening and reply-stream materialization.
 //!

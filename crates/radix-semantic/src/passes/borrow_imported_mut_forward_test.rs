@@ -1,0 +1,187 @@
+//! Imported-call parameter modes must count a forwarded `mut` tensor as use.
+//!
+//! Cover file namespaces, package namespaces, and selective member imports for
+//! both imported kernels and ordinary functions. A non-`mut` contract remains
+//! a read and must retain WARN008.
+
+use crate::file_interface::{
+    FileExport, FileExportKind, FileInterface, InterfaceBodyChannel, InterfaceCallable,
+    InterfaceDeviceContract, InterfaceDeviceRole, InterfaceDeviceVisibility,
+    InterfaceIndexSnapshot, InterfaceParam, InterfaceTypeSnapshot,
+};
+use crate::passes::visibility_annotation::VisibilityTier;
+use crate::test_support::analyze_source_with_config;
+use crate::{PassConfig, Primitive, SemanticMutability, SemanticParamMode, WarningKind};
+use radix_target::Target;
+use std::collections::BTreeMap;
+
+fn tensor() -> InterfaceTypeSnapshot {
+    InterfaceTypeSnapshot::Tensor(
+        Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Fractus)),
+        InterfaceIndexSnapshot::Tuple(vec![InterfaceIndexSnapshot::Literal(2)]),
+    )
+}
+
+fn mut_tensor() -> InterfaceTypeSnapshot {
+    InterfaceTypeSnapshot::Ref(SemanticMutability::Mutable, Box::new(tensor()))
+}
+
+fn param(ty: InterfaceTypeSnapshot, mode: SemanticParamMode) -> InterfaceParam {
+    InterfaceParam {
+        ty,
+        mode,
+        optional: false,
+        sponte: false,
+        axis: false,
+    }
+}
+
+fn imported_calls_interface() -> FileInterface {
+    let mut interface = FileInterface::new();
+    for (name, mode, device) in [
+        ("kernel_mut", SemanticParamMode::MutRef, true),
+        ("function_mut", SemanticParamMode::MutRef, false),
+        ("kernel_read", SemanticParamMode::Owned, true),
+        ("function_read", SemanticParamMode::Owned, false),
+    ] {
+        interface.insert(FileExport {
+            name: name.to_owned(),
+            kind: FileExportKind::Function(InterfaceCallable {
+                type_params: Vec::new(),
+                tensor_edge_policy_requirements: Vec::new(),
+                params: vec![param(
+                    if mode == SemanticParamMode::MutRef {
+                        mut_tensor()
+                    } else {
+                        tensor()
+                    },
+                    mode,
+                )],
+                ret: Box::new(InterfaceTypeSnapshot::Primitive(Primitive::Vacuum)),
+                err: None,
+                is_async: false,
+                is_generator: false,
+                eligibility: None,
+                device: device.then_some(InterfaceDeviceContract {
+                    role: InterfaceDeviceRole::Kernel,
+                    visibility: InterfaceDeviceVisibility::Public,
+                    body: InterfaceBodyChannel::Source,
+                }),
+            }),
+        });
+    }
+    interface
+}
+
+fn analyze_import_form(
+    import: &str,
+    body: &str,
+    path: &str,
+) -> crate::test_support::AnalyzedFixture {
+    let names = ["kernel_mut", "function_mut", "kernel_read", "function_read"];
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("load English locale pack"),
+    );
+    config.namespace_exports = BTreeMap::from([(
+        "lib".to_owned(),
+        names
+            .into_iter()
+            .map(|name| (name.to_owned(), VisibilityTier::Publica))
+            .collect(),
+    )]);
+    // The interface is installed under both import identities because the
+    // resolver distinguishes the module path from the caller's local alias.
+    config.file_interfaces = BTreeMap::from([
+        ("lib".to_owned(), imported_calls_interface()),
+        (path.to_owned(), imported_calls_interface()),
+    ]);
+    let source = format!("{import}\n\n{body}\n\nmain {{}}\n");
+    analyze_source_with_config(&source, config)
+}
+
+fn warning_count(result: &crate::test_support::AnalyzedFixture) -> usize {
+    result
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.kind == crate::SemanticErrorKind::Warning(WarningKind::UnusedMutRefParam)
+        })
+        .count()
+}
+
+fn assert_no_errors(result: &crate::test_support::AnalyzedFixture) {
+    let errors = result
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.is_error())
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+fn imported_imports(form: &str) -> (String, &'static str) {
+    match form {
+        "namespace" => ("import from \"./lib\" lib".to_owned(), "./lib"),
+        "package" => ("import from \"vendor:lib\" lib".to_owned(), "vendor:lib"),
+        "member" => (
+            "import from \"./lib\" const kernel_mut, function_mut, kernel_read, function_read"
+                .to_owned(),
+            "./lib",
+        ),
+        _ => unreachable!(),
+    }
+}
+
+fn call_name(form: &str, member: &str) -> String {
+    match form {
+        "namespace" | "package" => format!("lib.{member}"),
+        "member" => member.to_owned(),
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn mut_tensor_forwarding_to_imported_kernel_and_function_suppresses_warn008_for_each_import_form() {
+    for form in ["namespace", "package", "member"] {
+        let (import, path) = imported_imports(form);
+        for (callee, kernel) in [("kernel_mut", true), ("function_mut", false)] {
+            let call = call_name(form, callee);
+            let body = if kernel {
+                format!(
+                    "@ kernel\n@ public\nfn forward(mut tensor<f64, [2]> value) → void {{\n    {call}(mut value)\n}}"
+                )
+            } else {
+                format!(
+                    "fn forward(mut tensor<f64, [2]> value) → void {{\n    {call}(mut value)\n}}"
+                )
+            };
+            let result = analyze_import_form(&import, &body, path);
+            assert_no_errors(&result);
+            assert_eq!(
+                warning_count(&result),
+                0,
+                "{form} import forwarding to {callee} should satisfy WARN008: {:?}",
+                result.diagnostics
+            );
+        }
+    }
+}
+
+#[test]
+fn mut_tensor_forwarded_only_to_imported_nonmut_parameter_still_warns_for_each_import_form() {
+    for form in ["namespace", "package", "member"] {
+        let (import, path) = imported_imports(form);
+        let callee = call_name(form, "function_read");
+        let body =
+            format!("fn forward(mut tensor<f64, [2]> value) → void {{\n    {callee}(value)\n}}");
+        let result = analyze_import_form(&import, &body, path);
+        assert_no_errors(&result);
+        assert_eq!(
+            warning_count(&result),
+            1,
+            "{form} import to a non-mut parameter must retain WARN008: {:?}",
+            result.diagnostics
+        );
+    }
+}

@@ -3,7 +3,7 @@ locale = "la"
 term = "reducta-ops"
 kind = "concept"
 category = "reduction"
-grammar = ["reducta_expr", "reducta_op", "reducta_group", "reducta_body", "reducta_identity"]
+grammar = ["reducta_expr", "reducta_op", "reducta_group", "reducta_body", "range_expr"]
 canonical = true
 
 +++ faber
@@ -23,9 +23,8 @@ functio minima_tot(tensor<f32, [4]> a) → f32 {
     redde reducta via minima ex a apud [i]
 }
 
-functio maxima_vacua() → f32 {
-    sit tf32[0] v ← vacua
-    redde reducta via maxima ex v apud [i] vel -∞
+functio maxima_vacua() → f32 ∪ nihil {
+    redde reducta via maxima ex 0 ‥ 0 sit k { redde k ↦ f32 }
 }
 
 functio numera_maiora(tensor<f32, [4]> a) → numerus {
@@ -85,7 +84,7 @@ incipit {
 18.0
 3.0
 1.0
--inf
+nihil
 2
 verum
 falsum

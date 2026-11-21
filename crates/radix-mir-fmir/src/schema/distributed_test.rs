@@ -302,6 +302,7 @@ fn device_section_with_distributed(
         device_program: FmirDeviceProgramSection {
             v: WIRE_DEVICE_PROGRAM_VERSION,
             program: wire_program_fixture(),
+            kir: Vec::new(),
         },
         executor_plan: None,
         selection: FmirDeviceSelection::Auto,

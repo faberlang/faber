@@ -20,7 +20,7 @@
 //! display or other runtime requirements allocate.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{not_yet, unsupported};
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
 use crate::ty::{Elem, Inner, IntWidth, Ty, classify};
@@ -52,7 +52,7 @@ impl Emitter<'_> {
                 return self.optional_index(subject, index);
             }
             radix_hir::HirOptionalChainKind::Call(_) => {
-                return Err(unsupported("optional call chaining"));
+                return Err(not_yet("optional call chaining"));
             }
         };
         let base = self.expr(subject)?;
@@ -112,7 +112,7 @@ impl Emitter<'_> {
             _ => {}
         }
         let Value::List(elem) = list.value else {
-            return Err(unsupported(
+            return Err(not_yet(
                 "optional index over a value that is not a list or map",
             ));
         };
@@ -121,12 +121,10 @@ impl Emitter<'_> {
             return Err(unsupported("list position that is not an integer"));
         }
         if matches!(elem, Elem::Genus(_)) {
-            return Err(unsupported("optional index on a list of genus"));
+            return Err(not_yet("optional index on a list of genus"));
         }
         let Some(inner) = Inner::from_ty(elem.ty()) else {
-            return Err(unsupported(
-                "optional index over a list of this element class",
-            ));
+            return Err(not_yet("optional index over a list of this element class"));
         };
         let effect = list.effect || at.effect;
         let mut operands = [list, at];
@@ -167,7 +165,7 @@ impl Emitter<'_> {
         let [map, key] = operands;
         self.need_class(Ty::Map(k, v));
         let Some(inner) = Inner::from_ty(v.ty()) else {
-            return Err(unsupported("optional map index of this value class"));
+            return Err(not_yet("optional map index of this value class"));
         };
         self.need_class(Ty::Opt(inner));
         let suffix = self.map_suffix(k, v)?;
@@ -217,7 +215,7 @@ impl Emitter<'_> {
             }
             return self.list_at_operands(base, position, elem);
         }
-        Err(unsupported(
+        Err(not_yet(
             "non-null assertion followed by an index on this class",
         ))
     }
@@ -310,10 +308,10 @@ impl Emitter<'_> {
         let target = classify(self.types, ty)?;
         let value = self.optional_subject(subject)?;
         let Value::Opt(inner) = value.value else {
-            return Err(unsupported("type test"));
+            return Err(not_yet("type test"));
         };
         if target != inner.ty() {
-            return Err(unsupported("type test"));
+            return Err(not_yet("type test"));
         }
         let text = match (inner.is_pointer(), positive) {
             (true, true) => format!("({} != NULL)", value.text),
@@ -510,7 +508,7 @@ impl Emitter<'_> {
         // Generic integer payload display would lose raw bits' width and hexadecimal spelling;
         // refuse it rather than emit a misleading decimal value.
         if matches!(inner, Inner::Bits(_)) {
-            return Err(unsupported("display of an optional raw-bits value"));
+            return Err(not_yet("display of an optional raw-bits value"));
         }
         let none = self.text_literal(&self.names.display_tokens().none.clone())?;
         let n = self.temps;

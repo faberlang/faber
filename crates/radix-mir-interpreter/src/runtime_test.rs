@@ -1,0 +1,179 @@
+//! Behaviour tests for runtime dispatch paths without an end-to-end source compiler.
+
+use super::*;
+use crate::MapKey;
+use crate::value::Text;
+use radix_lexer::{Interner, Span};
+use radix_mir::{
+    MirFunction, MirFunctionId, MirIntrinsic, MirOperand, MirProgram, MirRuntimeCall, MirType,
+    MirValidationContext,
+};
+use radix_types::{Primitive, TypeTable};
+
+fn eval_collection(op: MirCollectionOp, values: Vec<Value>) -> Result<Value, RunnerError> {
+    let types = TypeTable::new();
+    let result_ty = types.primitive(Primitive::Valor);
+    let interner = Interner::new();
+    let context = MirValidationContext::new(&types);
+    let mut program = MirProgram::new();
+    program.functions.push(MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: vec![],
+        locals: vec![],
+        temps: vec![],
+        blocks: vec![],
+        return_ty: MirType::semantic(result_ty),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    });
+    let mut host = crate::host::BufferHost::default();
+    let mut runner = crate::Runner::new(&program, &context, &types, &interner, &mut host);
+    runner.push_frame(MirFunctionId(0), MirBlockId(0));
+    let frame = runner.frames.last_mut().unwrap();
+    let args = values
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let id = MirValueId(u32::try_from(index).unwrap());
+            frame.values.insert(id, value);
+            MirOperand::Value(id)
+        })
+        .collect();
+    runner.eval_runtime_call(
+        &MirRuntimeCall {
+            intrinsic: MirIntrinsic::Collection(op),
+            args,
+            return_ty: MirType::semantic(result_ty),
+        },
+        Span::default(),
+    )
+}
+
+fn set(values: &[i64]) -> Value {
+    Value::Set(Rc::new(RefCell::new(
+        values
+            .iter()
+            .map(|value| Value::Int(*value).to_key(Span::default()).unwrap())
+            .collect(),
+    )))
+}
+
+fn set_members(value: Value) -> Vec<i64> {
+    let Value::Set(values) = value else {
+        panic!("runtime set operation returned a non-set value")
+    };
+    let mut values = values
+        .borrow()
+        .iter()
+        .map(|key| match key {
+            MapKey::Int(value) => *value,
+            MapKey::UInt(value) => i64::try_from(*value).unwrap(),
+            _ => panic!("test set unexpectedly contains a non-integer key"),
+        })
+        .collect::<Vec<_>>();
+    values.sort_unstable();
+    values
+}
+
+#[test]
+fn set_algebra_returns_the_expected_sets_without_mutating_its_operands() {
+    let left = set(&[1, 2, 3]);
+    let right = set(&[3, 4]);
+    for (op, expected) in [
+        (MirCollectionOp::Union, vec![1, 2, 3, 4]),
+        (MirCollectionOp::Intersection, vec![3]),
+        (MirCollectionOp::Difference, vec![1, 2]),
+        (MirCollectionOp::SymmetricDifference, vec![1, 2, 4]),
+    ] {
+        assert_eq!(
+            set_members(eval_collection(op, vec![left.clone(), right.clone()]).unwrap()),
+            expected
+        );
+    }
+    assert_eq!(
+        eval_collection(
+            MirCollectionOp::IsSubset,
+            vec![set(&[1, 2]), set(&[1, 2, 3])]
+        )
+        .unwrap(),
+        Value::Bool(true)
+    );
+    assert_eq!(
+        eval_collection(
+            MirCollectionOp::IsSuperset,
+            vec![left.clone(), set(&[1, 2])]
+        )
+        .unwrap(),
+        Value::Bool(true)
+    );
+    assert_eq!(set_members(left), vec![1, 2, 3]);
+    assert_eq!(set_members(right), vec![3, 4]);
+}
+
+#[test]
+#[ignore = "manual size-scaling benchmark; run with --ignored --nocapture"]
+fn ascii_length_and_slice_size_scaling_benchmark() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    for size in [1 << 10, 1 << 14, 1 << 18, 1 << 20] {
+        let text = Text::new("a".repeat(size));
+        let started = Instant::now();
+        let mut checksum = 0_usize;
+        for index in 0..size {
+            checksum = checksum.wrapping_add(black_box(text.scalar_len()));
+            checksum = checksum.wrapping_add(
+                black_box(crate::text_slice::slice_text_by_characters(
+                    &text,
+                    index,
+                    index + 1,
+                ))
+                .len(),
+            );
+        }
+        let elapsed = started.elapsed();
+        assert_eq!(checksum, size.wrapping_mul(size).wrapping_add(size));
+        println!(
+            "ascii length+slice: chars={size} calls={} elapsed_us={}",
+            size * 2,
+            elapsed.as_micros()
+        );
+    }
+}
+
+#[test]
+fn interval_intersection_and_union_report_overlaps_and_gaps() {
+    let left = interval_value(Value::Int(1), Value::Int(4), false);
+    let right = interval_value(Value::Int(3), Value::Int(6), true);
+    assert_eq!(
+        eval_collection(
+            MirCollectionOp::IntervalIntersect,
+            vec![left.clone(), right.clone()],
+        )
+        .unwrap(),
+        interval_value(Value::Int(3), Value::Int(4), false)
+    );
+    assert_eq!(
+        eval_collection(MirCollectionOp::IntervalUnion, vec![left, right]).unwrap(),
+        interval_value(Value::Int(1), Value::Int(6), true)
+    );
+    let first = interval_value(Value::Int(1), Value::Int(2), false);
+    let second = interval_value(Value::Int(4), Value::Int(5), true);
+    assert_eq!(
+        eval_collection(
+            MirCollectionOp::IntervalIntersect,
+            vec![first.clone(), second.clone()],
+        )
+        .unwrap(),
+        Value::Nil
+    );
+    assert_eq!(
+        eval_collection(MirCollectionOp::IntervalUnion, vec![first, second]).unwrap(),
+        Value::Nil
+    );
+}

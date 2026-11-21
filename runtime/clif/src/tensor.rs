@@ -33,12 +33,20 @@
 
 use radix_runtime_contract::tensor::{
     ERR_ACCIPE_INVALID_INDEX, ERR_CREA_INVALID_SHAPE, ERR_ELEMENT_COUNT_OVERFLOW,
-    ERR_MATMUL_ARGUMENT_RANK, ERR_MATMUL_BATCH_DIMENSION, ERR_MATMUL_INNER_DIMENSION,
-    ERR_MATMUL_RECEIVER_RANK, ERR_PONDE_INVALID_INDEX, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH,
-    tensor_flat_offset, tensor_shape_element_count,
+    ERR_INDEX_OUT_OF_BOUNDS, ERR_MATMUL_ARGUMENT_RANK, ERR_MATMUL_BATCH_DIMENSION,
+    ERR_MATMUL_INNER_DIMENSION, ERR_MATMUL_RECEIVER_RANK, ERR_PONDE_INVALID_INDEX,
+    ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH, tensor_flat_offset, tensor_shape_element_count,
 };
 use radix_runtime_contract::trap::TrapKind;
-use radix_runtime_contract::trap::text::NUMERUS_OVERFLOW;
+use radix_runtime_contract::trap::text::{
+    NUMERUS_OVERFLOW, TENSOR_SHAPE_SCALAR_NEGATIVE, size_lift_negative,
+};
+
+use crate::arena_region::{
+    RegionAllocator, RegionVec, append_copy, clone_copy, collect, from_fn, repeated,
+};
+use allocator_api2::boxed::Box as RegionBox;
+use std::borrow::Cow;
 
 use crate::{Arena, List, exit_trap, list_new_from, list_ref, text_new};
 
@@ -46,6 +54,9 @@ use crate::{Arena, List, exit_trap, list_new_from, list_ref, text_new};
 const TAG_TENSOR: i32 = 19;
 /// Cell tag of an integer carrier (see `abi::TAG_INT`).
 const TAG_INT: i32 = 0;
+const TAG_U64: i32 = crate::TAG_U64;
+/// Cell tag of a list carrier (a register vector crosses as one list of lane cells).
+const TAG_LIST: i32 = crate::TAG_LIST;
 /// Cell tag of a binary64 carrier (see `abi::TAG_FLOAT`).
 const TAG_FLOAT: i32 = 1;
 /// Cell tag of a boolean carrier (see `abi::TAG_BOOL`).
@@ -100,34 +111,39 @@ impl DenseKind {
 /// tensor whose every logical cell is one boxed lane vector of tagged cells.
 pub(crate) struct Tensor {
     kind: DenseKind,
-    shape: Vec<i64>,
-    cells: Vec<u64>,
+    shape: RegionVec<i64>,
+    cells: RegionVec<u64>,
     /// Vector-lane storage (a tensor of vector elements); `None` for dense
     /// scalars. Lane tensors are kernel-adjacent: only creation, shape, the
     /// coordinate read/write of one lane vector and flatten are served.
-    lanes: Option<Vec<Vec<(i32, i64)>>>,
+    lanes: Option<RegionVec<RegionVec<(i32, i64)>>>,
 }
 
 impl Tensor {
     /// A tensor of `kind` filled with one cell, under a checked shape.
-    fn filled(kind: DenseKind, fill: (i32, i64), shape: Vec<i64>) -> Result<Self, String> {
+    fn filled(
+        alloc: RegionAllocator,
+        kind: DenseKind,
+        fill: (i32, i64),
+        shape: RegionVec<i64>,
+    ) -> Result<Self, String> {
         let count = tensor_shape_element_count(&shape)
             .ok_or_else(|| ERR_ELEMENT_COUNT_OVERFLOW.to_owned())?;
         let cell = Self::store_cell(kind, fill)?;
         Ok(Self {
             kind,
             shape,
-            cells: vec![cell; count],
+            cells: repeated(alloc, cell, count),
             lanes: None,
         })
     }
 
     /// The empty tensor: rank zero, one cell, the interpreter's only vacua form.
-    fn empty() -> Self {
+    fn empty(alloc: RegionAllocator) -> Self {
         Self {
             kind: DenseKind::F64,
-            shape: Vec::new(),
-            cells: vec![0],
+            shape: RegionVec::new_in(alloc),
+            cells: repeated(alloc, 0, 1),
             lanes: None,
         }
     }
@@ -148,7 +164,8 @@ impl Tensor {
             DenseKind::I32 if tag == TAG_INT => i32::try_from(bits)
                 .map(|narrow| u64::from(narrow as u32))
                 .map_err(|_| NUMERUS_OVERFLOW.to_owned()),
-            DenseKind::I64 | DenseKind::U64 if tag == TAG_INT => Ok(bits as u64),
+            DenseKind::I64 if tag == TAG_INT => Ok(bits as u64),
+            DenseKind::U64 if tag == TAG_U64 || tag == TAG_INT => Ok(bits as u64),
             DenseKind::U8 if tag == TAG_INT => u8::try_from(bits)
                 .map(u64::from)
                 .map_err(|_| NUMERUS_OVERFLOW.to_owned()),
@@ -191,6 +208,7 @@ impl Tensor {
         match self.kind {
             DenseKind::F32 | DenseKind::F64 => TAG_FLOAT,
             DenseKind::Bool => TAG_BOOL,
+            DenseKind::U64 => TAG_U64,
             _ => TAG_INT,
         }
     }
@@ -232,7 +250,7 @@ const ROOT_WORDS: usize = 1 << 20;
 /// One registry slot.
 struct Entry {
     /// The registered tensor; `None` once freed.
-    tensor: Option<Box<Tensor>>,
+    tensor: Option<RegionBox<Tensor, RegionAllocator>>,
     /// Bumped each time the slot is freed, so an old handle to it stops resolving.
     generation: u32,
     /// Live for the rest of the run.
@@ -243,9 +261,10 @@ struct Entry {
 
 /// The tensor state one arena owns: the handle registry and the root stack.
 pub(crate) struct TensorHost {
-    entries: Vec<Entry>,
+    alloc: RegionAllocator,
+    entries: RegionVec<Entry>,
     /// Indexes of freed entries, reused before the table grows.
-    free: Vec<usize>,
+    free: RegionVec<usize>,
     /// Tensors registered after the last collection.
     registered_since_collection: usize,
     /// Tensors that survived the last collection.
@@ -256,33 +275,28 @@ pub(crate) struct TensorHost {
     roots: RootStack,
 }
 
-impl Default for TensorHost {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl TensorHost {
-    fn new() -> Self {
+    fn new(alloc: RegionAllocator) -> Self {
         Self {
-            entries: Vec::new(),
-            free: Vec::new(),
+            alloc,
+            entries: RegionVec::new_in(alloc),
+            free: RegionVec::new_in(alloc),
             registered_since_collection: 0,
             survivors: 0,
             flat_failure: None,
-            roots: RootStack::new(),
+            roots: RootStack::new(alloc),
         }
     }
 
     /// Register a tensor and return its handle.
     fn register(&mut self, tensor: Tensor) -> i64 {
         let index = if let Some(index) = self.free.pop() {
-            self.entries[index].tensor = Some(Box::new(tensor));
+            self.entries[index].tensor = Some(RegionBox::new_in(tensor, self.alloc));
             self.entries[index].pinned = false;
             index
         } else {
             self.entries.push(Entry {
-                tensor: Some(Box::new(tensor)),
+                tensor: Some(RegionBox::new_in(tensor, self.alloc)),
                 generation: 1,
                 pinned: false,
                 marked: false,
@@ -391,16 +405,19 @@ fn unpack(handle: i64) -> Option<(usize, u32)> {
 struct RootStack {
     base: *mut i64,
     top: usize,
-    frames: Vec<usize>,
+    frames: RegionVec<usize>,
+    _storage: RegionVec<i64>,
 }
 
 impl RootStack {
-    fn new() -> Self {
-        let words = vec![0i64; ROOT_WORDS].into_boxed_slice();
+    fn new(alloc: RegionAllocator) -> Self {
+        // Only open frames are read; enter initializes their words before publication.
+        let mut words = RegionVec::with_capacity_in(ROOT_WORDS, alloc);
         Self {
-            base: Box::into_raw(words).cast::<i64>(),
+            base: words.as_mut_ptr(),
             top: 0,
-            frames: Vec::new(),
+            frames: RegionVec::new_in(alloc),
+            _storage: words,
         }
     }
 
@@ -450,13 +467,6 @@ impl RootStack {
     }
 }
 
-impl Drop for RootStack {
-    fn drop(&mut self) {
-        // SAFETY: `base` is the allocation `new` leaked, of exactly `ROOT_WORDS` words.
-        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(self.base, ROOT_WORDS)) });
-    }
-}
-
 /// The tensor host one arena owns, created on first use.
 ///
 /// # Safety
@@ -468,9 +478,21 @@ pub(crate) unsafe fn host(arena: *const Arena) -> &'static mut TensorHost {
     // exclusive by the single-threaded run contract.
     let slot = unsafe { &*std::ptr::addr_of!((*arena).tensors) };
     let current = unsafe { &mut *slot.get() };
-    current
-        .get_or_insert_with(|| Box::new(TensorHost::new()))
-        .as_mut()
+    if current.is_null() {
+        // SAFETY: the host and its region allocations are destroyed by this
+        // stationary arena before its bump chunks are released.
+        let alloc = unsafe { RegionAllocator::new(arena) };
+        *current = unsafe { &*arena }.put_drop(TensorHost::new(alloc));
+    }
+    unsafe { &mut **current }
+}
+
+/// The explicit recyclable-region capability for this run.
+///
+/// # Safety
+/// The root arena stays live and stationary until every returned allocation drops.
+unsafe fn allocator(arena: *const Arena) -> RegionAllocator {
+    unsafe { RegionAllocator::new(arena) }
 }
 
 /// The kind for an ABI code, or the run ends by name.
@@ -535,7 +557,12 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_create(
     if shape.iter().any(|&extent| extent < 0) {
         exit_trap(ERR_CREA_INVALID_SHAPE, TrapKind::ProgramLogic);
     }
-    match Tensor::filled(kind, (fill_tag, fill_bits), shape) {
+    match Tensor::filled(
+        unsafe { allocator(arena) },
+        kind,
+        (fill_tag, fill_bits),
+        collect(unsafe { allocator(arena) }, shape),
+    ) {
         Ok(tensor) => unsafe { register(arena, tensor, &[]) },
         Err(message) => exit_trap(&message, TrapKind::ProgramLogic),
     }
@@ -545,7 +572,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_create(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_tensor_empty(arena: *const Arena) -> i64 {
     // SAFETY: live arena for the call.
-    unsafe { register(arena, Tensor::empty(), &[]) }
+    unsafe { register(arena, Tensor::empty(allocator(arena)), &[]) }
 }
 
 /// Checked read: the element bits carry the value form of the call site's type.
@@ -569,6 +596,30 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_get(
         (Some(lanes), Some(offset)) => list_new_from(arena, &lanes[offset]) as i64,
         (None, Some(offset)) => tensor.load_cell(offset),
         _ => exit_trap(ERR_ACCIPE_INVALID_INDEX, TrapKind::ProgramLogic),
+    }
+}
+
+/// Checked linear logical read, sharing the coordinate read's scalar carrier contract.
+/// No index list or shape decoding is needed for a scalar MIR projection.
+///
+/// # Safety
+///
+/// `arena` is live and `handle` names a registered tensor.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_index(
+    arena: *const Arena,
+    handle: i64,
+    index: i64,
+) -> i64 {
+    // SAFETY: the live arena owns the registry and tensor handle.
+    let tensor = unsafe { host(arena) }.get(handle);
+    let offset = usize::try_from(index)
+        .ok()
+        .filter(|&offset| offset < tensor.logical_len())
+        .unwrap_or_else(|| exit_trap(ERR_INDEX_OUT_OF_BOUNDS, TrapKind::ProgramLogic));
+    match tensor.lanes.as_ref() {
+        Some(lanes) => list_new_from(arena, &lanes[offset]) as i64,
+        None => tensor.load_cell(offset),
     }
 }
 
@@ -610,6 +661,14 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_set(
 ) {
     // SAFETY: live index list handle and arena for the call.
     let index = unsafe { index_list(index) };
+    // A lane tensor stores one whole lane vector per element, by copy: the value
+    // is a list of lane cells, and the stored cells never share its buffer.
+    // SAFETY: live arena; the handle names a registry tensor.
+    if unsafe { host(arena) }.get(handle).lanes.is_some() {
+        // SAFETY: a list-tagged value cell carries a live list handle.
+        unsafe { store_lane_vector(arena, handle, &index, value_tag, value_bits) };
+        return;
+    }
     // SAFETY: live arena; the handle names a registry tensor.
     let (cell, offset, length) = {
         let tensor = unsafe { host(arena) }.get(handle);
@@ -627,6 +686,35 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_set(
     }
 }
 
+/// Store one lane vector into a lane tensor's element, copying its cells.
+///
+/// The value must be a list of exactly the element's lane count; a scalar or a
+/// list of another width is a kind mismatch, never a partial write.
+unsafe fn store_lane_vector(
+    arena: *const Arena,
+    handle: i64,
+    index: &[i64],
+    value_tag: i32,
+    value_bits: i64,
+) {
+    if value_tag != TAG_LIST {
+        exit_trap("tensor store element kind", TrapKind::ProgramLogic);
+    }
+    // SAFETY: a list-tagged cell carries a live list handle for the call.
+    let incoming = unsafe { cells_of(value_bits as *mut List) };
+    // SAFETY: live arena; the handle names a registry tensor.
+    let tensor = unsafe { host(arena) }.get_mut(handle);
+    let offset = tensor_flat_offset(&tensor.shape, index)
+        .filter(|&offset| offset < tensor.logical_len())
+        .unwrap_or_else(|| exit_trap(ERR_PONDE_INVALID_INDEX, TrapKind::ProgramLogic));
+    let lanes = tensor.lanes.as_mut().expect("lane tensor storage");
+    let slot = &mut lanes[offset];
+    if slot.len() != incoming.len() {
+        exit_trap("tensor store element kind", TrapKind::ProgramLogic);
+    }
+    slot.copy_from_slice(&incoming);
+}
+
 /// Copy a tensor's cells into another's existing storage.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_tensor_copy_into(
@@ -634,22 +722,38 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_copy_into(
     destination: i64,
     source: i64,
 ) {
-    let (source_shape, source_cells) = {
+    let (source_shape, source_cells, source_lanes) = {
         // SAFETY: live arena; both handles name registry tensors.
         let host = unsafe { host(arena) };
         let source = host.get(source);
-        (source.shape.clone(), source.cells.clone())
+        (
+            clone_copy(&source.shape),
+            clone_copy(&source.cells),
+            source
+                .lanes
+                .as_ref()
+                .map(|lanes| lanes.iter().map(|lane| lane.to_vec()).collect::<Vec<_>>()),
+        )
     };
     // SAFETY: live arena; destination names a registry tensor.
-    let destination_shape = unsafe { host(arena) }.get(destination).shape.clone();
+    let destination_shape = clone_copy(&unsafe { host(arena) }.get(destination).shape);
     if destination_shape != source_shape {
         exit_trap(ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH, TrapKind::ProgramLogic);
     }
     // SAFETY: live arena; destination names the same registry tensor.
-    unsafe { host(arena) }
-        .get_mut(destination)
-        .cells
-        .copy_from_slice(&source_cells);
+    let destination = unsafe { host(arena) }.get_mut(destination);
+    match (destination.lanes.as_mut(), source_lanes) {
+        (Some(slots), Some(source)) => {
+            for (slot, lane) in slots.iter_mut().zip(&source) {
+                if slot.len() != lane.len() {
+                    exit_trap("tensor copy into lane count", TrapKind::ProgramLogic);
+                }
+                slot.copy_from_slice(lane);
+            }
+        }
+        (None, None) => destination.cells.copy_from_slice(&source_cells),
+        _ => exit_trap("tensor copy into element kind", TrapKind::ProgramLogic),
+    }
 }
 
 /// Read one axis extent.
@@ -691,6 +795,34 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_shape(
         .map(|&extent| (TAG_INT, extent))
         .collect();
     list_new_from(arena, &cells)
+}
+
+/// Average a dense tensor's logical cells in binary64; empty input yields NaN.
+#[allow(clippy::cast_precision_loss)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_mean(arena: *const Arena, handle: i64) -> f64 {
+    // SAFETY: live arena; the handle names a registry tensor.
+    let tensor = unsafe { host(arena) }.get(handle);
+    if tensor.lanes.is_some() {
+        exit_trap(
+            "tensor numeric element type mismatch",
+            TrapKind::ProgramLogic,
+        );
+    }
+    let mut sum = 0.0;
+    for offset in 0..tensor.logical_len() {
+        let value = tensor
+            .float_at(offset)
+            .or_else(|| tensor.int_at(offset).map(|integer| integer as f64))
+            .unwrap_or_else(|| {
+                exit_trap(
+                    "tensor numeric element type mismatch",
+                    TrapKind::ProgramLogic,
+                )
+            });
+        sum += value;
+    }
+    sum / tensor.logical_len() as f64
 }
 
 /// Sum a dense tensor's logical cells using the scalar carrier of its element kind.
@@ -755,6 +887,43 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_sum(
     }
 }
 
+/// Fold max/min in row-major order, using the optional identity only for empty tensors.
+///
+/// # Safety
+///
+/// `handle` names a live tensor; `identity` is null or a live optional float cell.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_extremum(
+    arena: *const Arena,
+    handle: i64,
+    maximum: i32,
+    identity: *const crate::Present,
+) -> *const crate::Present {
+    // SAFETY: live arena and tensor handle for the call.
+    let tensor = unsafe { host(arena) }.get(handle);
+    let number = |offset| {
+        tensor.float_at(offset).unwrap_or_else(|| {
+            #[allow(clippy::cast_precision_loss)]
+            tensor.int_at(offset).map_or_else(
+                || exit_trap("tensor extremum element type", TrapKind::ProgramLogic),
+                |value| value as f64,
+            )
+        })
+    };
+    if tensor.cells.is_empty() {
+        return identity;
+    }
+    let mut result = number(0);
+    for offset in 1..tensor.cells.len() {
+        result = if maximum != 0 {
+            result.max(number(offset))
+        } else {
+            result.min(number(offset))
+        };
+    }
+    crate::__faber_clif_v1_opt_some(arena, TAG_FLOAT, result.to_bits() as i64)
+}
+
 /// Copy a tensor's logical cells into a fresh list tagged for its element type.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_tensor_flatten(
@@ -764,6 +933,14 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_flatten(
 ) -> *mut List {
     // SAFETY: live arena; the handle names a registry tensor.
     let tensor = unsafe { host(arena) }.get(handle);
+    // A lane tensor flattens into one fresh list per element, each a list cell.
+    if let Some(lanes) = tensor.lanes.as_ref() {
+        let cells: Vec<(i32, i64)> = lanes
+            .iter()
+            .map(|lane| (TAG_LIST, list_new_from(arena, lane) as i64))
+            .collect();
+        return list_new_from(arena, &cells);
+    }
     let cells: Vec<(i32, i64)> = (0..tensor.cells.len())
         .map(|offset| (tag, tensor.load_cell(offset)))
         .collect();
@@ -788,8 +965,20 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_flat(
     flags: i32,
 ) -> i64 {
     let kind = kind_from_code(kind);
-    // SAFETY: live list handles for the call.
-    let shape = unsafe { index_list(shape) };
+    // Conversion extents have their own negative-size trap, not a coordinate-read failure.
+    // SAFETY: live shape list handle for the call.
+    let shape = unsafe { list_ref(shape).items.as_slice() }
+        .iter()
+        .map(|&(tag, extent)| match (tag, extent) {
+            (TAG_INT, extent) if extent >= 0 => extent,
+            (TAG_INT, extent) => exit_trap(&size_lift_negative(extent), TrapKind::ProgramLogic),
+            _ => exit_trap(
+                "tensor shape element is not numerus",
+                TrapKind::ProgramLogic,
+            ),
+        })
+        .collect::<Vec<_>>();
+    // SAFETY: live flat list handle for the call.
     let mut cells = unsafe { cells_of(flat) };
     let count = tensor_shape_element_count(&shape)
         .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
@@ -805,8 +994,8 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_flat(
     }
     let mut tensor = Tensor {
         kind,
-        shape,
-        cells: Vec::with_capacity(count),
+        shape: collect(unsafe { allocator(arena) }, shape),
+        cells: RegionVec::with_capacity_in(count, unsafe { allocator(arena) }),
         lanes: None,
     };
     for cell in cells {
@@ -863,7 +1052,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_bytes(
         DenseKind::U8 | DenseKind::Bool => 1,
     };
     let big_endian = flags & 1 != 0;
-    let mut raw = Vec::with_capacity(count);
+    let mut raw = RegionVec::with_capacity_in(count, unsafe { allocator(arena) });
     for index in 0..count {
         let start = index * width;
         if start + width > image.len() {
@@ -885,7 +1074,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_bytes(
             arena,
             Tensor {
                 kind,
-                shape,
+                shape: collect(allocator(arena), shape),
                 cells: raw,
                 lanes: None,
             },
@@ -898,12 +1087,13 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_bytes(
 const LIFT_ADD: i64 = 0;
 const LIFT_SUB: i64 = 1;
 const LIFT_MUL: i64 = 2;
+const LIFT_DIV: i64 = 3;
 
 /// One lift operand: a broadcast scalar cell, or a tensor's owned data.
 enum Operand {
     Scalar((i32, i64)),
     Tensor {
-        shape: Vec<i64>,
+        shape: RegionVec<i64>,
         floats: Option<Vec<f64>>,
         ints: Option<Vec<i128>>,
     },
@@ -922,7 +1112,7 @@ unsafe fn operand(arena: *const Arena, tag: i32, bits: i64) -> Operand {
     let tensor = unsafe { host(arena) }.get(bits);
     if DenseKind::is_float(tensor.kind) {
         Operand::Tensor {
-            shape: tensor.shape.clone(),
+            shape: clone_copy(&tensor.shape),
             floats: Some(
                 (0..tensor.cells.len())
                     .map(|offset| {
@@ -936,7 +1126,7 @@ unsafe fn operand(arena: *const Arena, tag: i32, bits: i64) -> Operand {
         }
     } else {
         Operand::Tensor {
-            shape: tensor.shape.clone(),
+            shape: clone_copy(&tensor.shape),
             floats: None,
             ints: Some(
                 (0..tensor.cells.len())
@@ -949,6 +1139,25 @@ unsafe fn operand(arena: *const Arena, tag: i32, bits: i64) -> Operand {
             ),
         }
     }
+}
+
+/// Select a floating operator once, then walk the cells without per-cell opcode dispatch.
+fn lift_float_cells(
+    alloc: RegionAllocator,
+    kind: DenseKind,
+    left: &[f64],
+    right: &[f64],
+    count: usize,
+    operator: impl Fn(f64, f64) -> f64,
+) -> RegionVec<u64> {
+    from_fn(alloc, count, |index| {
+        let value = operator(left[index], right[index]);
+        match kind {
+            DenseKind::F32 => u64::from((value as f32).to_bits()),
+            DenseKind::F64 => value.to_bits(),
+            _ => exit_trap("tensor lift result kind", TrapKind::ProgramLogic),
+        }
+    })
 }
 
 /// Apply one elementwise operator over a tensor and a tensor or broadcast scalar.
@@ -972,7 +1181,9 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_lift(
     kind: i64,
 ) -> i64 {
     let kind = kind_from_code(kind);
-    if !matches!(op, LIFT_ADD | LIFT_SUB | LIFT_MUL) {
+    if !matches!(op, LIFT_ADD | LIFT_SUB | LIFT_MUL | LIFT_DIV)
+        || (op == LIFT_DIV && !DenseKind::is_float(kind))
+    {
         exit_trap("tensor lift operator", TrapKind::ProgramLogic);
     }
     // SAFETY: operand cells name live tensors for the call.
@@ -984,15 +1195,15 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_lift(
             if left != right {
                 exit_trap("tensor lift shape", TrapKind::ProgramLogic);
             }
-            (left.clone(), vec![left_bits, right_bits])
+            (clone_copy(left), vec![left_bits, right_bits])
         }
         (Operand::Tensor { shape, .. }, Operand::Scalar(_)) => {
             let roots = vec![left_bits];
-            (shape.clone(), roots)
+            (clone_copy(shape), roots)
         }
         (Operand::Scalar(_), Operand::Tensor { shape, .. }) => {
             let roots = vec![right_bits];
-            (shape.clone(), roots)
+            (clone_copy(shape), roots)
         }
         (Operand::Scalar(_), Operand::Scalar(_)) => {
             exit_trap("tensor lift operands", TrapKind::ProgramLogic)
@@ -1001,40 +1212,30 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_lift(
     let count = tensor_shape_element_count(&shape)
         .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
     let float_domain = DenseKind::is_float(kind) || float_operand(&left) || float_operand(&right);
-    let cells: Vec<u64> = if float_domain {
+    let alloc = unsafe { allocator(arena) };
+    let cells = if float_domain {
         let left = float_series(&left, count);
         let right = float_series(&right, count);
-        (0..count)
-            .map(|index| {
-                let (a, b) = (left[index], right[index]);
-                let value = match op {
-                    LIFT_ADD => a + b,
-                    LIFT_SUB => a - b,
-                    _ => a * b,
-                };
-                match kind {
-                    DenseKind::F32 => u64::from((value as f32).to_bits()),
-                    DenseKind::F64 => value.to_bits(),
-                    _ => exit_trap("tensor lift result kind", TrapKind::ProgramLogic),
-                }
-            })
-            .collect()
+        match op {
+            LIFT_ADD => lift_float_cells(alloc, kind, &left, &right, count, |a, b| a + b),
+            LIFT_SUB => lift_float_cells(alloc, kind, &left, &right, count, |a, b| a - b),
+            LIFT_MUL => lift_float_cells(alloc, kind, &left, &right, count, |a, b| a * b),
+            _ => lift_float_cells(alloc, kind, &left, &right, count, |a, b| a / b),
+        }
     } else {
         let left = int_series(&left, count);
         let right = int_series(&right, count);
-        (0..count)
-            .map(|index| {
-                let (a, b) = (left[index], right[index]);
-                let product = match op {
-                    LIFT_ADD => a.checked_add(b),
-                    LIFT_SUB => a.checked_sub(b),
-                    _ => a.checked_mul(b),
-                };
-                let value =
-                    product.unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
-                store_int_cell(kind, value)
-            })
-            .collect()
+        from_fn(alloc, count, |index| {
+            let (a, b) = (left[index], right[index]);
+            let product = match op {
+                LIFT_ADD => a.checked_add(b),
+                LIFT_SUB => a.checked_sub(b),
+                _ => a.checked_mul(b),
+            };
+            let value =
+                product.unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
+            store_int_cell(kind, value)
+        })
     };
     // SAFETY: live arena; the operand handles are extra roots for the collection.
     unsafe {
@@ -1060,8 +1261,9 @@ fn float_operand(operand: &Operand) -> bool {
 }
 
 /// One operand's float series over `count` cells: a scalar repeats (an integer
-/// scalar converts by value into the float domain), a tensor reads.
-fn float_series(operand: &Operand, count: usize) -> Vec<f64> {
+/// scalar converts by value into the float domain), a tensor borrows the
+/// already decoded operand cells instead of allocating and copying them again.
+fn float_series(operand: &Operand, count: usize) -> Cow<'_, [f64]> {
     match operand {
         Operand::Scalar((tag, bits)) => {
             let value = match *tag {
@@ -1073,30 +1275,30 @@ fn float_series(operand: &Operand, count: usize) -> Vec<f64> {
                 }
                 _ => exit_trap("tensor lift element type", TrapKind::ProgramLogic),
             };
-            vec![value; count]
+            Cow::Owned(vec![value; count])
         }
         Operand::Tensor { floats, ints, .. } => match (floats, ints) {
-            (Some(values), _) => values.clone(),
+            (Some(values), _) => Cow::Borrowed(values),
             // An integer tensor computing in the float domain converts each
             // element by value, as the numeric tower does.
             #[allow(clippy::cast_precision_loss)]
-            (None, Some(values)) => values.iter().map(|&value| value as f64).collect(),
-            (None, None) => Vec::new(),
+            (None, Some(values)) => Cow::Owned(values.iter().map(|&value| value as f64).collect()),
+            (None, None) => Cow::Borrowed(&[]),
         },
     }
 }
 
 /// One operand's integer series over `count` cells; a float scalar ends the run
 /// (the integer domain was chosen and a float arrived).
-fn int_series(operand: &Operand, count: usize) -> Vec<i128> {
+fn int_series(operand: &Operand, count: usize) -> Cow<'_, [i128]> {
     match operand {
         Operand::Scalar((tag, bits)) => {
             if *tag == TAG_FLOAT || *tag == TAG_FLOAT32 {
                 exit_trap("tensor lift element type", TrapKind::ProgramLogic)
             }
-            vec![i128::from(*bits); count]
+            Cow::Owned(vec![i128::from(*bits); count])
         }
-        Operand::Tensor { ints, .. } => ints.clone().unwrap_or_default(),
+        Operand::Tensor { ints, .. } => Cow::Borrowed(ints.as_deref().unwrap_or_default()),
     }
 }
 
@@ -1184,8 +1386,8 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_matmul(
             }
         };
         (
-            left.shape.clone(),
-            right.shape.clone(),
+            clone_copy(&left.shape),
+            clone_copy(&right.shape),
             values(left),
             values(right),
         )
@@ -1250,19 +1452,34 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_matmul(
             (inner * columns) as usize
         },
     };
-    let cells: Vec<u64> = match (&left_values, &right_values) {
-        (Either::Float(left), Either::Float(right)) => {
-            batched(left, right, &plan, kind, matmul_float)
-        }
-        (Either::Signed(left), Either::Signed(right)) => {
-            batched(left, right, &plan, kind, matmul_signed)
-        }
-        (Either::Unsigned(left), Either::Unsigned(right)) => {
-            batched(left, right, &plan, kind, matmul_unsigned)
-        }
+    let cells = match (&left_values, &right_values) {
+        (Either::Float(left), Either::Float(right)) => batched(
+            unsafe { allocator(arena) },
+            left,
+            right,
+            &plan,
+            kind,
+            matmul_float,
+        ),
+        (Either::Signed(left), Either::Signed(right)) => batched(
+            unsafe { allocator(arena) },
+            left,
+            right,
+            &plan,
+            kind,
+            matmul_signed,
+        ),
+        (Either::Unsigned(left), Either::Unsigned(right)) => batched(
+            unsafe { allocator(arena) },
+            left,
+            right,
+            &plan,
+            kind,
+            matmul_unsigned,
+        ),
         _ => exit_trap("tensor matmul element type", TrapKind::ProgramLogic),
     };
-    let mut shape = left_batch.to_vec();
+    let mut shape = collect(unsafe { allocator(arena) }, left_batch.iter().copied());
     if vector_rhs {
         shape.push(rows);
     } else {
@@ -1319,12 +1536,13 @@ struct BatchPlan {
 
 /// Run one matrix kernel over each batch slice and concatenate the results.
 fn batched<T>(
+    alloc: RegionAllocator,
     left: &[T],
     right: &[T],
     plan: &BatchPlan,
     kind: DenseKind,
     kernel: MatrixKernel<T>,
-) -> Vec<u64> {
+) -> RegionVec<u64> {
     let BatchPlan {
         matrices,
         trailing_repeat,
@@ -1339,7 +1557,7 @@ fn batched<T>(
         .checked_mul(columns)
         .and_then(|cells| cells.checked_mul(matrices))
         .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
-    let mut out = Vec::with_capacity(cells as usize);
+    let mut out = RegionVec::with_capacity_in(cells as usize, alloc);
     for matrix in 0..matrices {
         let left_base = matrix as usize * left_stride;
         let rhs_matrix = matrix / trailing_repeat.max(1);
@@ -1347,7 +1565,7 @@ fn batched<T>(
         if right_base + right_stride > right.len() {
             exit_trap(ERR_MATMUL_INNER_DIMENSION, TrapKind::ProgramLogic);
         }
-        out.extend(kernel(
+        let result = kernel(
             &left[left_base..left_base + left_stride],
             &right[right_base..right_base + right_stride],
             rows,
@@ -1355,7 +1573,8 @@ fn batched<T>(
             columns,
             vector_rhs,
             kind,
-        ));
+        );
+        append_copy(&mut out, &result);
     }
     out
 }
@@ -1496,11 +1715,15 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_create_lanes(
     }
     let count = tensor_shape_element_count(&shape)
         .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
+    let alloc = unsafe { allocator(arena) };
+    let lane_cells = collect(alloc, lane_cells);
+    let mut lane_storage = RegionVec::with_capacity_in(count, alloc);
+    lane_storage.resize_with(count, || clone_copy(&lane_cells));
     let tensor = Tensor {
         kind: DenseKind::F64,
-        shape,
-        cells: Vec::new(),
-        lanes: Some(vec![lane_cells; count]),
+        shape: collect(alloc, shape),
+        cells: RegionVec::new_in(alloc),
+        lanes: Some(lane_storage),
     };
     // SAFETY: live arena for the call.
     unsafe { register(arena, tensor, &[]) }
@@ -1628,7 +1851,7 @@ fn shape_value(
         ShapeExpr::Literal(value) => Ok(*value),
         ShapeExpr::ScalarArgument(argument) => match arguments.get(*argument as usize) {
             Some(ShapeArgument::Scalar(value)) => {
-                u64::try_from(*value).map_err(|_| "tensor shape scalar is negative".to_owned())
+                u64::try_from(*value).map_err(|_| TENSOR_SHAPE_SCALAR_NEGATIVE.to_owned())
             }
             Some(_) => Err("tensor shape scalar argument is not an integer".to_owned()),
             None => Err("tensor shape expression argument is out of range".to_owned()),
@@ -1791,7 +2014,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_fill(
     // SAFETY: live arena; the handle names a registry tensor.
     let (kind, shape, length) = {
         let tensor = unsafe { host(arena) }.get(handle);
-        (tensor.kind, tensor.shape.clone(), tensor.logical_len())
+        (tensor.kind, clone_copy(&tensor.shape), tensor.logical_len())
     };
     let cell = Tensor::store_cell(kind, (value_tag, value_bits))
         .unwrap_or_else(|message| exit_trap(&message, TrapKind::ProgramLogic));
@@ -1803,7 +2026,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_fill(
                 Tensor {
                     kind,
                     shape,
-                    cells: vec![cell; length],
+                    cells: repeated(allocator(arena), cell, length),
                     lanes: None,
                 },
                 &[handle],
@@ -1830,9 +2053,16 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_duplicate(arena: *const Arena, h
         let tensor = unsafe { host(arena) }.get(handle);
         Tensor {
             kind: tensor.kind,
-            shape: tensor.shape.clone(),
-            cells: tensor.cells.clone(),
-            lanes: tensor.lanes.clone(),
+            shape: clone_copy(&tensor.shape),
+            cells: clone_copy(&tensor.cells),
+            lanes: tensor.lanes.as_ref().map(|lanes| {
+                let mut copy = RegionVec::with_capacity_in(lanes.len(), *lanes.allocator());
+                let mut iter = lanes.iter();
+                copy.resize_with(lanes.len(), || {
+                    clone_copy(iter.next().expect("lane extent"))
+                });
+                copy
+            }),
         }
     };
     // SAFETY: live arena; the source handle is an extra root for the collection.

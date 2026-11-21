@@ -21,6 +21,21 @@ const LOCALES: [&str; 8] = ["en", "la", "ar", "hi", "vi", "th-TH", "zh-Hans", "z
 
 /// Args supplied by the emit sites of a code, beyond keyword/type bindings.
 const SUPPLIED: &[(&str, &[&str])] = &[
+    // radix-semantic typecheck/control.rs: a dead union type-test member reports
+    // the rendered tested type and union display.
+    ("WARN023", &["type", "union"]),
+    // radix-semantic typecheck/call.rs: union access/member lookup warnings
+    // report the union head, and shadowed-method warnings also report method.
+    ("WARN025", &["union"]),
+    ("WARN026", &["method", "union"]),
+    // radix-semantic visibility_annotation.rs and passes/leading_underscore.rs
+    // report the authored annotation/name for their style warnings.
+    ("WARN028", &["annotation"]),
+    ("WARN030", &["name"]),
+    // radix-semantic typecheck/closing.rs: the owner and field in the cycle.
+    ("WARN031", &["type", "field"]),
+    // radix-semantic kernel_legality.rs: the positional lane parameter and kernel.
+    ("WARN032", &["parameter", "kernel"]),
     // radix-parser stmt.rs: missing_block_error
     ("PARSE022", &["block", "ergo"]),
     // radix-parser pattern.rs: PatternInvalid
@@ -74,6 +89,26 @@ fn load_pack(locale: &str) -> LocalePack {
         .join(locale)
         .join("pack.toml");
     LocalePack::from_toml_path(path).expect("validated reference pack")
+}
+
+#[test]
+fn reduction_identity_issue_renders_specific_english_message() {
+    let pack = load_pack("en");
+    let diagnostic = Diagnostic::error("SEM010")
+        .with_code("SEM010")
+        .with_arg("issue", "reducta_identity_not_applicable");
+    let rendered = pack
+        .render_diagnostic_text(&diagnostic)
+        .expect("render identity diagnostic")
+        .expect("SEM010 row");
+    println!(
+        "{}\n{}",
+        rendered.message,
+        rendered.help.as_deref().unwrap_or("")
+    );
+    assert!(rendered.message.contains("identity") && rendered.message.contains("coalesce"));
+    assert!(!rendered.message.contains("locale pack missing row"));
+    assert!(rendered.help.as_deref().unwrap().contains("coalesce"));
 }
 
 #[test]

@@ -72,7 +72,7 @@ fn raw_entry_args_are_initialized_once_before_the_body() {
     );
 }
 
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 #[test]
 fn raw_entry_args_execute_populated_and_empty_host_vectors() {
     let unit = analyze_source(&session(), "raw-entry-args.fab", SOURCE, AnalyzeRequest::default())

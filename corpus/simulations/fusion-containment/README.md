@@ -66,12 +66,32 @@ compiled-to-Rust target does run: `faber build --target rust` emits a
 cargo project whose release build executes the same workload natively,
 single-threaded — 0.29 s at 4,096 particles (summary identical to the
 device routes) and 74.4 s at 1,048,576 (wall-class counts and energy max
-identical to Metal; total steps diverge 0.105% on the Rust codegen's
-float-rounding path). That is ~7× slower than serial Numba (188 ns vs
-26 ns per particle-step; the generated code carries per-access guards)
-but ~17× faster than the interpreted CPU device projected to the same
-workload — a native CPU fallback between the two, not a Numba competitor
+identical to Metal; total steps diverge 0.105%). The numerical mismatch is
+in the Rust route's `f32` square-root lowering, not an inherent route
+characteristic; see the diagnosis below. That is ~7× slower than serial Numba
+(188 ns vs 26 ns per particle-step; the generated code carries per-access
+guards) but ~17× faster than the interpreted CPU device projected to the
+same workload — a native CPU fallback between the two, not a Numba competitor
 on this kernel-shaped loop.
+
+**Rust-route precision diagnosis (identified defect; not fixed in this unit).**
+Rebuilding the package with `target/debug/faber build --target rust
+corpus/simulations/fusion-containment` emits the Boris loop in
+`target/faber/src/main.rs`. In that output, the `f32` radius and
+field-magnitude calculations contain `((... as f64).sqrt() as f32)` (for
+example, `l_r` and `l_bmag` in the orbit loop). The source's `.radix()` calls
+use the Rust emitter's `generate_scalar_math` `f32` arm, which explicitly
+widens the input to `f64`, calls `sqrt`, then narrows to `f32`
+(`crates/radix-hir-rust/src/expr/call/intrinsics.rs`). By contrast, the
+reference's Numba Boris kernel applies `np.sqrt` to `float32` values and keeps
+the result binary32. The ordinary Boris component updates in emitted Rust are
+`f32` expressions in source order (for example,
+`let l_nx: f32 = l_vx + (l_ay * l_tz - l_az * l_ty) * l_s;`); they do not show
+widened intermediates or reordered operands. This identifies the binary64
+square-root intermediate as the Rust/kernel precision mismatch, rather than a
+missing f32 rounding store in the Boris updates or operand reordering. The
+handoff's 0.105% total-step gap is therefore a codegen defect, not a route
+characteristic; changing that lowering belongs to a later unit.
 
 **Where the 7× goes, and the ceiling for proof-driven emission**
 (receipt `receipts/perf-2026-11-04/rust-route-decomposition/`). The
@@ -175,7 +195,7 @@ binary64 oracle.
 ```sh
 cargo build -p faber
 
-target/debug/faber run --device reference corpus/simulations/fusion-containment/src/magna.fab -- 256 1 0
+target/debug/faber run --device interpreter corpus/simulations/fusion-containment/src/magna.fab -- 256 1 0
 target/debug/faber run --device cpu --threads 4 corpus/simulations/fusion-containment/src/magna.fab -- 256 1 0
 target/debug/faber run --device metal corpus/simulations/fusion-containment/src/magna.fab -- 256 1 0
 
@@ -185,7 +205,7 @@ python3 corpus/acceptance/fusion-containment/run_partitions.py \
   --output corpus/acceptance/fusion-containment/receipts/partition-audit-public-2026-10-30
 ```
 
-`--device reference` is the plain sequential oracle route. The CPU and Metal
+`--device interpreter` is the plain sequential oracle route. The CPU and Metal
 device routes run from the build in this repository: the `cargo build -p faber`
 above produces the `target/debug/faber` that serves them, and timed runs use
 the release build (`cargo build -p faber --release`, then
@@ -210,7 +230,7 @@ partition driver retained stdout, stderr, stats and a hash-bound receipt.
 
 | Route | Threads / partitions | Input | Process wall time (s) | Retained evidence |
 | --- | ---: | --- | ---: | --- |
-| `--device reference` | sequential | 256 particles | 2.960 | [release smoke receipt](../../corpus/acceptance/fusion-containment/receipts/released-1.17.0-route-smoke-2026-10-30/receipt.json) |
+| `--device interpreter` | sequential | 256 particles | 2.960 | [release smoke receipt](../../corpus/acceptance/fusion-containment/receipts/released-1.17.0-route-smoke-2026-10-30/receipt.json) |
 | `--device cpu` | 4 threads | 256 particles | 1.218 | [release smoke receipt](../../corpus/acceptance/fusion-containment/receipts/released-1.17.0-route-smoke-2026-10-30/receipt.json) |
 | `--device metal` | 1 device | 256 particles | 0.271 | [release smoke receipt](../../corpus/acceptance/fusion-containment/receipts/released-1.17.0-route-smoke-2026-10-30/receipt.json) |
 | `run_partitions.py`, CPU p1 | 4 threads / 1 partition | 1,024 particles | 5.818 | [partition receipt](../../corpus/acceptance/fusion-containment/receipts/partition-audit-public-2026-10-30/receipt.json) |
@@ -254,7 +274,7 @@ check of the reference, CPU, and Metal routes; all three print the same
 nine-line transcript byte-identically. Run these from the repository root:
 
 ```sh
-target/debug/faber run --device reference corpus/simulations/fusion-containment/smoke
+target/debug/faber run --device interpreter corpus/simulations/fusion-containment/smoke
 target/debug/faber run --device cpu --threads 4 corpus/simulations/fusion-containment/smoke
 target/debug/faber run --device metal corpus/simulations/fusion-containment/smoke
 ```
@@ -336,7 +356,7 @@ python3 corpus/acceptance/fusion-containment/run_cpu.py --workers 1 2 4 8 --part
 
 Codex Faber idem manet. `--device cpu` eligit CPU; `--threads` numerum
 operariorum eligit. Ansae `filum` easdem particulas inter operarios dividunt.
-Optio `--device reference` sequitur viam simplicem, non hanc viam concurrentem.
+Optio `--device interpreter` sequitur viam simplicem, non hanc viam concurrentem.
 
 In CPU `run_scale.py` numerum fixum particularum et gregum probat, non tempus
 GPU. Optiones `--particles`, `--batches` et `--offset` pertinent ad CPU;

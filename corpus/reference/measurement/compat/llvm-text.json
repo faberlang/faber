@@ -5,8 +5,8 @@
   "lane": "mir",
   "generatedBy": "scripta/emit-compat-json.py",
   "summary": {
-    "capable": 535,
-    "analyzable": 578
+    "capable": 553,
+    "analyzable": 598
   },
   "terms": [
     {
@@ -156,8 +156,8 @@
     {
       "term": "clausura",
       "rule": "keyword",
-      "capable": 6,
-      "analyzable": 7
+      "capable": 8,
+      "analyzable": 9
     },
     {
       "term": "cli",
@@ -288,7 +288,7 @@
     {
       "term": "fient",
       "rule": "keyword",
-      "capable": 1,
+      "capable": 0,
       "analyzable": 1
     },
     {
@@ -438,8 +438,8 @@
     {
       "term": "importa",
       "rule": "keyword",
-      "capable": 12,
-      "analyzable": 15
+      "capable": 13,
+      "analyzable": 16
     },
     {
       "term": "in",
@@ -474,8 +474,8 @@
     {
       "term": "itera",
       "rule": "keyword",
-      "capable": 26,
-      "analyzable": 26
+      "capable": 28,
+      "analyzable": 28
     },
     {
       "term": "iuncta",
@@ -510,8 +510,8 @@
     {
       "term": "lista",
       "rule": "keyword",
-      "capable": 24,
-      "analyzable": 25
+      "capable": 26,
+      "analyzable": 27
     },
     {
       "term": "manifest",
@@ -606,8 +606,8 @@
     {
       "term": "numerus",
       "rule": "keyword",
-      "capable": 9,
-      "analyzable": 10
+      "capable": 13,
+      "analyzable": 14
     },
     {
       "term": "numquam",
@@ -882,8 +882,8 @@
     {
       "term": "tabula",
       "rule": "keyword",
-      "capable": 6,
-      "analyzable": 7
+      "capable": 7,
+      "analyzable": 8
     },
     {
       "term": "tacebit",
@@ -918,8 +918,8 @@
     {
       "term": "tensor",
       "rule": "type",
-      "capable": 24,
-      "analyzable": 27
+      "capable": 30,
+      "analyzable": 33
     },
     {
       "term": "textus",
@@ -1099,7 +1099,7 @@
       "term": "↦",
       "rule": "operator-group",
       "capable": 40,
-      "analyzable": 45
+      "analyzable": 46
     },
     {
       "term": "⇇",
@@ -1134,8 +1134,8 @@
     {
       "term": "∈",
       "rule": "operator-group",
-      "capable": 4,
-      "analyzable": 4
+      "capable": 5,
+      "analyzable": 5
     },
     {
       "term": "∧",

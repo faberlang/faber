@@ -1,8 +1,8 @@
 use super::*;
 
 #[test]
-fn artifact_version_is_11_for_eligibility_mode_and_provenance() {
-    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 11);
+fn artifact_version_is_12_for_word_routes() {
+    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 12);
     for operation in [
         radix_mir::MirEligibilityScopeOp::Enter,
         radix_mir::MirEligibilityScopeOp::Exit,
@@ -12,6 +12,35 @@ fn artifact_version_is_11_for_eligibility_mode_and_provenance() {
         let restored: radix_mir::MirIntrinsic =
             postcard::from_bytes(&bytes).expect("decode permission marker");
         assert_eq!(restored, intrinsic);
+    }
+}
+
+#[test]
+fn legacy_postcard_collection_ceiling_keeps_its_discriminant() {
+    // `Ceiling` was variant 61 in package artifacts written before `Atan2` was
+    // added. This historical inner enum tag remains live wire data independently
+    // of the outer package artifact version.
+    let legacy_ceiling_tag = [61];
+    let decoded: radix_types::MirCollectionOp =
+        postcard::from_bytes(&legacy_ceiling_tag).expect("legacy Ceiling tag decodes");
+    assert_eq!(decoded, radix_types::MirCollectionOp::Ceiling);
+}
+
+#[test]
+fn word_division_routes_round_trip_in_the_mir_vocabulary() {
+    for width in [
+        radix_types::NumericWidth::I8,
+        radix_types::NumericWidth::U64,
+    ] {
+        for op in [
+            radix_mir::MirBinOp::DivWord(width),
+            radix_mir::MirBinOp::ModWord(width),
+        ] {
+            let bytes = postcard::to_allocvec(&op).expect("encode word route");
+            let restored: radix_mir::MirBinOp =
+                postcard::from_bytes(&bytes).expect("decode word route");
+            assert_eq!(restored, op);
+        }
     }
 }
 
@@ -42,7 +71,7 @@ fn device_program_wire_version_is_15_after_initial_generation_break() {
     // it currently does NOT coincide numerically with
     // `PACKAGE_MIR_ARTIFACT_VERSION`; the two are admitted by separate
     // gates.
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 15);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 17);
 }
 
 #[test]
@@ -53,8 +82,8 @@ fn distributed_section_versions_leave_the_accepted_wire_untouched() {
     // section's own version are admitted by separate gates; none of the
     // frozen version constants changes with the distributed section.
     assert_eq!(WIRE_DISTRIBUTED_SECTION_VERSION, 1);
-    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 15);
-    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 11);
+    assert_eq!(WIRE_DEVICE_PROGRAM_VERSION, 17);
+    assert_eq!(PACKAGE_MIR_ARTIFACT_VERSION, 12);
 }
 
 #[test]

@@ -98,7 +98,6 @@ pub struct EmitCommand {
 
     /// Requested NVVM kernel descriptor JSON sidecar path (`llvm-text` only).
     /// `None` requests no sidecar; this carrier does not enforce target pairing.
-    #[cfg(feature = "mir-llvm")]
     pub cuda_descriptor: Option<PathBuf>,
 
     /// Destination override for artifact output, including text or reflection

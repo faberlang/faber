@@ -107,6 +107,44 @@ fn compile_jit(
     }
 }
 
+/// Print the program's generated `--help` and exit zero when `program_args` ask for it.
+///
+/// The MIR routes never parse `--help`: the request is recognized from the entry's CLI plan,
+/// which applies the same rule as the generated Rust parser, and the text comes from the one
+/// shared help renderer, so it matches what the source targets print. It goes to stdout and the
+/// process exits with status zero before anything compiles or runs. Any other outcome returns:
+/// no request, no `@ cli` entry, or a program that does not analyze (the normal run reports
+/// that). `config` is the interpreter-shaped configuration the package routes prepare with;
+/// without one nothing is checked. Reads sources and libraries only when an argument spells a
+/// help option.
+fn exit_with_cli_help_if_requested(
+    config: Option<&radix::module::driver::Config>,
+    input: &Path,
+    program_args: &[String],
+) {
+    use std::io::Write;
+    let Some(config) = config else { return };
+    if !program_args
+        .iter()
+        .any(|argument| argument == "--help" || argument == "-h")
+    {
+        return;
+    }
+    let input_path = crate::package::absolutize_path(input);
+    let Ok(Some(text)) = radix::program::mir::cli_help_request(
+        config,
+        &input_path,
+        program_args,
+        &crate::package::mir::faber_mir_seams(),
+    ) else {
+        return;
+    };
+    let mut stdout = std::io::stdout().lock();
+    drop(writeln!(stdout, "{text}"));
+    drop(stdout.flush());
+    std::process::exit(0);
+}
+
 /// `faber run --target clif-jit`: compile `input` in memory, run it with
 /// `program_args` and exit with the program's own status.
 ///
@@ -150,6 +188,11 @@ pub fn cmd_run_clif_jit(
     program_args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
 ) {
+    exit_with_cli_help_if_requested(
+        analysis.as_ref().map(|(config, _)| config),
+        input,
+        program_args,
+    );
     // Kernel packages use the device-session bridge route. Kernel-free tensor programs use the
     // host tensor bridge without device admission; prepared CLI-only units use the same package
     // binding path, while other kernel-free inputs fall through to generic JIT compilation.
@@ -211,12 +254,9 @@ pub enum DefaultDecline {
     /// The JIT, or its kernel-package route, declined. The caller refuses the run with `ENGINE001`
     /// naming the reason.
     Announce(crate::engine_route::HostFallback),
-    /// There is nothing to announce: the input does not compile or configure, or its device cannot
-    /// be admitted, and the interpreter route reports that failure itself without running anything
-    /// (its execution gate stays closed).
-    Silent,
-    /// The kernel-package route refused the run over its own preparation (the JIT declined the host
-    /// half of a kernel program). The caller reports these diagnostics and exits.
+    /// The run failed before any program code ran: the input does not compile or configure, a
+    /// package operand does not bind, a device cannot be admitted, or the kernel-package route
+    /// refused its preparation. The caller reports these diagnostics and exits.
     Refused(Vec<Diagnostic>),
 }
 
@@ -235,7 +275,7 @@ pub struct FailureRendering {
 pub struct KernelRouting<'a> {
     /// Interpreter-shaped analysis configuration (reader locale, safe-kernel tier, device mode).
     pub config: &'a radix::module::driver::Config,
-    /// The resolved device selection; never `reference`, which the caller keeps on the oracle.
+    /// The resolved device selection; never `interpreter`, which the caller keeps on the oracle.
     pub selection: radix::program::mir::DeviceSelection,
     /// CPU workers and partitions the device session is opened with.
     pub shape: crate::package::mir::CpuDeviceShape,
@@ -257,7 +297,7 @@ pub struct KernelRouting<'a> {
         std::rc::Rc<
             dyn Fn(
                 crate::package::mir::DeviceRunReceipt,
-                Option<radix_mir_runner::RunnerStats>,
+                Option<radix_mir_values::RunnerStats>,
                 i32,
             ),
         >,
@@ -293,6 +333,7 @@ pub fn run_default_engine_or_decline(
     note: bool,
     kernels: Option<&KernelRouting<'_>>,
 ) -> DefaultDecline {
+    exit_with_cli_help_if_requested(kernels.map(|routing| routing.config), input, program_args);
     if let Some(routing) = kernels
         && let Err(decline) =
             try_kernel_route(KernelEntry::Default { routing, note }, input, program_args)
@@ -310,7 +351,9 @@ pub fn run_default_engine_or_decline(
                 // default route must not add engine-dependent diagnostics to program stderr.
                 run_image(&image, program_args);
             }
-            JitCompile::ConfigFailed(_) => return DefaultDecline::Silent,
+            JitCompile::ConfigFailed(diagnostic) => {
+                return DefaultDecline::Refused(vec![*diagnostic]);
+            }
             JitCompile::Declined {
                 diagnostics,
                 locale_pack,
@@ -347,7 +390,7 @@ fn decline_for(diagnostics: &[Diagnostic]) -> DefaultDecline {
             )
     };
     if source_failure(first) && errors.all(source_failure) {
-        return DefaultDecline::Silent;
+        return DefaultDecline::Refused(diagnostics.to_vec());
     }
     DefaultDecline::Announce(crate::engine_route::HostFallback::JitDeclined(
         first.message.clone(),
@@ -393,7 +436,7 @@ fn try_kernel_route(
     input: &Path,
     program_args: &[String],
 ) -> Result<(), DefaultDecline> {
-    #[cfg(all(feature = "mir-clif", feature = "runner", feature = "device-runtime"))]
+    #[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
     {
         use super::clif_device::{
             DefaultKernelRoute, run_default_kernel_package, run_if_kernel_package,
@@ -406,7 +449,7 @@ fn try_kernel_route(
                 shape,
                 package_prep,
             } => {
-                if run_if_kernel_package(
+                run_if_kernel_package(
                     analysis,
                     input,
                     program_args,
@@ -414,9 +457,7 @@ fn try_kernel_route(
                     shape,
                     diagnostic_mode,
                     package_prep,
-                ) {
-                    return Err(DefaultDecline::Silent);
-                }
+                );
                 Ok(())
             }
             KernelEntry::Default { routing, note } => match run_default_kernel_package(
@@ -434,7 +475,9 @@ fn try_kernel_route(
                     crate::engine_route::HostFallback::Stats,
                 )),
                 DefaultKernelRoute::NotClaimed => Ok(()),
-                DefaultKernelRoute::Deferred => Err(DefaultDecline::Silent),
+                DefaultKernelRoute::Deferred(diagnostics) => {
+                    Err(DefaultDecline::Refused(diagnostics))
+                }
                 DefaultKernelRoute::Refused(diagnostics) => {
                     Err(DefaultDecline::Refused(diagnostics))
                 }
@@ -480,6 +523,27 @@ fn try_kernel_route(
 /// flushing; this function then exits explicitly. Runtime traps and uncaught
 /// failures can exit before that return. No Rust panic is required for either path.
 pub(super) fn run_image(image: &radix::module::ClifJitOutput, program_args: &[String]) -> ! {
+    run_image_with_entry_policy(image, program_args, true)
+}
+
+/// Hand a device-route image to the runtime; explicit device programs may intentionally be
+/// library-shaped (for example, a kernel declaration with no host `incipit`). Default-device
+/// callers perform their own runner-compatible entry check before this handoff.
+pub(super) fn run_device_image(image: &radix::module::ClifJitOutput, program_args: &[String]) -> ! {
+    run_image_with_entry_policy(image, program_args, false)
+}
+
+fn run_image_with_entry_policy(
+    image: &radix::module::ClifJitOutput,
+    program_args: &[String],
+    require_entry: bool,
+) -> ! {
+    // MIR's runner refuses a library-shaped unit before invoking the always-present host shim;
+    // that shim alone would otherwise return zero and incorrectly make an entry-less program pass.
+    if require_entry && !image.program.has_entry() {
+        eprintln!("error: {}", radix_mir::names::NO_ENTRY_FUNCTION);
+        std::process::exit(crate::exit_status::SOFTWARE);
+    }
     // SAFETY: `incipit` is this program's own `faber_clif_incipit`, a
     // C-ABI `(arena pointer) -> i32` function. `run_program` supplies a live
     // root arena and initializes process-wide runtime state. The borrowed image

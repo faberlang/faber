@@ -31,7 +31,7 @@ use radix_syntax::{
     BlockStmt, CapeClause, ClassDecl, ClassMemberKind, FuncDecl, IfBody, ProbandumDecl, Program,
     SecusClause, Stmt, StmtKind, Trivia,
 };
-use radix_syntax::{Visitor, walk_stmt};
+use radix_syntax::{Visitor, walk_expr, walk_stmt};
 use std::collections::HashSet;
 
 /// Stable `issue` argument paired with `ParseErrorKind::CommentPlacementInvalid`.
@@ -160,7 +160,34 @@ impl Visitor for ExpressionBlockTrivia<'_> {
     fn visit_stmt(&mut self, stmt: &Stmt) {
         claim_trivia(&stmt.leading_trivia, self.claimed);
         claim_comment(stmt.trailing_comment.as_ref(), self.claimed);
+        match &stmt.kind {
+            StmtKind::Si(si) => {
+                claim_catch(si.catch.as_ref(), self.claimed);
+                if let Some(else_) = &si.else_ {
+                    claim_secus(else_, self.claimed);
+                }
+            }
+            StmtKind::Dum(dum) => claim_catch(dum.catch.as_ref(), self.claimed),
+            StmtKind::Itera(itera) => claim_catch(itera.catch.as_ref(), self.claimed),
+            StmtKind::Elige(elige) => claim_catch(elige.catch.as_ref(), self.claimed),
+            StmtKind::Fac(fac) => {
+                claim_catch(fac.catch.as_ref(), self.claimed);
+                claim_trivia(&fac.while_leading_trivia, self.claimed);
+            }
+            _ => {}
+        }
         walk_stmt(self, stmt);
+    }
+
+    /// Expression-owned fac closures have continuation carriers outside a statement callback.
+    fn visit_expr(&mut self, expr: &radix_syntax::Expr) {
+        if let radix_syntax::ExprKind::Clausura(closure) = &expr.kind
+            && let radix_syntax::ClausuraBody::Fac(fac) = &closure.body
+        {
+            claim_catch(fac.catch.as_ref(), self.claimed);
+            claim_trivia(&fac.while_leading_trivia, self.claimed);
+        }
+        walk_expr(self, expr);
     }
 
     /// Include opening- and closing-boundary comments that the default block walker ignores.
@@ -276,6 +303,7 @@ fn claim_stmt(stmt: &Stmt, claimed: &mut HashSet<u32>) {
         StmtKind::Fac(fac) => {
             claim_block(&fac.body, claimed);
             claim_catch(fac.catch.as_ref(), claimed);
+            claim_trivia(&fac.while_leading_trivia, claimed);
         }
         StmtKind::Incipit(incipit) => claim_if_body(&incipit.body, claimed),
     }
@@ -329,12 +357,11 @@ fn claim_if_body(body: &IfBody, claimed: &mut HashSet<u32>) {
     }
 }
 
-/// Include an attached catch body; `None` means there is no catch to inspect.
-///
-/// `CapeClause` has no separate leading-trivia carrier, so only its block can
-/// claim comments here; the binding and clause span do not claim source ranges.
+/// Include an attached catch continuation, its leading comment run, and handler body; `None` means
+/// there is no catch to inspect.
 fn claim_catch(catch: Option<&CapeClause>, claimed: &mut HashSet<u32>) {
     if let Some(catch) = catch {
+        claim_trivia(&catch.leading_trivia, claimed);
         claim_block(&catch.body, claimed);
     }
 }

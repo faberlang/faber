@@ -279,6 +279,11 @@ pub use needs::{RustNeeds, collect_rust_needs};
 /// Shared writer, HIR emitter trait, and structured error API from `radix-codegen-shared`.
 /// The trait constructs a target artifact; it does not build or execute it.
 pub use radix_codegen_shared::{CodeWriter, Codegen, CodegenError, HostWorkerCount};
+
+/// A valid feature this target has not implemented yet, named by its stable issue.
+pub(crate) fn not_yet(message: impl Into<String>, issue: &'static str) -> CodegenError {
+    CodegenError { message: message.into(), args: vec![DiagnosticArg::new("issue", issue)] }
+}
 #[cfg(feature = "hir-rust")]
 /// Rust leaf representation-planning API; semantic adaptation lives in `rust`.
 pub use radix_hir_rust::representation_plan;
@@ -506,7 +511,7 @@ fn generate_from_analyzed_with_worker_count_and_options(
                 Err(unavailable_target_error(Target::HirTypeScript))
             }
         }
-        Target::HirGo => generate_go_from_analyzed(analysis, hir, host_worker_count),
+        Target::HirGo => generate_go_from_analyzed(analysis, hir, module_name, host_worker_count),
         Target::HirSwift => generate_swift_from_analyzed(analysis, hir, output_mode, module_name, host_worker_count),
         Target::HirPython => generate_python_from_analyzed(analysis, hir, host_worker_count),
         Target::HirHaskell => generate_haskell_from_analyzed(analysis, hir),
@@ -544,7 +549,6 @@ fn generate_from_analyzed_with_worker_count_and_options(
         Target::MirStepper
         | Target::MirWasm
         | Target::MirLlvm
-        | Target::MirLlvmHost
         | Target::MirClif
         | Target::MirAmd
         | Target::MirMetal
@@ -697,6 +701,7 @@ fn register_cross_file_defids(
     resolver: &crate::semantic::Resolver,
     libraries: &crate::hir::LibraryRegistry,
 ) {
+    let mut enum_bindings = std::collections::HashMap::new();
     for item in &hir.items {
         let crate::hir::HirItemKind::Import(import) = &item.kind else {
             continue;
@@ -709,6 +714,7 @@ fn register_cross_file_defids(
             for export in resolver.imported_file_type_exports(binding) {
                 let canonical = resolver.imported_export_canonical_name(binding, export.member);
                 r#gen.register_external_def(export.def_id, canonical, binding);
+                enum_bindings.insert(export.def_id, binding);
             }
         }
     }
@@ -719,6 +725,28 @@ fn register_cross_file_defids(
             }
             let canonical = resolver.imported_export_canonical_name(namespace, export.member);
             r#gen.register_named_def(export.def_id, canonical);
+        }
+    }
+    // The variants of every imported enum: a qualified variant pattern or
+    // constructor names a variant def the exporting unit owns.
+    for (enum_def, _, variants) in resolver.imported_file_enums() {
+        let commune: Vec<_> = resolver
+            .commune_fields(enum_def)
+            .iter()
+            .map(|field| field.name)
+            .collect();
+        for variant in variants {
+            let fields = commune
+                .iter()
+                .copied()
+                .chain(variant.fields.iter().map(|field| field.name))
+                .collect();
+            r#gen.register_external_variant(
+                variant.def_id,
+                variant.name,
+                fields,
+                enum_bindings.get(&enum_def).copied(),
+            );
         }
     }
     // A `ns.f(..)` call to an imported failable function: the importing
@@ -809,6 +837,7 @@ fn register_go_cross_file_defids(
 fn generate_go_from_analyzed(
     analysis: &dyn CodegenAnalysis,
     hir: &HirModule,
+    private_nominal_prefix: Option<&str>,
     host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::Output, CodegenError> {
     /// Imported functions that declare a `⇥` channel, keyed by (module path def,
@@ -910,6 +939,9 @@ fn generate_go_from_analyzed(
     }
 
     let mut r#gen = go::GoCodegen::new(hir, analysis.types(), analysis.interner());
+    if let Some(prefix) = private_nominal_prefix {
+        r#gen.set_private_nominal_prefix(prefix, hir);
+    }
     r#gen.set_display_tokens(display_tokens_for_module(analysis));
     r#gen.set_failable_facts(&failable_facts(analysis.function_facts()));
     r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
@@ -1280,6 +1312,7 @@ fn go_imported_generators(
 fn generate_go_from_analyzed(
     _analysis: &dyn CodegenAnalysis,
     _hir: &HirModule,
+    _private_nominal_prefix: Option<&str>,
     _host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::Output, CodegenError> {
     Err(unavailable_target_error(Target::HirGo))
@@ -1298,6 +1331,7 @@ fn generate_swift_from_analyzed(
     let mut r#gen = swift::SwiftCodegen::new(hir, analysis.types(), analysis.interner());
     r#gen.set_display_tokens(display_tokens_for_module(analysis));
     r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
+    r#gen.set_word_routes(&analysis.tensor_edge_policies().word_routes);
     r#gen.set_failable_facts(&failable_facts(analysis.function_facts()));
     r#gen.set_output_mode(
         match output_mode {
@@ -1337,6 +1371,7 @@ fn generate_python_from_analyzed(
     r#gen.set_display_tokens(display_tokens_for_module(analysis));
     r#gen.set_failable_facts(&failable_facts(analysis.function_facts()));
     r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
+    r#gen.set_word_routes(&analysis.tensor_edge_policies().word_routes);
     if let Some(count) = host_worker_count {
         r#gen.set_host_worker_count(count);
     }
@@ -1473,6 +1508,13 @@ fn generate_c_from_analyzed(
             .iter()
             .map(|binding| binding.expr_id),
     );
+    r#gen.set_word_routes(
+        analysis
+            .tensor_edge_policies()
+            .word_routes
+            .iter()
+            .map(|(site, route)| (*site, *route)),
+    );
     let output = r#gen.generate(hir, analysis.types(), analysis.interner())?;
     let code = match host_worker_count {
         Some(count) => c::with_host_worker_count(output.code, count),
@@ -1500,6 +1542,7 @@ pub fn generate_c_cli(
     interner: &Interner,
     cli_program: &crate::cli::CliProgram,
     presentation: &radix_hir::HirPresentation,
+    tensor_edge_policies: &radix_hir::TensorEdgePolicyTable,
     display_tokens: &radix_codegen_shared::names::DisplayTokens,
 ) -> Result<crate::COutput, CodegenError> {
     {
@@ -1516,6 +1559,12 @@ pub fn generate_c_cli(
                 .discard_binding_stmts
                 .iter()
                 .map(|binding| binding.expr_id),
+        );
+        r#gen.set_word_routes(
+            tensor_edge_policies
+                .word_routes
+                .iter()
+                .map(|(site, route)| (*site, *route)),
         );
         // Command definitions resolve against this module's own function
         // items; a command the module lacks fails the plan build.
@@ -1880,7 +1929,7 @@ pub fn generate_python_cli(
 
 /// Emit Swift product source for an analyzed single-command or subcommand CLI.
 ///
-/// HIR, semantic types, interner, and CLI model must be from the same successfully
+/// HIR, semantic types, interner, policy facts, and CLI model must be from the same successfully
 /// analyzed/qualified program. The CLI model is converted to the neutral emitter
 /// form; unavailable declarations are removed. It returns source only and does not
 /// invoke the target runtime.
@@ -1894,6 +1943,9 @@ pub fn generate_swift_cli(
     #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] types: &TypeTable,
     #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] interner: &Interner,
     #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] cli_program: &crate::cli::CliProgram,
+    _tensor_edge_policies: &radix_hir::TensorEdgePolicyTable,
+    #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))]
+    display_tokens: &radix_codegen_shared::names::DisplayTokens,
 ) -> Result<crate::SwiftOutput, CodegenError> {
     #[cfg(feature = "hir-swift")]
     {
@@ -1902,7 +1954,9 @@ pub fn generate_swift_cli(
         reject_leaf_routes_in_hir(hir, interner, Target::HirSwift)?;
         let ir = cli_ir::to_cli_ir(cli_program);
         let hir = hir.without_unavailable_declarations(interner);
-        let generator = swift::SwiftCodegen::new(&hir, types, interner);
+        let mut generator = swift::SwiftCodegen::new(&hir, types, interner);
+        generator.set_display_tokens(display_tokens.clone());
+        generator.set_word_routes(&_tensor_edge_policies.word_routes);
         let output = generator.generate_cli(&hir, types, interner, &ir)?;
         Ok(crate::SwiftOutput { code: output.code })
     }
@@ -2008,13 +2062,13 @@ fn reject_rust_unsupported_types(types: &TypeTable) -> Result<(), CodegenError> 
                 NumericWidth::F16 => "rust_target_fractus_f16_unsupported",
                 _ => "rust_target_fractus_bf16_unsupported",
             };
-            return Err(CodegenError {
-                message: format!(
+            return Err(not_yet(
+                format!(
                     "Rust target does not support {} until a half-float runtime representation exists",
                     width.faber_marker()
                 ),
-                args: vec![DiagnosticArg::new("issue", issue)],
-            });
+                issue,
+            ));
         }
     }
     Ok(())

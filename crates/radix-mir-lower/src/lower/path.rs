@@ -8,8 +8,8 @@ use super::{
 };
 
 impl FunctionBuilder<'_> {
-    /// Resolve captures/locals before variants, cached constants, size witnesses, and function
-    /// values.
+    /// Resolve captures/locals before imported constants, variants, cached constants, size
+    /// witnesses, and function values.
     pub(super) fn lower_path(&mut self, def_id: DefId, expr: &HirExpression) -> Option<MirOperand> {
         if let Some(place) = self.captured_bindings.get(&def_id).cloned() {
             let storage_ty = self
@@ -20,6 +20,14 @@ impl FunctionBuilder<'_> {
             return Some(MirOperand::Place(place));
         }
         let Some(binding) = self.bindings.get(&def_id).copied() else {
+            if let Some(value) = self
+                .context
+                .imported_constant_bindings
+                .get(&def_id)
+                .cloned()
+            {
+                return self.lower_imported_constant(&value, expr);
+            }
             if self.context.variant_parents.contains_key(&def_id) {
                 let Some(field_names) = self.context.variant_fields.get(&def_id) else {
                     self.errors
@@ -65,7 +73,7 @@ impl FunctionBuilder<'_> {
                     ) {
                         Ok(expression) => expression,
                         Err(message) => {
-                            self.errors.push(MirError::unsupported(expr.span, message));
+                            self.errors.push(MirError::not_yet(expr.span, message));
                             return None;
                         }
                     };
@@ -115,7 +123,7 @@ impl FunctionBuilder<'_> {
             }
             if !self.context.function_params.contains_key(&def_id) {
                 self.errors
-                    .push(MirError::unsupported(expr.span, "path that does not resolve to a local value"));
+                    .push(MirError::not_yet(expr.span, "path that does not resolve to a local value"));
             }
             return None;
         };
@@ -124,10 +132,9 @@ impl FunctionBuilder<'_> {
         Some(MirOperand::Place(place))
     }
 
-    /// Lower a folded imported module constant to the constant its interface carries. Text values
-    /// stay unlowered (the borrowed interner cannot mint the symbol), so they keep the original
-    /// unresolved-path diagnostic. A list constant is rebuilt in the importing function from its
-    /// element values, the way a same-module list literal lowers.
+    /// Lower a folded imported constant to the constant its interface carries. Text values use
+    /// the raw payload symbol installed with the interface; list constants are rebuilt in the
+    /// importing function from their element values, the way a same-module list literal lowers.
     pub(super) fn lower_imported_constant(
         &mut self,
         value: &InterfaceConstValue,
@@ -147,8 +154,8 @@ impl FunctionBuilder<'_> {
         self.lower_imported_scalar(value, expr.ty, expr.span)
     }
 
-    /// Lower supported interface scalars; text, nested lists, or out-of-range signed values return
-    /// `None`.
+    /// Lower supported interface scalars; text requires its exact payload in the consumer interner,
+    /// while nested lists and out-of-range signed values return `None`.
     pub(super) fn lower_imported_scalar(
         &mut self,
         value: &InterfaceConstValue,
@@ -165,7 +172,15 @@ impl FunctionBuilder<'_> {
             }
             InterfaceConstValue::Float(value) => self.lower_literal(&HirLiteral::Float(*value), ty, span),
             InterfaceConstValue::Bool(value) => Some(MirOperand::Constant(MirConstant::Bool(*value))),
-            InterfaceConstValue::Text(_) | InterfaceConstValue::List(_) => None,
+            InterfaceConstValue::Text(value) => {
+                let symbol = self.context.interner?.lookup(value)?;
+                Some(MirOperand::Constant(MirConstant::String(symbol)))
+            }
+            InterfaceConstValue::List(_) => None,
         }
     }
 }
+
+#[cfg(test)]
+#[path = "path_test.rs"]
+mod path_test;

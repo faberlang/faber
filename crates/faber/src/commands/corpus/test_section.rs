@@ -1,8 +1,10 @@
 //! The runner lane's test step: a case's `+++ faber test` section runs through `faber test`.
 //!
 //! `faber test` owns test semantics (modifiers, reporting); the corpus only orchestrates it, as
-//! it already does `faber run`. Tests run on the reference runner, so they prove the language's
-//! behaviour once; the other lanes keep proving the program's output on each backend.
+//! it already does `faber run`. Tests run on the Cranelift JIT, the way `faber test` always runs
+//! them, with the CPU device for kernels; a test the JIT declines is reported blocked, which
+//! fails the case. The clif-jit and interpreter lanes both run the section this way, so the
+//! tests prove the language's behaviour once while each lane proves the program's own output.
 //!
 //! The run uses `--forbid-only`, so an `only` (`solum`) test fails instead of silently hiding the
 //! others, and `faber test` itself refuses `flaky` and `bench`. A skipped test is counted as
@@ -35,9 +37,9 @@ fn test_args(case: &Case) -> Vec<String> {
         "json".to_owned(),
         "--forbid-only".to_owned(),
         "--device".to_owned(),
-        "reference".to_owned(),
+        "cpu".to_owned(),
         "--only-in".to_owned(),
-        "runner".to_owned(),
+        "clif-jit".to_owned(),
     ]
 }
 
@@ -119,7 +121,7 @@ pub(super) fn fold(row: &mut Value, run: Result<TestRun, String>) {
         return;
     };
     match row["status"].as_str() {
-        Some("pass" | "rejected") => {
+        Some("pass" | "refused") => {
             row["status"] = json!("fail");
             row["reason"] = json!(failure);
         }

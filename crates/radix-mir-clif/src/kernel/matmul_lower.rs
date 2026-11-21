@@ -1,6 +1,6 @@
-//! Native product attachment. Only dense f32 rank-2 x rank-1/2 products are
-//! admitted; unsupported layouts decline rather than interpreting inside a
-//! purportedly native kernel. Bulk forwarding shares the reduction sink proof.
+//! Native product attachment. Dense f32 and mixed BF16/f32 rank-2 x rank-1/2
+//! products use Accelerate; unsupported layouts decline rather than interpreting
+//! inside a purportedly native kernel. Bulk forwarding shares the reduction sink proof.
 
 #[cfg(target_os = "macos")]
 use super::{
@@ -26,9 +26,10 @@ impl KernelLowerer<'_, '_> {
         args: &[MirOperand],
     ) -> Result<(), String> {
         // The CPU chunk reads launch snapshots, not prior scratch writes.
-        // Admit a bare product and its tensor forwards only; a fused tail
-        // reading the copied output needs a separate scratch-read proof.
-        let mut products = 0;
+        // Admit bare products and their tensor forwards only; a fused tail
+        // reading the copied output needs a separate scratch-read proof. Several
+        // products are independent when none reads a binding another writes.
+        let mut products: Vec<(&MirOperand, &MirOperand, Option<&MirPlace>)> = Vec::new();
         for statement in self
             .function
             .blocks
@@ -36,11 +37,19 @@ impl KernelLowerer<'_, '_> {
             .flat_map(|block| &block.statements)
         {
             match &statement.kind {
-                MirStatementKind::RuntimeCall { call, .. }
-                    if call.intrinsic
-                        == MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) =>
-                {
-                    products += 1;
+                MirStatementKind::RuntimeCall {
+                    destination,
+                    call:
+                        radix_mir::MirRuntimeCall {
+                            intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorMatMul),
+                            args,
+                            ..
+                        },
+                } => {
+                    let [left, right] = args.as_slice() else {
+                        return Err("native CPU matmul operands must be dense bindings".to_owned());
+                    };
+                    products.push((left, right, destination.as_ref()));
                 }
                 MirStatementKind::Assign { place, value }
                     if place.projections.is_empty()
@@ -51,8 +60,34 @@ impl KernelLowerer<'_, '_> {
                 _ => return Err("native CPU matmul requires a bare product body".to_owned()),
             }
         }
-        if products != 1 {
+        if products.is_empty() {
             return Err("native CPU matmul requires a bare product body".to_owned());
+        }
+        if products.len() > 1 {
+            let mut written = Vec::with_capacity(products.len());
+            for (_, _, destination) in &products {
+                let target = destination
+                    .filter(|place| place.projections.is_empty())
+                    .and_then(|place| match place.base {
+                        MirPlaceBase::Temp(temp) => self.bulk_targets.get(&temp),
+                        MirPlaceBase::Local(_) => None,
+                    })
+                    .ok_or("native CPU matmul result must be returned or copied into a binding")?;
+                written.push(target.binding);
+            }
+            for (left, right, _) in &products {
+                for operand in [left, right] {
+                    let MirOperand::Place(place) = operand else {
+                        return Err("native CPU matmul operands must be dense bindings".to_owned());
+                    };
+                    let binding = self
+                        .tensor_binding_of(place)
+                        .ok_or("native CPU matmul operand binding")?;
+                    if written.contains(&binding.binding) {
+                        return Err("native CPU matmul reads a product result".to_owned());
+                    }
+                }
+            }
         }
         let [MirOperand::Place(left), MirOperand::Place(right)] = args else {
             return Err("native CPU matmul operands must be dense bindings".to_owned());
@@ -75,11 +110,11 @@ impl KernelLowerer<'_, '_> {
                 MirPlaceBase::Local(_) => None,
             })
             .ok_or("native CPU matmul result must be returned or copied into a binding")?;
-        if left.codec != CellCodec::F32
+        if !matches!(left.codec, CellCodec::F32 | CellCodec::Bf16)
             || right.codec != CellCodec::F32
             || target.codec != CellCodec::F32
         {
-            return Err("native CPU matmul requires f32 storage".to_owned());
+            return Err("native CPU matmul requires f32 or BF16-left/f32-right storage".to_owned());
         }
         if left.extent_args.len() != 2 || !(1..=2).contains(&right.extent_args.len()) {
             return Err("native CPU matmul requires rank-2 left and rank-1/2 right".to_owned());
@@ -117,9 +152,12 @@ impl KernelLowerer<'_, '_> {
             (&right, inner, cols),
             (&target, rows, cols),
         ] {
-            // Each extent is at most i32::MAX; the product times four fits u64.
+            // Each extent is at most i32::MAX; the product times cell width fits u64.
             let cells = self.builder.ins().imul(rows, cols);
-            let bytes = self.builder.ins().imul_imm_s(cells, 4);
+            let bytes = self
+                .builder
+                .ins()
+                .imul_imm_s(cells, i64::from(tensor.codec.width()));
             let len = self.binding_len(tensor.binding);
             self.matmul_equal(bytes, len);
         }
@@ -141,7 +179,11 @@ impl KernelLowerer<'_, '_> {
             signature.params.push(AbiParam::new(ty));
         }
         let signature = self.builder.import_signature(signature);
-        let address = super::super::matmul::product as *const () as usize;
+        let address = if left.codec == CellCodec::Bf16 {
+            super::super::matmul::product_bf16 as *const () as usize
+        } else {
+            super::super::matmul::product as *const () as usize
+        };
         let address = i64::from_ne_bytes(address.to_ne_bytes());
         let callee = self.builder.ins().iconst(self.pointer, address);
         let rows = self.builder.ins().ireduce(types::I32, rows);

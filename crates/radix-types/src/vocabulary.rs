@@ -266,7 +266,7 @@ impl MirAtomicOp {
 /// semantic analysis and the device ABI contracts supply further restrictions. Dynamic bounds,
 /// lengths, and arithmetic failures remain the consumer's responsibility. In particular, a
 /// discriminant does not prove that every backend, or even the interpreter, implements it:
-/// `radix-mir-runner/src/runtime.rs` explicitly refuses several device-oriented categories.
+/// `radix-mir-interpreter/src/runtime.rs` explicitly refuses several device-oriented categories.
 ///
 /// Unless stated otherwise, transforms produce a result without replacing receiver storage;
 /// append, put, delete, removals, in-place reverse, and explicit stores/copies mutate it.
@@ -440,10 +440,6 @@ pub enum MirCollectionOp {
     /// The runner uses exact integer-pair comparison for its default tolerances
     /// `(1e-9, 0)`; other tolerance/operand combinations take the floating path.
     Approximate,
-    /// Quadrant-aware arctangent of two float operands (`atan2`,
-    /// en `atan2`): operands `[y, x]` give the angle of the point `(x, y)` in
-    /// `[-π, π]`, signed zeros and infinities as IEEE `atan2`.
-    Atan2,
     /// Sum of a `lista`'s or tensor's elements (`summa`) in the result
     /// numeric carrier.
     Sum,
@@ -736,6 +732,12 @@ pub enum MirCollectionOp {
     /// identity is preserved. Receiver-mutating: neither `TensorSet` (one
     /// element) nor `TensorFill` (tiles, returns a new tensor) fits.
     TensorCopyInto,
+    /// Quadrant-aware arctangent of two float operands (`atan2`,
+    /// en `atan2`): operands `[y, x]` give the angle of the point `(x, y)` in
+    /// `[-π, π]`, signed zeros and infinities as IEEE `atan2`.
+    /// Appended to preserve the postcard discriminants of preceding
+    /// `MirCollectionOp` variants in FMIR artifacts.
+    Atan2,
 }
 
 /// Identity of a unary math function shared by scalar-float methods and tensor lifts.
@@ -930,7 +932,7 @@ impl MirCollectionOp {
 
 /// Owned explanation of a target-classification rejection or an observed runner failure.
 ///
-/// Structural classifiers in `radix-mir-runner` and `radix-mir-clif` distinguish unsupported
+/// Structural classifiers in `radix-mir-interpreter` and `radix-mir-clif` distinguish unsupported
 /// operations, missing facts, and policy refusals. The runner's execution classifier also
 /// uses this carrier for errors, limits, and caught unexpected panics. A gap therefore needs
 /// its producer's context: it is not necessarily proof that emission is impossible.

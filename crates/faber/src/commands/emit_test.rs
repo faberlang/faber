@@ -20,6 +20,22 @@ const CONSTS_PRINTING: &str = "+++\nlocale = \"en\"\n+++\n\n@ public\nfn shout()
 #[cfg(feature = "hir-ts")]
 const COMPTIME_CONSUMER: &str = "+++\nlocale = \"en\"\n+++\n\nimport from \"./consts\" consts\n\nconst int G = comptime {\n    return consts.seven()\n}\n\nmain {\n    print G\n}\n";
 
+#[cfg(feature = "hir-ts")]
+#[test]
+fn typescript_emit_names_test_only_input_refusal() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let input = fixture(
+        dir.path(),
+        "test-only.fab",
+        "+++ faber test\ntest \"only\" { assert true }\n",
+    );
+    let command = emit_command(&input, Target::HirTypeScript);
+    let diagnostic = emit::typescript_test_only_source_diagnostic(&command)
+        .expect("test-only TypeScript input is refused");
+    assert_eq!(diagnostic.code, Some("PKG001"));
+    assert_eq!(diagnostic.issue(), Some("test_only_source"));
+}
+
 const FORBIDDEN_CONSUMER: &str = "+++\nlocale = \"en\"\n+++\n\nimport from \"./consts\" consts\n\nconst int G = comptime {\n    return consts.shout()\n}\n\nmain {\n    print G\n}\n";
 
 #[cfg(all(
@@ -38,7 +54,6 @@ fn emit_command(input: &Path, target: Target) -> EmitCommand {
         package: false,
         target,
         reflection: false,
-        #[cfg(feature = "mir-llvm")]
         cuda_descriptor: None,
         output: None,
         diagnostic_mode: DiagnosticMode::Normal,
@@ -54,8 +69,7 @@ fn emit_command(input: &Path, target: Target) -> EmitCommand {
     feature = "hir-rust",
     feature = "hir-fhir",
     feature = "mir-metal",
-    feature = "mir-wasm",
-    feature = "mir-llvm"
+    feature = "mir-wasm"
 ))]
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
@@ -85,10 +99,6 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
                     "wasm-text",
                     "2956878dd4c5b69e85cd59af03ba924e955ac3780d9116375504bf27dd367117",
                 ),
-                (
-                    "llvm-host",
-                    "553ffb3c6d6320961154789d46c13fff3ffe7d500e49b7244182bf444264610f",
-                ),
             ],
         ),
         (
@@ -110,10 +120,6 @@ fn single_file_emit_outputs_are_pinned_for_direct_targets() {
                 (
                     "wasm-text",
                     "df6d4b618a9775a4535f9fe6c923fb225d8456b3580b6980fc10f07a52f79c32",
-                ),
-                (
-                    "llvm-host",
-                    "b33e51d64abf808c7acc798fe63f0a031eb9f552ae01b41e49c755596845e483",
                 ),
             ],
         ),

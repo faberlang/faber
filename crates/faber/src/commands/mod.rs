@@ -25,7 +25,7 @@ mod check_air;
 #[path = "check_air_test.rs"]
 mod check_air_test;
 mod check_library;
-#[cfg(all(test, feature = "hir-faber"))]
+#[cfg(test)]
 #[path = "check_library_test.rs"]
 mod check_library_test;
 #[cfg(all(test, feature = "hir-faber"))]
@@ -34,12 +34,12 @@ mod check_test;
 mod convert;
 mod corpus;
 mod cost;
-#[cfg(all(test, feature = "hir-faber"))]
+#[cfg(test)]
 #[path = "cost_test.rs"]
 mod cost_test;
 mod doc;
 mod doctor;
-#[cfg(all(test, feature = "hir-faber"))]
+#[cfg(test)]
 #[path = "doctor_test.rs"]
 mod doctor_test;
 mod emit;
@@ -89,25 +89,23 @@ mod perf;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "regex_literal_format_test.rs"]
 mod regex_literal_format_test;
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 mod run;
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 mod run_stats;
-#[cfg(all(feature = "runner", feature = "hir-faber", test))]
+#[cfg(all(feature = "run", feature = "hir-faber", test))]
 #[path = "run_stats_test.rs"]
 mod run_stats_test;
 mod source;
-#[cfg(all(feature = "runner", feature = "device-runtime", test))]
+#[cfg(all(
+    feature = "interpreter",
+    all(feature = "run", feature = "device-runtime", test)
+))]
 mod span_a2_hw_test;
 /// Display target capabilities reported by the current binary.
 pub(crate) mod targets;
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 mod test;
-#[cfg(feature = "runner")]
-mod test_stats;
-#[cfg(all(feature = "runner", feature = "hir-faber", test))]
-#[path = "test_stats_test.rs"]
-mod test_stats_test;
 #[cfg(all(test, feature = "hir-faber"))]
 #[path = "type_range_format_test.rs"]
 mod type_range_format_test;
@@ -140,11 +138,13 @@ use host::cmd_host;
 use init::cmd_init;
 use model::cmd_model;
 use perf::cmd_perf;
-#[cfg(feature = "runner")]
-use run::{cmd_eval, cmd_fmir_run_image, cmd_repl, cmd_run};
+#[cfg(feature = "run")]
+use run::cmd_run;
+#[cfg(feature = "interpreter")]
+use run::{cmd_eval, cmd_fmir_run_image, cmd_repl};
 use source::read_source;
 use targets::cmd_targets;
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 use test::cmd_test;
 use update::{cmd_uninstall, cmd_update, cmd_versions};
 
@@ -165,9 +165,19 @@ pub(crate) const PACKAGE_CHECK_MESSAGE: &str =
     "error: package checking is owned by the `faber` tool; rerun with `faber check --package`";
 
 /// Report a command whose execution support is absent and terminate with `UNAVAILABLE`.
-#[cfg(not(feature = "runner"))]
+#[cfg(not(feature = "run"))]
 fn exit_runner_feature_unavailable(command: &str) -> ! {
-    eprintln!("error: {command} requires the runner feature; rebuild with feature `runner`");
+    eprintln!("error: {command} requires the run feature; rebuild with feature `run`");
+    exit_status::exit_unavailable();
+}
+
+/// Report a command that executes on the MIR interpreter in a build without it and terminate
+/// with `UNAVAILABLE`.
+#[cfg(not(feature = "interpreter"))]
+fn exit_interpreter_feature_unavailable(command: &str) -> ! {
+    eprintln!(
+        "error: {command}: this faber build has no interpreter; rebuild with feature `interpreter`"
+    );
     exit_status::exit_unavailable();
 }
 
@@ -345,20 +355,21 @@ pub(super) fn eprint_write_error(path: &std::path::Path, err: &std::io::Error) -
 /// returned; embedders should use the compiler or package services rather than this entry point.
 pub fn run() {
     let cli = exit_status::parse_cli::<crate::cli::Cli>();
-    #[cfg(feature = "runner")]
+    #[cfg(feature = "interpreter")]
     {
         // Zero interpreter fallback (operator rule, 2026-11-10): no command may run a program on
-        // the MIR interpreter unless it explicitly asked for it. Close the runner's execution gate
-        // for the whole process; only an explicit `--device reference` request opens it again.
+        // the MIR interpreter unless it explicitly asked for it. Close the interpreter's execution
+        // gate for the whole process; only an explicit `--device interpreter` request opens it
+        // again.
         run::close_interpreter();
         if let Some(source) = cli.eval_source {
             cmd_eval(&source, cli.device, cli.eval_args);
             return;
         }
     }
-    #[cfg(not(feature = "runner"))]
+    #[cfg(not(feature = "interpreter"))]
     if cli.eval_source.is_some() {
-        exit_runner_feature_unavailable("-c/--command");
+        exit_interpreter_feature_unavailable("-c/--command");
     }
     let Some(command) = cli.command else {
         eprintln!("error: no subcommand provided; use `faber --help` for usage");
@@ -375,12 +386,38 @@ fn dispatch_debug_command(command: crate::cli::DebugCommand) {
         DebugCommand::Lex(args) => cmd_inspect_lex(&args.input),
         DebugCommand::Parse(args) => cmd_inspect_parse(&args.input),
         DebugCommand::Hir(args) => cmd_inspect_hir(&args.input, args.load),
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "run")]
         DebugCommand::Mir(args) => cmd_inspect_mir(&args.input),
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(feature = "run"))]
         DebugCommand::Mir(_) => exit_runner_feature_unavailable("debug mir"),
         DebugCommand::CliIr(args) => cmd_inspect_cli_ir(&args.input),
         DebugCommand::Abi(args) => abi::cmd_abi(args),
+        DebugCommand::DeviceKernels(args) => cmd_device_kernels(&args),
+    }
+}
+
+/// Inspect compiler artifacts only; no device or interpreter is opened.
+fn cmd_device_kernels(args: &crate::cli::DeviceKernelsArgs) {
+    #[cfg(all(feature = "run", feature = "device", feature = "device-runtime"))]
+    {
+        let input = vec![args.input.to_string_lossy().into_owned()];
+        let config = single_file_locale_config(&input)
+            .with_target(radix::module::codegen::Target::MirFmirBinary);
+        match package::device_kernels::inspect(&config, &args.input) {
+            Ok(text) => print!("{text}"),
+            Err(diagnostics) => {
+                eprint_compile_diagnostics(&diagnostics);
+                exit_status::exit_for_diagnostics(&diagnostics);
+            }
+        }
+    }
+    #[cfg(not(all(feature = "run", feature = "device", feature = "device-runtime")))]
+    {
+        eprintln!(
+            "debug device-kernels for '{}' requires runner, device and device-runtime features",
+            args.input.display()
+        );
+        exit_status::exit_unavailable();
     }
 }
 
@@ -395,9 +432,9 @@ fn reject_in_memory_engine(target: Option<crate::cli::FaberCliTarget>) {
         crate::cli::FaberCliTarget::ClifJit => {
             eprintln!("error: clif-jit runs in memory; use --target clif to build an executable");
         }
-        crate::cli::FaberCliTarget::Runner => {
+        crate::cli::FaberCliTarget::Interpreter => {
             eprintln!(
-                "error: runner is the in-memory interpreter; build needs a compiled target (see `faber targets`)"
+                "error: interpreter is the in-memory interpreter; build needs a compiled target (see `faber targets`)"
             );
         }
         _ => {}
@@ -460,7 +497,7 @@ fn dispatch(command: Command) {
                     threads: args.threads,
                     target: args
                         .target
-                        .unwrap_or(crate::cli::FaberCliTarget::HirRust)
+                        .unwrap_or(crate::cli::FaberCliTarget::MirClif)
                         .to_radix(),
                     target_explicit,
                     deny_warnings: args.deny_warnings,
@@ -503,9 +540,9 @@ fn dispatch(command: Command) {
         Command::VerifyLibrary(args) => cmd_verify_library(args),
         Command::Init(args) => cmd_init(args),
         Command::Explain(args) => cmd_explain(args),
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "run")]
         Command::Run(args) => cmd_run(&args),
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(feature = "run"))]
         Command::Run(_) => exit_runner_feature_unavailable("run"),
         #[cfg(feature = "device-runtime")]
         Command::Worker(args) => {
@@ -516,28 +553,25 @@ fn dispatch(command: Command) {
         }
         #[cfg(not(feature = "device-runtime"))]
         Command::Worker(_) => exit_device_runtime_feature_unavailable("worker"),
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "interpreter")]
         Command::FmirRun(args) => cmd_fmir_run_image(args),
-        #[cfg(not(feature = "runner"))]
-        Command::FmirRun(_) => exit_runner_feature_unavailable("__fmir-run"),
-        #[cfg(feature = "runner")]
+        #[cfg(not(feature = "interpreter"))]
+        Command::FmirRun(_) => exit_interpreter_feature_unavailable("__fmir-run"),
+        #[cfg(feature = "interpreter")]
         Command::Repl(args) => cmd_repl(args),
-        #[cfg(not(feature = "runner"))]
-        Command::Repl(_) => exit_runner_feature_unavailable("repl"),
-        #[cfg(feature = "runner")]
+        #[cfg(not(feature = "interpreter"))]
+        Command::Repl(_) => exit_interpreter_feature_unavailable("repl"),
+        #[cfg(feature = "run")]
         Command::Test(args) => cmd_test(&args),
-        #[cfg(not(feature = "runner"))]
-        Command::Test(_) => {
-            eprintln!("error: test requires the runner feature");
-            exit_status::exit_unavailable();
-        }
+        #[cfg(not(feature = "run"))]
+        Command::Test(_) => exit_runner_feature_unavailable("test"),
         Command::Debug(args) => dispatch_debug_command(args.command),
         Command::Lex(args) => cmd_inspect_lex(&args.input),
         Command::Parse(args) => cmd_inspect_parse(&args.input),
         Command::Hir(args) => cmd_inspect_hir(&args.input, args.load),
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "run")]
         Command::Mir(args) => cmd_inspect_mir(&args.input),
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(feature = "run"))]
         Command::Mir(_) => exit_runner_feature_unavailable("mir"),
         Command::CliIr(args) => cmd_inspect_cli_ir(&args.input),
         Command::Emit(args) => {
@@ -556,8 +590,10 @@ fn dispatch(command: Command) {
                 diagnostics_locale: args.diagnostics_locale,
                 output_mode: radix::module::codegen::OutputMode::Application,
                 module_name: None,
-                #[cfg(feature = "mir-llvm")]
+                #[cfg(faber_nvvm_emit)]
                 cuda_descriptor: args.cuda_descriptor,
+                #[cfg(not(faber_nvvm_emit))]
+                cuda_descriptor: None,
             };
             #[cfg(faber_nvvm_emit)]
             validate_cuda_descriptor_request(&emit_command);
@@ -825,7 +861,7 @@ pub(crate) fn check_target_refusals(
         // before writing an image), not the plan-driven package compiler,
         // which has no artifact plan for them. The route comes from the
         // target capability tables, never a private variant name.
-        #[cfg(feature = "runner")]
+        #[cfg(feature = "run")]
         if let Some(route) = target.package_mir_artifact_route() {
             let config = match package::config_with_locale(
                 target,
@@ -1118,7 +1154,7 @@ fn cmd_inspect_hir_load_fhir(path: &std::path::Path) {
 
 /// Analyze source and print a MIR dump without executing it or writing a portable image.
 /// Preparation/lowering errors are printed as service messages and exit with `DATA_ERROR`.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 fn cmd_inspect_mir(input: &[String]) {
     let (name, source) = read_source(input);
     match radix::services::mir_output_for_source_with_config(&name, &source, mir_dump_config(input))
@@ -1136,7 +1172,7 @@ fn cmd_inspect_mir(input: &[String]) {
 /// Reuse `single_file_locale_config` for MIR inspection rather than the compiler's bare default.
 /// The owning manifest supplies a fallback reader; source frontmatter can still override it.
 /// Configuration failures are diagnosed and terminate the process in the shared helper.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 fn mir_dump_config(input: &[String]) -> radix::module::Config {
     single_file_locale_config(input)
 }

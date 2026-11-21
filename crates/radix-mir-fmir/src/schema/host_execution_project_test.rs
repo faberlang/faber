@@ -126,6 +126,7 @@ fn device() -> FmirDeviceSection {
                 dependencies: Vec::new(),
                 relations: Vec::new(),
             },
+            kir: Vec::new(),
         },
         executor_plan: None,
         selection: FmirDeviceSelection::Metal,

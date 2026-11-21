@@ -1,7 +1,7 @@
 # EBNF Target Support Matrix
 
 **Rendered** by `scripta/render-matrices.py` from `corpus/reference/measurement/compat/*.json` — **do not hand-edit**.
-**Measurement**: in-process, no external toolchains. The `faber` and `runner` columns are measured from this repository's own backends by `crates/radix/examples/compat_measure.rs`, and `scripta/check-compat-json-freshness` regenerates them and fails on any difference from the committed JSON. The other columns (`rust`, `go`, `ts`, `llvm-text`, `wasm-text`, `wasm`, `metal-text`, `wgsl-text`, `sexp-struct`, `sexp`) are measured in the private development repository, which builds their backends; this repository holds that committed output and cannot recompute it.
+**Measurement**: in-process, no external toolchains. The `faber` and `interpreter` columns are measured from this repository's own backends by `crates/radix/examples/compat_measure.rs`, and `scripta/check-compat-json-freshness` regenerates them and fails on any difference from the committed JSON. The other columns (`rust`, `go`, `ts`, `llvm-text`, `wasm-text`, `wasm`, `metal-text`, `wgsl-text`, `sexp-struct`, `sexp`) are measured in the private development repository, which builds their backends; this repository holds that committed output and cannot recompute it.
 **Join**: exempla front matter (`term`, `explains`) → terms. The corpus is the exempla this repository ships.
 
 This is the **official generated** grammar×target support matrix. It reports
@@ -33,23 +33,23 @@ pages of the documentation site.
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| rust | 571 | 574 | 99% |
-| go | 514 | 574 | 90% |
-| ts | 574 | 574 | 100% |
-| faber | 574 | 574 | 100% |
+| rust | 593 | 593 | 100% |
+| go | 529 | 593 | 89% |
+| ts | 593 | 593 | 100% |
+| faber | 593 | 593 | 100% |
 
 **Systems lane (MIR → device/IR artifacts)**
 
 | target | capable | analyzable | % |
 |---|---|---|---|
-| llvm-text | 535 | 578 | 93% |
-| wasm-text | 451 | 578 | 78% |
-| wasm | 449 | 578 | 78% |
-| metal-text | 6 | 578 | 1% |
-| wgsl-text | 5 | 578 | 1% |
-| sexp-struct | 529 | 578 | 92% |
-| sexp | 525 | 578 | 91% |
-| runner | 504 | 578 | 87% |
+| llvm-text | 553 | 598 | 92% |
+| wasm-text | 477 | 598 | 80% |
+| wasm | 474 | 598 | 79% |
+| metal-text | 6 | 598 | 1% |
+| wgsl-text | 5 | 598 | 1% |
+| sexp-struct | 557 | 598 | 93% |
+| sexp | 553 | 598 | 92% |
+| interpreter | 520 | 598 | 87% |
 
 ## Keywords — application lane
 
@@ -211,7 +211,7 @@ pages of the documentation site.
 | <a id=""></a>`←` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`→` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`↤` | ✓ | ✓ | ✓ | ✓ |
-| <a id=""></a>`↦` | ◐ | ◐ | ✓ | ✓ |
+| <a id=""></a>`↦` | ✓ | ◐ | ✓ | ✓ |
 | <a id=""></a>`⇐` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`⇒` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`⇥` | ✓ | ✓ | ✓ | ✓ |
@@ -238,10 +238,10 @@ pages of the documentation site.
 
 ### keyword
 
-| term | llvm-text | wasm-text | wasm | metal-text | wgsl-text | sexp-struct | sexp | runner |
+| term | llvm-text | wasm-text | wasm | metal-text | wgsl-text | sexp-struct | sexp | interpreter |
 |---|---|---|---|---|---|---|---|---|
 | <a id="ab"></a>`ab` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="ad"></a>`ad` | ◐ | ✕ | ✕ | ✕ | ✕ | ✕ | ✕ | ✓ |
+| <a id="ad"></a>`ad` | ◐ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="adfirma"></a>`adfirma` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="ante"></a>`ante` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="argumenta"></a>`argumenta` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
@@ -269,7 +269,7 @@ pages of the documentation site.
 | <a id="exitus"></a>`exitus` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fac"></a>`fac` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="falsum"></a>`falsum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="fient"></a>`fient` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="fient"></a>`fient` | ✕ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="fiet"></a>`fiet` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="figendum"></a>`figendum` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="finge"></a>`finge` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
@@ -294,7 +294,7 @@ pages of the documentation site.
 | <a id="instans"></a>`instans` | ✓ | ✕ | ✕ | ✕ | ✕ | ◐ | ◐ | ◐ |
 | <a id="itera"></a>`itera` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ◐ |
 | <a id="iuncta"></a>`iuncta` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
-| <a id="lege"></a>`lege` | ✓ | ✕ | ✕ | ✕ | ✕ | ◐ | ◐ | ✓ |
+| <a id="lege"></a>`lege` | ✓ | ✕ | ✕ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="lineam"></a>`lineam` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="list-b8"></a>`list<b8>` | ✓ | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id="lista"></a>`lista` | ◐ | ◐ | ◐ | ✕ | ✕ | ◐ | ◐ | ◐ |
@@ -362,7 +362,7 @@ pages of the documentation site.
 
 ### operator-group
 
-| term | llvm-text | wasm-text | wasm | metal-text | wgsl-text | sexp-struct | sexp | runner |
+| term | llvm-text | wasm-text | wasm | metal-text | wgsl-text | sexp-struct | sexp | interpreter |
 |---|---|---|---|---|---|---|---|---|
 | <a id=""></a>`!(` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`!.` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ◐ |
@@ -433,7 +433,7 @@ pages of the documentation site.
 
 ## Regeneration
 
-The `faber` and `runner` measurement JSON regenerates in this repository with the checks below; the other columns' JSON is produced in the private development repository (it needs their backends) and committed here at release. Rendering and the checks run anywhere with Python 3.11 or newer and a Rust toolchain:
+The `faber` and `interpreter` measurement JSON regenerates in this repository with the checks below; the other columns' JSON is produced in the private development repository (it needs their backends) and committed here at release. Rendering and the checks run anywhere with Python 3.11 or newer and a Rust toolchain:
 
 ```bash
 ./scripta/check-compat-json-freshness       # regenerate the columns measured here; fail on any drift

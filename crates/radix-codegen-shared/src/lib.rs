@@ -26,6 +26,8 @@
 pub mod bits_gate;
 /// Breakable scope frames and pass-through continue bookkeeping.
 pub mod breakable;
+/// The single renderer and request rule for a program's generated `--help` text.
+pub mod cli_help;
 /// Target-neutral CLI metadata copied from analysis for leaf emitters.
 pub mod cli_ir;
 /// Thread-local conversion-arm observations for measurement consumers.
@@ -322,6 +324,27 @@ pub struct CodegenError {
     pub args: Vec<DiagnosticArg>,
 }
 
+impl CodegenError {
+    /// A feature this crate will never support (language rule, target or ABI
+    /// limit, or operator ruling).
+    #[must_use]
+    pub fn impossible(message: impl Into<String>, args: Vec<DiagnosticArg>) -> Self {
+        Self {
+            message: message.into(),
+            args,
+        }
+    }
+
+    /// A valid feature this crate has not implemented yet.
+    #[must_use]
+    pub fn not_yet(message: impl Into<String>, args: Vec<DiagnosticArg>) -> Self {
+        Self {
+            message: message.into(),
+            args,
+        }
+    }
+}
+
 impl std::fmt::Display for CodegenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.message)
@@ -392,7 +415,9 @@ pub use ranged_int_gate::{
     reject_ranged_int_type, reject_ranged_list_type, reject_unlowered_value_types,
 };
 /// Tensor-operation rejection, owned by [`tensor_lift_gate`].
-pub use tensor_lift_gate::reject_tensor_lift;
+pub use tensor_lift_gate::{
+    reject_emitter_owned_tensor_lift, reject_tensor_lift, reject_tensor_lift_with_emitter_policy,
+};
 /// Unbounded-integer rejection, owned by [`unbounded_gate`].
 pub use unbounded_gate::{big_literal_unsupported, reject_unbounded_integer};
 /// Recovery-expression checks, owned by [`validation`].

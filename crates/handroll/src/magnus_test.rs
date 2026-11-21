@@ -236,7 +236,7 @@ fn divmod_matches_knuth_oracle() {
             assert_eq!(got, want, "edge {} / {} limbs", u.len(), v.len());
             let (q, r) = got;
             assert_eq!(super::add_mag(&super::mul_mag(&q, v), &r), *u);
-            assert!(super::cmp_mag(&r, v) == Ordering::Less);
+            assert_eq!(super::cmp_mag(&r, v), Ordering::Less);
         }
     }
     // Fixed-seed sweep: the divisor strides the threshold (both parities, so the odd-length
@@ -284,7 +284,7 @@ fn divmod_matches_knuth_oracle() {
         assert_eq!(got, want, "round {round}: {} / {} limbs", u.len(), v.len());
         let (q, r) = got;
         assert_eq!(super::add_mag(&super::mul_mag(&q, &v), &r), u);
-        assert!(super::cmp_mag(&r, &v) == Ordering::Less);
+        assert_eq!(super::cmp_mag(&r, &v), Ordering::Less);
     }
     // Deep sweep: `u == q*v + r` with `r < v` determines `(q, r)` uniquely, so the identity is
     // a complete oracle without paying Knuth's quadratic cost at sizes that force many
@@ -1263,13 +1263,13 @@ fn decimal_parse_matches_chunked_oracle() {
     let digits = "7".repeat(len);
     for pos in [0, len / 2, len - 1] {
         let mut bad = digits.clone();
-        bad.replace_range(pos..pos + 1, "x");
+        bad.replace_range(pos..=pos, "x");
         assert_eq!(oracle(&bad), Err(MagnusError::Malformed));
         assert_eq!(Magnus::parse_decimal(&bad), oracle(&bad));
     }
     let mut bad = digits;
     let mid = len / 2;
-    bad.replace_range(mid..mid + 1, "-");
+    bad.replace_range(mid..=mid, "-");
     assert_eq!(oracle(&bad), Err(MagnusError::Malformed));
     assert_eq!(Magnus::parse_decimal(&bad), oracle(&bad));
 }

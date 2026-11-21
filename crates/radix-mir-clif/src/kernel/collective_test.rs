@@ -1,0 +1,537 @@
+//! Execute the generated entries with poisoned outputs, including cancellation,
+//! empty scans, exclusive/reverse traversal, and intermediate binary32 rounding.
+
+// The oracle intentionally rounds the exact binary64 total at a binary32 cell store.
+#![allow(clippy::cast_possible_truncation)]
+
+use super::abi;
+
+use super::*;
+use radix_lexer::{Interner, Span};
+use radix_mir::*;
+use radix_types::{IndexExpr, NumericWidth, Primitive, TypeTable};
+
+#[derive(Clone, Copy)]
+enum Probe {
+    Copy,
+    Transpose,
+    UnaryExp,
+    TypedExp,
+    Product,
+    Lift,
+    DeclaredSum,
+    CollectionSum,
+    Scan { exclusive: bool, reverse: bool },
+}
+
+fn compile(probe: Probe) -> LaneKernelJit {
+    compile_with_width(probe, false)
+}
+
+fn compile_with_width(probe: Probe, wide: bool) -> LaneKernelJit {
+    let span = Span::default();
+    let mut types = TypeTable::new();
+    let (width, codec) = if wide {
+        (NumericWidth::F64, CellCodec::F64)
+    } else {
+        (NumericWidth::F32, CellCodec::F32)
+    };
+    let element = types.sized_numeric(Primitive::Fractus, width);
+    let float = MirType::semantic(element);
+    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let dims: &[u64] = if matches!(probe, Probe::Transpose) {
+        &[2, 3]
+    } else {
+        &[4]
+    };
+    let axes = dims
+        .iter()
+        .map(|n| types.intern_index(IndexExpr::Literal(*n)))
+        .collect();
+    let shape = types.intern_index(IndexExpr::Tuple(axes));
+    let tensor = MirType::semantic(types.tensor_with_shape(element, shape));
+    let result_tensor = if matches!(probe, Probe::Transpose) {
+        let axes = dims
+            .iter()
+            .rev()
+            .map(|n| types.intern_index(IndexExpr::Literal(*n)))
+            .collect();
+        let shape = types.intern_index(IndexExpr::Tuple(axes));
+        MirType::semantic(types.tensor_with_shape(element, shape))
+    } else {
+        tensor
+    };
+    let local = |id| MirOperand::Place(MirPlace::local(MirLocalId(id)));
+    let param = |id, ty| MirParam {
+        local: MirLocalId(id),
+        name: None,
+        ty,
+        mode: MirParamMode::Ref,
+        span,
+    };
+    let scalar_result = matches!(probe, Probe::DeclaredSum | Probe::CollectionSum);
+    let result_ty = if scalar_result { float } else { result_tensor };
+    let mut statements = Vec::new();
+    let mut functions = Vec::new();
+    let intrinsic = match probe {
+        Probe::Copy | Probe::UnaryExp => None,
+        Probe::Transpose => Some(MirIntrinsic::Collection(MirCollectionOp::TensorTranspose)),
+        Probe::TypedExp => Some(MirIntrinsic::Collection(MirCollectionOp::TensorMath(
+            radix_types::MirMathFunction::Exp,
+        ))),
+        Probe::Product => Some(MirIntrinsic::Collection(MirCollectionOp::TensorMul)),
+        Probe::Lift => Some(MirIntrinsic::TensorLift(MirLiftOp::Mul)),
+        Probe::CollectionSum => Some(MirIntrinsic::Collection(MirCollectionOp::Sum)),
+        Probe::DeclaredSum => Some(MirIntrinsic::FilumReduce(MirFilumReduceOp {
+            op: MirReduceOp::Sum,
+            form: MirFilumForm::Declared,
+            filum_binder: None,
+            term_binder: MirLocalId(1),
+            term_binder_name: None,
+            coordinates: vec![MirFilumCoordinate {
+                local: MirLocalId(2),
+                name: None,
+            }],
+            lane_width: 32,
+            term_body: vec![],
+            term_captures: None,
+            term_result: MirLocalId(1),
+            term_ty: float,
+            group: None,
+        })),
+        Probe::Scan { exclusive, reverse } => {
+            functions.push(MirFunction {
+                id: MirFunctionId(1),
+                source: None,
+                name: None,
+                params: vec![param(0, integer), param(1, float)],
+                locals: vec![],
+                temps: vec![],
+                blocks: vec![MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(local(1))),
+                        span,
+                    },
+                    span,
+                }],
+                return_ty: float,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                shader_stage: None,
+                span,
+            });
+            Some(MirIntrinsic::Scan(MirScanOp {
+                op: MirReduceOp::Sum,
+                total: if exclusive {
+                    MirScanTotal::Exclusive
+                } else {
+                    MirScanTotal::Inclusive
+                },
+                reverse,
+                rank: 1,
+                term_ty: float,
+                result_element_ty: float,
+                term_captures: 0,
+                group: None,
+            }))
+        }
+    };
+    if let Some(intrinsic) = intrinsic {
+        let mut args = vec![local(0)];
+        if matches!(probe, Probe::Product | Probe::Lift) {
+            args.push(MirOperand::Constant(MirConstant::Float(
+                1.0 + 2_f64.powi(-24),
+            )));
+        }
+        if matches!(probe, Probe::Scan { .. }) {
+            args.push(MirOperand::Constant(MirConstant::Function(MirFunctionId(
+                1,
+            ))));
+        }
+        statements.push(MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::temp(MirTempId(0))),
+                call: MirRuntimeCall {
+                    intrinsic,
+                    args,
+                    return_ty: result_ty,
+                },
+            },
+            span,
+        });
+    }
+    if matches!(probe, Probe::UnaryExp) {
+        statements.push(MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::temp(MirTempId(0)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Unary {
+                        op: MirUnOp::Exp,
+                        operand: local(0),
+                    },
+                    ty: tensor,
+                    span,
+                },
+            },
+            span,
+        });
+    }
+    if matches!(probe, Probe::UnaryExp | Probe::TypedExp) {
+        statements.push(MirStatement {
+            kind: MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::temp(MirTempId(1))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Collection(MirCollectionOp::TensorAdd),
+                    args: vec![
+                        MirOperand::Temp(MirTempId(0)),
+                        MirOperand::Constant(MirConstant::Float(1.0)),
+                    ],
+                    return_ty: result_ty,
+                },
+            },
+            span,
+        });
+    }
+    let result = if matches!(probe, Probe::UnaryExp | Probe::TypedExp) {
+        MirOperand::Temp(MirTempId(1))
+    } else if matches!(probe, Probe::Copy) {
+        local(0)
+    } else {
+        MirOperand::Temp(MirTempId(0))
+    };
+    functions.insert(
+        0,
+        MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: vec![param(0, tensor)],
+            locals: vec![
+                MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: tensor,
+                    mutable: false,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(1),
+                    name: None,
+                    ty: float,
+                    mutable: true,
+                    span,
+                },
+                MirLocal {
+                    id: MirLocalId(2),
+                    name: None,
+                    ty: integer,
+                    mutable: true,
+                    span,
+                },
+            ],
+            temps: [0, 1]
+                .into_iter()
+                .map(|id| MirTemp {
+                    id: MirTempId(id),
+                    ty: result_ty,
+                    span,
+                })
+                .collect(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements,
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(result)),
+                    span,
+                },
+                span,
+            }],
+            return_ty: result_ty,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span,
+        },
+    );
+    let validated = ValidatedMir::new(MirProgram { functions }, MirValidationContext::new(&types))
+        .expect("valid collective probe");
+    let interner = Interner::new();
+    compile_lane_kernel(&LaneKernelRequest {
+        validated: &validated,
+        types: &types,
+        interner: &interner,
+        function: MirFunctionId(0),
+        params: vec![ParamSeed::Tensor {
+            local: MirLocalId(0),
+            binding: 0,
+        }],
+        bindings: vec![
+            BindingFact::Tensor {
+                codec,
+                extent_args: if matches!(probe, Probe::Transpose) {
+                    vec![2, 3]
+                } else {
+                    vec![2]
+                },
+            },
+            BindingFact::Output { codec },
+            BindingFact::Scalar {
+                codec: CellCodec::U32,
+            },
+        ]
+        .into_iter()
+        .chain(
+            matches!(probe, Probe::Transpose).then_some(BindingFact::Scalar {
+                codec: CellCodec::U32,
+            }),
+        )
+        .collect(),
+        recoverable: vec![],
+        checked_slots: vec![],
+    })
+    .unwrap_or_else(|reason| panic!("native collective must compile: {reason}"))
+}
+
+fn run(probe: Probe, input: &[f32], output_len: usize) -> ([u32; 3], Vec<f32>) {
+    let extents = if matches!(probe, Probe::Transpose) {
+        vec![2, 3]
+    } else {
+        vec![u32::try_from(input.len()).expect("small probe")]
+    };
+    run_shaped(probe, input, output_len, &extents)
+}
+
+fn run_shaped(
+    probe: Probe,
+    input: &[f32],
+    output_len: usize,
+    extents: &[u32],
+) -> ([u32; 3], Vec<f32>) {
+    let kernel = compile(probe);
+    let mut output = vec![-99.0_f32; output_len];
+    let status = run_cells(&kernel, input, &mut output, extents);
+    (status, output)
+}
+
+fn run_cells<T>(
+    kernel: &LaneKernelJit,
+    input: &[T],
+    output: &mut [T],
+    extents: &[u32],
+) -> [u32; 3] {
+    let read = |ptr, len| abi::PackedArgRepr {
+        read: ptr,
+        scratch: std::ptr::null_mut(),
+        len,
+        element: 0,
+    };
+    let mut args = vec![
+        read(input.as_ptr().cast(), std::mem::size_of_val(input)),
+        read(output.as_ptr().cast(), std::mem::size_of_val(output)),
+    ];
+    args.extend(
+        extents
+            .iter()
+            .map(|extent| read(std::ptr::from_ref(extent).cast(), 4)),
+    );
+    args[1].scratch = output.as_mut_ptr().cast();
+    args[1].element = u32::try_from(std::mem::size_of::<T>()).expect("small cell");
+    let mut status = [99_u32; 3];
+    // SAFETY: the descriptors and their read/scratch allocations outlive the native call;
+    // only the disjoint output is writable, and status exposes exactly three words.
+    unsafe {
+        (kernel.entry())(0, 1, args.as_ptr(), args.len(), status.as_mut_ptr());
+    }
+    status
+}
+
+#[test]
+fn native_tensor_copy_publishes_every_cell_and_checks_output_length() {
+    let input = [1.0, -0.0, -3.0, 4.0];
+    let (status, result) = run(Probe::Copy, &input, 4);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(
+        result.iter().map(|f| f.to_bits()).collect::<Vec<_>>(),
+        input.map(f32::to_bits)
+    );
+    let (status, result) = run(Probe::Copy, &input, 3);
+    assert_eq!(status[0], abi::STATUS_FATAL);
+    assert_eq!(result, [-99.0; 3]);
+}
+
+#[test]
+fn tensor_lift_and_collection_keep_their_distinct_operand_rounding() {
+    let input = [1.5, -1.5, 0.0, 3.0];
+    let (status, collection) = run(Probe::Product, &input, 4);
+    assert_eq!(status[0], abi::STATUS_OK);
+    let expected = input.map(|value| (f64::from(value) * (1.0 + 2_f64.powi(-24))) as f32);
+    assert_eq!(collection, expected);
+    let (status, lifted) = run(Probe::Lift, &input, 4);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(lifted, input);
+    assert_ne!(collection, lifted);
+}
+
+#[test]
+fn declared_float_sum_is_exact_across_cancellation_and_releases_its_state() {
+    let (status, output) = run(Probe::DeclaredSum, &[1.0e20, 1.0, -1.0e20, 2.0], 1);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [3.0]);
+}
+
+#[test]
+fn native_scan_prefixes_are_exact_in_both_directions_and_empty_is_safe() {
+    let input = [1.0e20_f32, 1.0, -1.0e20, 2.0];
+    for exclusive in [false, true] {
+        for reverse in [false, true] {
+            let probe = Probe::Scan { exclusive, reverse };
+            let (status, output) = run(probe, &input, 4);
+            assert_eq!(status[0], abi::STATUS_OK);
+            let mut sum = ExactF64Sum::default();
+            let mut expected = [0_f32; 4];
+            for position in 0..4 {
+                let index = if reverse { 3 - position } else { position };
+                if exclusive {
+                    expected[index] = sum.total().expect("finite sum") as f32;
+                }
+                sum.add(f64::from(input[index])).expect("finite term");
+                if !exclusive {
+                    expected[index] = sum.total().expect("finite sum") as f32;
+                }
+            }
+            assert_eq!(output, expected, "exclusive={exclusive}, reverse={reverse}");
+            let (status, output) = run(probe, &[], 0);
+            assert_eq!(status[0], abi::STATUS_OK);
+            assert_eq!(output, Vec::<f32>::new());
+        }
+    }
+}
+
+#[test]
+fn rectangular_transpose_copies_all_cells_and_checks_descriptor_sizes() {
+    let input = [1.0, -0.0, 3.0, 4.0, 5.0, -6.0];
+    let (status, output) = run(Probe::Transpose, &input, 6);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(
+        output.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+        [1.0_f32, 4.0, -0.0, 5.0, 3.0, -6.0].map(f32::to_bits)
+    );
+    for (cells, len, axes) in [
+        (&input[..5], 6, [2, 3]),
+        (&input[..], 5, [2, 3]),
+        (&input[..], 6, [3, 3]),
+    ] {
+        let (status, output) = run_shaped(Probe::Transpose, cells, len, &axes);
+        assert_eq!(status[0], abi::STATUS_FATAL);
+        assert_eq!(output, vec![-99.0; len]);
+    }
+    for axes in [[0, 3], [2, 0], [0, 0]] {
+        let (status, output) = run_shaped(Probe::Transpose, &[], 0, &axes);
+        assert_eq!(status[0], abi::STATUS_OK);
+        assert_eq!(output, Vec::<f32>::new());
+    }
+}
+
+#[test]
+fn unary_tensor_exp_keeps_wide_intermediates_and_checks_overflow() {
+    let input = [-4.44_f32, 2.0, -1.0, 1.0];
+    let (status, unary) = run(Probe::UnaryExp, &input, 4);
+    assert_eq!(status[0], abi::STATUS_OK);
+    let expected = input.map(|value| (f64::from(value).exp() + 1.0) as f32);
+    assert_eq!(unary, expected);
+    let (status, typed) = run(Probe::TypedExp, &input, 4);
+    assert_eq!(status[0], abi::STATUS_OK);
+    let expected = input.map(|value| (f64::from(f64::from(value).exp() as f32) + 1.0) as f32);
+    assert_eq!(typed, expected);
+    assert_ne!(unary, typed);
+    let (status, output) = run(Probe::UnaryExp, &[1000.0; 4], 4);
+    assert_eq!(status[0], abi::STATUS_FATAL);
+    assert_eq!(output, [-99.0; 4]);
+}
+
+#[test]
+fn dense_collection_sum_is_exact_empty_safe_and_follows_ieee_nonfinite_rules() {
+    let (status, output) = run(Probe::CollectionSum, &[1.0e20, 1.0, -1.0e20, 2.0], 1);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [3.0]);
+    let (status, output) = run(Probe::CollectionSum, &[], 1);
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [0.0]);
+    for value in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+        let (status, output) = run(Probe::CollectionSum, &[value, 1.0, 2.0, 3.0], 1);
+        assert_eq!(status[0], abi::STATUS_OK);
+        if value.is_nan() {
+            assert!(output[0].is_nan());
+        } else {
+            assert_eq!(output[0].to_bits(), value.to_bits());
+        }
+    }
+}
+
+#[test]
+fn dense_collection_sum_accepts_unaligned_snapshot_bytes() {
+    let kernel = compile(Probe::CollectionSum);
+    let mut bytes = vec![0_u8];
+    for value in [1.0e20_f32, 1.0, -1.0e20, 2.0] {
+        bytes.extend(value.to_ne_bytes());
+    }
+    let mut output = [-99.0_f32];
+    let extent = 4_u32;
+    let args = [
+        abi::PackedArgRepr {
+            read: bytes[1..].as_ptr(),
+            scratch: std::ptr::null_mut(),
+            len: 16,
+            element: 0,
+        },
+        abi::PackedArgRepr {
+            read: output.as_ptr().cast(),
+            scratch: output.as_mut_ptr().cast(),
+            len: 4,
+            element: 4,
+        },
+        abi::PackedArgRepr {
+            read: std::ptr::from_ref(&extent).cast(),
+            scratch: std::ptr::null_mut(),
+            len: 4,
+            element: 0,
+        },
+    ];
+    let mut status = [99_u32; 3];
+    // SAFETY: the byte snapshots and the disjoint writable output/status outlive the call.
+    unsafe {
+        (kernel.entry())(0, 1, args.as_ptr(), args.len(), status.as_mut_ptr());
+    }
+    assert_eq!(status[0], abi::STATUS_OK);
+    assert_eq!(output, [3.0]);
+}
+
+#[test]
+fn unary_tensor_exp_input_guard_matches_libm_at_the_binary64_overflow_boundary() {
+    let kernel = compile_with_width(Probe::UnaryExp, true);
+    let limit = 709.782_712_893_384_f64;
+    assert!(limit.exp().is_finite());
+    assert!(limit.next_up().exp().is_infinite());
+    for input in [
+        [limit.next_down(), limit, -1000.0, f64::NEG_INFINITY],
+        [-0.0, 0.0, -1.0, 1.0],
+    ] {
+        let mut output = [-99.0; 4];
+        let status = run_cells(&kernel, &input, &mut output, &[4]);
+        assert_eq!(status[0], abi::STATUS_OK);
+        assert_eq!(output, input.map(|x| x.exp() + 1.0));
+    }
+    for input in [limit.next_up(), f64::INFINITY, f64::NAN] {
+        let mut output = [-99.0; 4];
+        let status = run_cells(&kernel, &[input; 4], &mut output, &[4]);
+        assert_eq!(status[0], abi::STATUS_FATAL);
+        assert_eq!(output, [-99.0; 4]);
+    }
+    let status = run_cells::<f64>(&kernel, &[], &mut [], &[0]);
+    assert_eq!(status[0], abi::STATUS_OK);
+}

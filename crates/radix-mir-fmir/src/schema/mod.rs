@@ -115,7 +115,8 @@ mod host_execution_project_test;
 // must reject the image before interpreting the MIR payload.
 // Version 10 records mandatory compilation-mode identity in the toolchain.
 // Version 11 preserves complete compiled device-function provenance.
-pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 11;
+// Version 12 carries the word-origin division/remainder operation tags.
+pub const PACKAGE_MIR_ARTIFACT_VERSION: u32 = 12;
 
 /// The accepted artifact ABI/schema version of the `DeviceArtifact` packet:
 /// the exact-match admission set for an artifact's declared `abi_version`.
@@ -184,11 +185,21 @@ pub const ARTIFACT_ABI_VERSION: u32 = 8;
 /// of the caller-initialized value carries generation 0, while writes remain
 /// generations 1 and greater. A produced read also needs its carried
 /// producer-to-consumer dependency; a matching writer elsewhere is not enough.
+/// The current clean break is `15 → 16` (launch ownership): the device-program
+/// section carries the KIR class records of the kernels whose launch KIR owns
+/// (selection predicate, stages with launch, bindings and split facts, extent
+/// map, scratch), one ordered class list per target. A stale wire-15 consumer
+/// has no `kir` field and cannot read one.
+/// The current clean break is `16 → 17` (epsilon precision): an RMS-norm plan
+/// carries its epsilon as a [`WireEpsilon`] — dynamic, or a literal at the
+/// program's precision (`f32` or `f64` bits) — in place of `f32` bits with
+/// zero standing for dynamic. A stale wire-16 consumer reads `epsilon_bits`
+/// and cannot read the new field.
 /// Admitted independently of the outer image version:
 /// `admit_device_section` rejects a mismatched nested version before any
 /// field-level interpretation, with a focused diagnostic
 /// ([`UnsupportedDeviceProgramVersion`](crate::error::FmirImageError::DeviceProgramVersionMismatch)).
-pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 15;
+pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 17;
 
 /// The version ratchet of the optional distributed execution section. The
 /// section carries its own nested version, admitted fail-closed before any

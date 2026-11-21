@@ -225,7 +225,11 @@ pub(crate) fn resolve_kernel_shift_views(
     // The view index must be proven in range of the view before the read is
     // moved onto the always-in-range base read. The view has its base's
     // shape, so the proof asks about the base parameter at the view index.
+    // A read at the lane's own coordinate is the row-major recombination of
+    // coordinates the proof has already placed in range on every axis; those
+    // coordinates are kept so the rewrite need not divide them back out.
     let proof = LaneIndexProof::new(&resolved, validation);
+    let mut coordinates = Vec::new();
     for view in &views {
         for index in view_read_indexes(&resolved, view) {
             let proven = proof
@@ -234,9 +238,17 @@ pub(crate) fn resolve_kernel_shift_views(
             if !proven {
                 return Err(refuse(ERR_SHIFT_VIEW_INDEX, view_name(function, view)));
             }
+            if let Some(axes) = proof
+                .as_ref()
+                .and_then(|proof| proof.proven_coordinates(view.base, &index))
+            {
+                coordinates.push((view.base, index, axes));
+            }
         }
     }
+    drop(proof);
     let mut rewriter = Rewriter {
+        coordinates,
         next_temp: resolved
             .temps
             .iter()
@@ -557,6 +569,8 @@ fn view_read_indexes(function: &MirFunction, view: &ShiftView) -> Vec<MirOperand
 
 /// Mints the index arithmetic that moves a view read onto its base.
 struct Rewriter {
+    /// Proven coordinates of view reads, by base parameter and flat view index.
+    coordinates: Vec<(MirLocalId, MirOperand, Vec<MirOperand>)>,
     next_temp: u32,
     next_value: u32,
     new_temps: Vec<MirTemp>,
@@ -674,9 +688,24 @@ impl Rewriter {
             })
             .collect();
         // Coordinates, last axis first: c_k = rest % e_k, rest = rest / e_k.
+        // A read whose coordinates the proof recovered uses them directly:
+        // they are already in range, and a division per axis per read is the
+        // costliest part of a stencil's index arithmetic on a GPU.
+        let known = self
+            .coordinates
+            .iter()
+            .find(|(base, read, axes)| *base == view.base && read == index && axes.len() == rank)
+            .map(|(_, _, axes)| axes.clone());
         let mut coordinates = vec![MirOperand::Constant(MirConstant::Int(0)); rank];
         let mut rest = index.clone();
         for axis in (0..rank).rev() {
+            if let Some(known) = &known {
+                // A lane coordinate is wider than the index arithmetic; a typed
+                // copy narrows it, as lowering narrows coordinates elsewhere.
+                coordinates[axis] =
+                    self.assign(out, ty, MirValueKind::Operand(known[axis].clone()), span);
+                continue;
+            }
             if axis == 0 {
                 coordinates[0] = rest.clone();
             } else {
@@ -836,7 +865,11 @@ impl Rewriter {
         let index = index.clone();
         let base_index = self.base_index(out, view, &index, ty, span);
         place.base = MirPlaceBase::Local(view.base);
-        place.projections[0] = MirProjection::Index(base_index);
+        // Every moved coordinate lies in `[0, extent)` of its base axis by
+        // construction (clamped or wrapped), and the recombination uses the
+        // base's own extents, so the base read is in range: a proof by
+        // construction, not a check the consumer must keep.
+        place.projections[0] = MirProjection::ProvenIndex(base_index);
         Ok(())
     }
 }

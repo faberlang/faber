@@ -1,0 +1,61 @@
++++ toml
+term = "↦"
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "labeled_type_argument", "conversio_expr", "cast_expr", "comparison", "equality", "equality_tail", "expression", "literal", "range_expr", "range_tail", "nota_stmt"]
+category = "conversion"
+canonical = false
+summary = "Numeric conversions into f16 and bf16 round to their declared format, including binary16 overflow and subnormal underflow."
+syntax = "f32 ↦ f16|bf16 ↦ f32"
+related = ["↦", "float"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# ↦ — Numeric value conversions round into f16 and bf16.
+# =============================================================================
+#
+# What this teaches:
+#   • A numeric conversion to a half-width format rounds to that format, even
+#     when Rust carries the value through an exact f32 intermediate.
+#   • Both midpoint values round to the even lower value 1.0.
+#   • Binary16 overflow becomes infinity and values below its subnormal midpoint
+#     round to signed zero.
+#
+# EXPECTED OUTPUT:
+#   1.0
+#   1.0
+#   inf
+#   0.0
+#
+# BACKEND:
+#   Rust performs the same nearest-even half-format conversion through its
+#   software f16/bf16 bit helpers; the f32 carrier alone is not the destination.
+
+main {
+    let f32 f16_source ← 1.00048828125
+    let f16 f16_value ← f16_source ↦ f16
+    let f32 f16_back ← f16_value ↦ f32
+
+    let f32 bf16_source ← 1.00390625
+    let bf16 bf16_value ← bf16_source ↦ bf16
+    let f32 bf16_back ← bf16_value ↦ f32
+
+    let f32 overflow_source ← 65536.0
+    let f16 overflow_value ← overflow_source ↦ f16
+    let f32 overflow_back ← overflow_value ↦ f32
+
+    let f32 subnormal_midpoint ← 0.0000000298023223876953125
+    let f16 underflow_value ← subnormal_midpoint ↦ f16
+    let f32 underflow_back ← underflow_value ↦ f32
+
+    print f16_back
+    print bf16_back
+    print overflow_back
+    print underflow_back
+}
+
++++ text stdout
+1.0
+1.0
+inf
+0.0

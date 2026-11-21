@@ -24,7 +24,7 @@ impl FunctionBuilder<'_> {
         matrix: bool,
     ) -> Option<()> {
         if rank == 0 || rank != iter.coordinates.len() || (matrix && literal.is_none()) {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 iter.iter.span,
                 "itera shaped collection dimensions before nested loop MIR lowering",
             ));

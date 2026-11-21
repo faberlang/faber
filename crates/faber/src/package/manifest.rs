@@ -33,7 +33,7 @@ use radix::program::manifest::{
     ManifestBuild, ManifestLibrary, ManifestPackage, ManifestPaths, ManifestReader, ManifestTarget,
     manifest_build_target, validate_target_tables,
 };
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 use radix::program::mir::DeviceSelection;
 
 /// Strict product projection of a package manifest, including compiler configuration.
@@ -105,7 +105,7 @@ pub struct FaberManifest {
 /// The `faber run --device` / `[device] device` value set.
 ///
 /// This is a request, not evidence of backend availability. The command layer resolves
-/// CLI, manifest, and default precedence before admission. `reference` requests sequential
+/// CLI, manifest, and default precedence before admission. `interpreter` requests sequential
 /// interpretation; the product CPU route uses a device session and a shared worker budget.
 /// Neither is a silent fallback for an unavailable explicit GPU request.
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,7 +115,7 @@ pub enum DeviceChoice {
     Auto,
     /// Select the reference route explicitly: plain sequential code on the
     /// MIR runner; the oracle device results are checked against.
-    Reference,
+    Interpreter,
     /// Select CPU kernel dispatch through a device session. Logical partitions share
     /// the total worker budget; this choice does not imply CPU affinity or disjoint cores.
     Cpu,
@@ -123,6 +123,8 @@ pub enum DeviceChoice {
     Metal,
     /// Select CUDA explicitly; never silently falls back.
     Cuda,
+    /// Select AMD (HIP) explicitly; never silently falls back.
+    Amd,
 }
 
 impl DeviceChoice {
@@ -132,26 +134,28 @@ impl DeviceChoice {
     pub fn from_spelling(spelling: &str) -> Option<Self> {
         match spelling {
             "auto" => Some(Self::Auto),
-            "reference" => Some(Self::Reference),
+            "interpreter" => Some(Self::Interpreter),
             "cpu" => Some(Self::Cpu),
             "metal" => Some(Self::Metal),
             "cuda" => Some(Self::Cuda),
+            "amd" => Some(Self::Amd),
             _ => None,
         }
     }
 
     /// Emit-target spelling associated with an explicit GPU run route.
     ///
-    /// `None` for `auto`, `reference`, and `cpu` means there is no single named emit target
+    /// `None` for `auto`, `interpreter`, and `cpu` means there is no single named emit target
     /// associated with that choice; `auto` can still admit a GPU. Capability reporting uses
     /// this mapping to relate run choices to targets. It neither checks feature availability
     /// nor promises that every program accepted by the emitter can execute on that route.
     #[must_use]
     pub const fn run_target_spelling(self) -> Option<&'static str> {
         match self {
-            Self::Auto | Self::Reference | Self::Cpu => None,
+            Self::Auto | Self::Interpreter | Self::Cpu => None,
             Self::Metal => Some("metal-text"),
             Self::Cuda => Some("llvm-text"),
+            Self::Amd => Some("llvm-text"),
         }
     }
 
@@ -160,24 +164,26 @@ impl DeviceChoice {
     pub const fn spelling(self) -> &'static str {
         match self {
             Self::Auto => "auto",
-            Self::Reference => "reference",
+            Self::Interpreter => "interpreter",
             Self::Cpu => "cpu",
             Self::Metal => "metal",
             Self::Cuda => "cuda",
+            Self::Amd => "amd",
         }
     }
 
     /// Convert this product spelling to the shared package route request.
     /// No capability probe, manifest read, or fallback occurs here.
     #[must_use]
-    #[cfg(feature = "runner")]
+    #[cfg(feature = "run")]
     pub const fn selection(self) -> DeviceSelection {
         match self {
             Self::Auto => DeviceSelection::Auto,
-            Self::Reference => DeviceSelection::Reference,
+            Self::Interpreter => DeviceSelection::Interpreter,
             Self::Cpu => DeviceSelection::Cpu,
             Self::Metal => DeviceSelection::Metal,
             Self::Cuda => DeviceSelection::Cuda,
+            Self::Amd => DeviceSelection::Amd,
         }
     }
 }
@@ -190,7 +196,7 @@ impl DeviceChoice {
 #[derive(Debug, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct ManifestDevice {
-    /// Device selection default: `"auto"` | `"reference"` | `"cpu"` | `"metal"` | `"cuda"`.
+    /// Device selection default: `"auto"` | `"interpreter"` | `"cpu"` | `"metal"` | `"cuda"` | `"amd"`.
     /// `None` selects the portable default `auto`.
     #[serde(default)]
     pub device: Option<String>,
@@ -229,11 +235,24 @@ pub struct ManifestDevice {
     #[serde(default)]
     pub cuda_libdevice: Option<String>,
 
+    /// Optional explicit directory of the ROCm device-library bitcode (`ocml.bc`, `ockl.bc`
+    /// and the `oclc_*` control libraries), relative to the manifest directory unless
+    /// absolute. This module checks only that it is nonblank, not that it exists or holds
+    /// bitcode. `None` leaves lookup to `ROCM_PATH` and the standard ROCm install.
+    #[serde(default)]
+    pub amd_device_libs: Option<String>,
+
     /// Request default-tier kernels regardless of authored relaxed or unsafe tiers.
     /// Defaults to `false`; the effective value is `ORed` with the command's `--safe` flag.
     /// This stores policy only: analysis applies the tier restriction.
     #[serde(default)]
     pub safe: bool,
+
+    /// Request deterministic kernels: bit-reproducible on one target, with no
+    /// floating-point contraction. Defaults to `false`; the effective value is
+    /// `ORed` with the command's `--deterministic` flag.
+    #[serde(default)]
+    pub deterministic: bool,
 }
 
 /// Optional recipe for copying precompiled shader artifacts into a browser product.
@@ -543,8 +562,8 @@ pub fn resolve_format_width(
 /// # Errors
 ///
 /// Fails when the manifest names a device spelling outside the supported set
-/// (`auto`, `reference`, `cpu`, `metal`, `cuda`).
-#[cfg(feature = "runner")]
+/// (`auto`, `interpreter`, `cpu`, `metal`, `cuda`).
+#[cfg(feature = "run")]
 pub fn manifest_device_choice(
     device: Option<&str>,
     path: &Path,
@@ -555,7 +574,7 @@ pub fn manifest_device_choice(
             Some(choice) => Ok(Some(choice)),
             None => Err(Box::new(
                 crate::package_diagnostic_error(format!(
-                    "faber.toml device.device '{spelling}' is not supported; use 'auto', 'reference', 'cpu', 'metal', or 'cuda'"
+                    "faber.toml device.device '{spelling}' is not supported; use 'auto', 'reference', 'cpu', 'metal', 'cuda', or 'amd'"
                 ))
                 .with_file(path.display().to_string())
                 .with_arg("issue", "package_device_unsupported")
@@ -577,7 +596,7 @@ pub fn manifest_device_choice(
 ///
 /// Without a CLI override, propagates product-read failures after successful discovery, or an
 /// unsupported `[device] device` diagnostic. Other validation belongs to package loading.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 pub fn resolve_device_selection(
     cli: Option<DeviceChoice>,
     input_path: &Path,
@@ -608,7 +627,7 @@ pub fn resolve_device_selection(
 /// Fails when the count is zero, negative, not an integer or above `u32::MAX`,
 /// when `[device] device` is unsupported, or when it names a device other
 /// than `cpu`.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 pub fn manifest_device_threads(
     device: &ManifestDevice,
     path: &Path,
@@ -659,15 +678,44 @@ pub fn manifest_device_cuda_libdevice(
     device: &ManifestDevice,
     manifest_path: &Path,
 ) -> Result<Option<std::path::PathBuf>, Box<Diagnostic>> {
-    let Some(value) = device.cuda_libdevice.as_deref() else {
+    manifest_device_path(
+        device.cuda_libdevice.as_deref(),
+        "cuda_libdevice",
+        manifest_path,
+    )
+}
+
+/// The `[device] amd_device_libs` directory of a manifest, resolved against the manifest's
+/// directory exactly as `cuda_libdevice` is. `None` when the key is absent.
+///
+/// # Errors
+/// Fails when the key is present but blank after trimming.
+pub fn manifest_device_amd_device_libs(
+    device: &ManifestDevice,
+    manifest_path: &Path,
+) -> Result<Option<std::path::PathBuf>, Box<Diagnostic>> {
+    manifest_device_path(
+        device.amd_device_libs.as_deref(),
+        "amd_device_libs",
+        manifest_path,
+    )
+}
+
+/// Resolve one optional `[device]` path key against the manifest directory.
+fn manifest_device_path(
+    value: Option<&str>,
+    key: &str,
+    manifest_path: &Path,
+) -> Result<Option<std::path::PathBuf>, Box<Diagnostic>> {
+    let Some(value) = value else {
         return Ok(None);
     };
     if value.trim().is_empty() {
         return Err(Box::new(
-            crate::package_diagnostic_error("faber.toml device.cuda_libdevice must not be empty")
+            crate::package_diagnostic_error(format!("faber.toml device.{key} must not be empty"))
                 .with_file(manifest_path.display().to_string())
-                .with_arg("issue", "package_device_cuda_libdevice_empty")
-                .with_arg("key", "device.cuda_libdevice"),
+                .with_arg("issue", format!("package_device_{key}_empty"))
+                .with_arg("key", format!("device.{key}")),
         ));
     }
     let path = std::path::PathBuf::from(value);
@@ -689,6 +737,19 @@ pub fn resolve_safe_kernels(cli_safe: bool, input_path: &Path) -> bool {
             .ok()
             .flatten()
             .is_some_and(|(manifest, _)| manifest.device.safe)
+}
+
+/// Whether kernels are deterministic for the package that owns `input_path`:
+/// the `--deterministic` flag, or `[device] deterministic = true` in its
+/// `faber.toml`. As [`resolve_safe_kernels`], a true flag short-circuits and
+/// a manifest failure counts as false.
+#[must_use]
+pub fn resolve_deterministic_kernels(cli_deterministic: bool, input_path: &Path) -> bool {
+    cli_deterministic
+        || input_manifest(input_path)
+            .ok()
+            .flatten()
+            .is_some_and(|(manifest, _)| manifest.device.deterministic)
 }
 
 /// Resolve the explicit CUDA libdevice path for the package that owns
@@ -713,6 +774,27 @@ pub fn resolve_cuda_libdevice(
     manifest_device_cuda_libdevice(&manifest.device, &layout.manifest_path)
 }
 
+/// Resolve the explicit ROCm device-library directory for the package that owns
+/// `input_path`: the `[device] amd_device_libs` key of its discovered `faber.toml`.
+/// `None` means discovery failed, no manifest passed the existence probe, or the key is
+/// absent. The resulting path need not exist; only nonblank text is required here.
+///
+/// # Errors
+///
+/// Propagates product-read failures after successful discovery or a blank-path diagnostic.
+pub fn resolve_amd_device_libs(
+    input_path: &Path,
+) -> Result<Option<std::path::PathBuf>, Box<Diagnostic>> {
+    let Ok(layout) = super::discover_build_layout(input_path) else {
+        return Ok(None);
+    };
+    if !layout.manifest_path.exists() {
+        return Ok(None);
+    }
+    let manifest = read_manifest(&layout.manifest_path)?;
+    manifest_device_amd_device_libs(&manifest.device, &layout.manifest_path)
+}
+
 /// Resolve CPU workers: CLI `--threads N` > manifest `[device] threads` > route default.
 ///
 /// `selection` must already be resolved. A supplied flag returns without reading the
@@ -725,7 +807,7 @@ pub fn resolve_cuda_libdevice(
 /// a flag, propagates product-read failures after successful discovery and invalid worker
 /// defaults from `manifest_device_threads`. Discovery failure (including its compiler-view
 /// read/parse errors) or an absent manifest returns `None`, not proof of a valid default.
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 pub fn resolve_cpu_threads(
     cli: Option<u32>,
     selection: DeviceSelection,
@@ -831,7 +913,7 @@ pub fn read_manifest(path: &Path) -> Result<FaberManifest, Box<Diagnostic>> {
     if manifest.device.backend.is_some() {
         return Err(Box::new(
             crate::package_diagnostic_error(
-                "faber.toml [device] backend was renamed: use `device = \"auto\" | \"cpu\" | \"metal\" | \"cuda\"` under [device]",
+                "faber.toml [device] backend was renamed: use `device = \"auto\" | \"cpu\" | \"metal\" | \"cuda\" | \"amd\"` under [device]",
             )
             .with_file(path.display().to_string())
             .with_arg("issue", "package_device_backend_renamed")
@@ -914,10 +996,10 @@ pub(crate) fn validate_manifest(
 
     // Validate defaults at load time as well as in resolvers, so a supported CLI override
     // does not make an invalid package configuration valid.
-    #[cfg(feature = "runner")]
+    #[cfg(feature = "run")]
     manifest_device_choice(manifest.device.device.as_deref(), path)?;
     // Worker defaults must be well formed even when the selected route will not use them.
-    #[cfg(feature = "runner")]
+    #[cfg(feature = "run")]
     manifest_device_threads(&manifest.device, path)?;
 
     // A repeating program must drive at least one step. Reject zero here before the
@@ -934,6 +1016,7 @@ pub(crate) fn validate_manifest(
     }
 
     manifest_device_cuda_libdevice(&manifest.device, path)?;
+    manifest_device_amd_device_libs(&manifest.device, path)?;
 
     manifest_format_width(&manifest.format, path)?;
 
@@ -1012,7 +1095,7 @@ fn validate_dependencies_and_dispatch(
 
     if !manifest.dispatch.providers.is_empty() && manifest.build.target.as_deref() != Some("rust") {
         return Err(Box::new(
-            crate::package_diagnostic_error(
+            crate::package_not_yet(
                 "faber.toml [dispatch] is only supported for the Rust package target",
             )
             .with_file(path.display().to_string())
@@ -1111,7 +1194,7 @@ fn validate_package_identity(manifest: &FaberManifest, path: &Path) -> Result<()
         "src" | "." => {}
         unsupported => {
             return Err(Box::new(
-                crate::package_diagnostic_error(format!(
+                crate::package_not_yet(format!(
                     "faber.toml paths.source '{unsupported}' is not supported: only \"src\" (the default) and \".\" (the package root) are allowed until a usage contract for custom source roots is decided"
                 ))
                 .with_file(path.display().to_string())

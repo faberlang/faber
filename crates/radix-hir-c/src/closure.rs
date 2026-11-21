@@ -30,7 +30,7 @@
 //! be abandoned. They perform no I/O and neither compile nor execute the generated C.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{not_yet, unsupported};
 use crate::expr::{Operand, Value};
 use crate::items::Returns;
 use crate::names::Namer;
@@ -196,14 +196,14 @@ impl Emitter<'_> {
             return Ok(format!("((faber_fn){{(void (*)(void)){name}, NULL}})"));
         }
         let Some(function) = self.functions.get(&def_id) else {
-            return Err(unsupported("function value over an unknown function"));
+            return Err(not_yet("function value over an unknown function"));
         };
         if function.pointee.iter().any(|&cell| cell)
             || function.err.is_some()
             || function.receiver.is_some()
             || function.cli_param.is_some()
         {
-            return Err(unsupported(
+            return Err(not_yet(
                 "function value over a function with a cell, channel, receiver or CLI parameter",
             ));
         }
@@ -288,10 +288,10 @@ impl Emitter<'_> {
                 continue;
             };
             if self.mutable_defs.contains(&def_id) {
-                return Err(unsupported("closure capturing a mutable binding"));
+                return Err(not_yet("closure capturing a mutable binding"));
             }
             if self.ref_params.contains(&def_id) {
-                return Err(unsupported("closure capturing a reference parameter"));
+                return Err(not_yet("closure capturing a reference parameter"));
             }
             captures.push(Capture {
                 def_id,
@@ -319,20 +319,20 @@ impl Emitter<'_> {
         let mut pointees = Vec::with_capacity(params.len());
         for param in params {
             if param.optional {
-                return Err(unsupported("optional closure parameter"));
+                return Err(not_yet("optional closure parameter"));
             }
             let pointee = crate::ty::classify_ref(self.types, param.ty)?;
             let class = match pointee {
                 Some(class) => class,
                 None => classify(self.types, param.ty)?,
             };
-            let shared = matches!(class, Ty::List(_) | Ty::Genus(_));
+            let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
             match param.mode {
                 HirParamMode::Owned | HirParamMode::Ex => {}
                 HirParamMode::De if shared || pointee.is_some() || class == Ty::Text => {}
                 HirParamMode::In if shared || pointee.is_some() => {}
                 HirParamMode::De | HirParamMode::In | HirParamMode::Axis => {
-                    return Err(unsupported(
+                    return Err(not_yet(
                         "parameter access marker on a scalar, own, or axis closure parameter",
                     ));
                 }

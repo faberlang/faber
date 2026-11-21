@@ -114,6 +114,12 @@ fn axis_marker_precedes_a_negative_literal() {
 }
 
 #[test]
+fn axis_marker_precedes_a_parenthesized_expression() {
+    let args = call_axis_flags("incipit {\n    f(axis (1 + 1))\n}");
+    assert_eq!(args, vec![(true, None)]);
+}
+
+#[test]
 fn axis_minus_with_spaces_stays_subtraction() {
     let args = call_axis_flags("incipit {\n    f(axis - 1)\n}");
     assert_eq!(args, vec![(false, None)]);

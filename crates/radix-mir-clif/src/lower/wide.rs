@@ -14,27 +14,27 @@
 //! `scalar_wide` in the parent preserves intermediates; `scalar` narrows for consumers needing
 //! `I64`.
 //!
-//! Emission updates the current function and its `narrow` provenance set, consults the `huge`
-//! literal set populated by constant lowering, and may declare runtime imports and trap-text data.
-//! The hidden arena must already be bound before runtime-call emission. Inline operations use
+//! Emission updates the current function's `narrow` provenance set and tracks known-huge unsigned
+//! literals that cannot be narrowed into mutable ABI slots. It may declare runtime imports and
+//! trap-text data. The hidden arena must already be bound before runtime-call emission. Inline
 //! explicit guards or bounds proofs; general multiplication and division use the two-half ABI in
 //! `abi.rs` and helpers in `runtime/clif/src/lib.rs`. Runtime division returns without a local
 //! range guard; see `wide_arithmetic` for that path's current limitation. A runtime high-half
 //! result uses process-global state and must be consumed before another wide call.
 //!
-//! Unsupported operations, known uncarryable constants at narrowing, and import/emission failures
-//! return `Decline` without diagnostics or rollback. Runtime checks trap when the generated program
-//! executes, not while lowering. No files are written and no tools or generated code run here.
-//! Callers abandon a declined function; the enclosing lowerer seals any blocks created by guards.
+//! Unsupported operations and import/emission failures return `Decline` without diagnostics or
+//! rollback. Runtime checks trap when the generated program executes, not while lowering. No files
+//! are written and no tools or generated code run here. Callers abandon a declined function; the
+//! enclosing lowerer seals any blocks created by guards.
 
 use handroll::FxHashSet;
 
 use super::{
     BitsWidth, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirBinOp, MirCallee,
-    MirFunction, MirFunctionId, MirIntrinsic, MirLocalId, MirOperand, MirParamMode, MirPlace,
-    MirPlaceBase, MirProgram, MirStatementKind, MirTempId, MirTerminatorKind, MirType, MirUnOp,
-    MirValueId, MirValueKind, NumericWidth, Primitive, Rep, RuntimeSymbol, Slot, Type, TypeTable,
-    Value, abi, closure, rep_of, resolve, trap_text, types,
+    MirCollectionOp, MirConstant, MirFunction, MirFunctionId, MirIntrinsic, MirLocalId, MirOperand,
+    MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirStatementKind, MirTempId,
+    MirTerminatorKind, MirType, MirUnOp, MirValueId, MirValueKind, NumericWidth, Primitive, Rep,
+    RuntimeSymbol, Slot, Type, TypeTable, Value, abi, closure, rep_of, resolve, trap_text, types,
 };
 
 /// Inclusive lower bound of the intended exact interval, the union of `i64` and `u64` ranges.
@@ -53,6 +53,8 @@ pub(super) fn cap_int(table: &TypeTable, ty: MirType) -> bool {
         resolve(table, ty.semantic_id()),
         Type::Primitive(Primitive::Numerus)
             | Type::SizedNumeric(Primitive::Numerus, NumericWidth::I64 | NumericWidth::U64)
+            // A saturating 64-bit successor at its maximum is an exact value its store clamps.
+            | Type::SaturatingWord(NumericWidth::I64)
     )
 }
 
@@ -63,7 +65,7 @@ pub(super) fn cap_int(table: &TypeTable, ty: MirType) -> bool {
 /// False means another dispatch path is needed, such as `wide_compare`, not necessarily refusal.
 pub(super) fn arithmetic(op: MirBinOp) -> bool {
     matches!(
-        op,
+        op.without_word_route(),
         MirBinOp::Add
             | MirBinOp::Sub
             | MirBinOp::Mul
@@ -91,7 +93,26 @@ fn bits_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool
             table,
             conversion.source_ty.semantic_id(),
             conversion.target_ty.semantic_id(),
-        ))
+        ) || (matches!(
+            resolve(table, conversion.source_ty.semantic_id()),
+            Type::Primitive(Primitive::Textus | Primitive::Ascii)
+        ) && matches!(
+            resolve(table, conversion.target_ty.semantic_id()),
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+        )))
+}
+
+/// A decimal/other-radix text parsed into a full-range `u64` exact carrier.
+fn text_to_u64(table: &TypeTable, conversion: &radix_mir::MirConversion) -> bool {
+    conversion.store.is_none()
+        && matches!(
+            resolve(table, conversion.source_ty.semantic_id()),
+            Type::Primitive(Primitive::Textus)
+        )
+        && matches!(
+            resolve(table, conversion.target_ty.semantic_id()),
+            Type::SizedNumeric(Primitive::Numerus, NumericWidth::U64)
+        )
 }
 
 /// Whether a conversion preserves the full value of a modular `u64` in an exact `u64` slot.
@@ -139,6 +160,17 @@ fn exact_u64_consumer(
         radix_mir::visit::MirVisitor::visit_operand(&mut recovery, operand);
     }
     !recovery.hit
+}
+
+/// Whether a runtime call is a checked store of a `u64` into a `u64` slot (`c ↑`).
+fn u64_store_convert(table: &TypeTable, call: &radix_mir::MirRuntimeCall) -> bool {
+    let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+        return false;
+    };
+    conversion.store.is_some()
+        && call.args.len() == 1
+        && is_u64_sized(table, conversion.source_ty)
+        && is_u64_sized(table, conversion.target_ty)
 }
 
 /// Whether a type is the sized `u64`, whose exact value needs more than the `i64` carrier.
@@ -420,7 +452,9 @@ pub(super) fn bit_pattern_destinations(
                     let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
                         continue;
                     };
-                    if (bits_to_u64(table, conversion) || wrapping_u64_to_u64(table, conversion))
+                    if (bits_to_u64(table, conversion)
+                        || wrapping_u64_to_u64(table, conversion)
+                        || text_to_u64(table, conversion))
                         && !track(destination)
                     {
                         return None;
@@ -681,14 +715,60 @@ fn is_comparison(op: MirBinOp) -> bool {
     )
 }
 
+/// Recognize a list-of-`int` sum whose exact result can flow to a checked store.
+fn exact_integer_list_sum(
+    table: &TypeTable,
+    function: &MirFunction,
+    call: &radix_mir::MirRuntimeCall,
+) -> bool {
+    if !matches!(
+        call.intrinsic,
+        MirIntrinsic::Collection(MirCollectionOp::Sum)
+    ) || !cap_int(table, call.return_ty)
+    {
+        return false;
+    }
+    let Some(MirOperand::Place(place)) = call.args.first() else {
+        return false;
+    };
+    let source = match place.base {
+        MirPlaceBase::Local(id) => function
+            .locals
+            .iter()
+            .find(|local| local.id == id)
+            .map(|local| local.ty),
+        MirPlaceBase::Temp(id) => function
+            .temps
+            .iter()
+            .find(|temp| temp.id == id)
+            .map(|temp| temp.ty),
+    };
+    let Some(source) = source else {
+        return false;
+    };
+    let element = match resolve(table, source.semantic_id()) {
+        Type::Array(element)
+        | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. }
+        | Type::Queue(element)
+        | Type::Stack(element)
+        | Type::BoundedQueue { element, .. }
+        | Type::BoundedStack { element, .. } => *element,
+        _ => return false,
+    };
+    matches!(
+        resolve(table, element),
+        Type::Primitive(Primitive::Numerus) | Type::ModularWord(NumericWidth::U64)
+    )
+}
+
 /// Select function-local integer temporaries eligible to retain `I128` intermediates.
 ///
 /// A candidate has a cap type with integer representation, and every observed definition must be
-/// unprojected arithmetic, negation/bit-not, or a copy of another candidate. Calls, runtime calls,
-/// construction, projected writes, and either result of a `TryCall` remove the destination's base
-/// temporary. This scans every block, including unreachable ones, without liveness or dominance
-/// analysis. Removals iterate to a fixed point because a disqualified source invalidates its
-/// copies.
+/// unprojected arithmetic, negation/bit-not, an integer constant, an exact list sum, or a copy of
+/// another candidate. Other calls, construction, projected writes, and either result of a
+/// `TryCall` remove the destination's base temporary. Removals iterate to a fixed point because a
+/// disqualified source invalidates its copies.
 ///
 /// The returned IDs belong only to `function`; an empty set means no eligible temporaries, not a
 /// lowering failure. The parent separately excludes captured cells and environment slots before
@@ -732,6 +812,9 @@ pub(super) fn wide_temps(
                                     // is still arithmetic-only.
                                     matches!(op, MirUnOp::Neg | MirUnOp::BitNot)
                                 }
+                                MirValueKind::Operand(MirOperand::Constant(
+                                    MirConstant::Int(_) | MirConstant::UInt(_),
+                                )) => true,
                                 // A copy of another candidate keeps the chain.
                                 MirValueKind::Operand(MirOperand::Temp(source)) => {
                                     candidates.contains(source)
@@ -746,15 +829,24 @@ pub(super) fn wide_temps(
                             removed.push(id);
                         }
                     }
-                    MirStatementKind::Call { destination, .. }
-                    | MirStatementKind::RuntimeCall { destination, .. } => {
-                        // A `b64 ↦ u64` conversion defines its temporary as an exact value.
+                    MirStatementKind::Call { destination, .. } => {
                         removed.extend(
                             destination
                                 .as_ref()
                                 .and_then(temp_of)
                                 .filter(|id| !bit_pattern_dests.contains(id)),
                         );
+                    }
+                    MirStatementKind::RuntimeCall { destination, call } => {
+                        // Exact integer-list sums remain wide until a subsequent typed store
+                        // applies the declaration's checked overflow diagnostic.
+                        let exact_sum = exact_integer_list_sum(table, function, call);
+                        // A checked `u64` store keeps the exact carrier, so a successor past
+                        // `i64::MAX` (`c ↑`) reaches its slot whole.
+                        let exact_store = u64_store_convert(table, call);
+                        removed.extend(destination.as_ref().and_then(temp_of).filter(|id| {
+                            !bit_pattern_dests.contains(id) && !exact_sum && !exact_store
+                        }));
                     }
                     MirStatementKind::Construct { destination, .. } => {
                         removed.extend(temp_of(destination));
@@ -797,6 +889,31 @@ impl FunctionLower<'_, '_> {
         self.builder.func.dfg.value_type(value) == types::I128
     }
 
+    /// Clamp a signed integer into `[low, high]`, the `smax`-then-`smin` of a
+    /// saturating store. Narrower carriers keep the native instructions; a wide
+    /// value goes through [`Self::wide_pick`].
+    pub(super) fn clamp_signed(&mut self, value: Value, low: Value, high: Value) -> Value {
+        if !self.is_wide(value) {
+            let raised = self.builder.ins().smax(value, low);
+            return self.builder.ins().smin(raised, high);
+        }
+        let raised = self.wide_pick(IntCC::SignedLessThan, value, low);
+        self.wide_pick(IntCC::SignedGreaterThan, raised, high)
+    }
+
+    /// `b` when `value cc b` holds, else `value`, on `I128`: with `SignedLessThan`
+    /// it is `smax`, with `SignedGreaterThan` `smin`.
+    ///
+    /// Cranelift 0.136's x86-64 backend cannot lower `smin`/`smax` on `I128`,
+    /// and its mid-end rewrites `select(icmp(cc, x, y), y, x)` back into them
+    /// for every type (`opts/selects.isle`). `select_spectre_guard` is not
+    /// subject to those rewrites and lowers for `I128`, so it keeps the clamp
+    /// compilable; its semantics are those of `select`.
+    pub(super) fn wide_pick(&mut self, cc: IntCC, value: Value, b: Value) -> Value {
+        let take = self.builder.ins().icmp(cc, value, b);
+        self.builder.ins().select_spectre_guard(take, b, value)
+    }
+
     /// Sign-extend an `I64` integer to `I128`, or preserve an already-wide value.
     ///
     /// The caller supplies an integer from this function with one of those carriers. New extensions
@@ -817,7 +934,7 @@ impl FunctionLower<'_, '_> {
     ///
     /// CLIF `iconst` cannot directly carry an `i128` immediate. The halves preserve all bits,
     /// independent of host endianness. This accepts any `i128` without a range guard or provenance
-    /// marking; callers decide whether to require exactness or register a known-huge literal.
+    /// marking; callers decide whether to require exactness and add any needed range guard.
     pub(super) fn wide_const(&mut self, value: i128) -> Value {
         let bytes = value.to_le_bytes();
         let low = i64::from_le_bytes(std::array::from_fn(|index| bytes[index]));
@@ -853,22 +970,22 @@ impl FunctionLower<'_, '_> {
 
     /// Preserve an `I64` integer or emit checked narrowing from `I128` to `I64`.
     ///
-    /// The caller supplies a function-local integer in one of those carriers. A wide constant in
-    /// `huge` (a literal at or above `2^63`) returns `Decline`: its check could never pass. Other
-    /// wide values produce an overflow trap if sign-extending their low half would change the
-    /// value. This checks the carrier bound, not a destination's declared numeric width or store
-    /// policy.
+    /// The caller supplies a function-local integer in one of those carriers. A known unsigned
+    /// literal beyond `i64` declines here when a mutable parameter must be written back through an
+    /// `i64` ABI address; other wide values produce a runtime overflow trap if sign-extending their
+    /// low half would change the value. This checks the carrier bound, not a destination's declared
+    /// numeric width or store policy.
     ///
     /// # Errors
     ///
-    /// Returns `Decline` for a known-huge literal or trap-path emission failure. On success the
-    /// returned value has carrier `I64`; a dynamic range violation traps only when executed.
+    /// Returns `Decline` only if trap-path emission fails. A dynamic range violation traps when
+    /// executed rather than failing compilation.
     pub(super) fn narrow(&mut self, value: Value) -> Lowered<Value> {
         if !self.is_wide(value) {
             return Ok(value);
         }
         if self.huge.contains(&value) {
-            return Err(Decline::new("integer constant beyond i64"));
+            return Err(Decline::not_yet("integer constant beyond i64"));
         }
         // The value fits exactly when re-extending the low half reproduces it.
         let low = self.builder.ins().ireduce(types::I64, value);
@@ -887,8 +1004,9 @@ impl FunctionLower<'_, '_> {
     ///
     /// # Errors
     ///
-    /// Narrowing can return `Decline` for a known-huge literal or trap emission failure. Dynamic
-    /// narrowing overflow traps when executed, rather than failing compilation.
+    /// Narrowing declines for a known-huge literal that cannot pass through an `i64` mutable
+    /// parameter ABI, or when trap-path emission fails. Dynamic narrowing overflow traps only when
+    /// executed.
     pub(super) fn fit_int(&mut self, value: Value, wide: bool) -> Lowered<Value> {
         if wide {
             Ok(self.widen(value))
@@ -916,7 +1034,11 @@ impl FunctionLower<'_, '_> {
     /// That slot is process-global, not arena-local; adjacency alone does not make interleaved or
     /// concurrent program execution safe. This helper only emits calls; it does not run the
     /// runtime.
-    fn runtime_wide(&mut self, symbol: &RuntimeSymbol, args: &[Value]) -> Lowered<Value> {
+    pub(super) fn runtime_wide(
+        &mut self,
+        symbol: &RuntimeSymbol,
+        args: &[Value],
+    ) -> Lowered<Value> {
         let low = self
             .call_runtime(symbol, args)?
             .ok_or_else(|| Decline::new("wide arithmetic result"))?;
@@ -980,7 +1102,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::BitXor => self.builder.ins().bxor(a, b),
             MirBinOp::Shl => return self.wide_shift_left(a, b),
             MirBinOp::Shr => return self.wide_shift_right(a, b),
-            _ => return Err(Decline::new("integer operation")),
+            _ => return Err(Decline::not_yet("integer operation")),
         };
         self.range_guard(result)?;
         Ok(result)
@@ -996,7 +1118,7 @@ impl FunctionLower<'_, '_> {
     fn floor_div_exact(&mut self, a: Value, b: Value, remainder: bool) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
-        self.trap_if(is_zero, "numerus division failed")?;
+        self.trap_if(is_zero, trap_text::NUMERUS_DIVISION_FAILED)?;
         let minus_one = self.builder.ins().iconst(types::I64, -1);
         let is_minus_one = self.builder.ins().icmp(IntCC::Equal, b, minus_one);
         // Divide by 1 where the divisor is -1: sdiv would trap on i64::MIN,
@@ -1043,7 +1165,7 @@ impl FunctionLower<'_, '_> {
     fn wide_shift_left(&mut self, a: Value, count: Value) -> Lowered<Value> {
         let zero = self.wide_const(0);
         let negative = self.builder.ins().icmp(IntCC::SignedLessThan, count, zero);
-        self.trap_if(negative, "negative shift count")?;
+        self.trap_if(negative, trap_text::NEGATIVE_SHIFT_COUNT)?;
         let limit = self.wide_const(64);
         let large = self
             .builder
@@ -1075,13 +1197,9 @@ impl FunctionLower<'_, '_> {
     fn wide_shift_right(&mut self, a: Value, count: Value) -> Lowered<Value> {
         let zero = self.wide_const(0);
         let negative = self.builder.ins().icmp(IntCC::SignedLessThan, count, zero);
-        self.trap_if(negative, "negative shift count")?;
+        self.trap_if(negative, trap_text::NEGATIVE_SHIFT_COUNT)?;
         let limit = self.wide_const(127);
-        let large = self
-            .builder
-            .ins()
-            .icmp(IntCC::SignedGreaterThan, count, limit);
-        let bounded = self.builder.ins().select(large, limit, count);
+        let bounded = self.wide_pick(IntCC::SignedGreaterThan, count, limit);
         let amount = self.builder.ins().ireduce(types::I64, bounded);
         Ok(self.builder.ins().sshr(a, amount))
     }

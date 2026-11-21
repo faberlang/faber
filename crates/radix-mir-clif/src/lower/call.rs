@@ -2,7 +2,7 @@
 
 use super::{
     AbiParam, Decline, FuncId, FunctionLower, InstBuilder, IntCC, Linkage, Lowered, MemFlagsData,
-    MirBlockId, MirCallee, MirCollectionOp, MirConstant, MirDeviceBlockOp, MirFunction,
+    MirBlockId, MirCallee, MirCollectionOp, MirConstant, MirFunction,
     MirFunctionId, MirIntrinsic, MirLiftOp, MirLocalId, MirOperand, MirParamMode, MirPlace,
     MirPlaceBase, MirProviderKind, MirRuntimeCall, MirSermoOp, MirStatementKind, MirTerminatorKind,
     MirType, Module, ModuleState, NumericWidth, Primitive, Rep, SemanticMutability, Signature,
@@ -92,7 +92,7 @@ impl ModuleState<'_> {
         }
         for (index, param) in function.params.iter().enumerate() {
             if crate::capability::is_mut_union(self.input.types, param) {
-                return Err(Decline::new("mutable union parameter"));
+                return Err(Decline::not_yet("mutable union parameter"));
             }
             // An optional parameter crosses as its box (the override type); a by-address slot
             // would need the caller's place to hold a box too, which no caller provides.
@@ -103,7 +103,7 @@ impl ModuleState<'_> {
                 .contains_key(&(function.id, index))
                 && pointer_param(self.input.types, function, index)
             {
-                return Err(Decline::new("optional parameter omission"));
+                return Err(Decline::not_yet("optional parameter omission"));
             }
             if !matches!(
                 param.mode,
@@ -112,7 +112,7 @@ impl ModuleState<'_> {
                 && !pointer_param(self.input.types, function, index)
                 && rebinds_local(function, param.local))
             {
-                return Err(Decline::new(format!(
+                return Err(Decline::not_yet(format!(
                     "reference parameter {index} mode {:?} of f{}",
                     param.mode, function.id.0
                 )));
@@ -122,7 +122,7 @@ impl ModuleState<'_> {
                 self.param_type(function.id, index, param.ty),
             )?;
             let Some(cl) = rep.cl_type() else {
-                return Err(Decline::new("unit parameter"));
+                return Err(Decline::not_yet("unit parameter"));
             };
             if pointer_param(self.input.types, function, index) {
                 signature.params.push(AbiParam::new(types::I64));
@@ -156,7 +156,7 @@ impl ModuleState<'_> {
         // bridge before ever reaching here, so arriving means a non-call reference
         // (a function constant or the entry) tried to make the device body a host value.
         if self.device_target(id) {
-            return Err(Decline::new("device function as host value"));
+            return Err(Decline::not_yet("device function as host value"));
         }
         let function = self
             .input
@@ -216,7 +216,7 @@ impl FunctionLower<'_, '_> {
                 environment = Some(record);
                 closure.function
             }
-            MirCallee::Definition { .. } => return Err(Decline::new("indirect call")),
+            MirCallee::Definition { .. } => return Err(Decline::not_yet("indirect call")),
         };
         // Dispatch targets route through the device-session bridge, never a local body.
         if self.state.device_target(id) {
@@ -263,7 +263,7 @@ impl FunctionLower<'_, '_> {
             .iter()
             .any(|function| function.id == id && function.is_generator)
         {
-            return Err(Decline::new("direct call of a generator"));
+            return Err(Decline::not_yet("direct call of a generator"));
         }
         let mut values = Vec::with_capacity(args.len() + 2);
         values.push(self.arena.expect("arena entry parameter"));
@@ -285,6 +285,71 @@ impl FunctionLower<'_, '_> {
             self.define_slot(variable, result);
         }
         Ok(())
+    }
+
+    /// Call a statically resolved infallible function and return its value in SSA form.
+    ///
+    /// Optional-chain method links use this path while they are already inside the
+    /// present-base branch. Failable and generator calls still require their statement-level
+    /// control-flow forms, and callable values use `indirect_call_value` instead.
+    pub(super) fn direct_call_value(
+        &mut self,
+        callee: &MirCallee,
+        args: &[MirOperand],
+    ) -> Lowered<Option<(Value, Rep)>> {
+        let id = match callee {
+            MirCallee::Function(id) => *id,
+            MirCallee::Definition { source, type_args } if type_args.is_empty() => {
+                let mut matches = self
+                    .state
+                    .input
+                    .program
+                    .functions
+                    .iter()
+                    .filter(|function| function.source == Some(*source));
+                match (matches.next(), matches.next()) {
+                    (Some(function), None) => function.id,
+                    _ => return Err(Decline::new("ambiguous definition call")),
+                }
+            }
+            _ => return Err(Decline::not_yet("optional chain direct call")),
+        };
+        let function = self
+            .state
+            .input
+            .program
+            .functions
+            .iter()
+            .find(|function| function.id == id)
+            .ok_or_else(|| Decline::new("unknown callee"))?;
+        if function.error_ty.is_some() {
+            return Err(Decline::new("failable call outside a try"));
+        }
+        if function.is_generator {
+            return Err(Decline::not_yet("direct call of a generator"));
+        }
+        let params: Vec<Rep> = function
+            .params
+            .iter()
+            .enumerate()
+            .map(|(index, param)| {
+                rep_of(
+                    self.state.input.types,
+                    self.state.param_type(id, index, param.ty),
+                )
+            })
+            .collect::<Lowered<_>>()?;
+        let result_rep = rep_of(self.state.input.types, function.return_ty)?;
+        let reference = self.function_ref(id)?;
+        let mut values = Vec::with_capacity(args.len() + 2);
+        values.push(self.arena.expect("arena entry parameter"));
+        let by_address = self.address_flags(id);
+        let returns = self.call_arguments(&by_address, args, &params, Some(id), &mut values)?;
+        self.publish_tensors();
+        let call = self.builder.ins().call(reference, &values);
+        let results = self.builder.inst_results(call).to_vec();
+        self.read_back_arguments(args, &returns)?;
+        Ok(results.first().map(|result| (*result, result_rep)))
     }
 
     /// A call result stored in an exact slot: the callee handed over a `u64` pattern, which the
@@ -321,8 +386,10 @@ impl FunctionLower<'_, '_> {
             .iter()
             .find(|function| function.id == id)
             .ok_or_else(|| Decline::new("unknown callee"))?;
-        if callee.error_ty.is_some() {
-            return Err(Decline::new("failable device call"));
+        // A failable kernel is launched without waiting only under an omnia region, whose
+        // fault the bridge queues for the region's handler.
+        if callee.error_ty.is_some() && self.device_blocks.is_none() {
+            return Err(Decline::not_yet("failable device call"));
         }
         // Lane parameters are launch builtins the dispatcher seeds, never call
         // arguments; the interpreter filters them the same way before dispatch.
@@ -337,20 +404,34 @@ impl FunctionLower<'_, '_> {
         let mut cells = Vec::with_capacity(args.len());
         for (param, arg) in params.iter().zip(args) {
             let rep = rep_of(self.state.input.types, param.ty)?;
+            let vector_param = matches!(
+                self.state.input.types.get(param.ty.semantic_id()),
+                Type::Vector(..)
+            );
             if !matches!(
                 rep,
-                Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor | Rep::Record | Rep::Unit
-            ) {
-                return Err(Decline::new("device call argument representation"));
+                Rep::Int
+                    | Rep::Float
+                    | Rep::Bool
+                    | Rep::Tensor
+                    | Rep::Record
+                    | Rep::Unit
+                    | Rep::List
+            ) || (rep == Rep::List && !vector_param)
+            {
+                return Err(Decline::not_yet("device call argument representation"));
+            }
+            if rep == Rep::List && param.mode == MirParamMode::MutRef {
+                return Err(Decline::not_yet("device call mutable vector argument"));
             }
             if rep == Rep::Unit && param.mode == MirParamMode::MutRef {
-                return Err(Decline::new("device call mutable unit argument"));
+                return Err(Decline::not_yet("device call mutable unit argument"));
             }
             // A by-value struct (genus) parameter crosses as one record cell; the bridge
             // rebuilds the struct value from the run route's field metadata. Its mutable
             // form would need record write-back, which the bridge does not marshal.
             if matches!(rep, Rep::Record) && param.mode == MirParamMode::MutRef {
-                return Err(Decline::new("device call mutable genus argument"));
+                return Err(Decline::not_yet("device call mutable genus argument"));
             }
             if param.mode == MirParamMode::MutRef && !matches!(arg, MirOperand::Place(_)) {
                 return Err(Decline::new("device call mutable argument place"));
@@ -361,19 +442,7 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::LIST_NEW, &[])?
             .expect("list new returns a handle");
         for &(rep, ty, arg) in &cells {
-            if rep == Rep::Unit {
-                self.push_unit_cell(list)?;
-                continue;
-            }
-            let (value, have) = self.scalar(arg)?;
-            let value = self.coerce(value, have, rep)?;
-            // A float argument carries the value its own store already rounded; the tag
-            // alone records the declared width for the bridge's cell decode.
-            let tag = self.cell_tag_value(rep, ty)?;
-            // The argument list lives for this call only, and its tensors are named by the
-            // caller's slots, so the handles are not pinned.
-            let bits = self.element_bits_unpinned(value, rep);
-            self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+            self.push_device_cell(list, rep, ty, arg)?;
         }
         let function = self.builder.ins().iconst(types::I64, i64::from(id.0));
         let mut mutable_mask = 0u64;
@@ -385,6 +454,7 @@ impl FunctionLower<'_, '_> {
         let mask_bits = i64::try_from(mutable_mask)
             .map_err(|_| Decline::new("device call mutable mask width"))?;
         let mask = self.builder.ins().iconst(types::I64, mask_bits);
+        self.tag_launch_owner()?;
         let results = self
             .call_runtime(&abi::device::DEVICE_CALL, &[function, mask, list])?
             .expect("device call returns a result list");
@@ -426,7 +496,7 @@ impl FunctionLower<'_, '_> {
                 rep,
                 Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor | Rep::Tuple
             ) {
-                return Err(Decline::new("device call result representation"));
+                return Err(Decline::not_yet("device call result representation"));
             }
             let cell = self.builder.ins().iconst(
                 types::I64,
@@ -440,6 +510,51 @@ impl FunctionLower<'_, '_> {
             let (variable, _) = self.place_slot(destination)?;
             self.define_slot(variable, value);
         }
+        Ok(())
+    }
+
+    /// Push one device-call argument cell. A float argument carries the value its own store
+    /// already rounded; the tag alone records the declared width for the bridge's cell decode.
+    /// The argument list lives for this call only, and its tensors are named by the caller's
+    /// slots, so the handles are not pinned. An omitted `optional` tensor parameter arrives as
+    /// `nihil`: no payload exists to unwrap, so an absent value crosses as a unit cell, which the
+    /// kernel never reads.
+    fn push_device_cell(
+        &mut self,
+        list: Value,
+        rep: Rep,
+        ty: MirType,
+        arg: &MirOperand,
+    ) -> Lowered<()> {
+        if rep == Rep::Unit {
+            return self.push_unit_cell(list);
+        }
+        let (value, have) = self.scalar(arg)?;
+        if have != Rep::Opt || rep != Rep::Tensor {
+            let value = self.coerce(value, have, rep)?;
+            let tag = self.cell_tag_value(rep, ty)?;
+            let bits = self.element_bits_unpinned(value, rep);
+            self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+            return Ok(());
+        }
+        let absent_block = self.builder.create_block();
+        let present_block = self.builder.create_block();
+        let merge = self.builder.create_block();
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let absent = self.builder.ins().icmp(IntCC::Equal, value, zero);
+        self.builder
+            .ins()
+            .brif(absent, absent_block, &[], present_block, &[]);
+        self.builder.switch_to_block(absent_block);
+        self.push_unit_cell(list)?;
+        self.builder.ins().jump(merge, &[]);
+        self.builder.switch_to_block(present_block);
+        let value = self.coerce(value, have, rep)?;
+        let tag = self.cell_tag_value(rep, ty)?;
+        let bits = self.element_bits_unpinned(value, rep);
+        self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+        self.builder.ins().jump(merge, &[]);
+        self.builder.switch_to_block(merge);
         Ok(())
     }
 
@@ -461,8 +576,8 @@ impl FunctionLower<'_, '_> {
     /// handled-block contract: a `⇥` kernel call waits at the call), so the returned status
     /// selects the MIR continuation here: nonzero carries the fault text into the error place
     /// and jumps to the error block; zero decodes an optional result and jumps to the ok block.
-    /// An omnia region queues faults for its handler instead and declines by name at its
-    /// enter marker; a dispatcher failure terminates the run like [`Self::device_call`].
+    /// An omnia region queues faults for its handler instead ([`Self::device_call`] under the
+    /// block stack); a dispatcher failure terminates the run like [`Self::device_call`].
     fn try_device_call(&mut self, request: DeviceTryCall<'_>) -> Lowered<()> {
         let DeviceTryCall {
             destination,
@@ -495,14 +610,32 @@ impl FunctionLower<'_, '_> {
         let mut cells = Vec::with_capacity(args.len());
         for (param, arg) in params.iter().zip(args) {
             let rep = rep_of(self.state.input.types, param.ty)?;
+            let vector_param = matches!(
+                self.state.input.types.get(param.ty.semantic_id()),
+                Type::Vector(..)
+            );
             if !matches!(
                 rep,
-                Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor | Rep::Unit
-            ) {
-                return Err(Decline::new("device call argument representation"));
+                Rep::Int
+                    | Rep::Float
+                    | Rep::Bool
+                    | Rep::Tensor
+                    | Rep::Record
+                    | Rep::Unit
+                    | Rep::List
+            ) || (rep == Rep::List && !vector_param)
+            {
+                return Err(Decline::not_yet("device call argument representation"));
+            }
+            if rep == Rep::List && param.mode == MirParamMode::MutRef {
+                return Err(Decline::not_yet("device call mutable vector argument"));
             }
             if rep == Rep::Unit && param.mode == MirParamMode::MutRef {
-                return Err(Decline::new("device call mutable unit argument"));
+                return Err(Decline::not_yet("device call mutable unit argument"));
+            }
+            // As for a plain device call: a by-value genus crosses as one record cell.
+            if matches!(rep, Rep::Record) && param.mode == MirParamMode::MutRef {
+                return Err(Decline::not_yet("device call mutable genus argument"));
             }
             if param.mode == MirParamMode::MutRef && !matches!(arg, MirOperand::Place(_)) {
                 return Err(Decline::new("device call mutable argument place"));
@@ -513,17 +646,7 @@ impl FunctionLower<'_, '_> {
             .call_runtime(&abi::LIST_NEW, &[])?
             .expect("list new returns a handle");
         for &(rep, ty, arg) in &cells {
-            if rep == Rep::Unit {
-                self.push_unit_cell(list)?;
-                continue;
-            }
-            let (value, have) = self.scalar(arg)?;
-            let value = self.coerce(value, have, rep)?;
-            // The argument list lives for this call only, and its tensors are named by the
-            // caller's slots, so the handles are not pinned.
-            let tag = self.cell_tag_value(rep, ty)?;
-            let bits = self.element_bits_unpinned(value, rep);
-            self.call_runtime(&abi::LIST_PUSH, &[list, tag, bits])?;
+            self.push_device_cell(list, rep, ty, arg)?;
         }
         let function = self.builder.ins().iconst(types::I64, i64::from(id.0));
         let mut mutable_mask = 0u64;
@@ -535,6 +658,7 @@ impl FunctionLower<'_, '_> {
         let mask_bits = i64::try_from(mutable_mask)
             .map_err(|_| Decline::new("device call mutable mask width"))?;
         let mask = self.builder.ins().iconst(types::I64, mask_bits);
+        self.tag_launch_owner()?;
         let results = self
             .call_runtime(&abi::device::DEVICE_TRY_CALL, &[function, mask, list])?
             .expect("device try call returns a result list");
@@ -600,7 +724,7 @@ impl FunctionLower<'_, '_> {
         self.builder.switch_to_block(succeeded);
         if let (Some(destination), true) = (destination, has_result) {
             if !matches!(result_rep, Rep::Int | Rep::Float | Rep::Bool | Rep::Tensor) {
-                return Err(Decline::new("device call result representation"));
+                return Err(Decline::not_yet("device call result representation"));
             }
             let cell = self.builder.ins().iconst(
                 types::I64,
@@ -627,28 +751,6 @@ impl FunctionLower<'_, '_> {
         Ok(())
     }
 
-    /// Lower one device fault-delivery marker.
-    ///
-    /// In a plain handled block the failable device call waits at the call and takes its
-    /// fault there ([`Self::try_device_call`]), so the enter/exit bookkeeping markers carry
-    /// no execution state on this route and lower to nothing. A synchronizing delivery
-    /// point completes queued work first (the `while` back edge inside a `do device`
-    /// region); a fault recorded there is fatal and the bridge fails the run, as the
-    /// interpreter's flush does. Omnia regions queue recoverable faults for their handler
-    /// instead, which this host half does not implement, so they decline by name.
-    fn device_block_marker(&mut self, op: MirDeviceBlockOp) -> Lowered<()> {
-        match op {
-            MirDeviceBlockOp::Enter { omnia: true, .. } => Err(Decline::new("omnia device block")),
-            MirDeviceBlockOp::Enter { omnia: false, .. }
-            | MirDeviceBlockOp::Exit { .. }
-            | MirDeviceBlockOp::Deliver { sync: false } => Ok(()),
-            MirDeviceBlockOp::Deliver { sync: true } => {
-                self.call_runtime(&abi::device::DEVICE_FLUSH, &[])?;
-                Ok(())
-            }
-        }
-    }
-
     /// Eagerly collect a unique generator; no suspension survives.
     fn cursor_stream(
         &mut self,
@@ -664,7 +766,7 @@ impl FunctionLower<'_, '_> {
             .iter()
             .filter(|function| function.source == Some(callee));
         let (Some(target), None) = (matches.next(), matches.next()) else {
-            return Err(Decline::new("ambiguous generator"));
+            return Err(Decline::not_yet("ambiguous generator"));
         };
         if !target.is_generator {
             return Err(Decline::new("cursor stream of a non-generator"));
@@ -787,11 +889,18 @@ impl FunctionLower<'_, '_> {
                 .brif(failed, error_branch, &[], call_block, &[]);
 
             self.builder.switch_to_block(error_branch);
-            let (variable, slot_rep) = self.place_slot(error_place)?;
-            let error = self.coerce(shape_error, Rep::Text, error_rep)?;
-            let error = self.coerce(error, error_rep, slot_rep)?;
-            self.define_slot(variable, error);
-            self.builder.ins().jump(error_target, &[]);
+            if matches!(error_rep, Rep::Text | Rep::Char | Rep::Opt) {
+                let (variable, slot_rep) = self.place_slot(error_place)?;
+                let error = self.coerce(shape_error, Rep::Text, error_rep)?;
+                let error = self.coerce(error, error_rep, slot_rep)?;
+                self.define_slot(variable, error);
+                self.builder.ins().jump(error_target, &[]);
+            } else {
+                // The callee's error channel cannot carry the shape failure's text (a
+                // record or enum error type): the failure is fatal, as on the MIR runner,
+                // which fails the run only when the shapes actually disagree.
+                self.trap_with_text(shape_error)?;
+            }
         } else {
             self.builder.ins().jump(call_block, &[]);
         }
@@ -872,7 +981,7 @@ impl FunctionLower<'_, '_> {
                 environment = Some(record);
                 closure.function
             }
-            _ => return Err(Decline::new("indirect call")),
+            _ => return Err(Decline::not_yet("indirect call")),
         };
         let target = self
             .state
@@ -929,7 +1038,7 @@ impl FunctionLower<'_, '_> {
                 MirType::semantic(param_value_type(types_table, param.ty)),
             )?;
             let Some(cl) = rep.cl_type() else {
-                return Err(Decline::new("unit parameter"));
+                return Err(Decline::not_yet("unit parameter"));
             };
             let cl = if flags.get(position).copied().unwrap_or(false) {
                 types::I64
@@ -963,18 +1072,38 @@ impl FunctionLower<'_, '_> {
         destination: Option<&MirPlace>,
         call: &MirRuntimeCall,
     ) -> Lowered<()> {
+        if let MirIntrinsic::Collection(op) = call.intrinsic
+            && let Some(receiver) = call.args.first()
+            && let Ok(ty) = self.operand_type(receiver)
+            && matches!(
+                super::resolve(self.state.input.types, ty.semantic_id()),
+                Type::Matrix(..)
+            )
+            && matches!(
+                op,
+                MirCollectionOp::TensorGet
+                    | MirCollectionOp::TensorSet
+                    | MirCollectionOp::TensorShape
+                    | MirCollectionOp::TensorFlatten
+            )
+        {
+            return self.matrix_collection(destination, op, call);
+        }
         match &call.intrinsic {
             // Eligibility markers are interpreter bookkeeping, not native instructions.
             MirIntrinsic::EligibilityScope(_) => Ok(()),
-            MirIntrinsic::ReadLine => {
+            MirIntrinsic::ReadLine | MirIntrinsic::ReadAll => {
                 let ([], Some(destination)) = (call.args.as_slice(), destination) else {
-                    return Err(Decline::new("read_line shape"));
+                    return Err(Decline::new("stdin read shape"));
                 };
-                // Reading stdin is an observable host effect; deliver any pending device work
-                // before crossing into the runtime, as the MIR runner does.
                 self.device_barrier()?;
-                let line = self.call_runtime(&abi::READ_LINE, &[])?;
-                self.define_result(destination, line, Rep::Opt)
+                let symbol = if matches!(call.intrinsic, MirIntrinsic::ReadAll) {
+                    &abi::READ_ALL
+                } else {
+                    &abi::READ_LINE
+                };
+                let input = self.call_runtime(symbol, &[])?;
+                self.define_result(destination, input, Rep::Opt)
             }
             MirIntrinsic::Diagnostic(kind) => {
                 let [argument] = call.args.as_slice() else {
@@ -1007,6 +1136,16 @@ impl FunctionLower<'_, '_> {
                 let letters = self.call_runtime(&abi::TEXT_CHARS, &[text])?;
                 self.define_result(destination, letters, Rep::List)
             }
+            MirIntrinsic::Sermo(MirSermoOp::ViewMeus | MirSermoOp::ViewTuus) => {
+                let ([handle], Some(destination)) = (call.args.as_slice(), destination) else {
+                    return Err(Decline::new("sermo directional view shape"));
+                };
+                let (handle, rep) = self.scalar(handle)?;
+                if rep != Rep::Record {
+                    return Err(Decline::new("sermo directional view receiver"));
+                }
+                self.define_result(destination, Some(handle), Rep::Record)
+            }
             MirIntrinsic::Sermo(MirSermoOp::DrainCursor) => {
                 let ([cursor], Some(destination)) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("cursor drain shape"));
@@ -1038,26 +1177,97 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorSet
                 | MirCollectionOp::TensorFill
                 | MirCollectionOp::TensorCopyInto
-                | MirCollectionOp::TensorShape),
+                | MirCollectionOp::TensorReshape
+                | MirCollectionOp::TensorExpand
+                | MirCollectionOp::TensorTranspose
+                | MirCollectionOp::TensorMean
+                | MirCollectionOp::TensorMaterialize
+                | MirCollectionOp::TensorSliceNd
+                | MirCollectionOp::TensorSlice
+                | MirCollectionOp::TensorShape
+                | MirCollectionOp::TensorRank
+                | MirCollectionOp::SparseGet
+                | MirCollectionOp::SparseSet
+                | MirCollectionOp::SparseDensify
+                | MirCollectionOp::SparseNonzeroCount),
             ) => self.tensor_collection(destination, *op, call, &call.args),
+            MirIntrinsic::Collection(
+                op @ (MirCollectionOp::Maximum | MirCollectionOp::Minimum),
+            ) if matches!(
+                super::resolve(self.state.input.types, call.return_ty.semantic_id()),
+                Type::Tensor(..)
+            ) =>
+            {
+                let lift = if *op == MirCollectionOp::Maximum {
+                    MirLiftOp::Max
+                } else {
+                    MirLiftOp::Min
+                };
+                self.tensor_lift(destination, lift, call, &call.args)
+            }
+            MirIntrinsic::Collection(MirCollectionOp::TensorMath(
+                function
+                @ (radix_types::MirMathFunction::Sqrt | radix_types::MirMathFunction::Cbrt),
+            )) => self.tensor_math(destination, *function, call, &call.args),
             MirIntrinsic::Collection(MirCollectionOp::TensorMatMul) => {
                 self.tensor_matmul(destination, call, &call.args)
             }
             MirIntrinsic::Collection(
+                op @ (MirCollectionOp::TensorSoftmax
+                | MirCollectionOp::TensorCausalMaskedSoftmax
+                | MirCollectionOp::TensorRmsNorm
+                | MirCollectionOp::TensorLayerNorm
+                | MirCollectionOp::TensorCruxEntropia
+                | MirCollectionOp::TensorNorm
+                | MirCollectionOp::TensorGather
+                | MirCollectionOp::TensorRope
+                | MirCollectionOp::TensorRopeHalf),
+            ) => self.tensor_rows(destination, *op, call, &call.args),
+            MirIntrinsic::Collection(MirCollectionOp::TensorMath(
+                radix_types::vocabulary::MirMathFunction::Abs,
+            )) => self.tensor_absolute(destination, call, &call.args),
+            MirIntrinsic::Collection(
+                op @ (MirCollectionOp::TensorMath(_)
+                | MirCollectionOp::TensorRelu
+                | MirCollectionOp::TensorGelu),
+            ) => self.tensor_map(destination, *op, call, &call.args),
+            MirIntrinsic::Collection(
                 op @ (MirCollectionOp::TensorAdd
                 | MirCollectionOp::TensorSub
-                | MirCollectionOp::TensorMul),
+                | MirCollectionOp::TensorMul
+                | MirCollectionOp::TensorDiv
+                | MirCollectionOp::TensorNeg),
             ) => {
                 let lift = match op {
                     MirCollectionOp::TensorAdd => MirLiftOp::Add,
                     MirCollectionOp::TensorSub => MirLiftOp::Sub,
-                    _ => MirLiftOp::Mul,
+                    MirCollectionOp::TensorMul => MirLiftOp::Mul,
+                    MirCollectionOp::TensorDiv => MirLiftOp::Div,
+                    MirCollectionOp::TensorNeg => MirLiftOp::Neg,
+                    _ => unreachable!(),
                 };
                 self.tensor_lift(destination, lift, call, &call.args)
             }
-            MirIntrinsic::TensorLift(op @ (MirLiftOp::Add | MirLiftOp::Sub | MirLiftOp::Mul)) => {
-                self.tensor_lift(destination, *op, call, &call.args)
+            MirIntrinsic::TensorLift(op @ (MirLiftOp::WholeEq | MirLiftOp::WholeNotEq)) => {
+                self.tensor_whole_eq(destination, *op, &call.args)
             }
+            MirIntrinsic::TensorLift(
+                op @ (MirLiftOp::Add
+                | MirLiftOp::Sub
+                | MirLiftOp::Mul
+                | MirLiftOp::Div
+                | MirLiftOp::Mod
+                | MirLiftOp::Neg
+                | MirLiftOp::TrueDiv
+                | MirLiftOp::Max
+                | MirLiftOp::Min
+                | MirLiftOp::Eq
+                | MirLiftOp::NotEq
+                | MirLiftOp::Lt
+                | MirLiftOp::Gt
+                | MirLiftOp::LtEq
+                | MirLiftOp::GtEq),
+            ) => self.tensor_lift(destination, *op, call, &call.args),
             MirIntrinsic::TensorShapeCheck(check) => self.tensor_shape_check(check, &call.args),
             MirIntrinsic::TensorShapeSize(expression) => {
                 self.tensor_shape_size(destination, expression, &call.args)
@@ -1090,8 +1300,13 @@ impl FunctionLower<'_, '_> {
             MirIntrinsic::Duplicate => self.runtime_duplicate(destination, call),
             MirIntrinsic::Cede => self.runtime_cede(destination, call),
             MirIntrinsic::CursorStream(stream) => {
-                if stream.stepped {
-                    return Err(Decline::new("stepped cursor stream"));
+                if stream.stepped
+                    && !crate::capability::finite_pure_generator_source(
+                        self.state.input.program,
+                        stream.callee,
+                    )
+                {
+                    return Err(Decline::not_yet("stepped cursor stream"));
                 }
                 let Some(destination) = destination else {
                     return Err(Decline::new("cursor stream without destination"));
@@ -1104,21 +1319,31 @@ impl FunctionLower<'_, '_> {
                     return Err(Decline::new("panic arity"));
                 };
                 let (value, rep) = self.scalar_wide(argument)?;
-                let message = self.render_text_operand(value, rep, argument, 0, false)?;
-                // The abort message is observable output: a pending device fault comes first.
-                self.device_barrier()?;
-                self.abort_with(message)?;
+                let is_conversation = self
+                    .operand_type(argument)
+                    .is_ok_and(|ty| self.state.is_sermo_handle(ty));
+                if rep == Rep::Record && !is_conversation {
+                    // A record keeps its identity to the runtime: a registered fault variant
+                    // aborts with its own class, not the program-logic one.
+                    self.device_barrier()?;
+                    self.abort_with_record(value)?;
+                } else {
+                    let message = self.render_text_operand(value, rep, argument, 0, false)?;
+                    // The abort message is observable output: a pending device fault comes first.
+                    self.device_barrier()?;
+                    self.abort_with(message)?;
+                }
                 // Continue in a dead block because MIR still supplies a terminator after panic.
                 let dead = self.builder.create_block();
                 self.builder.switch_to_block(dead);
                 Ok(())
             }
             MirIntrinsic::DeviceBlock(op) => self.device_block_marker(*op),
-            _ => Err(Decline::new("runtime call")),
+            _ => Err(Decline::not_yet("runtime call")),
         }
     }
 
-    /// Pass literal route as raw bytes/length; refuse MIR handler routes.
+    /// Lower a constant conversation route, directly dispatching a resolved local Faber handler.
     pub(super) fn runtime_sermo_open(
         &mut self,
         destination: Option<&MirPlace>,
@@ -1133,8 +1358,11 @@ impl FunctionLower<'_, '_> {
         let text = radix_lexer::textus_literal::decode_textus_literal(
             self.state.input.interner.resolve(*symbol),
         );
-        if self.state.input.structs.handler_routes.contains(&text) {
-            return Err(Decline::new("call handler conversation"));
+        let handler = self.state.input.structs.handler_targets.get(&text).copied();
+        if self.state.input.structs.handler_routes.contains(&text) && handler.is_none() {
+            return Err(Decline::not_yet(
+                "Faber handler conversation route (no CLIF handler dispatch table)",
+            ));
         }
         // The `ad` boundary is where the effect begins (a write, a send, a process start).
         self.device_barrier()?;
@@ -1148,16 +1376,62 @@ impl FunctionLower<'_, '_> {
             .builder
             .ins()
             .iconst(types::I64, i64::try_from(text.len()).unwrap_or(0));
-        let handle = self.call_runtime(&abi::SERMO_OPEN, &[route, length])?;
-        self.define_result(destination, handle, Rep::Record)
+        let symbol = if handler.is_some() {
+            &abi::SERMO_OPEN_HANDLER
+        } else {
+            &abi::SERMO_OPEN
+        };
+        let handle = self.call_runtime(symbol, &[route, length])?;
+        let handle = handle.ok_or_else(|| Decline::new("sermo open result"))?;
+        let no_route = self.builder.ins().iconst(types::I64, 0);
+        let unavailable = self.builder.ins().icmp(IntCC::Equal, handle, no_route);
+        let fail = self.builder.create_block();
+        self.builder.set_cold_block(fail);
+        let next = self.builder.create_block();
+        self.builder.ins().brif(unavailable, fail, &[], next, &[]);
+        self.builder.switch_to_block(fail);
+        let message = self.text_literal(
+            format!("sermo route {text} before runner provider runtime").as_bytes(),
+        )?;
+        self.abort_with(message)?;
+        self.builder.switch_to_block(next);
+        self.define_result(destination, Some(handle), Rep::Record)?;
+        if let Some(handler) = handler {
+            self.sermo_handlers
+                .insert(Self::base_slot(destination), handler);
+            let handler_function = self
+                .state
+                .input
+                .program
+                .functions
+                .iter()
+                .find(|function| function.id == handler)
+                .ok_or_else(|| Decline::new("missing ad handler"))?;
+            if handler_function.params.is_empty() {
+                self.invoke_ad_handler(handler, handle, None)?;
+            }
+        }
+        Ok(())
     }
 
-    /// Select nil/integer/boxed-data opener; other carriers decline.
+    /// Select nil/integer/boxed-data opener; static Faber routes call their MIR handler directly.
     pub(super) fn runtime_sermo_set_opener(&mut self, call: &MirRuntimeCall) -> Lowered<()> {
-        let [handle, opener] = call.args.as_slice() else {
+        let [handle_operand, opener] = call.args.as_slice() else {
             return Err(Decline::new("sermo opener shape"));
         };
-        let (handle, _) = self.scalar(handle)?;
+        let handler = match handle_operand {
+            MirOperand::Place(place) if place.projections.is_empty() => {
+                self.sermo_handlers.get(&Self::base_slot(place)).copied()
+            }
+            MirOperand::Temp(temp) => self.sermo_handlers.get(&Slot::Temp(*temp)).copied(),
+            _ => None,
+        };
+        if let Some(handler) = handler {
+            let (handle, _) = self.scalar(handle_operand)?;
+            self.invoke_ad_handler(handler, handle, Some(opener))?;
+            return Ok(());
+        }
+        let (handle, _) = self.scalar(handle_operand)?;
         match self.operand(opener)? {
             (_, Rep::Unit) => {
                 self.call_runtime(&abi::SERMO_SET_OPENER_NIL, &[handle])?;
@@ -1172,10 +1446,136 @@ impl FunctionLower<'_, '_> {
             (Some(value), Rep::Opt) => {
                 self.call_runtime(&abi::SERMO_SET_OPENER_VALOR, &[handle, value])?;
             }
-            _ => return Err(Decline::new("sermo opener representation")),
+            _ => return Err(Decline::not_yet("sermo opener representation")),
         }
         Ok(())
     }
+
+    /// Invoke a statically resolved `@ ad` handler and cache its reply or textual alternate exit.
+    fn invoke_ad_handler(
+        &mut self,
+        id: MirFunctionId,
+        handle: Value,
+        opener: Option<&MirOperand>,
+    ) -> Lowered<()> {
+        let (params, return_ty, error_ty, is_generator) = {
+            let function = self
+                .state
+                .input
+                .program
+                .functions
+                .iter()
+                .find(|function| function.id == id)
+                .ok_or_else(|| Decline::new("missing ad handler"))?;
+            (
+                function.params.clone(),
+                function.return_ty,
+                function.error_ty,
+                function.is_generator,
+            )
+        };
+        if is_generator {
+            return Err(Decline::not_yet("ad handler generator"));
+        }
+        if params.len() > 1 || params.len() != usize::from(opener.is_some()) {
+            return Err(Decline::new("ad handler opener shape"));
+        }
+        if let Some(param) = params.first()
+            && param.mode == MirParamMode::MutRef
+            && !opener.is_some_and(|operand| {
+                matches!(operand, MirOperand::Place(_) | MirOperand::Temp(_))
+            })
+        {
+            return Err(Decline::not_yet("ad handler mutable opener"));
+        }
+        let param_reps = params
+            .iter()
+            .enumerate()
+            .map(|(index, param)| {
+                rep_of(
+                    self.state.input.types,
+                    self.state.param_type(id, index, param.ty),
+                )
+            })
+            .collect::<Lowered<Vec<_>>>()?;
+        let args: Vec<MirOperand> = opener.into_iter().cloned().collect();
+        let by_address = self.address_flags(id);
+        let reference = self.function_ref(id)?;
+        let mut values = vec![self.arena.expect("arena entry parameter")];
+        let returns =
+            self.call_arguments(&by_address, &args, &param_reps, Some(id), &mut values)?;
+        self.publish_tensors();
+        let call = self.builder.ins().call(reference, &values);
+        let results = self.builder.inst_results(call).to_vec();
+        self.read_back_arguments(&args, &returns)?;
+        let result_rep = rep_of(self.state.input.types, return_ty)?;
+        if let Some(error_ty) = error_ty {
+            let error_rep = rep_of(self.state.input.types, error_ty)?;
+            if !matches!(error_rep, Rep::Text | Rep::Char) {
+                return Err(Decline::not_yet("ad handler error representation"));
+            }
+            let status = *results
+                .first()
+                .ok_or_else(|| Decline::new("ad handler call status"))?;
+            let error_value = *results
+                .last()
+                .ok_or_else(|| Decline::new("ad handler error value"))?;
+            let failed = self.builder.create_block();
+            let succeeded = self.builder.create_block();
+            let join = self.builder.create_block();
+            self.builder.ins().brif(status, failed, &[], succeeded, &[]);
+            self.builder.switch_to_block(succeeded);
+            if result_rep == Rep::Unit {
+                self.store_ad_handler_reply(handle, return_ty, None, Rep::Unit)?;
+            } else {
+                let value = *results
+                    .get(1)
+                    .ok_or_else(|| Decline::new("ad handler result"))?;
+                self.store_ad_handler_reply(handle, return_ty, Some(value), result_rep)?;
+            }
+            self.builder.ins().jump(join, &[]);
+            self.builder.switch_to_block(failed);
+            let error = self.element_value(error_value, error_rep);
+            let message = self.element_bits_unpinned(error, error_rep);
+            self.call_runtime(&abi::SERMO_SET_HANDLER_ERROR, &[handle, message])?;
+            self.builder.ins().jump(join, &[]);
+            self.builder.switch_to_block(join);
+        } else if result_rep == Rep::Unit {
+            self.store_ad_handler_reply(handle, return_ty, None, Rep::Unit)?;
+        } else {
+            let value = *results
+                .first()
+                .ok_or_else(|| Decline::new("ad handler result"))?;
+            self.store_ad_handler_reply(handle, return_ty, Some(value), result_rep)?;
+        }
+        Ok(())
+    }
+
+    /// Cache one supported scalar reply using the runtime's tagged-value protocol.
+    fn store_ad_handler_reply(
+        &mut self,
+        handle: Value,
+        ty: MirType,
+        value: Option<Value>,
+        rep: Rep,
+    ) -> Lowered<()> {
+        let tag = match rep {
+            Rep::Int => abi::TAG_INT,
+            Rep::Float => Self::cell_tag(self.state.input.types, rep, ty)?,
+            Rep::Bool => abi::TAG_BOOL,
+            Rep::Text | Rep::Char => abi::TAG_TEXT,
+            Rep::Unit => abi::TAG_UNIT,
+            _ => return Err(Decline::not_yet("ad handler reply representation")),
+        };
+        let bits = match value {
+            Some(value) => self.element_bits_unpinned(value, rep),
+            None => self.builder.ins().iconst(types::I64, 0),
+        };
+        let tag = self.builder.ins().iconst(types::I32, tag);
+        self.call_runtime(&abi::SERMO_SET_HANDLER_REPLY, &[handle, tag, bits])?;
+        Ok(())
+    }
+
     /// Publish mutable slots through saved addresses before return.
     pub(super) fn write_back_pointer_params(&mut self) -> Lowered<()> {
         for (slot, address) in self.pointer_params.clone() {
@@ -1315,21 +1715,31 @@ impl FunctionLower<'_, '_> {
             let pointer = self.state.pointer;
             let address = self.builder.ins().stack_addr(pointer, *slot, 0);
             let value = self.builder.ins().load(cl, MemFlagsData::new(), address, 0);
+            // Mutable u64 arguments cross the ABI as bit patterns; restore them unsigned.
+            let unsigned_u64 = *rep == Rep::Int && self.u64_sized_operand(&args[*position]);
             match &args[*position] {
                 MirOperand::Place(place) if place.projections.is_empty() => {
                     let (variable, _) = self.place_slot(place)?;
                     let wide = self.wide_slots.contains(&Self::base_slot(place));
-                    let value = self.fit_int(value, wide && *rep == Rep::Int)?;
+                    let value = if wide && unsigned_u64 {
+                        self.builder.ins().uextend(types::I128, value)
+                    } else {
+                        self.fit_int(value, wide && *rep == Rep::Int)?
+                    };
                     self.define_slot(variable, value);
                 }
                 MirOperand::Place(place) => self.write_projected(place, value, *rep)?,
                 MirOperand::Temp(id) => {
                     let (variable, _) = self.slot(Slot::Temp(*id))?;
                     let wide = self.wide_slots.contains(&Slot::Temp(*id));
-                    let value = self.fit_int(value, wide && *rep == Rep::Int)?;
+                    let value = if wide && unsigned_u64 {
+                        self.builder.ins().uextend(types::I128, value)
+                    } else {
+                        self.fit_int(value, wide && *rep == Rep::Int)?
+                    };
                     self.define_slot(variable, value);
                 }
-                _ => return Err(Decline::new("reference argument")),
+                _ => return Err(Decline::not_yet("reference argument")),
             }
         }
         Ok(())

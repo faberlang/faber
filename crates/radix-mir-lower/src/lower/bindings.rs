@@ -1,10 +1,11 @@
 //! Local and constant bindings, including shared locals and referenced top-level constants.
 
 use super::{
-    DefId, FunctionBuilder, FxHashSet, HirBlock, HirConst, HirExpressionKind, HirExpressionLoweringVisitor, HirLocal,
-    HirVisitor, LocalBinding, MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirError,
-    MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace, MirProjection, MirShapeBinding, MirShapeCheck,
-    MirShapeExpr, MirStatement, MirStatementKind, MirType, Primitive, Span, TopLevelConstCollector, Type, TypeId,
+    DefId, FunctionBuilder, FxHashSet, HirBlock, HirConst, HirExpression, HirExpressionKind,
+    HirExpressionLoweringVisitor, HirLocal, HirVisitor, LocalBinding, MirAggregate, MirAggregateFields,
+    MirAggregateItem, MirAggregateKind, MirError, MirIntrinsic, MirLocalDecl, MirLocalId, MirOperand, MirPlace,
+    MirProjection, MirShapeBinding, MirShapeCheck, MirShapeExpr, MirStatement, MirStatementKind, MirType, Primitive,
+    Span, TopLevelConstCollector, Type, TypeId,
 };
 
 impl FunctionBuilder<'_> {
@@ -65,6 +66,20 @@ impl FunctionBuilder<'_> {
 
         if local.mutable && self.shared_bindings.contains(&local.def_id) {
             return self.lower_shared_local(local, id, ty, mir_ty, span);
+        }
+
+        if !local.mutable
+            && let Some(source) = local.init.as_ref().and_then(extent_source_path)
+        {
+            let size_parameter = if self.size_params.contains_key(&source) {
+                Some(source)
+            } else {
+                self.size_parameter_aliases.get(&source).copied()
+            };
+            if let Some(size_parameter) = size_parameter {
+                self.size_parameter_aliases
+                    .insert(local.def_id, size_parameter);
+            }
         }
 
         if let Some(init) = &local.init {
@@ -245,7 +260,8 @@ impl FunctionBuilder<'_> {
         }
         if !self.materializing_consts.insert(item_def_id) {
             self.errors
-                .push(MirError::unsupported(span, "recursive top-level const before MIR lowering"));
+                // language: a top-level const cannot depend on itself
+                .push(MirError::impossible(span, "recursive top-level const before MIR lowering"));
             return None;
         }
 
@@ -266,5 +282,17 @@ impl FunctionBuilder<'_> {
         let binding = LocalBinding { local: id, ty: mir_ty };
         self.bindings.insert(item_def_id, binding);
         Some(binding)
+    }
+}
+
+/// A path that preserves a size extent through the ordinary numeric wrappers
+/// inserted by type checking.
+fn extent_source_path(expr: &HirExpression) -> Option<DefId> {
+    match &expr.kind {
+        HirExpressionKind::Path(def_id) => Some(*def_id),
+        HirExpressionKind::Widen { operand, .. } | HirExpressionKind::Conversio { source: operand, .. } => {
+            extent_source_path(operand)
+        }
+        _ => None,
     }
 }

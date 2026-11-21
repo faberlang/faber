@@ -17,8 +17,9 @@
 //! ASCII, byte-text, and bounded-list conversions use statement expressions to retain status and
 //! select a lazy recovery branch, or emit a runtime failure when recovery is absent. Decimal
 //! stores additionally route failures through the active error channel. Recovery is not universal:
-//! bounded-text checks and decimal parsing/rounding paths call trapping helpers directly, and
-//! width-changing list conversions refuse recovery. Individual methods describe these differences.
+//! bounded-text checks without recovery and decimal parsing/rounding paths call trapping helpers
+//! directly, and width-changing list conversions refuse recovery. Individual methods describe
+//! these differences.
 //!
 //! Where recovery is supported, its expression is translated during emission even though the
 //! generated C evaluates it only on failure. Its helpers, literals, and possible effects must
@@ -36,13 +37,12 @@
 //! partial C. No files are written, external tools launched, or runtime conversions executed here.
 
 use crate::Emitter;
-use crate::error::{UNSUPPORTED_ISSUE, unsupported};
+use crate::error::{impossible, not_yet, unsupported};
 use crate::expr::{Operand, Value};
 use crate::helpers::{Helper, ListOp};
 use crate::ty::{Elem, IntWidth, Ty, classify};
 use radix_codegen_shared::CodegenError;
 use radix_codegen_shared::hints::{self, EndianHint};
-use radix_diagnostics::DiagnosticArg;
 use radix_hir::HirExpression;
 use radix_lexer::Symbol;
 use radix_types::{BitsWidth, NumericWidth, Primitive, Type, TypeId};
@@ -66,6 +66,8 @@ enum Kind {
     FloatInt,
     /// Parse a character as one ASCII decimal digit.
     CharInt,
+    /// Narrow an arbitrary-precision integer to an integer cell.
+    MagnusInt,
 }
 
 impl Kind {
@@ -74,7 +76,7 @@ impl Kind {
         match self {
             Kind::TextInt => "FABER_CONV_TEXT_INT",
             Kind::TextFloat => "FABER_CONV_TEXT_FLOAT",
-            Kind::IntInt => "FABER_CONV_INT_INT",
+            Kind::IntInt | Kind::MagnusInt => "FABER_CONV_INT_INT",
             Kind::FloatInt => "FABER_CONV_FLOAT_INT",
             Kind::CharInt => "FABER_CONV_CHAR_INT",
         }
@@ -146,6 +148,18 @@ pub(crate) fn bits_conversion_width_mismatch(
     }
 }
 
+/// Whether this source originates in `valor`, which grants natural defaults while decoding a genus.
+fn valor_origin(types: &radix_types::TypeTable, mut ty: TypeId) -> bool {
+    loop {
+        ty = types.peel_access_marker(ty).1;
+        match types.get(ty) {
+            Type::Alias(_, inner) | Type::Option(inner) => ty = *inner,
+            Type::Primitive(Primitive::Valor) => return true,
+            _ => return false,
+        }
+    }
+}
+
 /// Inclusive bounds of a plain/sized integer target, plus whether its result needs `Value::Exact`.
 ///
 /// Only `u64` sets the final flag: its full range cannot use the signed `int64_t` operand carrier.
@@ -166,15 +180,9 @@ fn int_target(class: Ty) -> Option<(i128, i128, bool)> {
 /// Width-changing-list failures use this common description for missing hints, unsupported
 /// element families, recovery, or incompatible shapes rather than falling back to a C cast.
 fn list_width_refusal(from: &str, to: &str) -> CodegenError {
-    let construct = format!("width-changing list conversion from {from} to {to}");
-    CodegenError {
-        message: format!("unsupported on target c: {construct}"),
-        args: vec![
-            DiagnosticArg::new("issue", UNSUPPORTED_ISSUE),
-            DiagnosticArg::new("construct", construct),
-            DiagnosticArg::new("target", "c"),
-        ],
-    }
+    not_yet(&format!(
+        "width-changing list conversion from {from} to {to}"
+    ))
 }
 
 /// Find an unbounded array's element ID after peeling aliases and access markers.
@@ -220,6 +228,117 @@ fn bytes_list_element(types: &radix_types::TypeTable, mut ty: TypeId) -> Option<
     }
 }
 
+/// Whether a type is the dedicated bounded byte-list shape, following aliases and access markers.
+fn is_bounded_byte_list_type(types: &radix_types::TypeTable, mut ty: TypeId) -> bool {
+    loop {
+        ty = types.peel_access_marker(ty).1;
+        match types.get(ty) {
+            Type::Alias(_, inner) => ty = *inner,
+            Type::BoundedOcteti { .. } => return true,
+            _ => return false,
+        }
+    }
+}
+
+/// Whether a type is an unbounded `list<b8>` target, following aliases and access markers.
+fn is_unbounded_byte_list_type(types: &radix_types::TypeTable, mut ty: TypeId) -> bool {
+    loop {
+        ty = types.peel_access_marker(ty).1;
+        match types.get(ty) {
+            Type::Alias(_, inner) => ty = *inner,
+            Type::Array(element) => return is_b8_type(types, *element),
+            _ => return false,
+        }
+    }
+}
+
+/// Whether a type is a byte-list source: `list<b8>` or `list<b8, size N>`.
+fn is_byte_list_type(types: &radix_types::TypeTable, ty: TypeId) -> bool {
+    is_bounded_byte_list_type(types, ty) || is_unbounded_byte_list_type(types, ty)
+}
+
+fn is_b8_type(types: &radix_types::TypeTable, mut ty: TypeId) -> bool {
+    loop {
+        ty = types.peel_access_marker(ty).1;
+        match types.get(ty) {
+            Type::Alias(_, inner) => ty = *inner,
+            Type::Bits(BitsWidth::B8) => return true,
+            _ => return false,
+        }
+    }
+}
+
+/// C scalar storage type and byte width accepted by scalar-to-bounded-octeti conversion.
+fn byte_scalar_representation(class: Ty) -> Option<(&'static str, usize)> {
+    match class {
+        Ty::Int => Some(("int64_t", 8)),
+        Ty::Sized(IntWidth::I16) => Some(("int16_t", 2)),
+        Ty::Sized(IntWidth::I32) => Some(("int32_t", 4)),
+        Ty::Sized(IntWidth::U16) => Some(("uint16_t", 2)),
+        Ty::Sized(IntWidth::U32) => Some(("uint32_t", 4)),
+        Ty::Sized(IntWidth::U64) => Some(("uint64_t", 8)),
+        Ty::Float32 => Some(("float", 4)),
+        Ty::Float => Some(("double", 8)),
+        _ => None,
+    }
+}
+
+/// Decode one supported scalar from an endian-ordered byte list, using `bits` as its u64 pattern.
+fn byte_scalar_decode(class: Ty, bits: &str) -> Option<(usize, String)> {
+    let (width, decoded) = match class {
+        Ty::Int => (8, format!("faber_bits_read_i64((uint64_t){bits})")),
+        Ty::Sized(IntWidth::I16) => (
+            2,
+            format!("((int64_t)faber_bits_read_i16((uint16_t){bits}))"),
+        ),
+        Ty::Sized(IntWidth::I32) => (
+            4,
+            format!("((int64_t)faber_bits_read_i32((uint32_t){bits}))"),
+        ),
+        Ty::Sized(IntWidth::U16) => (
+            2,
+            format!("((int64_t)faber_bits_read_u16((uint16_t){bits}))"),
+        ),
+        Ty::Sized(IntWidth::U32) => (
+            4,
+            format!("((int64_t)faber_bits_read_u32((uint32_t){bits}))"),
+        ),
+        Ty::Sized(IntWidth::U64) => (
+            8,
+            format!("((faber_i128)faber_bits_read_u64((uint64_t){bits}))"),
+        ),
+        Ty::Float32 => (4, format!("faber_f32_of_bits((uint32_t){bits})")),
+        Ty::Float => (8, format!("faber_f64_of_bits((uint64_t){bits})")),
+        _ => return None,
+    };
+    Some((width, decoded))
+}
+
+/// Recognize an unbounded byte-list/ASCII conversion, following aliases and access markers.
+///
+/// ASCII and text share a C carrier, but narrowing arbitrary text bytes to ASCII must validate
+/// every byte rather than using the more permissive UTF-8 text decoder.
+fn is_byte_ascii_conversion(
+    types: &radix_types::TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> bool {
+    let is_ascii = |mut ty| loop {
+        ty = types.peel_access_marker(ty).1;
+        match types.get(ty) {
+            Type::Alias(_, inner) => ty = *inner,
+            Type::Primitive(Primitive::Ascii) => return true,
+            _ => return false,
+        }
+    };
+    let is_byte_list = |ty| {
+        list_element_type(types, ty).is_some_and(|element| {
+            classify(types, element).is_ok_and(|class| class == Ty::Bits(BitsWidth::B8))
+        })
+    };
+    (is_byte_list(source) && is_ascii(target)) || (is_ascii(source) && is_byte_list(target))
+}
+
 impl Emitter<'_> {
     /// Dispatch an explicit conversion and return its emitted expression and value class.
     ///
@@ -254,27 +373,55 @@ impl Emitter<'_> {
             .and_then(|ty| crate::ty::instans_precision(self.types, ty));
         let target_precision = crate::ty::instans_precision(self.types, target);
         if source_precision.is_some() && target_precision.is_none() {
-            return Err(unsupported("time instant type"));
+            return Err(not_yet("time instant type"));
         }
         if let Some(precision) = target_precision {
             return self.instans_conversion(source, precision, source_precision, recovery);
+        }
+        if let Ty::Matrix(element, rows, columns) = classify(self.types, target)? {
+            return self.matrix_conversion(source, element, rows, columns);
         }
         let source_is_tensor = source
             .ty
             .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Tensor(_))));
         let target_is_tensor = matches!(classify(self.types, target), Ok(Ty::Tensor(_)));
+        if target_is_tensor && !source_is_tensor {
+            let Ty::Tensor(elem) = classify(self.types, target)? else {
+                return Err(not_yet("tensor conversion target"));
+            };
+            return self.tensor_from_list(source, target, elem);
+        }
         if source_is_tensor || target_is_tensor {
-            return Err(unsupported(
-                "tensor conversion outside the C carrier subset",
-            ));
+            return Err(not_yet("tensor conversion outside the C carrier subset"));
         }
         if let Ok(Ty::Vector(element, width)) = classify(self.types, target) {
             return self.vector_conversion(source, (element, width), params, recovery);
         }
+        if let Some(capacity) = self.bounded_byte_capacity(target)? {
+            let value = self.expr(source)?;
+            if value.value == Value::List(Elem::Bits(BitsWidth::B8)) {
+                return self.bounded_bytes_copy(&value, capacity, recovery);
+            }
+            let Some(source_ty) = source.ty else {
+                return Err(unsupported(
+                    "bounded octeti conversion without a source type",
+                ));
+            };
+            let source_class = classify(self.types, source_ty)?;
+            return self.scalar_to_bounded_bytes(&value, source_class, capacity, params);
+        }
+        if source
+            .ty
+            .is_some_and(|ty| is_bounded_byte_list_type(self.types, ty))
+            && is_unbounded_byte_list_type(self.types, target)
+        {
+            let value = self.expr(source)?;
+            return Ok(self.bounded_bytes_to_unbounded(&value));
+        }
         if let Some((element, capacity)) = self.bounded_list_target(target) {
             let value = self.expr(source)?;
             let Value::List(elem) = value.value else {
-                return Err(unsupported("conversion to a bounded list from a non-list"));
+                return Err(not_yet("conversion to a bounded list from a non-list"));
             };
             if classify(self.types, element)? != elem.ty() {
                 return Err(unsupported(
@@ -287,7 +434,7 @@ impl Emitter<'_> {
         // visible here. An inference hole cannot be treated as an unconstrained text conversion.
         if self.is_bounded_ascii(target) {
             let Some(capacity) = self.ascii_capacity(target) else {
-                return Err(unsupported(
+                return Err(not_yet(
                     "bounded ascii with a capacity that is not a literal",
                 ));
             };
@@ -298,7 +445,7 @@ impl Emitter<'_> {
             if value.value == Value::Text {
                 return self.ascii_resize(&value, capacity, recovery);
             }
-            return Err(unsupported("conversion to bounded ascii from this value"));
+            return Err(not_yet("conversion to bounded ascii from this value"));
         }
         // Text uses UTF-8 bytes. A UTF-16/UTF-32 list cannot become text by a cast or by showing
         // its elements, so reject those pairs rather than silently changing the encoding.
@@ -311,8 +458,16 @@ impl Emitter<'_> {
                     Ok(self.text_bytes_encode(&value))
                 };
             }
+            if is_byte_ascii_conversion(self.types, source_ty, target) {
+                let value = self.expr(source)?;
+                return if matches!(value.value, Value::List(_)) {
+                    self.bytes_ascii_decode(&value, recovery)
+                } else {
+                    Ok(self.text_bytes_encode(&value))
+                };
+            }
             if radix_codegen_shared::list_text_conversion(self.types, source_ty, target).is_some() {
-                return Err(unsupported("list of raw bits and text"));
+                return Err(not_yet("list of raw bits and text"));
             }
             let float_bits_view = source.ty.is_some_and(|source_ty| {
                 let source_elem = list_element_type(self.types, source_ty);
@@ -348,6 +503,12 @@ impl Emitter<'_> {
                 );
             }
         }
+        if let Some(source_ty) = source.ty
+            && is_byte_list_type(self.types, source_ty)
+            && byte_scalar_decode(classify(self.types, target)?, "faber_bytes_bits").is_some()
+        {
+            return self.bytes_to_scalar(source, target, params, recovery);
+        }
         let class = classify(self.types, target)?;
         if let (Some(source_ty), Ty::List(target_elem)) = (source.ty, class)
             && let Ty::Vector(element, width) = classify(self.types, source_ty)?
@@ -360,10 +521,25 @@ impl Emitter<'_> {
         if class == Ty::Regex {
             return self.regex_conversion(source, recovery);
         }
-        let value = self.expr(source)?;
+        let value = self.store_source(source, class)?;
         let source_class = source.ty.map(|ty| classify(self.types, ty)).transpose()?;
+        if value.value == Value::Inf && class == Ty::List(Elem::Bits(BitsWidth::B8)) {
+            return self.magnus_to_bytes(&value, params);
+        }
+        if value.value == Value::List(Elem::Bits(BitsWidth::B8)) && class == Ty::Inf {
+            return self.bytes_to_magnus(&value, params);
+        }
         if value.value == Value::Valor || class == Ty::Valor {
-            return self.valor_conversion(value, source_class, class, recovery);
+            let allow_missing_defaults = source
+                .ty
+                .is_some_and(|source_ty| valor_origin(self.types, source_ty));
+            return self.valor_conversion(
+                value,
+                source_class,
+                class,
+                recovery,
+                allow_missing_defaults,
+            );
         }
         if source_class == Some(Ty::Char) && matches!(class, Ty::Int | Ty::Sized(_)) {
             if params
@@ -371,9 +547,7 @@ impl Emitter<'_> {
                 .any(|param| radix_types::is_code_point_hint(self.names.resolve_symbol(*param)))
             {
                 if class != Ty::Sized(IntWidth::U32) {
-                    return Err(unsupported(
-                        "character code-point conversion to a non-u32 type",
-                    ));
+                    return Err(not_yet("character code-point conversion to a non-u32 type"));
                 }
                 let mut operand = value;
                 operand.stored = Some(class);
@@ -382,7 +556,8 @@ impl Emitter<'_> {
             return self.character_to_int(&value, class, recovery);
         }
         if let Some(construct) = bits_conversion_width_mismatch(source_class, class) {
-            return Err(unsupported(construct));
+            // language: bN conversions are explicit and exact-width, with no mixing
+            return Err(impossible(construct));
         }
         let source_effect = value.effect;
         // A character is already a validated Unicode scalar. Its text conversion encodes
@@ -396,15 +571,33 @@ impl Emitter<'_> {
         } else {
             self.bits_scalar_conversion(value, class, source_class, params, recovery)?
         };
-        let effect = source_effect || operand.effect;
-        // `textus ↦ string<N>`: the capacity check is a runtime store.
+        let mut effect = source_effect || operand.effect;
+        // `textus ↦ string<N>`: the capacity check is a runtime store. An authored recovery must
+        // receive the overflow branch, so bind the source once and select the fallback lazily.
         let operand = match self.text_capacity(target) {
             Some(capacity) if operand.value == Value::Text => {
                 self.support.need(Helper::TextRead);
-                Operand::new(
-                    format!("faber_bounded_text({}, {capacity})", operand.text),
-                    Value::Text,
-                )
+                if let Some(recovery) = recovery {
+                    let fallback = self.expr(recovery)?;
+                    if fallback.value != Value::Text {
+                        return Err(unsupported("recovery value of a different class"));
+                    }
+                    effect |= fallback.effect;
+                    let value = format!("faber_v{}", self.temps);
+                    self.temps += 1;
+                    Operand::new(
+                        format!(
+                            "(__extension__ ({{ faber_text {value} = {}; faber_text_length({value}) <= {capacity} ? {value} : {}; }}))",
+                            operand.text, fallback.text
+                        ),
+                        Value::Text,
+                    )
+                } else {
+                    Operand::new(
+                        format!("faber_bounded_text({}, {capacity})", operand.text),
+                        Value::Text,
+                    )
+                }
             }
             _ => operand,
         };
@@ -423,11 +616,11 @@ impl Emitter<'_> {
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
         if recovery.is_some() {
-            return Err(unsupported("regex conversion with recovery"));
+            return Err(not_yet("regex conversion with recovery"));
         }
         let value = self.expr(source)?;
         if value.value != Value::Text {
-            return Err(unsupported("conversion to regex from this value"));
+            return Err(not_yet("conversion to regex from this value"));
         }
         self.support.need(Helper::Regex);
         let n = self.temps;
@@ -466,9 +659,8 @@ impl Emitter<'_> {
 
     /// Convert a text wire to the C instant carrier at its declared precision.
     ///
-    /// The carrier is epoch nanoseconds, matching the shared runtime contract. Invalid wires
-    /// and values outside its signed nanosecond range trap in the header helper. Recovery is
-    /// deliberately rejected until the C runtime exposes a recoverable instant parser.
+    /// The carrier is epoch nanoseconds, matching the shared runtime contract. Invalid text
+    /// from a dynamic value follows the active error channel or the local recovery expression.
     fn instans_conversion(
         &mut self,
         source: &HirExpression,
@@ -476,13 +668,10 @@ impl Emitter<'_> {
         source_precision: Option<u8>,
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
-        if recovery.is_some() {
-            return Err(unsupported("time instant type"));
-        }
         let value = self.expr(source)?;
         if let Some(_source_precision) = source_precision {
             if value.value != Value::Int {
-                return Err(unsupported("instant conversion from a non-instant carrier"));
+                return Err(not_yet("instant conversion from a non-instant carrier"));
             }
             self.support.need_ints();
             return Ok(Operand::new(
@@ -494,14 +683,28 @@ impl Emitter<'_> {
         if value.value == Value::Valor {
             self.support.need(Helper::Valor);
             self.support.need_ints();
+            let temp = format!("faber_instans_result_{}", self.temps);
+            self.temps += 1;
+            let failure = if let Some(recovery) = recovery {
+                let fallback = self.expr(recovery)?;
+                if fallback.value != Value::Int {
+                    return Err(not_yet("time instant recovery value"));
+                }
+                format!("{temp} = {};", fallback.text)
+            } else {
+                self.fault_route("\"valor to instans conversion failed\"")
+            };
             return Ok(Operand::new(
-                format!("faber_instans_from_valor({}, {precision})", value.text),
+                format!(
+                    "(__extension__ ({{ int64_t {temp} = 0; if (!faber_instans_try_from_valor({}, {precision}, &{temp})) {{ {failure} }} {temp}; }}))",
+                    value.text
+                ),
                 Value::Int,
             )
-            .with_effect(value.effect));
+            .with_effect(true));
         }
         if value.value != Value::Text && value.value != Value::Valor {
-            return Err(unsupported("time instant type"));
+            return Err(not_yet("time instant type"));
         }
         self.support.need_ints();
         Ok(Operand::new(
@@ -551,9 +754,20 @@ impl Emitter<'_> {
             {
                 Operand::new(format!("faber_bits_read_i64({})", value.text), Value::Int)
             }
-            (Value::Int | Value::Exact, Ty::Sized(width)) if matches!(source_class, Some(Ty::Bits(bits)) if int_width_for_class(Ty::Sized(width)) == Some(bits_width(bits))) => {
+            (Value::Int | Value::Exact, Ty::Sized(width)) if matches!(source_class, Some(Ty::Bits(bits)) if int_width_for_class(Ty::Sized(width)) == Some(bits_width(bits))) =>
+            {
+                // The read returns the width's own C type; the carrier is the wide one.
+                let carrier = if matches!(Value::from(class), Value::Exact) {
+                    "faber_i128"
+                } else {
+                    "int64_t"
+                };
                 Operand::new(
-                    format!("faber_bits_read_{}({})", width.marker(), value.text),
+                    format!(
+                        "(({carrier})faber_bits_read_{}({}))",
+                        width.marker(),
+                        value.text
+                    ),
                     Value::from(class),
                 )
             }
@@ -609,6 +823,33 @@ impl Emitter<'_> {
             }
             (Value::Int | Value::Exact | Value::Float, Ty::Float32) => {
                 Operand::new(format!("((float){})", value.text), Value::Float32)
+            }
+            (Value::Inf, Ty::Inf) => value,
+            (Value::Int | Value::Exact, Ty::Inf) => {
+                let effect = value.effect;
+                let text = self.magnus_value(&value);
+                Operand::new(text, Value::Inf).with_effect(effect)
+            }
+            (Value::Inf, Ty::Float) => {
+                self.support.need(Helper::Magnus);
+                Operand::new(
+                    format!("faber_magnus_f64(faber_a, {})", value.text),
+                    Value::Float,
+                )
+            }
+            (Value::Inf, Ty::Float32) => {
+                self.support.need(Helper::Magnus);
+                Operand::new(
+                    format!("((float)faber_magnus_f64(faber_a, {}))", value.text),
+                    Value::Float32,
+                )
+            }
+            (Value::Inf, Ty::Text) => {
+                self.support.need(Helper::Magnus);
+                Operand::new(
+                    format!("faber_magnus_text_value(faber_a, {})", value.text),
+                    Value::Text,
+                )
             }
             (Value::Int | Value::Exact, Ty::Text) => Operand::new(self.show(&value)?, Value::Text),
             (Value::Float, Ty::Text) => {
@@ -699,6 +940,38 @@ impl Emitter<'_> {
         Ok(operand)
     }
 
+    /// Parse decimal text and store it at scale eight, taking `recovery` when the text is not
+    /// a number or its carrier leaves the store. The fallback stays inside the conditional so
+    /// it runs only on failure.
+    fn text_to_decimal_recovering(
+        &mut self,
+        value: &Operand,
+        recovery: &HirExpression,
+    ) -> Result<Operand, CodegenError> {
+        let n = self.temps;
+        self.temps += 1;
+        let (parsed, carrier, ok) = (
+            format!("faber_p{n}"),
+            format!("faber_v{n}"),
+            format!("faber_s{n}"),
+        );
+        let fallback = self.expr(recovery)?;
+        if fallback.value != Value::Decimal {
+            return Err(unsupported("recovery value of a different class"));
+        }
+        let text = format!(
+            "(__extension__ ({{ faber_dec {parsed} = faber_dec_of(0); int64_t {carrier} = 0; \
+             bool {ok} = faber_dec_try_parse({}, 8, &{parsed}) == 0 \
+             && faber_dec_try_store({parsed}, &{carrier}); \
+             {ok} ? faber_dec_of({carrier}) : {}; }}))",
+            value.text, fallback.text
+        );
+        let mut operand = Operand::new(text, Value::Decimal);
+        operand.effect = value.effect | fallback.effect;
+        operand.stored = Some(Ty::Decimal);
+        Ok(operand)
+    }
+
     /// Build decimal overflow control flow, preferring the innermost handler to the caller.
     ///
     /// A local channel is marked as needing a handler label, then receives the shared text
@@ -764,8 +1037,8 @@ impl Emitter<'_> {
                     Value::Text,
                 )
             }
-            // An integer lands at scale 0; the store then scales and
-            // range-checks it exactly as an integer initializer's store does.
+            (Value::Inf, Ty::Decimal) => self.magnus_to_decimal(&value, recovery)?,
+            // Integer-to-decimal conversion lands at scale 0 and then uses the checked store.
             (Value::Int | Value::Exact, Ty::Decimal) => {
                 self.support.need(Helper::Decimal);
                 let pair = Operand::new(
@@ -788,20 +1061,49 @@ impl Emitter<'_> {
                 );
                 self.decimal_store(parsed, recovery)?
             }
+            // Without recovery the parse traps itself; with one, a failed parse or a carrier
+            // outside the store takes the fallback.
             (Value::Text, Ty::Decimal) => {
                 self.support.need(Helper::Decimal);
-                Operand::new(
-                    format!("faber_dec_parse({}, 8)", value.text),
-                    Value::Decimal,
-                )
+                match recovery {
+                    None => Operand::new(
+                        format!("faber_dec_parse({}, 8)", value.text),
+                        Value::Decimal,
+                    ),
+                    Some(recovery) => self.text_to_decimal_recovering(&value, recovery)?,
+                }
             }
             // `↦ wrapping<W>` reduces modulo 2^W; `↦ saturating<W>` clamps.
             // Both are total, so a recovery is never taken.
             (Value::Int | Value::Exact, Ty::Modular(width)) => {
                 self.store_word(&value, Ty::Modular(width), "wrapping", width)
             }
+            (Value::Inf, Ty::Modular(width)) => {
+                self.support.need(Helper::Magnus);
+                let reduced = Operand::new(
+                    format!("faber_magnus_mod({}, {})", value.text, width.bits()),
+                    Value::Exact,
+                )
+                .with_effect(value.effect);
+                self.store_word(&reduced, Ty::Modular(width), "wrapping", width)
+            }
             (Value::Int | Value::Exact, Ty::Saturating(width)) => {
                 self.store_word(&value, Ty::Saturating(width), "saturating", width)
+            }
+            (Value::Inf, Ty::Saturating(width)) => {
+                self.support.need(Helper::Magnus);
+                let (low, high) = width.range();
+                let clamped = Operand::new(
+                    format!(
+                        "faber_magnus_clamp({}, {}, {})",
+                        value.text,
+                        bound_text(low),
+                        bound_text(high)
+                    ),
+                    Value::Exact,
+                )
+                .with_effect(value.effect);
+                self.store_word(&clamped, Ty::Saturating(width), "saturating", width)
             }
             _ => return self.collection_conversion(value, class, params, recovery),
         };
@@ -1005,7 +1307,7 @@ impl Emitter<'_> {
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
         let Some((_, _, wide)) = int_target(class) else {
-            return Err(unsupported("conversion to a non-integer class"));
+            return Err(not_yet("conversion to a non-integer class"));
         };
         self.support.need(Helper::Conv);
         self.support.need(Helper::Types);
@@ -1055,8 +1357,23 @@ impl Emitter<'_> {
         params: &[Symbol],
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
-        let integer = matches!(value.value, Value::Int | Value::Exact);
+        let integer = matches!(value.value, Value::Int | Value::Exact | Value::Inf);
         let operand = match (value.value, class) {
+            (Value::Inf, Ty::Int | Ty::Sized(_)) => {
+                self.fallible_int(value, class, Kind::MagnusInt, None, params, recovery)?
+            }
+            (Value::List(Elem::Bits(BitsWidth::B8)), Ty::Inf) => {
+                self.bytes_to_magnus(value, params)?
+            }
+            (Value::Text, Ty::Inf) => self.text_to_magnus(value, params, recovery)?,
+            (Value::Float | Value::Float32, Ty::Inf) => {
+                let mode = self.rounding_mode(params)?;
+                self.float_to_magnus(value, mode, recovery)?
+            }
+            (Value::Decimal, Ty::Inf) => {
+                let mode = self.rounding_mode(params)?;
+                self.decimal_to_magnus(value, mode)
+            }
             (_, Ty::Int | Ty::Sized(_)) if integer => {
                 self.fallible_int(value, class, Kind::IntInt, None, params, recovery)?
             }
@@ -1090,8 +1407,8 @@ impl Emitter<'_> {
             (Value::Truth, Ty::Float32) => {
                 Operand::new(format!("(({}) ? 1.0f : 0.0f)", value.text), Value::Float32)
             }
-            _ if class == Ty::Char => return Err(unsupported("character type")),
-            _ => return Err(unsupported("conversion between these value classes")),
+            _ if class == Ty::Char => return Err(not_yet("character type")),
+            _ => return Err(not_yet("conversion between these value classes")),
         };
         Ok(operand)
     }
@@ -1159,7 +1476,7 @@ impl Emitter<'_> {
             }
         }
         if radix == 10 {
-            return Err(unsupported("ascii pack without a Hex, Bin, or Oct hint"));
+            return Err(not_yet("ascii pack without a Hex, Bin, or Oct hint"));
         }
         let n = self.temps;
         self.temps += 1;
@@ -1239,8 +1556,41 @@ impl Emitter<'_> {
         value: &Operand,
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
+        self.bytes_decode(
+            value,
+            recovery,
+            "faber_try_bytes_text",
+            "FABER_CONV_BYTES_TEXT",
+        )
+    }
+
+    /// Decode a byte list through ASCII validation before sealing it as counted text.
+    ///
+    /// UTF-8 sequences with any high byte are not ASCII, even when they are valid text. The
+    /// runtime reports the conversion status so a text recovery stays lazy like the UTF-8 route.
+    fn bytes_ascii_decode(
+        &mut self,
+        value: &Operand,
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        self.bytes_decode(
+            value,
+            recovery,
+            "faber_try_bytes_ascii",
+            "FABER_CONV_BYTES_ASCII",
+        )
+    }
+
+    /// Decode a byte list with the selected runtime validator and optional text recovery.
+    fn bytes_decode(
+        &mut self,
+        value: &Operand,
+        recovery: Option<&HirExpression>,
+        decode: &str,
+        failure_kind: &str,
+    ) -> Result<Operand, CodegenError> {
         self.support.need(Helper::Conv);
-        // The decode allocates the text it seals, like a list build.
+        // Decoding allocates the text it seals, like a list build.
         self.support.need(Helper::List(
             crate::ty::Elem::Bits(radix_types::BitsWidth::B8),
             ListOp::New,
@@ -1259,11 +1609,11 @@ impl Emitter<'_> {
                 format!("{s} == 0 ? {v} : {};", fallback.text)
             }
             None => {
-                format!("if ({s} != 0) {{ faber_conv_fail(FABER_CONV_BYTES_TEXT, {s}); }} {v};")
+                format!("if ({s} != 0) {{ faber_conv_fail({failure_kind}, {s}); }} {v};")
             }
         };
         let text = format!(
-            "(__extension__ ({{ int {s} = 0; faber_text {v} = faber_try_bytes_text(faber_a, {}, &{s}); {tail} }}))",
+            "(__extension__ ({{ int {s} = 0; faber_text {v} = {decode}(faber_a, {}, &{s}); {tail} }}))",
             value.text
         );
         Ok(Operand::new(text, Value::Text).with_effect(effect))
@@ -1350,6 +1700,181 @@ impl Emitter<'_> {
             format!("(__extension__ ({{ {c_type} {v} = NULL; bool {s} = {call}; {tail} }}))");
         let mut operand = Operand::new(text, Value::List(elem)).with_effect(effect);
         operand.stored = Some(Ty::List(elem));
+        Ok(operand)
+    }
+
+    /// Copy bytes into the ordinary growable carrier after checking an octeti bound.
+    ///
+    /// `BoundedOcteti` is a type-level size contract, not a fixed-storage list: its C carrier stays
+    /// `faber_list_b8` with ordinary growable storage. A successful conversion makes a fresh copy;
+    /// later append emission reads the receiver's semantic capacity and checks it before pushing.
+    /// Recovery is lazy and must itself carry the byte-list class.
+    fn bounded_bytes_copy(
+        &mut self,
+        value: &Operand,
+        capacity: i64,
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        let elem = Elem::Bits(BitsWidth::B8);
+        self.support.need(Helper::List(elem, ListOp::Of));
+        let mut source = Operand::new(value.text.clone(), value.value).with_effect(value.effect);
+        let prelude = self.bind(&mut source)?;
+        let n = self.temps;
+        self.temps += 1;
+        let (copy, ok) = (format!("faber_v{n}"), format!("faber_s{n}"));
+        let c_type = self.elem_list_c_pointer(elem)?;
+        let mut effect = value.effect;
+        let tail = match recovery {
+            Some(recovery) => {
+                let fallback = self.expr(recovery)?;
+                if fallback.value != Value::List(elem) {
+                    return Err(unsupported("recovery value of a different class"));
+                }
+                effect |= fallback.effect;
+                format!("{ok} ? {copy} : {};", fallback.text)
+            }
+            None => format!(
+                "if (!{ok}) {{ {}; }} {copy};",
+                crate::trap::c_trap_lit(
+                    radix_runtime_contract::trap::text::BYTES_TO_BOUNDED_FAILED,
+                    radix_runtime_contract::trap::TrapKind::Conversion,
+                )
+            ),
+        };
+        let text = format!(
+            "(__extension__ ({{ {prelude} {c_type} {copy} = NULL; \
+             bool {ok} = ({source})->len <= {capacity}; \
+             if ({ok}) {{ {copy} = faber_list_b8_copy(faber_a, {source}); }} {tail} }}))",
+            source = source.text,
+        );
+        let mut operand = Operand::new(text, Value::List(elem)).with_effect(effect);
+        operand.stored = Some(Ty::List(elem));
+        Ok(operand)
+    }
+
+    /// Widen bounded octeti to an unbounded byte list by copying into growable storage.
+    fn bounded_bytes_to_unbounded(&mut self, value: &Operand) -> Operand {
+        let elem = Elem::Bits(BitsWidth::B8);
+        self.support.need(Helper::List(elem, ListOp::Of));
+        Operand::new(
+            format!("faber_list_b8_copy(faber_a, {})", value.text),
+            Value::List(elem),
+        )
+        .with_effect(true)
+    }
+
+    /// Encode a scalar into the byte list carrier in the required endian order.
+    ///
+    /// The semantic checker establishes the supported scalar-width/capacity pair. The emitter
+    /// repeats the literal capacity equality at this boundary so a mismatched target cannot
+    /// silently produce a byte list with a different encoded length.
+    fn scalar_to_bounded_bytes(
+        &mut self,
+        value: &Operand,
+        source_class: Ty,
+        capacity: i64,
+        params: &[Symbol],
+    ) -> Result<Operand, CodegenError> {
+        let Some((c_type, width)) = byte_scalar_representation(source_class) else {
+            return Err(not_yet(
+                "scalar to bounded octeti conversion from this type",
+            ));
+        };
+        if i64::try_from(width) != Ok(capacity) {
+            return Err(unsupported("scalar to bounded octeti capacity mismatch"));
+        }
+        let Some(be) = self.endian_hint(params) else {
+            return Err(not_yet("scalar to bounded octeti without endian hint"));
+        };
+        let endian = if be { "true" } else { "false" };
+        let elem = Elem::Bits(BitsWidth::B8);
+        self.support.need(Helper::List(elem, ListOp::New));
+        let n = self.temps;
+        self.temps += 1;
+        let text = format!(
+            "(__extension__ ({{ {c_type} faber_scalar_bytes{n} = ({c_type})({}); \
+             faber_bits_from_bytes(faber_a, &faber_scalar_bytes{n}, 1, \
+             sizeof faber_scalar_bytes{n}, {endian}); }}))",
+            value.text,
+        );
+        Ok(Operand::new(text, Value::List(elem)).with_effect(true))
+    }
+
+    /// Decode a byte-list value into one supported endian-ordered scalar.
+    ///
+    /// The source is bound once because it is read for both length and byte values. Length
+    /// mismatch uses the shared runner text and can select a lazy, class-matched recovery.
+    fn bytes_to_scalar(
+        &mut self,
+        source: &HirExpression,
+        target: TypeId,
+        params: &[Symbol],
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        let class = classify(self.types, target)?;
+        let Some((width, _)) = byte_scalar_decode(class, "faber_bytes_bits") else {
+            return Err(not_yet(
+                "byte list to scalar conversion outside endian widths",
+            ));
+        };
+        let Some(be) = self.endian_hint(params) else {
+            return Err(not_yet(
+                "byte list to scalar conversion without endian hint",
+            ));
+        };
+        let endian = if be { "true" } else { "false" };
+        let mut value = self.expr(source)?;
+        if value.value != Value::List(Elem::Bits(BitsWidth::B8)) {
+            return Err(not_yet("endian scalar conversion from a non-byte list"));
+        }
+        let prelude = self.bind(&mut value)?;
+        self.support.need(Helper::Trap);
+        let n = self.temps;
+        self.temps += 1;
+        let (bits, index, shift) = (
+            format!("faber_bytes_bits{n}"),
+            format!("faber_bytes_index{n}"),
+            format!("faber_bytes_shift{n}"),
+        );
+        let Some((_, decoded)) = byte_scalar_decode(class, &bits) else {
+            return Err(not_yet(
+                "byte list to scalar conversion outside endian widths",
+            ));
+        };
+        let decode = format!(
+            "(__extension__ ({{ uint64_t {bits} = 0; \
+             for (int64_t {index} = 0; {index} < {width}; ++{index}) {{ \
+             size_t {shift} = {endian} ? (size_t)({width} - 1 - {index}) : (size_t){index}; \
+             {bits} |= (uint64_t)({source})->items[{index}] << ({shift} * 8); }} \
+             {decoded}; }}))",
+            source = value.text,
+        );
+        let mut effect = value.effect;
+        let text = match recovery {
+            Some(recovery) => {
+                let fallback = self.expr(recovery)?;
+                if fallback.value != Value::from(class) {
+                    return Err(unsupported("recovery value of a different class"));
+                }
+                effect |= fallback.effect;
+                format!(
+                    "(__extension__ ({{ {prelude} ({source})->len == {width} ? {decode} : {}; }}))",
+                    fallback.text,
+                    source = value.text,
+                )
+            }
+            None => format!(
+                "(__extension__ ({{ {prelude} if (({source})->len != {width}) {{ {}; }} \
+                 {decode}; }}))",
+                crate::trap::c_trap_lit(
+                    radix_runtime_contract::trap::text::BYTES_ENDIAN_WIDTH_MISMATCH,
+                    radix_runtime_contract::trap::TrapKind::Conversion,
+                ),
+                source = value.text,
+            ),
+        };
+        let mut operand = Operand::new(text, Value::from(class)).with_effect(effect);
+        operand.stored = Some(class);
         Ok(operand)
     }
 
@@ -1465,6 +1990,209 @@ impl Emitter<'_> {
         )
     }
 
+    /// Parse text into an arbitrary-precision integer, preserving recoverable conversion failure.
+    fn text_to_magnus(
+        &mut self,
+        value: &Operand,
+        params: &[Symbol],
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        self.support.need(Helper::Magnus);
+        self.support.need(Helper::Conv);
+        self.support.need(Helper::Types);
+        let radix = self.radix_hint(params)?;
+        let n = self.temps;
+        self.temps += 1;
+        let (parsed, ok, status) = (
+            format!("faber_v{n}"),
+            format!("faber_ok{n}"),
+            format!("faber_s{n}"),
+        );
+        let mut effect = value.effect;
+        let tail = if let Some(recovery) = recovery {
+            let fallback_value = self.expr(recovery)?;
+            let fallback = self.settle(fallback_value, Ty::Inf)?;
+            effect |= fallback.effect;
+            if fallback.value != Value::Inf {
+                return Err(unsupported("recovery value of a different class"));
+            }
+            format!("{status} == FABER_CONV_OK ? {parsed} : {}", fallback.text)
+        } else {
+            let failure = self.conversion_failure(Kind::TextInt, &status);
+            format!("if ({status} != FABER_CONV_OK) {{ {failure} }} {parsed}")
+        };
+        let text = format!(
+            "(__extension__ ({{ bool {ok} = false; faber_magnus {parsed} = \\
+             faber_magnus_parse(faber_a, {}, {radix}, &{ok}); \\
+             int {status} = {ok} ? FABER_CONV_OK : FABER_CONV_SYNTAX; {tail}; }}))",
+            value.text,
+        );
+        Ok(Operand::new(text, Value::Inf).with_effect(effect))
+    }
+
+    /// Round a finite float into an arbitrary-precision integer; NaN and infinities fail.
+    fn float_to_magnus(
+        &mut self,
+        value: &Operand,
+        mode: u8,
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        self.support.need(Helper::Magnus);
+        self.support.need(Helper::Conv);
+        self.support.need(Helper::Types);
+        let n = self.temps;
+        self.temps += 1;
+        let (parsed, ok, status) = (
+            format!("faber_v{n}"),
+            format!("faber_ok{n}"),
+            format!("faber_s{n}"),
+        );
+        let mut effect = value.effect;
+        let tail = if let Some(recovery) = recovery {
+            let fallback_value = self.expr(recovery)?;
+            let fallback = self.settle(fallback_value, Ty::Inf)?;
+            effect |= fallback.effect;
+            if fallback.value != Value::Inf {
+                return Err(unsupported("recovery value of a different class"));
+            }
+            format!("{status} == FABER_CONV_OK ? {parsed} : {}", fallback.text)
+        } else {
+            let failure = self.conversion_failure(Kind::FloatInt, &status);
+            format!("if ({status} != FABER_CONV_OK) {{ {failure} }} {parsed}")
+        };
+        let text = format!(
+            "(__extension__ ({{ bool {ok} = false; faber_magnus {parsed} = \\
+             faber_magnus_from_double(faber_a, {}, {mode}, &{ok}); \\
+             int {status} = {ok} ? FABER_CONV_OK : FABER_CONV_RANGE; {tail}; }}))",
+            value.text,
+        );
+        Ok(Operand::new(text, Value::Inf).with_effect(effect))
+    }
+
+    /// Convert an unbounded integer to the checked fixed-width decimal carrier.
+    fn magnus_to_decimal(
+        &mut self,
+        value: &Operand,
+        recovery: Option<&HirExpression>,
+    ) -> Result<Operand, CodegenError> {
+        self.support.need(Helper::Magnus);
+        self.support.need(Helper::Decimal);
+        self.support.need(Helper::Conv);
+        self.support.need(Helper::Types);
+        let n = self.temps;
+        self.temps += 1;
+        let (raw, fits, cell, status) = (
+            format!("faber_v{n}"),
+            format!("faber_ok{n}"),
+            format!("faber_d{n}"),
+            format!("faber_s{n}"),
+        );
+        let mut effect = value.effect;
+        let tail = if let Some(recovery) = recovery {
+            let fallback = self.expr(recovery)?;
+            if fallback.value != Value::Decimal {
+                return Err(unsupported("recovery value of a different class"));
+            }
+            effect |= fallback.effect;
+            format!(
+                "{status} == FABER_CONV_OK ? faber_dec_of({cell}) : {}",
+                fallback.text
+            )
+        } else {
+            let failure = self.conversion_failure(Kind::IntInt, &status);
+            format!("if ({status} != FABER_CONV_OK) {{ {failure} }} faber_dec_of({cell})")
+        };
+        let text = format!(
+            "(__extension__ ({{ faber_i128 {raw} = 0; int64_t {cell} = 0; \\
+             bool {fits} = faber_magnus_to_i128({}, &{raw}) && \\
+             {raw} >= (faber_i128)(-INT64_C(92233720368)) && \\
+             {raw} <= (faber_i128)INT64_C(92233720368) && \\
+             faber_dec_try_store(faber_dec_int({raw}), &{cell}); \\
+             int {status} = {fits} ? FABER_CONV_OK : FABER_CONV_RANGE; {tail}; }}))",
+            value.text,
+        );
+        let mut operand = Operand::new(text, Value::Decimal).with_effect(effect);
+        operand.stored = Some(Ty::Decimal);
+        Ok(operand)
+    }
+
+    /// Resolve the first explicit Be/Le hint for the unbounded-integer byte route.
+    fn inf_endian(&self, params: &[Symbol]) -> Option<EndianHint> {
+        hints::endian_hint(params, |param| {
+            hints::classify(self.names.resolve_symbol(*param))
+        })
+    }
+
+    /// Encode an arbitrary-precision integer as minimal two's-complement bytes.
+    fn magnus_to_bytes(
+        &mut self,
+        value: &Operand,
+        params: &[Symbol],
+    ) -> Result<Operand, CodegenError> {
+        let endian = self
+            .inf_endian(params)
+            .ok_or_else(|| not_yet("inf to list<b8> conversion without a byte-order hint"))?;
+        let elem = Elem::Bits(BitsWidth::B8);
+        let suffix = self.elem_suffix(elem)?;
+        let pointer = self.elem_list_c_pointer(elem)?;
+        self.support.need(Helper::Magnus);
+        self.support.need(Helper::List(elem, ListOp::New));
+        self.support.need(Helper::List(elem, ListOp::Push));
+        let n = self.temps;
+        self.temps += 1;
+        let bytes = format!("faber_mbytes{n}");
+        let list = format!("faber_mlist{n}");
+        let big_endian = matches!(endian, EndianHint::Be);
+        let text = format!(
+            "(__extension__ ({{ faber_magnus_bytes {bytes} = faber_magnus_to_bytes(\\
+             faber_a, {}, {big_endian}); {pointer} {list} = \\
+             faber_list_{suffix}_new(faber_a, (int64_t){bytes}.length); \\
+             for (int64_t faber_i = 0; faber_i < (int64_t){bytes}.length; faber_i++) \\
+             faber_list_{suffix}_push(faber_a, {list}, {bytes}.items[faber_i]); \\
+             {list}; }}))",
+            value.text
+        );
+        Ok(Operand::new(text, Value::List(elem)).with_effect(true))
+    }
+
+    /// Decode signed two's-complement bytes in the required endianness.
+    fn bytes_to_magnus(
+        &mut self,
+        value: &Operand,
+        params: &[Symbol],
+    ) -> Result<Operand, CodegenError> {
+        let endian = self
+            .inf_endian(params)
+            .ok_or_else(|| not_yet("list<b8> to inf conversion without a byte-order hint"))?;
+        self.support.need(Helper::Magnus);
+        let mut source = value.clone();
+        let prelude = self.bind(&mut source)?;
+        let big_endian = matches!(endian, EndianHint::Be);
+        let text = format!(
+            "(__extension__ ({{ {prelude}faber_magnus_from_bytes(faber_a, \\
+             ({0})->items, (size_t)({0})->len, {big_endian}); }}))",
+            source.text
+        );
+        Ok(Operand::new(text, Value::Inf).with_effect(value.effect))
+    }
+
+    /// Round the bounded exact decimal carrier into an unbounded integer.
+    fn decimal_to_magnus(&mut self, value: &Operand, mode: u8) -> Operand {
+        self.support.need(Helper::Decimal);
+        self.support.need(Helper::Magnus);
+        let helper = match mode {
+            0 => "faber_dec_round_floor",
+            1 => "faber_dec_round_ceil",
+            2 => "faber_dec_round_trunc",
+            _ => "faber_dec_round",
+        };
+        Operand::new(
+            format!("faber_magnus_from_i128(faber_a, {helper}({}))", value.text),
+            Value::Inf,
+        )
+        .with_effect(value.effect)
+    }
+
     /// Map the first recognized rounding hint to the runtime integer mode.
     ///
     /// Modes are floor `0`, ceiling `1`, truncation `2`, and half-even `3`; each accepts the
@@ -1480,7 +2208,7 @@ impl Emitter<'_> {
                 _ => {}
             }
         }
-        Err(unsupported(
+        Err(not_yet(
             "float to integer conversion without a rounding hint",
         ))
     }
@@ -1517,7 +2245,7 @@ impl Emitter<'_> {
                 .with_effect(value.effect))
             }
             Ty::Sized(width) => Ok(self.store_sized(&rounded, width, "conversion")),
-            _ => Err(unsupported("decimal conversion to a non-integer class")),
+            _ => Err(not_yet("decimal conversion to a non-integer class")),
         }
     }
 
@@ -1534,7 +2262,7 @@ impl Emitter<'_> {
                 "Bin" => radix = 2,
                 "Oct" => radix = 8,
                 "Be" | "Le" | "Code" => {
-                    return Err(unsupported("byte-order or code conversion hint"));
+                    return Err(not_yet("byte-order or code conversion hint"));
                 }
                 _ => {}
             }
@@ -1589,7 +2317,7 @@ impl Emitter<'_> {
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
         let Some((low, high, wide)) = int_target(class) else {
-            return Err(unsupported("conversion to a non-integer class"));
+            return Err(not_yet("conversion to a non-integer class"));
         };
         self.support.need(Helper::Conv);
         self.support.need(Helper::Types);
@@ -1604,6 +2332,13 @@ impl Emitter<'_> {
                 "faber_try_int({}, {low_text}, {high_text}, &{v})",
                 value.text
             ),
+            Kind::MagnusInt => {
+                self.support.need(Helper::Magnus);
+                format!(
+                    "faber_magnus_try_int({}, {low_text}, {high_text}, &{v})",
+                    value.text
+                )
+            }
             Kind::TextInt => format!(
                 "faber_try_text_int({}, {radix}, {low_text}, {high_text}, &{v})",
                 value.text
@@ -1613,9 +2348,9 @@ impl Emitter<'_> {
                 value.text,
                 mode.unwrap_or(0)
             ),
-            Kind::TextFloat => return Err(unsupported("conversion to a non-integer class")),
+            Kind::TextFloat => return Err(not_yet("conversion to a non-integer class")),
             Kind::CharInt => {
-                return Err(unsupported("character conversion is not an integer parse"));
+                return Err(not_yet("character conversion is not an integer parse"));
             }
         };
         let (cast, form) = if wide {
@@ -1745,7 +2480,7 @@ impl Emitter<'_> {
 /// Callers supply bounds in `[-2^63, 2^64 - 1]`, not arbitrary `i128` values. `INT64_MIN` avoids
 /// negating an unrepresentable positive signed literal; larger positive bounds use `UINT64_C`
 /// before widening, so C never parses them as overflowing signed constants.
-fn bound_text(value: i128) -> String {
+pub(crate) fn bound_text(value: i128) -> String {
     if value == i128::from(i64::MIN) {
         "INT64_MIN".to_owned()
     } else if value < 0 {

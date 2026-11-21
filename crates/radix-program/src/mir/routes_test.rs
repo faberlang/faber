@@ -1,7 +1,7 @@
 //! Behavioural coverage for package MIR run/build routes.
 
 use super::*;
-use radix_mir_runner::BufferHost;
+use radix_mir_interpreter::BufferHost;
 use std::path::{Path, PathBuf};
 
 fn package(label: &str, source: &str) -> (crate::test_support::TestDir, PathBuf) {
@@ -20,6 +20,7 @@ fn carries_device(
         device_program: radix_mir_fmir::FmirDeviceProgramSection {
             v: 1,
             program: radix_mir_fmir::WireDeviceProgram::default(),
+            kir: Vec::new(),
         },
         executor_plan: None,
         selection: radix_mir_fmir::FmirDeviceSelection::Metal,
@@ -43,7 +44,7 @@ fn binary_image_build_decision_and_cpu_runner_preserve_program_output() {
     assert!(decision.declared_artifacts.is_empty());
 
     let mut host = BufferHost::default();
-    run_package_fmir_image_with_selection(&image, DeviceSelection::Reference, &seams, &mut host)
+    run_package_fmir_image_with_selection(&image, DeviceSelection::Interpreter, &seams, &mut host)
         .expect("run a CPU-only image with an explicit host selection");
     assert_eq!(host.stdout_lines, vec!["binary".to_owned()]);
 }
@@ -104,12 +105,28 @@ fn interpreted_bound_route_binds_host_arguments_before_calling_the_consumer() {
         &crate::test_support::test_mir_seams(),
         |_lowered, validated, exit_code, host| {
             assert_eq!(exit_code, None);
-            radix_mir_runner::run_entry(validated, host).expect("run bound entry");
+            radix_mir_interpreter::run_entry(validated, host).expect("run bound entry");
             Ok(())
         },
     )
     .expect("bind and run CLI arguments");
     assert_eq!(host.stdout_lines, vec!["Ada".to_owned()]);
+}
+
+#[test]
+fn interpreted_bound_route_reports_analysis_and_mir_phase_timings() {
+    let (_dir, entry) = package("routes-timed", "main { print \"timed\" }\n");
+    let mut host = BufferHost::default();
+    let timing = with_interpreted_bound_package_mir_with_timing(
+        &Config::default(),
+        &entry,
+        &mut host,
+        &crate::test_support::test_mir_seams(),
+        |_lowered, _validated, _exit_code, _host, timing| Ok(timing),
+    )
+    .expect("source package preparation succeeds");
+    assert!(timing.package_analysis_ns > 0);
+    assert!(timing.mir_lowering_ns > 0);
 }
 
 #[test]

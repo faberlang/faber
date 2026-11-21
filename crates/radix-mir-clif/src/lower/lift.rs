@@ -25,7 +25,7 @@
 use super::{
     BlockArg, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirBinOp, MirCollectionOp,
     MirOperand, MirPlace, MirType, NumericWidth, Primitive, Rep, Type, Value, abi, rep_of, resolve,
-    types,
+    trap_text, types,
 };
 
 /// Scalar operation selected by an elementwise collection intrinsic.
@@ -158,7 +158,7 @@ impl FunctionLower<'_, '_> {
             resolve(table, result_element.semantic_id()),
             Type::ModularWord(_) | Type::SaturatingWord(_)
         ) {
-            return Err(Decline::new("list lift into a modular or saturating word"));
+            return Err(Decline::not_yet("list lift into a modular or saturating word"));
         }
         let result_rep = rep_of(table, result_element)?;
         let mut operands = Vec::with_capacity(arity);
@@ -170,8 +170,8 @@ impl FunctionLower<'_, '_> {
             } else {
                 (rep, false)
             };
-            if !matches!(rep, Rep::Int | Rep::Float | Rep::Bool) {
-                return Err(Decline::new(format!("list lift over {rep:?} elements")));
+            if !matches!(rep, Rep::Int | Rep::Float | Rep::Bool | Rep::Dec) {
+                return Err(Decline::not_yet(format!("list lift over {rep:?} elements")));
             }
             operands.push(Operand {
                 value,
@@ -259,6 +259,30 @@ impl FunctionLower<'_, '_> {
                 let zero = self.builder.ins().iconst(types::I64, 0);
                 Ok((self.checked_sub(zero, *value)?, Rep::Int))
             }
+            (Lift::Negate, [(value, Rep::Dec)]) => {
+                let negated = self
+                    .call_runtime(&abi::DEC_NEG, &[*value])?
+                    .ok_or_else(|| Decline::new("decimal negation result"))?;
+                Ok((negated, Rep::Dec))
+            }
+            (Lift::Binary(op), [(a, Rep::Dec), (b, Rep::Dec)])
+                if matches!(
+                    op,
+                    MirBinOp::Add
+                        | MirBinOp::Sub
+                        | MirBinOp::Mul
+                        | MirBinOp::Div
+                        | MirBinOp::Mod
+                        | MirBinOp::Eq
+                        | MirBinOp::NotEq
+                        | MirBinOp::Lt
+                        | MirBinOp::Gt
+                        | MirBinOp::LtEq
+                        | MirBinOp::GtEq
+                ) =>
+            {
+                self.dec_binary(op, (*a, Rep::Dec), (*b, Rep::Dec))
+            }
             (Lift::Negate, [(value, Rep::Float)]) => {
                 Ok((self.builder.ins().fneg(*value), Rep::Float))
             }
@@ -270,7 +294,7 @@ impl FunctionLower<'_, '_> {
                 if *a_rep == Rep::Int && *b_rep == Rep::Int {
                     let zero = self.builder.ins().iconst(types::I64, 0);
                     let is_zero = self.builder.ins().icmp(IntCC::Equal, *b, zero);
-                    self.trap_if(is_zero, "numerus division failed")?;
+                    self.trap_if(is_zero, trap_text::NUMERUS_DIVISION_FAILED)?;
                 }
                 let a = self.lift_float(*a, *a_rep)?;
                 let b = self.lift_float(*b, *b_rep)?;
@@ -294,7 +318,7 @@ impl FunctionLower<'_, '_> {
                 Ok((self.builder.ins().icmp(cc, *a, *b), Rep::Bool))
             }
             (Lift::Binary(op), [(a, Rep::Int), (b, Rep::Int)]) => {
-                self.int_binary(op, *a, *b, false)
+                self.int_binary(op, *a, *b, false, trap_text::NUMERUS_DIVISION_FAILED)
             }
             (Lift::Binary(op), [(a, a_rep), (b, b_rep)])
                 if matches!(a_rep, Rep::Int | Rep::Float)
@@ -357,7 +381,7 @@ impl FunctionLower<'_, '_> {
                     inferred_from: None,
                     inferred_text: None,
                 };
-                self.int_store(&site, element, value)
+                self.int_store(&site, element, value, false)
             }
             Rep::Float => {
                 let narrow = matches!(
@@ -371,6 +395,15 @@ impl FunctionLower<'_, '_> {
                 } else {
                     Ok(value)
                 }
+            }
+            Rep::Dec => {
+                let site = radix_hir::HirStoreSite {
+                    kind: radix_hir::HirStoreKind::Element,
+                    slot: None,
+                    inferred_from: None,
+                    inferred_text: None,
+                };
+                self.decimal_store(&site, value)
             }
             _ => Ok(value),
         }

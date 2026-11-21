@@ -894,7 +894,7 @@ status = "direct"
 exemplum = "reference/feature/discerne-multi-subject/multi-subject.fab"
 expected = true
 required = true
-note = "need (M4): MIR runner, Rust, canonical, wasm, llvm, sexp pass; Go, TypeScript and Swift pin known-fail in corpus/known-results.json until their multi-subject lowering lands"
+note = "need (M4): MIR runner, Rust, canonical, wasm, llvm, sexp pass; Go, TypeScript and Swift declare their multi-subject lowering capabilities by construct"
 
 [[cells]]
 id = "cast.discerne-closed-set-decline"

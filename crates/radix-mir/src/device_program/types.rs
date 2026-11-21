@@ -314,6 +314,11 @@ pub fn is_generic_1d_plan(plan: &CollectionKernelPlan) -> bool {
         // Batched softmax has a separate body; admission of the unbatched global-index body
         // is not evidence that the batched algorithm is independent of workgroup size.
         CollectionKernelPlan::RowSoftmax(softmax) => softmax.batched.is_none(),
+        // The run-time causal body is the row softmax's guarded global-index body
+        // with masked terms; a literal causal plan keeps its own row-workgroup body.
+        CollectionKernelPlan::CausalMaskedSoftmax(causal) => {
+            matches!(causal.dims, crate::kernel_plan::RowOpDims::Runtime { .. })
+        }
         _ => false,
     }
 }
@@ -474,6 +479,22 @@ pub struct KernelUnit {
     /// Static geometry shared by every launch of this declaration. Runtime-shaped calls derive
     /// their geometry separately from actual argument shapes.
     pub launch: KernelLaunchPlan,
+}
+
+/// What the constructor emitted for one kernel declaration, derived once:
+/// the body (the whole function, or a decomposition subchain's synthetic
+/// body), its kernel signature (whose resources carry their source locals),
+/// and, for a subchain, the type table its synthetic signatures were interned
+/// in. Index `i` describes `DeviceProgram::kernels[i]`. Device lowerings read
+/// this instead of re-deriving the decomposition.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KernelEmission {
+    /// The emitted body.
+    pub function: crate::MirFunction,
+    /// The emission signature.
+    pub signature: crate::MirKernelSignature,
+    /// The subchain type table; `None` when the program's own types apply.
+    pub types: Option<radix_types::TypeTableSnapshot>,
 }
 
 /// Identity key for one launch in a device program, not a kernel index or vector position.

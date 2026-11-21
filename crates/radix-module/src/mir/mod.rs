@@ -43,9 +43,7 @@ mod basic_text;
 mod coverage;
 #[cfg(feature = "mir-llvm")]
 mod llvm_text;
-#[cfg(feature = "mir-metal")]
-mod metal_text;
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 mod runner;
 #[cfg(feature = "mir-sexp")]
 mod sexp_text;
@@ -78,11 +76,11 @@ mod bounded_cord_methods_test;
 #[path = "runtime_extent_itera_test.rs"]
 mod runtime_extent_itera_test;
 
-#[cfg(all(test, feature = "runner"))]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "reducta_filum_test.rs"]
 mod reducta_filum_test;
 
-#[cfg(all(test, feature = "runner"))]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "kernel_host_lowering_test.rs"]
 mod kernel_host_lowering_test;
 
@@ -93,13 +91,9 @@ mod fault_sites_test;
 #[cfg(test)]
 #[path = "index_proof_test.rs"]
 mod index_proof_test;
-#[cfg(all(test, feature = "mir-metal"))]
-#[path = "shift_view_test.rs"]
-mod shift_view_test;
-
-#[cfg(all(test, feature = "mir-metal"))]
-#[path = "bits_reinterpretation_metal_test.rs"]
-mod bits_reinterpretation_metal_test;
+#[cfg(test)]
+#[path = "word_route_test.rs"]
+mod word_route_test;
 
 #[cfg(test)]
 #[path = "kernel_get_set_test.rs"]
@@ -138,9 +132,6 @@ mod kernel_tier_test;
 #[path = "lane_form_test.rs"]
 mod lane_form_test;
 
-#[cfg(test)]
-#[path = "ledger_lower_test.rs"]
-mod ledger_lower_test;
 // Representation and structural helpers retain their ownership in `radix-mir`.
 /// Core representation, reflection vocabulary, and structural modules owned by `radix-mir`.
 pub use radix_mir::{
@@ -179,12 +170,6 @@ pub use lower::{
     instantiate_merged_generic_calls, instantiate_merged_generic_calls_with_devices,
     instantiate_merged_generic_calls_with_devices_and_metadata,
     instantiate_merged_generic_calls_with_tensor_edge_policy, lower_analyzed_unit,
-};
-/// Metal shader source/reflection API exposed by the feature-gated text adapter.
-#[cfg(feature = "mir-metal")]
-pub use metal_text::{
-    MirMetalTextProbeError, MirMetalTextProbeOutput, emit_metal_text_probe_with_device_roles,
-    emit_metal_text_probe_with_reflection_and_device_roles,
 };
 /// Host boundary ABI validation and prepared-region carriers owned by `radix_mir::boundary_abi`.
 pub use radix_mir::boundary_abi::{
@@ -307,22 +292,26 @@ pub use radix_mir::{
     TensorSystemsTarget, TensorSystemsTargetLayout, TensorSystemsTargetRank, TensorSystemsTargetRow,
     TensorSystemsTargetStatus, selected_tensor_systems_family, tensor_systems_target_rows,
 };
-/// Execution APIs: local source/analyzed orchestration plus the `radix-mir-runner` surface.
+/// Runtime value model and host contract owned by `radix-mir-values`; no execution engine.
+#[cfg(feature = "mir-core")]
+pub use radix_mir_values::{
+    BufferHost, Host, RUNNER_KERNEL_REFUSED_ISSUE, RunnerError, RunnerStats, StdioHost, Value, configure_shuffle_seed,
+    reset_execution_state, serve_route,
+};
+/// Execution APIs: local source/analyzed orchestration plus the `radix-mir-interpreter` surface.
 ///
 /// `run_source` and analyzed-unit wrappers honor normal signed-integer entry returns via host
 /// exit; raw `run_entry` discards the result. Both can expose effects before a runtime error.
 /// Structural lowerability and bounded behavioral classification are separate observations,
 /// not guarantees that all paths of a program will complete.
-#[cfg(feature = "runner")]
+#[cfg(feature = "interpreter")]
 pub use runner::{
-    BufferHost, Host, RUNNER_KERNEL_REFUSED_ISSUE, RunSourceError, RunnerDispatchStatus, RunnerError,
-    RunnerKernelPolicy, RunnerRunOutcome, RunnerStats, StdioHost, Value, classify_run_tier,
-    classify_runner_lowerability, configure_shuffle_seed, reset_execution_state, run_analyzed,
-    run_analyzed_with_kernel_lowering, run_entry, run_entry_with_kernel_policy, run_entry_with_stats,
-    run_entry_with_stats_and_kernel_policy, run_function, run_function_with_kernel_policy, run_function_with_limits,
-    run_function_with_limits_and_kernel_policy, run_function_with_stats_and_limits,
-    run_function_with_stats_and_limits_and_kernel_policy, run_function_with_step_budget, run_source,
-    runner_dispatch_status, serve_route,
+    RunSourceError, RunnerDispatchStatus, RunnerKernelPolicy, RunnerRunOutcome, classify_run_tier,
+    classify_runner_lowerability, run_analyzed, run_analyzed_with_kernel_lowering, run_entry,
+    run_entry_with_kernel_policy, run_entry_with_stats, run_entry_with_stats_and_kernel_policy, run_function,
+    run_function_with_kernel_policy, run_function_with_limits, run_function_with_limits_and_kernel_policy,
+    run_function_with_stats_and_limits, run_function_with_stats_and_limits_and_kernel_policy,
+    run_function_with_step_budget, run_source, runner_dispatch_status,
 };
 /// Racket text classification/emission exposed by the feature-gated adapter.
 #[cfg(feature = "mir-sexp")]
@@ -365,14 +354,8 @@ mod ai_workbench_stage5_tests;
 #[path = "axis_residual_run_test.rs"]
 mod axis_residual_run_tests;
 #[cfg(test)]
-#[path = "bits_conversio_run_test.rs"]
-mod bits_conversio_run_tests;
-#[cfg(test)]
 #[path = "capability_test.rs"]
 mod capability_tests;
-#[cfg(test)]
-#[path = "capped_store_test.rs"]
-mod capped_store_tests;
 
 #[cfg(test)]
 #[path = "cli_record_fields_test.rs"]
@@ -384,9 +367,6 @@ mod constant_fold_agreement_tests;
 #[cfg(test)]
 #[path = "copy_duplicate_test.rs"]
 mod copy_duplicate_tests;
-#[cfg(all(test, target_os = "macos", feature = "mir-metal"))]
-#[path = "copy_into_device_test.rs"]
-mod copy_into_device_tests;
 #[cfg(test)]
 #[path = "decimal_projection_compare_test.rs"]
 mod decimal_projection_compare_tests;
@@ -400,9 +380,6 @@ mod exact_integer_tests;
 #[path = "inc_dec_store_test.rs"]
 mod inc_dec_store_tests;
 #[cfg(test)]
-#[path = "inf_approx_test.rs"]
-mod inf_approx_tests;
-#[cfg(test)]
 #[path = "inference_blocker_matrix_test.rs"]
 mod inference_blocker_matrix_tests;
 #[cfg(test)]
@@ -411,9 +388,6 @@ mod infinity_literal_tests;
 #[cfg(test)]
 #[path = "layout_test.rs"]
 mod layout_tests;
-#[cfg(test)]
-#[path = "matrix_bracket_access_test.rs"]
-mod matrix_bracket_access_tests;
 #[cfg(test)]
 #[path = "matrix_store_test.rs"]
 mod matrix_store_tests;
@@ -439,12 +413,6 @@ mod ascii_unicode_escape_tests;
 #[cfg(test)]
 #[path = "tensor_bracket_range_test.rs"]
 mod tensor_bracket_range_tests;
-#[cfg(test)]
-#[path = "tensor_family_conversio_test.rs"]
-mod tensor_family_conversio_tests;
-#[cfg(test)]
-#[path = "tensor_lift_test.rs"]
-mod tensor_lift_tests;
 #[cfg(test)]
 #[path = "tensor_operation_floor_test.rs"]
 mod tensor_operation_floor_tests;
@@ -497,6 +465,6 @@ mod visit_unit;
 #[path = "fmir_target_delegation_test.rs"]
 mod fmir_target_delegation_tests;
 
-#[cfg(all(test, feature = "runner"))]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "eligible_scope_test.rs"]
 mod eligible_scope_tests;

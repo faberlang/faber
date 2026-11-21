@@ -43,11 +43,16 @@ mod cargo;
 /// Native object/runtime linking for the Cranelift build route.
 pub(crate) mod clif_build;
 
-#[cfg(all(feature = "mir-clif", feature = "runner", feature = "device-runtime"))]
+#[cfg(all(feature = "mir-clif", feature = "run"))]
+mod clif_cases;
+#[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
 mod clif_device;
-#[cfg(all(feature = "mir-clif", feature = "runner"))]
+#[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
+/// Per-case JIT image routing for `faber test`, owned by `clif_device`.
+pub use clif_device::{CaseDeviceSession, run_test_case};
+#[cfg(all(feature = "mir-clif", feature = "run"))]
 mod clif_jit;
-#[cfg(all(feature = "mir-clif", feature = "runner", feature = "device-runtime"))]
+#[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
 mod clif_registry;
 #[cfg(feature = "device-runtime")]
 /// Explicit cluster configuration, worker service, and package execution over opened workers.
@@ -58,6 +63,9 @@ pub(crate) mod composite_plan;
 #[cfg(feature = "device-runtime")]
 mod device;
 mod device_eligibility_report;
+#[cfg(all(feature = "run", feature = "device", feature = "device-runtime"))]
+/// Stable device KIR and target text (compile-time only).
+pub mod device_kernels;
 mod dispatch;
 mod embedded_locale;
 /// Extraction of runtime support sources embedded in this binary.
@@ -70,12 +78,10 @@ mod go_build;
 mod go_recipe;
 #[cfg(feature = "device-runtime")]
 mod host_factory;
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 mod host_run;
 #[cfg(feature = "hir-rust")]
 mod library_link;
-#[cfg(feature = "mir-llvm")]
-mod llvm_host;
 mod locale;
 mod manifest;
 /// Package MIR preparation and runner-facing orchestration.
@@ -154,7 +160,10 @@ pub(crate) use cargo::{
 #[cfg(test)]
 /// Test access to default generated-crate emission owned by `cargo`.
 pub use cargo::emit_generated_crate;
-#[cfg(all(feature = "mir-clif", feature = "runner"))]
+#[cfg(all(feature = "mir-clif", feature = "run"))]
+/// Forked per-case JIT execution of `faber test`, owned by `clif_cases`.
+pub use clif_cases::{JitCaseExecutor, run_image_or_refuse};
+#[cfg(all(feature = "mir-clif", feature = "run"))]
 /// JIT execution and pre-execution fallback policy owned by `clif_jit`.
 pub use clif_jit::{
     DefaultDecline, FailureRendering, KernelRouting, cmd_run_clif_jit,
@@ -181,15 +190,8 @@ pub use go_build::go_program::cmd_run_go;
 #[cfg(test)]
 /// Test access to Go layout, source materialization, and builds owned by `go_build`.
 pub(crate) use go_build::{GoBuildLayout, emit_go_module, invoke_go_build_default};
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 pub use host_run::{run_c as cmd_run_c, run_python as cmd_run_python, run_swift as cmd_run_swift};
-#[cfg(feature = "mir-llvm")]
-/// LLVM host toolchain discovery, runtime archives, building, and execution owned by `llvm_host`.
-pub use llvm_host::{
-    LlvmHostBuild, LlvmHostProfile, build_host_program, build_host_program_in, compile_nvvm_to_ptx,
-    discover_llvm_host_toolchain, ensure_llvm_runtime_archive, ensure_llvm_runtime_archive_in,
-    host_llvm_target_triple, host_triple_for, llvm_program::cmd_run_llvm_host,
-};
 /// Manifest device inputs owned by `manifest`.
 pub(crate) use manifest::manifest_device_inputs;
 /// Manifest reader-locale selection owned by `manifest`.
@@ -203,14 +205,15 @@ pub use manifest::{
     DeviceChoice, FaberManifest, ManifestProduct, ManifestProductEmit, ManifestProductKind,
     ManifestProductShaders, manifest_declared_build_target, manifest_declares_library,
     manifest_package_build_target as manifest_build_target_for_input, read_manifest,
-    resolve_format_width, resolve_safe_kernels,
+    resolve_deterministic_kernels, resolve_format_width, resolve_safe_kernels,
 };
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 /// Runner device/provider configuration resolution owned by `manifest`.
 pub use manifest::{
-    manifest_device_choice, resolve_cpu_threads, resolve_cuda_libdevice, resolve_device_selection,
+    manifest_device_choice, resolve_amd_device_libs, resolve_cpu_threads, resolve_cuda_libdevice,
+    resolve_device_selection,
 };
-#[cfg(feature = "runner")]
+#[cfg(feature = "run")]
 /// Validated package MIR consumer boundary owned by the public `mir` module.
 pub use mir::with_lowered_package_mir;
 #[cfg(feature = "hir-ts")]
@@ -292,7 +295,6 @@ fn is_mir_backed_target(target: Target) -> bool {
         Target::MirStepper
             | Target::MirWasm
             | Target::MirLlvm
-            | Target::MirLlvmHost
             | Target::MirClif
             | Target::MirMetal
             | Target::MirWgsl
@@ -902,15 +904,23 @@ pub fn faber_analysis_seams() -> radix::program::analyze::AnalysisSeams {
 /// consumer invokes the hooks under their respective contracts. A hook's presence does not itself
 /// admit a target or provide a build/run route.
 pub fn faber_emission_seams() -> radix::program::emit::EmissionSeams {
-    radix::program::emit::EmissionSeams {
-        analysis: faber_analysis_seams(),
-        #[cfg(feature = "hir-go")]
+    let seams = radix::program::emit::EmissionSeams::with_analysis(faber_analysis_seams());
+    #[cfg(feature = "hir-go")]
+    let seams = radix::program::emit::EmissionSeams {
         emit_go: go_build::generate_package_go_result,
-        #[cfg(feature = "hir-ts")]
+        ..seams
+    };
+    #[cfg(feature = "hir-ts")]
+    let seams = radix::program::emit::EmissionSeams {
         emit_ts: ts_package::generate_package_ts_result,
-        #[cfg(feature = "hir-python")]
+        ..seams
+    };
+    #[cfg(feature = "hir-python")]
+    let seams = radix::program::emit::EmissionSeams {
         emit_python: python_build::package::generate_package_python_emission,
-    }
+        ..seams
+    };
+    seams
 }
 
 /// Read/validate a discovered spec's product manifest, discarding the loaded value.
@@ -932,10 +942,14 @@ mod frontmatter_integration_test;
 #[cfg(test)]
 mod proba_integration_test;
 
-#[cfg(test)]
+#[cfg(all(feature = "run", test))]
 mod proba_runner_test;
 
-#[cfg(test)]
+#[cfg(all(feature = "interpreter", test))]
+#[path = "imported_conversation_recv_test.rs"]
+mod imported_conversation_recv_test;
+
+#[cfg(all(feature = "interpreter", test))]
 #[path = "../package_test.rs"]
 mod tests;
 

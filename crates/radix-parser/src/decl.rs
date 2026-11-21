@@ -719,7 +719,7 @@ impl Parser {
             None
         } else {
             let first = self.current_span();
-            let ty = self.parse_type()?;
+            let ty = self.parse_type_before_name()?;
             // A lone word read as a type and followed by an initializer
             // operator was the name: the type slot is missing.
             if let TypeExprKind::Named(ident, args) = &ty.kind
@@ -1585,7 +1585,7 @@ impl Parser {
 
             let rest = self.eat_keyword_ident(TokenKind::Ceteri);
             let axis = self.parse_axis_marker();
-            let ty = self.parse_type()?;
+            let ty = self.parse_type_before_name()?;
 
             let name = if self.check(&TokenKind::Question) {
                 let span = self.advance().span;
@@ -1834,7 +1834,7 @@ impl Parser {
             )
             .with_arg("issue", "field_modifier_repeated"));
         }
-        if self.at_removed_nexum_modifier() {
+        if self.at_removed_link_modifier() {
             return Err(
                 ParseError::structured(ParseErrorKind::Unexpected, self.current_span())
                     .with_arg("issue", "nexum_removed"),
@@ -1947,7 +1947,7 @@ impl Parser {
     /// type head follows `nexum`. A following `sponte` remains a post-name marker rather than a
     /// third declaration word. A field of a user type spelled `nexum` (`nexum name`) stays legal.
     /// Matching canonical Latin is deliberate: the removed keyword no longer has pack rows.
-    fn at_removed_nexum_modifier(&self) -> bool {
+    fn at_removed_link_modifier(&self) -> bool {
         let TokenKind::Ident(sym) = self.peek().kind else {
             return false;
         };
@@ -2576,7 +2576,8 @@ impl Parser {
     ///
     /// ```text
     /// import-decl := `importa` (`ex` string `publica`? import-kind? | import-record)
-    /// import-kind := ident (`ut` ident)? | '*' `ut` ident
+    /// import-kind := `sit` ident | `sit` `{` import-value-binding (`,` ...)* `}`
+    ///              | ident (`ut` ident)? | '*' `ut` ident
     ///              | `fixum` import-value-binding (`,` import-value-binding)* `,`?
     /// import-value-binding := ident (`ut` ident)?
     /// ```
@@ -2649,10 +2650,12 @@ impl Parser {
 
     /// Parse an import's string/visibility/binding tail, after any target word.
     ///
-    /// Untargeted tails require `ex` and may infer a named binding from the path. Targeted tails
-    /// omit `ex` and require an explicit binding shape. Empty source strings and the removed
-    /// explicit-private marker fail here. Lookahead keeps following declarations and expression
-    /// continuations out of the binding slot unless explicit public visibility selects it.
+    /// Untargeted tails require `ex` and may infer a named binding from the path. The canonical
+    /// `sit` marker introduces either one explicit module binding or a braced selective pattern;
+    /// older unmarked and `fixum` tails remain accepted during migration. Targeted tails omit `ex`
+    /// and require an explicit binding shape. Empty source strings and the removed explicit-private
+    /// marker fail here. Lookahead keeps following declarations and expression continuations out of
+    /// the binding slot unless explicit public visibility selects it.
     fn parse_import_sugar(
         &mut self,
         targeted: bool,
@@ -2680,7 +2683,24 @@ impl Parser {
             Visibility::Privata
         };
 
-        let kind = if self.eat(&TokenKind::Star) {
+        let kind = if !targeted
+            && self.check_keyword_ident(TokenKind::Sit)
+            && self.import_let_starts_binding()
+        {
+            self.eat_keyword_ident(TokenKind::Sit);
+            if self.eat(&TokenKind::LBrace) {
+                ImportKind::Selective {
+                    members: self.parse_braced_selective_import_members()?,
+                }
+            } else {
+                let name = self.parse_decl_name()?;
+                ImportKind::Named {
+                    name,
+                    alias: None,
+                    inferred: false,
+                }
+            }
+        } else if self.eat(&TokenKind::Star) {
             self.expect_keyword_ident(TokenKind::Ut)?;
             let alias = self.parse_ident()?;
             ImportKind::Wildcard { alias }
@@ -2872,6 +2892,61 @@ impl Parser {
         } else {
             Err(self.invalid_import_error("invalid_import_visibility"))
         }
+    }
+
+    /// Whether the token after a source starts the canonical `sit` import shape rather than a
+    /// following local declaration. Braced patterns are distinct except when their closing brace
+    /// is followed by a binding store. A normal typed `sit` declaration has two name-shaped slots
+    /// after its keyword and is left for the statement parser.
+    fn import_let_starts_binding(&self) -> bool {
+        if self.peek_at(1).kind == TokenKind::LBrace {
+            let mut offset = 2;
+            let mut depth = 1_u32;
+            while depth > 0 {
+                match &self.peek_at(offset).kind {
+                    TokenKind::LBrace => depth += 1,
+                    TokenKind::RBrace => depth -= 1,
+                    TokenKind::Eof => return false,
+                    _ => {}
+                }
+                offset += 1;
+            }
+            return !matches!(
+                &self.peek_at(offset).kind,
+                TokenKind::Assign | TokenKind::ConversioAssign | TokenKind::AwaitAssign
+            );
+        }
+
+        Self::is_import_binding_name(&self.peek_at(1).kind)
+            && (self.raw_newline_between_words(1, 2)
+                || !Self::is_import_binding_name(&self.peek_at(2).kind))
+    }
+
+    /// Parse the members inside a canonical braced selective-import pattern. This mirrors the
+    /// existing flat object binding pattern: nonempty, comma-separated, no rest member, and no
+    /// trailing comma. An alias names the local binding while the first identifier remains the
+    /// exported member name.
+    fn parse_braced_selective_import_members(
+        &mut self,
+    ) -> Result<Vec<ImportValueBinding>, ParseError> {
+        let mut members = Vec::new();
+        if self.check(&TokenKind::RBrace) {
+            return Err(self.invalid_import_error("selective_import_missing_member"));
+        }
+        loop {
+            if self.check_keyword_ident(TokenKind::Ceteri) {
+                return Err(self.invalid_import_error("selective_import_rest_refused"));
+            }
+            members.push(self.parse_import_value_binding()?);
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+            if self.check(&TokenKind::RBrace) {
+                return Err(self.invalid_import_error("selective_import_trailing_comma"));
+            }
+        }
+        self.expect_issue(&TokenKind::RBrace, "selective_import_pattern_end")?;
+        Ok(members)
     }
 
     /// Whether the word after an import source opens the next import

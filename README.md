@@ -382,7 +382,7 @@ One front end and two intermediate representations (a typed HIR and a MIR)
 feed about two dozen code generators. HIR targets emit readable source in
 another language; MIR targets lower further, to IR, kernels or native code.
 Every target is held to the same reference: the MIR runner
-(`faber run --device reference`). A generated program is correct when its output
+(`faber run --device interpreter`). A generated program is correct when its output
 and exit status match the runner's; a construct a target cannot express yet is
 rejected by name (`unsupported on target <t>: <construct>`), never approximated.
 
@@ -396,7 +396,7 @@ How mature each target is, measured on the corpus (906 programs the suite runs, 
 | Target | `-t` | Output | Evidence | Source |
 | --- | --- | --- | --- | --- |
 | **Reference** | | | | |
-| MIR runner | (`faber run --device reference`) | executes the program; the oracle | suite 901 / 906 (the rest are pinned expected failures); 53 of the passes are library files with no entry function, which count when they check and lower to valid MIR | public |
+| MIR runner | (`faber run --device interpreter`) | executes the program; the oracle | suite 901 / 906 (the rest are pinned expected failures); 53 of the passes are library files with no entry function, which count when they check and lower to valid MIR | public |
 | Faber | `faber` | canonical Faber in the source's locale (`format`, `convert`) | round-trip 872 / 876 | public |
 | FMIR / FHIR | `fmir`, `fhir` | serialized MIR and analyzed HIR artifacts | no corpus lane (exercised by the package build and run tests) | public |
 | **Application languages** | | | | |
@@ -408,7 +408,7 @@ How mature each target is, measured on the corpus (906 programs the suite runs, 
 | Haskell | `haskell` | Haskell source | 91 of 818 single-file programs emit; 33 of those match the runner | official binary |
 | **Systems and native** | | | | |
 | C | `c` | C11 with a header-only runtime | preview: 394 of 818 single-file programs emit; 359 of those match the runner | public |
-| LLVM | `llvm-text`, `llvm-host` | LLVM IR, or a native executable via clang | suite 701 / 905 | official binary |
+| LLVM | `llvm-text` | LLVM IR text (emit only; no native executable lane) | emit only | official binary |
 | WebAssembly | `wasm`, `wasm-text` | WebAssembly text | suite 611 / 905 assemble (no host runtime yet) | official binary |
 | Cranelift | `clif`, `clif-jit` | native objects with no external toolchain, or in-memory code for `faber run` | preview: suite 666 / 876 | public |
 | **GPU kernels** (kernel functions only) | | | | |
@@ -459,7 +459,7 @@ This repository is the open-source core of Faber:
 - **The compiler front end and middle** (`crates/radix-*`): lexer, parser,
   semantic analysis, the typed intermediate representations (HIR and MIR), and
   the checks that run on them.
-- **The MIR runner** (`crates/radix-mir-runner`): executes Faber programs
+- **The MIR runner** (`crates/radix-mir-interpreter`): executes Faber programs
   directly. It is the reference every other target is checked against.
 - **The C code generator** (`crates/radix-hir-c`, `runtime/c`): readable C
   (C11 plus a few GCC/Clang extensions) whose output matches the runner, checked
@@ -550,7 +550,7 @@ cargo build --release -p faber
 target/release/faber run program.fab
 target/release/faber check program.fab
 target/release/faber format program.fab
-target/release/faber corpus corpus/reference --target runner
+target/release/faber corpus corpus/reference --target interpreter
 ```
 
 ## Status

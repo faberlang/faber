@@ -35,12 +35,14 @@ use super::{
     command_has_unsupported_options, command_in_unit, command_unit_id,
     has_unsupported_package_mir_operands, is_package_mir_supported_option, matching_cli_command,
     package_mir_cli_exit_code, plan_cli_command_records, push_cli_option_default_diagnostic,
-    unsupported_cli_diagnostic,
+    not_yet_cli_diagnostic,
 };
 use radix_module::driver::AnalyzedModule;
 use radix_module::file_interface::{FileExportKind, FileInterface};
+use radix_module::hir::HirModule;
+use std::collections::HashSet;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "interpreter"))]
 #[path = "cli_plan_test.rs"]
 mod tests;
 
@@ -62,6 +64,25 @@ pub(super) fn exported_nominal_names(interface: &FileInterface) -> BTreeSet<Stri
             | FileExportKind::Const(..) => None,
         })
         .collect()
+}
+
+/// The help text the arguments ask of the entry's `@ cli` program, or `None` when they ask for none.
+///
+/// The request rule and the text come from the shared help renderer, so every route prints what
+/// the generated Rust parser prints. A package with no entry, no CLI surface, or no help request
+/// yields `None`; analysis is not rechecked here and nothing is planned, parsed or lowered.
+pub(super) fn cli_help_request(package: &AnalyzedProgram, argumenta: &[String]) -> Option<String> {
+    let entry_id = program_entry_id(package)?;
+    let cli_program = package
+        .nodes
+        .get(&entry_id)?
+        .analysis
+        .cli_program
+        .as_ref()?;
+    radix_codegen_shared::cli_help::requested_help_text(
+        &radix_module::codegen::cli_ir::to_cli_ir(cli_program),
+        argumenta,
+    )
 }
 
 /// Select the declared package entry, or the first node marked as an entry.
@@ -111,6 +132,7 @@ pub(super) fn plan_cli_package(
         return Ok(plan);
     };
     plan.uses_cli_runtime = true;
+    plan.native_help = radix_module::codegen::cli_ir::native_entry_help(&cli_program);
 
     match cli_program.mode {
         CliMode::SingleCommand => {
@@ -144,7 +166,7 @@ pub(super) fn plan_cli_package(
         }
         CliMode::Subcommand => {
             if mode == CliPlanningMode::FmirTextRuntime {
-                diagnostics.push(unsupported_cli_diagnostic(
+                diagnostics.push(not_yet_cli_diagnostic(
                     &package.spec.entry,
                     "fmir-text runtime CLI subcommand dispatch",
                 ));
@@ -193,7 +215,7 @@ pub(super) fn plan_fmir_text_runtime_cli_root_entry(
 ) -> Option<(CliRecordFieldsByType, FmirTextCliSection, Option<i32>)> {
     let diagnostic_count = diagnostics.len();
     if !cli_program.commands.is_empty() {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "fmir-text runtime CLI subcommand dispatch",
         ));
@@ -205,7 +227,7 @@ pub(super) fn plan_fmir_text_runtime_cli_root_entry(
         .next()
         .is_some()
     {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "fmir-text runtime CLI options",
         ));
@@ -220,7 +242,7 @@ pub(super) fn plan_fmir_text_runtime_cli_root_entry(
     if operands.iter().enumerate().any(|(index, operand)| {
         !is_fmir_text_runtime_supported_operand(operand, index + 1 == operands.len())
     }) {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "fmir-text runtime CLI operands beyond required scalars and a final rest textus list",
         ));
@@ -242,7 +264,7 @@ pub(super) fn plan_fmir_text_runtime_cli_root_entry(
                 exit_code,
             ));
         }
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "CLI argument records",
         ));
@@ -268,7 +290,7 @@ pub(super) fn plan_fmir_text_runtime_cli_root_entry(
         HashMap::from([(record_ty, fields)])
     } else {
         if !fields.is_empty() {
-            diagnostics.push(unsupported_cli_diagnostic(
+            diagnostics.push(not_yet_cli_diagnostic(
                 &unit.path,
                 "CLI argument records",
             ));
@@ -407,7 +429,7 @@ pub(super) fn plan_cli_root_entry(
 ) -> Option<(CliRecordFieldsByType, Option<i32>)> {
     let diagnostic_count = diagnostics.len();
     if !cli_program.commands.is_empty() {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "CLI subcommand dispatch",
         ));
@@ -418,7 +440,7 @@ pub(super) fn plan_cli_root_entry(
         .chain(&cli_program.options)
         .any(|option| !is_package_mir_supported_option(option))
     {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "CLI options beyond root boolean flags and scalar values",
         ));
@@ -429,7 +451,7 @@ pub(super) fn plan_cli_root_entry(
         .chain(&cli_program.operands)
         .collect::<Vec<_>>();
     if has_unsupported_package_mir_operands(declared_operands.iter().copied()) {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "CLI operands beyond supported positional values",
         ));
@@ -471,7 +493,7 @@ pub(super) fn plan_cli_root_entry_check(
 ) -> Option<(CliRecordFieldsByType, Option<i32>)> {
     let diagnostic_count = diagnostics.len();
     if !cli_program.commands.is_empty() {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "CLI subcommand dispatch",
         ));
@@ -482,7 +504,7 @@ pub(super) fn plan_cli_root_entry_check(
         .chain(&cli_program.options)
         .any(|option| !is_package_mir_supported_option(option))
     {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "CLI options beyond root boolean flags and scalar values",
         ));
@@ -493,7 +515,7 @@ pub(super) fn plan_cli_root_entry_check(
         .chain(&cli_program.operands)
         .collect::<Vec<_>>();
     if has_unsupported_package_mir_operands(declared_operands.iter().copied()) {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             &unit.path,
             "CLI operands beyond supported positional values",
         ));
@@ -537,7 +559,7 @@ fn finish_cli_root_entry(
     let args_name = unit.analysis.hir.entry_args_name;
     let Some(record_ty) = entry_cli_args_type(unit) else {
         if !fields.is_empty() {
-            diagnostics.push(unsupported_cli_diagnostic(
+            diagnostics.push(not_yet_cli_diagnostic(
                 &unit.path,
                 "CLI argument records",
             ));
@@ -1081,7 +1103,7 @@ fn subcommand_cli_surface_supported(
         .iter()
         .any(|option| !is_package_mir_supported_option(option))
     {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             entry_path,
             "CLI global options beyond boolean flags and scalar values",
         ));
@@ -1089,7 +1111,7 @@ fn subcommand_cli_surface_supported(
     // Dispatch invokes a command rather than the root body, so root-local fields and a root exit
     // cannot be supplied by this command-record path.
     if !cli_program.options.is_empty() {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             entry_path,
             "root-local CLI options in subcommand mode",
         ));
@@ -1102,19 +1124,19 @@ fn subcommand_cli_surface_supported(
                 .chain(command.operands.iter()),
         )
     }) {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             entry_path,
             "CLI command operands beyond supported positional values",
         ));
     }
     if !cli_program.operands.is_empty() {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             entry_path,
             "root-local CLI operands in subcommand mode",
         ));
     }
     if cli_program.exit.is_some() {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             entry_path,
             "CLI exit expressions",
         ));
@@ -1124,7 +1146,7 @@ fn subcommand_cli_surface_supported(
         .iter()
         .any(command_has_unsupported_options)
     {
-        diagnostics.push(unsupported_cli_diagnostic(
+        diagnostics.push(not_yet_cli_diagnostic(
             entry_path,
             "CLI command options beyond boolean flags and scalar values",
         ));
@@ -1439,12 +1461,18 @@ pub(super) fn intern_record_field_symbols(
 /// Returns a message if all lookups fail for a nominal whose home identity the entry resolver
 /// knows. `lower` turns this into a `package_mir_nominal_identity_unknown` diagnostic. A successful
 /// map may be partial; it does not prove that every nominal resolved by a canonical key.
+///
+/// `source_declared` names the nominals the source module declares itself (see
+/// [`declared_nominal_defs`]). One of those that the module does not export is private to it: no
+/// other module can name it, so it never maps by name to a same-named nominal elsewhere and keeps
+/// its own identity. An empty set leaves every nominal eligible for the name fallbacks.
 pub(super) fn build_nominal_remap(
     source_types: &TypeTable,
     source_interner: &Interner,
     source_resolver: &Resolver,
     source_identity: Option<&InterfaceLibraryIdentity>,
     source_exports: &BTreeSet<String>,
+    source_declared: &HashSet<DefId>,
     entry: &AnalyzedModule,
     shared_nominals: &HashMap<(InterfaceNominalKind, String), TypeId>,
 ) -> Result<HashMap<DefId, TypeId>, String> {
@@ -1468,6 +1496,9 @@ pub(super) fn build_nominal_remap(
             continue;
         };
         let name_text = source_interner.resolve(symbol.name);
+        if source_declared.contains(&def_id) && !source_exports.contains(name_text) {
+            continue;
+        }
         let name = target_interner.intern(name_text);
         let home_identity = source_resolver.nominal_module_identity(def_id).or_else(|| {
             source_exports
@@ -1510,6 +1541,10 @@ pub(super) fn build_nominal_remap(
 /// Returns a message when a known home identity cannot resolve the parent enum or its named child.
 /// `lower` reports it as `package_mir_variant_identity_unknown`; success may still be a partial
 /// map.
+///
+/// The second map carries each resolved parent enum's source `DefId` to the entry's. An enum that
+/// the source analysis never interned as a type has no `nominal_map` entry, yet its variants'
+/// parent metadata still has to land on the entry's enum.
 pub(super) fn build_variant_remap(
     source_interner: &Interner,
     source_resolver: &Resolver,
@@ -1517,8 +1552,9 @@ pub(super) fn build_variant_remap(
     source_exports: &BTreeSet<String>,
     entry: &AnalyzedModule,
     shared_nominals: &HashMap<(InterfaceNominalKind, String), TypeId>,
-) -> Result<HashMap<DefId, DefId>, String> {
+) -> Result<(HashMap<DefId, DefId>, HashMap<DefId, DefId>), String> {
     let mut map = HashMap::new();
+    let mut enum_map = HashMap::new();
     let mut target_interner = entry.interner.clone();
     for (variant_def, enum_def) in source_resolver.variant_parents_all() {
         let Some(variant_symbol) = source_resolver.get_symbol(variant_def) else {
@@ -1577,6 +1613,7 @@ pub(super) fn build_variant_remap(
         if let Some(entry_variant_def) = entry.resolver.variant_child(entry_enum_def, variant_name)
         {
             map.insert(variant_def, entry_variant_def);
+            enum_map.insert(enum_def, entry_enum_def);
         } else if enum_home
             .as_ref()
             .is_some_and(|identity| entry.resolver.canonical_identity_known(identity))
@@ -1586,7 +1623,23 @@ pub(super) fn build_variant_remap(
             ));
         }
     }
-    Ok(map)
+    Ok((map, enum_map))
+}
+
+/// The struct, enum and interface definitions a module declares itself, read from its HIR.
+///
+/// Imported nominals are absent: they have no item in the importing module's HIR.
+pub(super) fn declared_nominal_defs(hir: &HirModule) -> HashSet<DefId> {
+    hir.items
+        .iter()
+        .filter(|item| {
+            matches!(
+                item.kind,
+                HirItemKind::Struct(_) | HirItemKind::Enum(_) | HirItemKind::Interface(_)
+            )
+        })
+        .map(|item| item.def_id)
+        .collect()
 }
 
 /// Find a target nominal when nested field/error types lack a directly imported module identity.
@@ -1671,10 +1724,16 @@ pub(super) fn record_shared_nominals(
 /// All three inputs must belong to one analysis. Only struct, enum, and interface rows participate;
 /// rows without resolver symbols are skipped. The first row for each definition wins, and an
 /// empty map means no named nominal rows were found. Neither arena is mutated.
+///
+/// A nominal the module declares (`source_declared`) and does not export (`source_exports`) is
+/// left out: it is private to the module, so it must never unify by name with a shared nominal
+/// from another module, nor be recorded as one.
 pub(super) fn source_nominal_names(
     source_types: &TypeTable,
     source_interner: &Interner,
     source_resolver: &Resolver,
+    source_declared: &HashSet<DefId>,
+    source_exports: &BTreeSet<String>,
 ) -> HashMap<DefId, (InterfaceNominalKind, String)> {
     let mut names = HashMap::new();
     for index in 0..source_types.type_count() {
@@ -1688,9 +1747,13 @@ pub(super) fn source_nominal_names(
         let Some(symbol) = source_resolver.get_symbol(def_id) else {
             continue;
         };
+        let name = source_interner.resolve(symbol.name);
+        if source_declared.contains(&def_id) && !source_exports.contains(name) {
+            continue;
+        }
         names
             .entry(def_id)
-            .or_insert_with(|| (kind, source_interner.resolve(symbol.name).to_owned()));
+            .or_insert_with(|| (kind, name.to_owned()));
     }
     names
 }

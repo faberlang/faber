@@ -13,6 +13,7 @@ members = [
     "crates/radix-mir-lower",
     "crates/radix-mir-fmir",
     "crates/radix-mir-clif",
+    "crates/radix-mir-interpreter",
     "crates/radix-program",
     "crates/proba",
     "crates/radix-parser",
@@ -31,32 +32,40 @@ members = [
 ]
 resolver = "2"
 
-# Package-selection freeze (destination-map §10.3.3): bare `cargo build` /
-# `cargo check` stay compiler-cheap. The default set is the compiler crates
-# including the `radix` library façade; the product (faber / corpus-matrix /
-# faber-hir-rust) is never a default member and is reached only via explicit
-# `-p` selection.
+# Default members are the Cranelift path, not the whole workspace. Derive the
+# list from `cargo tree -p faber -e normal,dev --prefix none`: it is the
+# workspace part of faber's default-feature dependency and test-support
+# closure, minus the crates that only emit or drive another target —
+# radix-hir-* other than radix-hir, radix-mir-{llvm,metal,wgsl,wasm,fmir,sexp},
+# radix-kir-ptx, and the GPU device runtimes (metal, cuda, amd). The CPU route
+# keeps radix-device-core, -cpu and -cluster. Re-derive after changing a
+# feature or dependency. `cargo test` at the root then exercises this set;
+# `cargo test --workspace` still covers every member.
 default-members = [
     "crates/radix-hygiene",
     "runtime/clif",
     "crates/handroll",
+    "crates/faber-leaf",
     "crates/radix",
     "crates/radix-module",
     "crates/radix-codegen-shared",
-    "crates/radix-hir-faber",
     "crates/radix-mir",
     "crates/radix-mir-lower",
-    "crates/radix-mir-fmir",
     "crates/radix-mir-clif",
+    "crates/radix-program",
+    "crates/proba",
     "crates/radix-parser",
     "crates/radix-abi",
     "crates/radix-runtime-contract",
     "crates/radix-diagnostics",
     "crates/radix-hir",
-    "crates/radix-hir-fhir",
     "crates/radix-lexer",
     "crates/radix-syntax",
     "crates/radix-types",
+    "crates/radix-target",
+    "crates/radix-intrinsics",
+    "crates/radix-semantic",
+    "crates/faber",
 ]
 
 # Workspace-wide clippy enforcement. Every crate inherits this via
@@ -71,21 +80,24 @@ must_use_candidate = "allow"
 too_many_lines = "allow"
 
 # Faster debug builds for test cycles. Line-table-only debuginfo is enough
-# for stack traces and basic debugging; full debuginfo (default) is expensive
-# to compile and bloats artifacts. Higher codegen-units lets rustc parallelize
-# the codegen phase across more threads.
+# for stack traces and basic debugging; fuller debuginfo is expensive to
+# compile and bloats artifacts. Every object in target/ (libraries, test
+# binaries and each incremental session) carries it, and on the build hosts
+# those artifacts are most of what is written to disk, so the smallest form
+# that keeps file:line backtraces is used. Higher codegen-units lets rustc
+# parallelize the codegen phase across more threads.
 [profile.dev]
-debug = 1
+debug = "line-tables-only"
 codegen-units = 256
 
 [profile.test]
-debug = 1
+debug = "line-tables-only"
 codegen-units = 256
 
 # The compile pipeline and the MIR runner are CPU-bound interpreters of large
 # programs: at opt-level 0 the `session_dispatch` hardware tests spend their
 # time building device images (`radix-mir` lane-index proofs) and running the
-# sequential oracle (`radix-mir-runner`, instantiated in `radix-module`,
+# sequential oracle (`radix-mir-interpreter`, instantiated in `radix-module`,
 # `radix-program` and `faber`), 2.5-3x slower than at opt-level 1. Measured
 # 2026-10-27: those 82 tests cost 186 CPU-s at opt-level 0 and 68 CPU-s at
 # opt-level 1; the whole `faber_cli` executable 450 -> 255 CPU-s. Under a
@@ -94,7 +106,21 @@ codegen-units = 256
 [profile.dev.package.radix-mir]
 opt-level = 1
 
-[profile.dev.package.radix-mir-runner]
+[profile.dev.package.cranelift-codegen]
+# This optimizer runs on every JIT invocation, even in a development build.
+# Leave debug assertions enabled, as for the compiler pipeline below.
+opt-level = 1
+
+[profile.dev.package.radix-mir-clif]
+# `run` now JIT-compiles host and tensor code on the execution path. Optimize
+# the lowering driver too, not only the front end and the reference runner;
+# generated native code keeps its independent Cranelift speed settings.
+opt-level = 1
+
+[profile.dev.package.radix-mir-interpreter]
+opt-level = 1
+
+[profile.dev.package.radix-mir-values]
 opt-level = 1
 
 [profile.dev.package.radix-module]
@@ -105,6 +131,18 @@ opt-level = 1
 
 [profile.dev.package.faber]
 opt-level = 1
+
+# The KIR reference oracle executes every lane of a launch by walking the
+# kernel tree (`Lane::eval`, a `BTreeMap` variable store, `Value` clones), and
+# the `radix-kir-lower` parity and reduction tests run it over thousands of
+# lanes. At opt-level 0 the generic `BTreeMap`/iterator code instantiated in
+# these crates is not inlined and dominates the run: single test binaries took
+# over ten minutes. Debug assertions and overflow checks stay on.
+[profile.dev.package.radix-kir-oracle]
+opt-level = 3
+
+[profile.dev.package.radix-kir]
+opt-level = 3
 
 # Public export: the private code generators' feature names stay
 # declared so the `cfg(feature = ...)` gates they leave behind are known.

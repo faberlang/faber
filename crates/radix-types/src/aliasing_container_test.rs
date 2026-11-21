@@ -1,17 +1,18 @@
 //! al2: the shared aliasing-container classification (R1: an unmarked bind
 //! aliases its source), and the bind predicate built on it.
 //!
-//! Register-class `vector`/`matrix` are containers — they carry lanes of their
-//! own — but an unmarked bind of one COPIES (operator ruling 7b25889f R1,
-//! which retires the 2026-09-30 Q1 aliasing posture for them), so
-//! [`TypeTable::binds_by_sharing`] says no. An optional container aliases
+//! Register-class `vector`/`matrix` are values, not containers: every store of
+//! one COPIES (operator ruling 7b25889f R1, which retires the 2026-09-30 Q1
+//! aliasing posture for them, and the 2026-11-20 ruling that register types
+//! are values), so neither [`TypeTable::is_aliasing_container`] nor
+//! [`TypeTable::binds_by_sharing`] holds. An optional container aliases
 //! through the option (Q2).
 
 use crate::index::IndexExpr;
 use crate::{NumericWidth, Primitive, TypeTable};
 
 #[test]
-fn vector_and_matrix_are_aliasing_containers() {
+fn vector_and_matrix_are_register_values_not_aliasing_containers() {
     let mut types = TypeTable::new();
     let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let dim2 = types.intern_index(IndexExpr::Literal(2));
@@ -19,8 +20,10 @@ fn vector_and_matrix_are_aliasing_containers() {
     let shape = types.intern_index(IndexExpr::Tuple(vec![dim2, dim2]));
     let vector = types.vector_with_width(f32_ty, dim4);
     let matrix = types.matrix_with_shape(f32_ty, shape);
-    assert!(types.is_aliasing_container(vector));
-    assert!(types.is_aliasing_container(matrix));
+    assert!(!types.is_aliasing_container(vector));
+    assert!(!types.is_aliasing_container(matrix));
+    assert!(types.is_register_class_value(vector));
+    assert!(types.is_register_class_value(matrix));
 }
 
 #[test]
@@ -77,12 +80,12 @@ fn option_peels_only_in_the_through_option_form() {
 }
 
 #[test]
-fn optional_vector_peels_as_a_container_but_copies_on_bind() {
+fn optional_vector_is_not_an_aliasing_container() {
     let mut types = TypeTable::new();
     let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let dim4 = types.intern_index(IndexExpr::Literal(4));
     let vector = types.vector_with_width(f32_ty, dim4);
     let optional_vector = types.option(vector);
-    assert!(types.is_aliasing_container_through_option(optional_vector));
+    assert!(!types.is_aliasing_container_through_option(optional_vector));
     assert!(!types.binds_by_sharing_through_option(optional_vector));
 }

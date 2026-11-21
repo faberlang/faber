@@ -1,0 +1,28 @@
++++ toml
+term = "tensor"
+kind = "method"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "varia_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "assignment", "place", "vel_expr", "additive_expr", "multiplicative_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "tensor"
+canonical = false
+summary = "F32 matrix products accumulate each dot in f64 and round once to the output cell."
+syntax = "tensor.matmul(other)"
+related = ["tensor", "fractus", "lista"]
+locale = "en"
+
++++ faber
+# f32 matrix multiplication rounds once after the completed dot product.
+main {
+    mut tf32[1, 3] a ← tf32[1, 3] {}
+    a[[0, 0]] ← 16777216.0
+    a[[0, 1]] ← 1.0
+    a[[0, 2]] ← -16777216.0
+    mut tf32[3, 1] b ← tf32[3, 1] {}
+    b[[0, 0]] ← 1.0
+    b[[1, 0]] ← 1.0
+    b[[2, 0]] ← 1.0
+    let tf32[1, 1] c ← a · b
+    print c[[0, 0]]
+}
+
++++ text stdout
+1.0

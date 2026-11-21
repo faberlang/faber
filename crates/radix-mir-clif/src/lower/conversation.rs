@@ -1,7 +1,7 @@
 use super::{
     BitsWidth, Block, Decline, FunctionLower, FxHashSet, InstBuilder, Lowered, MirConversion,
     MirIntrinsic, MirOperand, MirPlace, MirProgram, MirStatementKind, MirType, ModuleState,
-    Primitive, Rep, Type, TypeId, Value, abi, convert, resolve, types,
+    Primitive, Rep, Type, TypeId, Value, abi, convert, resolve, trap_text, types,
 };
 
 /// Use `SermoOpen` result types as conversation identities.
@@ -49,6 +49,7 @@ impl FunctionLower<'_, '_> {
             Bool,
             Text,
             Bytes,
+            Ints,
             Strs,
             Valor,
             Instant,
@@ -58,7 +59,7 @@ impl FunctionLower<'_, '_> {
         let list_capacity = match &target {
             Type::BoundedArray { capacity, .. } => match types.get_index(*capacity) {
                 radix_types::IndexExpr::Literal(capacity) => Some(*capacity),
-                _ => return Err(Decline::new("bounded sermo list capacity")),
+                _ => return Err(Decline::not_yet("bounded sermo list capacity")),
             },
             _ => None,
         };
@@ -74,16 +75,17 @@ impl FunctionLower<'_, '_> {
                 match resolve(types, *element) {
                     Type::Primitive(Primitive::Textus) => Reply::Strs,
                     Type::Bits(BitsWidth::B8) => Reply::Bytes,
-                    _ => return Err(Decline::new("sermo materialization target")),
+                    Type::Primitive(Primitive::Numerus) => Reply::Ints,
+                    _ => return Err(Decline::not_yet("sermo materialization target")),
                 }
             }
-            _ => return Err(Decline::new("sermo materialization target")),
+            _ => return Err(Decline::not_yet("sermo materialization target")),
         };
         let (handle, _rep) = self.scalar(argument)?;
         let region = self.recovery_region(conversion);
         let crossing = conversion.recovery.is_none();
         if crossing && !matches!(self.error_rep, None | Some(Rep::Opt | Rep::Text)) {
-            return Err(Decline::new("sermo fault channel"));
+            return Err(Decline::not_yet("sermo fault channel"));
         }
         let Some(destination) = destination else {
             if !matches!(reply, Reply::Drain) {
@@ -147,6 +149,15 @@ impl FunctionLower<'_, '_> {
                     Rep::List,
                 )
             }
+            Reply::Ints => {
+                let default = self.builder.ins().iconst(types::I64, 0);
+                let fallback = self.sermo_fallback(conversion, default)?;
+                list_fallback = Some(fallback);
+                (
+                    self.call_runtime(&abi::SERMO_MATERIALIZE_INTS, &[handle, fallback])?,
+                    Rep::List,
+                )
+            }
             Reply::Strs => {
                 let default = self.builder.ins().iconst(types::I64, 0);
                 let fallback = self.sermo_fallback(conversion, default)?;
@@ -179,7 +190,7 @@ impl FunctionLower<'_, '_> {
                     convert::num_of(types, conversion.target_ty.semantic_id())
                         .ok_or_else(|| Decline::new("sermo instant precision"))?
                 else {
-                    return Err(Decline::new("sermo instant precision"));
+                    return Err(Decline::not_yet("sermo instant precision"));
                 };
                 let code = self.builder.ins().iconst(types::I32, code);
                 let instant = self
@@ -198,7 +209,8 @@ impl FunctionLower<'_, '_> {
                 (Some(_), None, Some(fallback)) => Some((fallback, Rep::List)),
                 _ => None,
             };
-            let failed = self.over_capacity(value, list_capacity)?;
+            let failed =
+                self.over_capacity(value, list_capacity, trap_text::LIST_TO_BOUNDED_FAILED)?;
             self.finish_conversion(value, failed, recovery, Rep::List, region)?
         } else {
             value
@@ -308,7 +320,7 @@ impl FunctionLower<'_, '_> {
                     .ok_or_else(|| Decline::new("sermo fault message"))?;
                 self.abort_with(message)?;
             }
-            Some(_) => return Err(Decline::new("sermo fault channel")),
+            Some(_) => return Err(Decline::not_yet("sermo fault channel")),
         }
         self.builder.switch_to_block(next);
         Ok(())
@@ -323,7 +335,7 @@ impl FunctionLower<'_, '_> {
             results.push(zero);
         }
         results.push(payload);
-        self.leave_tensor_roots()?;
+        self.leave_function_frame()?;
         self.builder.ins().return_(&results);
         Ok(())
     }

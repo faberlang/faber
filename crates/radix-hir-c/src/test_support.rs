@@ -17,6 +17,36 @@ use crate::error::UNSUPPORTED_ISSUE;
 use radix_module::codegen::Target;
 use radix_module::driver::{Config, ModuleCompileRequest, Session, compile};
 use radix_module::{CompileResult, Output};
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static NEXT_C_PROGRAM: AtomicUsize = AtomicUsize::new(0);
+
+/// Assert that a shaped operation is refused by the C emitter under one of the
+/// shared lift issue identities, and return its operator label.
+pub(crate) fn rejected_shaped_lift(name: &str, source: &str, expected_issue: &str) -> String {
+    let result = compile_c(name, source);
+    assert!(result.output.is_none(), "{name} must not emit a program");
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == Some("CODEGEN001"))
+        .unwrap_or_else(|| panic!("expected CODEGEN001, got {:?}", result.diagnostics));
+    let arg = |wanted: &str| {
+        diagnostic
+            .args
+            .iter()
+            .find(|arg| arg.name == wanted)
+            .map_or_else(
+                || panic!("missing diagnostic arg {wanted}"),
+                |arg| arg.value.as_str(),
+            )
+    };
+    assert_eq!(arg("issue"), expected_issue);
+    assert_eq!(arg("target"), "HirC");
+    arg("op").to_owned()
+}
 
 /// Compile complete source under the C target, retaining output and all diagnostics.
 ///
@@ -101,6 +131,65 @@ pub(crate) fn inline(body: &str) -> String {
 /// Panics under the same missing/wrong-output conditions as `program`.
 pub(crate) fn emitted(body: &str) -> String {
     deliteralize(&program("case.fab", &inline(body)))
+}
+
+/// Compile the source through the C emitter, build its generated C, and return stdout.
+/// `CC` selects the compiler; otherwise the host `cc` command is used. The generated
+/// executable and source are isolated in a process-unique temporary directory.
+///
+/// # Panics
+/// Panics when Faber compilation, native compilation, execution, or UTF-8 decoding fails.
+pub(crate) fn run_c(body: &str) -> String {
+    run_c_with_worker_count(body, radix_codegen_shared::HostWorkerCount::RuntimeDefault)
+}
+
+/// Compile and run the C route with a pinned worker count, returning stdout.
+pub(crate) fn run_c_with_worker_count(
+    body: &str,
+    workers: radix_codegen_shared::HostWorkerCount,
+) -> String {
+    let code = crate::with_host_worker_count(program("run-c.fab", &inline(body)), workers);
+    run_c_code(&code)
+}
+
+/// Compile and execute an already emitted C program (also used for runtime-only regression tests).
+pub(crate) fn run_c_code(code: &str) -> String {
+    let sequence = NEXT_C_PROGRAM.fetch_add(1, Ordering::Relaxed);
+    let directory =
+        std::env::temp_dir().join(format!("radix-hir-c-{}-{sequence}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("create generated-C test directory");
+    let source = directory.join("main.c");
+    let executable = directory.join("main");
+    std::fs::write(&source, code).expect("write generated C source");
+    let runtime = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/c");
+    let compiler = std::env::var_os("CC").unwrap_or_else(|| "cc".into());
+    let build = Command::new(compiler)
+        .arg("-std=gnu11")
+        .arg("-pthread")
+        .arg("-I")
+        .arg(runtime)
+        .arg(&source)
+        .arg("-lm")
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .expect("run C compiler for generated program");
+    assert!(
+        build.status.success(),
+        "generated C compilation failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(executable)
+        .output()
+        .expect("run generated C program");
+    let _ = std::fs::remove_dir_all(directory);
+    assert!(
+        run.status.success(),
+        "generated C program failed with {}:\n{}",
+        run.status,
+        String::from_utf8_lossy(&run.stderr)
+    );
+    String::from_utf8(run.stdout).expect("generated C stdout is UTF-8")
 }
 
 /// Remove recognized literal statics and substitute their quoted C source at uses.

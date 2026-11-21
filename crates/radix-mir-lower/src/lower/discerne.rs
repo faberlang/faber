@@ -114,7 +114,7 @@ impl FunctionBuilder<'_> {
             .any(|pattern| matches!(pattern, HirPattern::TypeTest { .. }))
         {
             let [scrutinee] = scrutinees else {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     expr.span,
                     "multi-subject type-test discerne before MIR lowering",
                 ));
@@ -124,7 +124,7 @@ impl FunctionBuilder<'_> {
         }
         let ty = self.expr_ty(expr)?;
         if !self.is_vacuum(ty) {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 expr.span,
                 "value-producing discerne before switch MIR lowering",
             ));
@@ -278,7 +278,7 @@ impl FunctionBuilder<'_> {
 
         for arm in arms {
             let [pattern] = arm.patterns.as_slice() else {
-                self.errors.push(MirError::unsupported(
+                self.errors.push(MirError::not_yet(
                     arm.span,
                     "multi-pattern type-test discerne arm before MIR lowering",
                 ));
@@ -473,7 +473,7 @@ impl FunctionBuilder<'_> {
                     return None;
                 }
                 _ => {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         arm.span,
                         "non-literal discerne pattern before switch MIR lowering",
                     ));
@@ -564,7 +564,7 @@ impl FunctionBuilder<'_> {
                         hits.push((pattern, place, *ty));
                     }
                     _ => {
-                        self.errors.push(MirError::unsupported(
+                        self.errors.push(MirError::not_yet(
                             arm.span,
                             "non-variant pattern in multi-subject discerne before MIR lowering",
                         ));
@@ -615,7 +615,7 @@ impl FunctionBuilder<'_> {
     /// not reject an `Or` pattern: its alternatives still occupy one subject column.
     fn discerne_switch_arm_pattern<'a>(&mut self, arm: &'a HirCasuArm) -> Option<&'a HirPattern> {
         let [pattern] = arm.patterns.as_slice() else {
-            self.errors.push(MirError::unsupported(
+            self.errors.push(MirError::not_yet(
                 arm.span,
                 "multi-pattern discerne arm before switch MIR lowering",
             ));
@@ -685,36 +685,46 @@ impl FunctionBuilder<'_> {
         }
         // Alternative edges enter the same body, so they must initialize the same slots,
         // not allocate independent locals that only one edge would have written.
-        let previous_shared = std::mem::replace(&mut self.shared_pattern_bindings, true);
-        for (index, alternative) in alternatives.iter().enumerate() {
-            let variant_pattern = match alternative {
-                HirPattern::Alias(_, _, inner) => inner.as_ref(),
-                other => other,
-            };
-            let HirPattern::Variant(variant, _) = variant_pattern else {
-                self.errors.push(MirError::unsupported(
+        self.with_shared_pattern_bindings(true, |builder| {
+            for (index, alternative) in alternatives.iter().enumerate() {
+                let variant_pattern = match alternative {
+                    HirPattern::Alias(_, _, inner) => inner.as_ref(),
+                    other => other,
+                };
+                let HirPattern::Variant(variant, _) = variant_pattern else {
+                    builder.errors.push(MirError::unsupported(
+                        arm.span,
+                        "variant alternative that is not a variant pattern",
+                    ));
+                    return None;
+                };
+                let hit_id = builder.fresh_block(arm.span);
+                let miss_id = if index + 1 == alternatives.len() {
+                    else_id
+                } else {
+                    builder.fresh_block(arm.span)
+                };
+                let condition = builder.variant_probe_condition(*variant, value, arm.span)?;
+                builder.terminate_current(
+                    MirTerminatorKind::Branch {
+                        condition,
+                        then_block: hit_id,
+                        else_block: miss_id,
+                    },
                     arm.span,
-                    "variant alternative that is not a variant pattern",
-                ));
-                return None;
-            };
-            let hit_id = self.fresh_block(arm.span);
-            let miss_id = if index + 1 == alternatives.len() {
-                else_id
-            } else {
-                self.fresh_block(arm.span)
-            };
-            let condition = self.variant_probe_condition(*variant, value, arm.span)?;
-            self.terminate_current(
-                MirTerminatorKind::Branch { condition, then_block: hit_id, else_block: miss_id },
-                arm.span,
-            );
-            self.switch_to(hit_id);
-            self.bind_variant_payload(alternative, scrutinee_place, scrutinee_ty, arm.span)?;
-            self.terminate_current(MirTerminatorKind::Goto(body_id), arm.span);
-            self.switch_to(miss_id);
-        }
-        self.shared_pattern_bindings = previous_shared;
+                );
+                builder.switch_to(hit_id);
+                builder.bind_variant_payload(
+                    alternative,
+                    scrutinee_place,
+                    scrutinee_ty,
+                    arm.span,
+                )?;
+                builder.terminate_current(MirTerminatorKind::Goto(body_id), arm.span);
+                builder.switch_to(miss_id);
+            }
+            Some(())
+        })?;
 
         self.switch_to(body_id);
         self.lower_expr_value(&arm.body);
@@ -829,7 +839,7 @@ impl FunctionBuilder<'_> {
                 }
                 HirPattern::Wildcard => {}
                 _ => {
-                    self.errors.push(MirError::unsupported(
+                    self.errors.push(MirError::not_yet(
                         span,
                         "nested variant payload patterns before MIR lowering",
                     ));
@@ -858,10 +868,20 @@ impl FunctionBuilder<'_> {
         }
         let parent = *self.context.variant_parents.get(&variant)?;
         let params = self.context.enum_type_params.get(&parent)?;
-        let Type::Applied(base, args) = self.types.get(scrutinee_ty.semantic_id()) else {
+        let mut scrutinee_type_id = scrutinee_ty.semantic_id();
+        while let Type::Alias(_, inner) = self.types.get(scrutinee_type_id) {
+            scrutinee_type_id = *inner;
+        }
+        let Type::Applied(base, args) = self.types.get(scrutinee_type_id) else {
             return Some(field_ty);
         };
-        if !matches!(self.types.get(*base), Type::Enum(def_id) if *def_id == parent) || params.len() != args.len() {
+        let mut base_type_id = *base;
+        while let Type::Alias(_, inner) = self.types.get(base_type_id) {
+            base_type_id = *inner;
+        }
+        if !matches!(self.types.get(base_type_id), Type::Enum(def_id) if *def_id == parent)
+            || params.len() != args.len()
+        {
             return Some(field_ty);
         }
         let type_args = args
@@ -997,7 +1017,7 @@ impl FunctionBuilder<'_> {
             HirLiteral::BigInt(digits) => Some(super::inf_literal_constant(digits)),
             HirLiteral::Octeti(_) | HirLiteral::JsonValor(_) | HirLiteral::Regex(_, _) => {
                 self.errors
-                    .push(MirError::unsupported(span, "literal pattern before switch MIR lowering"));
+                    .push(MirError::not_yet(span, "literal pattern before switch MIR lowering"));
                 None
             }
         }

@@ -1,0 +1,56 @@
++++ toml
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "binding_decl", "sit_decl", "value_marker", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "array_literal", "si_stmt", "si_tail", "requirit_stmt", "iace_expr", "itera_stmt", "itera_clause", "itera_binding", "equality", "equality_tail", "call_expr", "member_suffix", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "A length guard admits a lockstep walk only over immutable bindings and only where it dominates the walk."
+syntax = "require a.length() ≡ b.length() throw error; for from a and b let x and y"
+related = ["ex", "itera", "requirit", "reice"]
+locale = "en"
+diagnostics = ["SEM010:itera_lockstep_length_unproven"]
+
+[case.expect]
+check_only = true
+
++++ faber
+
+# =============================================================================
+# lockstep length-guard scope decline — invariants and dominance.
+# =============================================================================
+#
+# Decline rows (reject reason in each comment):
+#   1. mutable bindings — `require a.length() ≡ b.length()` over two `mut`
+#      lists records no fact: a later store through either name could change
+#      the live length, so the guard proves nothing about the walk. SEM010
+#      itera_lockstep_length_unproven (immutable bindings are the identity).
+#   2. non-dominating guard — a `require` inside a branch holds only on that
+#      branch's normal edge; the fallthrough never saw it, so the lockstep
+#      walk after the branch has no equal-length evidence. SEM010
+#      itera_lockstep_length_unproven (a fact must dominate the loop).
+#
+# Common mistakes:
+#   • assuming a guard admits a walk wherever it appears rather than on every
+#     path to the loop — the checker joins the edges and keeps only what all
+#     of them carry
+#
+# See also: ex, itera, requirit, reice
+# =============================================================================
+
+fn mutable_bindings(list<int> xs, list<int> ys) → void ⇥ string {
+    mut list<int> a ← copy xs
+    mut list<int> b ← copy ys
+    require a.length() ≡ b.length() throw "lengths differ"
+    for from a and b let x and y {
+        print x, y
+    }
+}
+
+fn guarded_branch(list<int> xs, list<int> ys, bool gate) → void ⇥ string {
+    if gate {
+        require xs.length() ≡ ys.length() throw "lengths differ"
+    }
+    for from xs and ys let x and y {
+        print x, y
+    }
+}

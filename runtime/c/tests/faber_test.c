@@ -6,6 +6,11 @@
 #include "faber.h"
 #include "faber_regex.h"
 
+#include <locale.h>
+
+FABER_TENSOR(f32, float)
+FABER_TENSOR_ARITH(f32, float)
+
 /* Backed literals: text values fed into helpers that read the header. */
 FABER_TEXT_LITERAL(faber_LTA, "a", 1, 1);
 FABER_TEXT_LITERAL(faber_LBC, "bc", 2, 2);
@@ -59,6 +64,14 @@ static faber_text regex_test_replacer(faber_arena *arena, void *environment,
     return faber_match_named(arena, match->regex, match, "val");
 }
 
+static faber_text regex_counting_replacer(faber_arena *arena, void *environment,
+                                          faber_match *match) {
+    int *count = environment;
+    (void)match;
+    ++*count;
+    return faber_text_make(arena, "-", 1, 1);
+}
+
 int main(int argc, char **argv) {
     faber_arena arena = {0};
     char buffer[41];
@@ -68,9 +81,20 @@ int main(int argc, char **argv) {
     faber_list_bool *flags;
     faber_list_b8 *bits;
     int64_t index;
+    (void)setlocale(LC_CTYPE, "C");
 
     if (argc == 2 && strcmp(argv[1], "--nul-char-text") == 0) {
         (void)faber_char_text(&arena, 0);
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--invalid-regex-find") == 0) {
+        faber_regex *invalid = faber_regex_literal(&arena, "(", "");
+        (void)faber_regex_find(&arena, invalid, "a");
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "--invalid-regex-split") == 0) {
+        faber_regex *invalid = faber_regex_literal(&arena, "(", "");
+        (void)faber_regex_split(&arena, invalid, "a");
         return 0;
     }
     if (argc == 2 && strcmp(argv[1], "--overflow-capacity") == 0) {
@@ -87,8 +111,39 @@ int main(int argc, char **argv) {
         faber_trap_class("runtime class test", (int)exit_class);
     }
     if (argc != 1) {
-        fprintf(stderr, "usage: faber_test [--nul-char-text | --overflow-capacity | --trap-class N]\n");
+        fprintf(stderr, "usage: faber_test [--nul-char-text | --invalid-regex-find | --invalid-regex-split | --overflow-capacity | --trap-class N]\n");
         return 2;
+    }
+
+    {
+        int64_t left_shape[2] = {1, 3};
+        int64_t right_shape[2] = {3, 33};
+        const float left_values[3] = {16777216.0f, 1.0f, -16777216.0f};
+        float right_values[99];
+        size_t index;
+        faber_tensor_f32 left;
+        faber_tensor_f32 right;
+        faber_tensor_f32 product;
+
+        for (index = 0; index < 99; index++) {
+            right_values[index] = 1.0f;
+        }
+        left = faber_tensor_f32_from(3, left_values, 2, left_shape);
+        right = faber_tensor_f32_from(99, right_values, 2, right_shape);
+        product = faber_tensor_f32_matmul(left, right, 0);
+
+        for (index = 0; index < 33; index++) {
+            if (product.storage->data[index] != 1.0f) {
+                fprintf(stderr,
+                        "FAIL f32 matmul rounds after the complete dot product: column %zu got %.9g, want 1.0\n",
+                        index, (double)product.storage->data[index]);
+                failures++;
+                break;
+            }
+        }
+        faber_tensor_f32_release(&product);
+        faber_tensor_f32_release(&left);
+        faber_tensor_f32_release(&right);
     }
 
     (void)faber_alloc(&arena, 1);
@@ -232,8 +287,9 @@ int main(int argc, char **argv) {
         unsigned options = 0;
         const char *translated;
         translated = faber_regex_scan(&arena, "a|ab", "", &options, &error);
-        if (translated != NULL || error == NULL || strncmp(error, "leftmost_first:", 15) != 0) {
-            fprintf(stderr, "FAIL regex rejects alternatives that differ under POSIX matching\n");
+        if (translated == NULL || error != NULL) {
+            fprintf(stderr, "FAIL regex retains ordered alternatives for find: %s\n",
+                    error == NULL ? "no translation" : error);
             failures++;
         }
         translated = faber_regex_scan(&arena, "(a)|(b)", "", &options, &error);
@@ -243,8 +299,8 @@ int main(int argc, char **argv) {
             failures++;
         }
         translated = faber_regex_scan(&arena, "(?i)a|A", "", &options, &error);
-        if (translated != NULL || error == NULL || strncmp(error, "leftmost_first:", 15) != 0) {
-            fprintf(stderr, "FAIL regex rejects case-insensitive ordered alternatives\n");
+        if (translated == NULL || error != NULL) {
+            fprintf(stderr, "FAIL regex retains case-insensitive ordered alternatives\n");
             failures++;
         }
         translated = faber_regex_scan(&arena, "^(?:\\d+)$", "", &options, &error);
@@ -381,6 +437,18 @@ int main(int argc, char **argv) {
 
     /* POSIX-backed regex matching, finding, and splitting. */
     {
+        static const char *const consentit_patterns[] = {
+            "\\d+", "^Roma", "three\\.js", "mori.*deferred", "href=.*canonical",
+            "\\s+", "\\{.*\"manual\""
+        };
+        static const char *const consentit_matches[] = {
+            "abc123", "Romae", "import 'three.js'", "mori \"deferred pending\"",
+            "href=\"/en/canonical/\"", "a  b", "{\"manual\": 1}"
+        };
+        static const char *const consentit_misses[] = {
+            "abc", "in Roma", "threejs", "mori done", "href=\"/other/\"", "ab",
+            "{\"auto\": 1}"
+        };
         static const char *const edge_want[] = {"", "a", ""};
         static const char *const adjacent_want[] = {"a", "", "b"};
         static const char *const empty_pattern_want[] = {"", "a", "b", "c", ""};
@@ -395,6 +463,13 @@ int main(int argc, char **argv) {
         faber_regex *star = faber_regex_literal(&arena, "a*", "");
         faber_regex *spaces = faber_regex_literal(&arena, "\\s+", "");
         faber_regex *capture = faber_regex_literal(&arena, "(,)", "");
+        faber_regex *ordered = faber_regex_literal(&arena, "a|ab", "");
+        faber_regex *capture_priority = faber_regex_literal(
+            &arena, "(a|ab)(c|bcd)(d*)", "");
+        faber_regex *greedy_before_alternative = faber_regex_literal(
+            &arena, "(a*)(aa|a)", "");
+        faber_regex *lazy_before_alternative = faber_regex_literal(
+            &arena, "(a*?)(aa|a)", "");
         faber_text order = faber_text_make(&arena, "order 42 placed", 15, 15);
         faber_text edge = faber_text_make(&arena, ",a,", 3, 3);
         faber_text adjacent = faber_text_make(&arena, "a,,b", 4, 4);
@@ -404,6 +479,30 @@ int main(int argc, char **argv) {
         faber_text captured = faber_text_make(&arena, "a,b", 3, 3);
         faber_text astral = faber_text_make(&arena, "😀,a", 6, 3);
         faber_match *found = faber_regex_find(&arena, digits, order);
+        faber_match *ordered_found = ordered->translated == NULL
+                                         ? NULL
+                                         : faber_regex_find(&arena, ordered, "ab");
+        faber_match *priority_found = capture_priority->translated == NULL
+                                          ? NULL
+                                          : faber_regex_find(&arena, capture_priority, "abcd");
+        faber_match *greedy_found = greedy_before_alternative->translated == NULL
+                                        ? NULL
+                                        : faber_regex_find(&arena, greedy_before_alternative, "aaa");
+        faber_match *lazy_found = lazy_before_alternative->translated == NULL
+                                      ? NULL
+                                      : faber_regex_find(&arena, lazy_before_alternative, "aaa");
+        for (size_t consentit_index = 0;
+             consentit_index < sizeof consentit_patterns / sizeof consentit_patterns[0];
+             ++consentit_index) {
+            faber_regex *pattern = faber_regex_from_text(&arena, consentit_patterns[consentit_index]);
+            if (pattern->error != NULL ||
+                !faber_regex_matches(pattern, consentit_matches[consentit_index]) ||
+                faber_regex_matches(pattern, consentit_misses[consentit_index])) {
+                fprintf(stderr, "FAIL regex consentit matcher pattern [%s]\n",
+                        consentit_patterns[consentit_index]);
+                failures++;
+            }
+        }
         if (!faber_regex_matches(digits, order) || faber_regex_matches(digits, "nothing")) {
             fprintf(stderr, "FAIL regex matching\n");
             failures++;
@@ -417,6 +516,47 @@ int main(int argc, char **argv) {
             failures++;
         }
         check_text("regex find text", faber_match_text(&arena, found), "42");
+        if (ordered_found == NULL) {
+            fprintf(stderr, "FAIL regex find leftmost-first alternative was rejected\n");
+            failures++;
+        } else {
+            check_text("regex find leftmost-first text", faber_match_text(&arena, ordered_found), "a");
+        }
+        if (priority_found == NULL) {
+            fprintf(stderr, "FAIL regex find capture-priority alternative was rejected\n");
+            failures++;
+        } else {
+            check_text("regex find leftmost-first whole match",
+                       faber_match_text(&arena, priority_found), "abcd");
+            check_text("regex find leftmost-first first capture",
+                       faber_match_group(&arena, priority_found, 1), "a");
+            check_text("regex find leftmost-first second capture",
+                       faber_match_group(&arena, priority_found, 2), "bcd");
+            check_text("regex find leftmost-first greedy capture",
+                       faber_match_group(&arena, priority_found, 3), "");
+        }
+        if (greedy_found == NULL) {
+            fprintf(stderr, "FAIL regex find greedy prefix before alternative was rejected\n");
+            failures++;
+        } else {
+            check_text("regex find greedy-prefix whole match",
+                       faber_match_text(&arena, greedy_found), "aaa");
+            check_text("regex find greedy-prefix capture",
+                       faber_match_group(&arena, greedy_found, 1), "aa");
+            check_text("regex find greedy-prefix alternative capture",
+                       faber_match_group(&arena, greedy_found, 2), "a");
+        }
+        if (lazy_found == NULL) {
+            fprintf(stderr, "FAIL regex find lazy prefix before alternative was rejected\n");
+            failures++;
+        } else {
+            check_text("regex find lazy-prefix whole match",
+                       faber_match_text(&arena, lazy_found), "aa");
+            check_text("regex find lazy-prefix capture",
+                       faber_match_group(&arena, lazy_found, 1), "");
+            check_text("regex find lazy-prefix alternative capture",
+                       faber_match_group(&arena, lazy_found, 2), "aa");
+        }
         check_text_list("regex split edges", faber_regex_split(&arena, comma, edge),
                         edge_want, sizeof edge_want / sizeof edge_want[0]);
         check_text_list("regex split adjacent", faber_regex_split(&arena, comma, adjacent),
@@ -438,10 +578,17 @@ int main(int argc, char **argv) {
     {
         faber_regex *synthetic = faber_regex_literal(&arena, "(?:a)(?P<x>b)", "");
         faber_regex *scoped = faber_regex_literal(&arena, "(?i:a)(?<x>b)", "");
+        faber_regex *verbose_comment = faber_regex_literal(&arena, "(?x)#(?:ignored)\n(a)", "");
+        faber_regex *scoped_verbose_comment = faber_regex_literal(
+            &arena, "(?x:#(?:ignored)\n)(a)", "");
         faber_match *synthetic_match = faber_regex_find(
             &arena, synthetic, faber_text_make(&arena, "ab", 2, 2));
         faber_match *scoped_match = faber_regex_find(
             &arena, scoped, faber_text_make(&arena, "ab", 2, 2));
+        faber_match *verbose_match = faber_regex_find(
+            &arena, verbose_comment, faber_text_make(&arena, "a", 1, 1));
+        faber_match *scoped_verbose_match = faber_regex_find(
+            &arena, scoped_verbose_comment, faber_text_make(&arena, "a", 1, 1));
         check_text("regex group after noncapturing group",
                    faber_match_group(&arena, synthetic_match, 1), "b");
         check_text("regex named group after noncapturing group",
@@ -450,6 +597,30 @@ int main(int argc, char **argv) {
                    faber_match_group(&arena, scoped_match, 1), "b");
         check_text("regex named group after scoped flags",
                    faber_match_named(&arena, scoped, scoped_match, "x"), "b");
+        if (verbose_match == NULL || verbose_match->group_count != 2) {
+            fprintf(stderr, "FAIL regex verbose comment contains no POSIX captures\n");
+            failures++;
+        } else {
+            faber_text verbose_capture = faber_match_group(&arena, verbose_match, 1);
+            if (verbose_capture == NULL) {
+                fprintf(stderr, "FAIL regex group after verbose-mode comment: got no capture\n");
+                failures++;
+            } else {
+                check_text("regex group after verbose-mode comment", verbose_capture, "a");
+            }
+        }
+        if (scoped_verbose_match == NULL || scoped_verbose_match->group_count != 3) {
+            fprintf(stderr, "FAIL regex scoped verbose comment capture slots\n");
+            failures++;
+        } else {
+            faber_text scoped_capture = faber_match_group(&arena, scoped_verbose_match, 1);
+            if (scoped_capture == NULL) {
+                fprintf(stderr, "FAIL regex group after scoped verbose-mode comment: got no capture\n");
+                failures++;
+            } else {
+                check_text("regex group after scoped verbose-mode comment", scoped_capture, "a");
+            }
+        }
     }
 
     /* POSIX-backed regex replacement, literal output, captures, and empty matches. */
@@ -459,15 +630,24 @@ int main(int argc, char **argv) {
         faber_regex *named = faber_regex_literal(
             &arena, "(?P<key>[a-z]+)=(?P<val>[0-9]+)", "");
         faber_regex *disjoint_alternatives = faber_regex_literal(&arena, "(a)|(b)", "");
+        faber_regex *stars = faber_regex_literal(&arena, "a*", "");
+        int callback_count = 0;
         faber_text replaced = faber_regex_replace(&arena, literal, "ab cd", "$1");
         faber_text disjoint = faber_regex_replace(&arena, disjoint_alternatives, "ab", "x");
         faber_text empties = faber_regex_replace(&arena, empty, "ab", "-");
+        faber_text terminal = faber_regex_replace(&arena, stars, "aa", "-");
         faber_text closure = faber_regex_replace_each(
             &arena, named, "x=1 yy=22",
             (faber_fn){(void (*)(void))regex_test_replacer, NULL});
+        faber_text terminal_closure = faber_regex_replace_each(
+            &arena, stars, "aa",
+            (faber_fn){(void (*)(void))regex_counting_replacer, &callback_count});
         check_text("regex literal replacement", replaced, "$1 $1");
         check_text("regex disjoint alternatives remain supported", disjoint, "xx");
         check_text("regex empty replacement", empties, "-a-b-");
+        check_text("regex terminal empty replacement suppression", terminal, "-");
+        check_text("regex callback terminal empty replacement suppression", terminal_closure, "-");
+        check_int("regex callback terminal empty invocation suppression", callback_count, 1);
         check_text("regex callback and named captures", closure, "1 22");
     }
 
@@ -478,9 +658,13 @@ int main(int argc, char **argv) {
         faber_regex *named = faber_regex_literal(
             &arena, "(?P<key>[a-z]+)=([0-9]+)?", "");
         faber_regex *empty = faber_regex_literal(&arena, "", "");
+        faber_regex *dot = faber_regex_literal(&arena, ".", "");
+        faber_text accented = faber_text_make(&arena, "\303\251", 2, 1);
+        regmatch_t partial_utf8[] = {{0, 1}};
         faber_list_match *matches = faber_regex_find_all(&arena, stars, "baaac");
         faber_list_match *named_matches = faber_regex_find_all(&arena, named, "a=1 b= c=3");
         faber_list_match *empty_matches = faber_regex_find_all(&arena, empty, "ab");
+        faber_list_match *unicode_matches = faber_regex_find_all(&arena, dot, accented);
         faber_list_text *pieces = faber_regex_split(&arena, stars, "baaac");
         faber_list_text *empty_pieces = faber_regex_split(&arena, empty, "ab");
         check_int("regex find_all empty-match count", matches->len, 3);
@@ -494,6 +678,17 @@ int main(int argc, char **argv) {
         check_text("regex find_all numeric capture",
                    faber_match_group(&arena, named_matches->items[0], 2), "1");
         check_int("regex find_all empty pattern count", empty_matches->len, 3);
+        check_int("regex find_all rejects partial UTF-8 spans",
+                  faber_regex_utf8_groups(accented, 2, 1, partial_utf8), 0);
+        check_int("regex find_all Unicode scalar count", unicode_matches->len, 1);
+        if (unicode_matches->len == 1) {
+            check_text("regex find_all Unicode scalar text",
+                       faber_match_text(&arena, unicode_matches->items[0]), "\303\251");
+            check_int("regex find_all Unicode scalar start",
+                      faber_match_start(unicode_matches->items[0]), 0);
+            check_int("regex find_all Unicode scalar end",
+                      faber_match_end(unicode_matches->items[0]), 1);
+        }
         check_int("regex split empty-match count", pieces->len, 4);
         check_text("regex split leading empty", pieces->items[0], "");
         check_text("regex split interior", pieces->items[1], "b");
@@ -881,6 +1076,20 @@ int main(int argc, char **argv) {
         check_int("push_all self last", target->items[599], 299);
         faber_list_i64_push_all(&arena, target, faber_list_i64_new(&arena, 0));
         check_int("push_all empty len", target->len, 600);
+    }
+
+    /* Dynamic instant conversion is recoverable and rejects invalid text without trapping. */
+    {
+        int64_t nanos = 0;
+        faber_valor *valid = faber_valor_textus(
+            &arena, faber_text_make(&arena, "1979-05-27T07:32:00Z", 20, 20));
+        faber_valor *invalid = faber_valor_textus(
+            &arena, faber_text_make(&arena, "not-a-datetime", 14, 14));
+        check_int("valor instant parse succeeds",
+                  faber_instans_try_from_valor(valid, 0, &nanos), true);
+        check_int("valor instant epoch seconds", nanos, INT64_C(296638320000000000));
+        check_int("valor instant parse failure is recoverable",
+                  faber_instans_try_from_valor(invalid, 0, &nanos), false);
     }
 
     if (failures != 0) {

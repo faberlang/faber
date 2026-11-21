@@ -1031,11 +1031,10 @@ impl Lowerer<'_> {
     /// Compile-time identifier initializers enter `lower_compile_time_initializer`,
     /// which tracks embed legality and recognizes whole-initializer `praefixum`.
     ///
-    /// A wildcard creates no local: its initializer becomes an expression statement
-    /// and its annotation/mutability/await spelling is stored in a discard witness
-    /// keyed by that expression's ID. A missing wildcard initializer supplies an
-    /// error expression without a diagnostic here. Array/object bindings diagnose
-    /// missed expansion and also return an error expression.
+    /// A wildcard or name hole creates no local: its initializer becomes an expression statement
+    /// and its annotation/mutability/await spelling is stored in a discard witness keyed by that
+    /// expression's ID. A missing initializer supplies an error expression without a diagnostic
+    /// here. Array/object bindings diagnose missed expansion and also return an error expression.
     fn lower_var_stmt(&mut self, decl: &radix_syntax::VarDecl) -> HirStatementKind {
         match &decl.binding {
             radix_syntax::BindingPattern::Ident(ident) => {
@@ -2375,37 +2374,96 @@ impl Lowerer<'_> {
     /// A nested `sin` becomes a conditional tail expression, preserving the
     /// right-nested chain. Braced arms use `lower_block` and its local scope;
     /// compact arms expand statements in the existing scope and attach their
-    /// trivia once to the run. An optional `cape` wraps the complete arm block
-    /// in a handled tail expression, rather than handling the preceding then arm.
+    /// trivia once to the run. Branch-link comments have a distinct presentation owner so the
+    /// formatter can place them before `sin`/`secus`, not inside the branch body. An optional
+    /// `cape` wraps the complete arm block in a handled tail expression.
     fn lower_secus_clause(&mut self, clause: &radix_syntax::SecusClause) -> HirBlock {
         match clause {
-            radix_syntax::SecusClause::Sin { stmt, .. } => {
+            radix_syntax::SecusClause::Sin {
+                stmt,
+                leading_trivia,
+            } => {
                 let expr = self.lower_si_expr(stmt);
+                self.attach_continuation_trivia(leading_trivia, Some(expr.id), stmt.cond.span);
                 self.block_from_expr(expr)
             }
-            radix_syntax::SecusClause::Block { body, catch, .. } => {
-                let block = self.lower_block(body);
+            radix_syntax::SecusClause::Block {
+                body,
+                catch,
+                leading_trivia,
+            } => {
+                let mut block = self.lower_block(body);
                 if let Some(catch) = catch {
                     let cape = self.lower_cape_clause(catch);
                     let expr = self.handled_block_expr(block, cape, body.span);
-                    self.block_from_expr(expr)
-                } else {
-                    block
+                    block = self.block_from_expr(expr);
                 }
+                let owner = block
+                    .expr
+                    .as_ref()
+                    .map(|expr| expr.id)
+                    .or_else(|| block.statements.first().map(|stmt| stmt.id));
+                self.attach_continuation_trivia(leading_trivia, owner, body.span);
+                block
             }
-            radix_syntax::SecusClause::Stmt { stmt, catch, .. } => {
+            radix_syntax::SecusClause::Stmt {
+                stmt,
+                catch,
+                leading_trivia,
+            } => {
                 let lowered = lower_stmt_expanded(self, stmt);
                 self.attach_stmt_trivia(stmt, &lowered);
-                let block = HirBlock::simple(lowered, None, stmt.span);
+                let mut block = HirBlock::simple(lowered, None, stmt.span);
                 if let Some(catch) = catch {
                     let cape = self.lower_cape_clause(catch);
                     let expr = self.handled_block_expr(block, cape, stmt.span);
-                    self.block_from_expr(expr)
-                } else {
-                    block
+                    block = self.block_from_expr(expr);
                 }
+                let owner = block
+                    .expr
+                    .as_ref()
+                    .map(|expr| expr.id)
+                    .or_else(|| block.statements.first().map(|stmt| stmt.id));
+                self.attach_continuation_trivia(leading_trivia, owner, stmt.span);
+                block
             }
         }
+    }
+
+    /// Attach comments at a branch or post-test continuation to a branch-specific HIR owner.
+    ///
+    /// Newline-only trivia is deliberately ignored: continuations stay attached regardless of
+    /// authored spacing. A branch has either its nested conditional expression or its first
+    /// rendered body node as owner; a do-while uses its condition. Empty commented branches have
+    /// no stable render slot and are diagnosed rather than silently losing the comment.
+    fn attach_continuation_trivia(
+        &mut self,
+        source: &[radix_syntax::Trivia],
+        owner: Option<radix_hir::HirId>,
+        span: Span,
+    ) {
+        let trivia = Self::hir_trivia(source);
+        if !trivia
+            .iter()
+            .any(|item| matches!(item, radix_hir::HirTrivia::CommentLine { .. }))
+        {
+            return;
+        }
+        let Some(owner) = owner else {
+            self.error_with_args_at(
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "comment_without_owner",
+                )],
+                span,
+            );
+            return;
+        };
+        self.register_attachment(
+            radix_hir::HirTriviaOwnerKind::Continuation,
+            Some(radix_hir::HirOwnerRef::Hir(owner)),
+            trivia,
+        );
     }
 
     /// Lift a lowered dispatch-arm block into an untyped expression at `span`.
@@ -2443,6 +2501,17 @@ impl Lowerer<'_> {
         self.bind_local(catch.binding.name, catch_def_id);
         let body = self.lower_block(&catch.body);
         self.pop_scope();
+        let trivia = Self::hir_trivia(&catch.leading_trivia);
+        if trivia
+            .iter()
+            .any(|item| matches!(item, radix_hir::HirTrivia::CommentLine { .. }))
+        {
+            self.register_attachment(
+                radix_hir::HirTriviaOwnerKind::Continuation,
+                Some(radix_hir::HirOwnerRef::Def(catch_def_id)),
+                trivia,
+            );
+        }
         radix_hir::HirCape {
             binding_def_id: catch_def_id,
             binding_name: catch.binding.name,
@@ -2529,12 +2598,11 @@ impl Lowerer<'_> {
             radix_syntax::FacModifier::None => radix_hir::HirBreakableKind::Fac,
         });
         let expr = if let Some(cond) = &stmt.while_ {
+            let cond = self.lower_expr(cond);
+            self.attach_continuation_trivia(&stmt.while_leading_trivia, Some(cond.id), cond.span);
             let negate_cond = HirExpression {
                 id: self.next_hir_id(),
-                kind: HirExpressionKind::Unary(
-                    radix_hir::HirUnOp::Not,
-                    Box::new(self.lower_expr(cond)),
-                ),
+                kind: HirExpressionKind::Unary(radix_hir::HirUnOp::Not, Box::new(cond.clone())),
                 ty: None,
                 span: cond.span,
             };

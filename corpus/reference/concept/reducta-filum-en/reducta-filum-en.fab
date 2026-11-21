@@ -19,15 +19,14 @@ canonical = false
 #   • `thread` is admitted only inside a `@ kernel` function and takes a term body;
 #     the extent need not be a multiple of 32 elements
 #   • ties for argmax and argmin go to the lowest coordinate, with or without
-#     `thread`; over an empty source max and min fall to the `coalesce` default
-#     and the arg-extrema to none
+#     `thread`; max/min and arg-extrema over an empty source are optional
 #   • the ungrouped `sum` keeps its declared device recipe (see summa-en.fab)
 #
 # Common mistakes:
 #   • `thread` without a term body — declined (reducta_filum_requires_body)
 #   • `thread` outside `@ kernel` — declined (reducta_filum_requires_nucleum_kernel)
-#   • grouped max or min with `thread` — a grouped max or min needs a body-less
-#     `coalesce` identity, and `thread` needs a body
+#   • grouped max or min with `thread` — empty buckets have no fallback clause,
+#     and `thread` reductions require a body
 #
 # See also: reducta-ops-en, summa-en, thread, kernel
 # =============================================================================

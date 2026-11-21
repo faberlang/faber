@@ -55,11 +55,11 @@ use super::{
     MirTensorEdgePolicySelector, MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueKind,
     ModuleId, NominalImportContext, PackageMirLinks, Path, PathBuf, Primitive, Resolver,
     SourceRewrites, Symbol, Type, TypeId, TypeTable, build_nominal_remap, build_variant_remap,
-    exported_nominal_names, extend_unmapped_library_sources, import_semantic_type_with_nominal,
-    library_cached_analysis, library_cached_file_interface, lower_analyzed_unit, mir_diag,
-    mir_error_diag, mir_issue_diag, mir_lowering_diag, mir_validation_diag, push_type_rewrite,
-    record_shared_nominals, remap_function_text_symbols, remap_optional_symbol,
-    remap_program_text_symbols, rewrite_analysis_namespace_calls,
+    declared_nominal_defs, exported_nominal_names, extend_unmapped_library_sources,
+    import_semantic_type_with_nominal, library_cached_analysis, library_cached_file_interface,
+    lower_analyzed_unit, mir_diag, mir_error_diag, mir_issue_diag, mir_lowering_diag,
+    mir_validation_diag, push_type_rewrite, record_shared_nominals, remap_function_text_symbols,
+    remap_optional_symbol, remap_program_text_symbols, rewrite_analysis_namespace_calls,
     rewrite_closure_environment_sources, rewrite_generic_param_sources, rewrite_program_sources,
     rewrite_templates_sources, source_nominal_names, with_library_cached_analysis_mut,
 };
@@ -87,6 +87,10 @@ pub(super) struct RemappedValidation {
     variant_field_order: HashMap<DefId, Vec<Symbol>>,
     /// Owned diagnostic/display spellings keyed by remapped nominal or variant definitions.
     display_names: HashMap<DefId, String>,
+    /// Compiler-owned conversation carrier definitions in the destination nominal namespace.
+    sermo_def: Option<DefId>,
+    meus_def: Option<DefId>,
+    tuus_def: Option<DefId>,
     /// Generic struct parameter symbols in binding order; empty means no parameters.
     struct_type_params: HashMap<DefId, Vec<Symbol>>,
     /// Struct → the contracts its `implet` clause names, both sides in the
@@ -172,6 +176,9 @@ impl RemappedValidation {
                 .entry(*def)
                 .or_insert_with(|| name.clone());
         }
+        self.sermo_def = self.sermo_def.or(other.sermo_def);
+        self.meus_def = self.meus_def.or(other.meus_def);
+        self.tuus_def = self.tuus_def.or(other.tuus_def);
         for (def, params) in &other.struct_type_params {
             self.struct_type_params
                 .entry(*def)
@@ -229,6 +236,9 @@ impl RemappedValidation {
         for (def, name) in &self.display_names {
             context.display_names.insert(*def, name.clone());
         }
+        context.sermo_def = context.sermo_def.or(self.sermo_def);
+        context.meus_def = context.meus_def.or(self.meus_def);
+        context.tuus_def = context.tuus_def.or(self.tuus_def);
         for (def, params) in &self.struct_type_params {
             context
                 .struct_type_params
@@ -701,6 +711,9 @@ fn collect_remapped_validation(
         remap_variant_def,
         &mut out,
     );
+    out.sermo_def = source.sermo_def.map(remap_nominal_def);
+    out.meus_def = source.meus_def.map(remap_nominal_def);
+    out.tuus_def = source.tuus_def.map(remap_nominal_def);
     for (def, sig) in &source.functions {
         let mut sig = sig.clone();
         rewrite_type_id(&mut sig.return_ty, type_rewrites);
@@ -1062,6 +1075,7 @@ pub(super) fn lower_package_units<'a>(
             .cloned()
             .unwrap_or_else(|| std::sync::Arc::new(HashMap::new()));
         let source_exports = exported_nominal_names(&unit.file_interface);
+        let source_declared = declared_nominal_defs(&unit.analysis.hir);
         // Build the canonical nominal remap while the
         // source analysis is freely borrowable (lowering mutates it below).
         let nominal_map = match build_nominal_remap(
@@ -1070,6 +1084,7 @@ pub(super) fn lower_package_units<'a>(
             &unit.analysis.resolver,
             unit.file_interface.identity.as_ref(),
             &source_exports,
+            &source_declared,
             &entry.analysis,
             &shared_nominals,
         ) {
@@ -1083,7 +1098,7 @@ pub(super) fn lower_package_units<'a>(
             }
         };
         // Variants need their own canonical destinations alongside nominal types.
-        let variant_remap = match build_variant_remap(
+        let (variant_remap, enum_def_remap) = match build_variant_remap(
             &unit.analysis.interner,
             &unit.analysis.resolver,
             unit.file_interface.identity.as_ref(),
@@ -1091,7 +1106,7 @@ pub(super) fn lower_package_units<'a>(
             &entry.analysis,
             &shared_nominals,
         ) {
-            Ok(remap) => remap,
+            Ok(remaps) => remaps,
             Err(message) => {
                 return Err(vec![mir_issue_diag(
                     &unit_path,
@@ -1104,6 +1119,8 @@ pub(super) fn lower_package_units<'a>(
             &unit.analysis.types,
             &unit.analysis.interner,
             &unit.analysis.resolver,
+            &source_declared,
+            &source_exports,
         );
         // Collect this sibling unit's own device facts before
         // lowering takes the mutable analysis borrow. Keys remap through the
@@ -1161,6 +1178,9 @@ pub(super) fn lower_package_units<'a>(
         // def, so leftover unions ride the same (kind, name) remap instead of
         // intern-colliding on source-local DefIds.
         let mut nominal_def_remap = build_nominal_def_remap(&nominal_map, &entry.analysis.types);
+        for (source_enum, entry_enum) in &enum_def_remap {
+            nominal_def_remap.entry(*source_enum).or_insert(*entry_enum);
+        }
         let (program_structs, program_variants) = lowered_aggregate_defs(&lowered);
         complete_def_remap(
             &mut nominal_def_remap,
@@ -1346,6 +1366,7 @@ pub(super) fn lower_package_units<'a>(
                     &analysis.resolver,
                     source_identity.as_ref(),
                     &source_exports,
+                    &declared_nominal_defs(&analysis.hir),
                     &entry.analysis,
                     &shared_nominals,
                 ) {
@@ -1360,7 +1381,7 @@ pub(super) fn lower_package_units<'a>(
                     }
                 };
                 // Variants need their own canonical destinations alongside nominal types.
-                let variant_remap = match build_variant_remap(
+                let (variant_remap, enum_def_remap) = match build_variant_remap(
                     &analysis.interner,
                     &analysis.resolver,
                     source_identity.as_ref(),
@@ -1368,7 +1389,7 @@ pub(super) fn lower_package_units<'a>(
                     &entry.analysis,
                     &shared_nominals,
                 ) {
-                    Ok(remap) => remap,
+                    Ok(remaps) => remaps,
                     Err(message) => {
                         diagnostics.push(mir_issue_diag(
                             &library.path,
@@ -1378,8 +1399,13 @@ pub(super) fn lower_package_units<'a>(
                         return Ok(());
                     }
                 };
-                let source_names =
-                    source_nominal_names(&analysis.types, &analysis.interner, &analysis.resolver);
+                let source_names = source_nominal_names(
+                    &analysis.types,
+                    &analysis.interner,
+                    &analysis.resolver,
+                    &declared_nominal_defs(&analysis.hir),
+                    &source_exports,
+                );
                 let bundle = match super::air_backward::prepare(analysis) {
                     Ok(bundle) => bundle,
                     Err(message) => {
@@ -1446,6 +1472,9 @@ pub(super) fn lower_package_units<'a>(
                 let source_interner = lowered.interner.clone();
                 let mut nominal_def_remap =
                     build_nominal_def_remap(&nominal_map, &entry.analysis.types);
+                for (source_enum, entry_enum) in &enum_def_remap {
+                    nominal_def_remap.entry(*source_enum).or_insert(*entry_enum);
+                }
                 let (program_structs, program_variants) = lowered_aggregate_defs(&lowered);
                 complete_def_remap(
                     &mut nominal_def_remap,
@@ -2103,6 +2132,7 @@ fn imported_function_params_for_caller<'a>(
             source_resolver,
             source_interface.identity.as_ref(),
             &source_exports,
+            &HashSet::new(),
             caller,
             &HashMap::new(),
         ) {
@@ -2210,6 +2240,7 @@ fn transplant_data_member(
         source_resolver,
         source_interface.identity.as_ref(),
         &source_exports,
+        &HashSet::new(),
         target,
         &HashMap::new(),
     )?;
@@ -2282,6 +2313,17 @@ fn transplant_data_member(
 /// Panics through `Interner::resolve` when `symbol` is outside `source`.
 fn remap_symbol(symbol: Symbol, source: &Interner, target: &mut Interner) -> Symbol {
     remap_optional_symbol(Some(symbol), source, target).unwrap_or(symbol)
+}
+
+/// Re-intern literal payload text (string, ascii, byte and regex contents, templates, string
+/// keys) byte for byte. Payloads are data, not identifiers, so they skip the NFKC normalization
+/// identifier interning applies (`…` would become `...`).
+///
+/// # Panics
+///
+/// Panics through `Interner::resolve` when `symbol` is outside `source`.
+fn remap_payload_symbol(symbol: Symbol, source: &Interner, target: &mut Interner) -> Symbol {
+    target.intern_raw(source.resolve(symbol))
 }
 
 /// Copy an admitted initializer/default expression into a caller's symbol and type arenas.
@@ -2431,7 +2473,7 @@ fn transplant_expr(
                 )?);
             }
             HirExpressionKind::Scriptum(
-                remap_symbol(*template, source_interner, entry_interner),
+                remap_payload_symbol(*template, source_interner, entry_interner),
                 transplanted,
             )
         }
@@ -2491,7 +2533,7 @@ fn transplant_expr(
                                 ))
                             }
                             radix_module::hir::HirObjectKey::String(symbol) => {
-                                radix_module::hir::HirObjectKey::String(remap_symbol(
+                                radix_module::hir::HirObjectKey::String(remap_payload_symbol(
                                     *symbol,
                                     source_interner,
                                     entry_interner,
@@ -2681,20 +2723,26 @@ fn transplant_literal(
     entry_interner: &mut Interner,
 ) -> HirLiteral {
     match literal {
-        HirLiteral::String(symbol) => {
-            HirLiteral::String(remap_symbol(*symbol, source_interner, entry_interner))
-        }
-        HirLiteral::Ascii(symbol) => {
-            HirLiteral::Ascii(remap_symbol(*symbol, source_interner, entry_interner))
-        }
-        HirLiteral::Octeti(symbol) => {
-            HirLiteral::Octeti(remap_symbol(*symbol, source_interner, entry_interner))
-        }
+        HirLiteral::String(symbol) => HirLiteral::String(remap_payload_symbol(
+            *symbol,
+            source_interner,
+            entry_interner,
+        )),
+        HirLiteral::Ascii(symbol) => HirLiteral::Ascii(remap_payload_symbol(
+            *symbol,
+            source_interner,
+            entry_interner,
+        )),
+        HirLiteral::Octeti(symbol) => HirLiteral::Octeti(remap_payload_symbol(
+            *symbol,
+            source_interner,
+            entry_interner,
+        )),
         HirLiteral::Regex(pattern, flags) => HirLiteral::Regex(
-            remap_symbol(*pattern, source_interner, entry_interner),
+            remap_payload_symbol(*pattern, source_interner, entry_interner),
             flags
                 .as_ref()
-                .map(|flags| remap_symbol(*flags, source_interner, entry_interner)),
+                .map(|flags| remap_payload_symbol(*flags, source_interner, entry_interner)),
         ),
         HirLiteral::Int(value) => HirLiteral::Int(*value),
         // Canonical integer digits are owned text, not an interner symbol.
@@ -2906,6 +2954,12 @@ fn rewrite_validation_def_ids(
             .entry(remap_nominal(enum_def))
             .or_insert_with(|| variants.into_iter().map(remap_variant).collect());
     }
+    // The conversation-owner identities are validation metadata too. They must
+    // follow their struct types into the package's canonical nominal namespace,
+    // or linked MIR has canonical receiver DefIds but source-local expected IDs.
+    context.sermo_def = context.sermo_def.map(remap_nominal);
+    context.meus_def = context.meus_def.map(remap_nominal);
+    context.tuus_def = context.tuus_def.map(remap_nominal);
     context.rebuild_variant_positions();
 }
 
@@ -3124,11 +3178,12 @@ fn import_shape_size_index(
 /// Re-intern executable and validation/capture text into the entry interner, then revalidate.
 ///
 /// Use the post-lowering source interner: runtime text may not exist in the analyzed interner.
-/// Record-field names also live in the type arena, so they are remapped in a slot-preserving
-/// snapshot before validation. The context receives an owned destination-interner clone;
-/// `lowered.interner` remains the source for the later template pass. This is an intermediate
-/// carrier state: use the validation context's interner for rewritten executable text, not the
-/// still-source `lowered.interner`. Apply the template pass once with that source interner.
+/// Record-field and type/index-parameter symbols live in the semantic type arena, so they are
+/// remapped in a slot-preserving snapshot before validation. The context receives an owned
+/// destination-interner clone; `lowered.interner` remains the source for the later template pass.
+/// This is an intermediate carrier state: use the validation context's interner for rewritten
+/// executable text, not the still-source `lowered.interner`. Apply the template pass once with
+/// that source interner.
 ///
 /// # Errors
 ///
@@ -3193,25 +3248,29 @@ fn remap_lowered_program_text_symbols<'a>(
             .map(|(name, ty)| (remap_metadata_symbol(name, source, target), ty))
             .collect();
     }
-    // Record field identities are the one field population that lives in the
-    // TYPE ARENA (`Type::Record`), not in the metadata maps above: remap their
-    // name symbols through the same source→target text mapping so the
-    // re-validation below resolves the record aggregates and `args.<field>`
-    // projections this remap just re-interned (mounted-command CLI records —
-    // the hazard `selected_cli_dispatch_function` documents for command
-    // symbols). The snapshot rebuild keeps every `TypeId` slot-in-place, so
-    // the program's still-source type ids resolve unchanged.
-    let has_records = (0..context.types.type_count()).any(|index| {
+    // Rehome symbols embedded in both record and parameter types. The field and generic-parameter
+    // side tables above are already re-interned; leaving the semantic `Type::Param` / `IndexExpr::Param`
+    // symbols source-local while switching the context interner below makes generic validation
+    // bind against unrelated destination symbols. The snapshot rewrite preserves every arena slot.
+    let has_embedded_symbols = (0..context.types.type_count()).any(|index| {
         matches!(
             context
                 .types
                 .get(TypeId(u32::try_from(index).unwrap_or(u32::MAX))),
-            Type::Record(_)
+            Type::Record(_) | Type::Param(_)
+        )
+    }) || (0..context.types.index_count()).any(|index| {
+        matches!(
+            context.types.get_index(radix_module::semantic::IndexId(
+                u32::try_from(index).unwrap_or(u32::MAX),
+            )),
+            IndexExpr::Param(_)
         )
     });
-    if has_records {
+    if has_embedded_symbols {
         let mut snapshot = context.types.snapshot();
         snapshot.remap_record_field_symbols(|symbol| remap_symbol(symbol, source, target));
+        snapshot.remap_param_symbols(|symbol| remap_symbol(symbol, source, target));
         let remapped_types = TypeTable::from_snapshot(snapshot)
             .map_err(|message| vec![mir_lowering_diag(diagnostic_path, message)])?;
         context = context.with_owned_types(remapped_types);
@@ -3713,6 +3772,33 @@ pub(super) fn rewrite_statement_type_id(
                     // A source-local id can name a different carrier after linking.
                     rewrite_type_id(&mut check.ty, rewrites);
                 }
+                MirIntrinsic::FilumReduce(reduction) => {
+                    // A reduction declares its term, grouped result element and
+                    // key types beside the call, and carries its term body inline.
+                    // A kernel in an imported module that kept source-local ids
+                    // here failed validation after the merge ("filum group key
+                    // helper result is not integer": the id named an entry struct).
+                    rewrite_type_id(&mut reduction.term_ty, rewrites);
+                    for statement in &mut reduction.term_body {
+                        rewrite_statement_type_id(statement, rewrites);
+                    }
+                    if let Some(group) = &mut reduction.group {
+                        rewrite_type_id(&mut group.result_element_ty, rewrites);
+                        for key in &mut group.keys {
+                            rewrite_type_id(&mut key.key_ty, rewrites);
+                        }
+                    }
+                }
+                MirIntrinsic::Scan(scan) => {
+                    // The same declared types on a scan.
+                    rewrite_type_id(&mut scan.term_ty, rewrites);
+                    rewrite_type_id(&mut scan.result_element_ty, rewrites);
+                    if let Some(group) = &mut scan.group {
+                        for axis in &mut group.axes {
+                            rewrite_type_id(&mut axis.key_ty, rewrites);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -3785,7 +3871,7 @@ fn rewrite_lowered_struct_defs<'a>(
     lowered
 }
 
-/// Rewrite struct-constructor and custom tensor-edge-policy nominal IDs in a body.
+/// Rewrite struct-constructor, custom tensor-edge-policy, and receive/cursor frame nominal IDs.
 ///
 /// Function/source IDs and semantic types are separate identities and are not changed here.
 fn rewrite_function_struct_defs(function: &mut MirFunction, struct_remap: &HashMap<DefId, DefId>) {
@@ -3799,16 +3885,25 @@ fn rewrite_function_struct_defs(function: &mut MirFunction, struct_remap: &HashM
                         aggregate.kind = MirAggregateKind::Struct(*rewritten);
                     }
                 }
-                MirStatementKind::RuntimeCall { call, .. } => {
-                    if let MirIntrinsic::TensorLimes(radix_mir::MirEdgePolicy::Custom {
+                MirStatementKind::RuntimeCall { call, .. } => match &mut call.intrinsic {
+                    MirIntrinsic::TensorLimes(radix_mir::MirEdgePolicy::Custom {
                         policy_def,
                         ..
-                    }) = &mut call.intrinsic
-                        && let Some(rewritten) = struct_remap.get(policy_def)
-                    {
-                        *policy_def = *rewritten;
+                    }) => {
+                        if let Some(rewritten) = struct_remap.get(policy_def) {
+                            *policy_def = *rewritten;
+                        }
                     }
-                }
+                    MirIntrinsic::Sermo(
+                        radix_mir::MirSermoOp::Receive { frame }
+                        | radix_mir::MirSermoOp::Cursor { frame },
+                    ) => {
+                        if let Some(rewritten) = struct_remap.get(frame) {
+                            *frame = *rewritten;
+                        }
+                    }
+                    _ => {}
+                },
                 MirStatementKind::Assign { .. } | MirStatementKind::Call { .. } => {}
             }
         }

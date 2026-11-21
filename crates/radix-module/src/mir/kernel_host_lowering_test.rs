@@ -12,7 +12,7 @@ use crate::driver::{AnalyzedModule, Config, Session};
 use crate::mir::{BufferHost, KernelLowering, MirLoweringOptions, RunSourceError, lower_analyzed_unit, run_source};
 use crate::program::analyze_prepared_program_name;
 use radix_mir::dump::dump_program;
-use radix_mir_runner::RUNNER_KERNEL_REFUSED_ISSUE;
+use radix_mir_interpreter::RUNNER_KERNEL_REFUSED_ISSUE;
 
 /// Corpus-style English source: the TOML head selects the code locale.
 fn english(source: &str) -> String {

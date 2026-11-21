@@ -11,6 +11,10 @@ locale = "en"
 exit = 65
 no_expected = "traps-by-design"
 
+[case.expect]
+exit = 65
+stderr_contains = "textus to numerus conversion out of range"
+
 +++ faber
 # =============================================================================
 # d64 — integer ↦ d64 traps outside an error channel
