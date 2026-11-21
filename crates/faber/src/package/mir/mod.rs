@@ -1355,7 +1355,7 @@ pub(crate) fn session_dispatcher(
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
     validated: &radix::module::mir::ValidatedMir<'_>,
 ) -> Result<SessionDispatcher, Vec<Diagnostic>> {
-    use super::device::{SessionKernelDispatcher, device_image_for_lowered_with};
+    use super::device::{SessionKernelDispatcher, device_image_for_lowered_in};
     use super::host_factory::host_error_diagnostic;
     use std::time::Instant;
 
@@ -1407,13 +1407,19 @@ pub(crate) fn session_dispatcher(
     } else {
         None
     };
+    // The image decides which kernels KIR owns, and the session builds them: both under the
+    // program's determinism, so a kernel the image leaves to KIR is one the session prints.
+    let determinism = if deterministic_kernels {
+        radix_kir::Determinism::Deterministic
+    } else {
+        radix_kir::Determinism::Bounded
+    };
     let (mut image, omitted, image_timing) =
-        device_image_for_lowered_with(lowered, backend, gpu_library.as_deref(), true).map_err(
-            |mut diagnostics| {
+        device_image_for_lowered_in(lowered, backend, gpu_library.as_deref(), true, determinism)
+            .map_err(|mut diagnostics| {
                 super::device::attach_dependency_cycle_locations(&mut diagnostics, input);
                 diagnostics
-            },
-        )?;
+            })?;
     let image_build_ns = elapsed_nanoseconds(image_start.elapsed())
         .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
     if image.kernels.is_empty() {
@@ -1610,136 +1616,37 @@ on the CPU device",
             | super::device::DeviceImageBackend::CudaSpanned
             | super::device::DeviceImageBackend::Amd
     ) {
-        let determinism = if deterministic_kernels {
-            radix_kir::Determinism::Deterministic
-        } else {
-            radix_kir::Determinism::Bounded
-        };
-        // Every KIR kernel of the session (rows, GEMVs, scans) prints into
+        // Every KIR kernel of the session (rows, GEMVs, scans, lanes) prints into
         // one sink: all Metal kernels are one library.
         let mut sink = super::device::ModuleSink::default();
-        let mut kir_units = super::device::kir_row_units(
-            &units,
-            &emissions,
-            validated.validation().types.as_table(),
-            &lowered.device_function_metadata,
-            determinism,
-            device,
-            gpu_library.as_deref(),
-            &mut sink,
-        )
-        .map_err(|message| vec![mir_diag(input, message)])?;
-        kir_units.absorb(
-            super::device::kir_gemv_units(
-                &units,
-                &emissions,
-                validated.validation().types.as_table(),
-                &lowered.device_function_metadata,
+        let mut kir_units = super::device::kir_session_units(
+            super::device::KirProgram {
+                units: &units,
+                emissions: &emissions,
+                functions: &validated.program().functions,
+                validation: validated.validation(),
+                metadata: &lowered.device_function_metadata,
+            },
+            super::device::KirSelection {
                 determinism,
                 device,
-                gpu_library.as_deref(),
-                &mut sink,
-            )
-            .map_err(|message| vec![mir_diag(input, message)])?,
-        );
-        // Quantized products join them: their launch is KIR's too.
-        kir_units.absorb(
-            super::device::kir_quantized_units(
-                &units,
-                &emissions,
-                validated.validation().types.as_table(),
-                &lowered.device_function_metadata,
-                determinism,
-                device,
-                gpu_library.as_deref(),
-                &mut sink,
-            )
-            .map_err(|message| vec![mir_diag(input, message)])?,
-        );
-        // Matrix products the GEMV recipe did not take join them: tiled,
-        // one-row and batched, on the same class records.
-        let products = super::device::kir_product_units(
-            &units,
-            &emissions,
-            validated.validation().types.as_table(),
-            &lowered.device_function_metadata,
-            determinism,
-            device,
-            gpu_library.as_deref(),
-            &kir_units,
-            &mut sink,
-        )
-        .map_err(|message| vec![mir_diag(input, message)])?;
-        // A product kernel's form is named once, by the recipe that read it.
-        kir_units.not_yet.retain(|(entry, _)| {
-            !products.units.contains_key(entry)
-                && !products.not_yet.iter().any(|(named, _)| named == entry)
-        });
-        kir_units.absorb(products);
-        // Scan kernels join the row kernels: their launch is KIR's too.
-        let scans = super::device::kir_scan_units(
-            &units,
-            &emissions,
-            &validated.program().functions,
-            validated.validation(),
-            validated.validation().types.as_table(),
-            &lowered.device_function_metadata,
-            determinism,
-            device,
-            &mut sink,
-        )
-        .map_err(|message| vec![mir_diag(input, message)])?;
-        kir_units.absorb(scans);
-        // Fused attention kernels join them.
-        kir_units.absorb(
-            super::device::kir_attention_units(
-                &units,
-                &emissions,
-                validated.validation().types.as_table(),
-                &lowered.device_function_metadata,
-                determinism,
-                device,
-                gpu_library.as_deref(),
-                &mut sink,
-            )
-            .map_err(|message| vec![mir_diag(input, message)])?,
-        );
-        // Grid reductions join them too: two stages over a partials scratch.
-        kir_units.absorb(
-            super::device::kir_grid_units(
-                &units,
-                &emissions,
-                &validated.program().functions,
-                validated.validation(),
-                validated.validation().types.as_table(),
-                &lowered.device_function_metadata,
-                determinism,
-                device,
-                gpu_library.as_deref(),
-                &mut sink,
-            )
-            .map_err(|message| vec![mir_diag(input, message)])?,
-        );
-        // User lane kernels join them on Metal and CUDA: lowered from their
-        // emitted body, with faults delivered through the fault record.
-        kir_units.absorb(
-            super::device::kir_lane_units(
-                &units,
-                &emissions,
-                validated.validation(),
-                &lowered.device_function_metadata,
-                determinism,
-                device,
-                matches!(
+                // User lane kernels launch through KIR on Metal and CUDA
+                // (design unit 9b); a spanned image's lane range and slab
+                // origins are not bound by KIR yet.
+                spanned: matches!(
                     backend,
                     super::device::DeviceImageBackend::MetalSpanned
                         | super::device::DeviceImageBackend::CudaSpanned
                 ),
-                gpu_library.as_deref(),
-                &mut sink,
-            )
-            .map_err(|message| vec![mir_diag(input, message)])?,
-        );
+                gpu_library: gpu_library.as_deref(),
+            },
+            &mut sink,
+        )
+        .map_err(|message| vec![mir_diag(input, message)])?;
+        // A kernel the image left to KIR (no body in the artifact) that this
+        // device does not launch through KIR is refused by name: there is no
+        // older body to run.
+        super::device::refuse_unlaunched_kir_owned(&mut kir_units, &units, &kir_owned);
         (kir_units.modules, kir_units.isolated) = sink.finish();
         Some(kir_units)
     } else {
