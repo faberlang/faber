@@ -53,6 +53,20 @@ impl MirTypeError {
         }
     }
 
+    /// A feature this crate will never support (language rule, target or ABI limit, or operator ruling).
+    ///
+    /// Builds the same error as [`Self::unsupported`].
+    pub fn impossible(shape: impl Into<String>) -> Self {
+        Self::unsupported(shape)
+    }
+
+    /// A valid feature this crate has not implemented yet.
+    ///
+    /// Builds the same error as [`Self::unsupported`].
+    pub fn not_yet(shape: impl Into<String>) -> Self {
+        Self::unsupported(shape)
+    }
+
     /// Build `mir_type_unknown_function` for a program-local function ID that did not resolve.
     /// This constructor formats the ID; it does not itself inspect a program or index.
     #[must_use]
@@ -133,7 +147,7 @@ pub fn option_payload_ty(ty: MirType, types: &TypeTable) -> Result<MirType, MirT
         }
         Type::Alias(_, target) => option_payload_ty(MirType::semantic(*target), types),
         Type::Primitive(_) => Ok(ty),
-        other => Err(MirTypeError::unsupported(format!("option type {other:?}"))),
+        other => Err(MirTypeError::not_yet(format!("option type {other:?}"))),
     }
 }
 
@@ -347,13 +361,13 @@ pub fn index_projection_result_ty(
         Type::BoundedTextus { .. } => find_bounded_ascii_one(types)
             .map(MirType::semantic)
             .ok_or_else(|| MirTypeError::unsupported("ascii<size 1> element type")),
-        Type::Tuple(_) => Err(MirTypeError::unsupported(
+        Type::Tuple(_) => Err(MirTypeError::not_yet(
             "tuple index projection (use tuple_index_projection for tuple element reads)",
         )),
         Type::Alias(_, target) | Type::Ref(_, target) => {
             index_projection_result_ty(MirType::semantic(*target), types)
         }
-        _ => Err(MirTypeError::unsupported("index projection base")),
+        _ => Err(MirTypeError::not_yet("index projection base")),
     }
 }
 
