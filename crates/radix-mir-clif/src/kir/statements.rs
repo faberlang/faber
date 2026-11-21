@@ -154,7 +154,12 @@ impl Lane<'_, '_> {
                 self.after_exit();
             }
             Stmt::Fault(record) => {
-                if record.detail.is_some() {
+                let fatal = record.code == radix_kir::FAULT_FATAL_BOUNDS
+                    || record.code == radix_kir::FAULT_FATAL_ARITHMETIC;
+                // A fatal class names its reason and its lane in the status; the detail a device
+                // record adds (the offending index) has no word here and is not delivered. A
+                // recoverable site's detail would be lost the same way, so it is refused.
+                if record.detail.is_some() && !fatal {
                     return Err(unsupported(
                         "a fault detail value (the CPU status record has no word for it)",
                     ));
