@@ -565,16 +565,24 @@ impl<'a, 'm> Lane<'a, 'm> {
                 scalar_carrier(*elem)?;
                 let lanes = width.lanes();
                 self.require_len(read, len, i64::from(lanes * elem.size_bytes()));
+                if *elem == ScalarType::F32 && *width == VectorWidth::W4 {
+                    // Four `f32` lanes are one inline `f32x4` value.
+                    let value = self
+                        .b
+                        .ins()
+                        .load(types::F32X4, MemFlagsData::new(), read, 0);
+                    return Ok(Val {
+                        ty: ty.clone(),
+                        parts: vec![value],
+                    });
+                }
                 let mut parts = Vec::with_capacity(lanes as usize);
                 for lane in 0..lanes {
                     let offset = i64::from(lane * elem.size_bytes());
                     let at = self.b.ins().iadd_imm_s(read, offset);
                     parts.push(self.load_scalar(*elem, at).one());
                 }
-                Ok(Val {
-                    ty: ty.clone(),
-                    parts,
-                })
+                Ok(self.from_lanes(ty.clone(), parts))
             }
         }
     }

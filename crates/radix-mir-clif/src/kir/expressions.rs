@@ -4,7 +4,9 @@
 use super::lane::{Lane, Local};
 use super::numeric::mask_bits;
 use super::{internal, not_yet};
-use super::values::{Val, bits_mask, is_bits, is_integer, is_u64, scalar_carrier};
+use super::values::{
+    Val, bits_mask, is_bits, is_integer, is_packed_vector, is_u64, scalar_carrier,
+};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value, types};
 use radix_kir::Size;
@@ -35,6 +37,20 @@ impl Lane<'_, '_> {
         scalar_carrier(scalar)?;
         let at = self.b.ins().iadd_imm_s(base, i64::from(layout.offset));
         Ok(self.load_scalar(scalar, at))
+    }
+
+    /// The scalar value of lane `lane` of `vector`, whether the vector travels
+    /// packed in one `f32x4` value or one carrier per lane.
+    pub(super) fn vector_lane(&mut self, vector: &Val, lane: u8) -> Result<Val, PrintError> {
+        let Type::Vector { elem, .. } = vector.ty else {
+            return Err(internal("a lane of a value that is not a vector"));
+        };
+        let part = if is_packed_vector(&vector.ty) {
+            self.b.ins().extractlane(vector.parts[0], lane)
+        } else {
+            vector.parts[usize::from(lane)]
+        };
+        Ok(Val::scalar(elem, part))
     }
 
     pub fn expr(&mut self, expr: &Expr) -> Result<Val, PrintError> {
@@ -72,11 +88,21 @@ impl Lane<'_, '_> {
             }
             Expr::Fma(a, b, c) => {
                 let (a, b, c) = (self.expr(a)?, self.expr(b)?, self.expr(c)?);
-                let ty = a.ty.clone();
-                Ok(Val {
-                    ty,
-                    parts: vec![self.b.ins().fma(a.one(), b.one(), c.one())],
-                })
+                if a.parts.len() != b.parts.len() || a.parts.len() != c.parts.len() {
+                    return Err(internal("an fma of values with different carriers"));
+                }
+                // One fused multiply-add per carrier: the packed `f32x4` carrier
+                // is four independent lanes in one instruction, and every other
+                // value keeps its carrier count.
+                let mut parts = Vec::with_capacity(a.parts.len());
+                for lane in 0..a.parts.len() {
+                    parts.push(
+                        self.b
+                            .ins()
+                            .fma(a.parts[lane], b.parts[lane], c.parts[lane]),
+                    );
+                }
+                Ok(Val { ty: a.ty, parts })
             }
             Expr::Compare(op, a, b) => {
                 let a = self.expr(a)?;
@@ -107,10 +133,7 @@ impl Lane<'_, '_> {
             Expr::Load { from, width, .. } => self.load_place(from, *width),
             Expr::Extract { vector, lane } => {
                 let vector = self.expr(vector)?;
-                let Type::Vector { elem, .. } = vector.ty else {
-                    return Err(internal("an extract from a value that is not a vector"));
-                };
-                Ok(Val::scalar(elem, vector.parts[usize::from(*lane)]))
+                self.vector_lane(&vector, *lane)
             }
             Expr::Dot { a, b, width, order } => {
                 let DotOrder::Target = order;
@@ -121,10 +144,16 @@ impl Lane<'_, '_> {
                 let lanes = width.lanes() as usize;
                 if elem.is_float() {
                     // Ascending fused multiply-adds: the order a printer without a
-                    // native dot writes.
-                    let mut acc = self.b.ins().fmul(a.parts[0], b.parts[0]);
+                    // native dot writes. The lanes are extracted one by one, so a
+                    // packed vector gives the same bits as four scalar lanes.
+                    let first = self.vector_lane(&a, 0)?;
+                    let second = self.vector_lane(&b, 0)?;
+                    let mut acc = self.b.ins().fmul(first.one(), second.one());
                     for lane in 1..lanes {
-                        acc = self.b.ins().fma(a.parts[lane], b.parts[lane], acc);
+                        let lane = u8::try_from(lane).expect("a lane index below four");
+                        let x = self.vector_lane(&a, lane)?;
+                        let y = self.vector_lane(&b, lane)?;
+                        acc = self.b.ins().fma(x.one(), y.one(), acc);
                     }
                     return Ok(Val::scalar(elem, acc));
                 }
@@ -816,14 +845,36 @@ impl Lane<'_, '_> {
                 let landed = self.float_as(value.one(), *from, *target);
                 Ok(Val::scalar(*target, landed))
             }
-            (Type::Vector { elem: from, .. }, Type::Vector { elem: target, .. })
+            (Type::Vector { elem: from, width }, Type::Vector { elem: target, .. })
                 if from.is_float() && target.is_float() =>
             {
-                let parts = value
-                    .parts
-                    .iter()
-                    .map(|part| self.float_as(*part, *from, *target))
-                    .collect();
+                // A packed `f32x4` and a carrier-per-lane vector do not share a
+                // carrier count, so repack across the boundary.
+                let parts = match (is_packed_vector(&value.ty), is_packed_vector(to)) {
+                    (false, false) => value
+                        .parts
+                        .iter()
+                        .map(|part| self.float_as(*part, *from, *target))
+                        .collect(),
+                    (true, false) => {
+                        let mut parts = Vec::with_capacity(width.lanes() as usize);
+                        for lane in 0..width.lanes() {
+                            let lane = u8::try_from(lane).expect("a lane index below four");
+                            let part = self.vector_lane(&value, lane)?;
+                            parts.push(self.float_as(part.one(), *from, *target));
+                        }
+                        parts
+                    }
+                    (false, true) => {
+                        let lanes = value
+                            .parts
+                            .iter()
+                            .map(|part| self.float_as(*part, *from, *target))
+                            .collect();
+                        return Ok(self.from_lanes(to.clone(), lanes));
+                    }
+                    (true, true) => value.parts,
+                };
                 Ok(Val {
                     ty: to.clone(),
                     parts,
