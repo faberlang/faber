@@ -1013,14 +1013,12 @@ fn generate_output(
             }
             #[cfg(feature = "mir-amd")]
             {
-                Err(codegen::CodegenError {
-                    message: "the amdgpu emit lane is not yet wired into the radix driver (the `mir-amd` leaf compiles under the feature; the emit route is a follow-on unit)".to_owned(),
-                    args: vec![
-                        DiagnosticArg::new("issue", "amdgpu_emit_lane_not_wired"),
-                        DiagnosticArg::new("target", "mir-amd"),
-                    ],
-                }
-                .into())
+                let mut error = codegen::not_yet(
+                    "the amdgpu emit lane is not yet wired into the radix driver (the `mir-amd` leaf compiles under the feature; the emit route is a follow-on unit)",
+                    "amdgpu_emit_lane_not_wired",
+                );
+                error.args.push(DiagnosticArg::new("target", "mir-amd"));
+                Err(error.into())
             }
         }
         #[cfg(feature = "mir-metal")]
@@ -1206,10 +1204,10 @@ fn reject_kernel_target_requirements(
 fn reject_saturating_word_target(analysis: &AnalyzedModule, target_name: &str) -> Result<(), codegen::CodegenError> {
     if let Some(width) = analysis.types.first_saturating_word_width() {
         let marker = width.faber_marker();
-        return Err(codegen::CodegenError {
-            message: format!("saturatus<{marker}> is not supported by the {target_name} target"),
-            args: vec![DiagnosticArg::new("issue", "saturating_word_target_unsupported")],
-        });
+        return Err(codegen::not_yet(
+            format!("saturatus<{marker}> is not supported by the {target_name} target"),
+            "saturating_word_target_unsupported",
+        ));
     }
     Ok(())
 }

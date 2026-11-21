@@ -48,6 +48,11 @@ fn error(span: Span, issue: &str, reason: &str) -> SemanticError {
         .with_arg("reason", reason)
 }
 
+/// A valid form the experimental EVM contract profile does not admit yet.
+fn not_yet(span: Span, reason: &str) -> SemanticError {
+    error(span, "evm_contract_unsupported", reason)
+}
+
 /// Check marker placement and EVM payload on the top-level statements of a parsed program.
 ///
 /// Requires the program's own interner. A class marker must be braced with exactly one `target`
@@ -84,11 +89,7 @@ pub fn validate_syntax(program: &Program, interner: &Interner) -> Vec<SemanticEr
             // contract appear to be the only environment selected by the source.
             classes += 1;
             if classes > 1 {
-                errors.push(error(
-                    annotation.span,
-                    "evm_contract_unsupported",
-                    "multiple_contracts",
-                ));
+                errors.push(not_yet(annotation.span, "multiple_contracts"));
             }
             let AnnotationKind::Braced(braced) = &annotation.kind else {
                 errors.push(error(
@@ -210,7 +211,7 @@ pub fn validate_hir(hir: &HirModule, types: &TypeTable, interner: &Interner) -> 
         return Vec::new();
     };
     let mut errors = Vec::new();
-    let mut refuse = |span, reason| errors.push(error(span, "evm_contract_unsupported", reason));
+    let mut refuse = |span, reason| errors.push(not_yet(span, reason));
     if !class.fields.is_empty() {
         refuse(item.span, "fields");
     }
@@ -301,8 +302,7 @@ impl HirVisitor for Constructions<'_> {
             _ => false,
         };
         if constructs {
-            self.errors
-                .push(error(expr.span, "evm_contract_unsupported", "construction"));
+            self.errors.push(not_yet(expr.span, "construction"));
         }
         walk_expr(self, expr);
     }
