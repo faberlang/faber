@@ -316,7 +316,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             Type::Bits(_) => match value {
                 Value::UInt(_) => Ok(value),
                 Value::Int(v) => Ok(Value::UInt(v.cast_unsigned())),
-                other => Err(RunnerError::unsupported(
+                other => Err(RunnerError::not_yet(
                     span,
                     &format!("runtime conversio to bits from {other:?}"),
                 )),
@@ -331,7 +331,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 } else if matches!(value, Value::Str(_)) {
                     self.convert_ascii_to_bounded_ascii(value, *capacity, recovery, span)
                 } else {
-                    Err(RunnerError::unsupported(
+                    Err(RunnerError::not_yet(
                         span,
                         &format!("runtime conversio to {target:?}"),
                     ))
@@ -425,7 +425,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 struct_defaults,
                 span,
             ),
-            other => Err(RunnerError::unsupported(
+            other => Err(RunnerError::not_yet(
                 span,
                 &format!("runtime conversio to {other:?}"),
             )),
@@ -456,13 +456,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
         let Some((rows, columns)) =
             radix_mir::matrix_shape::literal_matrix_shape(*shape, self.types)
         else {
-            return Err(RunnerError::unsupported(
+            return Err(RunnerError::not_yet(
                 span,
                 "matrix conversio non-literal shape",
             ));
         };
         let Value::Array(cell) = value else {
-            return Err(RunnerError::unsupported(
+            return Err(RunnerError::not_yet(
                 span,
                 &format!("runtime conversio to Matrix from {value:?}"),
             ));

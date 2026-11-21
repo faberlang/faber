@@ -630,7 +630,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
             }
             MirCollectionOp::IsSubset => Ok(Value::Bool(left.is_subset(&right))),
             MirCollectionOp::IsSuperset => Ok(Value::Bool(left.is_superset(&right))),
-            _ => Err(RunnerError::unsupported(
+            _ => Err(RunnerError::not_yet(
                 span,
                 &format!("set algebra {op:?}"),
             )),

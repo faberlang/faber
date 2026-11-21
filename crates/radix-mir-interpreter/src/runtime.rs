@@ -276,7 +276,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             MirIntrinsic::Collection(op) => {
                 self.eval_collection(*op, &call.args, call.return_ty, span)
             }
-            MirIntrinsic::Atomic(op) => Err(RunnerError::unsupported(
+            MirIntrinsic::Atomic(op) => Err(RunnerError::not_yet(
                 span,
                 &format!("intrinsic Atomic({})", op.spelling()),
             )),
@@ -342,7 +342,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let source = self.eval_operand(source, span)?;
                 Ok(self.prepare_tensor_escape(source, span)?.deep_copy())
             }
-            other => Err(RunnerError::unsupported(
+            other => Err(RunnerError::not_yet(
                 span,
                 &format!("intrinsic {other:?}"),
             )),
@@ -991,16 +991,16 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             }
             // These operations have no interpreter bodies; refuse rather than invent an expansion.
             MirCollectionOp::TensorQuantizedMatMul => {
-                Err(RunnerError::unsupported(span, "quantized matmul"))
+                Err(RunnerError::not_yet(span, "quantized matmul"))
             }
             MirCollectionOp::TensorGroupedMatMul => {
-                Err(RunnerError::unsupported(span, "grouped matmul"))
+                Err(RunnerError::not_yet(span, "grouped matmul"))
             }
             MirCollectionOp::TensorBatchedAttention => {
-                Err(RunnerError::unsupported(span, "batched attention"))
+                Err(RunnerError::not_yet(span, "batched attention"))
             }
-            MirCollectionOp::TensorSsmConv1d => Err(RunnerError::unsupported(span, "ssm conv1d")),
-            MirCollectionOp::TensorSsmScan => Err(RunnerError::unsupported(span, "ssm scan")),
+            MirCollectionOp::TensorSsmConv1d => Err(RunnerError::not_yet(span, "ssm conv1d")),
+            MirCollectionOp::TensorSsmScan => Err(RunnerError::not_yet(span, "ssm scan")),
             MirCollectionOp::TensorDiv => {
                 self.tensor_elementwise_or_scalar(args, span, "tensor div", numeric_div, return_ty)
             }
@@ -1235,7 +1235,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     .collect();
                 return Ok(Value::Array(Rc::new(RefCell::new(argv))));
             }
-            return Err(RunnerError::unsupported(
+            // ruling: kernel providers were deleted, and no runner kernel serves them
+            return Err(RunnerError::impossible(
                 span,
                 &format!(
                     "kernel {} provider `{}` was deleted; no runner kernel serves it",
