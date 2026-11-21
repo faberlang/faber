@@ -3,28 +3,32 @@ term = "f32"
 kind = "type"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt", "additive_expr", "multiplicative_expr"]
 category = "arithmetic"
-summary = "f32 arithmetic rounds to single precision after every operation; nothing traps or clamps."
+summary = "An f32 expression computes in f64 and rounds once to single precision where its value is stored; nothing traps or clamps."
 syntax = "f32"
 related = ["f32", "f64", "policy-float"]
 locale = "en"
 
 +++ faber
 # =============================================================================
-# f32 — f32 arithmetic rounds to single precision after every operation; nothing traps or clamps.
+# f32 — an f32 expression computes in f64 and rounds once, where it is stored
 # =============================================================================
 #
 # What this teaches:
-#   • A bare `f32` is IEEE single precision: each operation rounds its
-#     result to 24 bits of significand, so the order of the additions
-#     changes the answer
-#   • `16777216.0 + 1.0 + 1.0` stays 16777216 in `f32`, while `16777216.0
-#     + (1.0 + 1.0)` is 16777218; the same sums in `f64` are exact
+#   • A bare `f32` cell is IEEE single precision, and the host rounds to it
+#     once, where an expression's value lands in the cell. Inside the
+#     expression the arithmetic runs in `f64`, so `-big + (big + one)` is 1.0
+#     and `16777216.0 + 1.0 + 1.0` is 16777218 in `f32`
+#   • A single operation is already one rounding: `big + one` is 16777216
+#     (the exact sum is a tie, and ties go to even), the same on every host
+#   • `f64` is the ceiling: an `f64` expression rounds after each operation,
+#     so the `f64` sums here are exact only because each partial sum is
 #   • An overflow gives infinity as IEEE says; no operation traps and
 #     nothing clamps to the largest finite value
 #
 # Common mistakes:
-#   • Expecting the `f32` sum to equal the `f64` sum: it is rounded at
-#     every operation, not once at the end
+#   • Expecting an `f32` expression to round after each operation: that is how
+#     a kernel runs it (a kernel's `f32` result is judged within tolerance
+#     against the host value, never byte for byte)
 #   • Expecting `m * m` to trap or clamp: only a `trapping<f32>` cell
 #     checks, and only at a store (see policy-float)
 #
@@ -37,6 +41,7 @@ main {
     print big + one
     print big + one + one
     print big + (one + one)
+    print -big + (big + one)
     let f64 wide ← 16777216.0
     print wide + 1.0 + 1.0
     let f32 tenth ← 0.1
@@ -51,8 +56,9 @@ main {
 
 +++ text stdout
 16777216.0
-16777216.0
 16777218.0
+16777218.0
+1.0
 16777218.0
 0.3
 0.30000000000000004

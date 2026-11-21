@@ -5,7 +5,8 @@
 //! legality against the consumer's policy. Eligible mode supplies the analyzed helper set;
 //! explicit mode supplies none. FHIR then returns without binding imports or changing constants.
 //! Other targets check native import bindings; Faber re-emission then preserves authored bodies.
-//! Remaining routes fold literal-only float expressions unless preservation is requested, then
+//! Remaining routes fold literal-only float expressions and widen narrow-float host arithmetic
+//! to compute in `f64` and round once at the store, unless preservation is requested, then
 //! delegate build-time initializer evaluation to `praefixum`.
 //!
 //! Qualification reads the resolver and semantic side tables from the same analysis as the HIR.
@@ -23,7 +24,7 @@
 use crate::codegen::Target;
 use crate::diagnostics::{Diagnostic, DiagnosticConvert};
 use crate::driver::{AnalyzedModule, Config, praefixum};
-use crate::semantic::passes::{float_literal_fold, import_target};
+use crate::semantic::passes::{float_literal_fold, float_widen, import_target};
 
 /// Whether `target` preserves authored constant forms during qualification.
 ///
@@ -162,6 +163,9 @@ pub fn qualify_for_target(
     // expressions as the eventual backend, unless the caller explicitly preserves them.
     if !config.keep_authored_constants {
         float_literal_fold::fold(&mut unit.hir, &unit.types, &unit.interner);
+        // Host float expressions compute in `f64` and round once at the store; device
+        // callables keep per-operation rounding, and the evaluation view sees the same form.
+        float_widen::widen(&mut unit.hir, &mut unit.types, &unit.interner, &helpers);
     }
     praefixum::evaluate(unit, name, body, config.defer_imported_praefixum)
 }
