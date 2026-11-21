@@ -467,7 +467,7 @@ fn check_only_libraries_require_no_entry_and_valid_mir() {
         let dir = tempfile::tempdir().expect("tempdir");
         let faber = dir.path().join("faber");
         let script = format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$PWD/commands\"\nif [ \"$1\" = check ]; then exit {lower_exit}; fi\nif [ \"$3\" = interpreter ]; then echo '{no_entry}' >&2; exit 70; fi\necho 'compilation failed' >&2\nexit 65\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$PWD/commands\"\nif [ \"$1\" = check ]; then exit {lower_exit}; fi\necho '{no_entry}' >&2\nexit 70\n",
             no_entry = radix_mir::names::NO_ENTRY_FUNCTION,
         );
         fs::write(&faber, script).expect("write fake faber");
@@ -482,10 +482,9 @@ fn check_only_libraries_require_no_entry_and_valid_mir() {
         assert_eq!(row["lower_exit"], lower_exit);
         let commands = fs::read_to_string(dir.path().join("commands")).expect("command log");
         let commands: Vec<_> = commands.lines().collect();
-        assert_eq!(commands.len(), 3);
+        assert_eq!(commands.len(), 2);
         assert!(commands[0].starts_with("run --target clif-jit --device cpu "));
-        assert!(commands[1].starts_with("run --device interpreter "));
-        assert!(commands[2].starts_with("check --lower --target interpreter "));
+        assert!(commands[1].starts_with("check --lower --target interpreter "));
     }
 }
 
@@ -514,13 +513,19 @@ fn a_case_with_a_test_section_runs_it_on_the_jit_and_a_blocked_test_fails_the_ca
     assert_eq!(row["tests"]["passed"], 1);
     assert_eq!(row["tests"]["blocked"], 1);
     let reason = row["reason"].as_str().expect("reason");
-    assert!(reason.contains("draws") && reason.contains("refused by name"), "{reason}");
+    assert!(
+        reason.contains("draws") && reason.contains("refused by name"),
+        "{reason}"
+    );
     let argv = fs::read_to_string(dir.path().join("test-argv")).expect("test command was run");
     assert!(
         !argv.contains("interpreter"),
         "tests never run on the interpreter: {argv}"
     );
-    assert!(argv.contains("--device cpu") && argv.contains("--only-in clif-jit"), "{argv}");
+    assert!(
+        argv.contains("--device cpu") && argv.contains("--only-in clif-jit"),
+        "{argv}"
+    );
 }
 
 #[cfg(unix)]

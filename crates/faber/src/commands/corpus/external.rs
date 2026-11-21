@@ -1003,17 +1003,40 @@ fn replace_c_no_entry_main_with_empty(code: &str) -> Option<String> {
 /// failure-only fallback so unrelated compile-only cases are not probed after every successful
 /// execution.
 pub(super) fn lower_library_detour(case: &Case, faber: &Path, row: &mut Value, allowed: bool) {
+    lower_library_detour_with_probe(case, faber, row, allowed, None);
+}
+
+/// Apply the library detour with a compiler probe already captured by the caller.
+///
+/// A lane that ran the input itself can pass that child's output as `probe`; the no-entry
+/// diagnostic in it is the same compiler evidence the runner probe supplies, so no second
+/// execution is needed. `None` runs the runner probe as before.
+pub(super) fn lower_library_detour_with_probe(
+    case: &Case,
+    faber: &Path,
+    row: &mut Value,
+    allowed: bool,
+    probe: Option<&Output>,
+) {
     let should_probe = matches!(row["status"].as_str(), Some("fail" | "pass"));
     if !allowed || !should_probe || !is_check_only_library_candidate(case) {
         return;
     }
-    let probe_args = runner_run_args(case);
-    let mut probe = Command::new(faber);
-    probe.args(&probe_args).current_dir(&case.dir);
-    let Ok(probe_output) = run_bounded(&mut probe, Stdio::null(), case.timeout) else {
-        return;
+    let fallback;
+    let probe_output = match probe {
+        Some(output) => output,
+        None => {
+            let probe_args = runner_run_args(case);
+            let mut command = Command::new(faber);
+            command.args(&probe_args).current_dir(&case.dir);
+            let Ok(output) = run_bounded(&mut command, Stdio::null(), case.timeout) else {
+                return;
+            };
+            fallback = output;
+            &fallback
+        }
     };
-    if !is_library_shaped(case, &probe_output) {
+    if !is_library_shaped(case, probe_output) {
         return;
     }
 

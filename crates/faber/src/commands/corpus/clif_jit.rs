@@ -6,8 +6,9 @@
 //! runs nothing else. Case stream,
 //! exit, and file oracles use the parent's ordinary judges. Diagnostic oracles and named
 //! target capability refusals are reported as `refused`; runtime divergences fail.
-//! Check-only libraries can use the shared no-entry/check-lower probe, never an interpreter
-//! execution fallback. A completed run returns zero regardless of its case verdicts.
+//! Check-only libraries use this child's own no-entry evidence followed by the shared
+//! check/lower standard, never an interpreter execution fallback. A completed run returns zero
+//! regardless of its case verdicts.
 
 use super::fixture::{Fixture, stdin_stream};
 use super::{Case, FileOutputs, Judged, ms, run_bounded, summary_status};
@@ -280,7 +281,15 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         "timing_ms": {"read": read_ms, "run": run_ms, "compare": compare_ms, "total": ms(started)}
     });
     // Only ordinary cases can take the library detour; a rejection oracle must be judged itself.
-    super::external::lower_library_detour(case, faber, &mut row, matches!(outcome, Judged::Pass));
+    // This lane's own child already carries the compiler's no-entry evidence, so the detour does
+    // not need a second runner execution to identify a library-shaped input.
+    super::external::lower_library_detour_with_probe(
+        case,
+        faber,
+        &mut row,
+        matches!(outcome, Judged::Pass),
+        Some(&output),
+    );
     if run_tests {
         super::test_section::fold(&mut row, super::test_section::run(case, faber));
     }
