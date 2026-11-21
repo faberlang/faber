@@ -3,7 +3,7 @@
 
 use super::lane::{Lane, Local};
 use super::numeric::mask_bits;
-use super::impossible;
+use super::{internal, not_yet};
 use super::values::{Val, bits_mask, is_bits, is_integer, is_u64, scalar_carrier};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value, types};
@@ -20,17 +20,17 @@ impl Lane<'_, '_> {
         let record = self
             .scalars
             .get(param)
-            .ok_or_else(|| impossible(format!("record `{param}`, which the kernel does not declare")))?;
+            .ok_or_else(|| internal(format!("record `{param}`, which the kernel does not declare")))?;
         let (Type::Record(layout), Some(&base)) = (&record.ty, record.parts.first()) else {
-            return Err(impossible(format!("`{param}` is not a record parameter")));
+            return Err(internal(format!("`{param}` is not a record parameter")));
         };
         let layout = layout
             .fields
             .iter()
             .find(|f| f.name == field)
-            .ok_or_else(|| impossible(format!("record `{param}` has no field `{field}`")))?;
+            .ok_or_else(|| internal(format!("record `{param}` has no field `{field}`")))?;
         let Type::Scalar(scalar) = layout.ty else {
-            return Err(impossible("a record field that is not a scalar"));
+            return Err(not_yet("a record field that is not a scalar"));
         };
         scalar_carrier(scalar)?;
         let at = self.b.ins().iadd_imm_s(base, i64::from(layout.offset));
@@ -48,13 +48,13 @@ impl Lane<'_, '_> {
                     let parts = vars.iter().map(|v| self.b.use_var(*v)).collect();
                     Ok(Val { ty, parts })
                 }
-                None => Err(impossible(format!(
+                None => Err(internal(format!(
                     "a read of v{}, which is not bound",
                     var.0
                 ))),
             },
             Expr::ScalarOf(name) => self.scalars.get(name).cloned().ok_or_else(|| {
-                impossible(format!(
+                internal(format!(
                     "scalar `{name}`, which the kernel does not declare"
                 ))
             }),
@@ -108,7 +108,7 @@ impl Lane<'_, '_> {
             Expr::Extract { vector, lane } => {
                 let vector = self.expr(vector)?;
                 let Type::Vector { elem, .. } = vector.ty else {
-                    return Err(impossible("an extract from a value that is not a vector"));
+                    return Err(internal("an extract from a value that is not a vector"));
                 };
                 Ok(Val::scalar(elem, vector.parts[usize::from(*lane)]))
             }
@@ -116,7 +116,7 @@ impl Lane<'_, '_> {
                 let DotOrder::Target = order;
                 let (a, b) = (self.expr(a)?, self.expr(b)?);
                 let Type::Vector { elem, .. } = a.ty else {
-                    return Err(impossible("a dot of values that are not vectors"));
+                    return Err(internal("a dot of values that are not vectors"));
                 };
                 let lanes = width.lanes() as usize;
                 if elem.is_float() {
@@ -129,7 +129,7 @@ impl Lane<'_, '_> {
                     return Ok(Val::scalar(elem, acc));
                 }
                 if !is_integer(elem) {
-                    return Err(impossible("a dot of non-numeric vectors"));
+                    return Err(not_yet("a dot of non-numeric vectors"));
                 }
                 let mut acc = if is_u64(elem) {
                     let (prod, overflow) = self.b.ins().umul_overflow(a.parts[0], b.parts[0]);
@@ -169,7 +169,7 @@ impl Lane<'_, '_> {
             Expr::MulHi(a, b) => {
                 let (a, b) = (self.expr(a)?, self.expr(b)?);
                 let Some(ty) = a.scalar_type() else {
-                    return Err(impossible("a mul-hi of values that are not scalars"));
+                    return Err(internal("a mul-hi of values that are not scalars"));
                 };
                 let (x, y) = (a.one(), b.one());
                 // The validator admits 64-bit integers: the high word of the
@@ -177,7 +177,7 @@ impl Lane<'_, '_> {
                 let high = match ty {
                     ScalarType::U64 => self.b.ins().umulhi(x, y),
                     ScalarType::I64 => self.b.ins().smulhi(x, y),
-                    other => return Err(impossible(format!("a mul-hi of {other}"))),
+                    other => return Err(not_yet(format!("a mul-hi of {other}"))),
                 };
                 Ok(Val::scalar(ty, high))
             }
@@ -190,12 +190,12 @@ impl Lane<'_, '_> {
                 .get(&(buffer.clone(), *axis))
                 .map(|value| Val::int(ScalarType::U32, *value))
                 .ok_or_else(|| {
-                    impossible(format!(
+                    internal(format!(
                         "an extent {buffer}.{axis}, which the kernel does not declare"
                     ))
                 }),
             Expr::RangeOf(name) => self.ranges.get(name).cloned().ok_or_else(|| {
-                impossible(format!("range `{name}`, which the kernel does not declare"))
+                internal(format!("range `{name}`, which the kernel does not declare"))
             }),
             // On CPU (`Target::cranelift().subgroup_width == 1`), every subgroup is a single lane.
             Expr::SubgroupLane => Ok(Val::int(ScalarType::U32, self.b.ins().iconst(types::I64, 0))),
@@ -226,10 +226,10 @@ impl Lane<'_, '_> {
                 let value = if *ty == ScalarType::U64 || bits_width(*ty) == Some(64) {
                     u64::try_from(*value)
                         .map(u64::cast_signed)
-                        .map_err(|_| impossible("an integer constant beyond 64 bits"))?
+                        .map_err(|_| internal("an integer constant beyond 64 bits"))?
                 } else {
                     i64::try_from(*value)
-                        .map_err(|_| impossible("an integer constant beyond 64 bits"))?
+                        .map_err(|_| internal("an integer constant beyond 64 bits"))?
                 };
                 let value = if is_bits(*ty) {
                     value & bits_mask(*ty)
@@ -274,14 +274,14 @@ impl Lane<'_, '_> {
             (Some(ScalarType::U64), ScalarType::F64) => {
                 self.b.ins().bitcast(types::F64, flags, x)
             }
-            _ => return Err(impossible("a bitcast between these types")),
+            _ => return Err(not_yet("a bitcast between these types")),
         };
         Ok(Val::scalar(to, bits))
     }
 
     fn unary(&mut self, op: UnaryOp, a: &Val) -> Result<Val, PrintError> {
         let Some(ty) = a.scalar_type() else {
-            return Err(impossible(
+            return Err(internal(
                 "a unary operation on a value that is not a scalar",
             ));
         };
@@ -300,7 +300,7 @@ impl Lane<'_, '_> {
                 self.checked(Overflow::Sub, zero, x)
             }
             UnaryOp::BitNot if is_u64(ty) => {
-                return Err(impossible(
+                return Err(not_yet(
                     "the complement of a u64 (a negative number has no u64 value)",
                 ));
             }
@@ -328,7 +328,7 @@ impl Lane<'_, '_> {
 
     fn arith(&mut self, op: ArithOp, a: &Val, b: &Val) -> Result<Val, PrintError> {
         let (Some(ty), Some(rhs)) = (a.scalar_type(), b.scalar_type()) else {
-            return Err(impossible("arithmetic on values that are not scalars"));
+            return Err(internal("arithmetic on values that are not scalars"));
         };
         let (x, y) = (a.one(), b.one());
         let value = if ty.is_float() {
@@ -337,7 +337,7 @@ impl Lane<'_, '_> {
                 ArithOp::Sub => self.b.ins().fsub(x, y),
                 ArithOp::Mul => self.b.ins().fmul(x, y),
                 ArithOp::Div => self.b.ins().fdiv(x, y),
-                other => return Err(impossible(format!("float {}", other.name()))),
+                other => return Err(not_yet(format!("float {}", other.name()))),
             }
         } else if is_bits(ty) {
             self.bits_arith(op, ty, x, y, rhs)?
@@ -345,7 +345,7 @@ impl Lane<'_, '_> {
             self.wrap_shl(x, y, is_u64(rhs))
         } else if is_u64(ty) || is_u64(rhs) {
             if !(is_u64(ty) && is_u64(rhs)) && !wrapping_op(op) {
-                return Err(impossible(
+                return Err(not_yet(
                     "arithmetic between a u64 and another integer type",
                 ));
             }
@@ -353,7 +353,7 @@ impl Lane<'_, '_> {
         } else if is_integer(ty) {
             self.integer_arith(op, x, y)?
         } else {
-            return Err(impossible(format!("{} of {ty}", op.name())));
+            return Err(not_yet(format!("{} of {ty}", op.name())));
         };
         Ok(Val::scalar(ty, value))
     }
@@ -418,7 +418,7 @@ impl Lane<'_, '_> {
                 self.b.ins().sshr(x, amount)
             }
             ArithOp::And | ArithOp::Or => {
-                return Err(impossible("a boolean operation on integers"));
+                return Err(internal("a boolean operation on integers"));
             }
         })
     }
@@ -486,7 +486,7 @@ impl Lane<'_, '_> {
             ArithOp::BitOr => self.b.ins().bor(x, y),
             ArithOp::BitXor => self.b.ins().bxor(x, y),
             ArithOp::And | ArithOp::Or => {
-                return Err(impossible("a boolean operation on integers"));
+                return Err(internal("a boolean operation on integers"));
             }
         })
     }
@@ -559,7 +559,7 @@ impl Lane<'_, '_> {
                 };
                 self.b.ins().select(beyond, zero, shifted)
             }
-            other => return Err(impossible(format!("raw bits {}", other.name()))),
+            other => return Err(not_yet(format!("raw bits {}", other.name()))),
         })
     }
 
@@ -630,7 +630,7 @@ impl Lane<'_, '_> {
 
     fn compare(&mut self, op: CompareOp, a: &Val, b: &Val) -> Result<Val, PrintError> {
         let (Some(ty), Some(_)) = (a.scalar_type(), b.scalar_type()) else {
-            return Err(impossible("a comparison of values that are not scalars"));
+            return Err(internal("a comparison of values that are not scalars"));
         };
         let (x, y) = (a.one(), b.one());
         let value = if ty.is_float() {
@@ -711,7 +711,7 @@ impl Lane<'_, '_> {
             Size::Literal(value) => self.b.ins().iconst(types::I64, value.cast_signed()),
             Size::Extent { buffer, axis } => {
                 *self.extents.get(&(buffer.clone(), *axis)).ok_or_else(|| {
-                    impossible(format!(
+                    internal(format!(
                         "a size that reads extent {buffer}.{axis}, which the kernel does not declare"
                     ))
                 })?
@@ -807,7 +807,7 @@ impl Lane<'_, '_> {
                     parts: value.parts,
                 })
             }
-            _ => Err(impossible(format!(
+            _ => Err(not_yet(format!(
                 "an assignment of {} to {to}",
                 value.ty
             ))),
