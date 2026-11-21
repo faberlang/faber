@@ -9,6 +9,10 @@ syntax = "trapping<f32> | saturating<f32>"
 related = ["f32", "f64", "inf", "↦", "numerus-overflow"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "does not fit in `f32` (declaration of `u`)"
+
 +++ faber
 # =============================================================================
 # trapping, saturating — float cells: the width limit lives at the store

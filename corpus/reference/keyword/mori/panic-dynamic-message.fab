@@ -9,6 +9,10 @@ syntax = "panic <expression>"
 related = ["mori", "cape"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "abort: boom"
+
 +++ faber
 # =============================================================================
 # mori — A runtime text panic message is preserved by the host trap.

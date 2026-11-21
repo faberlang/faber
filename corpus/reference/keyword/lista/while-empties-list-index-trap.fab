@@ -9,6 +9,10 @@ syntax = "if i ≺ xs.length() { while … { xs.remove_last() }  xs[i] }"
 related = ["lista", "dum", "range-index-oob", "alias-length-index-trap"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "array index out of bounds"
+
 +++ faber
 # =============================================================================
 # while-empties-list-index-trap — a guard is not a proof past a loop.

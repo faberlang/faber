@@ -9,6 +9,10 @@ syntax = "<map>[<key>] | <map>.get(<key>) | <map>.at(<key>)"
 related = ["get", "at", "⊥", "do", "catch"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "tabula missing key"
+
 +++ faber
 # =============================================================================
 # Three reads of one entry — bracket, get, at

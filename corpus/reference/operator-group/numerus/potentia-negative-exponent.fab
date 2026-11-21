@@ -9,6 +9,10 @@ syntax = "<numerus>.power(<numerus>)"
 related = ["numerus", "fractus", "wrapping"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "numerus potentia failed: negative exponent"
+
 +++ faber
 # =============================================================================
 # numerus — An integer power never has a negative exponent.

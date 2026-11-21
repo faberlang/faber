@@ -9,6 +9,10 @@ syntax = "<numerus> + <numerus>"
 related = ["+", "numerus"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "9223372036854775808 does not fit in `i64` (declaration of `stored`)"
+
 +++ faber
 # =============================================================================
 # numerus — Numerus arithmetic is exact; a value that does not fit traps at the store.

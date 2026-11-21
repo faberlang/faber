@@ -9,6 +9,10 @@ syntax = "<failable call>  (in main, outside fac/cape)"
 related = ["functio", "⇥", "fac", "cape", "iace"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "abort: negative input"
+
 +++ faber
 # =============================================================================
 # functio — An unhandled failure directly in main panics
