@@ -2,8 +2,9 @@ use std::collections::HashSet;
 
 use super::text;
 use super::{
-    ABORT_LINE_PREFIX, TRAP_LINE_PREFIX, TRAP_TABLE, TrapKind, abort_exit_class, abort_exit_status,
-    exit_class, exit_status, fault_code_kind, io_fault_kind, trap_line,
+    ABORT_LINE_PREFIX, ConversionTrap, TRAP_LINE_PREFIX, TRAP_TABLE, Trap, TrapKind,
+    abort_exit_class, abort_exit_status, exit_class, exit_status, fault_code_kind, io_fault_kind,
+    trap_line,
 };
 use crate::fault_codes::FAULT_CODES;
 
@@ -267,4 +268,130 @@ fn negative_tensor_shapes_keep_the_reference_trap_text() {
             format!("error: size lift must be non-negative: {value}"),
         );
     }
+}
+
+#[test]
+fn language_traps_render_their_full_error_lines() {
+    let cases = [
+        (
+            Trap::NumerusDivisionByZero,
+            "error: numerus division failed",
+        ),
+        (Trap::NumerusOverflow, "error: numerus overflow"),
+        (
+            Trap::ModulusDivisionByZero,
+            "error: modulus division failed",
+        ),
+        (Trap::NegativeShiftCount, "error: negative shift count"),
+        (Trap::ShiftCountTooLarge, "error: numerus overflow"),
+        (
+            Trap::NegativeExponent,
+            "error: numerus potentia failed: negative exponent",
+        ),
+        (
+            Trap::NegativeIndex,
+            "error: expected non-negative numerus index",
+        ),
+        (
+            Trap::ListIndexOutOfBounds,
+            "error: array index out of bounds",
+        ),
+        (
+            Trap::TextIndexOutOfBounds,
+            "error: text index out of bounds",
+        ),
+        (Trap::BytesIndexOutOfBounds, "error: list<b8> index trap"),
+        (Trap::MapMissingKey, "error: tabula missing key"),
+        (
+            Trap::MapChangedDuringIteration,
+            "error: map changed size during iteration",
+        ),
+        (
+            Trap::BoundedCollectionPushAtCapacity,
+            "error: bounded collection push at capacity",
+        ),
+        (Trap::RangeStep, "error: range step must be positive"),
+        (Trap::IntervalStep, "error: interval step must be positive"),
+        (
+            Trap::IntervalBoundsMonotonic,
+            "error: interval bounds must be monotonic (start ≤ end)",
+        ),
+        (
+            Trap::IntervalClampEmpty,
+            "error: interval clamp produced an empty interval",
+        ),
+        (Trap::UnwrapOfNihil, "error: unwrap of nihil"),
+    ];
+    for (trap, expected) in cases {
+        assert_eq!(trap.prefix(), TRAP_LINE_PREFIX, "{trap:?}");
+        assert_eq!(trap.line(), expected, "{trap:?}");
+    }
+}
+
+#[test]
+fn window_traps_render_their_bounds_inside_the_error_line() {
+    assert_eq!(
+        Trap::ListWindowOutOfBounds {
+            start: 0,
+            end: 9,
+            len: 3,
+        }
+        .line(),
+        "error: list range 0‥9 outside 0‥3",
+    );
+    assert_eq!(
+        Trap::TextWindowOutOfBounds {
+            start: -1,
+            end: 2,
+            len: 4,
+        }
+        .line(),
+        "error: text range -1‥2 outside 0‥4",
+    );
+}
+
+#[test]
+fn conversion_traps_render_the_shared_conversion_texts() {
+    let cases = [
+        (
+            ConversionTrap::failed("textus", "numerus"),
+            text::TEXTUS_TO_NUMERUS_CONVERSION_FAILED,
+        ),
+        (
+            ConversionTrap::out_of_range("textus", "numerus"),
+            text::TEXTUS_TO_NUMERUS_CONVERSION_OUT_OF_RANGE,
+        ),
+        (
+            ConversionTrap::failed("valor", "instans"),
+            text::VALOR_TO_INSTANS_CONVERSION_FAILED,
+        ),
+        (
+            ConversionTrap::failed("list<b8>", "textus"),
+            text::BYTES_TO_TEXT_FAILED,
+        ),
+    ];
+    for (conversion, expected) in cases {
+        let trap = Trap::Conversion(conversion);
+        assert_eq!(trap.prefix(), TRAP_LINE_PREFIX, "{trap:?}");
+        assert_eq!(trap.line(), format!("error: {expected}"), "{trap:?}");
+    }
+}
+
+#[test]
+fn only_mori_and_a_failed_adfirma_use_the_abort_prefix() {
+    let aborts = [
+        (Trap::Mori("boom".to_owned()), "abort: boom"),
+        (Trap::FailedAssertion(None), "abort: assertion failed"),
+        (
+            Trap::FailedAssertion(Some("values differ".to_owned())),
+            "abort: values differ",
+        ),
+    ];
+    for (trap, expected) in aborts {
+        assert_eq!(trap.prefix(), ABORT_LINE_PREFIX, "{trap:?}");
+        assert_eq!(trap.line(), expected, "{trap:?}");
+    }
+    let unhandled = Trap::UnhandledFailable("negative input".to_owned());
+    assert_eq!(unhandled.prefix(), TRAP_LINE_PREFIX);
+    assert_eq!(unhandled.line(), "error: negative input");
 }
