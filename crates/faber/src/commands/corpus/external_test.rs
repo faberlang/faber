@@ -469,6 +469,28 @@ fn api_emit_failure_judges_a_rejects_row_on_diagnostic_identity() {
         super::judge_api_emit_failure(&case(Outcome::Pass, None), &summary).0,
         "refused"
     );
+    for (code, issue) in [
+        ("SEM017", "import_target_bound"),
+        ("SEM017", "nondum_function_for_target"),
+        ("PKG001", "E_DEVICE_UNSUPPORTED"),
+        ("CODEGEN001", "clif-subset"),
+        ("CODEGEN001", "clif-policy"),
+    ] {
+        let named = radix::Diagnostic::error("declined by name")
+            .with_code(code)
+            .with_arg("issue", issue);
+        let summary = super::emit_diagnostic_summary(&named);
+        assert_eq!(
+            super::super::named_capability_refusal(&summary),
+            named.lookup_key(),
+            "{code}:{issue}"
+        );
+        assert_eq!(
+            super::judge_api_emit_failure(&case(Outcome::Pass, None), &summary).0,
+            "refused",
+            "{code}:{issue}"
+        );
+    }
     let unnamed = radix::Diagnostic::error("backend bug")
         .with_code("CODEGEN001")
         .with_arg("issue", "unsupported_mir_shape");

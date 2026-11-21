@@ -488,8 +488,7 @@ fn a_section_only_case_is_a_valid_pass_case() {
 
 #[test]
 fn run_stderr_oracles_ignore_route_report_lines_but_keep_program_output() {
-    let stderr =
-        b"engine: interpreter\nkernels: cpu, 4 workers, 1 partitions\nwarn\n";
+    let stderr = b"engine: interpreter\nkernels: cpu, 4 workers, 1 partitions\nwarn\n";
     assert_eq!(
         super::without_engine_route_lines(stderr),
         b"warn\n",
@@ -674,7 +673,9 @@ term = \"axis\"\n+++ faber\nmain {\n}\n";
     assert!(load_source(ignored, "interpreter").is_ok());
 
     let unknown = "+++ toml\n[case]\ncatagory = \"typo\"\n+++ faber\nmain {\n}\n";
-    let error = load_source(unknown, "interpreter").err().expect("unknown key");
+    let error = load_source(unknown, "interpreter")
+        .err()
+        .expect("unknown key");
     assert!(error.contains("`catagory`"), "{error}");
     assert!(error.contains("group/probe.fab"), "{error}");
 
@@ -685,7 +686,9 @@ term = \"axis\"\n+++ faber\nmain {\n}\n";
         assert!(load_source(&source, "interpreter").is_err(), "{key}");
     }
     let path_key = "+++ toml\n[case.expect]\nstdout = \"out.expected\"\n+++ faber\nmain {\n}\n";
-    let error = load_source(path_key, "interpreter").err().expect("path key");
+    let error = load_source(path_key, "interpreter")
+        .err()
+        .expect("path key");
     assert!(error.contains("`stdout`"), "{error}");
 }
 
@@ -710,10 +713,30 @@ fn a_header_diagnostics_key_is_the_reject_oracle_for_every_target() {
         );
     }
     // No key and no pin: the ordinary pass default, unchanged.
-    let plain = load_source("+++ toml\nterm = \"x\"\n+++ faber\nmain {\n}\n", "interpreter")
-        .expect("a header without the key is ordinary");
+    let plain = load_source(
+        "+++ toml\nterm = \"x\"\n+++ faber\nmain {\n}\n",
+        "interpreter",
+    )
+    .expect("a header without the key is ordinary");
     assert!(plain.target.reject_tokens.is_empty());
     assert!(matches!(plain.target.outcome, Outcome::Pass));
+}
+
+#[test]
+fn a_singular_header_diagnostic_is_the_reject_oracle() {
+    let source = "+++ toml\nno_expected = \"rejects\"\ndiagnostic = \"SEM011:loop_collection_shape_change\"\n[case.expect]\ncheck_only = true\n+++ faber\nmain {\n}\n";
+    let case = load_source(source, "clif-jit").expect("the declared refusal loads");
+    assert!(case.target.rejects, "refusal is the tested behavior");
+    assert_eq!(
+        case.target.reject_tokens,
+        ["SEM011:loop_collection_shape_change"]
+    );
+    assert!(case.expect.as_ref().expect("expectation").check_only);
+
+    // Both spellings name the same oracle; a repeated identity is collapsed.
+    let both = "+++ toml\ndiagnostic = \"SEM011:x\"\ndiagnostics = [\"SEM011:x\", \"SEM010:y\"]\n+++ faber\nmain {\n}\n";
+    let case = load_source(both, "clif-jit").expect("both spellings load");
+    assert_eq!(case.target.reject_tokens, ["SEM011:x", "SEM010:y"]);
 }
 
 #[cfg(unix)]
@@ -1042,7 +1065,11 @@ fn a_suite_cases_dir_may_point_outside_the_suite_directory() {
         ),
     )
     .expect("rewrite");
-    assert!(super::load_suite(&suite, "interpreter").map(|_| ()).is_err());
+    assert!(
+        super::load_suite(&suite, "interpreter")
+            .map(|_| ())
+            .is_err()
+    );
 }
 
 #[test]

@@ -1484,7 +1484,10 @@ fn corpus_invocation_and_config_exit_classes() {
     assert_eq!(code, Some(USAGE), "{rows:?}");
     assert_eq!(rows[0]["type"], "error");
     // A non-matching filter, and a suite-only option on a single input.
-    let (code, _) = corpus_exit(&["--target", "interpreter", "--filter", "zzz"], suite.path());
+    let (code, _) = corpus_exit(
+        &["--target", "interpreter", "--filter", "zzz"],
+        suite.path(),
+    );
     assert_eq!(code, Some(USAGE));
     let (code, _) = corpus_exit(&["--filter", "alpha"], &smoke_case());
     assert_eq!(code, Some(USAGE));
@@ -1938,6 +1941,7 @@ fn corpus_on(input: &std::path::Path, source: &str, extra: &[&str]) -> std::proc
         .expect("run corpus file")
 }
 
+#[cfg(feature = "interpreter")]
 #[test]
 fn corpus_runs_a_test_section_on_the_runner_and_judges_it_beside_the_program() {
     let temp = tempfile::tempdir().expect("temporary input directory");
@@ -2081,7 +2085,9 @@ fn corpus_judges_a_test_only_case_by_its_tests_on_the_runner_alone() {
             "+++ faber test\ntest \"arith\" {\n    assert 2 + 2 ≡ 4\n}\n",
             &["--target", "clif-jit"],
         );
-        assert_eq!(records(&clif.stdout)[0]["status"], "not-applicable");
+        let row = &records(&clif.stdout)[0];
+        assert_eq!(row["status"], "pass", "{row}");
+        assert_eq!(row["tests"]["passed"], 1, "{row}");
     }
 }
 

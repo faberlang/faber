@@ -866,15 +866,23 @@ fn single_file_spec(
     })
 }
 
-/// The reject-oracle tokens of a single-file header's top-level `diagnostics` key: the same
-/// `["CODE:issue", ...]` oracle the corpus reject exempla carry and `scripta/grammar-reject-harness`
-/// enforces (operator decision 2026-11-04). Storage is canonical — the wrapped and dotted shapes
-/// the retired sidecars wrote are refused here rather than normalized — and duplicate tokens are
-/// collapsed in first-seen order; `Err` names the file-level problem for the caller to prefix with
-/// the case id.
+/// The reject-oracle tokens a single-file header declares: the `["CODE:issue", ...]`
+/// `diagnostics` key the corpus reject exempla carry and `scripta/grammar-reject-harness`
+/// enforces, or the singular `diagnostic` key a reject exemplum uses to name its intended
+/// refusal. Both are the case's own declaration, so either yields the same oracle. Storage is
+/// canonical — the wrapped and dotted shapes the retired sidecars wrote are refused here rather
+/// than normalized — and duplicate tokens are collapsed in first-seen order; `Err` names the
+/// file-level problem for the caller to prefix with the case id.
 fn header_diagnostics(table: &toml::Table) -> Result<Vec<String>, String> {
+    let mut tokens = Vec::new();
+    if let Some(value) = table.get("diagnostic") {
+        let text = value
+            .as_str()
+            .ok_or_else(|| format!("diagnostic must be a \"CODE:issue\" token, got {value}"))?;
+        push_diagnostic_token(&mut tokens, text, "diagnostic")?;
+    }
     let Some(value) = table.get("diagnostics") else {
-        return Ok(Vec::new());
+        return Ok(tokens);
     };
     let raw = value.as_array().ok_or_else(|| {
         "diagnostics must be a non-empty list of \"CODE:issue\" tokens".to_owned()
@@ -882,39 +890,43 @@ fn header_diagnostics(table: &toml::Table) -> Result<Vec<String>, String> {
     if raw.is_empty() {
         return Err("diagnostics must be a non-empty list of \"CODE:issue\" tokens".to_owned());
     }
-    let mut tokens = Vec::new();
     for entry in raw {
         let text = entry
             .as_str()
             .ok_or_else(|| format!("diagnostics entries must be strings, got {entry}"))?;
-        // `CODE` is uppercase letters with optional digits (SEM010, PARSE001, CODEGEN001…),
-        // and the issue is the identifier after the colon; anything else — including the
-        // sidecar wrappers `error[…]` and the dotted `CODE.issue` — is refused so the key
-        // stores one canonical shape.
-        let Some((code, issue)) = text.split_once(':') else {
-            return Err(format!(
-                "diagnostics entries must be \"CODE:issue\" tokens, got {text:?}"
-            ));
-        };
-        let shaped = !code.is_empty()
-            && code
-                .bytes()
-                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
-            && code.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
-            && !issue.is_empty()
-            && issue
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.');
-        if !shaped {
-            return Err(format!(
-                "diagnostics entries must be \"CODE:issue\" tokens, got {text:?}"
-            ));
-        }
-        if !tokens.iter().any(|token| token == text) {
-            tokens.push(text.to_owned());
-        }
+        push_diagnostic_token(&mut tokens, text, "diagnostics entries")?;
     }
     Ok(tokens)
+}
+
+/// Validate one canonical `CODE:issue` token and append it unless already present.
+fn push_diagnostic_token(tokens: &mut Vec<String>, text: &str, what: &str) -> Result<(), String> {
+    // `CODE` is uppercase letters with optional digits (SEM010, PARSE001, CODEGEN001…), and the
+    // issue is the identifier after the colon; anything else — including the sidecar wrappers
+    // `error[…]` and the dotted `CODE.issue` — is refused so the key stores one canonical shape.
+    let Some((code, issue)) = text.split_once(':') else {
+        return Err(format!(
+            "{what} must be \"CODE:issue\" tokens, got {text:?}"
+        ));
+    };
+    let shaped = !code.is_empty()
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        && code.bytes().next().is_some_and(|b| b.is_ascii_uppercase())
+        && !issue.is_empty()
+        && issue
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.');
+    if !shaped {
+        return Err(format!(
+            "{what} must be \"CODE:issue\" tokens, got {text:?}"
+        ));
+    }
+    if !tokens.iter().any(|token| token == text) {
+        tokens.push(text.to_owned());
+    }
+    Ok(())
 }
 
 /// Read `corpus.toml` at an absolute suite `root`, discover every case for `target`, and resolve
@@ -2227,12 +2239,21 @@ fn named_capability_refusal(diagnostics: &str) -> Option<String> {
             let Some((code, issue)) = token.trim_end_matches(':').split_once(':') else {
                 return false;
             };
-            matches!((code, issue), ("ENGINE001" | "ENGINE002", "refused"))
-                || (matches!(code, "CODEGEN001" | "CODEGEN002")
-                    && (issue.ends_with("_target_unsupported")
-                        || issue.ends_with("_unsupported_on_target")
-                        || issue == "leaf_unsupported_on_target"
-                        || issue == "cli_codegen_rust_only"))
+            matches!(
+                (code, issue),
+                ("ENGINE001" | "ENGINE002", "refused")
+                    | (
+                        "SEM017",
+                        "import_target_bound" | "nondum_function_for_target"
+                    )
+                    | ("PKG001", "E_DEVICE_UNSUPPORTED")
+            ) || (matches!(code, "CODEGEN001" | "CODEGEN002")
+                && (issue.ends_with("_target_unsupported")
+                    || issue.ends_with("_unsupported_on_target")
+                    || issue == "leaf_unsupported_on_target"
+                    || issue == "cli_codegen_rust_only"
+                    || issue == "clif-subset"
+                    || issue == "clif-policy"))
         })
         .map(|token| token.trim_end_matches(':').to_owned())
 }
