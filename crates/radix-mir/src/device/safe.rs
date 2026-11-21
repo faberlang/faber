@@ -1243,7 +1243,15 @@ impl MirVisitor for DeviceSafeClassifier<'_> {
                                 | MirLiftOp::Neg
                                 | MirLiftOp::Div
                                 | MirLiftOp::TrueDiv
+                                | MirLiftOp::Lt
                                 | MirLiftOp::Gt
+                                | MirLiftOp::LtEq
+                                | MirLiftOp::GtEq
+                                | MirLiftOp::Eq
+                                | MirLiftOp::NotEq
+                                | MirLiftOp::And
+                                | MirLiftOp::Or
+                                | MirLiftOp::Not
                                 | MirLiftOp::Select,
                             ),
                         ..
