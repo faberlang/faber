@@ -1645,8 +1645,14 @@ on the CPU device",
         .map_err(|message| vec![mir_diag(input, message)])?;
         // A kernel the image left to KIR (no body in the artifact) that this
         // device does not launch through KIR is refused by name: there is no
-        // older body to run.
-        super::device::refuse_unlaunched_kir_owned(&mut kir_units, &units, &kir_owned);
+        // older body to run. A CUDA image owns every kernel, and the session refuses each one
+        // KIR printed no class program for, with the reason its old-path row carries.
+        if !matches!(
+            backend,
+            super::device::DeviceImageBackend::Cuda | super::device::DeviceImageBackend::CudaSpanned
+        ) {
+            super::device::refuse_unlaunched_kir_owned(&mut kir_units, &units, &kir_owned);
+        }
         (kir_units.modules, kir_units.isolated) = sink.finish();
         Some(kir_units)
     } else {
@@ -1727,14 +1733,17 @@ on the CPU device",
         dispatcher.borrow().module_compile_timing();
     let module_compile_ns = elapsed_nanoseconds(dispatcher_start.elapsed())
         .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
-    // Metal launches only through KIR: a reachable kernel it cannot launch refuses the run here,
-    // before any launch, rather than at its first call.
+    // Metal and CUDA launch only through KIR: a reachable kernel they cannot launch refuses the
+    // run here, before any launch, rather than at its first call.
     if matches!(
         backend,
-        super::device::DeviceImageBackend::Metal | super::device::DeviceImageBackend::MetalSpanned
+        super::device::DeviceImageBackend::Metal
+            | super::device::DeviceImageBackend::MetalSpanned
+            | super::device::DeviceImageBackend::Cuda
+            | super::device::DeviceImageBackend::CudaSpanned
     ) {
         let refused = dispatcher.borrow().refused_kernels().clone();
-        let diagnostics = metal_kernel_refusals(input, lowered, validated, interner, &refused);
+        let diagnostics = kir_only_kernel_refusals(input, lowered, validated, interner, &refused);
         if !diagnostics.is_empty() {
             return Err(diagnostics);
         }
@@ -1776,7 +1785,7 @@ on the CPU device",
     })
 }
 
-/// The admission refusal of every reachable kernel a Metal session cannot launch, each naming
+/// The admission refusal of every reachable kernel a Metal or CUDA session cannot launch, each naming
 /// the kernel and carrying the reason its call would fail with (exit 69, unavailable).
 ///
 /// A kernel the entry cannot reach does not refuse the run: reachability follows the host call
@@ -1784,7 +1793,7 @@ on the CPU device",
 /// kernel counts as reaching it. Without the `mir-clif` call-graph walk every refused kernel
 /// counts.
 #[cfg(all(feature = "run", feature = "device-runtime"))]
-fn metal_kernel_refusals(
+fn kir_only_kernel_refusals(
     input: &Path,
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
     validated: &radix::module::mir::ValidatedMir<'_>,
