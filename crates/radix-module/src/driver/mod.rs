@@ -56,7 +56,8 @@ mod target_policy;
 // paths keep resolving.
 #[cfg(feature = "device")]
 mod air_backward;
-/// The retired Metal text lane's emitter, read by its own tests and the `test-support` harness.
+/// The retired Metal text lane's emitter, read by its own and the export seam's tests and the
+/// `test-support` harness.
 #[cfg(all(feature = "mir-metal", any(test, feature = "test-support")))]
 #[path = "metal_text_probe_test.rs"]
 pub(crate) mod metal_text_probe;

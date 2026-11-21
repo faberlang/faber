@@ -17,6 +17,24 @@ use super::{
 use crate::codegen::Target;
 use crate::diagnostics::{Diagnostic, DiagnosticArg, Severity};
 
+/// The old emitter's text and reflection for one validated program.
+///
+/// The export seam's tests reach the emitter through this helper so that no
+/// production module names or calls it.
+pub(crate) fn emit_metal_text_probe(
+    roles_by_def: &handroll::FxHashMap<crate::hir::DefId, crate::mir::MirDeviceRole>,
+    metadata: &crate::mir::MirDeviceFunctionMetadataMap,
+    validated: &crate::mir::ValidatedMir<'_>,
+    interner: &crate::lexer::Interner,
+) -> Result<crate::mir::MirMetalTextProbeOutput, crate::mir::MirMetalTextProbeError> {
+    radix_mir_metal::emit_metal_text_probe_with_reflection_and_function_metadata(
+        roles_by_def,
+        metadata,
+        validated,
+        interner,
+    )
+}
+
 /// Compile one source unit the way the retired Metal text lane did and keep the result carrier.
 ///
 /// This mirrors [`super::compile`] through qualification and the lane's own target gates, so a

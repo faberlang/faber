@@ -58,6 +58,9 @@ pub mod cli;
 pub mod cli_descriptor;
 /// Analyzed-HIR output dispatch, target adapters, and shared rejection gates.
 pub mod codegen;
+/// The retired Metal source export and its sidecars, compiled only for its own tests.
+#[cfg(all(feature = "mir-metal", test))]
+pub mod device_export;
 /// Diagnostic transport, phase conversion, catalog access, and rendering.
 pub mod diagnostics;
 /// Module analysis, qualification, warning policy, and target-output orchestration.
