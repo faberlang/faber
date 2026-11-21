@@ -58,10 +58,12 @@
 //! `u64` cells and scalar parameters (the carrier is a signed 64-bit word),
 //! vector buffer elements and vector scalar parameters, packed elements, shared and
 //! private arrays, barriers, atomics, fences, folds other than the serial
-//! float ones below, scans, matrix fragments, subgroup operations, `Erf`, `toward_zero` conversions to a
+//! float ones below, scans, matrix fragments, subgroup operations other than the
+//! subgroup fold (the subgroup is one lane), `Erf`, `toward_zero` conversions to a
 //! float, conversions to `bf16` as a value (a store narrows it), a store of
-//! `f64` into a `bf16` cell, a fault `detail`, raw-bits conversions, an
-//! integer `Dot`, and launches with more than one dimension.
+//! `f64` into a `bf16` cell, the detail of a recoverable fault (a fatal fault's
+//! detail, the offending index, is dropped: its status names the reason and the lane),
+//! raw-bits conversions, an integer `Dot`, and launches with more than one dimension.
 //!
 //! # Folds
 //!
