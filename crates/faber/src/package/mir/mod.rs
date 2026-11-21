@@ -1442,12 +1442,21 @@ manifest) to run these kernels natively on the CPU device"
         } else {
             reasons
         };
+        // Kernels that were offered and each refused are an unsupported-kernel refusal, named by
+        // its reasons. Only an image that was offered nothing, and so has no reason to name, is
+        // reported as no kernel admitted. A GPU's width refusal keeps its own code, which its
+        // `--device cpu` advice belongs to.
+        let code = if omitted.is_empty() || gpu_refused_widths {
+            "E_DEVICE_NONE_ADMITTED"
+        } else {
+            "E_DEVICE_UNSUPPORTED"
+        };
         let mut diagnostic = mir_issue_diag(
             input,
-            "E_DEVICE_NONE_ADMITTED",
+            code,
             format!("no kernel of this package lowers to the device: {detail}"),
         )
-        .with_arg("code", "E_DEVICE_NONE_ADMITTED".to_owned())
+        .with_arg("code", code.to_owned())
         .with_arg("detail", detail.clone());
         if gpu_refused_widths {
             diagnostic = diagnostic.with_help(
@@ -1528,6 +1537,7 @@ on the CPU device",
                 .finish_cpu(&kir_units.units)
                 .map_err(|message| vec![mir_diag(input, message)])?;
             kir_units.modules = modules;
+            kir_units.cpu_image = Some(std::sync::Arc::clone(cpu));
             cpu.install_kir(table)
                 .map_err(|message| vec![mir_diag(input, message)])?;
             cpu_kir_units = Some(kir_units);
@@ -1706,7 +1716,8 @@ on the CPU device",
     if let Some(units) = cpu_kir_units {
         dispatcher.borrow_mut().set_kir_units(units);
     }
-    // The KIR modules compile in `set_kir_units`, so the compile timing is read after it.
+    // KIR class modules compile at their first selection, so this clock covers the artifact
+    // module (when the image has one) and the dispatcher's construction, not those modules.
     let (metal_library_compile_ns, metal_pipeline_compile_ns) =
         dispatcher.borrow().module_compile_timing();
     let module_compile_ns = elapsed_nanoseconds(dispatcher_start.elapsed())

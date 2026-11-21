@@ -6,7 +6,9 @@
 //!   arithmetic status. Raw bits are the masked bit pattern;
 //! * `f32` and `f64`: one native float;
 //! * `bool`: one `i8` holding 0 or 1;
-//! * a vector: one carrier per lane;
+//! * a vector: four `f32` lanes travel packed in one `f32x4` value (a
+//!   four-wide access is one vector load or store and an `Fma` is one vector
+//!   fused multiply-add); every other vector is one carrier per lane;
 //! * a record or `Decimal128`: one pointer to its bytes (a snapshot cell, an
 //!   argument, or a stack slot).
 
@@ -14,7 +16,7 @@ use super::impossible;
 use cranelift_codegen::ir::{Value, types};
 use radix_kir::printer::PrintError;
 use radix_kir::semantics::{bits_width, integer_range};
-use radix_kir::types::{ScalarType, Type};
+use radix_kir::types::{ScalarType, Type, VectorWidth};
 
 /// A KIR value and its carriers.
 #[derive(Clone, Debug)]
@@ -66,6 +68,19 @@ pub(super) fn is_u64(ty: ScalarType) -> bool {
     ty == ScalarType::U64
 }
 
+/// Whether a vector value travels in one Cranelift `f32x4` value rather than
+/// one carrier per lane: four `f32` lanes, the shape a wide `f32` access loads
+/// and a four-lane `Fma` fuses.
+pub(super) fn is_packed_vector(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Vector {
+            elem: ScalarType::F32,
+            width: VectorWidth::W4,
+        }
+    )
+}
+
 pub(super) fn is_bits(ty: ScalarType) -> bool {
     bits_width(ty).is_some()
 }
@@ -86,6 +101,7 @@ pub(super) fn scalar_carrier(ty: ScalarType) -> Result<types::Type, PrintError> 
 pub(super) fn carriers(ty: &Type) -> Result<Vec<types::Type>, PrintError> {
     match ty {
         Type::Scalar(scalar) => Ok(vec![scalar_carrier(*scalar)?]),
+        Type::Vector { .. } if is_packed_vector(ty) => Ok(vec![types::F32X4]),
         Type::Vector { elem, width } => Ok(vec![scalar_carrier(*elem)?; width.lanes() as usize]),
         Type::Record(_) | Type::Decimal128 => Ok(vec![types::I64]),
     }

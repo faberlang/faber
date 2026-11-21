@@ -27,6 +27,7 @@
 //! `mod.rs`; `LocalWorker` is the in-process entry point used by `local.rs`.
 
 use super::config::{ClusterWorkerConfig, executable_digest};
+use super::partition_table::PartitionTable;
 use crate::package::device::cpu_engine::{CpuImage, CpuLaneEngine};
 use radix_device_cluster as wire;
 use radix_device_core::backend::DeviceClass;
@@ -236,8 +237,8 @@ struct WorkerState {
     entry_completed: BTreeMap<(u32, String), (u64, u64)>,
     /// Session-local CPU image resolver shared by all private runtimes.
     engine: Arc<CpuLaneEngine>,
-    /// Idle/available runtimes only; executing tasks temporarily own their partition's runtime.
-    runtimes: BTreeMap<u32, Box<dyn DeviceRuntime>>,
+    /// Explicit partition runtime checkout/checkin and deferred-release table.
+    runtimes: PartitionTable<Box<dyn DeviceRuntime>, DeviceHandle>,
     /// Identity-, generation-, count-, range-, and total-byte-budget-checked remote allocations.
     resources: ResourceTable<Allocation>,
     /// Artifact IDs reserved for incomplete uploads, disjoint from `prepared` on success paths.
@@ -353,7 +354,7 @@ impl WorkerState {
     fn new(config: ClusterWorkerConfig) -> Result<Self, String> {
         config.validate()?;
         let engine = Arc::new(CpuLaneEngine::default());
-        let mut runtimes = BTreeMap::new();
+        let mut runtimes = PartitionTable::default();
         for partition in &config.partitions {
             let threads = NonZeroUsize::new(
                 usize::try_from(partition.threads).map_err(|_| "worker thread count overflows")?,
@@ -371,7 +372,7 @@ impl WorkerState {
                     NonZeroU32::new(partition.threads),
                 )
                 .map_err(|error| format!("worker CPU admission: {error:?}"))?;
-            runtimes.insert(partition.id, opened.runtime);
+            runtimes.insert_idle(partition.id, opened.runtime);
         }
         let budget = config
             .partitions
@@ -448,7 +449,7 @@ impl WorkerState {
     /// zero; retired nonzero IDs no longer satisfy dependencies, even if they once completed.
     fn retire_completed(&mut self, through: CompletionId) -> Result<(), String> {
         if through < self.retired_through
-            || self.runtimes.len() != self.config.partitions.len()
+            || !self.runtimes.all_idle()
             || !self.peer_uploads.is_empty()
             || !self.leased.is_empty()
             || self.inflight_snapshot_bytes != 0
@@ -481,7 +482,7 @@ impl WorkerState {
     /// Borrow an available private runtime; unknown and currently checked-out IDs both fail.
     fn runtime(&mut self, partition: u32) -> Result<&mut Box<dyn DeviceRuntime>, String> {
         self.runtimes
-            .get_mut(&partition)
+            .get_idle_mut(partition)
             .ok_or_else(|| "unknown private partition".to_owned())
     }
     /// Resolve an opaque handle and nonzero byte range through the resource table.
@@ -605,9 +606,9 @@ impl WorkerState {
         self.engine.install(&image);
         let source = ModuleSource::new(image.artifact(), entries.clone());
         let mut modules = BTreeMap::new();
-        for (partition, runtime) in &mut self.runtimes {
+        for (partition, runtime) in self.runtimes.iter_idle_mut() {
             modules.insert(
-                *partition,
+                partition,
                 runtime
                     .compile(&source)
                     .map_err(|error| format!("worker CPU compile: {error:?}"))?,
@@ -707,7 +708,7 @@ impl WorkerState {
         launch.window.validate().map_err(WorkerError::from)?;
         let runtime = self
             .runtimes
-            .remove(&launch.partition)
+            .checkout(launch.partition)
             .ok_or("private partition is busy")?;
         Ok(LaunchTask {
             launch: launch.clone(),
@@ -784,7 +785,7 @@ impl WorkerState {
             .collect();
         stats.resource_bytes = self.resources.used_bytes();
         for partition in &self.config.partitions {
-            if let Some(runtime) = self.runtimes.get(&partition.id) {
+            if let Some(runtime) = self.runtimes.get_idle(partition.id) {
                 let native = runtime.stats();
                 stats.command_submit_count = stats
                     .command_submit_count
@@ -878,17 +879,18 @@ impl WorkerState {
 
     /// Make resource lookup terminal and drop uploads/prepared image owners.
     ///
-    /// Cancels the resource table and attempts native release only for runtimes currently
-    /// present in shared state; release errors are logged to stderr. Does not wait for
-    /// checked-out launch tasks or clear their completion/lease history. Repeating cleanup
-    /// is safe because cancelled allocations are removed from the table on the first call.
+    /// Cancels the resource table and releases every native allocation immediately
+    /// on idle runtimes, or queues it on any checked-out partition slot so it is
+    /// released as soon as that runtime checks back in. Repeating cleanup is safe
+    /// because cancelled allocations are removed from the table on the first call.
     fn close(&mut self) {
         for allocation in self.resources.cancel() {
-            if let Some(runtime) = self.runtimes.get_mut(&allocation.partition) {
-                if let Err(error) = runtime.release(allocation.native) {
-                    eprintln!("worker cleanup: {error:?}");
-                }
-            }
+            self.runtimes
+                .release_or_defer(allocation.partition, allocation.native, |runtime, native| {
+                    if let Err(error) = runtime.release(native) {
+                        eprintln!("worker cleanup: {error:?}");
+                    }
+                });
         }
         self.uploads.clear();
         self.prepared.clear();
@@ -973,7 +975,7 @@ fn dispatch(
             }
             let runtime = state
                 .runtimes
-                .get_mut(&partition)
+                .get_idle_mut(partition)
                 .ok_or("unknown private partition")?;
             let mut native_error = None;
             // Admission must precede native allocation: invalid identities or exhausted table
@@ -1305,7 +1307,15 @@ fn execute_batch(
                     Ok(task) => tasks.push((index, task)),
                     Err(message) => {
                         for (_, task) in tasks {
-                            locked.runtimes.insert(task.launch.partition, task.runtime);
+                            locked.runtimes.checkin(
+                                task.launch.partition,
+                                task.runtime,
+                                |runtime, native| {
+                                    if let Err(error) = runtime.release(native) {
+                                        eprintln!("worker cleanup: {error:?}");
+                                    }
+                                },
+                            );
                         }
                         return Err(BatchFailure {
                             logical_call: Some(launch.logical_call),
@@ -1336,20 +1346,33 @@ fn execute_batch(
                 .collect::<Vec<_>>()
         });
         let mut returned = Vec::new();
+        let mut join_failed = false;
         let mut locked = state.lock().unwrap_or_else(PoisonError::into_inner);
         for outcome in outcomes {
-            let (index, task, result) = outcome.map_err(|_| BatchFailure {
-                logical_call: None,
-                error: WorkerError::message("private executor thread failed"),
-            })?;
+            let Ok((index, task, result)) = outcome else {
+                join_failed = true;
+                continue;
+            };
             let LaunchTask {
                 launch,
                 entry,
                 runtime,
                 ..
             } = task;
-            locked.runtimes.insert(launch.partition, runtime);
+            locked
+                .runtimes
+                .checkin(launch.partition, runtime, |runtime, native| {
+                    if let Err(error) = runtime.release(native) {
+                        eprintln!("worker cleanup: {error:?}");
+                    }
+                });
             returned.push((index, launch, entry, result));
+        }
+        if join_failed {
+            return Err(BatchFailure {
+                logical_call: None,
+                error: WorkerError::message("private executor thread failed"),
+            });
         }
         // Reinsert every normally returned runtime before a failed result can stop commit.
         // Within this wave, publish versions/counters in submission order, not finish order.
@@ -1812,26 +1835,22 @@ fn dispatch_ready(
                 .map(|allocation| allocation.partition)
         };
         let ready = match &message {
-            Message::Allocate { partition, .. } => locked.runtimes.contains_key(partition),
+            Message::Allocate { partition, .. } => locked.runtimes.is_idle(*partition),
             Message::Write { handle, .. }
             | Message::Read { handle, .. }
-            | Message::ReduceI32 { handle, .. } => {
-                locked.runtimes.contains_key(&partition(*handle)?)
-            }
+            | Message::ReduceI32 { handle, .. } => locked.runtimes.is_idle(partition(*handle)?),
             Message::Release { handle } => {
-                partition(*handle).map_or(true, |id| locked.runtimes.contains_key(&id))
+                partition(*handle).map_or(true, |id| locked.runtimes.is_idle(id))
             }
             Message::PeerChunk { destination, .. } => {
-                locked.runtimes.contains_key(&partition(*destination)?)
+                locked.runtimes.is_idle(partition(*destination)?)
             }
             Message::Transfer(transfer) => {
-                locked.runtimes.contains_key(&partition(transfer.source)?)
-                    && locked
-                        .runtimes
-                        .contains_key(&partition(transfer.destination)?)
+                locked.runtimes.is_idle(partition(transfer.source)?)
+                    && locked.runtimes.is_idle(partition(transfer.destination)?)
             }
             Message::Inspect | Message::Prepare(_) | Message::ArtifactChunk { .. } => {
-                locked.runtimes.len() == locked.config.partitions.len()
+                locked.runtimes.all_idle()
             }
             _ => true,
         };

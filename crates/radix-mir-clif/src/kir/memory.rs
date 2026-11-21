@@ -3,8 +3,8 @@
 
 use super::lane::{Cell, Lane, Row};
 use super::numeric::cell_float;
+use super::values::{Val, is_bits, is_integer, is_packed_vector, scalar_carrier};
 use super::{impossible, internal, not_yet};
-use super::values::{Val, is_bits, is_integer, scalar_carrier};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{
     InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, Value, types,
@@ -79,6 +79,23 @@ impl Lane<'_, '_> {
         Ok((address, row.cell))
     }
 
+    /// A vector value from its scalar lanes: packed into one `f32x4` when the
+    /// type is packed, one carrier per lane otherwise.
+    pub(super) fn from_lanes(&mut self, ty: Type, lanes: Vec<Value>) -> Val {
+        if !is_packed_vector(&ty) {
+            return Val { ty, parts: lanes };
+        }
+        let mut packed = self.b.ins().splat(types::F32X4, lanes[0]);
+        for (index, lane) in lanes.iter().enumerate().skip(1) {
+            let at = u8::try_from(index).expect("a lane index below four");
+            packed = self.b.ins().insertlane(packed, *lane, at);
+        }
+        Val {
+            ty,
+            parts: vec![packed],
+        }
+    }
+
     /// `Load { from, width }`.
     pub fn load_place(&mut self, from: &Place, width: AccessWidth) -> Result<Val, PrintError> {
         let (address, cell) = self.cell_address(from, width, false)?;
@@ -96,8 +113,28 @@ impl Lane<'_, '_> {
                 if width == AccessWidth::W1 {
                     return Ok(self.load_scalar(scalar, address));
                 }
-                let mut parts = Vec::new();
                 let lane_ty = widened_load_type(scalar);
+                let ty = Type::Vector {
+                    elem: lane_ty,
+                    width: if width == AccessWidth::W2 {
+                        VectorWidth::W2
+                    } else {
+                        VectorWidth::W4
+                    },
+                };
+                if scalar == ScalarType::F32 && is_packed_vector(&ty) {
+                    // One four-wide access: the bounds check above covers all
+                    // four cells, and an unaligned vector load is allowed.
+                    let value = self
+                        .b
+                        .ins()
+                        .load(types::F32X4, MemFlagsData::new(), address, 0);
+                    return Ok(Val {
+                        ty,
+                        parts: vec![value],
+                    });
+                }
+                let mut parts = Vec::new();
                 for lane in 0..width.lanes() {
                     let offset = i32::try_from(lane * scalar.size_bytes())
                         // target: a Cranelift memory offset is a 32-bit signed immediate
@@ -105,17 +142,7 @@ impl Lane<'_, '_> {
                     let at = self.b.ins().iadd_imm_s(address, i64::from(offset));
                     parts.push(self.load_scalar(scalar, at).one());
                 }
-                Ok(Val {
-                    ty: Type::Vector {
-                        elem: lane_ty,
-                        width: if width == AccessWidth::W2 {
-                            VectorWidth::W2
-                        } else {
-                            VectorWidth::W4
-                        },
-                    },
-                    parts,
-                })
+                Ok(self.from_lanes(ty, parts))
             }
         }
     }
@@ -202,16 +229,26 @@ impl Lane<'_, '_> {
                 Ok(())
             }
             Cell::Scalar(scalar) => {
+                if width == AccessWidth::W4
+                    && scalar == ScalarType::F32
+                    && policy == StorePolicy::Plain
+                    && is_packed_vector(&value.ty)
+                {
+                    // One four-wide access: the bounds check above covers all
+                    // four cells, and an unaligned vector store is allowed.
+                    self.b
+                        .ins()
+                        .store(MemFlagsData::new(), value.one(), address, 0);
+                    return Ok(());
+                }
                 for lane in 0..width.lanes() {
                     let part = if width == AccessWidth::W1 {
                         value.clone()
                     } else {
-                        let Type::Vector { elem, .. } = &value.ty else {
-                            return Err(internal(
-                                "a wide store of a value that is not a vector",
-                            ));
-                        };
-                        Val::scalar(*elem, value.parts[lane as usize])
+                        self.vector_lane(
+                            &value,
+                            u8::try_from(lane).expect("a lane index below four"),
+                        )?
                     };
                     let offset = i32::try_from(lane * scalar.size_bytes())
                         // target: a Cranelift memory offset is a 32-bit signed immediate

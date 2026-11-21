@@ -84,8 +84,7 @@ fn private_runtime_coheres_only_missing_halos_and_gathers_owned_ranges() {
         .materialize(handle.id, 4, 12, true, 1, false)
         .expect("three private windows");
     let physical = runtime.buffers[&handle.id]
-        .distributed
-        .as_ref()
+        .distributed()
         .expect("distributed")
         .physical
         .clone();
@@ -114,7 +113,7 @@ fn private_runtime_coheres_only_missing_halos_and_gathers_owned_ranges() {
             .expect("owned producer");
     }
     let mut buffer = runtime.buffers.remove(&handle.id).expect("buffer");
-    let distributed = buffer.distributed.as_mut().expect("distributed");
+    let distributed = buffer.distributed_mut().expect("distributed");
     distributed.version = 1;
     for physical in &mut distributed.physical {
         physical.version = 1;
@@ -211,8 +210,7 @@ fn private_fault_arena_keeps_unused_bytes_at_their_own_versions() {
         .expect("private replicas");
     // Reproduce a kernel stamping only its active record in a much larger arena.
     let physical = runtime.buffers[&arena.id]
-        .distributed
-        .as_ref()
+        .distributed()
         .expect("replicas")
         .physical
         .clone();
@@ -226,8 +224,7 @@ fn private_fault_arena_keeps_unused_bytes_at_their_own_versions() {
             .buffers
             .get_mut(&arena.id)
             .expect("arena")
-            .distributed
-            .as_mut()
+            .distributed_mut()
             .expect("replicas");
         distributed.version = 1;
         for physical in &mut distributed.physical {
@@ -265,8 +262,7 @@ fn private_fault_arena_keeps_unused_bytes_at_their_own_versions() {
             .buffers
             .get_mut(&arena.id)
             .expect("arena")
-            .distributed
-            .as_mut()
+            .distributed_mut()
             .expect("replicas");
         distributed.version = 3;
         for physical in &mut distributed.physical {
@@ -286,8 +282,7 @@ fn private_fault_arena_keeps_unused_bytes_at_their_own_versions() {
         .write(arena.clone(), 0, &[0; 32])
         .expect("clear the used prefix without reading unused capacity");
     let distributed = runtime.buffers[&arena.id]
-        .distributed
-        .as_ref()
+        .distributed()
         .expect("replicas");
     for physical in &distributed.physical {
         assert_eq!(physical.version_for(0..32).expect("cleared prefix"), 4);
@@ -314,8 +309,7 @@ fn private_runtime_retires_only_at_an_acknowledged_ready_barrier() {
     assert_eq!(runtime.retired_through, 1024);
     assert!(
         runtime.buffers[&source.id]
-            .distributed
-            .as_ref()
+            .distributed()
             .expect("distributed")
             .physical
             .iter()

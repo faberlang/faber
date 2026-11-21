@@ -1039,6 +1039,62 @@ fn a_header_reject_oracle_also_pins_an_optional_rendered_stderr_reason() {
 }
 
 #[test]
+fn a_package_envelope_capability_issue_is_a_named_refusal() {
+    for issue in ["leaf_unsupported_on_target", "clif-subset"] {
+        let diagnostics = format!(
+            "error[PKG001:{issue}] codegen /p/main.fab\nmessage: code generation failed: declined\n"
+        );
+        let (status, reason) = super::judge_compile_failure(&case(&[]), &diagnostics);
+        assert_eq!(status, "refused", "{issue}");
+        assert!(
+            reason
+                .as_deref()
+                .is_some_and(|reason| reason.starts_with(&format!("PKG001:{issue}"))),
+            "{issue}"
+        );
+    }
+    // A package failure that names no capability stays an unexplained failure.
+    let (status, _) = super::judge_compile_failure(
+        &case(&[]),
+        "error[PKG001:unknown_library_module] tool /p/main.fab\nmessage: unknown module\n",
+    );
+    assert_eq!(status, "fail");
+}
+
+#[test]
+fn a_compile_time_rejection_matching_the_case_oracle_passes() {
+    let mut reject = case(&[]);
+    reject.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: true,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: Some("itera_lockstep_length_mismatch".to_owned()),
+        check_only: false,
+    });
+    let diagnostics = "error[SEM010:itera_lockstep_length_mismatch] analysis /p/main.fab\nmessage: lockstep sources have different lengths\n";
+    let (status, reason) = super::judge_compile_failure(&reject, diagnostics);
+    assert_eq!(status, "pass");
+    assert!(
+        reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("itera_lockstep_length_mismatch")),
+        "{reason:?}"
+    );
+
+    // A missing fragment or a clean-exit oracle still fails: the case must declare the rejection.
+    let other = "error[SEM010:different] analysis /p/main.fab\n";
+    assert_eq!(super::judge_compile_failure(&reject, other).0, "fail");
+    let mut passing = reject;
+    passing.expect.as_mut().expect("expectation").exit_nonzero = false;
+    assert_eq!(
+        super::judge_compile_failure(&passing, diagnostics).0,
+        "fail"
+    );
+}
+
+#[test]
 fn a_suite_cases_dir_may_point_outside_the_suite_directory() {
     let dir = tempfile::tempdir().expect("tempdir");
     let container = dir.path().join("container").join("borrow-alias");

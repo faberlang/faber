@@ -137,26 +137,6 @@ pub fn result_ends_as_output(
     }
 }
 
-/// Whether `place` is unprojected and has zero or one syntactic destination write.
-///
-/// Counts writes in all blocks, including call results and both `TryCall` destinations.
-/// Writes through projections disqualify the base; parameter initialization and writes through
-/// other aliases are not counted. A true result does not prove the place was ever defined.
-///
-/// A backend that moves a "this result was already written to the output" mark
-/// along a forward (`s ← temp`) needs this much of [`result_returned_as`]'s proof
-/// when the chain ends somewhere other than a return (a write into the output
-/// parameter): a target written again (`s ← s / n`, `s ← 1.0`) holds another
-/// value, and marking it would skip the store of that value.
-///
-/// # Panics
-/// May panic with overflow checks enabled when the sum of projected-write sentinel weights
-/// overflows `usize`. This query does not use checked or saturating write-count arithmetic.
-#[must_use]
-pub fn written_at_most_once(function: &MirFunction, place: &MirPlace) -> bool {
-    place.projections.is_empty() && write_count(function, &place.base) <= 1
-}
-
 /// Follow a recipe result along plain forwards. `Some((end, returned))` means the syntactic
 /// read/write checks succeeded; `returned` distinguishes a plain return from an unused end.
 /// A return and a forward at the same base are competing consumers and therefore refused.

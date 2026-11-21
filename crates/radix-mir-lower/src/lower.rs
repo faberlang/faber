@@ -1607,6 +1607,8 @@ struct CallableLoweringConfig<'input> {
     error_ty: Option<MirType>,
     parent_function_id: MirFunctionId,
     device_role: Option<MirDeviceRole>,
+    /// Whether the callable is a public kernel entry: one the host can launch as a grid.
+    public_entry: bool,
     target: CallableLoweringTarget<'input>,
     def_id: DefId,
 }
@@ -1905,7 +1907,14 @@ impl<'a> MirLowerer<'a> {
             lane_domain_local,
         } = self.lower_callable_body(
             body_ctx,
-            &CallableLoweringConfig { error_ty, parent_function_id, device_role, target, def_id },
+            &CallableLoweringConfig {
+                error_ty,
+                parent_function_id,
+                device_role,
+                public_entry: is_public_entry(annotations, self.interner),
+                target,
+                def_id,
+            },
         );
         self.errors.extend(errors);
         self.closure_environments.extend(closure_environments);
@@ -2048,7 +2057,7 @@ impl<'a> MirLowerer<'a> {
                 }
                 if let Some(body) = function.body.as_ref() {
                     let errors_before = builder.errors.len();
-                    builder.prepare_lane_region(body);
+                    builder.prepare_lane_region(body, config.public_entry && function.err_ty.is_none());
                     lane_form_failed = builder.errors.len() > errors_before;
                 }
                 if function.nucleum_fragment {
@@ -2065,7 +2074,7 @@ impl<'a> MirLowerer<'a> {
                 }
                 if let Some(body) = method.func.body.as_ref() {
                     let errors_before = builder.errors.len();
-                    builder.prepare_lane_region(body);
+                    builder.prepare_lane_region(body, false);
                     lane_form_failed = builder.errors.len() > errors_before;
                 }
                 (method.func.body.as_ref(), None)

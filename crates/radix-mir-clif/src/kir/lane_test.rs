@@ -96,6 +96,12 @@ pub(super) fn native(program: &Program, memory: &Memory, chunks: &[(u32, u32)]) 
                 bytes.extend(end.to_le_bytes());
                 (bytes, false, None)
             }
+            BindingSource::Param(Param::SlabOrigin { buffer }) => {
+                let (origin, stride) = memory.slab_origins.get(buffer).copied().unwrap_or((0, 0));
+                let mut bytes = origin.to_le_bytes().to_vec();
+                bytes.extend(stride.to_le_bytes());
+                (bytes, false, None)
+            }
             // A stage that reports a fault site binds the record; the body never touches it
             // (the native boundary writes it from the status).
             BindingSource::FaultRecord => (vec![0u8; 16], false, None),
@@ -862,6 +868,112 @@ fn wide_loads_and_stores_extract_and_dot_match_the_oracle() {
 /// is not allowed, so the test stores lane 0).
 fn add_vectors(a: &radix_kir::Expr, b: &radix_kir::Expr) -> radix_kir::Expr {
     add(expr::extract(a.clone(), 0), expr::extract(b.clone(), 0))
+}
+
+/// Three distinct `f32` sequences with mixed magnitudes, so a lane that is
+/// misread or a differently rounded operation changes the bytes.
+fn fma_terms(n: usize) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    let x: Vec<f32> = (0..n).map(|i| 1.0 + i as f32 * 0.1).collect();
+    let y: Vec<f32> = (0..n).map(|i| 7.0 - i as f32 * 1.3).collect();
+    let z: Vec<f32> = (0..n).map(|i| 0.3 - i as f32 * 0.7).collect();
+    (x, y, z)
+}
+
+/// The same four-lane fused multiply-add written two ways: packed `W4` loads
+/// and one vector `Fma` into a `W4` store, and four scalar loads, `Fma`s and
+/// stores. The two routes must write byte-identical output, and both must
+/// match the oracle.
+#[test]
+fn packed_f32x4_load_fma_and_store_match_the_scalar_route_bit_for_bit() {
+    use radix_kir::param::AlignFact;
+
+    let lanes = |k: &mut KernelBuilder| {
+        let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+        k.bind(mul(i, lit_u32(4)))
+    };
+
+    let mut vector = KernelBuilder::new("packed_fma");
+    vector.lane_domain();
+    let vx = vector.buffer("x", ScalarType::F32, Access::Read);
+    let vy = vector.buffer("y", ScalarType::F32, Access::Read);
+    let vz = vector.buffer("z", ScalarType::F32, Access::Read);
+    let vout = vector.buffer("out", ScalarType::F32, Access::Write);
+    let base = lanes(&mut vector);
+    let a = vector.bind(expr::load_wide(
+        vx.at(base.clone()),
+        AccessWidth::W4,
+        AlignFact::Bytes(16),
+    ));
+    let b = vector.bind(expr::load_wide(
+        vy.at(base.clone()),
+        AccessWidth::W4,
+        AlignFact::Bytes(16),
+    ));
+    let c = vector.bind(expr::load_wide(
+        vz.at(base.clone()),
+        AccessWidth::W4,
+        AlignFact::Bytes(16),
+    ));
+    let sum = vector.bind(fma(a, b, c));
+    vector.store_with(vout.at(base), sum, AccessWidth::W4, StorePolicy::Plain);
+    let vector = one_stage(vector.finish(), grid(4));
+
+    let mut scalar = KernelBuilder::new("scalar_fma");
+    scalar.lane_domain();
+    let sx = scalar.buffer("x", ScalarType::F32, Access::Read);
+    let sy = scalar.buffer("y", ScalarType::F32, Access::Read);
+    let sz = scalar.buffer("z", ScalarType::F32, Access::Read);
+    let sout = scalar.buffer("out", ScalarType::F32, Access::Write);
+    let base = lanes(&mut scalar);
+    for lane in 0..4 {
+        let at = scalar.bind(add(base.clone(), lit_u32(lane)));
+        let sum = scalar.bind(fma(
+            sx.load(at.clone()),
+            sy.load(at.clone()),
+            sz.load(at.clone()),
+        ));
+        scalar.store(sout.at(at), sum);
+    }
+    let scalar = one_stage(scalar.finish(), grid(4));
+
+    let (x, y, z) = fma_terms(16);
+    let memory = Memory::new()
+        .with_buffer("x", f32_buffer(&x))
+        .with_buffer("y", f32_buffer(&y))
+        .with_buffer("z", f32_buffer(&z))
+        .with_buffer("out", Buffer::zeroed(ScalarType::F32, 16));
+
+    assert_matches_oracle(&vector, &memory, &whole(&vector));
+    assert_matches_oracle(&scalar, &memory, &whole(&scalar));
+    let packed = native(&vector, &memory, &whole(&vector));
+    let lanes = native(&scalar, &memory, &whole(&scalar));
+    assert_eq!(packed.status[abi::STATUS_KIND], abi::STATUS_OK);
+    assert_eq!(lanes.status[abi::STATUS_KIND], abi::STATUS_OK);
+    assert_eq!(
+        packed.buffers["out"], lanes.buffers["out"],
+        "the packed route differs from the scalar route"
+    );
+
+    let target = Target::cranelift();
+    let text = ClifPrinter
+        .print(&vector, &target)
+        .expect("prints")
+        .artifact
+        .text()
+        .expect("text")
+        .to_owned();
+    assert!(text.contains("f32x4"), "{text}");
+    assert!(text.contains("load.f32x4"), "{text}");
+    assert!(text.contains("store.f32x4"), "{text}");
+    assert!(text.contains("fma.f32x4"), "{text}");
+    let scalar_text = ClifPrinter
+        .print(&scalar, &target)
+        .expect("prints")
+        .artifact
+        .text()
+        .expect("text")
+        .to_owned();
+    assert!(!scalar_text.contains("f32x4"), "{scalar_text}");
 }
 
 #[test]

@@ -223,8 +223,7 @@ impl ClusterRuntime {
                         .get(id)
                         .ok_or_else(|| failure("logical binding is absent"))?;
                     let distributed = buffer
-                        .distributed
-                        .as_ref()
+                        .distributed()
                         .ok_or_else(|| failure("private binding is absent"))?;
                     let physical = distributed
                         .physical
@@ -411,8 +410,7 @@ impl ClusterRuntime {
                 .ok_or_else(|| failure("written logical buffer vanished"))?;
             let result = (|| {
                 let distributed = buffer
-                    .distributed
-                    .as_mut()
+                    .distributed_mut()
                     .ok_or_else(|| failure("written private buffer vanished"))?;
                 distributed.version = distributed
                     .version
@@ -558,7 +556,7 @@ impl ClusterRuntime {
         let physical = self
             .buffers
             .get(&source)
-            .and_then(|buffer| buffer.distributed.as_ref())
+            .and_then(|buffer| buffer.distributed())
             .ok_or_else(|| failure("sum source is absent"))?
             .physical
             .clone();

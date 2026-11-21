@@ -534,8 +534,8 @@ fn run(int d, int L, int mode, int radius, int num_in, int seed_in, int cap) →
         let tensor<f32, [size SC]> order ← order_list ↦ tensor<f32, [size SC]>
         mut tensor<f32, [size SC]> flip_mark ← flipm_init ↦ tensor<f32, [size SC]>
         mut tensor<f32, [size SC]> flip_dist_sum ← flipd_init ↦ tensor<f32, [size SC]>
-        let tensor<i32, [size SA]> log_to ← logto_init ↦ tensor<i32, [size SA]>
-        let tensor<f32, [size SA]> log_cid ← logcid_init ↦ tensor<f32, [size SA]>
+        mut tensor<i32, [size SA]> log_to ← logto_init ↦ tensor<i32, [size SA]>
+        mut tensor<f32, [size SA]> log_cid ← logcid_init ↦ tensor<f32, [size SA]>
         for range 0 ‥ A let i {
             row_visit[r * A + i] ← visit_list[i]
         }

@@ -47,6 +47,10 @@
 //! and is the same fatal status, and a conversion to `u64` of a negative
 //! value is fatal under every policy but saturating. `f32` and `f64` are
 //! native.
+//! Four `f32` lanes travel packed in one Cranelift `f32x4` value: a `W4`
+//! load or store is one vector memory access, `Extract` is `extractlane`, and
+//! an `Fma` over four lanes is one vector fused multiply-add, lane for lane
+//! the bits of four scalar ones.
 //! `Math` is the host libm (`HostExact`). Cranelift never contracts
 //! `a * b + c`, so only an explicit `Fma` fuses, which satisfies both
 //! determinism modes. Loads always read the launch snapshot, so a lane does

@@ -840,16 +840,17 @@ impl TypeChecker<'_> {
             .resolver
             .namespace_file_axis_params_canonical(namespace, name)
             .map(<[_]>::to_vec);
-        self.set_chorda_scalar_closure_context(name);
-        let ret = self.check_user_function_call(
-            &sig,
-            explicit_type_args,
-            args,
-            receiver.span,
-            expected,
-            imported_policy.map(|(def_id, _)| def_id),
-            imported_axis.as_deref(),
-        );
+        let ret = self.with_chorda_scalar_closure_context(name, |tc| {
+            tc.check_user_function_call(
+                &sig,
+                explicit_type_args,
+                args,
+                receiver.span,
+                expected,
+                imported_policy.map(|(def_id, _)| def_id),
+                imported_axis.as_deref(),
+            )
+        });
         self.validate_interval_bound_call_args(name, &sig, args);
         Some(ret)
     }
@@ -1122,29 +1123,30 @@ impl TypeChecker<'_> {
             let interface_method_axis = self
                 .lookup_interface_method_info(receiver_ty, *name)
                 .map(|method| method.axis.clone());
-            self.set_chorda_scalar_closure_context(*name);
             let method_def = self
                 .struct_def_from_type(receiver_ty)
                 .and_then(|def| self.method_defs.get(&(def, *name)).copied());
-            let ret = if let Some(method_def) = method_def {
-                self.check_instantiated_method_call_for_callee(
-                    method_def,
-                    &sig,
-                    explicit_type_args,
-                    args,
-                    receiver.span,
-                    expected,
-                )
-            } else {
-                self.check_instantiated_call_marked(
-                    &sig,
-                    explicit_type_args,
-                    args,
-                    receiver.span,
-                    expected,
-                    interface_method_axis.as_deref(),
-                )
-            };
+            let ret = self.with_chorda_scalar_closure_context(*name, |tc| {
+                if let Some(method_def) = method_def {
+                    tc.check_instantiated_method_call_for_callee(
+                        method_def,
+                        &sig,
+                        explicit_type_args,
+                        args,
+                        receiver.span,
+                        expected,
+                    )
+                } else {
+                    tc.check_instantiated_call_marked(
+                        &sig,
+                        explicit_type_args,
+                        args,
+                        receiver.span,
+                        expected,
+                        interface_method_axis.as_deref(),
+                    )
+                }
+            });
             self.validate_interval_bound_call_args(*name, &sig, args);
             return ret;
         }
@@ -1177,15 +1179,16 @@ impl TypeChecker<'_> {
                         return self.error_type;
                     }
                 }
-                self.set_chorda_scalar_closure_context(*name);
-                let ret = self.check_instantiated_call_marked(
-                    &sig,
-                    explicit_type_args,
-                    args,
-                    receiver.span,
-                    expected,
-                    None,
-                );
+                let ret = self.with_chorda_scalar_closure_context(*name, |tc| {
+                    tc.check_instantiated_call_marked(
+                        &sig,
+                        explicit_type_args,
+                        args,
+                        receiver.span,
+                        expected,
+                        None,
+                    )
+                });
                 self.validate_interval_bound_call_args(*name, &sig, args);
                 return ret;
             }
@@ -1910,15 +1913,16 @@ impl TypeChecker<'_> {
 
             if let Some(sig) = self.functions.get(def_id).cloned() {
                 if let Some(name) = self.resolver.get_symbol(*def_id).map(|symbol| symbol.name) {
-                    self.set_chorda_scalar_closure_context(name);
-                    let ret = self.check_instantiated_call_for_callee(
-                        *def_id,
-                        &sig,
-                        explicit_type_args,
-                        args,
-                        callee.span,
-                        expected,
-                    );
+                    let ret = self.with_chorda_scalar_closure_context(name, |tc| {
+                        tc.check_instantiated_call_for_callee(
+                            *def_id,
+                            &sig,
+                            explicit_type_args,
+                            args,
+                            callee.span,
+                            expected,
+                        )
+                    });
                     self.validate_interval_bound_call_args(name, &sig, args);
                     return ret;
                 }

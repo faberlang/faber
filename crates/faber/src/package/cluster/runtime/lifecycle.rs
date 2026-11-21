@@ -33,7 +33,7 @@ impl ClusterRuntime {
         // Every native launch, transfer and publication is acknowledged before
         // reaching this barrier. Zero now represents this proven ready state.
         for buffer in self.buffers.values_mut() {
-            if let Some(distributed) = &mut buffer.distributed {
+            if let Some(distributed) = buffer.distributed_mut() {
                 for physical in &mut distributed.physical {
                     physical.after = 0;
                     physical.halo_waits.clear();

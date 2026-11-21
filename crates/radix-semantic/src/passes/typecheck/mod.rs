@@ -550,6 +550,10 @@ pub(crate) struct TypeChecker<'a> {
     /// declarations retain no local HIR node, so type checking consults this side table when
     /// visiting the expression statement that evaluates their initializer.
     discard_binding_types: FxHashMap<HirId, TypeId>,
+    /// Await-spelled discard bindings, keyed by their initializer expression id. Their
+    /// initializer is a promissum, so the slot comparison uses its success payload rather
+    /// than the future type.
+    discard_binding_awaits: FxHashSet<HirId>,
     /// Store position of the expression about to be checked;
     /// consumed by the next `check_expr_with_expected` so only that node, not
     /// its operands, is treated as landing in the slot.
@@ -1016,6 +1020,13 @@ pub(crate) fn typecheck_with_config(
                 .iter()
                 .filter_map(|discard| discard.ty.map(|ty| (discard.expr_id, ty))),
         );
+        checker.discard_binding_awaits.extend(
+            presentation
+                .discard_binding_stmts
+                .iter()
+                .filter(|discard| discard.is_await)
+                .map(|discard| discard.expr_id),
+        );
         checker
             .glyph_ids
             .extend(presentation.glyph_ids.iter().copied());
@@ -1118,6 +1129,7 @@ impl<'a> TypeChecker<'a> {
             next_hir_id: u32::MAX / 2,
             next_synthetic_def: radix_types::HIR_SYNTHETIC_DEF_ID_BASE,
             discard_binding_types: FxHashMap::default(),
+            discard_binding_awaits: FxHashSet::default(),
             pending_store: None,
             current_store_expr: None,
             word_ring: FxHashMap::default(),
@@ -1408,35 +1420,128 @@ impl<'a> TypeChecker<'a> {
         self.warn_closable_cycles(hir);
 
         if let Some(entry) = &mut hir.entry {
-            let prev_await_context = self.current_await_context;
-            let prev_await_return_context = self.current_await_return_context;
-            let prev_main_frame = self.in_main_frame;
-            self.current_await_context = hir.entry_is_async;
-            self.current_await_return_context = false;
-            self.in_main_frame = true;
-            let entry_ty = self.check_block(entry, None);
-            if let Some(exit_expr) = entry.expr.as_deref() {
-                if !self.is_integer(entry_ty) {
-                    self.error_issue(
-                        SemanticErrorKind::TypeMismatch,
-                        ISSUE_MAIN_EXIT_REQUIRES_INTEGER,
-                        exit_expr.span,
-                    );
-                } else if self.main_exit_is_const_out_of_range(exit_expr) {
-                    self.error_issue(
-                        SemanticErrorKind::TypeMismatch,
-                        ISSUE_MAIN_EXIT_OUT_OF_RANGE,
-                        exit_expr.span,
-                    );
-                }
-            }
-            self.in_main_frame = prev_main_frame;
-            self.current_await_context = prev_await_context;
-            self.current_await_return_context = prev_await_return_context;
+            let entry_is_async = hir.entry_is_async;
+            self.with_body_frame(
+                BodyFrame {
+                    in_main_frame: true,
+                    current_await_context: entry_is_async,
+                    ..BodyFrame::default()
+                },
+                |tc| {
+                    let entry_ty = tc.check_block(entry, None);
+                    if let Some(exit_expr) = entry.expr.as_deref() {
+                        if !tc.is_integer(entry_ty) {
+                            tc.error_issue(
+                                SemanticErrorKind::TypeMismatch,
+                                ISSUE_MAIN_EXIT_REQUIRES_INTEGER,
+                                exit_expr.span,
+                            );
+                        } else if tc.main_exit_is_const_out_of_range(exit_expr) {
+                            tc.error_issue(
+                                SemanticErrorKind::TypeMismatch,
+                                ISSUE_MAIN_EXIT_OUT_OF_RANGE,
+                                exit_expr.span,
+                            );
+                        }
+                    }
+                },
+            );
         }
 
         // All body constraints must exist before canonicalization memoizes their solutions.
         self.finalize_hir(hir);
+    }
+}
+
+/// Complete per-body checking context swapped atomically at every body boundary
+/// (functions, `praefixum` blocks, closures, and module entry) so no mode flag
+/// can leak across nested bodies.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct BodyFrame {
+    pub(crate) current_return: Option<TypeId>,
+    pub(crate) current_error: Option<ErrorSink>,
+    pub(crate) in_main_frame: bool,
+    pub(crate) current_device_function: bool,
+    pub(crate) current_air_function: bool,
+    pub(crate) current_nucleum_entry: bool,
+    pub(crate) current_shader_function: bool,
+    pub(crate) current_generator_function: bool,
+    pub(crate) current_await_context: bool,
+    pub(crate) current_await_return_context: bool,
+    pub(crate) inferred_return: Option<TypeId>,
+    pub(crate) allow_inferred_return: bool,
+    pub(crate) trap_error_flow: bool,
+}
+
+impl<'a> TypeChecker<'a> {
+    fn swap_body_frame(&mut self, frame: BodyFrame) -> BodyFrame {
+        BodyFrame {
+            current_return: std::mem::replace(&mut self.current_return, frame.current_return),
+            current_error: std::mem::replace(&mut self.current_error, frame.current_error),
+            in_main_frame: std::mem::replace(&mut self.in_main_frame, frame.in_main_frame),
+            current_device_function: std::mem::replace(
+                &mut self.current_device_function,
+                frame.current_device_function,
+            ),
+            current_air_function: std::mem::replace(
+                &mut self.current_air_function,
+                frame.current_air_function,
+            ),
+            current_nucleum_entry: std::mem::replace(
+                &mut self.current_nucleum_entry,
+                frame.current_nucleum_entry,
+            ),
+            current_shader_function: std::mem::replace(
+                &mut self.current_shader_function,
+                frame.current_shader_function,
+            ),
+            current_generator_function: std::mem::replace(
+                &mut self.current_generator_function,
+                frame.current_generator_function,
+            ),
+            current_await_context: std::mem::replace(
+                &mut self.current_await_context,
+                frame.current_await_context,
+            ),
+            current_await_return_context: std::mem::replace(
+                &mut self.current_await_return_context,
+                frame.current_await_return_context,
+            ),
+            inferred_return: std::mem::replace(&mut self.inferred_return, frame.inferred_return),
+            allow_inferred_return: std::mem::replace(
+                &mut self.allow_inferred_return,
+                frame.allow_inferred_return,
+            ),
+            trap_error_flow: std::mem::replace(&mut self.trap_error_flow, frame.trap_error_flow),
+        }
+    }
+
+    /// The frame for a body nested inside the current one: a closure or a
+    /// `praefixum` block. It runs where the enclosing body runs, so it keeps the
+    /// device, AIR, kernel-entry and shader context; its exit, error, generator,
+    /// trap and suspension channels start fresh.
+    pub(crate) fn nested_body_frame(&self) -> BodyFrame {
+        BodyFrame {
+            current_device_function: self.current_device_function,
+            current_air_function: self.current_air_function,
+            current_nucleum_entry: self.current_nucleum_entry,
+            current_shader_function: self.current_shader_function,
+            ..BodyFrame::default()
+        }
+    }
+
+    /// Execute `body` inside `frame`, restoring the exact previous [`BodyFrame`]
+    /// on exit and returning `(result, inferred_return)`.
+    pub(crate) fn with_body_frame<T>(
+        &mut self,
+        frame: BodyFrame,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> (T, Option<TypeId>) {
+        let prev = self.swap_body_frame(frame);
+        let result = body(self);
+        let inferred = self.inferred_return.take();
+        self.swap_body_frame(prev);
+        (result, inferred)
     }
 }
 

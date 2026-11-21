@@ -24,6 +24,7 @@ pub(crate) mod config;
 /// In-process worker effects with protocol-compatible receipt observation.
 pub(crate) mod local;
 mod open;
+mod partition_table;
 /// Device runtime adapter coordinating private stores from compiler-proven access facts.
 pub(crate) mod runtime;
 /// Native prepared-artifact dispatch, worker state, and network service.

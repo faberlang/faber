@@ -312,6 +312,47 @@ fn grouped_sum_count_max_and_min_are_selected_in_local_and_return_positions() {
 }
 
 #[test]
+fn an_ungrouped_reduction_is_selected_in_the_return_position() {
+    let span = Span::new(1, 3);
+    for op in [
+        HirReductionOp::Sum,
+        HirReductionOp::Product,
+        HirReductionOp::Max,
+        HirReductionOp::Min,
+    ] {
+        let returned = reduction(60, op, false, span);
+        let input = block(
+            vec![statement(61, HirStatementKind::Redde(Some(returned)), span)],
+            None,
+        );
+        let selected = select_lane_region(&input)
+            .expect("return scan")
+            .expect("an ungrouped returned reduction is a region");
+        assert_eq!(selected.expression.id, HirId(60));
+        assert_eq!(selected.kind, LaneRegionKind::Reduction);
+        assert_eq!(selected.lane_binding, Some((DefId(7), Symbol(8))));
+    }
+
+    // Only a `thread lane` reduction is a grid: a sequential one stays an ordinary fold.
+    let mut sequential = reduction(62, HirReductionOp::Max, false, span);
+    if let HirExpressionKind::Reduction { filum, .. } = &mut sequential.kind {
+        *filum = None;
+    }
+    assert!(
+        select_lane_region(&block(
+            vec![statement(
+                63,
+                HirStatementKind::Redde(Some(sequential)),
+                span
+            )],
+            None,
+        ))
+        .expect("sequential scan")
+        .is_none()
+    );
+}
+
+#[test]
 fn returned_local_alias_remains_exempt_after_its_grouped_region() {
     let span = Span::new(1, 3);
     let initializer = reduction(50, HirReductionOp::Sum, true, span);

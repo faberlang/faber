@@ -137,52 +137,41 @@ impl TypeChecker<'_> {
             self.insert_binding(param.def_id, param.ty);
         }
 
-        let prev_return = self.current_return;
-        let prev_error = self.current_error;
-        let prev_main_frame = std::mem::take(&mut self.in_main_frame);
-        let prev_device_function = self.current_device_function;
-        let prev_air_function = self.current_air_function;
-        let prev_nucleum_entry = self.current_nucleum_entry;
-        let prev_shader_function = self.current_shader_function;
-        let prev_generator_function = self.current_generator_function;
-        let prev_await_context = self.current_await_context;
-        let prev_await_return_context = self.current_await_return_context;
-        let prev_inferred = self.inferred_return;
-        let prev_allow_inferred = self.allow_inferred_return;
-        self.current_return = func.ret_ty;
-        self.current_error = func.err_ty.map(ErrorSink::Function);
-        self.current_device_function = func.is_kernel || func.nucleum_fragment;
-        self.install_function_shape_sources(&func.type_params, &func.params);
-        self.current_air_function = self.air_lane_defs.contains(&def_id);
-        self.current_nucleum_entry = func.is_kernel;
-        self.current_shader_function = func.is_vertex || func.is_fragment;
-        self.current_generator_function = func.is_generator;
-        if let Some(ret) = func.ret_ty {
-            self.reject_tensor_edge_policy_value_type(ret, radix_lexer::Span::default());
-            // Return extents cannot remotely bind runtime value parameters any
-            // more than parameter extents can.
-            self.reject_signature_value_name_extents(
-                ret,
-                &value_param_names,
-                radix_lexer::Span::default(),
-            );
-        }
-        if let Some(err) = func.err_ty {
-            self.reject_tensor_edge_policy_value_type(err, radix_lexer::Span::default());
-        }
-        self.current_await_context = func.is_async;
-        self.current_await_return_context = func.is_async && !func.is_generator;
-        self.inferred_return = None;
-        self.allow_inferred_return = false;
-
-        if let Some(body) = &mut func.body {
-            self.check_block(body, None);
-        }
+        let frame = super::BodyFrame {
+            current_return: func.ret_ty,
+            current_error: func.err_ty.map(ErrorSink::Function),
+            current_device_function: func.is_kernel || func.nucleum_fragment,
+            current_air_function: self.air_lane_defs.contains(&def_id),
+            current_nucleum_entry: func.is_kernel,
+            current_shader_function: func.is_vertex || func.is_fragment,
+            current_generator_function: func.is_generator,
+            current_await_context: func.is_async,
+            current_await_return_context: func.is_async && !func.is_generator,
+            ..super::BodyFrame::default()
+        };
+        let (_, inferred) = self.with_body_frame(frame, |tc| {
+            tc.install_function_shape_sources(&func.type_params, &func.params);
+            if let Some(ret) = func.ret_ty {
+                tc.reject_tensor_edge_policy_value_type(ret, radix_lexer::Span::default());
+                // Return extents cannot remotely bind runtime value parameters any
+                // more than parameter extents can.
+                tc.reject_signature_value_name_extents(
+                    ret,
+                    &value_param_names,
+                    radix_lexer::Span::default(),
+                );
+            }
+            if let Some(err) = func.err_ty {
+                tc.reject_tensor_edge_policy_value_type(err, radix_lexer::Span::default());
+            }
+            if let Some(body) = &mut func.body {
+                tc.check_block(body, None);
+            }
+        });
 
         // Declaration metadata uses body channels in HIR, but callers consume a
         // promise/cursor boundary for async/generator functions. Update both views
         // only when the authored return annotation was absent.
-        let inferred = self.inferred_return.take();
         if func.ret_ty.is_none() {
             let ret_ty = inferred.unwrap_or(self.vacuum_type());
             func.ret_ty = Some(ret_ty);
@@ -198,18 +187,6 @@ impl TypeChecker<'_> {
             }
         }
 
-        self.current_return = prev_return;
-        self.current_error = prev_error;
-        self.in_main_frame = prev_main_frame;
-        self.current_device_function = prev_device_function;
-        self.current_air_function = prev_air_function;
-        self.current_nucleum_entry = prev_nucleum_entry;
-        self.current_shader_function = prev_shader_function;
-        self.current_generator_function = prev_generator_function;
-        self.current_await_context = prev_await_context;
-        self.current_await_return_context = prev_await_return_context;
-        self.inferred_return = prev_inferred;
-        self.allow_inferred_return = prev_allow_inferred;
         self.pop_scope();
         self.current_generic_param_kinds = previous_generic_param_kinds;
         self.current_genus_type_params = previous_genus_type_params;
@@ -303,35 +280,20 @@ impl TypeChecker<'_> {
         let HirExpressionKind::Block(body) = &mut inner.kind else {
             return self.check_expr(inner);
         };
-        let prev_return = self.current_return;
-        let prev_error = self.current_error;
-        let prev_main_frame = std::mem::take(&mut self.in_main_frame);
-        let prev_generator_function = self.current_generator_function;
-        let prev_await_context = self.current_await_context;
-        let prev_await_return_context = self.current_await_return_context;
-        let prev_inferred = self.inferred_return;
-        let prev_allow_inferred = self.allow_inferred_return;
-        self.current_return = expected;
-        self.current_error = None;
-        self.current_generator_function = false;
-        self.current_await_context = false;
-        self.current_await_return_context = false;
-        self.inferred_return = None;
-        self.allow_inferred_return = expected.is_none();
-        self.push_scope();
-        // This is a statement-return initializer, not an expression-bodied closure:
-        // checking the tail must not silently make it the initializer's result.
-        self.check_block(body, None);
-        self.pop_scope();
-        let inferred = self.inferred_return.take();
-        self.current_return = prev_return;
-        self.current_error = prev_error;
-        self.in_main_frame = prev_main_frame;
-        self.current_generator_function = prev_generator_function;
-        self.current_await_context = prev_await_context;
-        self.current_await_return_context = prev_await_return_context;
-        self.inferred_return = prev_inferred;
-        self.allow_inferred_return = prev_allow_inferred;
+        let (_, inferred) = self.with_body_frame(
+            super::BodyFrame {
+                current_return: expected,
+                allow_inferred_return: expected.is_none(),
+                ..self.nested_body_frame()
+            },
+            |tc| {
+                tc.push_scope();
+                // This is a statement-return initializer, not an expression-bodied closure:
+                // checking the tail must not silently make it the initializer's result.
+                tc.check_block(body, None);
+                tc.pop_scope();
+            },
+        );
         let ty = expected.or(inferred).unwrap_or_else(|| self.vacuum_type());
         inner.ty = Some(ty);
         ty

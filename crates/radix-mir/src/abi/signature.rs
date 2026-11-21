@@ -1977,7 +1977,7 @@ impl MirKernelSignature {
             allow_host_owned_tensor_entry,
         )? {
             signature
-        } else if let Some(signature) = Self::grouped_grid_reduce_return_kernel(
+        } else if let Some(signature) = Self::grid_reduce_return_kernel(
             function,
             validation,
             interner,
@@ -2202,15 +2202,17 @@ impl MirKernelSignature {
         }))
     }
 
-    /// Recognize a grid reduction returning a literal bucket-shaped tensor.
+    /// Recognize a grid reduction returning its result: a literal bucket-shaped tensor for a
+    /// grouped reduction, or one scalar for an ungrouped one.
     ///
-    /// `Ok(None)` means no grouped grid reduction or no direct tensor return type was found. Once
-    /// recognized, return dimensions must equal the declared bucket dimensions and non-lane
-    /// parameters must be nonempty and read-only. Inputs keep their independent counts; the fresh
-    /// output has one cell per bucket rather than obeying elementwise input/output count equality.
-    /// Scratch and other auxiliary bindings are attached later. Shape/layout/count failures return
-    /// errors.
-    fn grouped_grid_reduce_return_kernel(
+    /// `Ok(None)` means no grid reduction, an ungrouped reduction that returns nothing (it stores
+    /// its result through a `mut` parameter), or no direct tensor return type for a grouped one.
+    /// Once recognized, a grouped return's dimensions must equal the declared bucket dimensions,
+    /// and non-lane parameters must be nonempty and read-only. Inputs keep their independent
+    /// counts; the fresh output has one cell per bucket (one cell for a scalar result) rather
+    /// than obeying elementwise input/output count equality. Scratch and other auxiliary bindings
+    /// are attached later. Shape/layout/count failures return errors.
+    fn grid_reduce_return_kernel(
         function: &MirFunction,
         validation: &MirValidationContext<'_>,
         interner: Option<&Interner>,
@@ -2219,25 +2221,29 @@ impl MirKernelSignature {
         let Some((thread, _)) = grid_reduce_node(function) else {
             return Ok(None);
         };
-        let Some(group) = thread.group.as_ref() else {
+        let result_ty = validation.types.get(function.return_ty.semantic_id());
+        if let Some(group) = thread.group.as_ref() {
+            let Type::Tensor(_, result_shape) = result_ty else {
+                return Ok(None);
+            };
+            let returned = radix_types::i64s_from_literal_index(*result_shape, &validation.types)
+                .and_then(|shape| {
+                    shape
+                        .into_iter()
+                        .map(u64::try_from)
+                        .collect::<Result<Vec<_>, _>>()
+                        .ok()
+                });
+            if returned.as_deref() != Some(group.dimensions.as_slice()) {
+                return Err(MirAbiError::new(
+                    "grouped grid reduction return shape differs from its literal bucket shape",
+                ));
+            }
+        } else if is_vacuum(function.return_ty, validation) || matches!(result_ty, Type::Tensor(..))
+        {
+            // An ungrouped reduction that returns nothing stores its result through a `mut`
+            // parameter; a tensor result is no scalar reduction's.
             return Ok(None);
-        };
-        let Type::Tensor(_, result_shape) = validation.types.get(function.return_ty.semantic_id())
-        else {
-            return Ok(None);
-        };
-        let returned = radix_types::i64s_from_literal_index(*result_shape, &validation.types)
-            .and_then(|shape| {
-                shape
-                    .into_iter()
-                    .map(u64::try_from)
-                    .collect::<Result<Vec<_>, _>>()
-                    .ok()
-            });
-        if returned.as_deref() != Some(group.dimensions.as_slice()) {
-            return Err(MirAbiError::new(
-                "grouped grid reduction return shape differs from its literal bucket shape",
-            ));
         }
         let builtin_inputs = function
             .params
@@ -2261,7 +2267,7 @@ impl MirKernelSignature {
                 .any(|param| param.mode == MirParamMode::MutRef)
         {
             return Err(MirAbiError::new(
-                "grouped grid reduction return requires read-only input parameters",
+                "grid reduction return requires read-only input parameters",
             ));
         }
         let return_element_ty = buffer_element_type(
@@ -2274,7 +2280,15 @@ impl MirKernelSignature {
         for (binding, param) in params.iter().enumerate() {
             let element_ty =
                 buffer_element_type(param.ty, validation, allow_host_owned_tensor_entry)?;
-            let element_count = buffer_element_count(param.ty, validation)?;
+            let element_count = if matches!(
+                validation.types.get(param.ty.semantic_id()),
+                Type::Tensor(..)
+            ) {
+                // A source may be runtime shaped: the launch reads its extent from the call.
+                device_view_element_count_or_runtime(param.ty, validation)?
+            } else {
+                buffer_element_count(param.ty, validation)?
+            };
             inputs.push(MirKernelResource {
                 group: DEFAULT_KERNEL_RESOURCE_GROUP,
                 binding: u32::try_from(binding)

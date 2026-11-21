@@ -78,6 +78,7 @@ pub(super) struct Lane<'a, 'm> {
     pub extents: BTreeMap<(String, u8), Value>,
     pub scalars: BTreeMap<String, Val>,
     pub ranges: BTreeMap<String, Val>,
+    pub slab_origins: BTreeMap<String, Val>,
     /// The launch's workgroup shape `[x, y, z]` and total lanes per workgroup (`x * y * z`),
     /// plus the grid shape `[x, y, z]` (all nonzero `i64`s).
     pub workgroup_shape: [Value; 3],
@@ -248,6 +249,7 @@ impl<'a, 'm> Lane<'a, 'm> {
             extents: BTreeMap::new(),
             scalars: BTreeMap::new(),
             ranges: BTreeMap::new(),
+            slab_origins: BTreeMap::new(),
             workgroup_shape: [zero, zero, zero],
             workgroup_total: zero,
             grid_shape: [zero, zero, zero],
@@ -434,6 +436,29 @@ impl<'a, 'm> Lane<'a, 'm> {
                         },
                     );
                 }
+                Param::SlabOrigin { buffer } => {
+                    self.require_len(row.read, row.len, 8);
+                    let origin = self
+                        .b
+                        .ins()
+                        .load(types::I32, MemFlagsData::new(), row.read, 0);
+                    let stride = self
+                        .b
+                        .ins()
+                        .load(types::I32, MemFlagsData::new(), row.read, 4);
+                    let origin = self.b.ins().uextend(types::I64, origin);
+                    let stride = self.b.ins().uextend(types::I64, stride);
+                    self.slab_origins.insert(
+                        buffer.clone(),
+                        Val {
+                            ty: Type::Vector {
+                                elem: ScalarType::U32,
+                                width: VectorWidth::W2,
+                            },
+                            parts: vec![origin, stride],
+                        },
+                    );
+                }
             }
         }
         for name in scratch_names {
@@ -565,16 +590,24 @@ impl<'a, 'm> Lane<'a, 'm> {
                 scalar_carrier(*elem)?;
                 let lanes = width.lanes();
                 self.require_len(read, len, i64::from(lanes * elem.size_bytes()));
+                if *elem == ScalarType::F32 && *width == VectorWidth::W4 {
+                    // Four `f32` lanes are one inline `f32x4` value.
+                    let value = self
+                        .b
+                        .ins()
+                        .load(types::F32X4, MemFlagsData::new(), read, 0);
+                    return Ok(Val {
+                        ty: ty.clone(),
+                        parts: vec![value],
+                    });
+                }
                 let mut parts = Vec::with_capacity(lanes as usize);
                 for lane in 0..lanes {
                     let offset = i64::from(lane * elem.size_bytes());
                     let at = self.b.ins().iadd_imm_s(read, offset);
                     parts.push(self.load_scalar(*elem, at).one());
                 }
-                Ok(Val {
-                    ty: ty.clone(),
-                    parts,
-                })
+                Ok(self.from_lanes(ty.clone(), parts))
             }
         }
     }

@@ -497,6 +497,26 @@ fn list_element(table: &TypeTable, id: TypeId) -> Option<TypeId> {
     }
 }
 
+/// Whether `ty` is a list whose static element type is the raw byte pattern.
+///
+/// The MIR runner folds a whole opener into one byte argument only when every
+/// element is that statically unsigned byte, so this predicate is the lowering's
+/// half of that rule. The opaque byte buffers (`octeti` and its bounded form) are
+/// excluded: they are not `lista<b8>` and keep the runner's positional crossing.
+pub(crate) fn is_byte_list(table: &TypeTable, ty: TypeId) -> bool {
+    let element = match resolve(table, ty) {
+        Type::Array(element)
+        | Type::BoundedArray { element, .. }
+        | Type::RangedArray { element, .. }
+        | Type::Cursor(element)
+        | Type::AsyncCursor(element, _)
+        | Type::Queue(element)
+        | Type::Stack(element) => element,
+        _ => return false,
+    };
+    matches!(resolve(table, *element), Type::Bits(BitsWidth::B8))
+}
+
 /// Find the table's raw `b8` type without extending the arena.
 ///
 /// Byte-buffer planning depends on this element identity. `None` means no equal type is interned,

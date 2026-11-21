@@ -64,7 +64,6 @@ pub mod names;
 pub mod nodes;
 pub mod placement;
 pub mod rank2_reduction_readiness;
-pub mod reduce_fusion;
 pub mod resident_transpose;
 pub mod result_use;
 pub mod shader_contract;
@@ -210,7 +209,7 @@ pub use dump::dump_program;
 pub use elementwise_plan::{
     ConcreteTensorShape, ElementwiseBarrierError, ElementwiseExpr, ElementwiseInput, ElementwiseOp,
     ElementwiseOutput, ElementwisePlan, IndexMapping, NumericalPolicy, ReassociationPolicy,
-    SourceSpanFact, elementwise_plan_summary, plan_elementwise,
+    SourceSpanFact, plan_elementwise,
 };
 // Generic instantiation and shape-constant substitution helpers.
 pub use generic::{
