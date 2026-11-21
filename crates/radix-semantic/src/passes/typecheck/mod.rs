@@ -550,6 +550,10 @@ pub(crate) struct TypeChecker<'a> {
     /// declarations retain no local HIR node, so type checking consults this side table when
     /// visiting the expression statement that evaluates their initializer.
     discard_binding_types: FxHashMap<HirId, TypeId>,
+    /// Await-spelled discard bindings, keyed by their initializer expression id. Their
+    /// initializer is a promissum, so the slot comparison uses its success payload rather
+    /// than the future type.
+    discard_binding_awaits: FxHashSet<HirId>,
     /// Store position of the expression about to be checked;
     /// consumed by the next `check_expr_with_expected` so only that node, not
     /// its operands, is treated as landing in the slot.
@@ -1016,6 +1020,13 @@ pub(crate) fn typecheck_with_config(
                 .iter()
                 .filter_map(|discard| discard.ty.map(|ty| (discard.expr_id, ty))),
         );
+        checker.discard_binding_awaits.extend(
+            presentation
+                .discard_binding_stmts
+                .iter()
+                .filter(|discard| discard.is_await)
+                .map(|discard| discard.expr_id),
+        );
         checker
             .glyph_ids
             .extend(presentation.glyph_ids.iter().copied());
@@ -1118,6 +1129,7 @@ impl<'a> TypeChecker<'a> {
             next_hir_id: u32::MAX / 2,
             next_synthetic_def: radix_types::HIR_SYNTHETIC_DEF_ID_BASE,
             discard_binding_types: FxHashMap::default(),
+            discard_binding_awaits: FxHashSet::default(),
             pending_store: None,
             current_store_expr: None,
             word_ring: FxHashMap::default(),
