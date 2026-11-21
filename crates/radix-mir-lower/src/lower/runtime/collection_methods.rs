@@ -383,10 +383,8 @@ impl FunctionBuilder<'_> {
 
     /// Record unsupported shaped arithmetic instead of inventing a replacement intrinsic.
     pub(super) fn glyph_fail_closed(&mut self, detail: &str, span: Span) {
-        self.errors.push(MirError::not_yet(
-            span,
-            format!("{detail} is not supported on the MIR target"),
-        ));
+        self.errors
+            .push(MirError::not_yet(span, format!("{detail} is not supported on the MIR target")));
     }
 
     /// Reuse the tensor method registry for a binary glyph with one peer operand.

@@ -29,15 +29,16 @@ use crate::schema::{
     WireCausalMaskedSoftmaxPlan, WireCollectionKernelPlan, WireCompanionDerivativeKind,
     WireCompanionRelation, WireCompanionSelectedInput, WireCompanionSelectedOutput,
     WireDependencyEdge, WireDeviceProgram, WireDeviceResource, WireDispatchSize, WireEpsilon,
-    WireGatherPlan, WireGroupedMatMulPlan, WireInitializationPolicy, WireKernelLaunchPlan, WireKernelUnit,
-    WireLaunchUnit, WireLayerNormalizationPlan, WireMatMulLayout, WireMatMulSharedMemory,
-    WireObservationCadence, WireObservationFact, WireOobPaddingPolicy, WirePackedStorageLayout,
-    WireProgramLifetime, WireQuantizedMatMulPlan, WireReduceOp, WireReducedProjection,
-    WireResourceAccess, WireResultBuffer, WireRmsNormalizationPlan, WireRopePlan,
-    WireRowSoftmaxPlan, WireSemanticValue, WireSemanticValueOrigin, WireSharedMemoryLayout,
-    WireSsmConv1dPlan, WireSsmScanPlan, WireStorageLayout, WireWorkgroupCount, WireWorkgroupSize,
-    admit_executor_plan_section_v2_with_version, canonical_program_bytes,
-    canonical_unpadded_base64, device_identity_hash, packet_sha256_canonical, sha256_digest,
+    WireGatherPlan, WireGroupedMatMulPlan, WireInitializationPolicy, WireKernelLaunchPlan,
+    WireKernelUnit, WireLaunchUnit, WireLayerNormalizationPlan, WireMatMulLayout,
+    WireMatMulSharedMemory, WireObservationCadence, WireObservationFact, WireOobPaddingPolicy,
+    WirePackedStorageLayout, WireProgramLifetime, WireQuantizedMatMulPlan, WireReduceOp,
+    WireReducedProjection, WireResourceAccess, WireResultBuffer, WireRmsNormalizationPlan,
+    WireRopePlan, WireRowSoftmaxPlan, WireSemanticValue, WireSemanticValueOrigin,
+    WireSharedMemoryLayout, WireSsmConv1dPlan, WireSsmScanPlan, WireStorageLayout,
+    WireWorkgroupCount, WireWorkgroupSize, admit_executor_plan_section_v2_with_version,
+    canonical_program_bytes, canonical_unpadded_base64, device_identity_hash,
+    packet_sha256_canonical, sha256_digest,
 };
 use radix_mir::MirProgram;
 use radix_types::TypeTable;
@@ -3359,7 +3360,9 @@ fn gi3_inference_recipe_plans_round_trip_on_the_wire() {
         }),
         WireCollectionKernelPlan::RmsNormalization(WireRmsNormalizationPlan {
             axis: 1,
-            epsilon: WireEpsilon::F32 { bits: 1e-5_f32.to_bits() },
+            epsilon: WireEpsilon::F32 {
+                bits: 1e-5_f32.to_bits(),
+            },
             width: 960,
         }),
         WireCollectionKernelPlan::Rope(WireRopePlan {

@@ -210,10 +210,8 @@ impl FunctionBuilder<'_> {
                 self.lower_option_scribe_text(value, inner_ty, text_ty, span)
             }
             _ => {
-                self.errors.push(MirError::not_yet(
-                    span,
-                    "scribe argument type outside the grouped display set",
-                ));
+                self.errors
+                    .push(MirError::not_yet(span, "scribe argument type outside the grouped display set"));
                 MirOperand::Constant(MirConstant::String(self.context.empty_textus))
             }
         }

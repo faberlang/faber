@@ -496,4 +496,3 @@ fn projected_decimals_compare_with_floats_without_rounding_them_to_d64() {
     );
     assert_eq!(jit.stdout, runner.stdout);
 }
-

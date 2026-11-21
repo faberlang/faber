@@ -425,7 +425,8 @@ pub fn decompose_kernel_function_split(
         current.iter().any(|&at| {
             let held = &block.statements[at];
             !is_plain_move(held)
-                && crate::collection_ops::statement_collection_op(held).is_none_or(|op| !is_recipe_op(op))
+                && crate::collection_ops::statement_collection_op(held)
+                    .is_none_or(|op| !is_recipe_op(op))
         })
     };
     // The recipe op the open group holds, when a split-able one.
@@ -433,7 +434,10 @@ pub fn decompose_kernel_function_split(
         current.iter().find_map(|&at| {
             let held = &block.statements[at];
             // A resident transpose is its product's operand view, not the group's recipe.
-            if residents.iter().any(|resident| resident.is_view_statement(held)) {
+            if residents
+                .iter()
+                .any(|resident| resident.is_view_statement(held))
+            {
                 return None;
             }
             crate::collection_ops::statement_collection_op(held).filter(|op| is_recipe_op(*op))

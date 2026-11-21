@@ -18,9 +18,9 @@
 //! (`distributed/validate_test.rs`), pipeline `shape_name` /
 //! [`crate::device_program_plans::RecipeKind`].
 
-use crate::kernel_plan::PlanEpsilon;
 use super::*;
 use crate::abi::{PackedStorageLayout, ReducedProjection};
+use crate::kernel_plan::PlanEpsilon;
 
 /// Closed variant-name set. Adding a [`CollectionKernelPlan`] variant
 /// without listing it here is a red test once the exhaustive match compiles.

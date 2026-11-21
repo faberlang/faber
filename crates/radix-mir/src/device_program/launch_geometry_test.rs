@@ -2,13 +2,13 @@
 
 // Fixture casts are small known-in-range numbers.
 #![allow(clippy::cast_possible_truncation)]
-use crate::kernel_plan::PlanEpsilon;
 use super::*;
 use crate::abi::{MirKernelResourceAccess, MirKernelWorkgroupCount, MirWorkgroupSize};
 use crate::device_program::{
     Binding, BufferId, BufferIdentity, BufferLifetime, BufferRole, BufferVersion, DeviceResource,
     KernelLaunchPlan,
 };
+use crate::kernel_plan::PlanEpsilon;
 use crate::kernel_plan::{
     CausalMaskedSoftmaxPlan, CollectionKernelPlan, F32_ELEMENT_BYTE_WIDTH, LayerNormalizationPlan,
     MATMUL_SHARED_A_BUFFER_NAME, MATMUL_SHARED_B_BUFFER_NAME, MATMUL_TILE, MatMulPlan,

@@ -302,5 +302,8 @@ fn device_selection_refusal_admits_only_cpu_and_auto() {
     assert!(device_selection_refusal(DeviceSelection::Auto).is_none());
     let interpreter = device_selection_refusal(DeviceSelection::Interpreter)
         .expect("the interpreter is refused by name");
-    assert!(interpreter.contains("never on the MIR interpreter"), "{interpreter}");
+    assert!(
+        interpreter.contains("never on the MIR interpreter"),
+        "{interpreter}"
+    );
 }

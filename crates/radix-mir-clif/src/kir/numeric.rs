@@ -4,8 +4,8 @@
 //! conversion.
 
 use super::lane::Lane;
-use super::{internal, not_yet};
 use super::values::{Val, bits_mask, is_bits, is_integer, is_u64, scalar_carrier};
+use super::{internal, not_yet};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value, types};
 use radix_kir::ir::{Rounding, StorePolicy};
@@ -220,7 +220,10 @@ impl Lane<'_, '_> {
         if policy == StorePolicy::Saturating {
             // NaN converts to zero and an infinity to the bound.
             if is_u64(to) {
-                return Ok(Val::int(to, self.b.ins().fcvt_to_uint_sat(types::I64, wide)));
+                return Ok(Val::int(
+                    to,
+                    self.b.ins().fcvt_to_uint_sat(types::I64, wide),
+                ));
             }
             let saturated = self.b.ins().fcvt_to_sint_sat(types::I64, wide);
             return Ok(Val::int(to, self.fit_integer(saturated, to, policy)));

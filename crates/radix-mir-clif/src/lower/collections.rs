@@ -2359,11 +2359,7 @@ impl FunctionLower<'_, '_> {
     /// Like [`Self::dense_tensor_list`], but a `d64` tensor's raw carriers come back as decimal
     /// handles, the elements of a `list<d64>`; used where the list is the element-typed
     /// flatten or its display.
-    pub(super) fn element_tensor_list(
-        &mut self,
-        handle: Value,
-        element: TypeId,
-    ) -> Lowered<Value> {
+    pub(super) fn element_tensor_list(&mut self, handle: Value, element: TypeId) -> Lowered<Value> {
         if !Self::element_is_decimal(self.state.input.types, element) {
             self.flat_kind(element, "tensor flatten")?;
         }

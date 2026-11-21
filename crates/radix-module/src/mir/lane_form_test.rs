@@ -587,7 +587,11 @@ fn host_form_lines(source: &str) -> Vec<String> {
 }
 
 #[cfg(feature = "interpreter")]
-fn device_form_lanes(source: &str, args: Vec<radix_mir_interpreter::Value>, grid: u32) -> Vec<radix_mir_interpreter::Value> {
+fn device_form_lanes(
+    source: &str,
+    args: Vec<radix_mir_interpreter::Value>,
+    grid: u32,
+) -> Vec<radix_mir_interpreter::Value> {
     use radix_mir_interpreter::kernel_lanes::run_device_form_lanes;
     let unit = analyze(source);
     let options = MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..Default::default() };

@@ -65,10 +65,8 @@ impl FunctionBuilder<'_> {
             Type::Primitive(Primitive::Bivalens) if device_form => {}
             Type::Tensor(_, _) if grid && group.is_some() && matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min) => {}
             _ => {
-                self.errors.push(MirError::not_yet(
-                    expr.span,
-                    "filum reduce before numeric scalar MIR lowering",
-                ));
+                self.errors
+                    .push(MirError::not_yet(expr.span, "filum reduce before numeric scalar MIR lowering"));
                 return None;
             }
         }
@@ -80,10 +78,8 @@ impl FunctionBuilder<'_> {
         let element_ty = if let Type::Tensor(element, _) = self.normalized_type(source_ty) {
             *element
         } else {
-            self.errors.push(MirError::not_yet(
-                source.span,
-                "filum reduce source before tensor MIR lowering",
-            ));
+            self.errors
+                .push(MirError::not_yet(source.span, "filum reduce source before tensor MIR lowering"));
             return None;
         };
         // Evaluate the source in real flow, not in disposable term-capture blocks.
@@ -231,10 +227,8 @@ impl FunctionBuilder<'_> {
         let (result_element_ty, shape) = if let Type::Tensor(element, shape) = self.normalized_type(result_ty) {
             (*element, *shape)
         } else {
-            self.errors.push(MirError::not_yet(
-                span,
-                "grouped grid reduction result before tensor lowering",
-            ));
+            self.errors
+                .push(MirError::not_yet(span, "grouped grid reduction result before tensor lowering"));
             return None;
         };
         let Some(literal_dimensions) = i64s_from_literal_index(shape, self.types) else {
@@ -249,10 +243,8 @@ impl FunctionBuilder<'_> {
             .map(u64::try_from)
             .collect::<Result<Vec<_>, _>>()
         else {
-            self.errors.push(MirError::not_yet(
-                span,
-                "grouped grid reduction result extent is outside u64",
-            ));
+            self.errors
+                .push(MirError::not_yet(span, "grouped grid reduction result extent is outside u64"));
             return None;
         };
         let keys = radix_hir::reduction_group_keys(group);

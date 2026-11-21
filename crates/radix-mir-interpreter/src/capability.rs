@@ -252,16 +252,12 @@ fn classify_terminator(
         MirTerminatorKind::Goto(_) => {}
         MirTerminatorKind::Branch { condition, .. } => classify_operand(condition, gaps, seen),
         MirTerminatorKind::Switch { value, .. } => classify_operand(value, gaps, seen),
-        MirTerminatorKind::ReturnThread => push_gap(
-            gaps,
-            seen,
-            not_yet_shape("return_thread terminator"),
-        ),
-        MirTerminatorKind::Unreachable => push_gap(
-            gaps,
-            seen,
-            not_yet_shape("unreachable terminator"),
-        ),
+        MirTerminatorKind::ReturnThread => {
+            push_gap(gaps, seen, not_yet_shape("return_thread terminator"))
+        }
+        MirTerminatorKind::Unreachable => {
+            push_gap(gaps, seen, not_yet_shape("unreachable terminator"))
+        }
     }
 }
 
@@ -372,11 +368,7 @@ fn classify_option_chain_link(
         MirOptionChainLink::Call { callee, args } => {
             classify_callee(callee, gaps, seen);
             classify_operands(args, gaps, seen);
-            push_gap(
-                gaps,
-                seen,
-                not_yet_shape("option chain call"),
-            );
+            push_gap(gaps, seen, not_yet_shape("option chain call"));
         }
     }
 }
@@ -471,11 +463,7 @@ fn classify_place_write(
             MirProjection::ClosureCapture { .. } => "closure capture projection write",
             _ => continue,
         };
-        push_gap(
-            gaps,
-            seen,
-            not_yet_shape(shape),
-        );
+        push_gap(gaps, seen, not_yet_shape(shape));
     }
 }
 

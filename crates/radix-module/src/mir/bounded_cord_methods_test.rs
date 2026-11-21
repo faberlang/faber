@@ -38,4 +38,3 @@ fn bounded_ascii_argument_over_one_is_refused_at_check() {
         assert!(text.contains(ISSUE_ARGUMENT_TYPE_MISMATCH), "{call}: {text}");
     }
 }
-

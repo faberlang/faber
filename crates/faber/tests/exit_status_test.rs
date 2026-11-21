@@ -119,12 +119,7 @@ fn package_source_errors_exit_65() {
     let dir = tempfile::tempdir().expect("scratch");
     let root = package(dir.path(), "bad-package", "", BAD_SOURCE);
     let root = root.to_str().expect("utf8");
-    for command in [
-        &["check"][..],
-        &["build"][..],
-        &["run"][..],
-        &["test"][..],
-    ] {
+    for command in [&["check"][..], &["build"][..], &["run"][..], &["test"][..]] {
         let mut args = command.to_vec();
         args.push(root);
         let (code, stderr) = faber(&args);
@@ -186,12 +181,7 @@ fn bad_manifest_key_exits_78() {
         GOOD,
     );
     let root = root.to_str().expect("utf8");
-    for command in [
-        &["check"][..],
-        &["build"][..],
-        &["run"][..],
-        &["test"][..],
-    ] {
+    for command in [&["check"][..], &["build"][..], &["run"][..], &["test"][..]] {
         let mut args = command.to_vec();
         args.push(root);
         let (code, stderr) = faber(&args);

@@ -224,10 +224,7 @@ fn normal_mode_renders_the_pack_row_of_a_package_refusal() {
     assert_ne!(rendered, radix::module::diagnostics::render_plain(&diag));
     assert_ne!(
         rendered,
-        render_normal(
-            &cluster_refusal("a different detail"),
-            Some(&pack)
-        )
+        render_normal(&cluster_refusal("a different detail"), Some(&pack))
     );
 }
 

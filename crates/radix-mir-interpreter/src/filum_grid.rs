@@ -658,10 +658,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 }
                 MirReduceOp::Max | MirReduceOp::Min => {
                     combine(op.op, previous, term_value, round_f32).ok_or_else(|| {
-                        RunnerError::not_yet(
-                            span,
-                            "intrinsic FilumReduce(grid, grouped max/min)",
-                        )
+                        RunnerError::not_yet(span, "intrinsic FilumReduce(grid, grouped max/min)")
                     })?
                 }
                 MirReduceOp::Count => match term_value {

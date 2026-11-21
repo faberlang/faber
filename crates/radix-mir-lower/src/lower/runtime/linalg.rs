@@ -146,10 +146,8 @@ impl FunctionBuilder<'_> {
             .map(vector_swizzle_lane)
             .collect::<Option<Vec<_>>>();
         if lanes.is_none() {
-            self.errors.push(MirError::not_yet(
-                pattern_expr.span,
-                "vector swizzle lane before MIR lowering",
-            ));
+            self.errors
+                .push(MirError::not_yet(pattern_expr.span, "vector swizzle lane before MIR lowering"));
         }
         lanes
     }
@@ -182,10 +180,8 @@ impl FunctionBuilder<'_> {
             return None;
         };
         if rows > 4 || columns > 4 {
-            self.errors.push(MirError::not_yet(
-                expr.span,
-                "matrix register method exceeds 4x4 CPU subset",
-            ));
+            self.errors
+                .push(MirError::not_yet(expr.span, "matrix register method exceeds 4x4 CPU subset"));
             return None;
         }
         let lhs = self.lower_expr_value(receiver)?;
@@ -254,10 +250,8 @@ impl FunctionBuilder<'_> {
             let peer_width = if let IndexExpr::Literal(w @ 1..=4) = self.types.get_index(width) {
                 *w as u8
             } else {
-                self.errors.push(MirError::not_yet(
-                    expr.span,
-                    "matrix applica vector width before MIR lowering",
-                ));
+                self.errors
+                    .push(MirError::not_yet(expr.span, "matrix applica vector width before MIR lowering"));
                 return None;
             };
             if peer_width != columns {
@@ -359,10 +353,8 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let Some(lanes) = radix_semantic::literal_vector_width(width, self.types) else {
-            self.errors.push(MirError::not_yet(
-                expr.span,
-                "vector·matrix vector width before MIR lowering",
-            ));
+            self.errors
+                .push(MirError::not_yet(expr.span, "vector·matrix vector width before MIR lowering"));
             return None;
         };
         let Some((rows, columns)) = radix_semantic::literal_matrix_shape(shape, self.types) else {
@@ -923,10 +915,8 @@ impl FunctionBuilder<'_> {
             _ => None,
         };
         if !matches!(declared, Some((r, c)) if r == rows && c == rhs_columns) {
-            self.errors.push(MirError::not_yet(
-                expr.span,
-                "matrix matmul result shape before MIR lowering",
-            ));
+            self.errors
+                .push(MirError::not_yet(expr.span, "matrix matmul result shape before MIR lowering"));
             return self.assign_temp(
                 MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(0.0))),
                 elem_ty,

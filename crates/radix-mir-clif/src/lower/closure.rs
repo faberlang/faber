@@ -91,7 +91,9 @@ impl ModuleState<'_> {
             .keys()
             .any(|(callee, _)| *callee == function)
         {
-            return Err(Decline::not_yet("function value with an optional parameter"));
+            return Err(Decline::not_yet(
+                "function value with an optional parameter",
+            ));
         }
         let target = self
             .input

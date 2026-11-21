@@ -154,14 +154,14 @@ use radix_mir_fmir::{
     decode_binary_image, decode_text_image, encode_binary_image, encode_text_image,
     is_known_host_requirement,
 };
+#[cfg(feature = "interpreter")]
+use radix_mir_interpreter::{run_entry_with_process_exit, run_entry_with_stats_and_kernel_policy};
 /// Lowering-owned program/proof carrier shared by package preparation and consumers.
 pub(crate) use radix_mir_lower::lower::LoweredMirUnit;
 use radix_mir_lower::lower::{
     MirRuntimeRecordField, MirRuntimeRecordValue, MirTensorEdgePolicyMetadata,
     MirTensorEdgePolicySelector, lower_analyzed_unit,
 };
-#[cfg(feature = "interpreter")]
-use radix_mir_interpreter::{run_entry_with_process_exit, run_entry_with_stats_and_kernel_policy};
 use radix_mir_values::{Host, RunnerError, RunnerKernelPolicy, RunnerStats};
 use radix_module::cli::{
     CliCommand, CliDefault, CliExit, CliMode, CliOperand, CliOption, CliProgram, CliType,
@@ -727,8 +727,8 @@ use cli_values::{
     MissingOperandPolicy, cli_default_value, cli_operand_consumes_many, cli_operand_record_fields,
     cli_option_is_nullable, cli_option_value, cli_record_type, command_has_unsupported_options,
     command_in_unit, command_unit_id, has_unsupported_package_mir_operands,
-    is_package_mir_supported_option, matching_cli_command, package_mir_cli_exit_code,
-    plan_cli_command_records, push_cli_option_default_diagnostic, not_yet_cli_diagnostic,
+    is_package_mir_supported_option, matching_cli_command, not_yet_cli_diagnostic,
+    package_mir_cli_exit_code, plan_cli_command_records, push_cli_option_default_diagnostic,
 };
 #[cfg_attr(not(feature = "interpreter"), allow(unused_imports))]
 use diag::{
@@ -998,4 +998,3 @@ mod praefixum_clone_link_tests;
 #[cfg(all(test, feature = "interpreter"))]
 #[path = "const_index_link_test.rs"]
 mod const_index_link_tests;
-

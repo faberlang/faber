@@ -17,9 +17,8 @@
 //! Allowlisted by policy (spawns are deliberate; entries only shrink):
 //!   - `faber-leaf/src/process.rs` — the process leaf (`exec`/`captura`/shell)
 //!     is a Faber language capability, not a toolchain dependency.
-//!   - cfg(test) harness spawns — files compiled only under `#[cfg(test)]`
-//!     (`radix-hir-python/src/golden.rs` pinned-interpreter checks; the scan's
-//!     test-support convention already excludes `test_support` files).
+//!   - cfg(test) harness spawns — the scan's test-support convention excludes
+//!     `test_support` files.
 //!
 //! Documented out of scope (non-emit spawn surfaces, deliberately unpinned):
 //!   - `radix-module/src/llvm_host.rs` — toolchain discovery helper
@@ -81,10 +80,7 @@ fn emit_crates_do_not_spawn_toolchains() {
     );
     let config = ScanConfig {
         source_roots,
-        exclude_path_suffixes: vec![
-            // cfg(test) harness spawns: pinned-interpreter golden checks.
-            "radix-hir-python/src/golden.rs".to_string(),
-        ],
+        exclude_path_suffixes: vec![],
         subtract_self_expect: true,
         check_companion_convention: false,
     };
@@ -116,7 +112,6 @@ fn allowlisted_and_out_of_scope_surfaces_still_spawn() {
     let full_tree = workspace.join("crates/radix-hir-rust").is_dir();
     for rel in [
         "crates/faber-leaf/src/process.rs",
-        "crates/radix-hir-python/src/golden.rs",
         "crates/radix-module/src/llvm_host.rs",
         "crates/radix-module/src/aspect/lean_checker.rs",
     ] {

@@ -560,7 +560,14 @@ fn emitted_target_reference_device_refuses_threads_by_issue_name() {
     std::fs::write(&source, "main { print 1 }\n").expect("write entry");
     let output = run_faber_binary(
         &dir,
-        &["--target", "ts", "--device", "interpreter", "--threads", "2"],
+        &[
+            "--target",
+            "ts",
+            "--device",
+            "interpreter",
+            "--threads",
+            "2",
+        ],
     );
     assert!(!output.status.success(), "reference plus threads must fail");
     let stderr = String::from_utf8_lossy(&output.stderr);

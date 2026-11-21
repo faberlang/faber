@@ -198,4 +198,3 @@ fn grid_runtime_boundary_and_visit_count_regressions() {
         ""
     );
 }
-

@@ -885,12 +885,15 @@ impl WorkerState {
     /// because cancelled allocations are removed from the table on the first call.
     fn close(&mut self) {
         for allocation in self.resources.cancel() {
-            self.runtimes
-                .release_or_defer(allocation.partition, allocation.native, |runtime, native| {
+            self.runtimes.release_or_defer(
+                allocation.partition,
+                allocation.native,
+                |runtime, native| {
                     if let Err(error) = runtime.release(native) {
                         eprintln!("worker cleanup: {error:?}");
                     }
-                });
+                },
+            );
         }
         self.uploads.clear();
         self.prepared.clear();

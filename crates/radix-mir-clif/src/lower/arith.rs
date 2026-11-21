@@ -759,7 +759,9 @@ impl FunctionLower<'_, '_> {
                 let mask = self.builder.ins().iconst(types::I64, mask);
                 Ok((self.builder.ins().bxor(value, mask), Rep::Bits(width)))
             }
-            _ => Err(Decline::not_yet(format!("unary operation {op:?} on {rep:?}"))),
+            _ => Err(Decline::not_yet(format!(
+                "unary operation {op:?} on {rep:?}"
+            ))),
         }
     }
 

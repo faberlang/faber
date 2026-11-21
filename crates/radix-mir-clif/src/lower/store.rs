@@ -558,7 +558,11 @@ impl FunctionLower<'_, '_> {
                 (Type::Map(..), Type::Map(..)) if fallback_rep == Rep::Map => {
                     (&abi::DYN_MAP_INT_DEFAULT, Rep::Map)
                 }
-                _ => return Err(Decline::not_yet("dynamic collection fallback representation")),
+                _ => {
+                    return Err(Decline::not_yet(
+                        "dynamic collection fallback representation",
+                    ));
+                }
             };
             let converted = self
                 .call_runtime(symbol, &[value, fallback])?
@@ -877,7 +881,11 @@ impl FunctionLower<'_, '_> {
         let width = match resolve(self.state.input.types, target.semantic_id()) {
             Type::Primitive(Primitive::Numerus) => NumericWidth::I64,
             Type::SizedNumeric(Primitive::Numerus, width) => *width,
-            _ => return Err(Decline::not_yet("inf store into a non-trapping integer slot")),
+            _ => {
+                return Err(Decline::not_yet(
+                    "inf store into a non-trapping integer slot",
+                ));
+            }
         };
         let (converted, status) = if width == NumericWidth::U64 {
             let converted = self

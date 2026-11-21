@@ -173,7 +173,11 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
     payload
         .downcast_ref::<String>()
         .cloned()
-        .or_else(|| payload.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+        .or_else(|| {
+            payload
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_owned())
+        })
         .unwrap_or_else(|| "an unknown panic".to_owned())
 }
 
@@ -197,9 +201,12 @@ fn run_in_child(
     function: MirFunctionId,
     timeout: Option<Duration>,
 ) -> Result<Attempt, String> {
-    let mut out = tempfile::tempfile().map_err(|error| format!("cannot capture stdout: {error}"))?;
-    let mut err = tempfile::tempfile().map_err(|error| format!("cannot capture stderr: {error}"))?;
-    let null = File::open("/dev/null").map_err(|error| format!("cannot open /dev/null: {error}"))?;
+    let mut out =
+        tempfile::tempfile().map_err(|error| format!("cannot capture stdout: {error}"))?;
+    let mut err =
+        tempfile::tempfile().map_err(|error| format!("cannot capture stderr: {error}"))?;
+    let null =
+        File::open("/dev/null").map_err(|error| format!("cannot open /dev/null: {error}"))?;
     // Nothing the parent buffered may be written twice, once by each process.
     drop(std::io::stdout().flush());
     drop(std::io::stderr().flush());
@@ -208,7 +215,10 @@ fn run_in_child(
     // descriptors and then diverges through `child`, which ends in `_exit`.
     let pid = unsafe { libc::fork() };
     if pid < 0 {
-        return Err(format!("cannot start a test process: {}", std::io::Error::last_os_error()));
+        return Err(format!(
+            "cannot start a test process: {}",
+            std::io::Error::last_os_error()
+        ));
     }
     if pid == 0 {
         // SAFETY: the descriptors are open files owned by this process.
@@ -225,9 +235,9 @@ fn run_in_child(
 
     let verdict = match ended {
         Ended::TimedOut => AttemptVerdict::TimedOut,
-        Ended::Signaled(signal) => {
-            AttemptVerdict::Failed(format!("the test process was terminated by signal {signal}"))
-        }
+        Ended::Signaled(signal) => AttemptVerdict::Failed(format!(
+            "the test process was terminated by signal {signal}"
+        )),
         Ended::Exited(0) => AttemptVerdict::Completed,
         Ended::Exited(status) => {
             let last = stderr.last().cloned();
@@ -250,7 +260,9 @@ fn run_in_child(
                         .to_owned();
                     AttemptVerdict::Failed(message)
                 }
-                _ => AttemptVerdict::Failed(format!("the test process exited with status {status}")),
+                _ => {
+                    AttemptVerdict::Failed(format!("the test process exited with status {status}"))
+                }
             }
         }
     };

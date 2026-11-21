@@ -47,4 +47,3 @@ fn unsupported_vector_products_keep_a_named_refusal() {
     );
     assert!(construct.contains("tensor product operator"), "{construct}");
 }
-

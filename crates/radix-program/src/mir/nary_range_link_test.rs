@@ -50,4 +50,3 @@ fn package_link_lowers_nested_range_clauses() {
     )
     .unwrap_or_else(|diagnostics| panic!("nested range clauses must link: {diagnostics:?}"));
 }
-

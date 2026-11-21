@@ -31,8 +31,7 @@ pub use radix_hir::visit::HirVisitor;
 /// HIR node constructors and definition identities owned by `radix-hir`.
 #[cfg(test)]
 pub use radix_hir::{
-    DefId, HirBinOp, HirExpression,
-    HirExpressionKind, HirItemKind, HirLiteral, HirParamMode, HirRangeKind,
+    DefId, HirBinOp, HirExpression, HirExpressionKind, HirItemKind, HirLiteral, HirParamMode, HirRangeKind,
 };
 /// Lexer-owned interner, symbols, and spans; fixtures must keep symbols with their interner.
 #[cfg(test)]
@@ -43,11 +42,12 @@ pub use radix_mir::device::MirDeviceFunctionMetadataMap;
 /// MIR construction and validation vocabulary owned by `radix-mir`, for companion fixtures.
 #[cfg(test)]
 pub use radix_mir::{
-    MirAggregateFields, MirAggregateKind, MirBinOp, MirBlock, MirBlockId,
-    MirBuiltinEdgePolicy, MirCallee, MirConstant, MirEdgePolicy, MirFunction, MirFunctionId, MirGenericBindings, MirIntrinsic, MirKernelShaderStage, MirLocal as MirLocalDecl, MirLocalId, MirOperand,
-    MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirProjection, MirProviderKind,
-    MirRuntimeCall, MirShapeBinding, MirShapeCheck, MirShapeExpr, MirShapeRelation, MirStatement, MirStatementKind, MirTempId, MirTerminator,
-    MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind, dump_program,
+    MirAggregateFields, MirAggregateKind, MirBinOp, MirBlock, MirBlockId, MirBuiltinEdgePolicy, MirCallee, MirConstant,
+    MirEdgePolicy, MirFunction, MirFunctionId, MirGenericBindings, MirIntrinsic, MirKernelShaderStage,
+    MirLocal as MirLocalDecl, MirLocalId, MirOperand, MirParamMode, MirPlace, MirPlaceBase, MirProgram, MirProjection,
+    MirProviderKind, MirRuntimeCall, MirShapeBinding, MirShapeCheck, MirShapeExpr, MirShapeRelation, MirStatement,
+    MirStatementKind, MirTempId, MirTerminator, MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind,
+    dump_program,
 };
 /// Expression visitor contract owned by `radix_mir_lower::lower::expr`.
 #[cfg(test)]
@@ -55,8 +55,7 @@ pub use radix_mir_lower::lower::expr::HirExpressionLoweringVisitor;
 /// Semantic types, shape facts, and arena-local identities for constructing analyzed fixtures.
 #[cfg(test)]
 pub use radix_semantic::{
-    IndexExpr, NumericWidth, Primitive, RuntimeExtentId, ShapeRelation,
-    ShapeRelationBoundary, Type, TypeId, TypeTable,
+    IndexExpr, NumericWidth, Primitive, RuntimeExtentId, ShapeRelation, ShapeRelationBoundary, Type, TypeId, TypeTable,
 };
 /// Collection/kernel intrinsic identities and access posture owned by `radix-types`.
 #[cfg(test)]

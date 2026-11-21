@@ -281,9 +281,7 @@ fn private_fault_arena_keeps_unused_bytes_at_their_own_versions() {
     runtime
         .write(arena.clone(), 0, &[0; 32])
         .expect("clear the used prefix without reading unused capacity");
-    let distributed = runtime.buffers[&arena.id]
-        .distributed()
-        .expect("replicas");
+    let distributed = runtime.buffers[&arena.id].distributed().expect("replicas");
     for physical in &distributed.physical {
         assert_eq!(physical.version_for(0..32).expect("cleared prefix"), 4);
         assert_eq!(physical.version_for(32..1024).expect("unused capacity"), 0);

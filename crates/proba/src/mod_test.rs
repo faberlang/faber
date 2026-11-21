@@ -367,7 +367,10 @@ proba "zero" temporis 0 { adfirma 1 ≡ 1 }
         .iter()
         .find(|row| row.name == "zero")
         .expect("zero");
-    assert!(matches!(zero.outcome, CaseOutcome::Failed { .. }), "{zero:?}");
+    assert!(
+        matches!(zero.outcome, CaseOutcome::Failed { .. }),
+        "{zero:?}"
+    );
 }
 
 #[test]
@@ -455,7 +458,11 @@ fn solum_in_match_helper_covers_env_and_os() {
 fn erratur_inverts_body_outcomes_only() {
     let source = |name: &str| format!(r#"proba "{name}" erratur {{ adfirma 1 ≡ 1 }}"#);
 
-    let clean = run(&source("clean"), TestSelection::default(), &mut Script::default());
+    let clean = run(
+        &source("clean"),
+        TestSelection::default(),
+        &mut Script::default(),
+    );
     assert!(
         matches!(&clean.results[0].outcome, CaseOutcome::Failed { message } if message.contains("erratur")),
         "{clean:?}"

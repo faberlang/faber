@@ -159,8 +159,7 @@ impl FunctionBuilder<'_> {
             ) {
                 Ok(expression) => expression,
                 Err(message) => {
-                    self.errors
-                        .push(MirError::not_yet(binding.span, message));
+                    self.errors.push(MirError::not_yet(binding.span, message));
                     return None;
                 }
             };
@@ -176,8 +175,7 @@ impl FunctionBuilder<'_> {
             ) {
                 Ok(expression) => expression,
                 Err(message) => {
-                    self.errors
-                        .push(MirError::not_yet(relation.span, message));
+                    self.errors.push(MirError::not_yet(relation.span, message));
                     return None;
                 }
             };
@@ -190,8 +188,7 @@ impl FunctionBuilder<'_> {
             ) {
                 Ok(expression) => expression,
                 Err(message) => {
-                    self.errors
-                        .push(MirError::not_yet(relation.span, message));
+                    self.errors.push(MirError::not_yet(relation.span, message));
                     return None;
                 }
             };

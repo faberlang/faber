@@ -706,20 +706,11 @@ impl FunctionBuilder<'_> {
                 };
                 let condition = builder.variant_probe_condition(*variant, value, arm.span)?;
                 builder.terminate_current(
-                    MirTerminatorKind::Branch {
-                        condition,
-                        then_block: hit_id,
-                        else_block: miss_id,
-                    },
+                    MirTerminatorKind::Branch { condition, then_block: hit_id, else_block: miss_id },
                     arm.span,
                 );
                 builder.switch_to(hit_id);
-                builder.bind_variant_payload(
-                    alternative,
-                    scrutinee_place,
-                    scrutinee_ty,
-                    arm.span,
-                )?;
+                builder.bind_variant_payload(alternative, scrutinee_place, scrutinee_ty, arm.span)?;
                 builder.terminate_current(MirTerminatorKind::Goto(body_id), arm.span);
                 builder.switch_to(miss_id);
             }
@@ -839,10 +830,8 @@ impl FunctionBuilder<'_> {
                 }
                 HirPattern::Wildcard => {}
                 _ => {
-                    self.errors.push(MirError::not_yet(
-                        span,
-                        "nested variant payload patterns before MIR lowering",
-                    ));
+                    self.errors
+                        .push(MirError::not_yet(span, "nested variant payload patterns before MIR lowering"));
                     return None;
                 }
             }

@@ -197,7 +197,11 @@ fn vector_parameter_acceptance_cases_execute_on_the_jit_and_cpu() {
         assert!(jit.stderr.starts_with("engine: clif-jit\n"), "{jit:?}");
 
         let plain = outcome(faber().args(["run", "--device", "cpu"]).arg(&package));
-        let reference = outcome(faber().args(["run", "--device", "interpreter"]).arg(&package));
+        let reference = outcome(
+            faber()
+                .args(["run", "--device", "interpreter"])
+                .arg(&package),
+        );
         assert_eq!(plain.status, Some(0), "{name}: {plain:?}");
         assert_eq!(reference.status, Some(0), "{name}: {reference:?}");
         assert_eq!(plain.stdout, jit.stdout, "default CPU route");
@@ -339,7 +343,11 @@ fn plain_run_of_an_accepted_program_uses_clif_jit() {
     let source = air_exemplar();
     let plain = outcome(faber().arg("run").arg(&source));
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
-    let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+    let runner = outcome(
+        faber()
+            .args(["run", "--device", "interpreter"])
+            .arg(&source),
+    );
     assert_eq!(jit.status, Some(0), "{:?}", jit.stderr);
     assert!(!jit.stdout.is_empty(), "the exemplar prints its answer");
     // Both default and explicit clif-jit use the JIT route. The runner now accepts this AIR-only
@@ -351,11 +359,7 @@ fn plain_run_of_an_accepted_program_uses_clif_jit() {
     assert_eq!(plain.stderr, jit.stderr, "stderr");
     assert_eq!(runner.status, Some(0), "{:?}", runner.stderr);
     assert_eq!(runner.stdout, plain.stdout);
-    assert!(
-        runner
-            .stderr
-            .starts_with("engine: interpreter\n")
-    );
+    assert!(runner.stderr.starts_with("engine: interpreter\n"));
     assert_eq!(plain.stdout, b"42\n");
 }
 
@@ -431,7 +435,11 @@ fn device_reference_runs_on_the_runner() {
         "main {\n    let list<int> xs ← [10, 20, 30]\n    mut int n ← 9\n    print \"before\"\n    print xs[n]\n}\n",
     )
     .expect("fixture");
-    let reference = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+    let reference = outcome(
+        faber()
+            .args(["run", "--device", "interpreter"])
+            .arg(&source),
+    );
     assert_eq!(reference.status, Some(70));
     assert_eq!(reference.stdout, b"before\n");
     assert!(
@@ -709,7 +717,10 @@ fn every_interpreter_landing_is_refused_with_its_reason() {
             .find(|line| line.starts_with("error[ENGINE001:refused]"))
             .unwrap_or_else(|| panic!("{name}: the refusal line: {}", result.stderr));
         assert!(refusal.contains(argument), "{name}: {refusal}");
-        assert!(refusal.contains("--device interpreter"), "{name}: {refusal}");
+        assert!(
+            refusal.contains("--device interpreter"),
+            "{name}: {refusal}"
+        );
     }
 
     let accepted = outcome(faber().args(["run"]).arg(&hello));
@@ -760,7 +771,11 @@ fn the_retired_strict_engine_switches_are_rejected() {
     assert!(flag.stdout.is_empty(), "{flag:?}");
 
     let package = declined_package(dir.path(), "\n[run]\nstrict-engine = true\n");
-    let manifest = outcome(faber().args(["run", "--device", "interpreter"]).arg(&package));
+    let manifest = outcome(
+        faber()
+            .args(["run", "--device", "interpreter"])
+            .arg(&package),
+    );
     assert_ne!(manifest.status, Some(0), "{manifest:?}");
     assert!(manifest.stdout.is_empty(), "{manifest:?}");
 }
@@ -806,7 +821,11 @@ main {
 "#,
     )
     .expect("fixture");
-    let oracle = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+    let oracle = outcome(
+        faber()
+            .args(["run", "--device", "interpreter"])
+            .arg(&source),
+    );
     assert_eq!(oracle.status, Some(0), "{oracle:?}");
     let strict = outcome(faber().args(["run"]).arg(&source));
     assert_eq!(strict.status, Some(0), "{strict:?}");
@@ -823,7 +842,11 @@ main {
 #[test]
 fn explicit_clif_jit_kernel_route_honors_cpu_workers_and_partitions() {
     let package = root().join("corpus/acceptance/cpu-proba-kernels");
-    let oracle = outcome(faber().args(["run", "--device", "interpreter"]).arg(&package));
+    let oracle = outcome(
+        faber()
+            .args(["run", "--device", "interpreter"])
+            .arg(&package),
+    );
     assert_eq!(oracle.status, Some(0), "{oracle:?}");
     assert_eq!(oracle.stdout, b"1001000.0\n");
 
@@ -883,7 +906,11 @@ fn explicit_clif_jit_refuses_reference_for_kernel_packages() {
 #[test]
 fn kernel_package_default_route_runs_its_host_on_the_jit() {
     let package = root().join("corpus/acceptance/cpu-proba-kernels");
-    let oracle = outcome(faber().args(["run", "--device", "interpreter"]).arg(&package));
+    let oracle = outcome(
+        faber()
+            .args(["run", "--device", "interpreter"])
+            .arg(&package),
+    );
     assert_eq!(oracle.status, Some(0), "{oracle:?}");
     assert_eq!(oracle.stdout, b"1001000.0\n");
     for shape in [
@@ -1095,7 +1122,11 @@ main {{
     for passes in [1_000u32, 4_000] {
         let source = dir.path().join(format!("loop{passes}.fab"));
         fs::write(&source, program(passes)).expect("fixture");
-        let oracle = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+        let oracle = outcome(
+            faber()
+                .args(["run", "--device", "interpreter"])
+                .arg(&source),
+        );
         assert_eq!(oracle.status, Some(0), "{passes}: {oracle:?}");
         let result = outcome(
             faber()
@@ -1320,7 +1351,11 @@ main {
 "#,
     )
     .expect("fixture");
-    let oracle = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+    let oracle = outcome(
+        faber()
+            .args(["run", "--device", "interpreter"])
+            .arg(&source),
+    );
     assert_eq!(oracle.status, Some(65), "{oracle:?}");
     assert!(
         oracle.stdout.ends_with(b"before\n"),
@@ -1442,7 +1477,11 @@ main {
 "#,
     )
     .expect("fixture");
-    let oracle = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+    let oracle = outcome(
+        faber()
+            .args(["run", "--device", "interpreter"])
+            .arg(&source),
+    );
     assert_eq!(oracle.status, Some(65), "{oracle:?}");
     assert!(
         oracle.stdout.ends_with(b"before\n"),
@@ -1556,7 +1595,11 @@ fn a_softmax_kernel_on_the_cpu_device_is_refused_and_runs_on_the_reference() {
         "{}",
         refused.stderr
     );
-    let reference = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+    let reference = outcome(
+        faber()
+            .args(["run", "--device", "interpreter"])
+            .arg(&source),
+    );
     assert_eq!(reference.status, Some(0), "{reference:?}");
     assert_eq!(reference.stdout, b"0.25\n");
     assert!(
@@ -1625,7 +1668,11 @@ main {{
         ),
     )
     .expect("fixture");
-    let oracle = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+    let oracle = outcome(
+        faber()
+            .args(["run", "--device", "interpreter"])
+            .arg(&source),
+    );
     assert_eq!(oracle.status, Some(0), "{oracle:?}");
     assert_eq!(oracle.stdout, b"3.0\nsalve\n1\nvale\n", "{oracle:?}");
     assert_eq!(fs::read(&written).expect("the oracle writes"), b"written");
@@ -2025,7 +2072,11 @@ fn an_imported_generic_glyph_kernel_runs_on_metal() {
     )
     .expect("entry");
 
-    let reference = outcome(faber().args(["run", "--device", "interpreter"]).arg(package));
+    let reference = outcome(
+        faber()
+            .args(["run", "--device", "interpreter"])
+            .arg(package),
+    );
     assert_eq!(reference.status, Some(0), "reference: {reference:?}");
     // y[r] * 32 = sum over c of ((7r + 3c) mod 11 - 5) * ((5c + 1) mod 13 - 6), exact.
     assert_eq!(
@@ -3362,7 +3413,11 @@ main {
 #[test]
 fn strict_jit_metal_matches_reference_for_a_backward_companion_call() {
     let package = root().join("corpus/product/kernel-generic-backward");
-    let reference = outcome(faber().args(["run", "--device", "interpreter"]).arg(&package));
+    let reference = outcome(
+        faber()
+            .args(["run", "--device", "interpreter"])
+            .arg(&package),
+    );
     assert_eq!(reference.status, Some(0), "reference: {reference:?}");
     assert_eq!(
         String::from_utf8_lossy(&reference.stdout),

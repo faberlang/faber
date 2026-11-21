@@ -252,7 +252,12 @@ fn the_other_targets_keep_their_classes() {
             .iter()
             .map(|program| program.name.clone())
             .collect();
-        assert_eq!(names, ["row.narrow", "row.wide", "row.standard"], "{}", target.id);
+        assert_eq!(
+            names,
+            ["row.narrow", "row.wide", "row.standard"],
+            "{}",
+            target.id
+        );
         assert_ne!(target.kind, TargetKind::Cranelift);
     }
 }

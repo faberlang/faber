@@ -17,4 +17,3 @@ fn a_switch_with_a_break_keeps_the_if_chain() {
         "{code}"
     );
 }
-

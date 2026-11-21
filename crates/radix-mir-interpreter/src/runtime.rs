@@ -342,10 +342,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 let source = self.eval_operand(source, span)?;
                 Ok(self.prepare_tensor_escape(source, span)?.deep_copy())
             }
-            other => Err(RunnerError::not_yet(
-                span,
-                &format!("intrinsic {other:?}"),
-            )),
+            other => Err(RunnerError::not_yet(span, &format!("intrinsic {other:?}"))),
         }
     }
 

@@ -2,8 +2,8 @@
 
 use super::expressions::Overflow;
 use super::lane::{Cell, Lane, Local};
-use super::{impossible, internal, not_yet};
 use super::values::{Val, is_u64};
+use super::{impossible, internal, not_yet};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{AtomicRmwOp, BlockArg, InstBuilder, MemFlagsData, types};
 use radix_kir::ir::{AtomicOp, Block as KirBlock, Place, Stmt};
@@ -220,7 +220,11 @@ impl Lane<'_, '_> {
             ScalarType::U32 => (types::I32, false),
             ScalarType::I64 => (types::I64, true),
             ScalarType::U64 => (types::I64, false),
-            _ => return Err(impossible("an atomic on anything but a 32- or 64-bit integer")),
+            _ => {
+                return Err(impossible(
+                    "an atomic on anything but a 32- or 64-bit integer",
+                ));
+            }
         };
         let narrow = |this: &mut Self, v: cranelift_codegen::ir::Value| {
             if clif_ty == types::I32 {
@@ -263,7 +267,8 @@ impl Lane<'_, '_> {
             } else {
                 old
             };
-            self.locals.insert(var, Local::Value(Val::int(scalar, widened)));
+            self.locals
+                .insert(var, Local::Value(Val::int(scalar, widened)));
         }
         Ok(())
     }

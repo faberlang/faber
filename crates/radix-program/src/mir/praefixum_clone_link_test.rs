@@ -72,8 +72,12 @@ fn cloned_closure_links_and_runs_imported_call() {
     };
     let lines = with_linked_test_package_mir(eval, &scope, &config, &seams, |validated, ids| {
         let mut host = BufferHost::default();
-        radix_mir_interpreter::run_function(validated, ids[&(entry_path.clone(), synthetic)], &mut host)
-            .unwrap();
+        radix_mir_interpreter::run_function(
+            validated,
+            ids[&(entry_path.clone(), synthetic)],
+            &mut host,
+        )
+        .unwrap();
         host.stdout_lines
     })
     .unwrap();

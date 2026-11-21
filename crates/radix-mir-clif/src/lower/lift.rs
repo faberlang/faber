@@ -158,7 +158,9 @@ impl FunctionLower<'_, '_> {
             resolve(table, result_element.semantic_id()),
             Type::ModularWord(_) | Type::SaturatingWord(_)
         ) {
-            return Err(Decline::not_yet("list lift into a modular or saturating word"));
+            return Err(Decline::not_yet(
+                "list lift into a modular or saturating word",
+            ));
         }
         let result_rep = rep_of(table, result_element)?;
         let mut operands = Vec::with_capacity(arity);

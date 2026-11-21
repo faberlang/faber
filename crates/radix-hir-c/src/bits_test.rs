@@ -137,4 +137,3 @@ fn bits_float_list_views_copy_each_element_at_its_width() {
         "{code}"
     );
 }
-

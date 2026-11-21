@@ -311,4 +311,3 @@ fn identity_bearing_enum_variant_library_payload_registers_transitively() {
     )
     .expect("the transitively installed library payload module must keep the variant resolvable");
 }
-

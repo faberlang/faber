@@ -171,7 +171,10 @@ fn the_flood_solver_shapes_launch_through_kir_on_metal() {
     let launches = kir["launches"].as_array().expect("KIR launches");
     // One row per kernel (scaled, biggest, inline_read, k_mod), five launches in all.
     assert_eq!(launches.len(), 4, "{kir}");
-    let calls: u64 = launches.iter().filter_map(|row| row["calls"].as_u64()).sum();
+    let calls: u64 = launches
+        .iter()
+        .filter_map(|row| row["calls"].as_u64())
+        .sum();
     assert_eq!(calls, 5, "{kir}");
     assert!(
         kir.get("old_path")

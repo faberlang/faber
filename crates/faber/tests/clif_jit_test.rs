@@ -113,7 +113,11 @@ fn clif_jit_runs_ranked_host_tensor_iteration_without_a_device_session() {
         .expect("repository root");
     for case in ["apud-rank3.fab", "apud-rank4.fab"] {
         let source = root.join("corpus/reference/keyword/itera").join(case);
-        let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+        let runner = outcome(
+            faber()
+                .args(["run", "--device", "interpreter"])
+                .arg(&source),
+        );
         let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
         assert_eq!(runner.status, Some(0), "{case}: runner: {runner:?}");
         assert!(
@@ -167,7 +171,11 @@ fn clif_jit_scalar_tensor_value_iteration_matches_reference() {
                 "main {{\n    let list<{element}> flat ← {values}\n    let {tensor} t ← flat ↦ {tensor}\n    for from t let x {{\n        print x\n    }}\n}}\n"
             ),
         );
-        let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+        let runner = outcome(
+            faber()
+                .args(["run", "--device", "interpreter"])
+                .arg(&source),
+        );
         let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
         assert_eq!(runner.status, Some(0), "{name}: {runner:?}");
         assert_eq!(runner.stdout, expected, "{name}: reference oracle");
@@ -218,7 +226,11 @@ fn clif_jit_matches_the_runner_on_stdout_stderr_and_status() {
     let dir = tempfile::tempdir().expect("scratch");
     for (name, text, status) in cases() {
         let source = write(dir.path(), name, text);
-        let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+        let runner = outcome(
+            faber()
+                .args(["run", "--device", "interpreter"])
+                .arg(&source),
+        );
         let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
         assert_eq!(runner.status, Some(status), "{name}: runner status");
         assert!(
@@ -472,7 +484,11 @@ fn clif_jit_runs_an_importing_lone_file_like_the_runner() {
         "auxilium",
         "@ public\nfn saluta(string nomen) → string {\n    return \"Salve, §!\"(nomen)\n}\n\nmain {}\n",
     );
-    let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+    let runner = outcome(
+        faber()
+            .args(["run", "--device", "interpreter"])
+            .arg(&source),
+    );
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
     assert_eq!(runner.stdout, "Salve, Marcus!\n");
     assert_eq!(jit.stdout, runner.stdout, "stdout");
@@ -1309,7 +1325,11 @@ fn clif_jit_open_data_and_text_conversions_match_the_runner() {
     let dir = tempfile::tempdir().expect("scratch");
     for (name, text, status) in conversion_cases() {
         let source = write(dir.path(), name, text);
-        let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+        let runner = outcome(
+            faber()
+                .args(["run", "--device", "interpreter"])
+                .arg(&source),
+        );
         let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
         assert_eq!(runner.status, Some(status), "{name}: runner status");
         assert!(
@@ -1341,7 +1361,11 @@ fn clif_jit_scalar_to_map_mismatch_uses_recovery_before_unboxing() {
         "valor_scalar_to_map_recovery",
         "main {\n    let value scalar ← 7 ↦ value\n    mut map<string, int> fallback ← empty\n    fallback.put(\"fallback\", 11)\n    let map<string, int> recovered ← scalar ↦ map<string, int> ⊥ fallback\n    print recovered.get(\"fallback\") coalesce 0\n}\n",
     );
-    let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+    let runner = outcome(
+        faber()
+            .args(["run", "--device", "interpreter"])
+            .arg(&source),
+    );
     assert_eq!(runner.status, Some(0), "runner: {}", runner.stderr);
     assert_eq!(runner.stdout, "11\n");
 
@@ -1361,7 +1385,11 @@ fn a_byte_list_read_as_u64_matches_runner_above_signed_range() {
         "narrowed_bytes",
         "main {\n    print \"before\"\n    let list<b8> raw ← [255, 255, 255, 255, 255, 255, 255, 255] ↦ list<b8>\n    let u64 n ← raw ↦ u64 via Le\n    print n\n}\n",
     );
-    let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+    let runner = outcome(
+        faber()
+            .args(["run", "--device", "interpreter"])
+            .arg(&source),
+    );
     assert_eq!(runner.status, Some(0), "{}", runner.stderr);
     assert_eq!(runner.stdout, "before\n18446744073709551615\n");
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
@@ -1382,7 +1410,11 @@ fn a_bit_pattern_read_as_u64_matches_runner_above_signed_range() {
         "narrowed",
         "main {\n    print \"before\"\n    let f64 x ← -2.5\n    let u64 n ← (x ↦ b64) ↦ u64\n    print n\n}\n",
     );
-    let runner = outcome(faber().args(["run", "--device", "interpreter"]).arg(&source));
+    let runner = outcome(
+        faber()
+            .args(["run", "--device", "interpreter"])
+            .arg(&source),
+    );
     assert_eq!(runner.status, Some(0), "{}", runner.stderr);
     assert_eq!(runner.stdout, "before\n13836183955189006336\n");
     let jit = outcome(faber().args(["run", "--target", "clif-jit"]).arg(&source));
@@ -1392,4 +1424,3 @@ fn a_bit_pattern_read_as_u64_matches_runner_above_signed_range() {
     assert_eq!(default.status, Some(0), "{default:?}");
     assert_eq!(default.stdout, runner.stdout);
 }
-

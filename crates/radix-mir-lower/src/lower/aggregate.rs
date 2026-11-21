@@ -801,8 +801,7 @@ impl FunctionBuilder<'_> {
                 Type::Alias(_, inner) | Type::Option(inner) => ty = *inner,
                 Type::Struct(_) | Type::Record(_) | Type::Tuple(_) => return true,
                 _ => {
-                    return self.types.is_aliasing_container(ty)
-                        || self.types.is_register_class_value(ty);
+                    return self.types.is_aliasing_container(ty) || self.types.is_register_class_value(ty);
                 }
             }
         }

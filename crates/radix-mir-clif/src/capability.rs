@@ -2030,7 +2030,9 @@ impl MirVisitor for ClifCapability<'_> {
             | MirTerminatorKind::Branch { .. }
             | MirTerminatorKind::Switch { .. }
             | MirTerminatorKind::Unreachable => {}
-            MirTerminatorKind::ReturnThread => self.record(Gap::not_yet("return_thread".to_owned())),
+            MirTerminatorKind::ReturnThread => {
+                self.record(Gap::not_yet("return_thread".to_owned()))
+            }
         }
         radix_mir::visit::walk_terminator(self, terminator);
     }

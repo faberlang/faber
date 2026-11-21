@@ -63,4 +63,3 @@ fn decimal_store_recovery_effect_is_sequenced_with_its_sibling() {
         "the call consumes the ordered temporaries:\n{code}"
     );
 }
-

@@ -2,12 +2,12 @@
 
 use super::{
     AbiParam, Decline, FuncId, FunctionLower, InstBuilder, IntCC, Linkage, Lowered, MemFlagsData,
-    MirBlockId, MirCallee, MirCollectionOp, MirConstant, MirFunction,
-    MirFunctionId, MirIntrinsic, MirLiftOp, MirLocalId, MirOperand, MirParamMode, MirPlace,
-    MirPlaceBase, MirProviderKind, MirRuntimeCall, MirSermoOp, MirStatementKind, MirTerminatorKind,
-    MirType, Module, ModuleState, NumericWidth, Primitive, Rep, SemanticMutability, Signature,
-    Slot, StackSlot, StackSlotData, StackSlotKind, TryCallInfo, TryTarget, Type, TypeTable, Value,
-    abi, cranelift_error, param_value_type, rep_of, resolve, types,
+    MirBlockId, MirCallee, MirCollectionOp, MirConstant, MirFunction, MirFunctionId, MirIntrinsic,
+    MirLiftOp, MirLocalId, MirOperand, MirParamMode, MirPlace, MirPlaceBase, MirProviderKind,
+    MirRuntimeCall, MirSermoOp, MirStatementKind, MirTerminatorKind, MirType, Module, ModuleState,
+    NumericWidth, Primitive, Rep, SemanticMutability, Signature, Slot, StackSlot, StackSlotData,
+    StackSlotKind, TryCallInfo, TryTarget, Type, TypeTable, Value, abi, cranelift_error,
+    param_value_type, rep_of, resolve, types,
 };
 
 #[derive(Clone, Copy)]

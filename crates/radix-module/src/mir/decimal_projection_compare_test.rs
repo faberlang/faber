@@ -62,4 +62,3 @@ fn tuple_position_compares_exactly() {
 fn nested_element_compares_exactly() {
     assert_eq!(ok(&format!("varia lista<lista<d64>> g ← [[0.5]]\n{}", probes("g[0][0]"))), HALF);
 }
-

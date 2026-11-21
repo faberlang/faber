@@ -102,4 +102,3 @@ fn a_cycle_in_runtime_class_constants_is_named_and_rejected() {
     assert!(arg("cycle").contains("Cycle.FIRST"));
     assert!(arg("cycle").contains("Cycle.SECOND"));
 }
-

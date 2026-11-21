@@ -263,7 +263,10 @@ impl Graph {
                 ..
             } => vec![*then_block, *else_block],
             other => {
-                return Err(StructurizeError::not_yet_terminator(block.id, terminator_name(other)));
+                return Err(StructurizeError::not_yet_terminator(
+                    block.id,
+                    terminator_name(other),
+                ));
             }
         };
         for target in targets {
@@ -618,7 +621,10 @@ impl Walker<'_> {
                 MirTerminatorKind::Goto(_) => at = self.graph.targets[at][0],
                 MirTerminatorKind::Branch { condition, .. } => {
                     let [then_at, else_at] = self.graph.targets[at][..] else {
-                        return Err(StructurizeError::not_yet_terminator(block.id, terminator_name(&block.terminator.kind)));
+                        return Err(StructurizeError::not_yet_terminator(
+                            block.id,
+                            terminator_name(&block.terminator.kind),
+                        ));
                     };
                     let join = self.join(then_at, else_at);
                     let arm_stop = join.or(stop);
@@ -646,7 +652,10 @@ impl Walker<'_> {
                     }
                 }
                 other => {
-                    return Err(StructurizeError::not_yet_terminator(block.id, terminator_name(other)));
+                    return Err(StructurizeError::not_yet_terminator(
+                        block.id,
+                        terminator_name(other),
+                    ));
                 }
             }
         }

@@ -355,7 +355,10 @@ impl<'a, 'm> Lane<'a, 'm> {
                 self.b.ins().jump(zero_head, &[BlockArg::Value(next)]);
                 self.b.switch_to_block(zero_done);
             }
-            let count = self.b.ins().iconst(types::I64, i64::try_from(len).unwrap_or(i64::MAX));
+            let count = self
+                .b
+                .ins()
+                .iconst(types::I64, i64::try_from(len).unwrap_or(i64::MAX));
             self.private.insert(
                 array.name.clone(),
                 Row {

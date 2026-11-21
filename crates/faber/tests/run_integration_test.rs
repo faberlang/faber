@@ -1128,8 +1128,14 @@ fn reader_locale_rejects_existing_non_package_file() {
 
 #[test]
 fn reader_locale_rejects_stdin_input() {
-    let (stdout, stderr, ok) =
-        run_faber(&["test", "--device", "interpreter", "--locale", "zh-Hans", "-"]);
+    let (stdout, stderr, ok) = run_faber(&[
+        "test",
+        "--device",
+        "interpreter",
+        "--locale",
+        "zh-Hans",
+        "-",
+    ]);
 
     assert!(!ok, "test should reject stdin reader-locale input");
     assert!(
@@ -3177,7 +3183,8 @@ fn run_metal_device_grid_reduce_matches_plain_metal_over_partitions() {
 fn run_partitions_outside_the_cpu_device_fails_closed() {
     let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
     let path = path.display().to_string();
-    let (_, stderr, ok) = run_faber(&["run", "--device", "interpreter", "--partitions", "2", &path]);
+    let (_, stderr, ok) =
+        run_faber(&["run", "--device", "interpreter", "--partitions", "2", &path]);
     assert!(!ok, "--partitions with the reference route must fail");
     assert!(
         stderr.contains("E_PARTITIONS_REQUIRES_CPU"),
@@ -3333,7 +3340,8 @@ fn faber_test_runs_only_on_an_explicit_reference_device() {
         assert_eq!(status.code(), Some(69), "{flags:?}: {stdout}\n{stderr}");
         assert!(stdout.is_empty(), "{flags:?}: no test ran: {stdout}");
         assert!(
-            stderr.starts_with("error[ENGINE001:refused]") && stderr.contains("--device interpreter"),
+            stderr.starts_with("error[ENGINE001:refused]")
+                && stderr.contains("--device interpreter"),
             "{flags:?}: {stderr}"
         );
     }

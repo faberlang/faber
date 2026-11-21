@@ -76,4 +76,3 @@ fn an_identity_generic_with_a_declared_default_keeps_the_generic_refusal() {
         rejected("fn id<T = string>(T x) → T {\n    return x\n}\nmain {\n    print id<int>(42)\n}");
     assert_eq!(construct, "generic or propagating call");
 }
-

@@ -41,14 +41,13 @@ use crate::air::{
     AirTensorOp, AirToMirContext, AirValueId, to_mir_program,
 };
 use crate::codegen::Target;
-use crate::driver::{
-    AnalyzeRequest, SpannedCodegenError, analyze_source, lower_mir_with_context_for_target,
-};
+use crate::driver::{AnalyzeRequest, SpannedCodegenError, analyze_source, lower_mir_with_context_for_target};
 use crate::hir::DefId;
 use crate::lexer::{Span, Symbol};
 use crate::mir::{
-    MirAggregateFields, MirAggregateItem, MirCollectionOp, MirConstant, MirFunction, MirIntrinsic,
-    MirOperand, MirPlaceBase, MirRuntimeCall, MirStatementKind, MirType, MirValidationContext, validate_program as validate_mir_program,
+    MirAggregateFields, MirAggregateItem, MirCollectionOp, MirConstant, MirFunction, MirIntrinsic, MirOperand,
+    MirPlaceBase, MirRuntimeCall, MirStatementKind, MirType, MirValidationContext,
+    validate_program as validate_mir_program,
 };
 use crate::test_support::test_session_la;
 use handroll::FxHashMap;

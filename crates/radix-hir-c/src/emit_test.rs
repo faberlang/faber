@@ -215,4 +215,3 @@ fn class_members_are_prefixed_and_forward_declared() {
         assert!(code.contains(line), "{line:?} missing in {code}");
     }
 }
-

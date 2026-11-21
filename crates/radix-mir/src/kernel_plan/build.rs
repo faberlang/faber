@@ -24,12 +24,12 @@
 use super::plan::{
     AxisReductionPlan, BarrierPhase, BarrierPoint, BatchedAttentionKind, BatchedAttentionPlan,
     CausalMaskedSoftmaxPlan, CollectionKernelPlan, ComputePrecision, DistributedSumPlan,
-    F32_ELEMENT_BYTE_WIDTH, GatherPlan, GroupedMatMulPlan, LayerNormalizationPlan, MATMUL_SHARED_A_BUFFER_NAME,
-    MATMUL_SHARED_B_BUFFER_NAME, MATMUL_TILE, MatMulPlan, MatMulShapes, MatMulSharedMemory,
-    OobPaddingPolicy, PlanDim, PlanEpsilon, REDUCTION_SHARED_BUFFER_NAME, ReduceOp, ReductionPlan,
-    RmsNormalizationPlan, RopePlan, RowOpClass, RowOpDims, RowShape, RowSoftmaxBatch,
-    RowSoftmaxMask, RowSoftmaxPlan, SharedMemoryLayout, SsmConv1dPlan, SsmScanPlan, TRANSPOSE_WORKGROUP_X,
-    TransposePlan,
+    F32_ELEMENT_BYTE_WIDTH, GatherPlan, GroupedMatMulPlan, LayerNormalizationPlan,
+    MATMUL_SHARED_A_BUFFER_NAME, MATMUL_SHARED_B_BUFFER_NAME, MATMUL_TILE, MatMulPlan,
+    MatMulShapes, MatMulSharedMemory, OobPaddingPolicy, PlanDim, PlanEpsilon,
+    REDUCTION_SHARED_BUFFER_NAME, ReduceOp, ReductionPlan, RmsNormalizationPlan, RopePlan,
+    RowOpClass, RowOpDims, RowShape, RowSoftmaxBatch, RowSoftmaxMask, RowSoftmaxPlan,
+    SharedMemoryLayout, SsmConv1dPlan, SsmScanPlan, TRANSPOSE_WORKGROUP_X, TransposePlan,
 };
 use super::validate::{
     PlanValidationError, validate_axis_reduction_plan, validate_batched_attention_plan,
@@ -581,8 +581,7 @@ impl CollectionKernelPlan {
                     })
                 } else {
                     let typed_dims: Vec<Dim> = dims.iter().copied().map(Dim::Literal).collect();
-                    let epsilon =
-                        layer_norm_const_facts(function, validation, &typed_dims, axis)?;
+                    let epsilon = layer_norm_const_facts(function, validation, &typed_dims, axis)?;
                     CollectionKernelPlan::LayerNormalization(LayerNormalizationPlan {
                         dims: RowOpDims::Literal {
                             rows: count.checked_div(dims[axis_index])?,
@@ -1018,8 +1017,7 @@ fn rms_norm_plan(
     if !signature_matches_transformer_counts(signature, count, count) {
         return None;
     }
-    let (epsilon, width, gamma_local) =
-        rms_norm_const_facts(function, validation, &dims, axis)?;
+    let (epsilon, width, gamma_local) = rms_norm_const_facts(function, validation, &dims, axis)?;
     // Gamma is data, but it must still be present in the typed
     // kernel resource signature. This keeps plan admission tied
     // to the source ABI without adding gamma to the wire plan.

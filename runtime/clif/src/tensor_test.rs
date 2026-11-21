@@ -3,8 +3,8 @@
 use super::{
     __faber_clif_v1_tensor_create, __faber_clif_v1_tensor_duplicate, __faber_clif_v1_tensor_get,
     __faber_clif_v1_tensor_lift, __faber_clif_v1_tensor_matmul, __faber_clif_v1_tensor_mean,
-    __faber_clif_v1_tensor_set, __faber_clif_v1_tensor_sum, DenseKind, TAG_FLOAT, TAG_INT, TAG_LIST,
-    Tensor, TensorHost, host,
+    __faber_clif_v1_tensor_set, __faber_clif_v1_tensor_sum, DenseKind, TAG_FLOAT, TAG_INT,
+    TAG_LIST, Tensor, TensorHost, host,
 };
 use crate::arena_region::{RegionAllocator, collect};
 use crate::{Arena, List, list_new_from, test_arena_ptr};
@@ -609,7 +609,11 @@ fn lane_tensor_set_copies_the_stored_vector() {
     }
     assert_eq!(lane_of(arena, handle, 0, 3), 8.0, "the store is a copy");
     assert_eq!(lane_of(arena, handle, 0, 0), 5.0);
-    assert_eq!(lane_of(arena, handle, 1, 0), 1.0, "the sibling is untouched");
+    assert_eq!(
+        lane_of(arena, handle, 1, 0),
+        1.0,
+        "the sibling is untouched"
+    );
 }
 
 /// The write-back of a component store: read a row, change one lane, store the
@@ -623,13 +627,7 @@ fn lane_tensor_component_store_writes_back_one_row() {
         let row = super::__faber_clif_v1_tensor_index(arena, handle, 0) as *mut List;
         crate::list_mut(row).items.as_mut_slice()[3] = float_cell(9.0);
         assert_eq!(lane_of(arena, handle, 0, 3), 4.0, "the read row is a copy");
-        __faber_clif_v1_tensor_set(
-            arena,
-            handle,
-            shape_list(arena, &[0]),
-            TAG_LIST,
-            row as i64,
-        );
+        __faber_clif_v1_tensor_set(arena, handle, shape_list(arena, &[0]), TAG_LIST, row as i64);
     }
     assert_eq!(lane_of(arena, handle, 0, 3), 9.0);
     assert_eq!(lane_of(arena, handle, 1, 3), 4.0);

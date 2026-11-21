@@ -4,8 +4,8 @@
 //! `1 / sqrt`; the transcendentals call the platform libm at the value's own
 //! precision (`expf` for `f32`, `exp` for `f64`), the functions `std` calls.
 
-use super::lane::Lane;
 use super::internal;
+use super::lane::Lane;
 use super::values::Val;
 use cranelift_codegen::ir::{AbiParam, InstBuilder, types};
 use cranelift_module::{Linkage, Module};

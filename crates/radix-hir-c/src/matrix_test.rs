@@ -23,4 +23,3 @@ fn matrix_division_uses_the_shared_matrix_lift_refusal() {
     );
     assert_eq!(op, "÷");
 }
-

@@ -714,8 +714,7 @@ pub fn run_proba_cases(
             } => execute_repeated(repeats, || {
                 // Apply erratur inside each execution so a passing expected-error run
                 // does not trip the repeat loop's non-Passed short-circuit.
-                let attempt =
-                    executor.run_attempt(case, timeout_secs.map(Duration::from_secs));
+                let attempt = executor.run_attempt(case, timeout_secs.map(Duration::from_secs));
                 execution_from_attempt(attempt, erratur)
             }),
         };

@@ -178,7 +178,11 @@ fn what_a_serial_fold_does_not_cover_is_refused_by_name() {
     );
     k.store(out.at(thread_x()), total);
     let program = one_stage(k.finish(), Launch::linear(Size::lit(4), Size::lit(1)));
-    assert!(refusal(&program).contains("workgroup"), "{}", refusal(&program));
+    assert!(
+        refusal(&program).contains("workgroup"),
+        "{}",
+        refusal(&program)
+    );
 }
 
 #[test]
@@ -205,7 +209,12 @@ fn serial_mean_fold_computes_sum_over_count() {
 fn integer_and_hardware_ordered_folds_match_the_oracle() {
     use radix_kir::build::expr::lit_u32;
     // Hardware-ordered (FoldOrder::Target) f32 sum matches the oracle.
-    let hardware = fold_program(FoldOp::Sum, ScalarType::F32, Size::lit(8), FoldOrder::Target);
+    let hardware = fold_program(
+        FoldOp::Sum,
+        ScalarType::F32,
+        Size::lit(8),
+        FoldOrder::Target,
+    );
     let fvals: Vec<f32> = (0..16).map(|i| (i as f32) * 0.5 - 3.0).collect();
     let memory = Memory::new()
         .with_buffer("x", Buffer::from_f32(&fvals))

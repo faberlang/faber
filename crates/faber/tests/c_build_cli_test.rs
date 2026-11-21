@@ -129,7 +129,8 @@ fn two_file_c_build_output_matches_the_runner() {
         String::from_utf8_lossy(&built.stderr)
     );
 
-    let (run_stdout, run_stderr, run_status) = run_faber(&["run", "--device", "interpreter", &entry]);
+    let (run_stdout, run_stderr, run_status) =
+        run_faber(&["run", "--device", "interpreter", &entry]);
     assert!(run_status == Some(0), "faber run failed:\n{run_stderr}");
     assert_eq!(
         String::from_utf8_lossy(&built.stdout),

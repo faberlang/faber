@@ -75,19 +75,13 @@ pub(super) fn plan_cli_command_records(
     )?);
     let Some(_args_binding) = &command.args_binding else {
         if !fields.is_empty() {
-            diagnostics.push(not_yet_cli_diagnostic(
-                &unit.path,
-                "CLI argument records",
-            ));
+            diagnostics.push(not_yet_cli_diagnostic(&unit.path, "CLI argument records"));
             return None;
         }
         return Some(CliCommandRecordPlan::NoRecord);
     };
     let Some(record_ty) = command_cli_args_type(unit, command) else {
-        diagnostics.push(not_yet_cli_diagnostic(
-            &unit.path,
-            "CLI argument records",
-        ));
+        diagnostics.push(not_yet_cli_diagnostic(&unit.path, "CLI argument records"));
         return None;
     };
     Some(CliCommandRecordPlan::Record(HashMap::from([(
@@ -135,19 +129,13 @@ pub(super) fn plan_cli_command_records_check(
     )?);
     let Some(_args_binding) = &command.args_binding else {
         if !fields.is_empty() {
-            diagnostics.push(not_yet_cli_diagnostic(
-                &unit.path,
-                "CLI argument records",
-            ));
+            diagnostics.push(not_yet_cli_diagnostic(&unit.path, "CLI argument records"));
             return None;
         }
         return Some(CliCommandRecordPlan::NoRecord);
     };
     let Some(record_ty) = command_cli_args_type(unit, command) else {
-        diagnostics.push(not_yet_cli_diagnostic(
-            &unit.path,
-            "CLI argument records",
-        ));
+        diagnostics.push(not_yet_cli_diagnostic(&unit.path, "CLI argument records"));
         return None;
     };
     Some(CliCommandRecordPlan::Record(HashMap::from([(
@@ -229,10 +217,7 @@ pub(super) fn cli_operand_record_fields(
         });
     }
     if argumenta.get(index).is_some() {
-        diagnostics.push(not_yet_cli_diagnostic(
-            &unit.path,
-            "CLI argument parsing",
-        ));
+        diagnostics.push(not_yet_cli_diagnostic(&unit.path, "CLI argument parsing"));
         return None;
     }
     Some(fields)

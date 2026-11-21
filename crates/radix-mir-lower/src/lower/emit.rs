@@ -256,11 +256,7 @@ impl FunctionBuilder<'_> {
 
     /// Run `body` with `shared_pattern_bindings` set to `enabled` and always
     /// restore the previous value on exit — including early `None` returns.
-    pub(super) fn with_shared_pattern_bindings<T>(
-        &mut self,
-        enabled: bool,
-        body: impl FnOnce(&mut Self) -> T,
-    ) -> T {
+    pub(super) fn with_shared_pattern_bindings<T>(&mut self, enabled: bool, body: impl FnOnce(&mut Self) -> T) -> T {
         let previous = std::mem::replace(&mut self.shared_pattern_bindings, enabled);
         let result = body(self);
         self.shared_pattern_bindings = previous;

@@ -92,9 +92,7 @@ impl Lane<'_, '_> {
                     fold.ty,
                     ScalarType::U32 | ScalarType::U64 | ScalarType::I32 | ScalarType::I64
                 ) {
-                    return Err(internal(
-                        "an arg fold that does not give an integer index",
-                    ));
+                    return Err(internal("an arg fold that does not give an integer index"));
                 }
                 let element = self.peek_scalar(&fold.domain.elem).ok_or_else(|| {
                     not_yet("an arg fold element of a type the printer cannot read")
@@ -149,9 +147,7 @@ impl Lane<'_, '_> {
             Some(fold.ty)
         };
         if element.scalar_type().is_none() || element.scalar_type() != expected {
-            return Err(internal(
-                "a fold whose elements are not of the fold's type",
-            ));
+            return Err(internal("a fold whose elements are not of the fold's type"));
         }
         body(self, counter, element.one());
         let one = self.b.ins().iconst(types::I64, 1);
@@ -354,7 +350,11 @@ impl Lane<'_, '_> {
                 lane.fatal_if(overflow, lane.fatal_arith);
                 val
             } else {
-                let op = if product { Overflow::Mul } else { Overflow::Add };
+                let op = if product {
+                    Overflow::Mul
+                } else {
+                    Overflow::Add
+                };
                 lane.checked(op, cur, element)
             };
             lane.b.def_var(acc, next);

@@ -27,4 +27,3 @@ fn labelled_record_literal_lowers_to_one_record_aggregate() {
     let dump = dump_analyzed_unit(unit.application_view()).expect("MIR lowering succeeds");
     assert_eq!(dump.matches("construct record").count(), 1, "{dump}");
 }
-

@@ -82,4 +82,3 @@ main {{
     ));
     assert_eq!(out, ["Shape.Circ { r = 2.5 }"]);
 }
-

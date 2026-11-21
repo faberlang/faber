@@ -11,7 +11,6 @@
 //! and mutation-tests the materialized program (Stage 3R G6 precedent:
 //! mutations fail at the oracle, never at the schema).
 
-use crate::kernel_plan::PlanEpsilon;
 use crate::abi::{
     CollectionOpContract, MatMulDispatch, MirKernelDispatchSize, MirKernelResource,
     MirKernelResourceAccess, MirKernelResourceKind, MirKernelResourceRole, MirKernelSignature,
@@ -29,6 +28,7 @@ use crate::device_semantics::{
     MirCompanionSelectedInput, MirCompanionSelectedOutput, ObservationFact, SemanticValue,
     SemanticValueId, SemanticValueOrigin, ValueBinding, ValueGeneration,
 };
+use crate::kernel_plan::PlanEpsilon;
 use crate::kernel_plan::{
     CausalMaskedSoftmaxPlan, CollectionKernelPlan, GatherPlan, MatMulShapes, RmsNormalizationPlan,
     RopePlan, RowOpDims,

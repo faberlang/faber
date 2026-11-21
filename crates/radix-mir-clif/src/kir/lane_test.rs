@@ -294,7 +294,10 @@ fn a_record_parameter_is_one_packed_argument_read_by_field_offset() {
         .filter(|binding| {
             matches!(
                 &binding.source,
-                BindingSource::Param(Param::Scalar { ty: Type::Record(_), .. })
+                BindingSource::Param(Param::Scalar {
+                    ty: Type::Record(_),
+                    ..
+                })
             )
         })
         .count();
@@ -666,7 +669,10 @@ fn bitcast_moves_a_float_and_its_pattern_and_a_shift_at_the_width_gives_zeros() 
         expr::bitcast(f.load(i.clone()), ScalarType::U32),
         ScalarType::U64,
     ));
-    k.store(pattern.at(i.clone()), convert(bits.clone(), ScalarType::U32));
+    k.store(
+        pattern.at(i.clone()),
+        convert(bits.clone(), ScalarType::U32),
+    );
     k.store(
         back.at(i.clone()),
         expr::bitcast(w.load(i.clone()), ScalarType::F32),
@@ -683,14 +689,32 @@ fn bitcast_moves_a_float_and_its_pattern_and_a_shift_at_the_width_gives_zeros() 
         convert(Expr::arith(ArithOp::Shr, x, count), ScalarType::U32),
     );
     let program = one_stage(k.finish(), grid(8));
-    let words: Vec<u8> = [0u32, 1, 0x8000_0000, 0xffff_ffff, 0x1234_5678, 0x7fc0_0000, 0xdead_beef, 0xffff]
-        .iter()
-        .flat_map(|w| w.to_le_bytes())
-        .collect();
-    let floats: Vec<u8> = [0.0f32, -0.0, 1.0, -2.5, f32::INFINITY, f32::NEG_INFINITY, f32::MIN_POSITIVE, 1.0e-40]
-        .iter()
-        .flat_map(|f| f.to_le_bytes())
-        .collect();
+    let words: Vec<u8> = [
+        0u32,
+        1,
+        0x8000_0000,
+        0xffff_ffff,
+        0x1234_5678,
+        0x7fc0_0000,
+        0xdead_beef,
+        0xffff,
+    ]
+    .iter()
+    .flat_map(|w| w.to_le_bytes())
+    .collect();
+    let floats: Vec<u8> = [
+        0.0f32,
+        -0.0,
+        1.0,
+        -2.5,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::MIN_POSITIVE,
+        1.0e-40,
+    ]
+    .iter()
+    .flat_map(|f| f.to_le_bytes())
+    .collect();
     let counts: Vec<u8> = [0i64, 1, 31, 32, 33, 63, 64, 65]
         .iter()
         .flat_map(|c| c.to_le_bytes())
@@ -1164,7 +1188,7 @@ fn a_short_extent_row_is_fatal_before_it_is_read() {
     k.lane_domain();
     let out = k.buffer("out", ScalarType::F32, Access::Write);
     let n = k.extent(&out, 0);
-        let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
     k.store(out.at(i), convert(n, ScalarType::F32));
     assert_eq!(
         short_row_status(k.finish()),
@@ -1192,7 +1216,7 @@ fn a_short_scalar_row_is_fatal_before_it_is_read() {
     k.lane_domain();
     let out = k.buffer("out", ScalarType::F32, Access::Write);
     let a = k.scalar("a", ScalarType::F32);
-        let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
     k.store(out.at(i), a);
     assert_eq!(
         short_row_status(k.finish()),
@@ -1355,7 +1379,10 @@ fn a_read_after_a_write_in_a_one_lane_stage_sees_the_write() {
     k.store(t.at(lit_u32(0)), lit_f32(5.0));
     k.store(t.at(lit_u32(1)), add(t.load(lit_u32(0)), lit_f32(1.0)));
     k.store(t.at(lit_u32(2)), mul(t.load(lit_u32(1)), lit_f32(2.0)));
-    k.store(t.at(lit_u32(3)), add(t.load(lit_u32(2)), t.load(lit_u32(3))));
+    k.store(
+        t.at(lit_u32(3)),
+        add(t.load(lit_u32(2)), t.load(lit_u32(3))),
+    );
     let program = one_stage(k.finish(), Launch::linear(Size::lit(1), Size::lit(1)));
     let memory = Memory::new().with_buffer("t", f32_buffer(&[9.0, 9.0, 9.0, 0.5]));
     assert_matches_oracle(&program, &memory, &whole(&program));
@@ -1428,7 +1455,11 @@ fn a_stage_compiles_under_the_entry_the_printer_gave_it_when_stems_repeat() {
     }
     let program = p.build();
     let printed = ClifPrinter.print(&program, &target).unwrap();
-    let entries: Vec<&str> = printed.stages.iter().map(|stage| stage.entry.as_str()).collect();
+    let entries: Vec<&str> = printed
+        .stages
+        .iter()
+        .map(|stage| stage.entry.as_str())
+        .collect();
     assert_eq!(entries, ["kir_a_b", "kir_a_b_2", "kir_a_b_3"]);
     for (index, entry) in entries.iter().enumerate() {
         let compiled = compile_lane_stage(&program, &target, index).unwrap();
@@ -1539,7 +1570,10 @@ fn integer_dot_and_private_arrays_match_the_oracle() {
     let dp = k.bind(expr::dot(va, vb, AccessWidth::W4));
     // Store into private array slots and read them back within each lane.
     k.store(scratch.at(lit_u32(0)), dp);
-    k.store(scratch.at(lit_u32(1)), convert(lane.clone(), ScalarType::I32));
+    k.store(
+        scratch.at(lit_u32(1)),
+        convert(lane.clone(), ScalarType::I32),
+    );
     k.store(
         out.at(lane),
         add(scratch.load(lit_u32(0)), scratch.load(lit_u32(1))),
@@ -1605,9 +1639,15 @@ fn multidimensional_launch_matches_the_oracle() {
     let sy = k.bind(expr::group_size(Axis::Y));
     let sz = k.bind(expr::group_size(Axis::Z));
     // Pack unique lane coordinate into one u32 and write to linear slot.
-    let tid_lin = k.bind(add(tx.clone(), mul(sx.clone(), add(ty.clone(), mul(sy.clone(), tz.clone())))));
+    let tid_lin = k.bind(add(
+        tx.clone(),
+        mul(sx.clone(), add(ty.clone(), mul(sy.clone(), tz.clone()))),
+    ));
     let wg_size = k.bind(mul(mul(sx.clone(), sy.clone()), sz.clone()));
-    let gid_lin = k.bind(add(gx.clone(), mul(lit_u32(2), add(gy.clone(), mul(lit_u32(2), gz.clone())))));
+    let gid_lin = k.bind(add(
+        gx.clone(),
+        mul(lit_u32(2), add(gy.clone(), mul(lit_u32(2), gz.clone()))),
+    ));
     let slot = k.bind(add(mul(gid_lin, wg_size), tid_lin));
     let code = k.bind(add(
         add(add(tx, mul(ty, lit_u32(10))), mul(tz, lit_u32(100))),
@@ -1615,7 +1655,10 @@ fn multidimensional_launch_matches_the_oracle() {
             add(mul(gx, lit_u32(1000)), mul(gy, lit_u32(10_000))),
             add(
                 mul(gz, lit_u32(100_000)),
-                add(mul(sx, lit_u32(1_000_000)), add(mul(sy, lit_u32(10_000_000)), mul(sz, lit_u32(100_000_000)))),
+                add(
+                    mul(sx, lit_u32(1_000_000)),
+                    add(mul(sy, lit_u32(10_000_000)), mul(sz, lit_u32(100_000_000))),
+                ),
             ),
         ),
     ));

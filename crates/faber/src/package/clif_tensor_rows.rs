@@ -64,7 +64,14 @@ pub(super) unsafe extern "C" fn tensor_rows(
             5 => return norm(arena, &values),
             6 => return gather(arena, state, &shape, &values, kind, gamma),
             7 | 8 => {
-                return rope(arena, state, (&shape, &values, kind), operation == 8, axis, gamma);
+                return rope(
+                    arena,
+                    state,
+                    (&shape, &values, kind),
+                    operation == 8,
+                    axis,
+                    gamma,
+                );
             }
             _ => {}
         }
@@ -233,7 +240,10 @@ fn gather(
     let mut output = Vec::with_capacity(id_values.len() * columns);
     for value in &id_values {
         let Value::Int(id) = value else {
-            trap(arena, &format!("tensor gather id is not numerus: {value:?}"));
+            trap(
+                arena,
+                &format!("tensor gather id is not numerus: {value:?}"),
+            );
         };
         let row = usize::try_from(*id)
             .ok()
@@ -268,7 +278,9 @@ fn rope(
         trap(arena, "tensor rope requires rank 1 or 2");
     }
     let last = usize::try_from(shape[shape.len() - 1]).unwrap_or(0);
-    let width = usize::try_from(dim).ok().filter(|width| *width > 0 && width % 2 == 0 && *width <= last);
+    let width = usize::try_from(dim)
+        .ok()
+        .filter(|width| *width > 0 && width % 2 == 0 && *width <= last);
     let Some(width) = width else {
         trap(
             arena,

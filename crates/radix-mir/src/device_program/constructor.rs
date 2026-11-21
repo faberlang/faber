@@ -1398,16 +1398,11 @@ impl<'a> KernelBuilder<'a> {
         split.intern_output_tuple_types(function, &mut types);
         let validation = self.validation.with_types(&types);
         let source = split.source_function(function);
-        split
-            .subchains
-            .iter()
-            .enumerate()
-            .all(|(index, subchain)| {
-                let synthetic =
-                    split.subchain_function(source, index, validation.types.as_table());
-                self.subchain_signature(source, &synthetic, subchain, &validation)
-                    .is_ok()
-            })
+        split.subchains.iter().enumerate().all(|(index, subchain)| {
+            let synthetic = split.subchain_function(source, index, validation.types.as_table());
+            self.subchain_signature(source, &synthetic, subchain, &validation)
+                .is_ok()
+        })
     }
 
     /// The emission signature of one decomposition subchain: the explicit output parameter's
@@ -1423,13 +1418,12 @@ impl<'a> KernelBuilder<'a> {
         subchain: &crate::kernel_decomposition::KernelSubchain,
         subchain_validation: &crate::MirValidationContext<'_>,
     ) -> Result<MirKernelSignature, DeviceProgramBuildError> {
-        let contract =
-            collection_op_contract(synthetic, subchain_validation).map_err(|error| {
-                DeviceProgramBuildError::KernelPlan {
-                    function: function.id,
-                    detail: error.message,
-                }
-            })?;
+        let contract = collection_op_contract(synthetic, subchain_validation).map_err(|error| {
+            DeviceProgramBuildError::KernelPlan {
+                function: function.id,
+                detail: error.message,
+            }
+        })?;
         // The subchain that stores into the source's explicit output
         // parameter is the indexed-view kernel the source is: its output
         // IS that parameter, never a recipe result local.
@@ -1475,11 +1469,9 @@ impl<'a> KernelBuilder<'a> {
                         &subchain.outputs,
                         Some(function),
                     )
-                    .map_err(|error| {
-                        DeviceProgramBuildError::KernelAbi {
-                            function: function.id,
-                            detail: error.message,
-                        }
+                    .map_err(|error| DeviceProgramBuildError::KernelAbi {
+                        function: function.id,
+                        detail: error.message,
                     })?
                 } else {
                     // Elementwise-only subchain: a literal-dim surface

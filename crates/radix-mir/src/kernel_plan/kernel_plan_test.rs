@@ -4622,12 +4622,12 @@ fn mixed_tensor_ty(types: &mut TypeTable, element: MirType, dims: &[Option<u64>]
         .enumerate()
         .map(|(axis, dim)| match dim {
             Some(value) => types.intern_index(IndexExpr::Literal(*value)),
-            None => types.intern_index(IndexExpr::Runtime(
-                RuntimeExtentId::FunctionParameterAxis {
+            None => {
+                types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
                     parameter: 0,
                     axis: u32::try_from(axis).unwrap(),
-                },
-            )),
+                }))
+            }
         })
         .collect();
     let shape = types.intern_index(IndexExpr::Tuple(axes));
@@ -4655,10 +4655,7 @@ fn row_plan_over(
     CollectionKernelPlan::from_transformer_op(&signature, &function, &validation, op)
 }
 
-fn causal_plan_over(
-    dims: &[Option<u64>],
-    bound: &[u32],
-) -> Option<CausalMaskedSoftmaxPlan> {
+fn causal_plan_over(dims: &[Option<u64>], bound: &[u32]) -> Option<CausalMaskedSoftmaxPlan> {
     let mut types = TypeTable::new();
     let element = f32_ty(&mut types);
     match row_plan_over(
@@ -4727,10 +4724,7 @@ fn row_plans_over_a_run_time_row_count_and_a_literal_width_state_each_axis() {
     let CollectionKernelPlan::RowSoftmax(softmax) = softmax else {
         panic!("expected a row softmax");
     };
-    assert_eq!(
-        softmax.dims.shape().unwrap().axes(),
-        [Runtime, Literal(64)]
-    );
+    assert_eq!(softmax.dims.shape().unwrap().axes(), [Runtime, Literal(64)]);
     assert_eq!(softmax.axis, 1);
     let layer = row_plan_over(
         &mut types,
@@ -4837,7 +4831,10 @@ fn a_literal_epsilon_is_held_at_the_programs_precision() {
     );
     assert_eq!(PlanEpsilon::F64(exact.to_bits()).value(), Some(exact));
     // The `f32` rounding widens exactly, and is not the literal.
-    assert_ne!(PlanEpsilon::F32((exact as f32).to_bits()).value(), Some(exact));
+    assert_ne!(
+        PlanEpsilon::F32((exact as f32).to_bits()).value(),
+        Some(exact)
+    );
     // A literal that `f32` flushes to zero is a value an `f64` program still holds.
     assert_eq!(
         layer_epsilon(f64_ty, 1e-50),
@@ -4851,5 +4848,8 @@ fn a_literal_epsilon_is_held_at_the_programs_precision() {
     assert_eq!(layer_epsilon(f64_ty, -1e-5), None);
     assert_eq!(layer_epsilon(f64_ty, f64::NAN), None);
     assert_eq!(layer_epsilon(f32_ty, 1e300), None);
-    assert_eq!(layer_epsilon(f64_ty, 1e300), Some(PlanEpsilon::F64(1e300_f64.to_bits())));
+    assert_eq!(
+        layer_epsilon(f64_ty, 1e300),
+        Some(PlanEpsilon::F64(1e300_f64.to_bits()))
+    );
 }

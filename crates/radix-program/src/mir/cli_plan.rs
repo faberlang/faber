@@ -34,8 +34,8 @@ use super::{
     cli_operand_record_fields, cli_option_is_nullable, cli_option_value, cli_record_type,
     command_has_unsupported_options, command_in_unit, command_unit_id,
     has_unsupported_package_mir_operands, is_package_mir_supported_option, matching_cli_command,
-    package_mir_cli_exit_code, plan_cli_command_records, push_cli_option_default_diagnostic,
-    not_yet_cli_diagnostic,
+    not_yet_cli_diagnostic, package_mir_cli_exit_code, plan_cli_command_records,
+    push_cli_option_default_diagnostic,
 };
 use radix_module::driver::AnalyzedModule;
 use radix_module::file_interface::{FileExportKind, FileInterface};
@@ -264,10 +264,7 @@ pub(super) fn plan_fmir_text_runtime_cli_root_entry(
                 exit_code,
             ));
         }
-        diagnostics.push(not_yet_cli_diagnostic(
-            &unit.path,
-            "CLI argument records",
-        ));
+        diagnostics.push(not_yet_cli_diagnostic(&unit.path, "CLI argument records"));
         return None;
     };
 
@@ -290,10 +287,7 @@ pub(super) fn plan_fmir_text_runtime_cli_root_entry(
         HashMap::from([(record_ty, fields)])
     } else {
         if !fields.is_empty() {
-            diagnostics.push(not_yet_cli_diagnostic(
-                &unit.path,
-                "CLI argument records",
-            ));
+            diagnostics.push(not_yet_cli_diagnostic(&unit.path, "CLI argument records"));
             return None;
         }
         HashMap::new()
@@ -559,10 +553,7 @@ fn finish_cli_root_entry(
     let args_name = unit.analysis.hir.entry_args_name;
     let Some(record_ty) = entry_cli_args_type(unit) else {
         if !fields.is_empty() {
-            diagnostics.push(not_yet_cli_diagnostic(
-                &unit.path,
-                "CLI argument records",
-            ));
+            diagnostics.push(not_yet_cli_diagnostic(&unit.path, "CLI argument records"));
             return None;
         }
         let exit_code =
@@ -1136,10 +1127,7 @@ fn subcommand_cli_surface_supported(
         ));
     }
     if cli_program.exit.is_some() {
-        diagnostics.push(not_yet_cli_diagnostic(
-            entry_path,
-            "CLI exit expressions",
-        ));
+        diagnostics.push(not_yet_cli_diagnostic(entry_path, "CLI exit expressions"));
     }
     if cli_program
         .commands

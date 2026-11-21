@@ -4,7 +4,6 @@
 //! subchain emission signatures. A folded elementwise prefix must bind the
 //! recipe operands, never the first collection statement.
 
-use crate::kernel_plan::PlanEpsilon;
 use super::*;
 use crate::abi::{
     CollectionOpContract, MatMulDispatch, MirKernelDispatchSize, MirKernelResource,
@@ -16,6 +15,7 @@ use crate::device_program::{
     DeviceProgramError, DeviceProgramLifetime, DeviceResource, KernelLaunchPlan, KernelUnit,
     LaunchId, LaunchUnit, ObservationCadence, ResultBuffer,
 };
+use crate::kernel_plan::PlanEpsilon;
 use crate::kernel_plan::{
     CollectionKernelPlan, MATMUL_SHARED_A_BUFFER_NAME, MATMUL_SHARED_B_BUFFER_NAME, MatMulShapes,
     MatMulSharedMemory, OobPaddingPolicy, ReduceOp, SharedMemoryLayout,

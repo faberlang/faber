@@ -1523,7 +1523,6 @@ fn the_old_path_rows_round_trip() {
     let text = serde_json::to_string(&kir).unwrap();
     let back: run_stats::DeviceKirMetadata = serde_json::from_str(&text).unwrap();
     assert_eq!(back, kir);
-    let before: run_stats::DeviceKirMetadata =
-        serde_json::from_str(r#"{"launches":[]}"#).unwrap();
+    let before: run_stats::DeviceKirMetadata = serde_json::from_str(r#"{"launches":[]}"#).unwrap();
     assert!(before.old_path.is_empty() && before.stage_launches == 0);
 }

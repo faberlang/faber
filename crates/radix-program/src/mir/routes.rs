@@ -677,7 +677,10 @@ fn admit_runner_route(
     image: &FmirPackageImage,
     selection: DeviceSelection,
 ) -> Result<(), Vec<Diagnostic>> {
-    if matches!(selection, DeviceSelection::Cpu | DeviceSelection::Interpreter) {
+    if matches!(
+        selection,
+        DeviceSelection::Cpu | DeviceSelection::Interpreter
+    ) {
         return Ok(());
     }
     if image.device.is_some() {

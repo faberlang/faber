@@ -179,14 +179,22 @@ fn run_proba_source(
     include_ignored: bool,
     default_timeout_secs: Option<u64>,
 ) -> Result<ProbaReport, String> {
-    let mut unit = radix::program::analyze_prepared_program_name(session, name, source)
-        .map_err(|diagnostics| {
+    let mut unit = radix::program::analyze_prepared_program_name(session, name, source).map_err(
+        |diagnostics| {
             diagnostics
                 .iter()
-                .map(|diagnostic| format!("{:?} {:?} {:?}", diagnostic.code, diagnostic.issue(), diagnostic.args))
+                .map(|diagnostic| {
+                    format!(
+                        "{:?} {:?} {:?}",
+                        diagnostic.code,
+                        diagnostic.issue(),
+                        diagnostic.args
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("; ")
-        })?;
+        },
+    )?;
     let mut report = run_proba_on_analyzed(
         &mut unit,
         selection,

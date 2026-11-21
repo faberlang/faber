@@ -209,9 +209,7 @@ impl Lane<'_, '_> {
         match cell {
             Cell::Aggregate(ty) => {
                 if !value.is_aggregate() || width != AccessWidth::W1 {
-                    return Err(internal(
-                        "a store that is not one whole record or decimal",
-                    ));
+                    return Err(internal("a store that is not one whole record or decimal"));
                 }
                 if ty == Type::Decimal128 {
                     // A sticky `bad` flag turns into a fault at the store.

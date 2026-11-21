@@ -1609,8 +1609,9 @@ fn resolve_case(
         && expectation.outcome.judged().is_some()
     {
         expectation.outcome = Outcome::NotApplicable;
-        expectation.reason =
-            Some("test-only case: its tests run on the clif-jit and interpreter targets".to_owned());
+        expectation.reason = Some(
+            "test-only case: its tests run on the clif-jit and interpreter targets".to_owned(),
+        );
     }
     let timeout = match expectation.timeout_secs {
         Some(0) => {

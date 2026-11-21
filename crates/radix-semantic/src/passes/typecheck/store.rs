@@ -652,9 +652,8 @@ impl TypeChecker<'_> {
 
     /// Whether `name` is the canonical (post-typecheck) `minimus` or `maximus` method symbol.
     fn is_extremum_method(&self, name: Symbol) -> bool {
-        self.interner.is_some_and(|interner| {
-            matches!(interner.resolve(name), "minimus" | "maximus")
-        })
+        self.interner
+            .is_some_and(|interner| matches!(interner.resolve(name), "minimus" | "maximus"))
     }
 
     /// The `d64` type of a concrete slot type (aliases and access markers

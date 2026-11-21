@@ -333,7 +333,8 @@ impl FunctionBuilder<'_> {
         let ty = self.expr_ty(receiver)?;
         let value = self.lower_expr_value(receiver)?;
         let local = self.next_local_id();
-        self.locals.push(MirLocalDecl { id: local, name: None, ty, mutable: false, span: receiver.span });
+        self.locals
+            .push(MirLocalDecl { id: local, name: None, ty, mutable: false, span: receiver.span });
         self.assign(MirPlace::local(local), value, ty, receiver.span);
         let def = DefId(0x3FFF_0000 + local.0);
         self.bindings.insert(def, LocalBinding { local, ty });
@@ -571,10 +572,8 @@ impl FunctionBuilder<'_> {
         }
 
         let Some(op) = self.collection_method_op(receiver, method, args, expr.span) else {
-            self.errors.push(MirError::not_yet(
-                expr.span,
-                "method call before runtime/provider MIR lowering",
-            ));
+            self.errors
+                .push(MirError::not_yet(expr.span, "method call before runtime/provider MIR lowering"));
             return None;
         };
 

@@ -3800,7 +3800,12 @@ fn split_recipes_give_a_product_its_own_group_between_its_prefix_and_epilogue() 
     let mut types = TypeTable::new();
     let function = interleaved_add_matmul_mul_function(&mut types);
     let decomposition = split_decomposition(&function, &types).expect("the body splits");
-    assert_eq!(decomposition.subchains.len(), 3, "{:?}", decomposition.subchains);
+    assert_eq!(
+        decomposition.subchains.len(),
+        3,
+        "{:?}",
+        decomposition.subchains
+    );
     let [prefix, product, epilogue] = decomposition.subchains.as_slice() else {
         unreachable!()
     };
@@ -3848,7 +3853,12 @@ fn split_recipes_cut_the_computation_after_a_row_operation() {
         .expect("plain decomposition");
     assert_eq!(plain.subchains.len(), 1);
     let decomposition = split_decomposition(&function, &types).expect("the body splits");
-    assert_eq!(decomposition.subchains.len(), 2, "{:?}", decomposition.subchains);
+    assert_eq!(
+        decomposition.subchains.len(),
+        2,
+        "{:?}",
+        decomposition.subchains
+    );
     assert!(matches!(
         decomposition.subchains[0].plan,
         CollectionKernelPlan::RowSoftmax(_)
@@ -3876,7 +3886,12 @@ fn split_recipes_keep_the_prefix_of_a_row_operation() {
         r2,
     );
     let decomposition = split_decomposition(&function, &types).expect("the body splits");
-    assert_eq!(decomposition.subchains.len(), 1, "{:?}", decomposition.subchains);
+    assert_eq!(
+        decomposition.subchains.len(),
+        1,
+        "{:?}",
+        decomposition.subchains
+    );
 }
 
 #[test]
@@ -3893,7 +3908,11 @@ fn matching_decomposition_follows_the_program_kernel_count() {
     };
     assert_eq!(count(1), 1, "a fused program keeps the plain grouping");
     assert_eq!(count(3), 3, "a split program gets the split grouping");
-    assert_eq!(count(2), 1, "a count neither grouping has keeps the plain one");
+    assert_eq!(
+        count(2),
+        1,
+        "a count neither grouping has keeps the plain one"
+    );
 }
 
 #[path = "kernel_decomposition/range_test.rs"]

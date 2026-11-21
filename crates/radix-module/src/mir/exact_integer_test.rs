@@ -39,4 +39,3 @@ fn inferred_slot_trap_names_the_source_expression() {
     assert!(message.contains("from `a + 1`"), "{message}");
     assert!(!message.contains("bytes"), "{message}");
 }
-

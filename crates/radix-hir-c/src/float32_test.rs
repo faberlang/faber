@@ -17,4 +17,3 @@ fn a_binary32_list_lift_uses_the_runner_promoted_display() {
         "{code}"
     );
 }
-

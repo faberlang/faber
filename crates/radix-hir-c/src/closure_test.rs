@@ -52,4 +52,3 @@ fn effectful_function_factories_are_bound_in_argument_order() {
         "{code}"
     );
 }
-

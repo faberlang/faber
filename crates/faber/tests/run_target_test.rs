@@ -40,7 +40,11 @@ fn write(dir: &std::path::Path, name: &str, text: &str) -> PathBuf {
 fn retired_runner_target_suggests_reference_device() {
     let dir = tempfile::tempdir().expect("scratch");
     let source = write(dir.path(), "hello", "main {\n    print \"hello\"\n}\n");
-    let result = outcome(faber().args(["run", "--target", "interpreter"]).arg(&source));
+    let result = outcome(
+        faber()
+            .args(["run", "--target", "interpreter"])
+            .arg(&source),
+    );
     assert_eq!(result.status, Some(64), "usage status");
     assert!(
         result.stderr.contains("--device interpreter"),

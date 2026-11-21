@@ -50,7 +50,10 @@ fn assert_route_matches(device: &str, package: &Path, expected: &str) {
         result.status.success(),
         "{device} route failed: stdout={stdout:?}, stderr={stderr:?}"
     );
-    assert_eq!(stdout, expected, "{device} differs from --device interpreter");
+    assert_eq!(
+        stdout, expected,
+        "{device} differs from --device interpreter"
+    );
 }
 
 #[cfg(target_os = "macos")]

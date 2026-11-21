@@ -667,8 +667,7 @@ impl FunctionBuilder<'_> {
         let mut indices = Vec::with_capacity(coordinates.len());
         for coordinate in coordinates {
             let Ok(coordinate) = u8::try_from(coordinate) else {
-                self.errors
-                    .push(MirError::not_yet(span, coordinate_error));
+                self.errors.push(MirError::not_yet(span, coordinate_error));
                 return None;
             };
             indices.push(coordinate);

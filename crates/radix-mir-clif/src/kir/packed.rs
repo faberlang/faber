@@ -8,8 +8,8 @@
 //! high half of an `f32`, and widens `f16` through `radix_kir::semantics::half_to_f32`.
 
 use super::lane::{Cell, Lane};
-use super::{impossible, internal, not_yet};
 use super::values::Val;
+use super::{impossible, internal, not_yet};
 use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, Value, types};
 use cranelift_frontend::FunctionBuilder;
 use cranelift_module::{Linkage, Module};

@@ -575,7 +575,11 @@ fn an_overrunning_case_is_killed_and_fails_without_ending_the_run() {
         &super::TestRunOptions::default(),
     );
     assert_eq!(report.failed(), 1, "{report:?}");
-    assert_eq!(report.passed(), 1, "the run continues past the killed case: {report:?}");
+    assert_eq!(
+        report.passed(),
+        1,
+        "the run continues past the killed case: {report:?}"
+    );
     assert!(
         matches!(&report.results[0].outcome, proba::CaseOutcome::Failed { message } if message.contains("timeout")),
         "{report:?}"

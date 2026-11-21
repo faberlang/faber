@@ -1436,7 +1436,9 @@ impl FunctionLower<'_, '_> {
             Some(Plan {
                 source: Num::Int(from),
                 target: Num::Float(_) | Num::PolicyFloat(..),
-            }) if from.width == NumericWidth::U64 => Ok(self.builder.ins().ireduce(types::I64, value)),
+            }) if from.width == NumericWidth::U64 => {
+                Ok(self.builder.ins().ireduce(types::I64, value))
+            }
             _ => self.narrow(value),
         }
     }
@@ -1880,7 +1882,9 @@ impl FunctionLower<'_, '_> {
         }
         let (list, rep) = self.scalar(argument)?;
         if rep != Rep::List {
-            return Err(Decline::not_yet(format!("byte list read as u64 from {rep:?}")));
+            return Err(Decline::not_yet(format!(
+                "byte list read as u64 from {rep:?}"
+            )));
         }
         let (bits, failure, _) = self.sequence_read_scalar(conversion, list, 8, false, false)?;
         let bits = self.finish_conversion(bits, failure, None, Rep::Int, None)?;
@@ -4202,7 +4206,10 @@ impl FunctionLower<'_, '_> {
                 .builder
                 .ins()
                 .bitcast(types::F64, MemFlagsData::new(), moved);
-            let nan = self.builder.ins().fcmp(FloatCC::Unordered, promoted, promoted);
+            let nan = self
+                .builder
+                .ins()
+                .fcmp(FloatCC::Unordered, promoted, promoted);
             self.builder.ins().select(nan, moved, promoted)
         } else {
             self.builder

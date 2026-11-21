@@ -266,10 +266,8 @@ impl FunctionBuilder<'_> {
         };
         let dynamic_group = group.is_some() && literal_group_dims.is_none();
         if dynamic_group && op != Op::Sum {
-            self.errors.push(MirError::not_yet(
-                expr.span,
-                "dynamic grouped reduction currently supports sum",
-            ));
+            self.errors
+                .push(MirError::not_yet(expr.span, "dynamic grouped reduction currently supports sum"));
             return None;
         }
         let group_dims = literal_group_dims.unwrap_or_default();
@@ -292,10 +290,8 @@ impl FunctionBuilder<'_> {
                     .iter()
                     .position(|(coordinate, _)| *coordinate == *id)
                 else {
-                    self.errors.push(MirError::not_yet(
-                        key.span,
-                        "dynamic reduction key is not a source coordinate",
-                    ));
+                    self.errors
+                        .push(MirError::not_yet(key.span, "dynamic reduction key is not a source coordinate"));
                     return None;
                 };
                 result_bounds.push(bounds[axis].clone());

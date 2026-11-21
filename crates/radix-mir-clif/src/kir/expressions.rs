@@ -3,10 +3,10 @@
 
 use super::lane::{Lane, Local};
 use super::numeric::mask_bits;
-use super::{internal, not_yet};
 use super::values::{
     Val, bits_mask, is_bits, is_integer, is_packed_vector, is_u64, scalar_carrier,
 };
+use super::{internal, not_yet};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{InstBuilder, MemFlagsData, Value, types};
 use radix_kir::Size;
@@ -19,10 +19,11 @@ impl Lane<'_, '_> {
     /// A scalar field of a record-typed scalar parameter: a load at the
     /// field's byte offset from the packed bytes the parameter row points at.
     fn record_field(&mut self, param: &str, field: &str) -> Result<Val, PrintError> {
-        let record = self
-            .scalars
-            .get(param)
-            .ok_or_else(|| internal(format!("record `{param}`, which the kernel does not declare")))?;
+        let record = self.scalars.get(param).ok_or_else(|| {
+            internal(format!(
+                "record `{param}`, which the kernel does not declare"
+            ))
+        })?;
         let (Type::Record(layout), Some(&base)) = (&record.ty, record.parts.first()) else {
             return Err(internal(format!("`{param}` is not a record parameter")));
         };
@@ -232,10 +233,14 @@ impl Lane<'_, '_> {
                 ))
             }),
             // On CPU (`Target::cranelift().subgroup_width == 1`), every subgroup is a single lane.
-            Expr::SubgroupLane => Ok(Val::int(ScalarType::U32, self.b.ins().iconst(types::I64, 0))),
-            Expr::SubgroupWidth => {
-                Ok(Val::int(ScalarType::U32, self.b.ins().iconst(types::I64, 1)))
-            }
+            Expr::SubgroupLane => Ok(Val::int(
+                ScalarType::U32,
+                self.b.ins().iconst(types::I64, 0),
+            )),
+            Expr::SubgroupWidth => Ok(Val::int(
+                ScalarType::U32,
+                self.b.ins().iconst(types::I64, 1),
+            )),
             Expr::SubgroupBroadcast { value, lane }
             | Expr::SubgroupShuffle {
                 value,
@@ -298,16 +303,12 @@ impl Lane<'_, '_> {
                 let word = self.b.ins().bitcast(types::I32, flags, x);
                 self.b.ins().uextend(types::I64, word)
             }
-            (Some(ScalarType::F64), ScalarType::U64) => {
-                self.b.ins().bitcast(types::I64, flags, x)
-            }
+            (Some(ScalarType::F64), ScalarType::U64) => self.b.ins().bitcast(types::I64, flags, x),
             (Some(ScalarType::U32), ScalarType::F32) => {
                 let word = self.b.ins().ireduce(types::I32, x);
                 self.b.ins().bitcast(types::F32, flags, word)
             }
-            (Some(ScalarType::U64), ScalarType::F64) => {
-                self.b.ins().bitcast(types::F64, flags, x)
-            }
+            (Some(ScalarType::U64), ScalarType::F64) => self.b.ins().bitcast(types::F64, flags, x),
             _ => return Err(not_yet("a bitcast between these types")),
         };
         Ok(Val::scalar(to, bits))
@@ -379,9 +380,7 @@ impl Lane<'_, '_> {
             self.wrap_shl(x, y, is_u64(rhs))
         } else if is_u64(ty) || is_u64(rhs) {
             if !(is_u64(ty) && is_u64(rhs)) && !wrapping_op(op) {
-                return Err(not_yet(
-                    "arithmetic between a u64 and another integer type",
-                ));
+                return Err(not_yet("arithmetic between a u64 and another integer type"));
             }
             self.unsigned_arith(op, x, y)?
         } else if is_integer(ty) {
@@ -893,10 +892,7 @@ impl Lane<'_, '_> {
                     parts: value.parts,
                 })
             }
-            _ => Err(not_yet(format!(
-                "an assignment of {} to {to}",
-                value.ty
-            ))),
+            _ => Err(not_yet(format!("an assignment of {} to {to}", value.ty))),
         }
     }
 }

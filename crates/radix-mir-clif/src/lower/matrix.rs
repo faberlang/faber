@@ -4,8 +4,7 @@
 
 use super::{
     Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirAggregateItem, MirConversion,
-    MirOperand, MirPlace,
-    MirType, Rep, Type, TypeId, TypeTable, Value, abi, resolve, types,
+    MirOperand, MirPlace, MirType, Rep, Type, TypeId, TypeTable, Value, abi, resolve, types,
 };
 
 fn plain_float(table: &TypeTable, ty: TypeId) -> bool {

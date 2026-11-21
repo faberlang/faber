@@ -2,7 +2,6 @@
 //! ruling 2026-09-24): a `copy` bind or parameter is a deep duplicate at
 //! acquisition and the source stays live. Unmarked binds alias (D-1).
 
-
 const COPY_PARAM: &str = r#"+++
 locale = "en"
 +++

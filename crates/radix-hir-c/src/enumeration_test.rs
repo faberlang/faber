@@ -20,4 +20,3 @@ fn a_union_with_shared_fields_is_rejected_by_name() {
         "union with shared (commune) fields"
     );
 }
-

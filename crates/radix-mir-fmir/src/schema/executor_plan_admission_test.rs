@@ -7,8 +7,8 @@ use crate::schema::validate::validate_wire_program;
 use crate::schema::wire::{
     WireBarrierPhase, WireBarrierPoint, WireBinding, WireBufferIdentity, WireBufferLifetime,
     WireBufferRole, WireBufferVersion, WireCausalMaskedSoftmaxPlan, WireCollectionKernelPlan,
-    WireDependencyEdge, WireDeviceProgram, WireDeviceResource, WireDispatchSize,
-    WireEpsilon, WireInitializationPolicy, WireKernelLaunchPlan, WireKernelUnit, WireLaunchUnit,
+    WireDependencyEdge, WireDeviceProgram, WireDeviceResource, WireDispatchSize, WireEpsilon,
+    WireInitializationPolicy, WireKernelLaunchPlan, WireKernelUnit, WireLaunchUnit,
     WireMatMulLayout, WireMatMulPlan, WireMatMulSharedMemory, WireObservationCadence,
     WireObservationFact, WireOobPaddingPolicy, WireProgramLifetime, WireResourceAccess,
     WireResultBuffer, WireRmsNormalizationPlan, WireRopePlan, WireSemanticValue,
@@ -419,7 +419,9 @@ fn gea2_plan(entry: &str) -> WireCollectionKernelPlan {
     match entry {
         "rmsnorm" => WireCollectionKernelPlan::RmsNormalization(WireRmsNormalizationPlan {
             axis: 1,
-            epsilon: WireEpsilon::F32 { bits: (1.0e-5_f32).to_bits() },
+            epsilon: WireEpsilon::F32 {
+                bits: (1.0e-5_f32).to_bits(),
+            },
             width: 960,
         }),
         "gemm_qo" => gea2_matmul_plan(8, 960, 960),
@@ -1242,7 +1244,9 @@ fn gea3_wire_plan(entry: &str) -> WireCollectionKernelPlan {
     if entry.ends_with("rmsnorm") {
         WireCollectionKernelPlan::RmsNormalization(WireRmsNormalizationPlan {
             axis: 1,
-            epsilon: WireEpsilon::F32 { bits: (1.0e-5_f32).to_bits() },
+            epsilon: WireEpsilon::F32 {
+                bits: (1.0e-5_f32).to_bits(),
+            },
             width: 960,
         })
     } else {

@@ -1,7 +1,8 @@
 use super::{
-    Block, Decline, IntCC, MirBlockId, MirDeviceBlockOp, MirIntrinsic, MirStatementKind, TrapCode, FunctionLower, InstBuilder, Lowered, MemFlagsData, MirAggregate,
-    MirAggregateFields, MirFunction, MirFunctionId, MirPlace, ModuleState, Rep, Slot, TensorRoots,
-    Type, TypeId, TypeTable, Value, Variable, abi, resolve, types,
+    Block, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirAggregate,
+    MirAggregateFields, MirBlockId, MirDeviceBlockOp, MirFunction, MirFunctionId, MirIntrinsic,
+    MirPlace, MirStatementKind, ModuleState, Rep, Slot, TensorRoots, TrapCode, Type, TypeId,
+    TypeTable, Value, Variable, abi, resolve, types,
 };
 
 /// The handled-block routing state of a function that opens an omnia device block.

@@ -131,8 +131,7 @@ impl<R, H> PartitionTable<R, H> {
         mut runtime: R,
         mut release: impl FnMut(&mut R, H),
     ) {
-        if let Some(PartitionSlot::CheckedOut { pending_releases }) =
-            self.slots.get_mut(&partition)
+        if let Some(PartitionSlot::CheckedOut { pending_releases }) = self.slots.get_mut(&partition)
         {
             for handle in std::mem::take(pending_releases) {
                 release(&mut runtime, handle);

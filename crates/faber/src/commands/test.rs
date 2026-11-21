@@ -34,8 +34,8 @@ use faber_cli::input_shape::locale_without_package_error;
 use faber_cli::package;
 use faber_cli::package::{CaseDeviceSession, JitCaseExecutor, run_test_case};
 use proba::{
-    CaseOutcome, CaseResult, CaseRunOptions, ProbaCase, ProbaReport, TestSelection,
-    format_summary, has_solum_cases, inventory_cases, run_proba_cases, source_skip_reason,
+    CaseOutcome, CaseResult, CaseRunOptions, ProbaCase, ProbaReport, TestSelection, format_summary,
+    has_solum_cases, inventory_cases, run_proba_cases, source_skip_reason,
 };
 use radix::module::driver::{Config, Session};
 use radix::program::mir::DeviceSelection;
@@ -778,7 +778,11 @@ fn run_package_test_unit_with_options(
         };
         // The linker's map names each case's merged function; a case it did not map is blocked.
         let mut executor = JitCaseExecutor::new(
-            |case| function_ids.get(&(unit_path.to_path_buf(), case.def_id)).copied(),
+            |case| {
+                function_ids
+                    .get(&(unit_path.to_path_buf(), case.def_id))
+                    .copied()
+            },
             |function| run_test_case(validated, interner, function, &session),
         );
         let mut report = ProbaReport::default();
@@ -1111,7 +1115,12 @@ fn classify_blocking_gap(reason: &str) -> String {
     }
     if let Some(rest) = reason.strip_prefix("clif target declines: ") {
         // The JIT's refusal repeats its shape after `; gaps:`; group by the first shape.
-        return rest.split("; gaps:").next().unwrap_or(rest).trim().to_owned();
+        return rest
+            .split("; gaps:")
+            .next()
+            .unwrap_or(rest)
+            .trim()
+            .to_owned();
     }
     if reason.contains("no lowered MIR function") {
         return "no lowered MIR function".to_owned();

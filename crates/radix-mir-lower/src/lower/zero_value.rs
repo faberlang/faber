@@ -118,10 +118,8 @@ impl FunctionBuilder<'_> {
             }
             Type::Primitive(Primitive::Octeti) => Some(MirOperand::Constant(MirConstant::Octeti(Vec::new()))),
             Type::Primitive(Primitive::Regex) => {
-                self.errors.push(MirError::not_yet(
-                    span,
-                    "regex type zero-init before MIR lowering completed",
-                ));
+                self.errors
+                    .push(MirError::not_yet(span, "regex type zero-init before MIR lowering completed"));
                 None
             }
             Type::Primitive(Primitive::Match) => {

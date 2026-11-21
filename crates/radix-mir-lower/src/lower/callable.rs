@@ -176,10 +176,8 @@ impl FunctionBuilder<'_> {
         };
         let span = expr.span;
         if signature.is_async || signature.is_generator || !signature.type_params.is_empty() {
-            self.errors.push(MirError::not_yet(
-                span,
-                "async, generator, or generic function used as a value",
-            ));
+            self.errors
+                .push(MirError::not_yet(span, "async, generator, or generic function used as a value"));
             return None;
         }
         let return_ty = MirType::semantic(signature.ret);

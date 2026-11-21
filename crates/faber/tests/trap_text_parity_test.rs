@@ -314,4 +314,3 @@ fn reader_wait_is_bounded_when_a_descendant_holds_the_output_pipe() {
         started.elapsed().as_secs_f64(),
     );
 }
-

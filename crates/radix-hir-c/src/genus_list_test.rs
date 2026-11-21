@@ -42,4 +42,3 @@ fn class_list_families_precede_structural_records_that_store_them() {
         "the Point list family must precede the record field that uses it:\n{code}"
     );
 }
-

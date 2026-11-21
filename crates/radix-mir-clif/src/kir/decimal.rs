@@ -8,8 +8,8 @@
 //! bytes into a fresh stack slot. The sticky `bad` word is read in place
 //! (`IsBad`), as is the low mantissa word (`Mantissa`).
 
-use super::lane::Lane;
 use super::internal;
+use super::lane::Lane;
 use super::values::Val;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, Value, types};

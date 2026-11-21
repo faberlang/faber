@@ -12,4 +12,3 @@ fn an_inclusive_walk_to_the_cap_uses_the_checked_native_counter() {
         "{code}"
     );
 }
-

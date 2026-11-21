@@ -76,9 +76,7 @@ fn flush(arena: &Arena, state: &BridgeState) {
     };
     let flushed = dispatcher
         .try_borrow_mut()
-        .map_err(|_| {
-            RunnerError::internal(Default::default(), "kernel dispatcher is busy")
-        })
+        .map_err(|_| RunnerError::internal(Default::default(), "kernel dispatcher is busy"))
         .and_then(|mut dispatcher| KernelDispatcher::flush(&mut *dispatcher));
     if let Err(error) = flushed {
         fail_run(arena, state, &error);
@@ -90,9 +88,7 @@ fn poll(arena: &Arena, state: &BridgeState) -> Option<DeviceFault> {
     let dispatcher = state.dispatcher.as_ref()?;
     let delivered = dispatcher
         .try_borrow_mut()
-        .map_err(|_| {
-            RunnerError::internal(Default::default(), "kernel dispatcher is busy")
-        })
+        .map_err(|_| RunnerError::internal(Default::default(), "kernel dispatcher is busy"))
         .and_then(|mut dispatcher| KernelDispatcher::deliver_faults(&mut *dispatcher));
     match delivered {
         Ok(fault) => fault,
@@ -183,7 +179,9 @@ pub(super) unsafe extern "C" fn device_block_owner(arena: *const Arena, base: i6
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
     with_bridge(arena, |state| {
-        let base = usize::try_from(base).unwrap_or(0).min(state.blocks.open.len());
+        let base = usize::try_from(base)
+            .unwrap_or(0)
+            .min(state.blocks.open.len());
         state.blocks.next_owner = state.blocks.open[base..].last().map(|block| block.id);
     });
 }

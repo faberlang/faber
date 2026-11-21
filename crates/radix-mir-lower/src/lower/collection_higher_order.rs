@@ -210,10 +210,8 @@ impl FunctionBuilder<'_> {
             self.normalized_type(receiver_ty),
             Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. }
         ) {
-            self.errors.push(MirError::not_yet(
-                receiver.span,
-                "collection reduce before array MIR lowering",
-            ));
+            self.errors
+                .push(MirError::not_yet(receiver.span, "collection reduce before array MIR lowering"));
             return None;
         }
         let result_ty = self.expr_ty(expr)?;
@@ -651,10 +649,8 @@ impl FunctionBuilder<'_> {
             Type::Array(item) => (MirType::semantic(*item), MirAggregateKind::Array),
             Type::Set(item) => (MirType::semantic(*item), MirAggregateKind::Set),
             _ => {
-                self.errors.push(MirError::not_yet(
-                    span,
-                    "collection transform result before array MIR lowering",
-                ));
+                self.errors
+                    .push(MirError::not_yet(span, "collection transform result before array MIR lowering"));
                 return None;
             }
         };
