@@ -23,13 +23,11 @@ simulation. Run the small route smoke first for a fast output check:
 ```sh
 faber check corpus/simulations/swarm-decimal
 faber check corpus/simulations/swarm-decimal/device
-faber run --device interpreter corpus/simulations/swarm-decimal/smoke
 faber run --device cpu --threads 2 corpus/simulations/swarm-decimal/smoke
 ```
 
 | Route | Command |
 | --- | --- |
-| Reference | `faber run --device interpreter corpus/simulations/swarm-decimal/device` |
 | CPU (8 workers) | `faber run --device cpu --threads 8 corpus/simulations/swarm-decimal/device` |
 | Metal | `faber run --device metal corpus/simulations/swarm-decimal/device` |
 
@@ -42,8 +40,8 @@ python3 corpus/simulations/swarm-decimal/compare.py \
 ```
 
 **Device routes require the released `faber` binary.** The open-source build
-excludes the device route implementation. The `reference` route is an oracle,
-not a device route, and does not need the released binary. CUDA is not listed:
+excludes the device route implementation. The checked-in output sections are
+recorded data, not a live interpreter oracle (the interpreter is not run). CUDA is not listed:
 the simulation's device package uses lane-form kernels, which the released CUDA
 route does not lower. No partitioned result is claimed.
 

@@ -291,8 +291,12 @@ expectation, never something to silence.
   - **Host lowering** computes float expressions in `f64` and rounds once at
     the store. `f64` is the ceiling: `f64` arithmetic rounds per operation, no
     software double-double or `f128`. Literal-only expressions fold exactly
-    (ruling 31). Host `f32` widening is **not built yet** (Cranelift host
-    rounds `f32` per operation as of 2026-11-21); building it is open work.
+    (ruling 31). Built 2026-11-21 as the HIR pass `float_widen`
+    (`radix-semantic/src/passes/float_widen.rs`, run by `qualify_for_target`
+    after the literal fold), so every executable host route follows it. It
+    skips kernel and device-helper bodies, generic callables (instantiated
+    later) and the Faber/FHIR authored forms. Python does not round `f32`
+    stores at all (older gap). See `docs/design/numeric-model.md`.
   - **Kernels** (every printer and device, the CPU device included) round
     floats at their declared width per operation. Fused multiply-add and
     reduction reordering are allowed at the default tier; `--deterministic`
