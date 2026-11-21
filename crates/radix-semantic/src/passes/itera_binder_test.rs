@@ -113,6 +113,47 @@ functio adjacent(lista<numerus> xs) → vacuum {
 }
 
 #[test]
+fn lockstep_adjacent_windows_keep_length_refusals() {
+    assert_issue_kind(
+        r"
+functio other_binding(lista<numerus> xs, lista<numerus> ys) → vacuum {
+    sit numerus n ← xs.longitudo()
+    itera ex xs[0 ‥ n - 1] et ys[1 ‥ n] sit left et right {
+        nota left, right
+    }
+}
+",
+        crate::SemanticErrorKind::TypeMismatch,
+        "itera_lockstep_length_unproven",
+    );
+    assert_issue_kind(
+        r"
+functio mutable_binding() → vacuum {
+    varia lista<numerus> xs ← [1, 2, 3]
+    sit numerus n ← xs.longitudo()
+    itera ex xs[0 ‥ n - 1] et xs[1 ‥ n] sit left et right {
+        nota left, right
+    }
+}
+",
+        crate::SemanticErrorKind::TypeMismatch,
+        "itera_lockstep_length_unproven",
+    );
+    assert_issue_kind(
+        r"
+functio unequal_ranges(lista<numerus> xs) → vacuum {
+    sit numerus n ← xs.longitudo()
+    itera ex xs[0 ‥ n - 1] et xs[2 ‥ n] sit left et right {
+        nota left, right
+    }
+}
+",
+        crate::SemanticErrorKind::TypeMismatch,
+        "itera_lockstep_length_unproven",
+    );
+}
+
+#[test]
 fn lockstep_literals_must_have_equal_static_lengths() {
     assert_issue_kind(
         r#"
