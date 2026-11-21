@@ -667,11 +667,11 @@ message = "expected token"
 help = "ensure the expected token is present in this position"
 
 [diagnostics.PARSE001.issues.ratio_field_list_hole_not_sole]
-message = "a `…` hole in a ratio field list must be the only element"
+message = "a `…` hole in a `{ratio}` field list must be the only element"
 help = "Use `{ratio}<*>` to infer the whole field list; do not combine `*` with named fields."
 
 [diagnostics.PARSE001.issues.ratio_type_arg_label_required]
-message = "a ratio type argument must be labeled"
+message = "a `{ratio}` type argument must be labeled"
 help = "Write each `{ratio}` type argument as `field: type`, for example `name: int`."
 
 [diagnostics.PARSE001.issues.annotation_field_name]
@@ -723,7 +723,7 @@ message = "expected {expected}"
 help = "choose `{ex}`, `{de}`, or `{ab}` before the iterable expression"
 
 [diagnostics.PARSE001.issues.itera_bare_comma_source]
-message = "a comma in an itera head must be followed by a new {ex} or {ab} clause"
+message = "a comma in a `{itera}` head must be followed by a new {ex} or {ab} clause"
 help = "use `{et}` between lockstep sources, or repeat `{ex}` / `{ab}` after the comma"
 
 [diagnostics.PARSE001.issues.itera_de_comma_clause]
@@ -735,7 +735,7 @@ message = "expected {expected}"
 help = "add let or mut before the binding name"
 
 [diagnostics.PARSE001.issues.itera_de_requires_fixum]
-message = "itera de bindings are always fixed; use {expected}"
+message = "`{itera}` `{de}` bindings are always fixed; use {expected}"
 help = "de binds an index or key, not a mutable element; use the let form"
 
 [diagnostics.PARSE001.issues.duplicate_rest_pattern]
