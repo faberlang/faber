@@ -366,6 +366,13 @@ pub enum ElementwiseBarrierError {
     },
 }
 
+impl ElementwiseBarrierError {
+    /// A valid collection operation the elementwise barrier has not implemented yet.
+    fn not_yet_op(op: MirCollectionOp, span: Span) -> Self {
+        Self::UnsupportedOp { op, span }
+    }
+}
+
 impl fmt::Display for ElementwiseBarrierError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -747,9 +754,9 @@ fn classify_collection_op(
         return Err(ElementwiseBarrierError::Recipe { op, span });
     }
     if is_elementwise_collection_op(op) {
-        return named_elementwise_op(op).ok_or(ElementwiseBarrierError::UnsupportedOp { op, span });
+        return named_elementwise_op(op).ok_or(ElementwiseBarrierError::not_yet_op(op, span));
     }
-    Err(ElementwiseBarrierError::UnsupportedOp { op, span })
+    Err(ElementwiseBarrierError::not_yet_op(op, span))
 }
 
 /// Name the representable subset of already-classified collection operations.

@@ -33,6 +33,14 @@ pub(crate) const SLUG_UNSUPPORTED: &str = "unsupported-mir-shape";
 /// Stable category slug for a shape refused by the runner's target policy.
 pub(crate) const SLUG_POLICY: &str = "target-policy-rejection";
 
+/// A valid MIR shape the interpreter has not implemented yet.
+fn not_yet_shape(shape: impl Into<String>) -> CapabilityGap {
+    CapabilityGap::UnsupportedMirShape {
+        shape: shape.into(),
+        slug: SLUG_UNSUPPORTED,
+    }
+}
+
 /// Family-level description of how the interpreter handles a runtime ABI operation.
 ///
 /// This is an inventory, not a per-call execution guarantee. Payload restrictions and host
@@ -247,18 +255,12 @@ fn classify_terminator(
         MirTerminatorKind::ReturnThread => push_gap(
             gaps,
             seen,
-            CapabilityGap::UnsupportedMirShape {
-                shape: "return_thread terminator".to_owned(),
-                slug: SLUG_UNSUPPORTED,
-            },
+            not_yet_shape("return_thread terminator"),
         ),
         MirTerminatorKind::Unreachable => push_gap(
             gaps,
             seen,
-            CapabilityGap::UnsupportedMirShape {
-                shape: "unreachable terminator".to_owned(),
-                slug: SLUG_UNSUPPORTED,
-            },
+            not_yet_shape("unreachable terminator"),
         ),
     }
 }
@@ -278,10 +280,7 @@ fn classify_intrinsic(
         push_gap(
             gaps,
             seen,
-            CapabilityGap::UnsupportedMirShape {
-                shape: "package provider has no runner host bridge".to_owned(),
-                slug: SLUG_UNSUPPORTED,
-            },
+            not_yet_shape("package provider has no runner host bridge"),
         );
         return;
     }
@@ -312,10 +311,7 @@ fn classify_intrinsic(
             slug: SLUG_POLICY,
         }
     } else {
-        CapabilityGap::UnsupportedMirShape {
-            shape: shape.to_owned(),
-            slug: SLUG_UNSUPPORTED,
-        }
+        not_yet_shape(shape)
     };
     push_gap(gaps, seen, gap);
 }
@@ -379,10 +375,7 @@ fn classify_option_chain_link(
             push_gap(
                 gaps,
                 seen,
-                CapabilityGap::UnsupportedMirShape {
-                    shape: "option chain call".to_owned(),
-                    slug: SLUG_UNSUPPORTED,
-                },
+                not_yet_shape("option chain call"),
             );
         }
     }
@@ -481,10 +474,7 @@ fn classify_place_write(
         push_gap(
             gaps,
             seen,
-            CapabilityGap::UnsupportedMirShape {
-                shape: shape.to_owned(),
-                slug: SLUG_UNSUPPORTED,
-            },
+            not_yet_shape(shape),
         );
     }
 }

@@ -2876,9 +2876,11 @@ pub(super) fn namespace_call_diagnostic(
             .with_arg("reason", reason)
             .with_arg("member", member)
     };
+    // A valid namespace call package MIR has not implemented yet.
+    let not_yet = diagnostic;
     if fields.is_empty() {
         if exports.contains(&method_name) {
-            return Some(diagnostic(
+            return Some(not_yet(
                 format!(
                     "package MIR does not yet support non-function namespace member `{method_name}`"
                 ),
@@ -2894,7 +2896,7 @@ pub(super) fn namespace_call_diagnostic(
     }
     fields.push(method_name);
     let qualified = fields.join(".");
-    Some(diagnostic(
+    Some(not_yet(
         format!("package MIR does not yet support nested namespace call `{qualified}`"),
         "nested_namespace_call",
         &qualified,
