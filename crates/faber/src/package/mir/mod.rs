@@ -1502,68 +1502,57 @@ on the CPU device",
     #[cfg(all(feature = "device", feature = "mir-clif"))]
     let mut cpu_kir_units: Option<super::device::KirRowUnits> = None;
     if let Some(cpu) = &image.cpu {
-        // Row kernels whose launch KIR owns run through the Cranelift KIR printer's class
-        // programs: compiled into the image here, so the refusal check below sees them served.
+        // The CPU device launches only through KIR: every kernel the recipes take is printed for
+        // the Cranelift target and compiled into the image here, so the refusal checks below see
+        // it served. A kernel no recipe takes is refused by name (`refused_kernels`).
         #[cfg(all(feature = "device", feature = "mir-clif"))]
         {
             let units: Vec<radix_mir::KernelUnit> =
                 image.kernels.iter().map(|(_, unit)| unit.clone()).collect();
-            cpu_kir_units = Some(
-                super::device::cpu_row_units(
-                    &units,
-                    &image.emissions,
-                    lowered.validated.validation(),
-                    &lowered.device_function_metadata,
-                    if deterministic_kernels {
+            let mut sink = super::device::ModuleSink::cpu(cpu.artifact());
+            let mut kir_units = super::device::kir_session_units(
+                super::device::KirProgram {
+                    units: &units,
+                    emissions: &image.emissions,
+                    functions: &validated.program().functions,
+                    validation: lowered.validated.validation(),
+                    metadata: &lowered.device_function_metadata,
+                },
+                super::device::KirSelection {
+                    determinism: if deterministic_kernels {
                         radix_kir::Determinism::Deterministic
                     } else {
                         radix_kir::Determinism::Bounded
                     },
-                    device.clone(),
-                    cpu,
-                )
-                .map_err(|message| vec![mir_diag(input, message)])?,
-            );
+                    device: device.clone(),
+                    spanned: false,
+                    gpu_library: None,
+                },
+                &mut sink,
+            )
+            .map_err(|message| vec![mir_diag(input, message)])?;
+            let (modules, table) = sink
+                .finish_cpu(&kir_units.units)
+                .map_err(|message| vec![mir_diag(input, message)])?;
+            kir_units.modules = modules;
+            cpu.install_kir(table)
+                .map_err(|message| vec![mir_diag(input, message)])?;
+            cpu_kir_units = Some(kir_units);
         }
-        // The CPU device runs lane kernels only natively: a kernel without a native executor is
-        // refused by name before the session runs (operator rule, 2026-11-10: no interpreted lane
-        // fallback).
-        #[cfg(feature = "mir-clif")]
-        let reachable_names: std::collections::HashSet<&str> = {
-            let names = radix_mir::names::MirNames::new(
-                validated.program(),
-                validated.validation().types.as_table(),
-                interner,
-            );
-            let entry = names.explicit_entry_function().map(|function| function.id);
-            let reachable = radix_mir_clif::capability::reachable_from(validated.program(), entry);
-            validated
-                .program()
-                .functions
+        // Without the Cranelift printer the CPU has no KIR stage and no native body to run:
+        // every kernel is refused by name before the session runs (operator rule, 2026-11-10).
+        #[cfg(not(feature = "mir-clif"))]
+        {
+            let refused: Vec<Diagnostic> = cpu
+                .interpreted_kernels()
                 .iter()
-                .filter(|function| entry.is_none() || reachable.contains(&function.id))
-                .filter_map(|function| function.name.map(|name| interner.resolve(name)))
-                .collect()
-        };
-        let refused: Vec<Diagnostic> = cpu
-            .interpreted_kernels()
-            .iter()
-            .filter(|(_kernel, _)| {
-                #[cfg(feature = "mir-clif")]
-                {
-                    reachable_names.contains(_kernel.as_str())
-                }
-                #[cfg(not(feature = "mir-clif"))]
-                {
-                    true
-                }
-            })
-            .map(|(kernel, reason)| {
-                crate::engine_route::lane_interpreter_diagnostic(kernel, reason)
-            })
-            .collect();
-        if !refused.is_empty() {
-            return Err(refused);
+                .map(|(kernel, reason)| {
+                    crate::engine_route::lane_interpreter_diagnostic(kernel, reason)
+                })
+                .collect();
+            if !refused.is_empty() {
+                return Err(refused);
+            }
         }
         super::device::CpuLaneEngine::shared().install(cpu);
     }
@@ -1727,14 +1716,16 @@ on the CPU device",
         dispatcher.borrow().module_compile_timing();
     let module_compile_ns = elapsed_nanoseconds(dispatcher_start.elapsed())
         .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
-    // Metal launches only through KIR: a reachable kernel it cannot launch refuses the run here,
-    // before any launch, rather than at its first call.
+    // Metal and the CPU launch only through KIR: a reachable kernel they cannot launch refuses
+    // the run here, before any launch, rather than at its first call.
     if matches!(
         backend,
-        super::device::DeviceImageBackend::Metal | super::device::DeviceImageBackend::MetalSpanned
+        super::device::DeviceImageBackend::Metal
+            | super::device::DeviceImageBackend::MetalSpanned
+            | super::device::DeviceImageBackend::Cpu
     ) {
         let refused = dispatcher.borrow().refused_kernels().clone();
-        let diagnostics = metal_kernel_refusals(input, lowered, validated, interner, &refused);
+        let diagnostics = kir_only_kernel_refusals(input, lowered, validated, interner, &refused);
         if !diagnostics.is_empty() {
             return Err(diagnostics);
         }
@@ -1776,7 +1767,7 @@ on the CPU device",
     })
 }
 
-/// The admission refusal of every reachable kernel a Metal session cannot launch, each naming
+/// The admission refusal of every reachable kernel a Metal or CPU session cannot launch, each naming
 /// the kernel and carrying the reason its call would fail with (exit 69, unavailable).
 ///
 /// A kernel the entry cannot reach does not refuse the run: reachability follows the host call
@@ -1784,7 +1775,7 @@ on the CPU device",
 /// kernel counts as reaching it. Without the `mir-clif` call-graph walk every refused kernel
 /// counts.
 #[cfg(all(feature = "run", feature = "device-runtime"))]
-fn metal_kernel_refusals(
+fn kir_only_kernel_refusals(
     input: &Path,
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
     validated: &radix::module::mir::ValidatedMir<'_>,
@@ -1802,10 +1793,8 @@ fn metal_kernel_refusals(
             interner,
         );
         names.explicit_entry_function().map(|entry| {
-            let reached = radix_mir_clif::capability::reachable_from(
-                validated.program(),
-                Some(entry.id),
-            );
+            let reached =
+                radix_mir_clif::capability::reachable_from(validated.program(), Some(entry.id));
             let mut reached: std::collections::HashSet<_> = reached.into_iter().collect();
             // A call to the source function dispatches its inferred variant.
             for (variant, row) in &lowered.device_function_metadata {
@@ -1822,7 +1811,11 @@ fn metal_kernel_refusals(
     let reachable: Option<std::collections::HashSet<radix_mir::MirFunctionId>> = None;
     refused
         .iter()
-        .filter(|(id, _)| reachable.as_ref().is_none_or(|reached| reached.contains(id)))
+        .filter(|(id, _)| {
+            reachable
+                .as_ref()
+                .is_none_or(|reached| reached.contains(id))
+        })
         .map(|(id, reason)| {
             let name = validated
                 .program()
