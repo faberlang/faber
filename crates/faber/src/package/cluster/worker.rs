@@ -1307,7 +1307,6 @@ fn execute_batch(
                     Ok(task) => tasks.push((index, task)),
                     Err(message) => {
                         for (_, task) in tasks {
-                            locked.used_completions.remove(&task.launch.completion);
                             locked.runtimes.checkin(
                                 task.launch.partition,
                                 task.runtime,
