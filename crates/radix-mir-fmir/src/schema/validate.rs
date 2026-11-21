@@ -216,7 +216,7 @@ fn validate_wire_reduced_projections(
         // axis-reduction op, extend this allow-list in lockstep with the
         // emitter and the faber boundary. `Mean` is tree-reduction-only.
         if plan.op != WireReduceOp::Sum {
-            return Err(wire_invalid(format!(
+            return Err(not_yet(format!(
                 "kernel '{}' carries an axis-reduction plan with op {:?}; only Sum is emitted today, a non-Sum op would hit an unimplemented emitter path (council-13 cxo CB-W8)",
                 kernel.entry, plan.op
             )));
@@ -861,6 +861,11 @@ fn wire_buffer_init_policy(
 /// Wrap a broken-rule detail as the structured wire-program diagnostic.
 fn wire_invalid(detail: String) -> crate::error::FmirImageError {
     crate::error::FmirImageError::WireProgramInvalid { detail }
+}
+
+/// A valid feature this crate has not implemented yet.
+fn not_yet(detail: String) -> crate::error::FmirImageError {
+    wire_invalid(detail)
 }
 
 // ---------------------------------------------------------------------------
