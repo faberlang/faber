@@ -42,17 +42,17 @@ fn target_admits_inf(target: Target) -> bool {
 /// shared with [`reject_unbounded_integer`].
 #[must_use]
 pub fn big_literal_unsupported(target: &str) -> CodegenError {
-    CodegenError {
-        message: format!(
+    CodegenError::not_yet(
+        format!(
             "an integer literal beyond u64 needs the unbounded integer `inf`, which has no bignum \
              carrier on the {target} target yet"
         ),
-        args: vec![
+        vec![
             DiagnosticArg::new("issue", ISSUE),
             DiagnosticArg::new("type", "inf"),
             DiagnosticArg::new("target", target),
         ],
-    }
+    )
 }
 
 /// Reject any unbounded integer entry unless `target` is locally exempt.
@@ -87,17 +87,17 @@ pub fn reject_unbounded_integer(types: &TypeTable, target: Target) -> Result<(),
     if !names_inf {
         return Ok(());
     }
-    Err(CodegenError {
-        message: format!(
+    Err(CodegenError::not_yet(
+        format!(
             "the unbounded integer `inf` is not supported on the {target:?} target: \
              it has no bignum carrier there yet"
         ),
-        args: vec![
+        vec![
             DiagnosticArg::new("issue", ISSUE),
             DiagnosticArg::new("type", "inf"),
             DiagnosticArg::new("target", format!("{target:?}")),
         ],
-    })
+    ))
 }
 
 #[cfg(test)]

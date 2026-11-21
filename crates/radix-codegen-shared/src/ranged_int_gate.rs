@@ -51,18 +51,18 @@ pub fn reject_ranged_int_type(types: &TypeTable, target: Target) -> Result<(), C
     let Some((policy, width)) = first_ranged_int(types) else {
         return Ok(());
     };
-    Err(CodegenError {
-        message: format!(
+    Err(CodegenError::not_yet(
+        format!(
             "the ranged store policy `{policy}<{width}, lo ‥ hi>` is not supported on the \
              {target:?} target yet: only the Faber source emitter, the MIR runner and the \
              Rust target accept it"
         ),
-        args: vec![
+        vec![
             DiagnosticArg::new("issue", ISSUE),
             DiagnosticArg::new("type", format!("{policy}<{width}, lo ‥ hi>")),
             DiagnosticArg::new("target", format!("{target:?}")),
         ],
-    })
+    ))
 }
 
 const LIST_ISSUE: &str = "ranged_list_target_unsupported";
@@ -95,17 +95,17 @@ pub fn reject_ranged_list_type(types: &TypeTable, target: Target) -> Result<(), 
     if target.lowers_ranged_list() || !names_ranged_list(types) {
         return Ok(());
     }
-    Err(CodegenError {
-        message: format!(
+    Err(CodegenError::not_yet(
+        format!(
             "the list length range `list<T, size lo ‥ hi>` is not supported on the {target:?} target \
              yet: only the Faber source emitter, the MIR runner, the Rust target and the Cranelift JIT accept it"
         ),
-        args: vec![
+        vec![
             DiagnosticArg::new("issue", LIST_ISSUE),
             DiagnosticArg::new("type", "list<T, size lo ‥ hi>"),
             DiagnosticArg::new("target", format!("{target:?}")),
         ],
-    })
+    ))
 }
 
 #[cfg(test)]

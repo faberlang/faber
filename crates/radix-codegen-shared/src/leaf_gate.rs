@@ -69,18 +69,18 @@ pub fn reject_unsupported_leaf(routes: &[String], target: Target) -> Result<(), 
         if target.supports_leaf(leaf) {
             continue;
         }
-        return Err(CodegenError {
-            message: format!(
+        return Err(CodegenError::not_yet(
+            format!(
                 "the {leaf} leaf is not supported on the {target} target \
                  (route `{route}`)"
             ),
-            args: vec![
+            vec![
                 DiagnosticArg::new("issue", ISSUE),
                 DiagnosticArg::new("leaf", leaf.as_str()),
                 DiagnosticArg::new("route", route.as_str()),
                 DiagnosticArg::new("target", target.as_str()),
             ],
-        });
+        ));
     }
     Ok(())
 }

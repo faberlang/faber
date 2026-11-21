@@ -43,17 +43,17 @@ pub fn reject_kernel_role_function(
         return Ok(());
     };
 
-    Err(CodegenError {
-        message: format!(
+    Err(CodegenError::not_yet(
+        format!(
             "the {role} function `{name}` cannot be emitted for {target} without parallel lowering"
         ),
-        args: vec![
+        vec![
             DiagnosticArg::new("issue", "emitted_kernel_parallel_lowering_unavailable"),
             DiagnosticArg::new("target", target),
             DiagnosticArg::new("function", name),
             DiagnosticArg::new("role", role),
         ],
-    })
+    ))
 }
 
 #[cfg(test)]

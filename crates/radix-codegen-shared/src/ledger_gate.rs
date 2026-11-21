@@ -54,17 +54,17 @@ pub fn reject_ledger_type(types: &TypeTable, target: Target) -> Result<(), Codeg
     if target_admits_ledger(target) || !names_ledger(types) {
         return Ok(());
     }
-    Err(CodegenError {
-        message: format!(
+    Err(CodegenError::not_yet(
+        format!(
             "the ledger type `ledger<K, V>` is not supported on the {target:?} target yet: \
              only the Faber source emitter, the MIR runner and the Cranelift JIT accept it"
         ),
-        args: vec![
+        vec![
             DiagnosticArg::new("issue", ISSUE),
             DiagnosticArg::new("type", "ledger"),
             DiagnosticArg::new("target", format!("{target:?}")),
         ],
-    })
+    ))
 }
 
 #[cfg(test)]

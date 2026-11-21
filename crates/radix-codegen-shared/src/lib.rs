@@ -324,6 +324,27 @@ pub struct CodegenError {
     pub args: Vec<DiagnosticArg>,
 }
 
+impl CodegenError {
+    /// A feature this crate will never support (language rule, target or ABI
+    /// limit, or operator ruling).
+    #[must_use]
+    pub fn impossible(message: impl Into<String>, args: Vec<DiagnosticArg>) -> Self {
+        Self {
+            message: message.into(),
+            args,
+        }
+    }
+
+    /// A valid feature this crate has not implemented yet.
+    #[must_use]
+    pub fn not_yet(message: impl Into<String>, args: Vec<DiagnosticArg>) -> Self {
+        Self {
+            message: message.into(),
+            args,
+        }
+    }
+}
+
 impl std::fmt::Display for CodegenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.message)
