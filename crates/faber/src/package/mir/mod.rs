@@ -1634,11 +1634,14 @@ on the CPU device",
         .map_err(|message| vec![mir_diag(input, message)])?;
         // A kernel the image left to KIR (no body in the artifact) that this
         // device does not launch through KIR is refused by name: there is no
-        // older body to run. A CUDA image owns every kernel, and the session refuses each one
-        // KIR printed no class program for, with the reason its old-path row carries.
+        // older body to run. A CUDA image and the spanned Metal image own every kernel, and the
+        // session refuses each one KIR printed no class program for, with the reason its
+        // old-path row carries.
         if !matches!(
             backend,
-            super::device::DeviceImageBackend::Cuda | super::device::DeviceImageBackend::CudaSpanned
+            super::device::DeviceImageBackend::Cuda
+                | super::device::DeviceImageBackend::CudaSpanned
+                | super::device::DeviceImageBackend::MetalSpanned
         ) {
             super::device::refuse_unlaunched_kir_owned(&mut kir_units, &units, &kir_owned);
         }
@@ -1654,11 +1657,7 @@ on the CPU device",
     drop((device, emissions, gpu_library, deterministic_kernels));
     let image_kernel_count = u64::try_from(units.len()).unwrap_or(u64::MAX);
     let dispatcher_start = Instant::now();
-    let fused_entries = fusions
-        .iter()
-        .map(|fused| fused.entry.clone())
-        .chain(image.support_entries)
-        .collect();
+    let fused_entries = fusions.iter().map(|fused| fused.entry.clone()).collect();
     // Tensor records bind as typed row bytes, so their layout must come from the matching
     // validation context rather than being guessed from buffer size or source names.
     let records = record_layouts(&units, validated.validation());
