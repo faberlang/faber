@@ -1,0 +1,70 @@
++++ toml
+term = "json"
+kind = "conversio"
+grammar = [
+  "fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import",
+  "genus_decl", "genus_member", "field_decl", "annotation", "annotation_sugar", "braced_annotation", "annotation_name",
+  "incipit_stmt", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument",
+  "conversio_expr", "typed_constructor", "field_list", "field_init", "field_key",
+  "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "extract_field", "expression", "literal",
+  "nota_stmt", "json_literal", "json_object", "json_member", "json_value", "json_number"
+]
+category = "conversion"
+canonical = false
+summary = "A non-object document and a wrong-kind nested field take the conversion recovery instead of reading the payload as a map."
+syntax = "<value-expression> ↦ <genus-type> ⊥ <recovery>"
+related = ["↦", "json", "⊥"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# json — recover from a payload that is not an object
+# =============================================================================
+#
+# What this teaches:
+#   • A genus conversion reads its source through a map. A source that is not a
+#     map at the root — here a `value` holding a scalar — takes the conversion
+#     recovery; the scalar payload is never dereferenced as a map handle.
+#   • A nested genus field whose payload is another kind (a boolean or a
+#     number) fails that field the same way, so the recovery still answers the
+#     whole record instead of decoding a payload that has no map in it.
+#
+# See also: ↦, json, ⊥
+# =============================================================================
+
+import from "norma:json" json
+
+@ json
+class Child {
+    mut int value
+}
+
+@ json
+class Parent {
+    mut Child child
+}
+
+main {
+    let Child fallback_child ← Child { value = 7 }
+    let Parent fallback ← Parent { child = fallback_child }
+
+    # A scalar `value` has no map payload at the root.
+    let value scalar ← 42
+    let Parent from_scalar ← scalar ↦ Parent ⊥ fallback
+    print from_scalar.child.value
+
+    # A boolean payload where a nested genus is required.
+    let json boolean ← json.parse(«{"child":true}»)
+    let Parent from_boolean ← boolean ↦ Parent ⊥ fallback
+    print from_boolean.child.value
+
+    # A number payload where a nested genus is required.
+    let json number ← json.parse(«{"child":5}»)
+    let Parent from_number ← number ↦ Parent ⊥ fallback
+    print from_number.child.value
+}
+
++++ text stdout
+7
+7
+7
