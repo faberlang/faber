@@ -48,6 +48,13 @@ fn latin_config_for(target: Target) -> Config {
 
 /// Keep the fixture name stable while running analysis and requested target emission.
 fn compile_with_config(config: Config, source: &str) -> CompileResult {
+    // The production driver retires the Metal text lane; the tests of the old
+    // emitter read its text through the lane's test-support helper.
+    #[cfg(feature = "mir-metal")]
+    if config.target == Target::MirMetal {
+        let session = driver::Session::new(config);
+        return driver::metal_text_probe::compile_metal_text_probe(&session, TEST_NAME, source);
+    }
     Compiler::new(config).compile_str(TEST_NAME, source)
 }
 

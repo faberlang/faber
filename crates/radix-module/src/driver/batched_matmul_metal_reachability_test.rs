@@ -32,11 +32,11 @@
 //! elementwise-only (`rope_half_metal_reachability_test.rs` pins that
 //! refusal for family 1).
 
-use super::compile;
+use super::metal_text_probe::compile_metal_text_probe;
 use crate::Output;
 use crate::codegen::Target;
 use crate::diagnostics::{Diagnostic, DiagnosticPhase};
-use crate::driver::{Config, ModuleCompileRequest, Session};
+use crate::driver::{Config, Session};
 
 /// The static source: GQA decode `[5, 3, 1, 64] · [5, 64, 76] → [5, 3, 1, 76]`
 /// (left count 960 → batch 15, right count 24320 → right_batch 5, share 3).
@@ -86,12 +86,7 @@ fn arg_value<'a>(diagnostic: &'a Diagnostic, name: &str) -> Option<&'a str> {
 #[test]
 fn batched_matmul_metal_static_emits_batched_tile_body() {
     let session = metal_session();
-    let result = compile(
-        &session,
-        "batched-matmul-static.fab",
-        BATCHED_MATMUL_STATIC,
-        ModuleCompileRequest::default(),
-    );
+    let result = compile_metal_text_probe(&session, "batched-matmul-static.fab", BATCHED_MATMUL_STATIC);
     assert!(
         result.success(),
         "the rank-4 · rank-3 decode contraction must reach the Metal emitter: {:?}",
@@ -127,12 +122,7 @@ fn batched_matmul_metal_static_emits_batched_tile_body() {
 #[test]
 fn batched_matmul_metal_generic_extents_seam() {
     let session = metal_session();
-    let result = compile(
-        &session,
-        "batched-matmul-generic.fab",
-        BATCHED_MATMUL_GENERIC,
-        ModuleCompileRequest::default(),
-    );
+    let result = compile_metal_text_probe(&session, "batched-matmul-generic.fab", BATCHED_MATMUL_GENERIC);
     let Some(error) = result
         .diagnostics
         .iter()
