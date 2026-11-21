@@ -21,7 +21,7 @@
 //! in arena lookup. The enclosing pass discards partial mutations on failure. No files are written,
 //! diagnostics rendered, processes launched, or generated initializers executed during emission.
 
-use crate::error::{constant_cycle, unsupported};
+use crate::error::{constant_cycle, not_yet, unsupported};
 use crate::expr::{Operand, Value};
 use crate::names::Namer;
 use crate::ty::{Inner, Ty, classify, returns};
@@ -549,7 +549,7 @@ impl Emitter<'_> {
                 // as one is rejected where its type is classified.
                 HirItemKind::Interface(interface) => {
                     if !interface.type_params.is_empty() {
-                        return Err(unsupported("generic interface declaration"));
+                        return Err(not_yet("generic interface declaration"));
                     }
                 }
                 HirItemKind::Import(import) => {
@@ -648,7 +648,7 @@ impl Emitter<'_> {
                 return None;
             }
         }
-        Some(unsupported("import (library modules)"))
+        Some(not_yet("import (library modules)"))
     }
 
     /// Emit external-linkage prototypes for imports reached by generated calls, in first-use order.
@@ -708,7 +708,7 @@ impl Emitter<'_> {
         constant: &HirConst,
     ) -> Result<(String, String), CodegenError> {
         if constant.statica.is_none() || constant.mutable || constant.is_await {
-            return Err(unsupported("top-level store that is not a module constant"));
+            return Err(not_yet("top-level store that is not a module constant"));
         }
         let Some(ty) = constant.ty.or(constant.value.ty) else {
             return Err(unsupported("module constant without a resolved type"));
@@ -754,7 +754,7 @@ impl Emitter<'_> {
             "futura" | "future" => "futura annotation outside a finite async function",
             _ => "annotation",
         };
-        unsupported(construct)
+        not_yet(construct)
     }
 
     /// Validate a function's implemented C call surface and record it by definition ID.
@@ -779,28 +779,28 @@ impl Emitter<'_> {
         receiver: Option<DefId>,
     ) -> Result<(), CodegenError> {
         if !function.type_params.is_empty() {
-            return Err(unsupported("generic function"));
+            return Err(not_yet("generic function"));
         }
         if function.is_generator {
-            return Err(unsupported("async or generator function"));
+            return Err(not_yet("async or generator function"));
         }
         if function.is_async && receiver.is_some() {
-            return Err(unsupported("async method"));
+            return Err(not_yet("async method"));
         }
         if function.is_async && function.err_ty.is_some() {
-            return Err(unsupported("failable async function"));
+            return Err(not_yet("failable async function"));
         }
         if function.nucleum_fragment || function.is_vertex || function.is_fragment {
-            return Err(unsupported("device function"));
+            return Err(not_yet("device function"));
         }
         crate::grid::admit_kernel(function)?;
         let err = if let Some(err_ty) = function.err_ty {
             if is_void_or_none(self.types, err_ty) {
-                return Err(unsupported("void or none error channel type"));
+                return Err(not_yet("void or none error channel type"));
             }
             let class = classify(self.types, err_ty)?;
             if !self.c_type(class)?.ends_with('*') {
-                return Err(unsupported("scalar error channel type"));
+                return Err(not_yet("scalar error channel type"));
             }
             self.need_class(class);
             // The channel's carrier is declared in the runtime header.
@@ -810,14 +810,14 @@ impl Emitter<'_> {
             None
         };
         if function.test.is_some() {
-            return Err(unsupported("test function"));
+            return Err(not_yet("test function"));
         }
         // An `@ command` function carries its record parameter when the CLI
         // plan registered a surface for it; any other `argumenta` parameter
         // stays outside the C subset.
         let cli_param = if let Some(param) = &function.cli_args {
             let Some(plan) = &self.cli else {
-                return Err(unsupported("command function"));
+                return Err(not_yet("command function"));
             };
             let Some(surface) = plan
                 .commands
@@ -825,7 +825,7 @@ impl Emitter<'_> {
                 .find(|command| command.def_id == def_id)
                 .and_then(|command| command.surface.as_ref())
             else {
-                return Err(unsupported("command function"));
+                return Err(not_yet("command function"));
             };
             let kind = self.names.binding_kind(param.def_id).ok_or_else(|| {
                 unsupported("command parameter the name catalog does not classify")
@@ -843,7 +843,7 @@ impl Emitter<'_> {
             None
         };
         if function.body.is_none() {
-            return Err(unsupported("function without a body"));
+            return Err(not_yet("function without a body"));
         }
         let mut params = Vec::with_capacity(function.params.len());
         let mut pointees = Vec::with_capacity(function.params.len());
@@ -872,7 +872,7 @@ impl Emitter<'_> {
             let candidate = crate::items::sanitize_export_name(&raw);
             let claimed = self.items_scope.claim(&candidate);
             if claimed != candidate {
-                return Err(unsupported("exported function whose C symbol collides"));
+                return Err(not_yet("exported function whose C symbol collides"));
             }
             // External linkage always carries a prototype, and the
             // unused-function mark never applies.
@@ -939,9 +939,7 @@ impl Emitter<'_> {
                 match Inner::from_ty(class) {
                     Some(inner) => Ty::Opt(inner),
                     None => {
-                        return Err(unsupported(
-                            "optional parameter of a sized integer or optional",
-                        ));
+                        return Err(not_yet("optional parameter of a sized integer or optional"));
                     }
                 }
             }
@@ -964,9 +962,7 @@ impl Emitter<'_> {
             HirParamMode::De if shared || pointee.is_some() || class == Ty::Text => {}
             HirParamMode::In if shared || pointee.is_some() => {}
             HirParamMode::De | HirParamMode::In | HirParamMode::Axis => {
-                return Err(unsupported(
-                    "parameter access marker on a scalar, own, or axis",
-                ));
+                return Err(not_yet("parameter access marker on a scalar, own, or axis"));
             }
         }
         Ok((class, pointee.is_some(), omission))
@@ -1064,7 +1060,7 @@ impl Emitter<'_> {
             && let Some(cli_param) = &cli_param
         {
             let Some(plan) = &self.cli else {
-                return Err(unsupported("command function"));
+                return Err(not_yet("command function"));
             };
             let Some(surface) = plan
                 .commands
@@ -1072,7 +1068,7 @@ impl Emitter<'_> {
                 .find(|command| command.def_id == def_id)
                 .and_then(|command| command.surface.as_ref())
             else {
-                return Err(unsupported("command function"));
+                return Err(not_yet("command function"));
             };
             let Some((_record, name)) = cli_param.split_once(' ') else {
                 return Err(unsupported("command parameter without a name"));
@@ -1086,7 +1082,7 @@ impl Emitter<'_> {
         }
         let mut body = String::new();
         let Some(block) = &function.body else {
-            return Err(unsupported("function without a body"));
+            return Err(not_yet("function without a body"));
         };
         self.block(&mut body, block)?;
         // Under the arena ABI even non-allocating functions take the parameter. Mark it used

@@ -6,7 +6,7 @@
 //! and serialization remain outside this emitter surface.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{impossible, not_yet, unsupported};
 use crate::expr::{Operand, Value};
 use crate::helpers::Helper;
 use crate::ty::{Elem, Ty};
@@ -100,7 +100,7 @@ impl Emitter<'_> {
             format!("faber_valor *{temp} = faber_valor_lista_new(faber_a, INT64_C({count})); ");
         for (index, element) in elements.iter().enumerate() {
             let radix_hir::HirArrayElement::Expr(expression) = element else {
-                return Err(unsupported("spread in a valor list literal"));
+                return Err(not_yet("spread in a valor list literal"));
             };
             let item = self.expr(expression)?;
             let source = expression
@@ -138,7 +138,8 @@ impl Emitter<'_> {
             L::JsonValor(value) => return self.valor_json_literal(value),
             L::Int(value) => {
                 let Ok(value) = i64::try_from(*value) else {
-                    return Err(unsupported("valor numerus outside signed 64-bit range"));
+                    // ruling: integers are capped at 64 bits (ruling 17)
+                    return Err(impossible("valor numerus outside signed 64-bit range"));
                 };
                 format!(
                     "faber_valor_numerus(faber_a, {})",
@@ -162,9 +163,10 @@ impl Emitter<'_> {
                 if *value { "true" } else { "false" }
             ),
             L::Nil => "faber_valor_nihil(faber_a)".to_owned(),
-            L::BigInt(_) => return Err(unsupported("integer literal beyond u64")),
-            L::Octeti(_) => return Err(unsupported("byte buffer literal as valor")),
-            L::Regex(..) => return Err(unsupported("regex literal as valor")),
+            // ruling: integers are capped at 64 bits (ruling 17)
+            L::BigInt(_) => return Err(impossible("integer literal beyond u64")),
+            L::Octeti(_) => return Err(not_yet("byte buffer literal as valor")),
+            L::Regex(..) => return Err(not_yet("regex literal as valor")),
         };
         Ok(Operand::new(text, Value::Valor).with_effect(true))
     }
@@ -190,7 +192,7 @@ impl Emitter<'_> {
             return self.valor_box(value, source);
         }
         if value.value != Value::Valor {
-            return Err(unsupported("conversion to valor from this value class"));
+            return Err(not_yet("conversion to valor from this value class"));
         }
         self.need_class(target);
         if let Ty::Genus(def_id) = target {
@@ -225,7 +227,7 @@ impl Emitter<'_> {
                 "faber_map_text_i64 *",
                 "valor tabula to numerus conversion failed",
             ),
-            _ => return Err(unsupported("conversion from valor to this type")),
+            _ => return Err(not_yet("conversion from valor to this type")),
         };
         let temp = format!("faber_valor_result_{}", self.temps);
         self.temps += 1;
@@ -252,7 +254,7 @@ impl Emitter<'_> {
                 ),
                 format!("{temp} != NULL"),
             ),
-            _ => return Err(unsupported("conversion from valor to this type")),
+            _ => return Err(not_yet("conversion from valor to this type")),
         };
         let (tail, effect) = if let Some(recovery) = recovery {
             let fallback = self.expr(recovery)?;
@@ -298,7 +300,7 @@ impl Emitter<'_> {
                 .get(&def_id)
                 .ok_or_else(|| unsupported("genus outside the program"))?;
             if !matches!(genus.shape, crate::genus::Shape::Class) || genus.fields.is_empty() {
-                return Err(unsupported("valor conversion to an empty or tagged genus"));
+                return Err(not_yet("valor conversion to an empty or tagged genus"));
             }
             (genus.c_name.clone(), genus.fields.clone())
         };
@@ -312,7 +314,7 @@ impl Emitter<'_> {
         );
         for (index, field) in fields.iter().enumerate() {
             if matches!(field.ty, Ty::Opt(_) | Ty::None) {
-                return Err(unsupported("optional genus field in valor conversion"));
+                return Err(not_yet("optional genus field in valor conversion"));
             }
             let wire = format!("faber_valor_field_{index}");
             let key = crate::expr::c_string(&field.json_key)?;
@@ -335,9 +337,9 @@ impl Emitter<'_> {
                     let temp = format!("faber_valor_integer_{index}");
                     let (low, high) = width.range();
                     let low = i64::try_from(low.max(i128::from(i64::MIN)))
-                        .map_err(|_| unsupported("sized genus field lower bound"))?;
+                        .map_err(|_| not_yet("sized genus field lower bound"))?;
                     let high = i64::try_from(high.min(i128::from(i64::MAX)))
-                        .map_err(|_| unsupported("sized genus field upper bound"))?;
+                        .map_err(|_| not_yet("sized genus field upper bound"))?;
                     write!(
                         body,
                         "int64_t {temp} = 0; if (!faber_valor_numerus_i64({wire}, &{temp}) || {temp} < {} || {temp} > {}) faber_valor_ok = false; else {destination} = ({field_type}){temp}; ",
@@ -375,7 +377,7 @@ impl Emitter<'_> {
                     )
                     .ok();
                 }
-                _ => return Err(unsupported("genus field in valor conversion")),
+                _ => return Err(not_yet("genus field in valor conversion")),
             }
             body.push_str("} else if (faber_valor_ok) { ");
             if let Some(default) = &field.default {
@@ -388,7 +390,7 @@ impl Emitter<'_> {
                     Ty::Float32 => "0.0f".to_owned(),
                     Ty::Bool => "false".to_owned(),
                     Ty::Text => self.text_literal("")?,
-                    _ => return Err(unsupported("genus field without a valor missing default")),
+                    _ => return Err(not_yet("genus field without a valor missing default")),
                 };
                 write!(body, "{destination} = {natural}; ").ok();
             } else {
@@ -459,7 +461,7 @@ impl Emitter<'_> {
                 )
                 .with_effect(true));
             }
-            _ => return Err(unsupported("conversion to valor from this value class")),
+            _ => return Err(not_yet("conversion to valor from this value class")),
         };
         Ok(Operand::new(text, Value::Valor).with_effect(true))
     }

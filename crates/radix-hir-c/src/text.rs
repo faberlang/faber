@@ -19,7 +19,7 @@
 //! template case is an exception to the counted-text output convention: see `template`.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{not_yet, unsupported};
 use crate::expr::{Operand, Value};
 use crate::helpers::Helper;
 use crate::ty::{Ty, classify};
@@ -252,15 +252,15 @@ impl Emitter<'_> {
             }
             Value::List(elem) | Value::Set(elem) => self.show_list(&operand.text, elem),
             Value::Regex => Ok(format!("faber_regex_display({})", operand.text)),
-            Value::Match => Err(unsupported("showing a regex match value")),
-            Value::Map(..) => Err(unsupported("showing a map")),
-            Value::Tensor(_) => Err(unsupported("showing a tensor")),
+            Value::Match => Err(not_yet("showing a regex match value")),
+            Value::Map(..) => Err(not_yet("showing a map")),
+            Value::Tensor(_) => Err(not_yet("showing a tensor")),
             Value::Vector(element, width) => self.vector_show(operand, element, width),
             Value::Matrix(element, rows, columns) => {
                 Ok(self.matrix_show(operand, element, rows, columns))
             }
             Value::Genus(def_id) => self.show_genus(&operand.text, def_id),
-            Value::Record(_) => Err(unsupported("showing a structural record as text")),
+            Value::Record(_) => Err(not_yet("showing a structural record as text")),
             Value::Float => {
                 self.support.need(Helper::FloatText);
                 Ok(format!("faber_float_text(faber_a, {})", operand.text))
@@ -272,8 +272,8 @@ impl Emitter<'_> {
             Value::Opt(inner) => self.show_option(&operand.text, inner),
             Value::None => Ok(self.text_literal(&self.names.display_tokens().none)?),
             Value::Void => Err(unsupported("showing a call with no result")),
-            Value::Func(_) => Err(unsupported("showing a function value")),
-            Value::Valor => Err(unsupported("showing valor as text")),
+            Value::Func(_) => Err(not_yet("showing a function value")),
+            Value::Valor => Err(not_yet("showing valor as text")),
         }
     }
 }

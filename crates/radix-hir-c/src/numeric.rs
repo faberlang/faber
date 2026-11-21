@@ -15,7 +15,7 @@
 //! execution. `lib.rs` assembles the returned expressions with the selected runtime header.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{not_yet, unsupported};
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
 use radix_codegen_shared::CodegenError;
@@ -48,7 +48,7 @@ impl Emitter<'_> {
         let Some(entry) =
             radix_intrinsics::lookup_method_for_type_id(receiver_ty, self.types, &name, args.len())
         else {
-            return Err(unsupported("method call"));
+            return Err(not_yet("method call"));
         };
         if !receiver.is_integer() {
             return Err(unsupported("integer method on a non-integer"));
@@ -57,7 +57,7 @@ impl Emitter<'_> {
             .iter()
             .any(|arg| arg.name.is_some() || arg.spread || arg.marker.is_some())
         {
-            return Err(unsupported("named, spread, or marked argument"));
+            return Err(not_yet("named, spread, or marked argument"));
         }
         let effect = receiver.effect;
         // Catalog admission still applies to power: the spelling fallback is not permission
@@ -77,7 +77,7 @@ impl Emitter<'_> {
                 self.int_binary_method(receiver, effect, minimum, args)
             }
             _ if name == "potentia" => self.int_power(receiver, effect, args),
-            _ => Err(unsupported("integer method outside the subset")),
+            _ => Err(not_yet("integer method outside the subset")),
         }
     }
 

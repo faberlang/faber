@@ -5,7 +5,7 @@
 //! their spans in the arena.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{not_yet, unsupported};
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::{Helper, ListOp};
 use crate::ty::{Elem, Inner, Ty};
@@ -31,10 +31,9 @@ impl Emitter<'_> {
         let Some(entry) =
             radix_intrinsics::lookup_method_for_type_id(receiver_ty, self.types, &name, args.len())
         else {
-            return Err(unsupported(REGEX_MATCH_UNSUPPORTED));
+            return Err(not_yet(REGEX_MATCH_UNSUPPORTED));
         };
-        let operation =
-            mir_collection_op(entry).ok_or_else(|| unsupported(REGEX_MATCH_UNSUPPORTED))?;
+        let operation = mir_collection_op(entry).ok_or_else(|| not_yet(REGEX_MATCH_UNSUPPORTED))?;
         if !matches!(
             operation,
             MirCollectionOp::RegexMatches
@@ -43,13 +42,13 @@ impl Emitter<'_> {
                 | MirCollectionOp::RegexSplit
                 | MirCollectionOp::RegexReplace
         ) {
-            return Err(unsupported(REGEX_MATCH_UNSUPPORTED));
+            return Err(not_yet(REGEX_MATCH_UNSUPPORTED));
         }
         if args
             .iter()
             .any(|arg| arg.name.is_some() || arg.spread || arg.marker.is_some())
         {
-            return Err(unsupported("named, spread, or marked argument"));
+            return Err(not_yet("named, spread, or marked argument"));
         }
         let expected_args = if operation == MirCollectionOp::RegexReplace {
             2
@@ -64,17 +63,17 @@ impl Emitter<'_> {
             operands.push(self.expr(&arg.expr)?);
         }
         if operands[0].value != Value::Regex || operands[1].value != Value::Text {
-            return Err(unsupported("regex method operand class"));
+            return Err(not_yet("regex method operand class"));
         }
         let closure = operation == MirCollectionOp::RegexReplace
             && matches!(args[1].expr.kind, HirExpressionKind::Clausura(..));
         if operation == MirCollectionOp::RegexReplace {
             if closure {
                 if !matches!(operands[2].value, Value::Func(_)) {
-                    return Err(unsupported("regex replace closure signature"));
+                    return Err(not_yet("regex replace closure signature"));
                 }
             } else if operands[2].value != Value::Text {
-                return Err(unsupported("regex replace replacement class"));
+                return Err(not_yet("regex replace replacement class"));
             }
         }
         match operation {
@@ -92,7 +91,7 @@ impl Emitter<'_> {
                 self.need_class(Ty::List(Elem::Text));
             }
             MirCollectionOp::RegexReplace if entry.return_kind == IntrinsicReturnKind::Textus => {}
-            _ => return Err(unsupported("regex method return type")),
+            _ => return Err(not_yet("regex method return type")),
         }
         self.support.need(Helper::Regex);
         match operation {
@@ -133,7 +132,7 @@ impl Emitter<'_> {
                 "faber_regex_replace(faber_a, {}, {}, {})",
                 operands[0].text, operands[1].text, operands[2].text
             ),
-            _ => return Err(unsupported(REGEX_MATCH_UNSUPPORTED)),
+            _ => return Err(not_yet(REGEX_MATCH_UNSUPPORTED)),
         };
         let mut value = match operation {
             MirCollectionOp::RegexMatches => Operand::new(wrap(&prelude, &call), Value::Truth),
@@ -149,7 +148,7 @@ impl Emitter<'_> {
                 Operand::new(wrap(&prelude, &call), Value::List(Elem::Text))
             }
             MirCollectionOp::RegexReplace => Operand::new(wrap(&prelude, &call), Value::Text),
-            _ => return Err(unsupported(REGEX_MATCH_UNSUPPORTED)),
+            _ => return Err(not_yet(REGEX_MATCH_UNSUPPORTED)),
         };
         value.effect |= effect;
         Ok(value)
@@ -167,10 +166,10 @@ impl Emitter<'_> {
         let Some(entry) =
             radix_intrinsics::lookup_method_for_type_id(receiver_ty, self.types, &name, args.len())
         else {
-            return Err(unsupported("regex match accessor outside the C subset"));
+            return Err(not_yet("regex match accessor outside the C subset"));
         };
         let IntrinsicMirKind::Collection(op) = entry.mir_kind else {
-            return Err(unsupported("regex match accessor outside the C subset"));
+            return Err(not_yet("regex match accessor outside the C subset"));
         };
         if !matches!(
             op,
@@ -180,20 +179,20 @@ impl Emitter<'_> {
                 | MirCollectionOp::MatchGroup
                 | MirCollectionOp::MatchNamed
         ) {
-            return Err(unsupported("regex match accessor outside the C subset"));
+            return Err(not_yet("regex match accessor outside the C subset"));
         }
         if args
             .iter()
             .any(|arg| arg.name.is_some() || arg.spread || arg.marker.is_some())
         {
-            return Err(unsupported("named, spread, or marked argument"));
+            return Err(not_yet("named, spread, or marked argument"));
         }
         let mut operands = vec![receiver];
         for arg in args {
             operands.push(self.expr(&arg.expr)?);
         }
         if operands[0].value != Value::Match {
-            return Err(unsupported("regex match accessor receiver"));
+            return Err(not_yet("regex match accessor receiver"));
         }
         let args_valid = match op {
             MirCollectionOp::MatchGroup => operands.len() == 2 && integer(operands[1].value),
@@ -204,7 +203,7 @@ impl Emitter<'_> {
             _ => false,
         };
         if !args_valid {
-            return Err(unsupported("regex match accessor signature"));
+            return Err(not_yet("regex match accessor signature"));
         }
         self.support.need(Helper::Regex);
         let effect = operands.iter().any(|operand| operand.effect);
@@ -223,7 +222,7 @@ impl Emitter<'_> {
                 "faber_match_named(faber_a, {}->regex, {}, {})",
                 operands[0].text, operands[0].text, operands[1].text
             ),
-            _ => return Err(unsupported("regex match accessor signature")),
+            _ => return Err(not_yet("regex match accessor signature")),
         };
         let value = if matches!(entry.return_kind, IntrinsicReturnKind::OptionTextus) {
             Value::Opt(Inner::Text)

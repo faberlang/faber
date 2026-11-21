@@ -5,7 +5,7 @@
 //! arithmetic, shape methods, slices, and other tensor methods remain named refusals.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{impossible, not_yet, unsupported};
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
 use crate::ty::{Elem, TensorElem, Ty};
@@ -40,28 +40,25 @@ impl Emitter<'_> {
             source_ty = *inner;
         }
         if !matches!(self.types.get(source_ty), Type::Array(_)) {
-            return Err(unsupported(
-                "list-to-tensor conversion outside unbounded lists",
-            ));
+            return Err(not_yet("list-to-tensor conversion outside unbounded lists"));
         }
         let Some(shape_id) = tensor_shape_id(self.types, target) else {
-            return Err(unsupported("list-to-tensor target without a tensor shape"));
+            return Err(not_yet("list-to-tensor target without a tensor shape"));
         };
         let IndexExpr::Tuple(axes) = self.types.get_index(shape_id) else {
-            return Err(unsupported(
-                "list-to-tensor conversion with a non-tuple shape",
-            ));
+            return Err(not_yet("list-to-tensor conversion with a non-tuple shape"));
         };
         let rank = axes.len();
         let mut dimensions = Vec::with_capacity(rank);
         for axis in axes {
             let IndexExpr::Literal(dimension) = self.types.get_index(*axis) else {
-                return Err(unsupported(
+                return Err(not_yet(
                     "list-to-tensor conversion with a non-literal shape",
                 ));
             };
             let Ok(dimension) = i64::try_from(*dimension) else {
-                return Err(unsupported(
+                // target: C tensor extents are i64
+                return Err(impossible(
                     "list-to-tensor dimension outside the C shape range",
                 ));
             };
@@ -69,7 +66,7 @@ impl Emitter<'_> {
         }
         let mut flat = self.expr(source)?;
         let Value::List(source_elem) = flat.value else {
-            return Err(unsupported("list-to-tensor source outside list storage"));
+            return Err(not_yet("list-to-tensor source outside list storage"));
         };
         if source_elem.ty() != elem.ty() {
             return Err(unsupported("list-to-tensor element class mismatch"));
@@ -110,20 +107,19 @@ impl Emitter<'_> {
             return Err(unsupported("tensor empty value without a resolved type"));
         };
         let Some(shape_id) = tensor_shape_id(self.types, type_id) else {
-            return Err(unsupported("tensor empty value without a tensor type"));
+            return Err(not_yet("tensor empty value without a tensor type"));
         };
         let IndexExpr::Tuple(axes) = self.types.get_index(shape_id) else {
-            return Err(unsupported("tensor empty value with a non-tuple shape"));
+            return Err(not_yet("tensor empty value with a non-tuple shape"));
         };
         let mut dimensions = String::new();
         for axis in axes {
             let IndexExpr::Literal(dimension) = self.types.get_index(*axis) else {
-                return Err(unsupported(
-                    "tensor empty value with a non-literal dimension",
-                ));
+                return Err(not_yet("tensor empty value with a non-literal dimension"));
             };
             let Ok(dimension) = i64::try_from(*dimension) else {
-                return Err(unsupported("tensor dimension outside the C shape range"));
+                // target: C tensor extents are i64
+                return Err(impossible("tensor dimension outside the C shape range"));
             };
             write!(
                 dimensions,
@@ -160,18 +156,19 @@ impl Emitter<'_> {
             return Err(unsupported("tensor crea without a resolved result type"));
         };
         let Some(shape_id) = tensor_shape_id(self.types, type_id) else {
-            return Err(unsupported("tensor crea without a tensor result type"));
+            return Err(not_yet("tensor crea without a tensor result type"));
         };
         let IndexExpr::Tuple(axes) = self.types.get_index(shape_id) else {
-            return Err(unsupported("tensor crea with a non-tuple shape"));
+            return Err(not_yet("tensor crea with a non-tuple shape"));
         };
         let mut dimensions = Vec::with_capacity(axes.len());
         for axis in axes {
             let IndexExpr::Literal(dimension) = self.types.get_index(*axis) else {
-                return Err(unsupported("tensor crea with a non-literal dimension"));
+                return Err(not_yet("tensor crea with a non-literal dimension"));
             };
             let Ok(dimension) = i64::try_from(*dimension) else {
-                return Err(unsupported("tensor dimension outside the C shape range"));
+                // target: C tensor extents are i64
+                return Err(impossible("tensor dimension outside the C shape range"));
             };
             dimensions.push(dimension);
         }
@@ -270,15 +267,13 @@ impl Emitter<'_> {
         let Some(entry) =
             radix_intrinsics::lookup_method_for_type_id(receiver_ty, self.types, name, args.len())
         else {
-            return Err(unsupported("tensor method"));
+            return Err(not_yet("tensor method"));
         };
         if args
             .iter()
             .any(|arg| arg.name.is_some() || arg.spread || arg.marker.is_some())
         {
-            return Err(unsupported(
-                "named, spread, or marked tensor method argument",
-            ));
+            return Err(not_yet("named, spread, or marked tensor method argument"));
         }
         let tensor = self.expr(receiver)?;
         if tensor.value != Value::Tensor(elem) {
@@ -293,7 +288,7 @@ impl Emitter<'_> {
             .with_effect(tensor.effect)),
             IntrinsicMirKind::Collection(MirCollectionOp::TensorGet) => {
                 if !entry.failable || args.len() != 1 {
-                    return Err(unsupported(
+                    return Err(not_yet(
                         "tensor accipe signature outside the C carrier subset",
                     ));
                 }
@@ -301,7 +296,7 @@ impl Emitter<'_> {
             }
             IntrinsicMirKind::Collection(MirCollectionOp::TensorSet) => {
                 if !entry.failable || args.len() != 2 {
-                    return Err(unsupported(
+                    return Err(not_yet(
                         "tensor ponde signature outside the C carrier subset",
                     ));
                 }
@@ -309,7 +304,7 @@ impl Emitter<'_> {
             }
             IntrinsicMirKind::Collection(MirCollectionOp::Sum) if args.is_empty() => {
                 if elem != TensorElem::Float {
-                    return Err(unsupported("tensor sum outside binary64 elements"));
+                    return Err(not_yet("tensor sum outside binary64 elements"));
                 }
                 self.support.need(Helper::TensorSum(elem.family()));
                 let release = u8::from(is_fresh_tensor(receiver));
@@ -319,7 +314,7 @@ impl Emitter<'_> {
                 )
                 .with_effect(tensor.effect))
             }
-            _ => Err(unsupported("tensor method outside the C carrier subset")),
+            _ => Err(not_yet("tensor method outside the C carrier subset")),
         }
     }
 
@@ -347,7 +342,7 @@ impl Emitter<'_> {
         let (elem, call, release) = match (l.value, r.value) {
             (Value::Tensor(a), Value::Tensor(b)) if a == b => {
                 if !float_family(a) {
-                    return Err(unsupported("tensor arithmetic outside float elements"));
+                    return Err(not_yet("tensor arithmetic outside float elements"));
                 }
                 let name = match op {
                     HirBinOp::Add => "add",
@@ -363,13 +358,13 @@ impl Emitter<'_> {
                             expr.ty.and_then(|ty| tensor_shape_rank(self.types, ty))
                         };
                         if rank_of(left) != Some(2) || rank_of(right) != Some(2) {
-                            return Err(unsupported(
+                            return Err(not_yet(
                                 "tensor matrix product outside the C rank-two subset",
                             ));
                         }
                         "matmul"
                     }
-                    _ => return Err(unsupported("tensor operator")),
+                    _ => return Err(not_yet("tensor operator")),
                 };
                 let release =
                     u8::from(is_fresh_tensor(left)) | (u8::from(is_fresh_tensor(right)) << 1);
@@ -378,7 +373,7 @@ impl Emitter<'_> {
             (Value::Tensor(a), scalar) | (scalar, Value::Tensor(a)) => {
                 let tensor_on_left = matches!(l.value, Value::Tensor(_));
                 if !float_family(a) {
-                    return Err(unsupported("tensor arithmetic outside float elements"));
+                    return Err(not_yet("tensor arithmetic outside float elements"));
                 }
                 let expected = if a == TensorElem::Float {
                     Value::Float
@@ -386,7 +381,7 @@ impl Emitter<'_> {
                     Value::Float32
                 };
                 if scalar != expected {
-                    return Err(unsupported(
+                    return Err(not_yet(
                         "tensor lift of a scalar outside the element family",
                     ));
                 }
@@ -397,7 +392,7 @@ impl Emitter<'_> {
                     (HirBinOp::Sub, false) => "rsub",
                     (HirBinOp::Div | HirBinOp::TrueDiv, true) => "div",
                     (HirBinOp::Div | HirBinOp::TrueDiv, false) => "rdiv",
-                    _ => return Err(unsupported("tensor operator")),
+                    _ => return Err(not_yet("tensor operator")),
                 };
                 let tensor_expr = if tensor_on_left { left } else { right };
                 let release = u8::from(is_fresh_tensor(tensor_expr));
@@ -534,7 +529,7 @@ impl Emitter<'_> {
             let mut coordinates = Vec::with_capacity(elements.len());
             for element in elements {
                 let HirArrayElement::Expr(value) = element else {
-                    return Err(unsupported("spread or inferred tensor coordinate"));
+                    return Err(not_yet("spread or inferred tensor coordinate"));
                 };
                 coordinates.push(self.tensor_coordinate(value)?);
             }
@@ -635,7 +630,7 @@ impl Emitter<'_> {
         let value = self.expr(value)?;
         let class = elem.ty();
         let value = match elem {
-            TensorElem::Bool => return Err(unsupported("boolean tensor element")),
+            TensorElem::Bool => return Err(not_yet("boolean tensor element")),
             TensorElem::Int => self.fit(value)?,
             TensorElem::Sized(width) => self.settle(value, Ty::Sized(width))?,
             TensorElem::Modular(width) => self.settle(value, Ty::Modular(width))?,

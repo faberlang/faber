@@ -19,7 +19,7 @@
 //! concatenation belong to `text.rs`, not to this receiver-operation dispatcher.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{not_yet, unsupported};
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
 use crate::ty::{Elem, Inner, Ty};
@@ -142,16 +142,16 @@ impl Emitter<'_> {
         let Some(entry) =
             radix_intrinsics::lookup_method_for_type_id(receiver_ty, self.types, &name, args.len())
         else {
-            return Err(unsupported("text method"));
+            return Err(not_yet("text method"));
         };
         if args
             .iter()
             .any(|arg| arg.name.is_some() || arg.spread || arg.marker.is_some())
         {
-            return Err(unsupported("named, spread, or marked argument"));
+            return Err(not_yet("named, spread, or marked argument"));
         }
         let IntrinsicMirKind::Collection(op) = entry.mir_kind else {
-            return Err(unsupported("text method outside the subset"));
+            return Err(not_yet("text method outside the subset"));
         };
         // C may evaluate call arguments in either order; sequencing must include
         // the receiver, not just the explicit source arguments.
@@ -214,7 +214,7 @@ impl Emitter<'_> {
                 }
                 Call::At
             }
-            _ => return Err(unsupported("text method outside the subset")),
+            _ => return Err(not_yet("text method outside the subset")),
         };
         if matches!(call, Call::Slice) {
             return self.text_slice_read(operands);

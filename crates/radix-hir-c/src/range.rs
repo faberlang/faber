@@ -26,7 +26,7 @@
 
 use crate::Emitter;
 use crate::Local;
-use crate::error::unsupported;
+use crate::error::{not_yet, unsupported};
 use crate::expr::Value;
 use crate::helpers::Helper;
 use crate::ty::{Ty, classify};
@@ -277,7 +277,7 @@ impl Emitter<'_> {
         mutable: bool,
     ) -> Result<(), CodegenError> {
         if ranges.len() != bindings.len() || ranges.is_empty() {
-            return Err(unsupported(
+            return Err(not_yet(
                 "range product with unequal range and binder counts",
             ));
         }

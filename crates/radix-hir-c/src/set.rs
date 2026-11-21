@@ -21,7 +21,7 @@
 //! Admission by type classification alone does not check that a runtime helper family exists.
 
 use crate::Emitter;
-use crate::error::unsupported;
+use crate::error::{not_yet, unsupported};
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::{Helper, ListOp};
 use crate::ty::{Elem, Ty};
@@ -113,7 +113,7 @@ impl Emitter<'_> {
         let Some(entry) =
             radix_intrinsics::lookup_method_for_type_id(receiver_ty, self.types, &name, args.len())
         else {
-            return Err(unsupported("method call"));
+            return Err(not_yet("method call"));
         };
         let set = self.expr(receiver)?;
         let Value::Set(elem) = set.value else {
@@ -125,7 +125,7 @@ impl Emitter<'_> {
             .iter()
             .any(|arg| arg.name.is_some() || arg.spread || arg.marker.is_some())
         {
-            return Err(unsupported("named, spread, or marked argument"));
+            return Err(not_yet("named, spread, or marked argument"));
         }
         match entry.mir_kind {
             // `longitudo` / `vacua` read the list storage's count directly, so
@@ -171,7 +171,7 @@ impl Emitter<'_> {
             IntrinsicMirKind::Collection(
                 op @ (MirCollectionOp::IsSubset | MirCollectionOp::IsSuperset),
             ) => self.set_containment(op, elem, set, args),
-            _ => Err(unsupported("set method outside the subset")),
+            _ => Err(not_yet("set method outside the subset")),
         }
     }
 
@@ -243,8 +243,7 @@ impl Emitter<'_> {
         let prelude = self.sequence(&mut operands)?;
         let [set, other] = operands;
         self.need_class(Ty::Set(elem));
-        let name =
-            set_algebra_name(op).ok_or_else(|| unsupported("set method outside the subset"))?;
+        let name = set_algebra_name(op).ok_or_else(|| not_yet("set method outside the subset"))?;
         let call = format!(
             "faber_set_{}_{name}(faber_a, {}, {})",
             self.elem_suffix(elem)?,
