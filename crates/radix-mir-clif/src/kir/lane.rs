@@ -6,7 +6,10 @@ use super::{Lowered, impossible, not_yet};
 use crate::kernel::abi::{self, PackedArgRepr};
 use crate::kernel::descriptor_flags;
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Value, types};
+use cranelift_codegen::ir::{
+    AbiParam, Block, BlockArg, FuncRef, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind,
+    Value, types,
+};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::JITModule;
 use cranelift_module::{Linkage, Module};
@@ -71,6 +74,7 @@ pub(super) struct Lane<'a, 'm> {
     pub status: Value,
     pub buffers: BTreeMap<String, Row>,
     pub scratch: BTreeMap<String, Row>,
+    pub private: BTreeMap<String, Row>,
     pub extents: BTreeMap<(String, u8), Value>,
     pub scalars: BTreeMap<String, Val>,
     pub ranges: BTreeMap<String, Val>,
@@ -184,8 +188,14 @@ fn admit_stage(stage: &Stage) -> Result<(), PrintError> {
     if !stage.kernel.shared.is_empty() {
         return Err(not_yet("shared arrays"));
     }
-    if !stage.kernel.private.is_empty() {
-        return Err(not_yet("private arrays"));
+    for array in &stage.kernel.private {
+        let Size::Literal(len) = array.len else {
+            return Err(not_yet("a private array whose length is not a literal"));
+        };
+        let cell = cell_of_type(&array.elem)?;
+        if len.checked_mul(u64::from(cell.size())).and_then(|n| u32::try_from(n).ok()).is_none() {
+            return Err(impossible("a private array larger than 2^32 bytes"));
+        }
     }
     Ok(())
 }
@@ -239,6 +249,7 @@ impl<'a, 'm> Lane<'a, 'm> {
             status: zero,
             buffers: BTreeMap::new(),
             scratch: BTreeMap::new(),
+            private: BTreeMap::new(),
             extents: BTreeMap::new(),
             scalars: BTreeMap::new(),
             ranges: BTreeMap::new(),
@@ -286,6 +297,7 @@ impl<'a, 'm> Lane<'a, 'm> {
         self.b.ins().brif(more, body, &[], self.done, &[]);
 
         self.b.switch_to_block(body);
+        self.init_private_arrays()?;
         let kernel_body = &self.stage.kernel.body;
         self.block(kernel_body)?;
         self.b.ins().jump(self.advance, &[]);
@@ -298,6 +310,58 @@ impl<'a, 'm> Lane<'a, 'm> {
         self.b.ins().jump(head, &[]);
 
         self.exits();
+        Ok(())
+    }
+
+    /// Allocate (once per function frame) and zero-initialize (once per lane)
+    /// each `PrivateArray` declared by the stage.
+    fn init_private_arrays(&mut self) -> Result<(), PrintError> {
+        let flags = MemFlagsData::new();
+        for array in &self.stage.kernel.private {
+            let Size::Literal(len) = array.len else {
+                return Err(not_yet("a private array whose length is not a literal"));
+            };
+            let cell = cell_of_type(&array.elem)?;
+            let byte_size = u32::try_from(len * u64::from(cell.size()))
+                .map_err(|_| impossible("a private array larger than 2^32 bytes"))?;
+            let align_shift = u8::try_from(cell.size().min(16).trailing_zeros()).unwrap_or(0);
+            let slot = self.b.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                byte_size.max(1),
+                align_shift,
+            ));
+            let base = self.b.ins().stack_addr(self.pointer, slot, 0);
+            if byte_size > 0 {
+                let zero_head = self.b.create_block();
+                let zero_body = self.b.create_block();
+                let zero_done = self.b.create_block();
+                self.b.append_block_param(zero_head, types::I64);
+                let start = self.b.ins().iconst(types::I64, 0);
+                let limit = self.b.ins().iconst(types::I64, i64::from(byte_size));
+                self.b.ins().jump(zero_head, &[BlockArg::Value(start)]);
+                self.b.switch_to_block(zero_head);
+                let idx = self.b.block_params(zero_head)[0];
+                let more = self.b.ins().icmp(IntCC::UnsignedLessThan, idx, limit);
+                self.b.ins().brif(more, zero_body, &[], zero_done, &[]);
+                self.b.switch_to_block(zero_body);
+                let ptr = self.b.ins().iadd(base, idx);
+                let zero = self.b.ins().iconst(types::I8, 0);
+                self.b.ins().store(flags, zero, ptr, 0);
+                let next = self.b.ins().iadd_imm_s(idx, 1);
+                self.b.ins().jump(zero_head, &[BlockArg::Value(next)]);
+                self.b.switch_to_block(zero_done);
+            }
+            let count = self.b.ins().iconst(types::I64, i64::try_from(len).unwrap_or(i64::MAX));
+            self.private.insert(
+                array.name.clone(),
+                Row {
+                    cell,
+                    read: base,
+                    scratch: base,
+                    count,
+                },
+            );
+        }
         Ok(())
     }
 

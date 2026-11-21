@@ -23,7 +23,7 @@ impl Lane<'_, '_> {
             Place::Buffer { param, .. } => self.buffers.get(param),
             Place::Scratch { name, .. } => self.scratch.get(name),
             Place::Shared { .. } => return Err(not_yet("shared arrays")),
-            Place::Private { .. } => return Err(not_yet("private arrays")),
+            Place::Private { array, .. } => self.private.get(array),
         };
         found.cloned().ok_or_else(|| {
             impossible(format!(
