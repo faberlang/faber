@@ -319,7 +319,7 @@ fn worker_batch_runs_two_three_thread_partitions_concurrently_without_state_lock
             .unwrap()
             .runtime;
         modules.insert(partition, runtime.compile(&source).unwrap());
-        state.runtimes.insert(partition, runtime);
+        state.runtimes.insert_idle(partition, runtime);
     }
     let types = TypeTable::new();
     let interner = Interner::new();
