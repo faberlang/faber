@@ -1219,14 +1219,14 @@ impl super::FaberCodegen<'_> {
                 // Rejected up front by `reject_unsupported_legacy_hir`; if a
                 // caller bypasses that gate, fail closed through the recorded
                 // emission error instead of emitting bad source.
-                // language: legacy context-dependent cede HIR is retired; source cede lowers to Yield and await forms
-                let placeholder = self.record_type_emission_error(CodegenError::impossible(
-                    "cannot emit legacy context-dependent cede HIR",
-                    vec![DiagnosticArg::new(
+                // Error, not a refusal: retired legacy cede HIR must never reach codegen.
+                let placeholder = self.record_type_emission_error(CodegenError {
+                    message: "cannot emit legacy context-dependent cede HIR".into(),
+                    args: vec![DiagnosticArg::new(
                         "issue",
                         "legacy_cede_reached_faber_codegen",
                     )],
-                ));
+                });
                 writer.write(&placeholder);
             }
             HirExpressionKind::Yield(inner) => {
