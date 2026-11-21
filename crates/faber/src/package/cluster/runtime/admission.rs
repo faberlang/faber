@@ -108,8 +108,11 @@ impl ClusterRuntime {
             Ok(())
         })();
         if let Err(error) = open_result {
+            // Cleanup errors go to stderr and do not replace the admission error.
             for mut endpoint in endpoints {
-                let _ = endpoint.close();
+                if let Err(close_error) = endpoint.close() {
+                    eprintln!("cluster cleanup: {close_error}");
+                }
             }
             drop(processes);
             return Err(error);
