@@ -58,6 +58,7 @@ fn package_with_provider_module(root: &Path, home: &str, module: &str, function:
     root.join("src/main.fab")
 }
 
+#[cfg(feature = "hir-faber")]
 #[test]
 fn convert_resolves_norma_console_import_and_rechecks_output() {
     let work = TempDir::new("faber-libhome-convert-norma", "wiring");
@@ -110,6 +111,7 @@ fn convert_resolves_norma_console_import_and_rechecks_output() {
     }
 }
 
+#[cfg(feature = "hir-faber")]
 #[test]
 fn convert_resolves_input_manifest_library_home_and_rechecks_output() {
     let work = TempDir::new("faber-libhome-convert-manifest", "wiring");
@@ -152,6 +154,7 @@ fn convert_resolves_input_manifest_library_home_and_rechecks_output() {
 
 /// `faber format` over several inputs: each file is resolved through its own
 /// package's `[paths] library_home`, not the first input's.
+#[cfg(feature = "hir-faber")]
 #[test]
 fn format_gives_each_input_its_own_manifest_library_home() {
     let work = TempDir::new("faber-libhome-format-multi", "wiring");
@@ -179,6 +182,7 @@ fn format_gives_each_input_its_own_manifest_library_home() {
 
 /// `faber format .` from a package subdirectory: the relative root must reach
 /// the manifest above the working directory.
+#[cfg(feature = "hir-faber")]
 #[test]
 fn format_relative_root_reaches_the_owning_manifest() {
     let work = TempDir::new("faber-libhome-format-relative", "wiring");
@@ -204,6 +208,7 @@ fn format_relative_root_reaches_the_owning_manifest() {
     );
 }
 
+#[cfg(feature = "hir-faber")]
 #[test]
 fn refused_emit_does_not_materialize_embedded_runtime_but_convert_does() {
     let work = TempDir::new("faber-libhome-cache", "admission");

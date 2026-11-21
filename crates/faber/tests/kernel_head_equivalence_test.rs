@@ -867,6 +867,7 @@ fn write_fixture(dir: &TempDir, name: &str, source: &str) -> PathBuf {
 /// The formatter keeps the keyword declaration head exactly as authored:
 /// the kernel marker rides the head word, no `@ kernel` line remains, and
 /// the document is stable under a second format pass.
+#[cfg(feature = "hir-faber")]
 #[test]
 fn keyword_head_format_preserves_keyword_head() {
     let dir = TempDir::new("faber-kernel-head", "fixture-keyword");
@@ -893,6 +894,7 @@ fn keyword_head_format_preserves_keyword_head() {
 
 /// The annotation form is preserved the same way: ordinary formatting keeps
 /// the `@ kernel` line and the `functio` head it annotates.
+#[cfg(feature = "hir-faber")]
 #[test]
 fn annotation_head_format_preserves_annotation_head() {
     let dir = TempDir::new("faber-kernel-head", "fixture-annotation");
@@ -916,6 +918,7 @@ fn annotation_head_format_preserves_annotation_head() {
 /// The explicit normalization rewrites annotation-form kernels to the
 /// keyword head — plain, tiered, fragment, under a stacked annotation, and
 /// as a genus method — while ordinary formatting leaves them authored.
+#[cfg(feature = "hir-faber")]
 #[test]
 fn explicit_normalization_rewrites_annotation_kernels_to_keyword_heads() {
     let cases: [(&str, &str, &str); 4] = [
@@ -956,6 +959,7 @@ fn explicit_normalization_rewrites_annotation_kernels_to_keyword_heads() {
 
 /// The explicit normalization reaches genus methods: the keyword method head
 /// re-emits inside the class body, the annotation method keeps its line.
+#[cfg(feature = "hir-faber")]
 #[test]
 fn normalization_covers_class_methods() {
     let annotation = "\
@@ -1131,6 +1135,7 @@ fn target_availability_table_lists_the_primary_backend() {
 /// the keyword head re-emits with the pack's kernel word, the annotation
 /// line with the pack's marker word, and the round trip back to `en` is the
 /// canonical document at the source's own locale.
+#[cfg(feature = "hir-faber")]
 #[test]
 fn convert_round_trip_preserves_the_kernel_head_in_every_locale() {
     // The `nucleum` row of every embedded reader pack (locale/*/pack.toml);

@@ -77,7 +77,7 @@ pub enum Target {
     /// The `hir-odin` feature is outside the consumer `full-targets` sets.
     HirOdin,
     /// C translation unit from analyzed HIR (`c`), with unsupported constructs rejected by name.
-    /// The `hir-c` feature is outside `full-targets`, but enabled by default in `faber`.
+    /// The default-off `hir-c` feature is outside the consumer `full-targets` sets.
     HirC,
 
     /// Faber source re-emitted from analyzed HIR and its presentation sidecar (`faber`).

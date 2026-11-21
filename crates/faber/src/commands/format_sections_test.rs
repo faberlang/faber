@@ -40,6 +40,7 @@ fn every_section_kind_orders_by_data_flow_stream_and_preserves_repeated_kind_ord
     assert_eq!(format_twice(source), expected);
 }
 
+#[cfg(feature = "hir-faber")]
 #[test]
 fn formatter_reports_and_retains_an_unknown_section_format() {
     let source = "+++ text stderr\nerr\n\n+++ yaml stdout\nopaque\n\n+++ faber\nmain {}\n";
@@ -60,6 +61,7 @@ fn formatter_reports_and_retains_an_unknown_section_format() {
     );
 }
 
+#[cfg(feature = "hir-faber")]
 #[test]
 fn unknown_section_names_are_preserved_as_opaque_anchors() {
     let source = "+++ text stdout\nout\n\n+++ text extension\nopaque\n\n+++ faber\nmain {}\n";

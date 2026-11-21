@@ -73,6 +73,7 @@ main {
 /// signature to KIR class programs that print for every GPU target: no row
 /// kernel is refused on Metal, NVPTX or AMDGCN, and each names its buffers by
 /// MIR binding.
+#[cfg(feature = "mir-llvm")]
 #[test]
 fn row_kernels_lower_to_kir_classes_that_print_on_every_gpu_target() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(

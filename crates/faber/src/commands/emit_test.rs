@@ -54,7 +54,6 @@ fn emit_command(input: &Path, target: Target) -> EmitCommand {
         package: false,
         target,
         reflection: false,
-        #[cfg(feature = "mir-llvm")]
         cuda_descriptor: None,
         output: None,
         diagnostic_mode: DiagnosticMode::Normal,

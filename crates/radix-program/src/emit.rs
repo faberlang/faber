@@ -137,6 +137,82 @@ pub struct EmissionSeams {
     pub emit_python: PythonPackageEmit,
 }
 
+impl EmissionSeams {
+    /// Build a bundle with the required analysis callbacks and no product assemblers.
+    ///
+    /// A feature-enabled assembler starts as a refusal. This keeps the bundle
+    /// constructible when Cargo unifies a consumer's backend features into this
+    /// crate while the product consumer itself does not implement that backend.
+    #[must_use]
+    pub fn with_analysis(analysis: AnalysisSeams) -> Self {
+        Self {
+            analysis,
+            #[cfg(feature = "hir-go")]
+            emit_go: unavailable_go_emission,
+            #[cfg(feature = "hir-ts")]
+            emit_ts: unavailable_ts_emission,
+            #[cfg(feature = "hir-python")]
+            emit_python: unavailable_python_emission,
+        }
+    }
+}
+
+/// Refuse a Go assembly request when the product binary provides no Go emitter.
+#[cfg(feature = "hir-go")]
+fn unavailable_go_emission(
+    _package: &AnalyzedProgram,
+    input: &Path,
+    _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
+) -> PackageCompileResult {
+    compile_failure(vec![
+        crate::package_diagnostic_error(
+            "target `go` is not available in this faber build; rebuild with feature `hir-go`",
+        )
+        .with_file(input.display().to_string())
+        .with_arg("issue", "package_target_unavailable")
+        .with_arg("target", "go"),
+    ])
+}
+
+/// Refuse a TypeScript assembly request when the product binary provides no TypeScript emitter.
+#[cfg(feature = "hir-ts")]
+fn unavailable_ts_emission(
+    _package: &AnalyzedProgram,
+    input: &Path,
+    _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
+) -> CompileResult {
+    compile_failure(vec![
+        crate::package_diagnostic_error(
+            "target `ts` is not available in this faber build; rebuild with feature `hir-ts`",
+        )
+        .with_file(input.display().to_string())
+        .with_arg("issue", "package_target_unavailable")
+        .with_arg("target", "ts"),
+    ])
+    .compile_result
+}
+
+/// Refuse a Python assembly request when the product binary provides no Python emitter.
+#[cfg(feature = "hir-python")]
+fn unavailable_python_emission(
+    _package: &AnalyzedProgram,
+    input: &Path,
+    _host_worker_count: Option<radix_codegen_shared::HostWorkerCount>,
+) -> PackageModuleEmission {
+    PackageModuleEmission {
+        compile_result: compile_failure(vec![
+            crate::package_diagnostic_error(
+                "target `python` is not available in this faber build; rebuild with feature `hir-python`",
+            )
+            .with_file(input.display().to_string())
+            .with_arg("issue", "package_target_unavailable")
+            .with_arg("target", "python"),
+        ])
+        .compile_result,
+        modules: Vec::new(),
+    }
+}
+
 /// Construct a result with no primary output and empty sibling collections.
 ///
 /// Diagnostics are retained verbatim; warning policy is not applied here. Even

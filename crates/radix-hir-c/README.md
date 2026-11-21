@@ -1,8 +1,7 @@
 # radix-hir-c
 
 Novelty C target: one C translation unit from checked HIR. CLI target `c`,
-Cargo feature `hir-c`, enabled by default in `faber` (outside
-`full-targets`).
+default-off Cargo feature `hir-c` (outside `full-targets`).
 
 This is a **spike** growing by units: exact integer arithmetic, control flow,
 functions, text, lists and genera so far. Everything else fails closed
