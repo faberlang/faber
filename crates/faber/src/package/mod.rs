@@ -904,15 +904,23 @@ pub fn faber_analysis_seams() -> radix::program::analyze::AnalysisSeams {
 /// consumer invokes the hooks under their respective contracts. A hook's presence does not itself
 /// admit a target or provide a build/run route.
 pub fn faber_emission_seams() -> radix::program::emit::EmissionSeams {
-    radix::program::emit::EmissionSeams {
-        analysis: faber_analysis_seams(),
-        #[cfg(feature = "hir-go")]
+    let seams = radix::program::emit::EmissionSeams::with_analysis(faber_analysis_seams());
+    #[cfg(feature = "hir-go")]
+    let seams = radix::program::emit::EmissionSeams {
         emit_go: go_build::generate_package_go_result,
-        #[cfg(feature = "hir-ts")]
+        ..seams
+    };
+    #[cfg(feature = "hir-ts")]
+    let seams = radix::program::emit::EmissionSeams {
         emit_ts: ts_package::generate_package_ts_result,
-        #[cfg(feature = "hir-python")]
+        ..seams
+    };
+    #[cfg(feature = "hir-python")]
+    let seams = radix::program::emit::EmissionSeams {
         emit_python: python_build::package::generate_package_python_emission,
-    }
+        ..seams
+    };
+    seams
 }
 
 /// Read/validate a discovered spec's product manifest, discarding the loaded value.

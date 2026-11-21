@@ -590,8 +590,10 @@ fn dispatch(command: Command) {
                 diagnostics_locale: args.diagnostics_locale,
                 output_mode: radix::module::codegen::OutputMode::Application,
                 module_name: None,
-                #[cfg(feature = "mir-llvm")]
+                #[cfg(faber_nvvm_emit)]
                 cuda_descriptor: args.cuda_descriptor,
+                #[cfg(not(faber_nvvm_emit))]
+                cuda_descriptor: None,
             };
             #[cfg(faber_nvvm_emit)]
             validate_cuda_descriptor_request(&emit_command);

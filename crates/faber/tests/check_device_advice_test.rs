@@ -46,7 +46,6 @@ fn advice(stderr: &str) -> Vec<&str> {
         .collect()
 }
 
-#[cfg(feature = "mir-llvm")]
 #[test]
 fn library_recipes_are_advised_as_not_splitting_across_metal_partitions() {
     let (stderr, code) = faber_check(
@@ -92,7 +91,6 @@ fn a_cuda_check_over_one_partition_prints_no_sync_audit() {
 /// their own writes whole for want of a read set, and the CFL maximum is a
 /// reduction right after the kernel that wrote its source. Identity targets
 /// the rendered label and the back-quoted names, never prose.
-#[cfg(feature = "mir-llvm")]
 #[test]
 fn a_cuda_check_audits_the_cross_partition_syncs_of_a2() {
     let (stderr, code) = faber_check(
@@ -147,9 +145,10 @@ fn a_metal_check_prints_no_sync_audit() {
     assert!(!stderr.contains("INFO001:avoidable_sync"), "{stderr}");
 }
 
-/// The placement table (need, S4): weights are a row slab, and a
-/// lane output a single-lane kernel reads is a replica forced by that kernel.
-#[cfg(feature = "mir-llvm")]
+/// The placement table (need, S4) names every multi-element buffer of
+/// the KIR launch image. KIR prints a globally addressed kernel and states no
+/// slab origin, so no binding proposes a slab: every buffer is a replica and
+/// none is forced by a whole-buffer reader.
 #[test]
 fn a_cuda_check_prints_the_placement_table() {
     let (stderr, code) = faber_check(
@@ -161,13 +160,19 @@ fn a_cuda_check_prints_the_placement_table() {
         .lines()
         .skip_while(|line| !line.starts_with("placement"))
         .skip(1)
+        .take_while(|line| line.starts_with("  "))
         .map(str::trim)
         .collect();
-    assert!(table.contains(&"w: slab axis 0 align 8"), "{stderr}");
-    assert!(
-        table
-            .iter()
-            .any(|line| line.starts_with("t: replica, forced_by bump")),
+    assert_eq!(
+        table,
+        vec![
+            "a: replica",
+            "o: replica",
+            "t: replica",
+            "u: replica",
+            "w: replica",
+            "x: replica",
+        ],
         "{stderr}"
     );
 }
@@ -332,7 +337,6 @@ fn transform(f32 value) → f32 { return value * 2.0 }
     std::fs::remove_dir(root).expect("remove scratch");
 }
 
-#[cfg(feature = "mir-llvm")]
 #[test]
 fn device_eligibility_json_retains_advice_and_labels_placement_text() {
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))

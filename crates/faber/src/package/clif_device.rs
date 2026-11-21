@@ -583,11 +583,8 @@ fn run_bound_clif_jit_on_device(
         crate::package::device::DeviceImageBackend::Metal
         | crate::package::device::DeviceImageBackend::MetalSpanned => "metal",
         crate::package::device::DeviceImageBackend::Cuda
-        | crate::package::device::DeviceImageBackend::CudaSpanned
-        | crate::package::device::DeviceImageBackend::CudaNvvm
-        | crate::package::device::DeviceImageBackend::CudaNvvmSpanned => "cuda",
-        crate::package::device::DeviceImageBackend::Amd
-        | crate::package::device::DeviceImageBackend::AmdIr => "amd",
+        | crate::package::device::DeviceImageBackend::CudaSpanned => "cuda",
+        crate::package::device::DeviceImageBackend::Amd => "amd",
     };
     let workers = if kernel_engine == "cpu" {
         shape
@@ -1179,13 +1176,9 @@ fn emit_test_case(
         partitions: std::num::NonZeroU32::MIN,
     };
     let mut registry = crate::package::mir::cpu_device_registry(workers);
-    let admitted = crate::package::mir::open_device_session(
-        input,
-        DeviceSelection::Cpu,
-        &mut registry,
-        shape,
-    )
-    .map_err(diagnostics_text)?;
+    let admitted =
+        crate::package::mir::open_device_session(input, DeviceSelection::Cpu, &mut registry, shape)
+            .map_err(diagnostics_text)?;
     let dispatcher = crate::package::mir::session_dispatcher(input, admitted, lowered, validated)
         .map_err(diagnostics_text)?;
     let targets = dispatcher
