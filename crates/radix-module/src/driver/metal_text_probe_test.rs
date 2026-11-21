@@ -114,3 +114,51 @@ fn generate_metal_text_probe(
         reflection: Some(output.reflection),
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::compile_metal_text_probe;
+    use crate::Output;
+    use crate::codegen::Target;
+    use crate::driver::{Config, Session};
+
+    /// A kernel function for the Metal text lane (requires the `@ nucleum` annotation).
+    const KERNEL_SOURCE: &str = r"
+@ nucleum
+@ publica
+functio add_one(f32 x) → f32 {
+    redde x + 1.0
+}
+";
+
+    fn metal_session() -> Session {
+        Session::new(
+            Config::default()
+                .with_target(Target::MirMetal)
+                .with_latin_locale(),
+        )
+    }
+
+    fn compile_kernel() -> String {
+        let result = compile_metal_text_probe(&metal_session(), "smoke.fab", KERNEL_SOURCE);
+        assert!(result.success(), "compile failed: {:?}", result.diagnostics);
+        let Output::MetalText(output) = result.output.expect("Metal output missing") else {
+            panic!("expected MetalText output");
+        };
+        output.code
+    }
+
+    #[test]
+    fn metal_text_emits_nonempty_output() {
+        assert!(!compile_kernel().is_empty(), "Metal text output is empty");
+    }
+
+    #[test]
+    fn metal_text_contains_kernel_declaration() {
+        let code = compile_kernel();
+        assert!(
+            code.contains("kernel void"),
+            "Metal output should contain a kernel declaration:\n{code}"
+        );
+    }
+}
