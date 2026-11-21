@@ -9,6 +9,10 @@ syntax = "s[i]"
 related = ["textus", "numerus-overflow"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "expected non-negative numerus index"
+
 +++ faber
 # =============================================================================
 # textus — a negative scalar index kills the run

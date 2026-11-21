@@ -9,6 +9,10 @@ syntax = "sparsa<T, Figura>.densify() | sparsa<T, Figura> ↦ tensor | sparsa.ge
 related = ["sparsa", "densify", "tensor"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "tensor ponde invalid index"
+
 +++ faber
 # =============================================================================
 # sparsa — Sparse tensor edge behavior: densify, zero-removal, i32 reads, trap.

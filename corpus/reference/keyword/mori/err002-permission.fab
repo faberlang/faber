@@ -8,6 +8,10 @@ syntax = "mori <expression>"
 related = ["mori", "adfirma"]
 locale = "en"
 
+[case.expect]
+exit = 77
+stderr_contains = "abort: ERR002 denied"
+
 +++ faber
 # Coded fault reasons keep the runner's IO-fault exit class (77).
 main {

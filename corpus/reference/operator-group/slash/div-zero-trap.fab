@@ -8,6 +8,10 @@ syntax = "<int> / <int>"
 related = ["/", "%", "÷"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "numerus division failed"
+
 +++ faber
 # =============================================================================
 # / — An integer division by zero aborts the run: stdout before it is printed, the run exits non-zero.

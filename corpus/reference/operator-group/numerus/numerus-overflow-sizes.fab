@@ -9,6 +9,10 @@ syntax = "<i8> + <i8>"
 related = ["numerus", "+", "wrapping"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "128 does not fit in `i8` (declaration of `total`)"
+
 +++ faber
 # =============================================================================
 # numerus — Sized numerus arithmetic is exact; storing past the declared width traps.

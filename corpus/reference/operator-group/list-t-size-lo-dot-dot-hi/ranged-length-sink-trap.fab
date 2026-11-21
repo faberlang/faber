@@ -9,6 +9,10 @@ syntax = "xs ⇜ item — aborts when xs is already at the maximum"
 related = ["list<T, size lo ‥ hi>", "⇜"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "list length range: push past the maximum"
+
 +++ faber
 # =============================================================================
 # list<T, size lo ‥ hi> — ⇜ past the maximum aborts

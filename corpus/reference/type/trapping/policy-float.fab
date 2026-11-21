@@ -9,6 +9,10 @@ syntax = "trapping<f32> | saturating<f32>"
 related = ["f32", "f64", "inf", "↦", "numerus-overflow"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "does not fit in `f32` (declaration of `u`)"
+
 +++ faber
 # =============================================================================
 # trapping, saturating — float cells: the width limit lives at the store
@@ -43,7 +47,7 @@ locale = "en"
 #
 # EXPECTED OUTPUT:
 #   policy-float.expected — the six printed lines (stdout only; the store trap
-#   goes to stderr and the exit status is 1).
+#   goes to stderr and the exit status is 70).
 
 main {
     let f32 m ← 3.4028235e38

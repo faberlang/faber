@@ -8,6 +8,10 @@ syntax = "list<trapping<u8>>"
 related = ["trapping", "store-sites", "store-sites-trap"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "300 does not fit in `u8` (collection element)"
+
 +++ faber
 # =============================================================================
 # trapping — A `trapping<u8>` list element takes an in-range value and aborts the run on one that does not fit.

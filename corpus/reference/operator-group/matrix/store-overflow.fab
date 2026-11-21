@@ -9,6 +9,10 @@ syntax = "a · c"
 related = ["matrix", "numerus"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "200 does not fit in `i8` (collection element)"
+
 +++ faber
 # =============================================================================
 # matrix — Matrix matmul partials are exact; a finished cell that does not fit

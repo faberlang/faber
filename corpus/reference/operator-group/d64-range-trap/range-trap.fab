@@ -9,6 +9,10 @@ syntax = "let d64 x ← top + 0.00000001"
 related = ["numerus", "d64"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "does not fit in `d64` (declaration of `over`)"
+
 +++ faber
 # d64 — exact arithmetic, one rounding point, and a trapping store.
 # The intermediate expression is exact: adding and then subtracting the

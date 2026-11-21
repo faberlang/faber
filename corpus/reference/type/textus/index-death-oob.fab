@@ -9,6 +9,10 @@ syntax = "s[i]"
 related = ["textus", "numerus-overflow"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "text index out of bounds"
+
 +++ faber
 # =============================================================================
 # textus — an out-of-range scalar index kills the run

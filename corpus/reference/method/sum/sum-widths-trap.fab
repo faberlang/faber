@@ -8,6 +8,10 @@ syntax = "<list>.sum()"
 related = ["sum", "sum-widths", "trapping"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "300 does not fit in `u8` (declaration of `stored`)"
+
 +++ faber
 # =============================================================================
 # sum — Storing a list sum into a `trapping<u8>` slot that it does not fit aborts the run at the store.

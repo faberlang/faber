@@ -9,6 +9,10 @@ syntax = "if i ≺ xs.length() and shrink(mut xs) { xs[i] }"
 related = ["lista", "si", "range-index-oob", "alias-length-index-trap"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "array index out of bounds"
+
 +++ faber
 # =============================================================================
 # compound-guard-mutates-index-trap — a conjunct that writes ends the guard.
