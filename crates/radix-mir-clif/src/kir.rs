@@ -124,13 +124,19 @@ mod row_tests;
 
 const PRINTER: &str = "clif";
 
-/// A permanent refusal (language law, hardware/ABI limit, or IR invariant).
+/// A feature this crate will never support (language rule, target or ABI limit,
+/// or operator ruling).
 fn impossible(feature: impl Into<String>) -> PrintError {
     PrintError::not_implemented(feature, PRINTER)
 }
 
-/// A valid KIR construct not yet implemented by this printer.
+/// A valid feature this crate has not implemented yet.
 fn not_yet(feature: impl Into<String>) -> PrintError {
+    PrintError::not_implemented(feature, PRINTER)
+}
+
+/// An internal consistency error, not a feature refusal.
+fn internal(feature: impl Into<String>) -> PrintError {
     PrintError::not_implemented(feature, PRINTER)
 }
 
@@ -203,9 +209,7 @@ pub fn compile_lane_stage(
 ) -> Result<KirLaneStage, PrintError> {
     admit(program, target, TargetKind::Cranelift, PRINTER)?;
     if stage >= program.stages.len() {
-        return Err(impossible(format!(
-            "stage {stage}, which the program lacks"
-        )));
+        return Err(internal(format!("stage {stage}, which the program lacks")));
     }
     let mut module = new_module()?;
     // The entry the printer gave the stage: unique among the stages before it.
@@ -217,10 +221,10 @@ pub fn compile_lane_stage(
     let mut lowered = lane::lower_stage(&mut module, program, stage, &entry)?;
     module
         .define_function(lowered.id, &mut lowered.context)
-        .map_err(|error| impossible(format!("code generation: {}", define_error(error))))?;
+        .map_err(|error| internal(format!("code generation: {}", define_error(error))))?;
     module
         .finalize_definitions()
-        .map_err(|error| impossible(format!("code generation: {error}")))?;
+        .map_err(|error| internal(format!("code generation: {error}")))?;
     let code = module.get_finalized_function(lowered.id);
     // SAFETY: the function was declared with the chunk entry's signature
     // `(u32, u32, *const PackedArgRepr, usize, *mut u32) -> void` and the
@@ -242,7 +246,7 @@ pub(crate) struct Lowered {
 }
 
 fn new_module() -> Result<JITModule, PrintError> {
-    let isa = host_isa().map_err(|error| impossible(format!("the host ISA: {error}")))?;
+    let isa = host_isa().map_err(|error| internal(format!("the host ISA: {error}")))?;
     let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
     builder.symbols(crate::lower::jit_libcall_symbols());
     builder.symbols(math::libm_symbols());

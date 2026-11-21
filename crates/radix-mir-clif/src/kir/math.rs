@@ -5,7 +5,7 @@
 //! precision (`expf` for `f32`, `exp` for `f64`), the functions `std` calls.
 
 use super::lane::Lane;
-use super::impossible;
+use super::internal;
 use super::values::Val;
 use cranelift_codegen::ir::{AbiParam, InstBuilder, types};
 use cranelift_module::{Linkage, Module};
@@ -68,7 +68,7 @@ pub(super) fn libm_symbols() -> Vec<(&'static str, *const u8)> {
 impl Lane<'_, '_> {
     pub fn math(&mut self, func: MathFn, args: &[Val]) -> Result<Val, PrintError> {
         let Some(ty) = args.first().and_then(Val::scalar_type) else {
-            return Err(impossible("math on a value that is not a scalar"));
+            return Err(internal("math on a value that is not a scalar"));
         };
         let x = args[0].one();
         let single = ty == ScalarType::F32;

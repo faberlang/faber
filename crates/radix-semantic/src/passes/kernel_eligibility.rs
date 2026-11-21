@@ -299,7 +299,7 @@ pub fn infer(
         let mut scan = ScalarScan::for_function(types, &known, function, shared_calls);
         // The supported helper ABI has no receiver proof, even when a method never reads it.
         if methods.contains(&id) {
-            scan.unsupported(span);
+            scan.not_yet(span);
         }
         if function.body.is_none() {
             scan.reasons.push(EligibilityReason::MissingBody);
@@ -313,7 +313,7 @@ pub fn infer(
             || function.err_ty.is_some()
             || function.cli_args.is_some()
         {
-            scan.unsupported(span);
+            scan.not_yet(span);
         }
         for param in &function.params {
             let allowed = if tensor_mode {
@@ -323,7 +323,7 @@ pub fn infer(
                 scalar(types, param.ty) && matches!(param.mode, HirParamMode::Owned)
             };
             if !allowed || param.optional || param.default.is_some() {
-                scan.unsupported(param.span);
+                scan.not_yet(param.span);
             }
             if let Some(default) = &param.default {
                 scan.visit_expr(default);
@@ -331,7 +331,7 @@ pub fn infer(
         }
         if let Some(body) = &function.body {
             if tensor_mode && !tensor_body_shape(body) {
-                scan.unsupported(span);
+                scan.not_yet(span);
             }
             scan.visit_block(body);
         }
@@ -796,7 +796,7 @@ impl ScalarScan<'_> {
             scalar(self.types, ty) || fixed_tensor(self.types, ty) || vacuum(self.types, ty)
         });
         if !value_type {
-            self.unsupported(expr.span);
+            self.not_yet(expr.span);
         }
         match &expr.kind {
             HirExpressionKind::Path(id) if self.locals.contains(id) => {}
@@ -807,7 +807,7 @@ impl ScalarScan<'_> {
                 rhs,
             ) => {
                 if !expr.ty.is_some_and(|ty| scalar(self.types, ty)) {
-                    self.unsupported(expr.span);
+                    self.not_yet(expr.span);
                 }
                 self.visit_expr(lhs);
                 self.visit_expr(rhs);
@@ -815,18 +815,18 @@ impl ScalarScan<'_> {
             HirExpressionKind::Unary(HirUnOp::Neg, value) => self.visit_expr(value),
             HirExpressionKind::Index(receiver, index) => {
                 if !receiver.ty.is_some_and(|ty| fixed_tensor(self.types, ty)) {
-                    self.unsupported(receiver.span);
+                    self.not_yet(receiver.span);
                 }
                 self.visit_expr(receiver);
                 self.visit_tensor_index(index);
             }
             HirExpressionKind::Assign(target, value) => {
                 if !matches!(target.kind, HirExpressionKind::Index(..)) {
-                    self.unsupported(target.span);
+                    self.not_yet(target.span);
                 }
                 if matches!(target.kind, HirExpressionKind::Path(id) if self.tensor_params.contains(&id))
                 {
-                    self.unsupported(target.span);
+                    self.not_yet(target.span);
                 }
                 self.visit_expr(target);
                 self.visit_expr(value);
@@ -842,7 +842,7 @@ impl ScalarScan<'_> {
                 ..
             } => {
                 if self.lane_depth != 0 || !iter.ty.is_some_and(|ty| fixed_tensor(self.types, ty)) {
-                    self.unsupported(expr.span);
+                    self.not_yet(expr.span);
                 }
                 self.visit_expr(iter);
                 let before = self.indexes.clone();
@@ -860,19 +860,19 @@ impl ScalarScan<'_> {
                     _ => self.reasons.push(EligibilityReason::UnknownCall(expr.span)),
                 }
                 if !bindings.is_empty() || conversion.is_some() {
-                    self.unsupported(expr.span);
+                    self.not_yet(expr.span);
                 }
                 for arg in args {
                     let marker_ok = arg.marker.is_none()
                         || (arg.expr.ty.is_some_and(|ty| fixed_tensor(self.types, ty))
                             && matches!(arg.marker, Some(HirArgMarker::Ref | HirArgMarker::Mut)));
                     if arg.spread || !marker_ok {
-                        self.unsupported(arg.span);
+                        self.not_yet(arg.span);
                     }
                     self.visit_expr(&arg.expr);
                 }
             }
-            _ => self.unsupported(expr.span),
+            _ => self.not_yet(expr.span),
         }
     }
 
@@ -888,16 +888,17 @@ impl ScalarScan<'_> {
                     if let HirArrayElement::Expr(value) = element {
                         self.visit_tensor_index(value);
                     } else {
-                        self.unsupported(index.span);
+                        self.not_yet(index.span);
                     }
                 }
             }
-            _ => self.unsupported(index.span),
+            _ => self.not_yet(index.span),
         }
     }
 
-    /// Keep unsupported sites as proof gaps rather than inventing language diagnostics.
-    fn unsupported(&mut self, span: Span) {
+    /// A valid form outside the kernel subset this analysis admits yet: a proof gap, not a
+    /// language diagnostic.
+    fn not_yet(&mut self, span: Span) {
         self.reasons
             .push(EligibilityReason::OutsideSupportedSubset(span));
     }
@@ -913,13 +914,13 @@ impl HirVisitor for ScalarScan<'_> {
                 | HirStatementKind::Expr(_)
                 | HirStatementKind::Redde(Some(_))
         ) {
-            self.unsupported(stmt.span);
+            self.not_yet(stmt.span);
         }
         walk_stmt(self, stmt);
     }
     fn visit_local(&mut self, local: &HirLocal) {
         if !local.ty.is_some_and(|ty| scalar(self.types, ty)) || local.is_await {
-            self.unsupported(Span::default());
+            self.not_yet(Span::default());
         }
         walk_local(self, local);
         self.locals.insert(local.def_id);
@@ -930,7 +931,7 @@ impl HirVisitor for ScalarScan<'_> {
             return;
         }
         if !expr.ty.is_some_and(|ty| scalar(self.types, ty)) {
-            self.unsupported(expr.span);
+            self.not_yet(expr.span);
         }
         match &expr.kind {
             HirExpressionKind::Literal(_) | HirExpressionKind::Path(_)
@@ -951,18 +952,18 @@ impl HirVisitor for ScalarScan<'_> {
                     _ => self.reasons.push(EligibilityReason::UnknownCall(expr.span)),
                 }
                 if !bindings.is_empty() || conversion.is_some() {
-                    self.unsupported(expr.span);
+                    self.not_yet(expr.span);
                 }
                 // A callee path has function type, not a runtime scalar value.
                 for arg in args {
                     if arg.spread || arg.marker.is_some() {
-                        self.unsupported(arg.span);
+                        self.not_yet(arg.span);
                     }
                     self.visit_expr(&arg.expr);
                 }
                 return;
             }
-            _ => self.unsupported(expr.span),
+            _ => self.not_yet(expr.span),
         }
         walk_expr(self, expr);
     }

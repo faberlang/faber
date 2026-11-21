@@ -252,7 +252,8 @@ fn reject_source_root_modules(package: &AnalyzedProgram, entry_id: &ModuleId) ->
             continue;
         }
         refusals.push(
-            package_diagnostic_error(format!(
+            // target: Python's package root `__init__` is not an importable module name
+            crate::package_impossible(format!(
                 "Python package assembly: source-root module `{}` has no importable \
                  Python module name (the unit would write the package root's `__init__.py`); \
                  rename the file (for example `lib.fab`) so importers can spell it",

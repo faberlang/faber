@@ -2,8 +2,8 @@
 
 use super::expressions::Overflow;
 use super::lane::{Cell, Lane, Local};
+use super::{impossible, internal, not_yet};
 use super::values::{Val, is_u64};
-use super::{impossible, not_yet};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{AtomicRmwOp, BlockArg, InstBuilder, MemFlagsData, types};
 use radix_kir::ir::{AtomicOp, Block as KirBlock, Place, Stmt};
@@ -43,7 +43,7 @@ impl Lane<'_, '_> {
             Stmt::Assign { var, value } => {
                 let value = self.expr(value)?;
                 let Some(Local::Var { ty, vars }) = self.locals.get(var) else {
-                    return Err(impossible(format!(
+                    return Err(internal(format!(
                         "an assignment to v{}, which is not a mutable local",
                         var.0
                     )));
@@ -100,7 +100,7 @@ impl Lane<'_, '_> {
                 let stalled = self.b.ins().icmp(IntCC::Equal, step, zero);
                 self.fatal_if(stalled, self.fatal_arith);
                 let Some(counter_ty) = from.scalar_type() else {
-                    return Err(impossible("a loop whose bounds are not scalars"));
+                    return Err(internal("a loop whose bounds are not scalars"));
                 };
                 let head = self.b.create_block();
                 let enter = self.b.create_block();
@@ -144,7 +144,7 @@ impl Lane<'_, '_> {
             }
             Stmt::Break => {
                 let Some(exit) = self.breaks.last().copied() else {
-                    return Err(impossible("a break outside a loop"));
+                    return Err(internal("a break outside a loop"));
                 };
                 self.b.ins().jump(exit, &[]);
                 self.after_exit();
@@ -160,6 +160,7 @@ impl Lane<'_, '_> {
                 // record adds (the offending index) has no word here and is not delivered. A
                 // recoverable site's detail would be lost the same way, so it is refused.
                 if record.detail.is_some() && !fatal {
+                    // target: the CPU status record has no word for a fault detail
                     return Err(impossible(
                         "a fault detail value (the CPU status record has no word for it)",
                     ));
@@ -177,7 +178,7 @@ impl Lane<'_, '_> {
                 }
                 self.after_exit();
             }
-            Stmt::Barrier => return Err(impossible("barriers")),
+            Stmt::Barrier => return Err(not_yet("barriers")),
             Stmt::Atomic {
                 op,
                 target,
@@ -194,7 +195,7 @@ impl Lane<'_, '_> {
             Stmt::FragFill { .. }
             | Stmt::FragLoad { .. }
             | Stmt::FragStore { .. }
-            | Stmt::TileMma { .. } => return Err(impossible("matrix fragments")),
+            | Stmt::TileMma { .. } => return Err(not_yet("matrix fragments")),
         }
         Ok(())
     }

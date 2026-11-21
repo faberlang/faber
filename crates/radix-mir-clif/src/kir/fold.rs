@@ -28,7 +28,7 @@
 use super::expressions::Overflow;
 use super::lane::{Lane, Local};
 use super::values::{Val, is_integer, is_u64};
-use super::{impossible, not_yet};
+use super::{internal, not_yet};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
     BlockArg, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, Value, types,
@@ -61,7 +61,7 @@ impl Lane<'_, '_> {
             FoldOrder::Target => 1,
         };
         if partials > MAX_PARTIALS {
-            return Err(impossible(format!(
+            return Err(not_yet(format!(
                 "a fold of {partials} partials (at most {MAX_PARTIALS})"
             )));
         }
@@ -92,12 +92,12 @@ impl Lane<'_, '_> {
                     fold.ty,
                     ScalarType::U32 | ScalarType::U64 | ScalarType::I32 | ScalarType::I64
                 ) {
-                    return Err(impossible(
+                    return Err(internal(
                         "an arg fold that does not give an integer index",
                     ));
                 }
                 let element = self.peek_scalar(&fold.domain.elem).ok_or_else(|| {
-                    impossible("an arg fold element of a type the printer cannot read")
+                    not_yet("an arg fold element of a type the printer cannot read")
                 })?;
                 if is_integer(element) {
                     self.int_arg_fold(fold, element)?
@@ -149,7 +149,7 @@ impl Lane<'_, '_> {
             Some(fold.ty)
         };
         if element.scalar_type().is_none() || element.scalar_type() != expected {
-            return Err(impossible(
+            return Err(internal(
                 "a fold whose elements are not of the fold's type",
             ));
         }

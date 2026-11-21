@@ -2,7 +2,7 @@
 //! lane loop and the status exits.
 
 use super::values::{Val, carriers, scalar_carrier};
-use super::{Lowered, impossible, not_yet};
+use super::{Lowered, impossible, internal, not_yet};
 use crate::kernel::abi::{self, PackedArgRepr};
 use crate::kernel::descriptor_flags;
 use cranelift_codegen::ir::condcodes::IntCC;
@@ -121,7 +121,7 @@ pub(super) fn lower_stage(
     ];
     let id = module
         .declare_function(entry, Linkage::Export, &signature)
-        .map_err(|error| impossible(format!("declaring `{entry}`: {error}")))?;
+        .map_err(|error| internal(format!("declaring `{entry}`: {error}")))?;
     let mut context = module.make_context();
     context.func.signature = signature;
     let mut builder_context = FunctionBuilderContext::new();
@@ -188,6 +188,7 @@ fn admit_stage(stage: &Stage) -> Result<(), PrintError> {
             .and_then(|n| u32::try_from(n).ok())
             .is_none()
         {
+            // target: Cranelift private arrays are sized by a 32-bit byte count
             return Err(impossible("a private array larger than 2^32 bytes"));
         }
     }
@@ -323,6 +324,7 @@ impl<'a, 'm> Lane<'a, 'm> {
             };
             let cell = cell_of_type(&array.elem)?;
             let byte_size = u32::try_from(len * u64::from(cell.size()))
+                // target: Cranelift private arrays are sized by a 32-bit byte count
                 .map_err(|_| impossible("a private array larger than 2^32 bytes"))?;
             let align_shift = u8::try_from(cell.size().min(16).trailing_zeros()).unwrap_or(0);
             let slot = self.b.create_sized_stack_slot(StackSlotData::new(
@@ -385,6 +387,7 @@ impl<'a, 'm> Lane<'a, 'm> {
 
         for (slot, param) in kernel.params.iter().enumerate() {
             self.bindings.push(Binding {
+                // target: parameter slots are 32-bit
                 slot: u32::try_from(slot).map_err(|_| impossible("more than 2^32 parameters"))?,
                 source: BindingSource::Param(param.clone()),
             });
@@ -439,10 +442,11 @@ impl<'a, 'm> Lane<'a, 'm> {
                 .scratch
                 .iter()
                 .find(|s| s.name == name)
-                .ok_or_else(|| impossible(format!("scratch `{name}` is not declared")))?;
+                .ok_or_else(|| internal(format!("scratch `{name}` is not declared")))?;
             let cell = cell_of_type(&declaration.elem)?;
             let slot = self.bindings.len();
             self.bindings.push(Binding {
+                // target: parameter slots are 32-bit
                 slot: u32::try_from(slot).map_err(|_| impossible("more than 2^32 parameters"))?,
                 source: BindingSource::Scratch(name.clone()),
             });
@@ -454,6 +458,7 @@ impl<'a, 'm> Lane<'a, 'm> {
         // reads it: a status names the site, and the native boundary writes the record.
         if self.stage.kernel.reports_site() {
             let slot = u32::try_from(self.bindings.len())
+                // target: parameter slots are 32-bit
                 .map_err(|_| impossible("more than 2^32 parameters"))?;
             self.bindings.push(Binding {
                 slot,

@@ -358,7 +358,8 @@ impl DeviceRuntime for ClusterRuntime {
 
     /// Reject mapped host memory because worker stores cannot alias coordinator address space.
     fn wrap_mapped(&mut self, _region: &MappedRegion) -> HostResult<DeviceHandle> {
-        Err(HostError::device_unsupported(
+        // target: a worker store cannot alias the coordinator's address space
+        Err(HostError::device_impossible(
             "cluster mapped buffers are unavailable",
         ))
     }
@@ -419,7 +420,7 @@ impl DeviceRuntime for ClusterRuntime {
             .operations
             .remove(&(module.get(), entry.to_owned()))
             .ok_or_else(|| {
-                HostError::device_unsupported(
+                HostError::device_not_yet(
                     "cluster launch has no compiler-owned partition operation",
                 )
             })?;

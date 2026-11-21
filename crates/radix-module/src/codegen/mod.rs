@@ -279,6 +279,11 @@ pub use needs::{RustNeeds, collect_rust_needs};
 /// Shared writer, HIR emitter trait, and structured error API from `radix-codegen-shared`.
 /// The trait constructs a target artifact; it does not build or execute it.
 pub use radix_codegen_shared::{CodeWriter, Codegen, CodegenError, HostWorkerCount};
+
+/// A valid feature this target has not implemented yet, named by its stable issue.
+pub(crate) fn not_yet(message: impl Into<String>, issue: &'static str) -> CodegenError {
+    CodegenError { message: message.into(), args: vec![DiagnosticArg::new("issue", issue)] }
+}
 #[cfg(feature = "hir-rust")]
 /// Rust leaf representation-planning API; semantic adaptation lives in `rust`.
 pub use radix_hir_rust::representation_plan;
@@ -2057,13 +2062,13 @@ fn reject_rust_unsupported_types(types: &TypeTable) -> Result<(), CodegenError> 
                 NumericWidth::F16 => "rust_target_fractus_f16_unsupported",
                 _ => "rust_target_fractus_bf16_unsupported",
             };
-            return Err(CodegenError {
-                message: format!(
+            return Err(not_yet(
+                format!(
                     "Rust target does not support {} until a half-float runtime representation exists",
                     width.faber_marker()
                 ),
-                args: vec![DiagnosticArg::new("issue", issue)],
-            });
+                issue,
+            ));
         }
     }
     Ok(())
