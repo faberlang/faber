@@ -192,7 +192,7 @@ fn admit_stage(stage: &Stage) -> Result<(), PrintError> {
 
 fn cell_of(ty: &ElemType) -> Result<Cell, PrintError> {
     match ty {
-        ElemType::Packed(_) => Err(unsupported("packed buffer elements")),
+        ElemType::Packed(_) => Ok(Cell::Scalar(ScalarType::U8)),
         ElemType::Value(ty) => cell_of_type(ty),
     }
 }

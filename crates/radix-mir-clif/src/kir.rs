@@ -99,6 +99,7 @@ mod lane;
 mod math;
 mod memory;
 mod numeric;
+mod packed;
 mod statements;
 mod values;
 
@@ -240,6 +241,7 @@ fn new_module() -> Result<JITModule, PrintError> {
     builder.symbols(crate::lower::jit_libcall_symbols());
     builder.symbols(math::libm_symbols());
     builder.symbols(decimal::symbols());
+    builder.symbols(packed::symbols());
     Ok(JITModule::new(builder))
 }
 

@@ -26,6 +26,7 @@ pub(super) fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         fn pow(x: f64, y: f64) -> f64;
         fn fmod(x: f64, y: f64) -> f64;
         fn atan2(y: f64, x: f64) -> f64;
+        fn erf(x: f64) -> f64;
         fn expf(x: f32) -> f32;
         fn exp2f(x: f32) -> f32;
         fn logf(x: f32) -> f32;
@@ -36,6 +37,7 @@ pub(super) fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         fn powf(x: f32, y: f32) -> f32;
         fn fmodf(x: f32, y: f32) -> f32;
         fn atan2f(y: f32, x: f32) -> f32;
+        fn erff(x: f32) -> f32;
     }
     vec![
         ("exp", exp as *const u8),
@@ -48,6 +50,7 @@ pub(super) fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         ("pow", pow as *const u8),
         ("fmod", fmod as *const u8),
         ("atan2", atan2 as *const u8),
+        ("erf", erf as *const u8),
         ("expf", expf as *const u8),
         ("exp2f", exp2f as *const u8),
         ("logf", logf as *const u8),
@@ -58,6 +61,7 @@ pub(super) fn libm_symbols() -> Vec<(&'static str, *const u8)> {
         ("powf", powf as *const u8),
         ("fmodf", fmodf as *const u8),
         ("atan2f", atan2f as *const u8),
+        ("erff", erff as *const u8),
     ]
 }
 
@@ -93,7 +97,7 @@ impl Lane<'_, '_> {
             MathFn::Pow => self.libm_call("pow", single, &[x, args[1].one()]),
             MathFn::Fmod => self.libm_call("fmod", single, &[x, args[1].one()]),
             MathFn::Atan2 => self.libm_call("atan2", single, &[x, args[1].one()]),
-            MathFn::Erf => return Err(unsupported("math erf")),
+            MathFn::Erf => self.libm_call("erf", single, &[x]),
         };
         Ok(Val::scalar(ty, value))
     }

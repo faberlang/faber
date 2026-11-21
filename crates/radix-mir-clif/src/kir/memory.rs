@@ -34,7 +34,7 @@ impl Lane<'_, '_> {
     }
 
     /// The checked address of `width` consecutive cells from `place`'s index.
-    fn cell_address(
+    pub(super) fn cell_address(
         &mut self,
         place: &Place,
         width: AccessWidth,

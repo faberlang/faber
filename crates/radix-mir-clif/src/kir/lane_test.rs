@@ -1181,12 +1181,6 @@ fn constructs_outside_the_subset_are_refused_by_name() {
     k.fault(1, Some(lit_u32(5)));
     assert!(refused(k.finish()).contains("fault detail"), "detail");
 
-    // An erf.
-    let mut k = KernelBuilder::new("erf");
-    let out = k.buffer("out", ScalarType::F32, Access::Write);
-    k.store(out.at(lit_u32(0)), math1(MathFn::Erf, lit_f32(1.0)));
-    assert!(refused(k.finish()).contains("erf"), "erf");
-
     // A float to bf16 conversion as a value.
     let mut k = KernelBuilder::new("toward");
     let out = k.buffer("out", ScalarType::F32, Access::Write);
@@ -1341,4 +1335,85 @@ fn a_stage_compiles_under_the_entry_the_printer_gave_it_when_stems_repeat() {
         let compiled = compile_lane_stage(&program, &target, index).unwrap();
         assert_eq!(compiled.stage.entry, *entry, "stage {index}");
     }
+}
+
+#[test]
+fn erf_f32_and_f64_match_the_oracle() {
+    let mut k = KernelBuilder::new("erf_ops");
+    k.lane_domain();
+    let x32 = k.buffer("x32", ScalarType::F32, Access::Read);
+    let y32 = k.buffer("y32", ScalarType::F32, Access::Write);
+    let x64 = k.buffer("x64", ScalarType::F64, Access::Read);
+    let y64 = k.buffer("y64", ScalarType::F64, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    k.store(y32.at(i.clone()), math1(MathFn::Erf, x32.load(i.clone())));
+    k.store(y64.at(i.clone()), math1(MathFn::Erf, x64.load(i)));
+    let program = one_stage(k.finish(), grid(4));
+    let xs32: [f32; 4] = [-2.0, -0.5, 0.0, 1.5];
+    let xs64: [f64; 4] = [-2.0, -0.5, 0.0, 1.5];
+    let memory = Memory::new()
+        .with_buffer(
+            "x32",
+            Buffer::from_bytes(
+                ScalarType::F32,
+                xs32.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            ),
+        )
+        .with_buffer("y32", Buffer::zeroed(ScalarType::F32, 4))
+        .with_buffer(
+            "x64",
+            Buffer::from_bytes(
+                ScalarType::F64,
+                xs64.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            ),
+        )
+        .with_buffer("y64", Buffer::zeroed(ScalarType::F64, 4));
+    assert_matches_oracle(&program, &memory, &whole(&program));
+}
+
+#[test]
+fn packed_load_int_dot_and_float_from_bits_match_the_oracle() {
+    use radix_kir::build::expr::{float_from_bits, int_dot};
+    use radix_kir::ir::FloatBits;
+    use radix_kir::types::{AccessWidth, ElemType, Packed};
+    let mut k = KernelBuilder::new("packed_ops");
+    k.lane_domain();
+    let w = k.buffer(
+        "w",
+        ElemType::Packed(Packed { bits: 8, block: 32 }),
+        Access::Read,
+    );
+    let out_u = k.buffer("out_u", ScalarType::U32, Access::Write);
+    let out_i = k.buffer("out_i", ScalarType::I32, Access::Write);
+    let out_f = k.buffer("out_f", ScalarType::F32, Access::Write);
+    let i = k.bind(add(mul(expr::group_x(), expr::group_size_x()), thread_x()));
+    let off = k.bind(mul(i.clone(), lit_u32(4)));
+    let b1 = w.packed_load(off.clone(), AccessWidth::W1);
+    let b2 = w.packed_load(off.clone(), AccessWidth::W2);
+    let b4 = w.packed_load(off, AccessWidth::W4);
+    k.store(out_u.at(i.clone()), b4.clone());
+    let d1 = int_dot(b4.clone(), b4.clone(), lit_i32(7), true, true);
+    let d2 = int_dot(b4.clone(), b1.clone(), d1, true, false);
+    let d3 = int_dot(b1.clone(), b4.clone(), d2, false, true);
+    let d4 = int_dot(b1, b4, d3, false, false);
+    k.store(out_i.at(i.clone()), d4);
+    let h = float_from_bits(b2.clone(), FloatBits::Half);
+    let bf = float_from_bits(b2, FloatBits::Brain);
+    k.store(out_f.at(i), add(h, bf));
+
+    let program = one_stage(k.finish(), grid(4));
+    // 16 bytes: 4 lanes * 4 bytes, including f16 1.0 (0x3c00), -2.0 (0xc000),
+    // subnormal (0x0001), and signed/unsigned byte values.
+    let raw: Vec<u8> = vec![
+        0x00, 0x3c, 0xfe, 0x03, // lane 0
+        0x00, 0xc0, 0x80, 0x7f, // lane 1
+        0x01, 0x00, 0xff, 0x01, // lane 2
+        0x80, 0x3f, 0x10, 0x20, // lane 3
+    ];
+    let memory = Memory::new()
+        .with_buffer("w", Buffer::from_bytes(ScalarType::U8, raw))
+        .with_buffer("out_u", Buffer::zeroed(ScalarType::U32, 4))
+        .with_buffer("out_i", Buffer::zeroed(ScalarType::I32, 4))
+        .with_buffer("out_f", Buffer::zeroed(ScalarType::F32, 4));
+    assert_matches_oracle(&program, &memory, &whole(&program));
 }

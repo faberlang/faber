@@ -130,9 +130,15 @@ impl Lane<'_, '_> {
                 }
                 Ok(Val::scalar(elem, acc))
             }
-            Expr::PackedLoad { .. } => Err(unsupported("packed loads")),
-            Expr::IntDot { .. } => Err(unsupported("integer dot")),
-            Expr::FloatFromBits { .. } => Err(unsupported("float from bits")),
+            Expr::PackedLoad { from, width } => self.packed_load(from, *width),
+            Expr::IntDot {
+                a,
+                b,
+                acc,
+                a_signed,
+                b_signed,
+            } => self.int_dot((a, b, acc), (*a_signed, *b_signed)),
+            Expr::FloatFromBits { bits, format } => self.float_from_bits(bits, *format),
             Expr::Bitcast { value, to } => {
                 let value = self.expr(value)?;
                 self.bitcast(&value, *to)
