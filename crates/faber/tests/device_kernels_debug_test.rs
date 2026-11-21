@@ -2,12 +2,9 @@
 #![cfg(all(feature = "run", feature = "device", feature = "device-runtime"))]
 use std::process::Command;
 
-fn inspect(path: &std::path::Path, diff: bool) -> std::process::Output {
+fn inspect(path: &std::path::Path) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_faber"));
     command.args(["debug", "device-kernels"]).arg(path);
-    if diff {
-        command.arg("--diff");
-    }
     command.output().expect("inspect process")
 }
 
@@ -16,7 +13,7 @@ fn source_without_kernels_is_reported_without_running_main() {
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("main.fab");
     std::fs::write(&file, "main { print 12345 }\n").unwrap();
-    let result = inspect(&file, false);
+    let result = inspect(&file);
     assert!(
         result.status.success(),
         "{}",
@@ -29,7 +26,7 @@ fn source_without_kernels_is_reported_without_running_main() {
 }
 
 #[test]
-fn every_target_and_legacy_launch_is_visible_and_migration_gaps_are_named() {
+fn every_target_and_kir_launch_is_visible() {
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("main.fab");
     std::fs::write(
@@ -49,7 +46,7 @@ main {
 "#,
     )
     .unwrap();
-    let result = inspect(&file, false);
+    let result = inspect(&file);
     assert!(
         result.status.success(),
         "{}",
@@ -59,29 +56,17 @@ main {
     for target in radix_kir::Target::builtins() {
         assert!(text.contains(&format!("target {}\n", target.id)), "{text}");
     }
-    assert!(text.contains("KIR refused"), "{text}");
-    assert!(
-        text.contains("lane kernel` is not lowered to KIR yet"),
-        "{text}"
-    );
+    assert!(text.contains("program k0 target="), "{text}");
     assert!(text.contains("launch "), "{text}");
     assert!(text.contains("workgroup=["), "{text}");
     #[cfg(feature = "mir-metal")]
     assert!(text.contains("kernel void"), "{text}");
-    let repeated = inspect(&file, false);
+    let repeated = inspect(&file);
     assert_eq!(
         text,
         String::from_utf8(repeated.stdout).unwrap(),
         "stable output"
     );
-    let diff = inspect(&file, true);
-    assert!(diff.status.success());
-    let diff = String::from_utf8(diff.stdout).unwrap();
-    assert!(
-        diff.contains("--- metal/legacy\n+++ metal/kir\n@@"),
-        "{diff}"
-    );
-    assert!(diff.contains("+KIR refused"), "{diff}");
 }
 
 /// Row kernels lower through the constructor's own emitted body and
@@ -93,7 +78,7 @@ fn row_kernels_lower_to_kir_classes_that_print_on_every_gpu_target() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
         "../../corpus/behavior/row-norm-literal-shape/rms-layer-softmax-at-literal-shapes/main.fab",
     );
-    let result = inspect(&path, false);
+    let result = inspect(&path);
     assert!(
         result.status.success(),
         "{}",
