@@ -19,8 +19,6 @@
 //! descriptions without allocating GPU resources. Callers own validation, target classification,
 //! and assertions about launch or binding behavior; ABI descriptions alone do not validate a body.
 
-#[cfg(feature = "mir-metal")]
-use crate::MetalTextOutput;
 #[cfg(feature = "mir-wgsl")]
 use crate::WgslTextOutput;
 use crate::codegen::Target;
@@ -67,17 +65,10 @@ pub fn diagnostic_facts_message(diagnostics: &[Diagnostic]) -> String {
 /// emitted entry, though analysis/qualification may evaluate build-time constants.
 #[must_use]
 pub fn compile_target_result(target: Target, name: &str, source: &str) -> CompileResult {
-    // The production driver retires the Metal text lane (a launch goes only
-    // through KIR); the tests of the old emitter read its text through the
-    // lane's test-support helper.
-    #[cfg(feature = "mir-metal")]
-    if target == Target::MirMetal {
-        return crate::driver::metal_text_probe::compile_metal_text_probe(&test_session_la(target), name, source);
-    }
     compile(&test_session_la(target), name, source, ModuleCompileRequest::default())
 }
 
-/// Compile source and extract matching WGSL, Metal, WAT, or LLVM text when enabled.
+/// Compile source and extract matching WGSL, WAT, or LLVM text when enabled.
 ///
 /// Uses the same session and source-name contract as `compile_target_result`. The output
 /// variant, not `CompileResult::success`, decides extraction; diagnostics accompanying matching
@@ -138,47 +129,6 @@ pub fn compile_wgsl_text(source: &str) -> Result<String, String> {
     compile_wgsl_text_output(source).map(|output| output.code)
 }
 
-/// Compile as `metal.fab` in a Latin-reader session and retain Metal code and reflection.
-///
-/// # Errors
-///
-/// Returns joined diagnostic facts if matching output is missing; this can be an empty string.
-#[cfg(feature = "mir-metal")]
-pub fn compile_metal_text_output(source: &str) -> Result<MetalTextOutput, String> {
-    compile_target_typed_output(Target::MirMetal, "metal.fab", source)
-}
-
-/// Compile as `metal.fab` with Latin reader policy and safe-kernel instrumentation enabled.
-///
-/// # Errors
-///
-/// Returns diagnostic facts when compilation does not produce Metal text output, possibly empty.
-#[cfg(feature = "mir-metal")]
-pub fn compile_metal_text_output_with_safe_kernels(source: &str) -> Result<MetalTextOutput, String> {
-    let session = crate::driver::Session::new(
-        crate::driver::Config::default()
-            .with_target(Target::MirMetal)
-            .with_dev_locale_root()
-            .with_latin_locale()
-            .with_safe_kernels(),
-    );
-    let result = crate::driver::metal_text_probe::compile_metal_text_probe(&session, "metal.fab", source);
-    match MetalTextOutput::from_output(result.output) {
-        Some(output) => Ok(output),
-        None => Err(diagnostic_facts_message(&result.diagnostics)),
-    }
-}
-
-/// Compile as `metal.fab` and keep only the Metal code, discarding reflection.
-///
-/// # Errors
-///
-/// Returns joined diagnostic facts if matching output is missing; this can be an empty string.
-#[cfg(feature = "mir-metal")]
-pub fn compile_metal_text(source: &str) -> Result<String, String> {
-    compile_metal_text_output(source).map(|output| output.code)
-}
-
 /// Compile as `llvm.fab` in a Latin-reader session and require LLVM text output.
 ///
 /// # Panics
@@ -213,7 +163,7 @@ pub fn compile_wasm_text_error(source: &str) -> String {
 /// A wrong or missing variant is an error even when there are no diagnostic facts to report.
 /// Like text-only extraction, this deliberately does not call `CompileResult::success`; callers
 /// that need a diagnostic-free compile must use `compile_target_result` and assert it separately.
-#[cfg(any(feature = "mir-wgsl", feature = "mir-metal"))]
+#[cfg(feature = "mir-wgsl")]
 fn compile_target_typed_output<T>(target: Target, name: &str, source: &str) -> Result<T, String>
 where
     T: TargetTextOutput,
@@ -230,8 +180,6 @@ fn target_code(target: Target, output: Option<Output>) -> Option<String> {
     match (target, output?) {
         #[cfg(feature = "mir-wgsl")]
         (Target::MirWgsl, Output::WgslText(output)) => Some(output.code),
-        #[cfg(feature = "mir-metal")]
-        (Target::MirMetal, Output::MetalText(output)) => Some(output.code),
         #[cfg(feature = "mir-wasm")]
         (Target::MirWasm, Output::WasmText(output)) => Some(output.code),
         #[cfg(feature = "mir-llvm")]
@@ -244,7 +192,7 @@ fn target_code(target: Target, output: Option<Output>) -> Option<String> {
 ///
 /// Implementations only unwrap an output carrier; they neither require present reflection nor
 /// check its consistency with the emitted source.
-#[cfg(any(feature = "mir-wgsl", feature = "mir-metal"))]
+#[cfg(feature = "mir-wgsl")]
 trait TargetTextOutput: Sized {
     /// Consume the matching variant; `None` denotes absent output or a different output family.
     fn from_output(output: Option<Output>) -> Option<Self>;
@@ -255,16 +203,6 @@ impl TargetTextOutput for WgslTextOutput {
     fn from_output(output: Option<Output>) -> Option<Self> {
         match output? {
             Output::WgslText(output) => Some(output),
-            _ => None,
-        }
-    }
-}
-
-#[cfg(feature = "mir-metal")]
-impl TargetTextOutput for MetalTextOutput {
-    fn from_output(output: Option<Output>) -> Option<Self> {
-        match output? {
-            Output::MetalText(output) => Some(output),
             _ => None,
         }
     }

@@ -43,8 +43,6 @@ mod basic_text;
 mod coverage;
 #[cfg(feature = "mir-llvm")]
 mod llvm_text;
-#[cfg(feature = "mir-metal")]
-mod metal_text;
 #[cfg(feature = "interpreter")]
 mod runner;
 #[cfg(feature = "mir-sexp")]
@@ -93,16 +91,9 @@ mod fault_sites_test;
 #[cfg(test)]
 #[path = "index_proof_test.rs"]
 mod index_proof_test;
-#[cfg(all(test, feature = "mir-metal"))]
-#[path = "shift_view_test.rs"]
-mod shift_view_test;
 #[cfg(test)]
 #[path = "word_route_test.rs"]
 mod word_route_test;
-
-#[cfg(all(test, feature = "mir-metal"))]
-#[path = "bits_reinterpretation_metal_test.rs"]
-mod bits_reinterpretation_metal_test;
 
 #[cfg(test)]
 #[path = "kernel_get_set_test.rs"]
@@ -179,12 +170,6 @@ pub use lower::{
     instantiate_merged_generic_calls, instantiate_merged_generic_calls_with_devices,
     instantiate_merged_generic_calls_with_devices_and_metadata,
     instantiate_merged_generic_calls_with_tensor_edge_policy, lower_analyzed_unit,
-};
-/// Metal shader source/reflection and launch-fill APIs exposed by the feature-gated adapter.
-#[cfg(feature = "mir-metal")]
-pub use metal_text::{
-    MirMetalTextProbeError, MirMetalTextProbeOutput, apply_metal_gemv_fill, emit_metal_text_probe_with_device_roles,
-    emit_metal_text_probe_with_reflection_and_device_roles,
 };
 /// Host boundary ABI validation and prepared-region carriers owned by `radix_mir::boundary_abi`.
 pub use radix_mir::boundary_abi::{
@@ -382,9 +367,6 @@ mod constant_fold_agreement_tests;
 #[cfg(test)]
 #[path = "copy_duplicate_test.rs"]
 mod copy_duplicate_tests;
-#[cfg(all(test, target_os = "macos", feature = "mir-metal"))]
-#[path = "copy_into_device_test.rs"]
-mod copy_into_device_tests;
 #[cfg(test)]
 #[path = "decimal_projection_compare_test.rs"]
 mod decimal_projection_compare_tests;

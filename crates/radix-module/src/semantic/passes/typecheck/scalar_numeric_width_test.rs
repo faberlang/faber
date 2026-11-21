@@ -78,10 +78,10 @@ functio add(modulus<u32> x, modulus<u32> y) → modulus<u32> {
     }
 }
 
-#[cfg(all(feature = "mir-metal", feature = "mir-wgsl"))]
+#[cfg(feature = "mir-wgsl")]
 #[test]
-fn metal_and_wgsl_emit_u32_modular_word_kernels() {
-    // K15 implements the 32-bit modular word on both device leaves, so the
+fn wgsl_emits_u32_modular_word_kernels() {
+    // K15 implements the 32-bit modular word on the device leaves, so the
     // old modular-word rejection no longer applies to `modulus<u32>`.
     let source = r"
 @ nucleum
@@ -90,14 +90,12 @@ functio wordAdd(modulus<u32> value) → modulus<u32> {
     redde value + 1
 }
 ";
-    for target in [Target::MirMetal, Target::MirWgsl] {
-        let result = test_support::compile_for_target_and_get_result_la(source, target);
-        assert!(
-            result.success(),
-            "{target:?} modulus<u32> kernel diagnostics: {:?}",
-            result.diagnostics
-        );
-    }
+    let result = test_support::compile_for_target_and_get_result_la(source, Target::MirWgsl);
+    assert!(
+        result.success(),
+        "WGSL modulus<u32> kernel diagnostics: {:?}",
+        result.diagnostics
+    );
 }
 
 #[cfg(all(feature = "hir-go", feature = "mir-llvm", feature = "mir-wasm"))]
@@ -122,25 +120,21 @@ fn go_wasm_and_llvm_accept_every_modular_width() {
     }
 }
 
-#[cfg(all(feature = "mir-metal", feature = "mir-wgsl"))]
+#[cfg(feature = "mir-wgsl")]
 #[test]
-fn metal_and_wgsl_reject_unimplemented_modular_widths_with_stable_issue() {
+fn wgsl_rejects_unimplemented_modular_widths_with_stable_issue() {
     // After the kernel-profile widening (need, 2026-10-16), the
     // sub-32-bit modular words (modulus<u8>/modulus<u16>, Wrapping policy)
     // are gate-admitted on the device leaves and fail later at the emitter
     // carrier seam. Ruling 2026-10-28 admits u64 at check as well: it is a
-    // per-target capability fact: WGSL refuses it by name in its requirement
-    // row, and Metal's emitter refuses the wide scalar layout (never a check
-    // diagnostic).
+    // per-target capability fact, and WGSL refuses it by name in its
+    // requirement row (never a check diagnostic).
     const WIDTHS: [&str; 1] = ["u64"];
     for width in WIDTHS {
         let source = format!(
             "@ nucleum\n@ publica\nfunctio wordAdd(modulus<{width}> value) → modulus<{width}> {{\n    redde value + 1\n}}\n"
         );
-        for (target, issue) in [
-            (Target::MirMetal, "mir_metal_text_unsupported"),
-            (Target::MirWgsl, "kernel_target_requirements_not_met"),
-        ] {
+        for (target, issue) in [(Target::MirWgsl, "kernel_target_requirements_not_met")] {
             let result = test_support::compile_for_target_and_get_result_la(&source, target);
             assert!(!result.success(), "{target:?} unexpectedly accepted a modulus<{width}> kernel");
             assert!(

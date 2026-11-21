@@ -1,18 +1,17 @@
 //! DDCP4-U4 shared conformance fixture (gate bullets 1/3/4/5): ONE canonical
-//! [`radix_mir::DeviceProgram`] drives BOTH leaf emitters —
-//! `emit_metal_device_artifact` and `emit_cuda_device_artifact` — and the
-//! fixture proves:
+//! [`radix_mir::DeviceProgram`] drives the CUDA leaf emitter
+//! (`emit_cuda_device_artifact`) and the fixture proves:
 //!
-//! (a) same kernel/companion set (same program identity domain), distinct
-//!     backend blobs, correct `content_sha256`/`packet_sha256` per backend;
+//! (a) the kernel/companion set of the program identity domain and the
+//!     backend's `content_sha256`/`packet_sha256`;
 //! (b) every entrypoint/resource-layout fact a materializer needs is present
-//!     in the typed artifacts — never recovered from emitted text;
+//!     in the typed artifact — never recovered from emitted text;
 //! (c) artifact validation is distinct from physical execution evidence
 //!     (evidence tiers T1–T2; the runpod lane is the physical CUDA evidence
 //!     owner — see `evidence/ddcp4/`);
-//! (d) no shared helper hides vendor semantics — each leaf keeps its own
+//! (d) no shared helper hides vendor semantics — the leaf keeps its own
 //!     materializer; the only shared surface is the canonical `DeviceProgram`
-//!     + packet contract, exercised here as separate `emit_*` calls;
+//!     + packet contract;
 //! (e) the leaf reflection content folds into `FmirArtifactReflection`
 //!     (v1 shape — no ratchet bump, the content does not extend the shape)
 //!     and round-trips through the packet with `packet_sha256` re-verified.
@@ -36,7 +35,6 @@ use radix_mir_fmir::{
     FmirDeviceSymbol, MaterializationStage, sha256_digest,
 };
 use radix_mir_llvm::emit_cuda_device_artifact;
-use radix_mir_metal::emit_metal_device_artifact;
 use radix_types::{IndexExpr, NumericWidth, Primitive, Type, TypeTable};
 
 fn test_span() -> radix_lexer::Span {
@@ -244,30 +242,21 @@ fn packet_from_leaf_artifact(
 }
 
 #[test]
-fn one_canonical_program_emits_both_backends_with_typed_facts() {
+fn one_canonical_program_emits_the_cuda_backend_with_typed_facts() {
     let mut types = TypeTable::new();
     let (device_program, validated, interner) = canonical_program(&mut types);
 
-    // (a)+(d) — each leaf keeps its own materializer: two separate emit calls
-    // over the SAME canonical program identity.
-    let metal = emit_metal_device_artifact(&device_program, &validated, &interner)
-        .expect("metal leaf emits the shared program");
+    // (a)+(d) — the leaf keeps its own materializer over the canonical program
+    // identity.
     let cuda = emit_cuda_device_artifact(&device_program, &validated, &interner, "sm_120")
         .expect("cuda leaf emits the shared program");
 
-    // (a) same kernel/companion set (same program identity domain).
-    assert_eq!(metal.entrypoints.len(), 1, "metal entrypoint map");
+    // (a) the kernel identity map of the program identity domain.
     assert_eq!(cuda.kernels.len(), 1, "cuda kernel identity map");
-    assert_eq!(metal.entrypoints[0].entry, "addita");
     assert_eq!(cuda.kernels[0].entry, "addita");
-    assert_eq!(metal.reflection.kernels.len(), 1);
     assert_eq!(cuda.reflection.kernels.len(), 1);
 
-    // Distinct backend blobs.
-    assert_ne!(metal.source, cuda.source, "backend blobs must be distinct");
-
-    // Correct content digests per backend (each over its own canonical bytes).
-    assert_eq!(metal.content_sha256, sha256_digest(metal.source.as_bytes()));
+    // Correct content digest over the canonical bytes.
     assert_eq!(cuda.content_sha256, sha256_digest(cuda.source.as_bytes()));
 
     // (b) typed entrypoint/resource-layout/target facts present — the
@@ -275,22 +264,12 @@ fn one_canonical_program_emits_both_backends_with_typed_facts() {
     // emitted text. The typed entry→symbol map is cross-checked against the
     // emitted module (the probe cross-check pattern — the map itself comes
     // from the typed kernel units + signature, never a reparse).
-    assert_eq!(metal.entrypoints[0].entry, "addita");
-    assert!(
-        metal
-            .source
-            .contains(&format!("kernel void {}(", metal.entrypoints[0].symbol)),
-        "the typed metal entrypoint symbol must be declared in the MSL module:\n{}",
-        metal.source
-    );
     assert_eq!(cuda.kernels[0].entry, "addita");
     assert!(
         cuda.source.contains(&cuda.kernels[0].symbol),
         "the typed cuda entrypoint symbol must be declared in the NVVM module:\n{}",
         cuda.source
     );
-    assert_eq!(metal.target.id, "macos-arm64");
-    assert_eq!(metal.target.required_features, ["metal", "macos-arm64"]);
     assert_eq!(cuda.target.id, "sm_120");
     assert_eq!(cuda.target.required_features, ["cuda", "sm_80", "sm_120"]);
     assert_eq!(cuda.resources.len(), 1, "typed resource-layout facts");
@@ -298,26 +277,12 @@ fn one_canonical_program_emits_both_backends_with_typed_facts() {
 
     // (e) reflection-carrier content: fold the leaf reflection into the FMIR
     // carrier (v2 shape: the typed function id, G-06).
-    let metal_reflection = FmirArtifactReflection::from_mir_reflection(&metal.reflection);
     let cuda_reflection = FmirArtifactReflection::from_mir_reflection(&cuda.reflection);
-    assert_eq!(metal_reflection.v, ARTIFACT_REFLECTION_VERSION);
     assert_eq!(cuda_reflection.v, ARTIFACT_REFLECTION_VERSION);
-    assert_eq!(metal_reflection.kernels[0].entry_name, "addita");
-    assert_eq!(
-        metal_reflection.kernels[0].function,
-        metal.reflection.kernels[0].function.0
-    );
     assert_eq!(cuda_reflection.kernels[0].entry_name, "addita");
     assert_eq!(
         cuda_reflection.kernels[0].function,
         cuda.reflection.kernels[0].function.0
-    );
-    assert!(
-        metal_reflection.kernels[0]
-            .resources
-            .iter()
-            .any(|r| r.binding == 0),
-        "metal carrier must carry the typed resource bindings"
     );
     assert!(
         cuda_reflection.kernels[0]
@@ -327,16 +292,8 @@ fn one_canonical_program_emits_both_backends_with_typed_facts() {
         "cuda carrier must carry the typed resource bindings"
     );
 
-    // Packet digests per backend over each backend's own canonical bytes, and
-    // the reflection fold changes the packet identity (re-verified).
-    let metal_packet = packet_from_leaf_artifact(
-        FmirDeviceBackend::Metal,
-        DeviceArtifactFormat::Msl,
-        metal.target.clone(),
-        metal.source.as_bytes().to_vec(),
-        metal.entrypoints.clone(),
-        metal_reflection.clone(),
-    );
+    // Packet digests over the backend's own canonical bytes, and the
+    // reflection fold changes the packet identity (re-verified).
     let cuda_packet = packet_from_leaf_artifact(
         FmirDeviceBackend::Cuda,
         DeviceArtifactFormat::Ptx,
@@ -352,27 +309,20 @@ fn one_canonical_program_emits_both_backends_with_typed_facts() {
         cuda_reflection.clone(),
     );
     assert_eq!(
-        metal_packet.compute_content_sha256(),
-        sha256_digest(metal.source.as_bytes())
-    );
-    assert_eq!(
         cuda_packet.compute_content_sha256(),
         sha256_digest(cuda.source.as_bytes())
     );
-    let metal_reverified = metal_packet.compute_packet_sha256();
     let cuda_reverified = cuda_packet.compute_packet_sha256();
-    assert_eq!(metal_packet.packet_sha256, metal_reverified);
     assert_eq!(cuda_packet.packet_sha256, cuda_reverified);
-    assert_ne!(metal_packet.packet_sha256, cuda_packet.packet_sha256);
 
     // A carried `None` reflection folds nothing — the DDCP2 identity is
     // preserved for reflection-less packets (the reflection fold is a real
     // identity input, re-verified by the same-boundary contract).
     let mut without = FmirDeviceArtifact {
         reflection: None,
-        ..metal_packet.clone()
+        ..cuda_packet.clone()
     };
     without.content_sha256 = without.compute_content_sha256();
     without.packet_sha256 = without.compute_packet_sha256();
-    assert_ne!(without.packet_sha256, metal_packet.packet_sha256);
+    assert_ne!(without.packet_sha256, cuda_packet.packet_sha256);
 }
