@@ -261,7 +261,7 @@ Short form of the "Numeric model" in `grammar/EBNF.md`:
   reduction reordering are allowed at the default tier (`--deterministic` pins both), and results
   are judged within the tolerance policy. A kernel result can differ from the host result for the
   same expression in the last bits: test it with a tolerance, not a byte-exact expected output.
-  Host `f32` widening is not built yet (host `f32` still rounds per operation).
+  Host `f32` widening is built: a chain of two or more `f32` operations computes in `f64` and rounds once at the store (`corpus/behavior/host-float-round-once`); a single operation is unchanged.
 
 ```fab
 main {
