@@ -364,7 +364,7 @@ fn run_clif_jit_on_device_with(
         |lowered, validated, exit_code, _host, preparation_timing| {
             let prepare_ns = wall_nanoseconds(prepare_started);
             if !crate::package::mir::lowered_declares_kernels(lowered)
-                || !has_reachable_kernels(validated)
+                || !has_reachable_kernels(validated, lowered)
             {
                 if matches!(
                     &route,
@@ -868,14 +868,27 @@ fn constant_status_refusal(
 
 /// Uncalled compute declarations need neither a session nor a native executor. Use the same
 /// conservative static call edges as host capability checking, including function constants.
-fn has_reachable_kernels(validated: &radix_mir::ValidatedMir<'_>) -> bool {
+///
+/// A unit with no entry has no call edges to follow: a kernel there is reachable only as a
+/// device candidate, one the metadata admits as a public entry. A library whose kernels are all
+/// private helpers has nothing for a device to launch.
+fn has_reachable_kernels(
+    validated: &radix_mir::ValidatedMir<'_>,
+    lowered: &radix::module::mir::LoweredMirUnit<'_>,
+) -> bool {
     let Some(interner) = validated.validation().interner.as_interner() else {
         return true;
     };
     let types = validated.validation().types.as_table();
     let names = radix_mir::names::MirNames::new(validated.program(), types, interner);
     let Some(entry) = names.explicit_entry_function() else {
-        return true;
+        return validated.program().functions.iter().any(|function| {
+            function.shader_stage == Some(radix_mir::MirKernelShaderStage::Compute)
+                && lowered
+                    .device_function_metadata
+                    .get(&function.id)
+                    .is_some_and(|row| row.entry_role() == Some(radix_mir::MirDeviceRole::Kernel))
+        });
     };
     let reachable = radix_mir_clif::capability::reachable_from(validated.program(), Some(entry.id));
     validated.program().functions.iter().any(|function| {
