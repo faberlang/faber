@@ -1655,6 +1655,15 @@ fn runtime_transformer_function(
     const_args: Vec<MirOperand>,
 ) -> MirFunction {
     let r2 = runtime_rank2_tensor_ty(types, 0);
+    runtime_transformer_function_over(r2, op, const_args)
+}
+
+/// [`runtime_transformer_function`] over the tensor type `r2` of any shape and element.
+fn runtime_transformer_function_over(
+    r2: MirType,
+    op: MirCollectionOp,
+    const_args: Vec<MirOperand>,
+) -> MirFunction {
     let span = test_span();
     let mut args = vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))];
     args.extend(const_args);
@@ -1756,9 +1765,32 @@ fn transformer_signature(input_count: u64, output_count: u64) -> MirKernelSignat
 /// A runtime-shaped row-op signature; the output's source local names the
 /// statement destination for the `RowMapped` eligibility proof.
 fn runtime_transformer_signature() -> MirKernelSignature {
+    runtime_transformer_signature_over(&[0, 1])
+}
+
+/// [`runtime_transformer_signature`] carrying a `TensorAxisExtent` resource of the input at each
+/// of `axes`: the launch-bound axes, which are the only axes the signature binds.
+fn runtime_transformer_signature_over(axes: &[u32]) -> MirKernelSignature {
     let mut signature =
         transformer_signature(RUNTIME_SHAPED_ELEMENT_COUNT, RUNTIME_SHAPED_ELEMENT_COUNT);
     signature.output.source_local = Some(MirLocalId(1));
+    for (offset, axis) in axes.iter().enumerate() {
+        signature.extra_inputs.push(MirKernelResource {
+            group: 0,
+            binding: 10 + u32::try_from(offset).unwrap(),
+            kind: MirKernelResourceKind::TensorAxisExtent {
+                tensor_binding: 0,
+                axis: *axis,
+            },
+            role: MirKernelResourceRole::Input,
+            access: MirKernelResourceAccess::Read,
+            element_ty: signature.input.element_ty,
+            element_count: 1,
+            source_local: None,
+            source_name: None,
+            reduced_projection: None,
+        });
+    }
     signature
 }
 
@@ -1798,7 +1830,8 @@ fn rowop_runtime_extents_resolve_runtime_plans() {
             plan,
             CollectionKernelPlan::RowSoftmax(RowSoftmaxPlan {
                 dims: RowOpDims::Runtime {
-                    class: RowOpClass::Generic1D
+                    class: RowOpClass::Generic1D,
+                    ..
                 },
                 batched: None,
                 ..
@@ -1819,7 +1852,8 @@ fn rowop_runtime_extents_resolve_runtime_plans() {
         plan,
         CollectionKernelPlan::RowSoftmax(RowSoftmaxPlan {
             dims: RowOpDims::Runtime {
-                class: RowOpClass::RowMapped
+                class: RowOpClass::RowMapped,
+                ..
             },
             batched: None,
             ..
@@ -1944,7 +1978,7 @@ fn rowop_runtime_rank3_softmax_folds_leading_axes_into_rows() {
     };
     call.return_ty = rank3;
 
-    let signature = runtime_transformer_signature();
+    let signature = runtime_transformer_signature_over(&[0, 1, 2]);
     let validation = MirValidationContext::new(&types);
     // The run-time body reads the last axis as the width and every axis for the
     // element count, so the leading axes fold into rows: the plan is the run-time
@@ -1962,6 +1996,11 @@ fn rowop_runtime_rank3_softmax_folds_leading_axes_into_rows() {
     assert!(
         matches!(softmax.dims, RowOpDims::Runtime { .. }),
         "{plan:?}"
+    );
+    assert_eq!(
+        softmax.dims.shape(),
+        RowShape::all_runtime(3).as_ref(),
+        "the plan states its rank and that every axis is launch-bound"
     );
     assert_eq!(softmax.axis, 2);
     assert!(softmax.batched.is_none());
@@ -2273,7 +2312,7 @@ fn layer_norm_dynamic_epsilon_resolves_dynamic_plan() {
     let CollectionKernelPlan::LayerNormalization(dynamic) = dynamic else {
         panic!("layer norm must resolve a layer-normalization plan");
     };
-    assert_eq!(dynamic.epsilon_bits, 0);
+    assert_eq!(dynamic.epsilon, PlanEpsilon::Dynamic);
 
     let literal = CollectionKernelPlan::from_transformer_op(
         &transformer_signature(16, 16),
@@ -2285,7 +2324,7 @@ fn layer_norm_dynamic_epsilon_resolves_dynamic_plan() {
     let CollectionKernelPlan::LayerNormalization(literal) = literal else {
         panic!("layer norm must resolve a layer-normalization plan");
     };
-    assert_eq!(literal.epsilon_bits, 1e-5_f32.to_bits());
+    assert_eq!(literal.epsilon, PlanEpsilon::F32(1e-5_f32.to_bits()));
 }
 
 #[test]
@@ -2570,7 +2609,7 @@ fn transformer_plans_validate() {
     CollectionKernelPlan::LayerNormalization(LayerNormalizationPlan {
         dims: RowOpDims::Literal { rows: 1, width: 1 },
         axis: 1,
-        epsilon_bits: 0,
+        epsilon: PlanEpsilon::Dynamic,
     })
     .validate()
     .expect("layer-normalization plan validates");
@@ -4558,9 +4597,11 @@ fn rowop_dims_literal_and_runtime_are_distinct() {
     let literal = RowOpDims::Literal { rows: 2, width: 5 };
     let generic = RowOpDims::Runtime {
         class: RowOpClass::Generic1D,
+        shape: crate::kernel_plan::RowShape::all_runtime(2).unwrap(),
     };
     let mapped = RowOpDims::Runtime {
         class: RowOpClass::RowMapped,
+        shape: crate::kernel_plan::RowShape::all_runtime(2).unwrap(),
     };
     assert_ne!(literal, generic);
     assert_ne!(generic, mapped);
@@ -4571,4 +4612,244 @@ fn rowop_dims_literal_and_runtime_are_distinct() {
     assert_eq!(literal, literal_copy);
     assert_eq!(generic, generic_copy);
     assert_eq!(mapped, mapped_copy);
+}
+
+/// A tensor type over `element` whose axes are literals (`Some`) or launch-bound
+/// function-parameter axes (`None`), in axis order.
+fn mixed_tensor_ty(types: &mut TypeTable, element: MirType, dims: &[Option<u64>]) -> MirType {
+    let axes = dims
+        .iter()
+        .enumerate()
+        .map(|(axis, dim)| match dim {
+            Some(value) => types.intern_index(IndexExpr::Literal(*value)),
+            None => types.intern_index(IndexExpr::Runtime(
+                RuntimeExtentId::FunctionParameterAxis {
+                    parameter: 0,
+                    axis: u32::try_from(axis).unwrap(),
+                },
+            )),
+        })
+        .collect();
+    let shape = types.intern_index(IndexExpr::Tuple(axes));
+    MirType::semantic(types.intern(Type::Tensor(element.semantic_id(), shape)))
+}
+
+fn f64_ty(types: &mut TypeTable) -> MirType {
+    MirType::semantic(types.sized_numeric(Primitive::Fractus, NumericWidth::F64))
+}
+
+/// The plan of one row operation `op` over a tensor of `element` and `dims`, whose signature binds
+/// an extent for each axis in `bound`.
+fn row_plan_over(
+    types: &mut TypeTable,
+    element: MirType,
+    dims: &[Option<u64>],
+    bound: &[u32],
+    op: MirCollectionOp,
+    const_args: Vec<MirOperand>,
+) -> Option<CollectionKernelPlan> {
+    let ty = mixed_tensor_ty(types, element, dims);
+    let function = runtime_transformer_function_over(ty, op, const_args);
+    let signature = runtime_transformer_signature_over(bound);
+    let validation = MirValidationContext::new(types);
+    CollectionKernelPlan::from_transformer_op(&signature, &function, &validation, op)
+}
+
+fn causal_plan_over(
+    dims: &[Option<u64>],
+    bound: &[u32],
+) -> Option<CausalMaskedSoftmaxPlan> {
+    let mut types = TypeTable::new();
+    let element = f32_ty(&mut types);
+    match row_plan_over(
+        &mut types,
+        element,
+        dims,
+        bound,
+        MirCollectionOp::TensorCausalMaskedSoftmax,
+        vec![],
+    )? {
+        CollectionKernelPlan::CausalMaskedSoftmax(plan) => Some(plan),
+        other => panic!("a causal softmax resolved {other:?}"),
+    }
+}
+
+/// A causal softmax over a shape with literal and run-time axes carries every axis: the rank and
+/// which axes are launch-bound, so the shapes `[4, T, 64]` and `[T, 64]`, whose signatures each bind
+/// one extent, stay distinct.
+#[test]
+fn causal_softmax_over_a_partly_literal_shape_states_each_axis() {
+    use PlanDim::{Literal, Runtime};
+    let shape = |plan: &CausalMaskedSoftmaxPlan| plan.dims.shape().copied().expect("run-time");
+    let heads = causal_plan_over(&[Some(4), None, Some(64)], &[1]).expect("[4, T, 64] resolves");
+    assert_eq!(shape(&heads).axes(), [Literal(4), Runtime, Literal(64)]);
+    assert_eq!((heads.rows, heads.cols), (0, 64));
+    let matrix = causal_plan_over(&[None, Some(64)], &[0]).expect("[T, 64] resolves");
+    assert_eq!(shape(&matrix).axes(), [Runtime, Literal(64)]);
+    assert_eq!((matrix.rows, matrix.cols), (0, 64));
+    let square = causal_plan_over(&[Some(4), None, None], &[1, 2]).expect("[4, T, T] resolves");
+    assert_eq!(shape(&square).axes(), [Literal(4), Runtime, Runtime]);
+    let leading = causal_plan_over(&[None, Some(4), None], &[0, 2]).expect("[T, 4, T] resolves");
+    assert_eq!(shape(&leading).axes(), [Runtime, Literal(4), Runtime]);
+    assert_eq!(leading.dims.shape().unwrap().rank(), 3);
+    assert_eq!(leading.dims.shape().unwrap().width(), Runtime);
+    let all = causal_plan_over(&[None, None], &[0, 1]).expect("[T, S] resolves");
+    assert_eq!(shape(&all).axes(), [Runtime, Runtime]);
+}
+
+/// A launch-bound axis whose extent the signature does not bind is a signature that does not
+/// describe its kernel: no plan is built over it, and an extent bound for another axis does not
+/// stand in for it.
+#[test]
+fn a_run_time_row_axis_needs_its_extent_in_the_signature() {
+    assert!(causal_plan_over(&[Some(4), None, Some(64)], &[]).is_none());
+    assert!(causal_plan_over(&[Some(4), None, Some(64)], &[0]).is_none());
+    assert!(causal_plan_over(&[None, None], &[0]).is_none());
+}
+
+/// Layer and RMS normalization and softmax over a literal-width, run-time-row shape carry the same
+/// per-axis statement.
+#[test]
+fn row_plans_over_a_run_time_row_count_and_a_literal_width_state_each_axis() {
+    use PlanDim::{Literal, Runtime};
+    let mut types = TypeTable::new();
+    let element = f32_ty(&mut types);
+    let dims = [None, Some(64)];
+    let softmax = row_plan_over(
+        &mut types,
+        element,
+        &dims,
+        &[0],
+        MirCollectionOp::TensorSoftmax,
+        vec![],
+    )
+    .expect("[R, 64] softmax resolves");
+    let CollectionKernelPlan::RowSoftmax(softmax) = softmax else {
+        panic!("expected a row softmax");
+    };
+    assert_eq!(
+        softmax.dims.shape().unwrap().axes(),
+        [Runtime, Literal(64)]
+    );
+    assert_eq!(softmax.axis, 1);
+    let layer = row_plan_over(
+        &mut types,
+        element,
+        &dims,
+        &[0],
+        MirCollectionOp::TensorLayerNorm,
+        vec![
+            MirOperand::Constant(MirConstant::Int(1)),
+            MirOperand::Constant(MirConstant::Float(1e-5)),
+        ],
+    )
+    .expect("[R, 64] layer norm resolves");
+    let CollectionKernelPlan::LayerNormalization(layer) = layer else {
+        panic!("expected a layer norm");
+    };
+    assert_eq!(layer.dims.shape().unwrap().axes(), [Runtime, Literal(64)]);
+
+    let x_ty = mixed_tensor_ty(&mut types, element, &dims);
+    let gamma_ty = rank1_tensor_ty(&mut types, 64);
+    let mut rms = runtime_transformer_function_over(
+        x_ty,
+        MirCollectionOp::TensorRmsNorm,
+        vec![
+            MirOperand::Constant(MirConstant::Int(1)),
+            MirOperand::Constant(MirConstant::Float(1e-5)),
+            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+        ],
+    );
+    rms.params.push(MirParam {
+        local: MirLocalId(1),
+        name: None,
+        ty: gamma_ty,
+        mode: MirParamMode::Owned,
+        span: test_span(),
+    });
+    rms.locals.push(MirLocal {
+        id: MirLocalId(1),
+        name: None,
+        ty: gamma_ty,
+        mutable: false,
+        span: test_span(),
+    });
+    let mut signature = runtime_transformer_signature_over(&[0]);
+    signature.extra_inputs.push(MirKernelResource {
+        group: 0,
+        binding: 2,
+        kind: MirKernelResourceKind::StorageBuffer,
+        role: MirKernelResourceRole::Input,
+        access: MirKernelResourceAccess::Read,
+        element_ty: signature.input.element_ty,
+        element_count: 64,
+        source_local: Some(MirLocalId(1)),
+        source_name: None,
+        reduced_projection: None,
+    });
+    let validation = MirValidationContext::new(&types);
+    let plan = CollectionKernelPlan::from_transformer_op(
+        &signature,
+        &rms,
+        &validation,
+        MirCollectionOp::TensorRmsNorm,
+    )
+    .expect("[R, 64] RMS norm resolves");
+    let CollectionKernelPlan::RmsNormalization(rms) = plan else {
+        panic!("expected an RMS norm");
+    };
+    assert_eq!(rms.dims.shape().unwrap().axes(), [Runtime, Literal(64)]);
+    assert_eq!(rms.width, 64);
+}
+
+fn layer_epsilon(element: fn(&mut TypeTable) -> MirType, epsilon: f64) -> Option<PlanEpsilon> {
+    let mut types = TypeTable::new();
+    let element = element(&mut types);
+    let plan = row_plan_over(
+        &mut types,
+        element,
+        &[None, Some(64)],
+        &[0],
+        MirCollectionOp::TensorLayerNorm,
+        vec![
+            MirOperand::Constant(MirConstant::Int(1)),
+            MirOperand::Constant(MirConstant::Float(epsilon)),
+        ],
+    )?;
+    let CollectionKernelPlan::LayerNormalization(plan) = plan else {
+        panic!("expected a layer norm");
+    };
+    Some(plan.epsilon)
+}
+
+/// An epsilon literal is rounded once, to the program's precision: an `f64` program keeps the
+/// literal's bits (including a value `f32` cannot hold), an `f32` program holds the `f32` rounding.
+#[test]
+fn a_literal_epsilon_is_held_at_the_programs_precision() {
+    let exact = 1e-12_f64;
+    assert_eq!(
+        layer_epsilon(f64_ty, exact),
+        Some(PlanEpsilon::F64(exact.to_bits()))
+    );
+    assert_eq!(
+        layer_epsilon(f32_ty, exact),
+        Some(PlanEpsilon::F32((exact as f32).to_bits()))
+    );
+    assert_eq!(PlanEpsilon::F64(exact.to_bits()).value(), Some(exact));
+    // The `f32` rounding widens exactly, and is not the literal.
+    assert_ne!(PlanEpsilon::F32((exact as f32).to_bits()).value(), Some(exact));
+    // A literal that `f32` flushes to zero is a value an `f64` program still holds.
+    assert_eq!(
+        layer_epsilon(f64_ty, 1e-50),
+        Some(PlanEpsilon::F64(1e-50_f64.to_bits()))
+    );
+    assert_eq!(layer_epsilon(f32_ty, 1e-50), None);
+    // A literal zero is a literal, distinct from a dynamic epsilon; a negative or non-finite one
+    // is refused.
+    assert_eq!(layer_epsilon(f32_ty, 0.0), Some(PlanEpsilon::F32(0)));
+    assert_ne!(layer_epsilon(f32_ty, 0.0), Some(PlanEpsilon::Dynamic));
+    assert_eq!(layer_epsilon(f64_ty, -1e-5), None);
+    assert_eq!(layer_epsilon(f64_ty, f64::NAN), None);
+    assert_eq!(layer_epsilon(f32_ty, 1e300), None);
+    assert_eq!(layer_epsilon(f64_ty, 1e300), Some(PlanEpsilon::F64(1e300_f64.to_bits())));
 }

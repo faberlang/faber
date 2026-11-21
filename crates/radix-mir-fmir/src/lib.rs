@@ -45,7 +45,7 @@ pub use schema::{
     WireBatchedMatMulPlan, WireBatchedRowSoftmaxPlan, WireBatchedTransposePlan, WireBindDescriptor,
     WireBinding, WireBufferIdentity, WireBufferLifetime, WireBufferRole, WireBufferVersion,
     WireCollectionKernelPlan, WireDependencyEdge, WireDeviceProgram, WireDeviceResource,
-    WireDispatchSize, WireExecutorPlan, WireInitializationPolicy, WireKernelLaunchPlan,
+    WireDispatchSize, WireEpsilon, WireExecutorPlan, WireInitializationPolicy, WireKernelLaunchPlan,
     WireKernelUnit, WireLaunchUnit, WireLibraryBind, WireLogicalSignature, WireMatMulLayout,
     WireMatMulPlan, WireMatMulSharedMemory, WireObservationCadence, WireObservationFact,
     WireOffsetBinding, WireOobPaddingPolicy, WirePlanProvenance, WireProgramLifetime, WireReduceOp,

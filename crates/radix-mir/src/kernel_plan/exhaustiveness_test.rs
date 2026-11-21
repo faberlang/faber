@@ -18,6 +18,7 @@
 //! (`distributed/validate_test.rs`), pipeline `shape_name` /
 //! [`crate::device_program_plans::RecipeKind`].
 
+use crate::kernel_plan::PlanEpsilon;
 use super::*;
 use crate::abi::{PackedStorageLayout, ReducedProjection};
 
@@ -143,7 +144,7 @@ fn dummy_rms() -> RmsNormalizationPlan {
     RmsNormalizationPlan {
         dims: RowOpDims::Literal { rows: 1, width: 1 },
         axis: 0,
-        epsilon_bits: 1,
+        epsilon: PlanEpsilon::F32(1),
         width: 1,
     }
 }
@@ -227,7 +228,7 @@ fn representative_plans() -> [CollectionKernelPlan; KNOWN_VARIANTS.len()] {
         CollectionKernelPlan::LayerNormalization(LayerNormalizationPlan {
             dims: RowOpDims::Literal { rows: 1, width: 1 },
             axis: 0,
-            epsilon_bits: 0,
+            epsilon: PlanEpsilon::Dynamic,
         }),
         CollectionKernelPlan::Gather(dummy_gather()),
         CollectionKernelPlan::RmsNormalization(dummy_rms()),

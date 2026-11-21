@@ -190,11 +190,16 @@ pub const ARTIFACT_ABI_VERSION: u32 = 8;
 /// (selection predicate, stages with launch, bindings and split facts, extent
 /// map, scratch), one ordered class list per target. A stale wire-15 consumer
 /// has no `kir` field and cannot read one.
+/// The current clean break is `16 → 17` (epsilon precision): an RMS-norm plan
+/// carries its epsilon as a [`WireEpsilon`] — dynamic, or a literal at the
+/// program's precision (`f32` or `f64` bits) — in place of `f32` bits with
+/// zero standing for dynamic. A stale wire-16 consumer reads `epsilon_bits`
+/// and cannot read the new field.
 /// Admitted independently of the outer image version:
 /// `admit_device_section` rejects a mismatched nested version before any
 /// field-level interpretation, with a focused diagnostic
 /// ([`UnsupportedDeviceProgramVersion`](crate::error::FmirImageError::DeviceProgramVersionMismatch)).
-pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 16;
+pub const WIRE_DEVICE_PROGRAM_VERSION: u32 = 17;
 
 /// The version ratchet of the optional distributed execution section. The
 /// section carries its own nested version, admitted fail-closed before any
