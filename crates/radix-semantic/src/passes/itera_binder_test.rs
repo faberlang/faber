@@ -99,6 +99,35 @@ functio changed(in lista<numerus> xs, lista<numerus> ys) → vacuum ⇥ textus {
 }
 
 #[test]
+fn lockstep_length_guards_must_dominate_the_walk_over_immutable_bindings() {
+    let diagnostics = test_support::analyze_and_get_diagnostics(
+        r#"
+functio mutable_bindings(in lista<numerus> a, in lista<numerus> b) → vacuum ⇥ textus {
+    requirit a.longitudo() ≡ b.longitudo() iace "lengths differ"
+    itera ex a et b sit x et y { nota x, y }
+}
+functio guarded_branch(lista<numerus> xs, lista<numerus> ys, bivalens gate) → vacuum ⇥ textus {
+    si gate {
+        requirit xs.longitudo() ≡ ys.longitudo() iace "lengths differ"
+    }
+    itera ex xs et ys sit x et y { nota x, y }
+}
+"#,
+    );
+    let unproven = diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
+                && diagnostic.issue() == Some("itera_lockstep_length_unproven")
+        })
+        .count();
+    assert_eq!(
+        unproven, 2,
+        "a guard over mutable names and a guard confined to one branch prove nothing: {diagnostics:?}"
+    );
+}
+
+#[test]
 fn lockstep_admits_adjacent_pair_windows_of_one_immutable_list() {
     let _ = test_support::analyze_ok(
         r"
