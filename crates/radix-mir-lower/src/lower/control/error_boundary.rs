@@ -179,21 +179,24 @@ impl FunctionBuilder<'_> {
         let resource_depth = self.resource_scope_depth();
 
         self.capture_depth += 1;
-        self.traps.push(TrapContext {
+        let trap = TrapContext {
             destination: destination.clone(),
             join_block: join,
             error_paths: false,
             depth: self.capture_depth,
             carrier,
             resource_depth,
+        };
+        let (body_result, trap) = self.with_trap(trap, |builder| {
+            builder.lower_block_to_destination_in_resource_scope(
+                body,
+                MirPlace::temp(success_temp),
+                MirType::semantic(success_ty),
+                span,
+            )
         });
-        self.lower_block_to_destination_in_resource_scope(
-            body,
-            MirPlace::temp(success_temp),
-            MirType::semantic(success_ty),
-            span,
-        )?;
-        let Some(trap) = self.traps.pop() else {
+        body_result?;
+        let Some(trap) = trap else {
             self.errors.push(MirError::validation(
                 span,
                 "capture trap context was popped before its body finished",

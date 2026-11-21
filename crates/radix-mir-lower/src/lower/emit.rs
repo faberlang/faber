@@ -226,9 +226,52 @@ impl FunctionBuilder<'_> {
         }
     }
 
+    /// Push a [`TrapContext`] for the duration of `body` and always restore the
+    /// trap stack on exit — including early `None` returns — so `?` cannot leak
+    /// an active trap into sibling blocks. Verifies the popped frame matches the
+    /// pushed `depth`; if a nested scope left the stack unbalanced, truncates back
+    /// to the pre-call depth and returns `None` so the caller emits a validation error.
+    pub(super) fn with_trap<T>(
+        &mut self,
+        trap: super::TrapContext,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> (T, Option<super::TrapContext>) {
+        let expected_depth = trap.depth;
+        let base_len = self.traps.len();
+        self.traps.push(trap);
+        let result = body(self);
+        let popped = if self.traps.len() == base_len + 1
+            && self
+                .traps
+                .last()
+                .is_some_and(|top| top.depth == expected_depth)
+        {
+            self.traps.pop()
+        } else {
+            self.traps.truncate(base_len);
+            None
+        };
+        (result, popped)
+    }
+
+    /// Run `body` with `shared_pattern_bindings` set to `enabled` and always
+    /// restore the previous value on exit — including early `None` returns.
+    pub(super) fn with_shared_pattern_bindings<T>(
+        &mut self,
+        enabled: bool,
+        body: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let previous = std::mem::replace(&mut self.shared_pattern_bindings, enabled);
+        let result = body(self);
+        self.shared_pattern_bindings = previous;
+        result
+    }
+
     /// Drain construction blocks, giving unused/open blocks `Unreachable` rather than implicit
-    /// fall-through.
+    /// fall-through, and clear the CFG frontier so no post-drain call can index drained blocks.
     pub(super) fn finish_blocks(&mut self) -> Vec<MirBlock> {
+        self.current = None;
+        self.last_terminated = None;
         self.blocks
             .drain(..)
             .map(|block| MirBlock {

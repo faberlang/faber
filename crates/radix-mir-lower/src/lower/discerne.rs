@@ -685,36 +685,46 @@ impl FunctionBuilder<'_> {
         }
         // Alternative edges enter the same body, so they must initialize the same slots,
         // not allocate independent locals that only one edge would have written.
-        let previous_shared = std::mem::replace(&mut self.shared_pattern_bindings, true);
-        for (index, alternative) in alternatives.iter().enumerate() {
-            let variant_pattern = match alternative {
-                HirPattern::Alias(_, _, inner) => inner.as_ref(),
-                other => other,
-            };
-            let HirPattern::Variant(variant, _) = variant_pattern else {
-                self.errors.push(MirError::unsupported(
+        self.with_shared_pattern_bindings(true, |builder| {
+            for (index, alternative) in alternatives.iter().enumerate() {
+                let variant_pattern = match alternative {
+                    HirPattern::Alias(_, _, inner) => inner.as_ref(),
+                    other => other,
+                };
+                let HirPattern::Variant(variant, _) = variant_pattern else {
+                    builder.errors.push(MirError::unsupported(
+                        arm.span,
+                        "variant alternative that is not a variant pattern",
+                    ));
+                    return None;
+                };
+                let hit_id = builder.fresh_block(arm.span);
+                let miss_id = if index + 1 == alternatives.len() {
+                    else_id
+                } else {
+                    builder.fresh_block(arm.span)
+                };
+                let condition = builder.variant_probe_condition(*variant, value, arm.span)?;
+                builder.terminate_current(
+                    MirTerminatorKind::Branch {
+                        condition,
+                        then_block: hit_id,
+                        else_block: miss_id,
+                    },
                     arm.span,
-                    "variant alternative that is not a variant pattern",
-                ));
-                return None;
-            };
-            let hit_id = self.fresh_block(arm.span);
-            let miss_id = if index + 1 == alternatives.len() {
-                else_id
-            } else {
-                self.fresh_block(arm.span)
-            };
-            let condition = self.variant_probe_condition(*variant, value, arm.span)?;
-            self.terminate_current(
-                MirTerminatorKind::Branch { condition, then_block: hit_id, else_block: miss_id },
-                arm.span,
-            );
-            self.switch_to(hit_id);
-            self.bind_variant_payload(alternative, scrutinee_place, scrutinee_ty, arm.span)?;
-            self.terminate_current(MirTerminatorKind::Goto(body_id), arm.span);
-            self.switch_to(miss_id);
-        }
-        self.shared_pattern_bindings = previous_shared;
+                );
+                builder.switch_to(hit_id);
+                builder.bind_variant_payload(
+                    alternative,
+                    scrutinee_place,
+                    scrutinee_ty,
+                    arm.span,
+                )?;
+                builder.terminate_current(MirTerminatorKind::Goto(body_id), arm.span);
+                builder.switch_to(miss_id);
+            }
+            Some(())
+        })?;
 
         self.switch_to(body_id);
         self.lower_expr_value(&arm.body);
