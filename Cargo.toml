@@ -125,6 +125,18 @@ opt-level = 1
 [profile.dev.package.faber]
 opt-level = 1
 
+# The KIR reference oracle executes every lane of a launch by walking the
+# kernel tree (`Lane::eval`, a `BTreeMap` variable store, `Value` clones), and
+# the `radix-kir-lower` parity and reduction tests run it over thousands of
+# lanes. At opt-level 0 the generic `BTreeMap`/iterator code instantiated in
+# these crates is not inlined and dominates the run: single test binaries took
+# over ten minutes. Debug assertions and overflow checks stay on.
+[profile.dev.package.radix-kir-oracle]
+opt-level = 3
+
+[profile.dev.package.radix-kir]
+opt-level = 3
+
 # Public export: the private code generators' feature names stay
 # declared so the `cfg(feature = ...)` gates they leave behind are known.
 [workspace.lints.rust]
