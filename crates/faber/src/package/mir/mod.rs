@@ -1415,7 +1415,7 @@ pub(crate) fn session_dispatcher(
         radix_kir::Determinism::Bounded
     };
     let (mut image, omitted, image_timing) =
-        device_image_for_lowered_in(lowered, backend, gpu_library.as_deref(), true, determinism)
+        device_image_for_lowered_in(lowered, backend, gpu_library.as_deref(), determinism)
             .map_err(|mut diagnostics| {
                 super::device::attach_dependency_cycle_locations(&mut diagnostics, input);
                 diagnostics
@@ -1585,7 +1585,6 @@ on the CPU device",
     let write_maps = std::mem::take(&mut image.write_maps);
     let read_maps = std::mem::take(&mut image.read_maps);
     let identity_sums = std::mem::take(&mut image.identity_sums);
-    let fusions = std::mem::take(&mut image.fusions);
     let emissions = std::mem::take(&mut image.emissions);
     let kir_owned = std::mem::take(&mut image.kir_owned);
     let units: Vec<radix_mir::KernelUnit> =
@@ -1657,15 +1656,13 @@ on the CPU device",
     drop((device, emissions, gpu_library, deterministic_kernels));
     let image_kernel_count = u64::try_from(units.len()).unwrap_or(u64::MAX);
     let dispatcher_start = Instant::now();
-    let fused_entries = fusions.iter().map(|fused| fused.entry.clone()).collect();
     // Tensor records bind as typed row bytes, so their layout must come from the matching
     // validation context rather than being guessed from buffer size or source names.
     let records = record_layouts(&units, validated.validation());
-    let dispatcher = SessionKernelDispatcher::with_fused_entries_and_records(
+    let dispatcher = SessionKernelDispatcher::with_kir_owned_and_records(
         session,
         image.artifact,
         units,
-        fused_entries,
         &kir_owned,
         validated.validation().types.as_table(),
         records,
@@ -1704,7 +1701,6 @@ on the CPU device",
     dispatcher
         .borrow_mut()
         .set_partition_facts(read_maps, identity_sums);
-    dispatcher.borrow_mut().set_reduce_fusions(fusions);
     #[cfg(all(
         feature = "device",
         any(feature = "mir-metal", feature = "mir-llvm", feature = "kir-ptx")
