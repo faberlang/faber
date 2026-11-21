@@ -1,4 +1,5 @@
 //! CLI regressions for formatting exported device-kernel declaration modules.
+#![cfg(feature = "hir-faber")]
 
 use std::fs;
 use std::path::{Path, PathBuf};

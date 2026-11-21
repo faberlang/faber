@@ -9,8 +9,8 @@ fn small_compiled() -> BTreeSet<&'static str> {
 }
 
 /// Features of the experimental, default-off novelty targets (BASIC, Pascal,
-/// COBOL, Fortran, Odin, C). They are outside `full-targets`, so the default test build
-/// lists their rows as `available=no`.
+/// COBOL, Fortran, Odin, C). They are outside `full-targets`, so the
+/// full-targets test build lists their rows as `available=no` unless requested.
 #[cfg(all(feature = "full-targets", feature = "hir-rust"))]
 const EXPERIMENTAL_DEFAULT_OFF: [&str; 7] = [
     "mir-evm",
@@ -186,13 +186,13 @@ fn small_build_reports_only_compiled_capabilities() {
 #[cfg(all(feature = "full-targets", feature = "hir-rust"))]
 #[test]
 fn default_build_reports_full_surface() {
-    // The test binary builds under default features (full-targets), so the
+    // The full-targets test build compiles every target leaf, so the
     // real cfg!-derived compiled set is the full emit surface — no
     // table-derived expectation (that circularity hid `swift`).
     let rows = target_rows(&compiled_features()).expect("every CLI target maps to a faber feature");
     let specs = faber_target_row_specs().expect("every CLI target maps to a faber feature");
     // All derived emit rows plus the device-runtime capability row, which is
-    // part of the default build (A2 closeout).
+    // part of the full-targets build (A2 closeout).
     assert_eq!(rows.len(), specs.len() + 1);
 
     for spec in &specs {
@@ -212,7 +212,7 @@ fn default_build_reports_full_surface() {
         let name = "device-runtime";
         assert!(
             rows.iter().any(|r| r.name == name),
-            "{name} row must be present in the default build"
+            "{name} row must be present in the full-targets build"
         );
     }
 
@@ -255,15 +255,15 @@ fn rendered_table_contains_capability_rows_under_full_build() {
             && line.contains("leaves=fs,stdio,process,clock,tcp,http,websocket ")),
         "clif must declare exactly the fs, stdio, process, clock, tcp, http and websocket leaves it lowers:\n{table}"
     );
-    // Capability truth under the default build: device-runtime is compiled,
-    // so it reports its row.
+    // Capability truth under the full-targets build: device-runtime is
+    // compiled, so it reports its row.
     {
         let name = "device-runtime";
         assert!(
             table
                 .lines()
                 .any(|line| line.starts_with(&format!("{name} "))),
-            "missing {name} capability row under the default build:\n{table}"
+            "missing {name} capability row under the full-targets build:\n{table}"
         );
     }
 }
@@ -271,7 +271,7 @@ fn rendered_table_contains_capability_rows_under_full_build() {
 #[cfg(all(feature = "full-targets", feature = "hir-rust"))]
 #[test]
 fn every_row_feature_is_compiled_in_the_default_test_build() {
-    // The test binary builds under default features (full-targets): every
+    // The full-targets test build compiles every target leaf: every
     // row's feature string must name a feature this build actually compiled.
     // Catches a stale `required_feature` mapping, a drifted fmir override,
     // and a `cfg!` arm missing from compiled_features() — the omissions that
@@ -283,9 +283,9 @@ fn every_row_feature_is_compiled_in_the_default_test_build() {
         }
         assert!(
             compiled.contains(spec.feature),
-            "row {} names feature {}, which the default \
-             (full-targets) build did not compile: stale feature mapping \
-             or missing cfg! arm in compiled_features()",
+            "row {} names feature {}, which the full-targets build did not \
+             compile: stale feature mapping or missing cfg! arm in \
+             compiled_features()",
             spec.name,
             spec.feature
         );

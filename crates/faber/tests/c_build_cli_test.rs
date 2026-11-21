@@ -11,6 +11,7 @@
 //! build's own probe order) and skips cleanly — with a printed note — on a
 //! host without one. The emit and `targets` checks compile nothing and run
 //! everywhere.
+#![cfg(feature = "hir-c")]
 
 use std::fs;
 use std::path::Path;

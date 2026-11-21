@@ -1,5 +1,6 @@
 //! Subprocess checks for the FHIR package surface (`faber build --target
 //! fhir`, portable default, capability rows, clean-room run).
+#![cfg(feature = "hir-fhir")]
 
 use std::fs;
 use std::io::Read;

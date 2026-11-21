@@ -268,7 +268,7 @@ fn faber_row_feature(target: Target) -> Result<&'static str, String> {
 /// Each feature returned by the row mapping needs a corresponding `cfg!` arm here, so enabled
 /// product features are not confused with neutral target availability. Missing arms silently
 /// report their rows unavailable; `every_row_feature_is_compiled_in_the_default_test_build`
-/// checks the expected default surface. The set is recomputed, not cached or read from the user's
+/// checks the expected full-targets surface. The set is recomputed, not cached or read from the user's
 /// environment, and an empty set is valid for a build without these features. No host probes occur.
 pub fn compiled_features() -> BTreeSet<&'static str> {
     let mut compiled = BTreeSet::new();

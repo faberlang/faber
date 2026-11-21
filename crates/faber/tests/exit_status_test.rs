@@ -92,9 +92,10 @@ fn source_with_error_diagnostics_exits_65_on_every_source_command() {
         vec!["check", &bad],
         vec!["run", &bad],
         vec!["test", &bad],
-        vec!["format", &bad],
         vec!["verify", &bad],
     ];
+    #[cfg(feature = "hir-faber")]
+    commands.push(vec!["format", &bad]);
     // The rust-target legs need the private rust leaf: a build without it
     // (the public cut) refuses them with PKG001 before reading the source.
     #[cfg(feature = "hir-rust")]

@@ -61,8 +61,10 @@ fn reader_locale_example_root(locale: &str) -> PathBuf {
 fn reader_locale_reject_target() -> &'static str {
     if cfg!(feature = "hir-rust") {
         "rust"
-    } else {
+    } else if cfg!(feature = "hir-c") {
         "c"
+    } else {
+        "clif"
     }
 }
 
@@ -315,6 +317,7 @@ fn emit_reflection_prints_wgsl_sidecar_json() {
     assert!(stdout.contains(r#""entry_name": "scala""#), "{stdout}");
 }
 
+#[cfg(feature = "hir-faber")]
 #[test]
 fn emit_faber_target_routes_to_canonical_faber_output() {
     let output = run_faber_emit_faber_stdin("main {\n  print \"ok\"\n}\n");
@@ -663,6 +666,7 @@ fn emit_reader_locale_rejects_multiple_direct_inputs() {
     );
 }
 
+#[cfg(feature = "hir-faber")]
 #[test]
 fn emit_faber_target_localizes_reader_locale() {
     // Phase 2: `faber emit -t faber --locale=<X>` emits localized Faber

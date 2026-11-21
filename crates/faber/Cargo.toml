@@ -101,7 +101,7 @@ radix-semantic = { path = "../radix-semantic" }
 radix-hygiene = { path = "../radix-hygiene" }
 
 [features]
-default = ["full-targets", "hir-c", "prebuilt-clif-runtime"]
+default = ["run", "prebuilt-clif-runtime"]
 prebuilt-clif-runtime = []
 full-targets = ["hir-faber", "hir-fhir", "mir-fmir", "mir-clif", "run"]
 hir-faber = ["radix/hir-faber", "dep:radix-hir-faber"]
