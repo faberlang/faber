@@ -461,10 +461,9 @@ fn device_safe_accepts_tensor_transpose_runtime_call() {
         }],
     };
 
-    // The target-entry probe path (the Metal emitter's `emit_metal_text_
-    // probe_with_reflection_and_device_roles`) classifies with
-    // host-owned tensor entry allowed — the same conditions under which
-    // the recipe-op and elementwise kernels stage past device IR staging.
+    // The target-entry classification admits host-owned tensor entry — the
+    // same conditions under which the recipe-op and elementwise kernels stage
+    // past device IR staging.
     let context = kernel_context(&program);
     let validated = ValidatedMir::new(program, MirValidationContext::new(&types)).expect("valid test MIR");
     assert_eq!(
