@@ -79,7 +79,7 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<()> {
         let Type::Tuple(elements) = resolve(self.state.input.types, aggregate.ty.semantic_id())
         else {
-            return Err(Decline::new("tuple type"));
+            return Err(Decline::not_yet("tuple type"));
         };
         let elements = elements.clone();
         let MirAggregateFields::Ordered(items) = &aggregate.fields else {
@@ -93,7 +93,7 @@ impl FunctionLower<'_, '_> {
             .ok_or_else(|| Decline::new("list new result"))?;
         for (item, element) in items.iter().zip(elements) {
             let MirAggregateItem::Operand(operand) = item else {
-                return Err(Decline::new("tuple spread"));
+                return Err(Decline::not_yet("tuple spread"));
             };
             let element_ty = MirType::semantic(element);
             let (value, rep) = self.element_operand(operand, element_ty)?;
@@ -210,14 +210,14 @@ impl FunctionLower<'_, '_> {
         if is_set {
             let element = match resolve(self.state.input.types, aggregate.ty.semantic_id()) {
                 Type::Set(element) => MirType::semantic(*element),
-                _ => return Err(Decline::new("set type")),
+                _ => return Err(Decline::not_yet("set type")),
             };
             let MirAggregateFields::Ordered(items) = &aggregate.fields else {
                 return Err(Decline::new("set fields"));
             };
             for item in items {
                 let MirAggregateItem::Operand(operand) = item else {
-                    return Err(Decline::new("set spread"));
+                    return Err(Decline::not_yet("set spread"));
                 };
                 let (value, rep) = self.element_operand(operand, element)?;
                 let tag = self.cell_tag_value(rep, element)?;
@@ -452,7 +452,7 @@ impl FunctionLower<'_, '_> {
                 // A decimal sum runs exact past the i64 carrier on the interpreter;
                 // the bridge's i64 sum would wrap, so it stays declined by name.
                 if Self::element_is_decimal(self.state.input.types, element) {
-                    return Err(Decline::new("decimal tensor sum"));
+                    return Err(Decline::not_yet("decimal tensor sum"));
                 }
                 let kind = tensor_kind_code(self.state.input.types, element)
                     .ok_or_else(|| Decline::new("tensor sum element"))?;
@@ -728,7 +728,7 @@ impl FunctionLower<'_, '_> {
             (MirCollectionOp::Slice, Rep::List | Rep::Text) => {
                 self.collection_slice_shared(destination, args, handle, rep)
             }
-            _ => Err(Decline::new(format!(
+            _ => Err(Decline::not_yet(format!(
                 "collection operation {op:?} on {rep:?}"
             ))),
         }
@@ -1092,7 +1092,7 @@ impl FunctionLower<'_, '_> {
             let symbol = match (op, selector_rep) {
                 (MirCollectionOp::MatchGroup, Rep::Int) => &abi::MATCH_GROUP,
                 (MirCollectionOp::MatchNamed, Rep::Text | Rep::Char) => &abi::MATCH_NAMED,
-                _ => return Err(Decline::new("match group selector")),
+                _ => return Err(Decline::not_yet("match group selector")),
             };
             (self.call_runtime(symbol, &[handle, selector])?, Rep::Opt)
         };
@@ -1598,7 +1598,7 @@ impl FunctionLower<'_, '_> {
             self.operand_type(receiver)?.semantic_id(),
         ) {
             Type::Set(element) => MirType::semantic(*element),
-            _ => return Err(Decline::new("set type")),
+            _ => return Err(Decline::not_yet("set type")),
         };
         let (value, rep) = self.element_operand(item, element)?;
         let tag = self.cell_tag_value(rep, element)?;
@@ -1698,7 +1698,7 @@ impl FunctionLower<'_, '_> {
             };
             let (delimiter, delimiter_rep) = self.scalar(delimiter)?;
             if delimiter_rep != Rep::Text {
-                return Err(Decline::new("split delimiter"));
+                return Err(Decline::not_yet("split delimiter"));
             }
             (
                 self.call_runtime(&abi::TEXT_SPLIT, &[handle, delimiter])?,
@@ -2578,7 +2578,7 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<()> {
         let (symbol, count) = match op {
             MirCollectionOp::TensorSliceNd => (&abi::device::TENSOR_SLICE_ND, 6),
-            _ => return Err(Decline::new("tensor view operation")),
+            _ => return Err(Decline::not_yet("tensor view operation")),
         };
         if args.len() != count {
             return Err(Decline::new("tensor view arity"));
@@ -2782,7 +2782,7 @@ impl FunctionLower<'_, '_> {
                             .ok_or_else(|| Decline::new("tensor create element"))?;
                     let (fill_list, fill_rep) = self.scalar(fill)?;
                     if fill_rep != Rep::List {
-                        return Err(Decline::new("tensor create vector fill"));
+                        return Err(Decline::not_yet("tensor create vector fill"));
                     }
                     let lane_kind = self.builder.ins().iconst(types::I64, lane_kind);
                     let lanes = self.builder.ins().iconst(types::I32, i64::from(lanes));
@@ -2944,7 +2944,7 @@ impl FunctionLower<'_, '_> {
                         dense_vector_lanes(self.state.input.types, *element)
                             .ok_or_else(|| Decline::new("tensor from flat element"))?;
                     if fill.is_some() {
-                        return Err(Decline::new("tensor from flat padded vector"));
+                        return Err(Decline::not_yet("tensor from flat padded vector"));
                     }
                     let lane_kind = self.builder.ins().iconst(types::I64, lane_kind);
                     let lanes = self.builder.ins().iconst(types::I32, i64::from(lanes));
@@ -3017,7 +3017,7 @@ impl FunctionLower<'_, '_> {
                 };
                 self.define_result(destination, Some(handle), Rep::Tensor)
             }
-            _ => Err(Decline::new("device collection operation")),
+            _ => Err(Decline::not_yet("device collection operation")),
         }
     }
 
@@ -3162,7 +3162,7 @@ impl FunctionLower<'_, '_> {
         } else if matches!(code, 4 | 6) {
             let (peer, peer_rep) = self.scalar(&args[1])?;
             if peer_rep != Rep::Tensor {
-                return Err(Decline::new("tensor row peer"));
+                return Err(Decline::not_yet("tensor row peer"));
             }
             gamma = peer;
         } else if matches!(code, 7 | 8) {
@@ -3246,7 +3246,7 @@ impl FunctionLower<'_, '_> {
             },
             MirCollectionOp::TensorRelu => 100,
             MirCollectionOp::TensorGelu => 101,
-            _ => return Err(Decline::new("tensor unary operator")),
+            _ => return Err(Decline::not_yet("tensor unary operator")),
         };
         let Type::Tensor(element, _) = self.state.input.types.get(call.return_ty.semantic_id())
         else {
@@ -3303,7 +3303,7 @@ impl FunctionLower<'_, '_> {
         let op = match function {
             MirMathFunction::Sqrt => 9,
             MirMathFunction::Cbrt => 10,
-            _ => return Err(Decline::new("tensor math function")),
+            _ => return Err(Decline::not_yet("tensor math function")),
         };
         let [operand] = args else {
             return Err(Decline::new("tensor math arity"));
@@ -3383,7 +3383,7 @@ impl FunctionLower<'_, '_> {
             MirLiftOp::Gt => 14,
             MirLiftOp::LtEq => 15,
             MirLiftOp::GtEq => 16,
-            _ => return Err(Decline::new("tensor lift operator")),
+            _ => return Err(Decline::not_yet("tensor lift operator")),
         };
         // Only legacy arithmetic methods preserve unrounded intermediates.
         // Other collection operations (including clamp) retain the lifted width policy.

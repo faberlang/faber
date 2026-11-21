@@ -48,7 +48,7 @@ impl FunctionLower<'_, '_> {
             MirCollectionOp::Minimum | MirCollectionOp::Maximum => {
                 self.decimal_extremum(op, args, handle)?
             }
-            _ => return Err(Decline::new("decimal scalar method")),
+            _ => return Err(Decline::not_yet("decimal scalar method")),
         };
         self.finish_collection(destination, (Some(result), Rep::Dec))
     }

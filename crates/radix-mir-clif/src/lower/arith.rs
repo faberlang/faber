@@ -43,7 +43,7 @@ impl FunctionLower<'_, '_> {
             [left, right, relative, absolute, negated] => {
                 let (negated, negated_rep) = self.scalar(negated)?;
                 if negated_rep != Rep::Bool {
-                    return Err(Decline::new("approximate negation flag"));
+                    return Err(Decline::not_yet("approximate negation flag"));
                 }
                 let default_tolerance = matches!(
                     (relative, absolute),
@@ -212,7 +212,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Gt => IntCC::SignedGreaterThan,
             MirBinOp::LtEq => IntCC::SignedLessThanOrEqual,
             MirBinOp::GtEq => IntCC::SignedGreaterThanOrEqual,
-            _ => return Err(Decline::new(format!("inf operation {op:?}"))),
+            _ => return Err(Decline::not_yet(format!("inf operation {op:?}"))),
         };
         let order = self
             .call_runtime(&abi::INF_COMPARE, &[a, b])?
@@ -247,7 +247,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Gt => IntCC::SignedGreaterThan,
             MirBinOp::LtEq => IntCC::SignedLessThanOrEqual,
             MirBinOp::GtEq => IntCC::SignedGreaterThanOrEqual,
-            _ => return Err(Decline::new("inf decimal operation")),
+            _ => return Err(Decline::not_yet("inf decimal operation")),
         };
         let zero = self.builder.ins().iconst(types::I32, 0);
         Ok((self.builder.ins().icmp(cc, order, zero), Rep::Bool))
@@ -295,7 +295,7 @@ impl FunctionLower<'_, '_> {
                 let ordered = self.builder.ins().icmp(IntCC::NotEqual, order, unordered);
                 self.builder.ins().band(at_least, ordered)
             }
-            _ => return Err(Decline::new("inf float operation")),
+            _ => return Err(Decline::not_yet("inf float operation")),
         };
         Ok((result, Rep::Bool))
     }
@@ -354,7 +354,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Gt => IntCC::SignedGreaterThan,
             MirBinOp::LtEq => IntCC::SignedLessThanOrEqual,
             MirBinOp::GtEq => IntCC::SignedGreaterThanOrEqual,
-            _ => return Err(Decline::new("decimal operation")),
+            _ => return Err(Decline::not_yet("decimal operation")),
         };
         let order = self
             .call_runtime(&abi::DEC_COMPARE, &[a, b])?
@@ -426,7 +426,7 @@ impl FunctionLower<'_, '_> {
                 let same = at(self, IntCC::Equal, 0);
                 self.builder.ins().bor(more, same)
             }
-            _ => return Err(Decline::new("mixed integer and float operation")),
+            _ => return Err(Decline::not_yet("mixed integer and float operation")),
         };
         Ok((result, Rep::Bool))
     }
@@ -759,7 +759,7 @@ impl FunctionLower<'_, '_> {
                 let mask = self.builder.ins().iconst(types::I64, mask);
                 Ok((self.builder.ins().bxor(value, mask), Rep::Bits(width)))
             }
-            _ => Err(Decline::new(format!("unary operation {op:?} on {rep:?}"))),
+            _ => Err(Decline::not_yet(format!("unary operation {op:?} on {rep:?}"))),
         }
     }
 
@@ -1038,7 +1038,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Gt => IntCC::SignedGreaterThan,
             MirBinOp::LtEq => IntCC::SignedLessThanOrEqual,
             MirBinOp::GtEq => IntCC::SignedGreaterThanOrEqual,
-            _ => return Err(Decline::new("instant operation")),
+            _ => return Err(Decline::not_yet("instant operation")),
         };
         let order = self
             .call_runtime(&abi::INS_COMPARE, &[a, b])?
@@ -1067,7 +1067,7 @@ impl FunctionLower<'_, '_> {
             Type::Ledger(..)
         );
         if left_ledger != right_ledger {
-            return Err(Decline::new("mixed map and ledger equality"));
+            return Err(Decline::not_yet("mixed map and ledger equality"));
         }
         let symbol = if left_ledger {
             &abi::LEDGER_EQ
@@ -1144,7 +1144,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Gt => compare(self, IntCC::SignedGreaterThan),
             MirBinOp::LtEq => compare(self, IntCC::SignedLessThanOrEqual),
             MirBinOp::GtEq => compare(self, IntCC::SignedGreaterThanOrEqual),
-            _ => return Err(Decline::new("integer operation")),
+            _ => return Err(Decline::not_yet("integer operation")),
         })
     }
 
@@ -1218,7 +1218,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Gt => compare(self, FloatCC::GreaterThan),
             MirBinOp::LtEq => compare(self, FloatCC::LessThanOrEqual),
             MirBinOp::GtEq => compare(self, FloatCC::GreaterThanOrEqual),
-            _ => return Err(Decline::new(format!("float operation {op:?}"))),
+            _ => return Err(Decline::not_yet(format!("float operation {op:?}"))),
         })
     }
 
@@ -1312,7 +1312,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Gt => compare(self, IntCC::UnsignedGreaterThan),
             MirBinOp::LtEq => compare(self, IntCC::UnsignedLessThanOrEqual),
             MirBinOp::GtEq => compare(self, IntCC::UnsignedGreaterThanOrEqual),
-            _ => return Err(Decline::new("bits operation")),
+            _ => return Err(Decline::not_yet("bits operation")),
         })
     }
 
@@ -1351,7 +1351,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Gt => order(self, IntCC::SignedGreaterThan),
             MirBinOp::LtEq => order(self, IntCC::SignedLessThanOrEqual),
             MirBinOp::GtEq => order(self, IntCC::SignedGreaterThanOrEqual),
-            _ => Err(Decline::new("text operation")),
+            _ => Err(Decline::not_yet("text operation")),
         }
     }
 
@@ -1367,7 +1367,7 @@ impl FunctionLower<'_, '_> {
             MirBinOp::Or => (self.builder.ins().bor(a, b), Rep::Bool),
             MirBinOp::Eq => (self.builder.ins().icmp(IntCC::Equal, a, b), Rep::Bool),
             MirBinOp::NotEq => (self.builder.ins().icmp(IntCC::NotEqual, a, b), Rep::Bool),
-            _ => return Err(Decline::new("bool operation")),
+            _ => return Err(Decline::not_yet("bool operation")),
         })
     }
 

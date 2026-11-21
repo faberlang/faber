@@ -86,6 +86,11 @@ enum Gap {
 }
 
 impl Gap {
+    /// A valid construct this host has not implemented yet.
+    fn not_yet(shape: impl Into<String>) -> Self {
+        Self::Subset(shape.into())
+    }
+
     /// Keep category selection centralized so the same shape has the same diagnostic slug.
     fn into_capability_gap(self) -> CapabilityGap {
         match self {
@@ -598,14 +603,14 @@ impl<'a> ClifCapability<'a> {
             | Type::Interface(_) => None,
             Type::SizedNumeric(Primitive::Fractus, width) if width.is_float() => None,
             Type::PolicyFloat(_, width) if width.is_float() => None,
-            Type::SizedNumeric(..) => Some(Gap::Subset("sized numeric value".to_owned())),
-            Type::PolicyFloat(..) => Some(Gap::Subset("policy float value".to_owned())),
+            Type::SizedNumeric(..) => Some(Gap::not_yet("sized numeric value".to_owned())),
+            Type::PolicyFloat(..) => Some(Gap::not_yet("policy float value".to_owned())),
             Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
                 // Lowering needs an already interned b8 identity for its list carrier;
                 // classification cannot extend the borrowed semantic arena to create one.
                 crate::lower::byte_element(self.types)
                     .is_none()
-                    .then(|| Gap::Subset("byte buffer value".to_owned()))
+                    .then(|| Gap::not_yet("byte buffer value".to_owned()))
             }
             // An unbounded queue is the list carrier; its drain accessors reuse the list entries.
             // The vector arm below computes the same gap but belongs to the tensor family, so
@@ -623,7 +628,7 @@ impl<'a> ClifCapability<'a> {
             Type::Map(key, value) | Type::Ledger(key, value) => self.map_type_gap(*key, *value),
             Type::Set(element) => self.type_gap(MirType::semantic(*element)).or_else(|| {
                 self.is_letter(*element)
-                    .then(|| Gap::Subset("character in a set".to_owned()))
+                    .then(|| Gap::not_yet("character in a set".to_owned()))
             }),
             Type::Record(fields) => fields
                 .values()
@@ -634,9 +639,9 @@ impl<'a> ClifCapability<'a> {
             Type::Union(members) => members
                 .iter()
                 .find_map(|member| self.union_member_gap(*member)),
-            Type::Intersection(_) => Some(Gap::Subset("union value".to_owned())),
+            Type::Intersection(_) => Some(Gap::not_yet("union value".to_owned())),
             Type::Option(inner) => match self.types.get(*inner) {
-                Type::Option(_) => Some(Gap::Subset("optional value".to_owned())),
+                Type::Option(_) => Some(Gap::not_yet("optional value".to_owned())),
                 _ => self.type_gap(MirType::semantic(*inner)),
             },
             Type::Func(sig) => self.function_type_gap(sig),
@@ -663,20 +668,20 @@ impl<'a> ClifCapability<'a> {
             {
                 None
             }
-            Type::ModularWord(_) => Some(Gap::Subset("wrapping value".to_owned())),
-            Type::SaturatingWord(_) => Some(Gap::Subset("saturating value".to_owned())),
-            Type::PromissumFailable(_, _) => Some(Gap::Subset("async value".to_owned())),
+            Type::ModularWord(_) => Some(Gap::not_yet("wrapping value".to_owned())),
+            Type::SaturatingWord(_) => Some(Gap::not_yet("saturating value".to_owned())),
+            Type::PromissumFailable(_, _) => Some(Gap::not_yet("async value".to_owned())),
             Type::Intervallum(element, _) => (!matches!(
                 self.types.get(*element),
                 Type::Primitive(Primitive::Numerus)
             ))
-            .then(|| Gap::Subset("interval value".to_owned())),
+            .then(|| Gap::not_yet("interval value".to_owned())),
             Type::Vector(element, _) => self.type_gap(MirType::semantic(*element)),
             // Register matrices are row-major lists addressed by literal cells; a shape that is
             // not two literal axes has no list extent to lower.
             Type::Matrix(element, shape) => {
                 if radix_mir::matrix_shape::literal_matrix_shape(*shape, self.types).is_none() {
-                    Some(Gap::Subset("matrix non-literal shape".to_owned()))
+                    Some(Gap::not_yet("matrix non-literal shape".to_owned()))
                 } else {
                     self.type_gap(MirType::semantic(*element))
                 }
@@ -714,7 +719,7 @@ impl<'a> ClifCapability<'a> {
                 None
             }
             Type::Alias(_, inner) => self.alias_type_gap(*inner),
-            _ => Some(Gap::Subset("unsupported type".to_owned())),
+            _ => Some(Gap::not_yet("unsupported type".to_owned())),
         }
     }
 
@@ -726,7 +731,7 @@ impl<'a> ClifCapability<'a> {
                 [key, value]
                     .into_iter()
                     .any(|member| self.is_letter(member))
-                    .then(|| Gap::Subset("character in a map".to_owned()))
+                    .then(|| Gap::not_yet("character in a map".to_owned()))
             })
     }
 
@@ -734,7 +739,7 @@ impl<'a> ClifCapability<'a> {
     /// Reference wrappers on parameters describe passing mode, not a distinct value carrier.
     fn function_type_gap(&self, sig: &radix_types::FuncSig) -> Option<Gap> {
         if !sig.type_params.is_empty() || sig.is_async || sig.is_generator {
-            return Some(Gap::Subset("function value".to_owned()));
+            return Some(Gap::not_yet("function value".to_owned()));
         }
         sig.params
             .iter()
@@ -791,7 +796,7 @@ impl<'a> ClifCapability<'a> {
         ) {
             self.type_gap(MirType::semantic(inner))
         } else {
-            Some(Gap::Subset("reference value".to_owned()))
+            Some(Gap::not_yet("reference value".to_owned()))
         }
     }
 
@@ -805,7 +810,7 @@ impl<'a> ClifCapability<'a> {
                 | Type::Bits(_)
                 | Type::Union(_)
         ) {
-            return Some(Gap::Subset("union value".to_owned()));
+            return Some(Gap::not_yet("union value".to_owned()));
         }
         self.type_gap(MirType::semantic(member))
     }
@@ -935,7 +940,7 @@ impl<'a> ClifCapability<'a> {
             | MirConstant::Nil
             | MirConstant::Function(_)
             | MirConstant::Magnus(_) => None,
-            MirConstant::Octeti(_) => Some(Gap::Subset("byte constant".to_owned())),
+            MirConstant::Octeti(_) => Some(Gap::not_yet("byte constant".to_owned())),
             MirConstant::ShapeSize { .. } => Some(Gap::Policy("device constant".to_owned())),
         }
     }
@@ -1455,7 +1460,7 @@ impl<'a> ClifCapability<'a> {
                     } if type_args.is_empty()
                 ) =>
             {
-                Some(Gap::Subset("optional chain".to_owned()))
+                Some(Gap::not_yet("optional chain".to_owned()))
             }
             MirValueKind::Operand(_)
             | MirValueKind::Unary { .. }
@@ -1522,7 +1527,7 @@ impl MirVisitor for ClifCapability<'_> {
                 && let Some(signature) = self.signatures.get(&source)
                 && signature.params.iter().any(|param| param.optional)
             {
-                self.record(Gap::Subset("optional parameter omission".to_owned()));
+                self.record(Gap::not_yet("optional parameter omission".to_owned()));
             }
             self.check_type(function.return_ty);
             if let Some(error_ty) = function.error_ty {
@@ -1530,7 +1535,7 @@ impl MirVisitor for ClifCapability<'_> {
             }
             for param in &function.params {
                 if is_mut_union(self.types, param) {
-                    self.record(Gap::Subset("mutable union parameter".to_owned()));
+                    self.record(Gap::not_yet("mutable union parameter".to_owned()));
                 }
                 self.check_type(param.ty);
             }
@@ -1541,7 +1546,7 @@ impl MirVisitor for ClifCapability<'_> {
         // `optional`). Lowering holds a parameter some direct call passes none-like as an
         // optional box; only a function-value use (below) stays refused.
         if function.is_generator && function.error_ty.is_some() {
-            self.record(Gap::Subset("failable generator function".to_owned()));
+            self.record(Gap::not_yet("failable generator function".to_owned()));
         }
         if function.shader_stage.is_some() {
             self.record(Gap::Policy(self.shader_function_shape(function)));
@@ -1556,7 +1561,7 @@ impl MirVisitor for ClifCapability<'_> {
     /// Check access-mode ABI hazards separately from whether the value has a carrier.
     fn visit_param(&mut self, param: &MirParam) {
         if is_mut_union(self.types, param) {
-            self.record(Gap::Subset("mutable union parameter".to_owned()));
+            self.record(Gap::not_yet("mutable union parameter".to_owned()));
         }
         self.check_type(param.ty);
     }
@@ -1613,7 +1618,7 @@ impl MirVisitor for ClifCapability<'_> {
             && !integer_result
             && !matches!(self.types.get(value.ty.semantic_id()), Type::Bits(_))
         {
-            self.record(Gap::Subset("bit operation".to_owned()));
+            self.record(Gap::not_yet("bit operation".to_owned()));
         }
         radix_mir::visit::walk_value(self, value);
     }
@@ -1628,7 +1633,7 @@ impl MirVisitor for ClifCapability<'_> {
         if let MirOperand::Constant(MirConstant::Function(id)) = operand
             && self.omittable.contains(id)
         {
-            self.record(Gap::Subset("optional parameter omission".to_owned()));
+            self.record(Gap::not_yet("optional parameter omission".to_owned()));
         }
         radix_mir::visit::walk_operand(self, operand);
     }
@@ -1655,7 +1660,7 @@ impl MirVisitor for ClifCapability<'_> {
                 )
             })
         {
-            self.record(Gap::Subset("place projection".to_owned()));
+            self.record(Gap::not_yet("place projection".to_owned()));
         }
         radix_mir::visit::walk_place(self, place);
     }
@@ -1693,7 +1698,7 @@ impl MirVisitor for ClifCapability<'_> {
             )))
         {
             if !self.bit_pattern_ok {
-                self.record(Gap::Subset("b64 to u64 conversion".to_owned()));
+                self.record(Gap::not_yet("b64 to u64 conversion".to_owned()));
             }
             radix_mir::visit::walk_runtime_call(self, call);
             return;
@@ -1717,7 +1722,7 @@ impl MirVisitor for ClifCapability<'_> {
         {
             // A cursor that may be infinite or has producer effects must resume one yield at a
             // time so early termination and producer/consumer ordering remain observable.
-            self.record(Gap::Subset(
+            self.record(Gap::not_yet(
                 "stepped cursor stream (requires lazy generator suspension)".to_owned(),
             ));
             radix_mir::visit::walk_runtime_call(self, call);
@@ -1740,7 +1745,7 @@ impl MirVisitor for ClifCapability<'_> {
                 }
                 None => "runtime call Provider".to_owned(),
             };
-            self.record(Gap::Subset(shape));
+            self.record(Gap::not_yet(shape));
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
@@ -1949,7 +1954,7 @@ impl MirVisitor for ClifCapability<'_> {
             &call.intrinsic,
             MirIntrinsic::Sermo(MirSermoOp::Cursor { .. })
         ) {
-            self.record(Gap::Subset("sermo inbound cursor stream".to_owned()));
+            self.record(Gap::not_yet("sermo inbound cursor stream".to_owned()));
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
@@ -1987,7 +1992,7 @@ impl MirVisitor for ClifCapability<'_> {
             return;
         }
         let name = self.intrinsic_name(&call.intrinsic);
-        self.record(Gap::Subset(format!("runtime call {name}")));
+        self.record(Gap::not_yet(format!("runtime call {name}")));
         radix_mir::visit::walk_runtime_call(self, call);
     }
 
@@ -2025,7 +2030,7 @@ impl MirVisitor for ClifCapability<'_> {
             | MirTerminatorKind::Branch { .. }
             | MirTerminatorKind::Switch { .. }
             | MirTerminatorKind::Unreachable => {}
-            MirTerminatorKind::ReturnThread => self.record(Gap::Subset("return_thread".to_owned())),
+            MirTerminatorKind::ReturnThread => self.record(Gap::not_yet("return_thread".to_owned())),
         }
         radix_mir::visit::walk_terminator(self, terminator);
     }

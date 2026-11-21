@@ -1856,11 +1856,11 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("byte list read as u64 without exact slot"));
         }
         if conversion.recovery.is_some() {
-            return Err(Decline::new("byte list read as u64 with recovery"));
+            return Err(Decline::not_yet("byte list read as u64 with recovery"));
         }
         let (list, rep) = self.scalar(argument)?;
         if rep != Rep::List {
-            return Err(Decline::new(format!("byte list read as u64 from {rep:?}")));
+            return Err(Decline::not_yet(format!("byte list read as u64 from {rep:?}")));
         }
         let (bits, failure, _) = self.sequence_read_scalar(conversion, list, 8, false, false)?;
         let bits = self.finish_conversion(bits, failure, None, Rep::Int, None)?;
@@ -2112,7 +2112,7 @@ impl FunctionLower<'_, '_> {
                     Self::cell_tag(self.state.input.types, field_rep, field_ty)?,
                 ),
                 _ => {
-                    return Err(Decline::new(
+                    return Err(Decline::not_yet(
                         "runtime call Convert Runtime explicit Valor->Struct",
                     ));
                 }
@@ -3449,7 +3449,7 @@ impl FunctionLower<'_, '_> {
             (Num::Bits(_), Num::Float(NumericWidth::F16)) => self.convert_bits_float_half(value)?,
             (Num::Float(_), Num::Bits(width)) => self.convert_float_bits(value, width),
             (Num::Bits(width), Num::Float(_)) => self.convert_bits_float(value, width),
-            _ => return Err(Decline::new("explicit numeric conversion")),
+            _ => return Err(Decline::not_yet("explicit numeric conversion")),
         };
         if let Num::PolicyFloat(policy, width) = plan.target {
             // All explicit conversions land in the f64 carrier. Reapply the target precision
@@ -4084,7 +4084,7 @@ impl FunctionLower<'_, '_> {
         width: BitsWidth,
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
         if to.width == NumericWidth::U64 {
-            return Err(Decline::new("b64 to u64 conversion"));
+            return Err(Decline::not_yet("b64 to u64 conversion"));
         }
         let read = self.extend_pattern(value, width, signed_width(to.width));
         Ok((read, None))
@@ -4700,7 +4700,7 @@ impl FunctionLower<'_, '_> {
             Rep::Dec => self.call_runtime(&abi::FORMAT_DEC, &[value, spec])?,
             Rep::Inf => self.call_runtime(&abi::FORMAT_INF, &[value, spec])?,
             Rep::Ins => self.call_runtime(&abi::FORMAT_INS, &[value, spec])?,
-            _ => return Err(Decline::new("format of this value")),
+            _ => return Err(Decline::not_yet("format of this value")),
         };
         rendered.ok_or_else(|| Decline::new("format result"))
     }

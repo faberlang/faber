@@ -158,7 +158,7 @@ impl FunctionLower<'_, '_> {
             resolve(table, result_element.semantic_id()),
             Type::ModularWord(_) | Type::SaturatingWord(_)
         ) {
-            return Err(Decline::new("list lift into a modular or saturating word"));
+            return Err(Decline::not_yet("list lift into a modular or saturating word"));
         }
         let result_rep = rep_of(table, result_element)?;
         let mut operands = Vec::with_capacity(arity);
@@ -171,7 +171,7 @@ impl FunctionLower<'_, '_> {
                 (rep, false)
             };
             if !matches!(rep, Rep::Int | Rep::Float | Rep::Bool | Rep::Dec) {
-                return Err(Decline::new(format!("list lift over {rep:?} elements")));
+                return Err(Decline::not_yet(format!("list lift over {rep:?} elements")));
             }
             operands.push(Operand {
                 value,

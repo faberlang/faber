@@ -190,7 +190,7 @@ impl FunctionLower<'_, '_> {
                     convert::num_of(types, conversion.target_ty.semantic_id())
                         .ok_or_else(|| Decline::new("sermo instant precision"))?
                 else {
-                    return Err(Decline::new("sermo instant precision"));
+                    return Err(Decline::not_yet("sermo instant precision"));
                 };
                 let code = self.builder.ins().iconst(types::I32, code);
                 let instant = self
