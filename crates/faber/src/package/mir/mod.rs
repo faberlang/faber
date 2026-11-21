@@ -1641,6 +1641,7 @@ on the CPU device",
             backend,
             super::device::DeviceImageBackend::Cuda
                 | super::device::DeviceImageBackend::CudaSpanned
+                | super::device::DeviceImageBackend::Amd
                 | super::device::DeviceImageBackend::MetalSpanned
         ) {
             super::device::refuse_unlaunched_kir_owned(&mut kir_units, &units, &kir_owned);
@@ -1721,14 +1722,15 @@ on the CPU device",
         dispatcher.borrow().module_compile_timing();
     let module_compile_ns = elapsed_nanoseconds(dispatcher_start.elapsed())
         .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
-    // Metal, CUDA and the CPU launch only through KIR: a reachable kernel they cannot launch refuses
-    // the run here, before any launch, rather than at its first call.
+    // Metal, CUDA, AMD and the CPU launch only through KIR: a reachable kernel they cannot launch
+    // refuses the run here, before any launch, rather than at its first call.
     if matches!(
         backend,
         super::device::DeviceImageBackend::Metal
             | super::device::DeviceImageBackend::MetalSpanned
             | super::device::DeviceImageBackend::Cuda
             | super::device::DeviceImageBackend::CudaSpanned
+            | super::device::DeviceImageBackend::Amd
             | super::device::DeviceImageBackend::Cpu
     ) {
         let refused = dispatcher.borrow().refused_kernels().clone();
@@ -1774,7 +1776,7 @@ on the CPU device",
     })
 }
 
-/// The admission refusal of every reachable kernel a Metal, CUDA or CPU session cannot launch, each naming
+/// The admission refusal of every reachable kernel a Metal, CUDA, AMD or CPU session cannot launch, each naming
 /// the kernel and carrying the reason its call would fail with (exit 69, unavailable).
 ///
 /// A kernel the entry cannot reach does not refuse the run: reachability follows the host call
