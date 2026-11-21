@@ -67,6 +67,13 @@ pub fn diagnostic_facts_message(diagnostics: &[Diagnostic]) -> String {
 /// emitted entry, though analysis/qualification may evaluate build-time constants.
 #[must_use]
 pub fn compile_target_result(target: Target, name: &str, source: &str) -> CompileResult {
+    // The production driver retires the Metal text lane (a launch goes only
+    // through KIR); the tests of the old emitter read its text through the
+    // lane's test-support helper.
+    #[cfg(feature = "mir-metal")]
+    if target == Target::MirMetal {
+        return crate::driver::metal_text_probe::compile_metal_text_probe(&test_session_la(target), name, source);
+    }
     compile(&test_session_la(target), name, source, ModuleCompileRequest::default())
 }
 
@@ -155,7 +162,7 @@ pub fn compile_metal_text_output_with_safe_kernels(source: &str) -> Result<Metal
             .with_latin_locale()
             .with_safe_kernels(),
     );
-    let result = compile(&session, "metal.fab", source, ModuleCompileRequest::default());
+    let result = crate::driver::metal_text_probe::compile_metal_text_probe(&session, "metal.fab", source);
     match MetalTextOutput::from_output(result.output) {
         Some(output) => Ok(output),
         None => Err(diagnostic_facts_message(&result.diagnostics)),

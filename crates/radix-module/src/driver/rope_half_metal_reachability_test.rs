@@ -26,11 +26,11 @@
 //! pinned as its own refusal so the next attempt does not rediscover the ABI
 //! seam.
 
-use super::compile;
+use super::metal_text_probe::compile_metal_text_probe;
 use crate::Output;
 use crate::codegen::Target;
 use crate::diagnostics::{Diagnostic, DiagnosticPhase};
-use crate::driver::{Config, ModuleCompileRequest, Session};
+use crate::driver::{Config, Session};
 
 /// The reachable source shape: `rope_half<size 4>` with a literal position over the
 /// pinned `[1, 2, 3]` angle table, written through the indexed-view ABI.
@@ -99,12 +99,7 @@ fn arg_value<'a>(diagnostic: &'a Diagnostic, name: &str) -> Option<&'a str> {
 #[test]
 fn rope_half_metal_literal_pos_emits_rotate_half() {
     let session = metal_session();
-    let result = compile(
-        &session,
-        "rope-half-literal.fab",
-        ROPE_HALF_LITERAL_POS,
-        ModuleCompileRequest::default(),
-    );
+    let result = compile_metal_text_probe(&session, "rope-half-literal.fab", ROPE_HALF_LITERAL_POS);
     assert!(
         result.success(),
         "rope_half with a literal position must reach the Metal emitter: {:?}",
@@ -140,12 +135,7 @@ fn rope_half_metal_literal_pos_emits_rotate_half() {
 #[test]
 fn rope_half_metal_return_buffer_spelling_fails_at_the_abi() {
     let session = metal_session();
-    let result = compile(
-        &session,
-        "rope-half-return.fab",
-        ROPE_HALF_RETURN_BUFFER,
-        ModuleCompileRequest::default(),
-    );
+    let result = compile_metal_text_probe(&session, "rope-half-return.fab", ROPE_HALF_RETURN_BUFFER);
     assert!(
         !result.success(),
         "the elementwise return-buffer ABI must refuse a table-carrying rope kernel"
@@ -166,12 +156,7 @@ fn rope_half_metal_return_buffer_spelling_fails_at_the_abi() {
 #[test]
 fn rope_half_metal_runtime_pos_fails_at_the_emit_seam() {
     let session = metal_session();
-    let result = compile(
-        &session,
-        "rope-half-runtime.fab",
-        ROPE_HALF_RUNTIME_POS,
-        ModuleCompileRequest::default(),
-    );
+    let result = compile_metal_text_probe(&session, "rope-half-runtime.fab", ROPE_HALF_RUNTIME_POS);
     assert!(!result.success(), "rope_half with a run-time position must fail closed");
     let error = first_error(&result);
     assert_eq!(

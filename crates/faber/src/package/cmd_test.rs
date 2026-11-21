@@ -114,12 +114,7 @@ fn emit_single_file_targets_keep_the_direct_compiler_route() {
     .expect("write manifest");
 
     let input = vec![source.display().to_string()];
-    for target in [
-        Target::HirRust,
-        Target::HirFhir,
-        Target::MirMetal,
-        Target::MirWasm,
-    ] {
+    for target in [Target::HirRust, Target::HirFhir, Target::MirWasm] {
         assert!(
             !super::use_package_compiler_for_emit_from_args(target, &input, false),
             "{target} import-free lone .fab emission must use the direct compiler route"
@@ -137,6 +132,13 @@ fn emit_single_file_targets_keep_the_direct_compiler_route() {
             "directory emission must still use package compilation for {target}"
         );
     }
+    // Metal text has no direct single-file lane: the merged package consumer
+    // is the only route that joins imported concrete device registrations
+    // before the Metal emitter runs, so a lone `.fab` takes it too.
+    assert!(
+        super::use_package_compiler_for_emit_from_args(Target::MirMetal, &input, false),
+        "metal-text emission takes the package lane for a lone .fab"
+    );
 }
 
 #[cfg(feature = "hir-rust")]
