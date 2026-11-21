@@ -1389,6 +1389,16 @@ pub fn elementwise_subchain_signature_for_emission(
         }
         next_binding = next_binding.saturating_add(1);
     }
+    // A literal-shaped group dispatches one lane per element of its largest output, so a
+    // smaller or scalar input (a broadcast) never sets the extent.
+    if !runtime_shaped {
+        let largest = std::iter::once(&signature.output)
+            .chain(&signature.extra_outputs)
+            .map(|output| output.element_count)
+            .max()
+            .unwrap_or(0);
+        signature.dispatch_size = crate::abi::dispatch_size_for_1d_elements(largest);
+    }
     // Rounded-up workgroups need the host's actual element count for bounds guards, not
     // this signature's one-lane placeholder grid. The borrowed type table is frozen: a
     // missing count type stays absent for the consumer to diagnose, never interned here.
@@ -1455,6 +1465,42 @@ pub fn elementwise_subchain_signature_for_emission(
         }
     }
     Ok(signature)
+}
+
+/// The emission signature of an elementwise-only subchain (a body with no recipe op).
+///
+/// A literal-shaped group takes the whole-function return-buffer ABI, whose buffers all hold the
+/// same number of elements. A run-time-shaped group cannot (that ABI sizes every buffer with the
+/// literal device-view element count) and takes the data-flow signature, which binds the
+/// run-time marker instead. With `broadcasts`, a group the return-buffer ABI refuses also takes
+/// the data-flow signature: a group that broadcasts (a scalar or a smaller tensor into a larger
+/// one, the tail `fill(z, dy / n)` of a backward body) reads each operand at its own extent.
+/// Only a consumer that lowers such groups through KIR may ask for that.
+///
+/// # Errors
+/// The message of the return-buffer ABI's refusal (or of the data-flow signature's, for a
+/// run-time-shaped group).
+pub fn elementwise_only_subchain_signature(
+    function: &MirFunction,
+    validation: &MirValidationContext<'_>,
+    interner: &Interner,
+    outputs: &[MirLocalId],
+    broadcasts: bool,
+) -> Result<MirKernelSignature, String> {
+    if subchain_has_runtime_shaped_buffer(function, outputs, validation) {
+        return elementwise_subchain_signature_for_emission(function, validation, outputs)
+            .map_err(|error| error.message);
+    }
+    match MirKernelSignature::storage_buffer_kernel_with_interner_for_target_entry(
+        function, validation, interner,
+    ) {
+        Ok(signature) => Ok(signature),
+        Err(error) if broadcasts => {
+            elementwise_subchain_signature_for_emission(function, validation, outputs)
+                .map_err(|_| error.message)
+        }
+        Err(error) => Err(error.message),
+    }
 }
 
 /// Append a host-bound whole-output element-count input to a runtime-shaped signature.
