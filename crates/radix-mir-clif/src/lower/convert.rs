@@ -1274,7 +1274,7 @@ impl FunctionLower<'_, '_> {
             Num::Inf => Rep::Inf,
             Num::Bool => Rep::Bool,
             Num::Bits(width) => Rep::Bits(width),
-            _ => return Err(Decline::new("optional numeric conversion target")),
+            _ => return Err(Decline::not_yet("optional numeric conversion target")),
         };
         let converted =
             self.finish_conversion(converted, Some((failed, failure)), recovery, want, region)?;
@@ -1333,7 +1333,7 @@ impl FunctionLower<'_, '_> {
             Num::Ins(_) => Rep::Ins,
             Num::Nil => return Err(Decline::new("conversion to the absent value")),
             Num::Text if matches!(plan.source, Num::Dyn | Num::Inf) => Rep::Text,
-            Num::Text => return Err(Decline::new("text conversion target")),
+            Num::Text => return Err(Decline::not_yet("text conversion target")),
         };
         let converted = match (failed, recovery) {
             (None, Some((default, rep)))
@@ -1850,10 +1850,10 @@ impl FunctionLower<'_, '_> {
         argument: &MirOperand,
     ) -> Lowered<()> {
         if !self.bit_pattern_ok {
-            return Err(Decline::new("byte list read as u64 without exact flow"));
+            return Err(Decline::not_yet("byte list read as u64 without exact flow"));
         }
         if !self.wide_slots.contains(&Self::base_slot(destination)) {
-            return Err(Decline::new("byte list read as u64 without exact slot"));
+            return Err(Decline::not_yet("byte list read as u64 without exact slot"));
         }
         if conversion.recovery.is_some() {
             return Err(Decline::not_yet("byte list read as u64 with recovery"));
@@ -2237,7 +2237,7 @@ impl FunctionLower<'_, '_> {
             Type::Array(inner) => {
                 let kind = self
                     .scalar_element_kind(*inner)
-                    .ok_or_else(|| Decline::new("nested open list element kind"))?;
+                    .ok_or_else(|| Decline::not_yet("nested open list element kind"))?;
                 let kind = self.builder.ins().iconst(types::I32, kind);
                 self.call_runtime(&abi::DYN_NESTED_SCALAR_LIST, &[value, kind])?
                     .ok_or_else(|| Decline::new("nested open list result"))?
@@ -2245,7 +2245,7 @@ impl FunctionLower<'_, '_> {
             _ => {
                 let kind = self
                     .scalar_element_kind(*element)
-                    .ok_or_else(|| Decline::new("open list element kind"))?;
+                    .ok_or_else(|| Decline::not_yet("open list element kind"))?;
                 let kind = self.builder.ins().iconst(types::I32, kind);
                 self.call_runtime(&abi::DYN_SCALAR_LIST, &[value, kind])?
                     .ok_or_else(|| Decline::new("open scalar list result"))?
@@ -2340,7 +2340,7 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<Value> {
         // A struct cannot contain itself by value, but a deep chain is not worth unrolling.
         if depth > 8 {
-            return Err(Decline::new("struct json nesting"));
+            return Err(Decline::not_yet("struct json nesting"));
         }
         let meta = self.state.input.structs;
         let order = meta
@@ -2406,7 +2406,7 @@ impl FunctionLower<'_, '_> {
                             .ok_or_else(|| Decline::new("struct json instant text result"))?;
                         (self.builder.ins().iconst(types::I32, abi::TAG_TEXT), text)
                     }
-                    _ => return Err(Decline::new("struct json field kind")),
+                    _ => return Err(Decline::not_yet("struct json field kind")),
                 },
             };
             let key = self.text_literal(key.as_bytes())?;
@@ -2522,7 +2522,7 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<(Value, Value)> {
         // A struct cannot contain itself by value, but a deep chain is not worth unrolling.
         if depth > 8 {
-            return Err(Decline::new("struct json nesting"));
+            return Err(Decline::not_yet("struct json nesting"));
         }
         let meta = self.state.input.structs;
         let order = meta
@@ -2894,14 +2894,14 @@ impl FunctionLower<'_, '_> {
                     Type::Array(inner) => {
                         let kind = self
                             .scalar_element_kind(*inner)
-                            .ok_or_else(|| Decline::new("struct json nested list kind"))?;
+                            .ok_or_else(|| Decline::not_yet("struct json nested list kind"))?;
                         let kind = self.builder.ins().iconst(types::I32, kind);
                         self.call_runtime(&abi::DYN_NESTED_SCALAR_LIST, &[entry, kind])?
                     }
                     _ => {
                         let kind = self
                             .scalar_element_kind(*element)
-                            .ok_or_else(|| Decline::new("struct json list kind"))?;
+                            .ok_or_else(|| Decline::not_yet("struct json list kind"))?;
                         let kind = self.builder.ins().iconst(types::I32, kind);
                         self.call_runtime(&abi::DYN_SCALAR_LIST, &[entry, kind])?
                     }
@@ -2924,13 +2924,13 @@ impl FunctionLower<'_, '_> {
             }
             Type::Map(key, value) if json_origin => {
                 let Type::Struct(def) = resolve(self.state.input.types, *value) else {
-                    return Err(Decline::new("struct json map value kind"));
+                    return Err(Decline::not_yet("struct json map value kind"));
                 };
                 if !matches!(
                     resolve(self.state.input.types, *key),
                     Type::Primitive(Primitive::Textus | Primitive::Ascii)
                 ) {
-                    return Err(Decline::new("struct json map key kind"));
+                    return Err(Decline::not_yet("struct json map key kind"));
                 }
                 let (name, schema) = self.json_record_schema(*def)?;
                 let map = self
@@ -2950,7 +2950,7 @@ impl FunctionLower<'_, '_> {
                 let tag = self.builder.ins().iconst(types::I32, abi::TAG_MAP);
                 Ok((bits, tag, failed))
             }
-            _ => Err(Decline::new("struct json field kind")),
+            _ => Err(Decline::not_yet("struct json field kind")),
         }
     }
 
@@ -2985,7 +2985,7 @@ impl FunctionLower<'_, '_> {
                 Type::SizedNumeric(Primitive::Fractus, NumericWidth::F32) => 'f',
                 Type::Primitive(Primitive::Bivalens) => 'b',
                 Type::Primitive(Primitive::Textus | Primitive::Ascii) => 's',
-                _ => return Err(Decline::new("struct json record field kind")),
+                _ => return Err(Decline::not_yet("struct json record field kind")),
             };
             let field_name = self.state.input.interner.resolve(*field);
             let json_key = meta
@@ -4581,7 +4581,7 @@ impl FunctionLower<'_, '_> {
                 );
                 self.builder.ins().trap(TrapCode::unwrap_user(1));
             }
-            Some(_) => return Err(Decline::new("conversion failure channel type")),
+            Some(_) => return Err(Decline::not_yet("conversion failure channel type")),
         }
         self.builder.switch_to_block(next);
         Ok(())

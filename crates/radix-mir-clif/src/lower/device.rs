@@ -219,7 +219,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::not_yet("sparse tensor construct type"));
         };
         let kind = super::tensor_kind_code(self.state.input.types, *element)
-            .ok_or_else(|| Decline::new("sparse tensor element"))?;
+            .ok_or_else(|| Decline::not_yet("sparse tensor element"))?;
         let zero_tag = match resolve(self.state.input.types, *element) {
             Type::Primitive(Primitive::Fractus) | Type::SizedNumeric(Primitive::Fractus, _) => {
                 abi::TAG_FLOAT
@@ -227,19 +227,19 @@ impl FunctionLower<'_, '_> {
             Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _) => {
                 abi::TAG_INT
             }
-            _ => return Err(Decline::new("sparse element type is not numeric")),
+            _ => return Err(Decline::not_yet("sparse element type is not numeric")),
         };
         let dimensions = match self.state.input.types.get_index(*shape) {
             IndexExpr::Tuple(dimensions) => dimensions.clone(),
             IndexExpr::Literal(_) => vec![*shape],
-            _ => return Err(Decline::new("sparse vacua requires literal shape")),
+            _ => return Err(Decline::not_yet("sparse vacua requires literal shape")),
         };
         let shape = self
             .call_runtime(&abi::LIST_NEW, &[])?
             .ok_or_else(|| Decline::new("sparse shape list"))?;
         for dimension in dimensions {
             let IndexExpr::Literal(dimension) = self.state.input.types.get_index(dimension) else {
-                return Err(Decline::new("sparse vacua requires literal shape"));
+                return Err(Decline::not_yet("sparse vacua requires literal shape"));
             };
             let dimension = i64::try_from(*dimension)
                 .map_err(|_| Decline::new("sparse shape dimension overflow"))?;

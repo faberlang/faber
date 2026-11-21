@@ -327,7 +327,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         }
         Type::Intervallum(element, _) => match resolve(table, *element) {
             Type::Primitive(Primitive::Numerus) => Ok(Rep::Tuple),
-            _ => Err(Decline::new("interval of non-integers")),
+            _ => Err(Decline::not_yet("interval of non-integers")),
         },
         Type::BoundedOcteti { .. } | Type::Primitive(Primitive::Octeti) => {
             convert::byte_element(table).ok_or_else(|| Decline::new("byte buffer element"))?;
@@ -395,7 +395,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             Ok(Rep::Tensor)
         }
         Type::Sparsa(element, _) if tensor_kind_code(table, *element).is_some() => Ok(Rep::Tensor),
-        _ => Err(Decline::new("non-scalar value")),
+        _ => Err(Decline::not_yet("non-scalar value")),
     }
 }
 
@@ -1449,7 +1449,7 @@ impl FunctionLower<'_, '_> {
                 (Rep::Record, Rep::Record) => self
                     .call_runtime(&abi::RECORD_EQ, &[value, literal])?
                     .ok_or_else(|| Decline::new("record equality result"))?,
-                _ => return Err(Decline::new("switch case constant")),
+                _ => return Err(Decline::not_yet("switch case constant")),
             };
             let target = self.block(case.target)?;
             let next = self.builder.create_block();

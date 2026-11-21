@@ -662,7 +662,7 @@ impl FunctionLower<'_, '_> {
                 return Err(Decline::new("tensor exp element type"));
             };
             let kind = super::tensor_kind_code(self.state.input.types, *element)
-                .ok_or_else(|| Decline::new("tensor exp element kind"))?;
+                .ok_or_else(|| Decline::not_yet("tensor exp element kind"))?;
             let operation = self.builder.ins().iconst(types::I64, 103);
             let kind = self.builder.ins().iconst(types::I64, kind);
             let result = self

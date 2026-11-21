@@ -59,7 +59,7 @@ impl FunctionLower<'_, '_> {
         let list_capacity = match &target {
             Type::BoundedArray { capacity, .. } => match types.get_index(*capacity) {
                 radix_types::IndexExpr::Literal(capacity) => Some(*capacity),
-                _ => return Err(Decline::new("bounded sermo list capacity")),
+                _ => return Err(Decline::not_yet("bounded sermo list capacity")),
             },
             _ => None,
         };
@@ -76,16 +76,16 @@ impl FunctionLower<'_, '_> {
                     Type::Primitive(Primitive::Textus) => Reply::Strs,
                     Type::Bits(BitsWidth::B8) => Reply::Bytes,
                     Type::Primitive(Primitive::Numerus) => Reply::Ints,
-                    _ => return Err(Decline::new("sermo materialization target")),
+                    _ => return Err(Decline::not_yet("sermo materialization target")),
                 }
             }
-            _ => return Err(Decline::new("sermo materialization target")),
+            _ => return Err(Decline::not_yet("sermo materialization target")),
         };
         let (handle, _rep) = self.scalar(argument)?;
         let region = self.recovery_region(conversion);
         let crossing = conversion.recovery.is_none();
         if crossing && !matches!(self.error_rep, None | Some(Rep::Opt | Rep::Text)) {
-            return Err(Decline::new("sermo fault channel"));
+            return Err(Decline::not_yet("sermo fault channel"));
         }
         let Some(destination) = destination else {
             if !matches!(reply, Reply::Drain) {
@@ -320,7 +320,7 @@ impl FunctionLower<'_, '_> {
                     .ok_or_else(|| Decline::new("sermo fault message"))?;
                 self.abort_with(message)?;
             }
-            Some(_) => return Err(Decline::new("sermo fault channel")),
+            Some(_) => return Err(Decline::not_yet("sermo fault channel")),
         }
         self.builder.switch_to_block(next);
         Ok(())

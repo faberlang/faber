@@ -240,10 +240,7 @@ impl RecordLeafSchema {
                 }
                 let normalized_element = normalize(*element, types, path)?;
                 if !scalar_metadata(types.get(normalized_element)) {
-                    return Err(ProjectionError::UnsupportedType {
-                        path: path.clone(),
-                        ty: *element,
-                    });
+                    return Err(ProjectionError::not_yet_type(path.clone(), *element));
                 }
                 self.leaves.push(RecordLeaf {
                     key: ParameterKey {
@@ -266,14 +263,18 @@ impl RecordLeafSchema {
                 tensor: None,
             }),
             _ => {
-                return Err(ProjectionError::UnsupportedType {
-                    path: path.clone(),
-                    ty: payload,
-                });
+                return Err(ProjectionError::not_yet_type(path.clone(), payload));
             }
         }
         ancestors.remove(&payload);
         Ok(())
+    }
+}
+
+impl ProjectionError {
+    /// A valid record field type the projection has not implemented yet.
+    fn not_yet_type(path: FieldPath, ty: TypeId) -> Self {
+        Self::UnsupportedType { path, ty }
     }
 }
 
