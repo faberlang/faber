@@ -72,7 +72,7 @@ mod wide;
 /// Shared conversion classification implemented in `lower/convert.rs`.
 pub(crate) use convert::{
     byte_element, bytes_tensor_conversion, bytes_u64_read, dynamic_collection_conversion,
-    flat_tensor_conversion, member_tests, numeric_conversion, numeric_tensor_retag,
+    flat_tensor_conversion, is_byte_list, member_tests, numeric_conversion, numeric_tensor_retag,
     optional_numeric_conversion, sequence_conversion, tensor_array_conversion,
     tensor_bytes_conversion, tensor_float_conversion, tensor_identity_conversion,
     tensor_integer_store, tensor_representation_conversion, u64_to_trapping_int,
@@ -740,6 +740,10 @@ struct FunctionLower<'f, 'a> {
     function_kind: FunctionKind,
     /// Static conversation route → handler function IDs known to this function.
     sermo_handlers: FxHashMap<Slot, MirFunctionId>,
+    /// Slots holding a `valor` box whose static source type is a byte list. The
+    /// boxed list keeps its cells but not its element type, so the sermo runtime
+    /// needs this fact carried from the conversion that built the box.
+    byte_list_valors: handroll::FxHashSet<Slot>,
     /// Slots physically holding shared-cell lists rather than their semantic content.
     cells: handroll::FxHashSet<Slot>,
     /// Next scratch temp ID, maintained above declared temps by `closure.rs`.
@@ -867,6 +871,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             refs: FxHashMap::default(),
             function_refs: FxHashMap::default(),
             sermo_handlers: FxHashMap::default(),
+            byte_list_valors: handroll::FxHashSet::default(),
             collector: None,
             function_kind: if function.is_generator {
                 FunctionKind::Generator

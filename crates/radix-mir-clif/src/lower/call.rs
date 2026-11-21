@@ -1444,7 +1444,16 @@ impl FunctionLower<'_, '_> {
                 self.call_runtime(&abi::SERMO_SET_OPENER_I64, &[handle, value])?;
             }
             (Some(value), Rep::Opt) => {
-                self.call_runtime(&abi::SERMO_SET_OPENER_VALOR, &[handle, value])?;
+                // The boxed payload no longer names its element type, so a static
+                // `lista<b8>` is folded into one byte argument only when the
+                // conversion that built the box said so; other lists (a
+                // `[0 ↦ value]` frame, `[id, n]`) cross positionally.
+                let symbol = if self.is_byte_list_valor(opener) {
+                    &abi::SERMO_SET_OPENER_BYTES
+                } else {
+                    &abi::SERMO_SET_OPENER_VALOR
+                };
+                self.call_runtime(symbol, &[handle, value])?;
             }
             _ => return Err(Decline::not_yet("sermo opener representation")),
         }

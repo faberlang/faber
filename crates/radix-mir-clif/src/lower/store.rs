@@ -4,11 +4,11 @@
 use super::convert::Failure;
 use super::{
     BitsWidth, Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MirConversion,
-    MirOperand, MirPlace, MirType, NumericWidth, Primitive, Reduction, Rep, StorePolicy, TrapCode,
-    Type, Value, Variable, abi, bytes_tensor_conversion, bytes_u64_read,
-    dynamic_collection_conversion, flat_tensor_conversion, numeric_conversion, rep_of, resolve,
-    sequence_conversion, tensor_array_conversion, tensor_bytes_conversion, tensor_integer_store,
-    types, u64_to_trapping_int, wrapping_u64_to_u64,
+    MirOperand, MirPlace, MirType, NumericWidth, Primitive, Reduction, Rep, Slot, StorePolicy,
+    TrapCode, Type, Value, Variable, abi, bytes_tensor_conversion, bytes_u64_read,
+    dynamic_collection_conversion, flat_tensor_conversion, is_byte_list, numeric_conversion,
+    rep_of, resolve, sequence_conversion, tensor_array_conversion, tensor_bytes_conversion,
+    tensor_integer_store, types, u64_to_trapping_int, wrapping_u64_to_u64,
 };
 
 impl FunctionLower<'_, '_> {
@@ -20,6 +20,7 @@ impl FunctionLower<'_, '_> {
         conversion: &MirConversion,
         args: &[MirOperand],
     ) -> Lowered<()> {
+        self.note_byte_list_valor(destination, conversion, args);
         // A second operand carries the run-time extents of a byte image read as a tensor.
         let (argument, shape) = match args {
             [argument] => (argument, None),
@@ -148,6 +149,53 @@ impl FunctionLower<'_, '_> {
             None => self.explicit_convert(destination, conversion, argument),
             Some(site) => self.store_convert(destination, conversion, argument, site),
         }
+    }
+
+    /// Record whether a `valor` conversion's destination now holds a static byte list.
+    ///
+    /// A boxed `lista<b8>` and a boxed `list<value>` of small integers carry the
+    /// same tagged cells, so the sermo runtime cannot recover the source type from
+    /// the payload. The conversion that produced the box remembers it for the
+    /// set-opener call, including an identity `valor` conversion that carries the
+    /// same box through.
+    fn note_byte_list_valor(
+        &mut self,
+        destination: Option<&MirPlace>,
+        conversion: &MirConversion,
+        args: &[MirOperand],
+    ) {
+        let Some(destination) = destination.filter(|place| place.projections.is_empty()) else {
+            return;
+        };
+        let types = self.state.input.types;
+        if !matches!(
+            resolve(types, conversion.target_ty.semantic_id()),
+            Type::Primitive(Primitive::Valor)
+        ) {
+            return;
+        }
+        let source = resolve(types, conversion.source_ty.semantic_id());
+        let byte_list = is_byte_list(types, conversion.source_ty.semantic_id())
+            || (matches!(source, Type::Primitive(Primitive::Valor))
+                && args
+                    .first()
+                    .is_some_and(|operand| self.is_byte_list_valor(operand)));
+        let slot = Self::base_slot(destination);
+        if byte_list {
+            self.byte_list_valors.insert(slot);
+        } else {
+            self.byte_list_valors.remove(&slot);
+        }
+    }
+
+    /// Whether `operand` names a slot known to hold a `valor` box of a static byte list.
+    pub(super) fn is_byte_list_valor(&self, operand: &MirOperand) -> bool {
+        let slot = match operand {
+            MirOperand::Temp(id) => Slot::Temp(*id),
+            MirOperand::Place(place) if place.projections.is_empty() => Self::base_slot(place),
+            _ => return false,
+        };
+        self.byte_list_valors.contains(&slot)
     }
 
     /// Whether a conversion's destination is an optional slot while the conversion yields a plain

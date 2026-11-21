@@ -512,39 +512,15 @@ fn reopen_arguments(slot: &mut Slot, arguments: Vec<Arg>, echo_list: bool) {
 
 /// The positional leaf arguments a boxed opener payload carries.
 ///
-/// Mirrors the MIR runner's `opener_leaf_args`: a whole `lista<b8>` payload
-/// (non-empty, every element a `b8` pattern) is one byte argument, any other
-/// list crosses positionally (one argument per element), and every other
-/// payload is its single argument. Elements no leaf argument can carry are
-/// dropped, exactly as the runner's `filter_map` drops them.
+/// Mirrors the MIR runner's `opener_leaf_args`: a list crosses positionally
+/// (one argument per element), and every other payload is its single argument.
+/// Elements no leaf argument can carry are dropped, exactly as the runner's
+/// `filter_map` drops them. Only a payload the lowering proved is a static
+/// `lista<b8>` takes [`byte_list_arguments`] instead, so a positional frame of
+/// small integers is never mistaken for its bytes.
 fn opener_arguments(present: &super::Present) -> Vec<Arg> {
     if present.tag == super::TAG_LIST {
-        let items = list_elements(present.bits);
-        let unboxed = items
-            .iter()
-            .map(|&(tag, bits)| unbox_open_element(tag, bits))
-            .collect::<Option<Vec<_>>>();
-        // A byte list crosses with each element boxed as its own open-data value, the byte
-        // itself tagged as a bit pattern or a widened integer; the runner's `octeti_bytes`
-        // rule accepts both, so the whole-list byte argument does too. Any out-of-range
-        // integer keeps the positional crossing instead of silently truncating.
-        let bytes = unboxed.as_ref().and_then(|elements| {
-            (!elements.is_empty()
-                && elements
-                    .iter()
-                    .all(|(tag, _)| matches!(*tag, super::TAG_BITS | super::TAG_INT)))
-            .then(|| {
-                elements
-                    .iter()
-                    .map(|&(_, bits)| u8::try_from(bits).ok())
-                    .collect::<Option<Vec<u8>>>()
-            })
-            .flatten()
-        });
-        if let Some(bytes) = bytes {
-            return vec![Arg::Bytes(bytes)];
-        }
-        return items
+        return list_elements(present.bits)
             .iter()
             .filter_map(|(tag, bits)| element_arg(*tag, *bits))
             .collect();
@@ -552,7 +528,37 @@ fn opener_arguments(present: &super::Present) -> Vec<Arg> {
     element_arg(present.tag, present.bits).into_iter().collect()
 }
 
-/// Remove the transparent open-data boxes before applying whole-byte-list detection.
+/// The one byte argument a statically byte-typed list opener carries.
+///
+/// The lowering names the byte-specific set-opener export only when the opener
+/// expression's static type is `lista<b8>`, which is the type the runner's
+/// whole-opener byte rule requires. Boxing that list into open data ticks each
+/// byte as a bit pattern or a widened integer, sometimes behind a transparent
+/// optional box, so every element is unboxed first. A null box, a non-list
+/// payload, an empty list, or an element outside `0..=255` returns `None` and
+/// leaves the caller's positional crossing in place.
+fn byte_list_arguments(present: &super::Present) -> Option<Vec<Arg>> {
+    if present.tag != super::TAG_LIST {
+        return None;
+    }
+    let items = list_elements(present.bits);
+    if items.is_empty() {
+        return None;
+    }
+    let bytes = items
+        .iter()
+        .map(|&(tag, bits)| {
+            let (tag, bits) = unbox_open_element(tag, bits)?;
+            match tag {
+                super::TAG_BITS | super::TAG_INT => u8::try_from(bits).ok(),
+                _ => None,
+            }
+        })
+        .collect::<Option<Vec<u8>>>()?;
+    Some(vec![Arg::Bytes(bytes)])
+}
+
+/// Remove the transparent open-data boxes before byte-list detection.
 fn unbox_open_element(mut tag: i32, mut bits: i64) -> Option<(i32, i64)> {
     while tag == super::TAG_OPT {
         // SAFETY: a TAG_OPT element is null (nihil) or a live Present box
@@ -819,9 +825,8 @@ pub extern "C" fn __faber_clif_v1_sermo_set_opener_i64(
 
 /// Reopen conversation `handle` with the `valor` payload as its opener
 /// value. A null payload becomes `nihil`; a list payload crosses positionally
-/// (one leaf argument per element, a whole byte list as one byte argument);
-/// an unsupported scalar payload becomes `nihil`. An unknown handle is a
-/// no-op.
+/// (one leaf argument per element); an unsupported scalar payload becomes
+/// `nihil`. An unknown handle is a no-op.
 ///
 /// # Safety
 ///
@@ -841,6 +846,40 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_valor(
     };
     let (arguments, echo_list) = match unsafe { boxed.as_ref() } {
         Some(present) => (opener_arguments(present), present.tag == super::TAG_LIST),
+        None => (vec![Arg::Nil], false),
+    };
+    reopen_arguments(open, arguments, echo_list);
+}
+
+/// Reopen conversation `handle` with a `valor` payload the lowering proved is
+/// a static byte list (`lista<b8>`). A nonempty whole byte payload becomes one
+/// byte argument, which is the shape the `fs`/`tcp` write leaves read. Any
+/// other payload falls back to the positional crossing of
+/// [`__faber_clif_v1_sermo_set_opener_valor`].
+///
+/// # Safety
+///
+/// `boxed` is null or points to a live `Present`; a tagged payload must
+/// point to a well-formed runtime value of its tag.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_sermo_set_opener_bytes(
+    _arena: *const super::Arena,
+    handle: i64,
+    boxed: *const super::Present,
+) {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(open) = slot(&mut table, handle) else {
+        return;
+    };
+    let (arguments, echo_list) = match unsafe { boxed.as_ref() } {
+        // The whole value is the byte list, so the echo builtin returns it as
+        // the one item rather than a list wrapping the flattened arguments.
+        Some(present) => match byte_list_arguments(present) {
+            Some(arguments) => (arguments, false),
+            None => (opener_arguments(present), present.tag == super::TAG_LIST),
+        },
         None => (vec![Arg::Nil], false),
     };
     reopen_arguments(open, arguments, echo_list);

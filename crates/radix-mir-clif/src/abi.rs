@@ -1758,11 +1758,20 @@ pub const SERMO_SET_OPENER_I64: RuntimeSymbol = RuntimeSymbol {
 };
 /// Reopen a conversation on a `value` opener: (handle, boxed payload) -> unit.
 /// Null supplies one `nihil` argument; unsupported scalar payloads supply no arguments.
-/// Lists cross positionally except a nonempty whole byte list, which supplies one byte
-/// argument. Unsupported positional elements are dropped. Reopening discards the cached
-/// reply and fault; an unknown handle is a no-op.
+/// Lists cross positionally, one argument per element. Unsupported positional elements are
+/// dropped. Reopening discards the cached reply and fault; an unknown handle is a no-op.
 pub const SERMO_SET_OPENER_VALOR: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_sermo_set_opener_valor",
+    params: &[I64, Ptr],
+    ret: None,
+};
+/// Reopen a conversation on a `value` opener the lowering proved is a static byte list
+/// (`lista<b8>`): (handle, boxed payload) -> unit. A nonempty whole byte payload supplies one
+/// byte argument; a null, empty, or non-byte payload falls back to the positional crossing of
+/// [`SERMO_SET_OPENER_VALOR`]. Reopening discards the cached reply and fault; an unknown handle
+/// is a no-op.
+pub const SERMO_SET_OPENER_BYTES: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_set_opener_bytes",
     params: &[I64, Ptr],
     ret: None,
 };
@@ -2762,6 +2771,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_SET_OPENER_NIL,
     SERMO_SET_OPENER_I64,
     SERMO_SET_OPENER_VALOR,
+    SERMO_SET_OPENER_BYTES,
     SERMO_MATERIALIZE_I64,
     SERMO_MATERIALIZE_I8,
     SERMO_MATERIALIZE_F64,
