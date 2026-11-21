@@ -20,7 +20,7 @@ stderr_contains = "negative shift count"
 #
 # What this teaches:
 #   • The shift count is checked when it is used, not wrapped or masked
-#   • A negative count ends the run with `negative shift count` (exit 1)
+#   • A negative count ends the run with `negative shift count` (exit 70)
 #   • The program prints everything before the shift and nothing after
 #   • Width does not matter: b16, b32 and b64 die the same way as b8
 #     (audit-verified on the runner)
