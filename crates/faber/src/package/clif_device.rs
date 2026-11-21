@@ -583,11 +583,8 @@ fn run_bound_clif_jit_on_device(
         crate::package::device::DeviceImageBackend::Metal
         | crate::package::device::DeviceImageBackend::MetalSpanned => "metal",
         crate::package::device::DeviceImageBackend::Cuda
-        | crate::package::device::DeviceImageBackend::CudaSpanned
-        | crate::package::device::DeviceImageBackend::CudaNvvm
-        | crate::package::device::DeviceImageBackend::CudaNvvmSpanned => "cuda",
-        crate::package::device::DeviceImageBackend::Amd
-        | crate::package::device::DeviceImageBackend::AmdIr => "amd",
+        | crate::package::device::DeviceImageBackend::CudaSpanned => "cuda",
+        crate::package::device::DeviceImageBackend::Amd => "amd",
     };
     let workers = if kernel_engine == "cpu" {
         shape
