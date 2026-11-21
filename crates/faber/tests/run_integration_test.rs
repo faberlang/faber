@@ -3054,6 +3054,38 @@ fn run_metal_device_a2_stencil_refuses_host_jit_decline() {
     assert_host_jit_declined_before_execution(&stdout, &stderr, status, "A2 Metal route");
 }
 
+/// The A2 stencil's kernels are f32 throughout and Metal has no binary64, so a
+/// spanned launch must keep every integer to `f32` conversion of the lane
+/// position (the lane is the partition window's first word plus the
+/// invocation's own) in one f32 rounding: a conversion left through binary64
+/// refuses the kernel as needing `float64`. On two partitions the case prints
+/// the same verdict as plain Metal, in both modes.
+#[cfg(all(target_os = "macos", feature = "device-runtime"))]
+#[test]
+fn run_metal_device_a2_stencil_spans_two_partitions_without_binary64() {
+    let path = repo_root().join("corpus/acceptance/a2-flood-stencil");
+    let path = path.display().to_string();
+    let verdict =
+        "a2-flood-stencil depth_outside_budget 0\na2-flood-stencil clock_outside_budget 0\n";
+    for extra in [&[][..], &["--", "loop"][..]] {
+        let mut args = vec![
+            "run",
+            "--device",
+            "metal",
+            "--partitions",
+            "2",
+            path.as_str(),
+        ];
+        args.extend_from_slice(extra);
+        let (stdout, stderr, status) = run_faber_status(&args);
+        assert!(
+            status.success() && !stderr.contains("float64"),
+            "{extra:?}: the stencil spans two Metal partitions in f32:\n{stderr}"
+        );
+        assert_eq!(stdout, verdict, "{extra:?}: the verdict is the plain one");
+    }
+}
+
 /// Rule 18: the whole-grid reductions of `c4-grid-reduce` (stage 1 split by
 /// workgroup range, its partials all-gathered, stage 2 replicated) print
 /// exactly what plain `--device metal` prints, at a shape with more
