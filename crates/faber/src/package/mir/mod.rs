@@ -84,12 +84,13 @@ pub fn faber_mir_seams() -> radix::program::mir::MirSeams {
 ///
 /// `Ok(None)` means the manifest projection did not opt in, or no device program was extracted.
 /// Otherwise validate the step policy, require Metal-compatible participating kernels, resolve
-/// external input values, and delegate backend artifact assembly. `diagnostic_path` labels errors;
-/// dependency-cycle locations use the prepared entry path. This builds a payload, not a session.
+/// external input values, assemble the section with no backend artifacts, and publish its KIR
+/// class records. `diagnostic_path` labels errors; dependency-cycle locations use the prepared
+/// entry path. This builds a payload, not a session.
 ///
 /// # Errors
-/// Returns extraction, non-repeating step override, Metal requirement, missing input, CUDA
-/// toolchain resolution, or section-build diagnostics. No partial section is returned.
+/// Returns extraction, non-repeating step override, Metal requirement, missing input, KIR record,
+/// or section-build diagnostics. No partial section is returned.
 #[cfg(all(feature = "run", feature = "device-runtime"))]
 fn device_section_builder(
     prepared: &radix::program::mir::PreparedPackageMir<'_>,
@@ -139,9 +140,9 @@ fn device_section_builder(
         .with_file(diagnostic_path.display().to_string())
         .with_arg("issue", "package_device_steps_not_repeating")]);
     }
-    // The Metal artifact is always part of the section, so a kernel Metal's
-    // requirement row refuses stops the build by name before any emission.
-    // The refusal names the refused width and its entry-source line.
+    // A kernel Metal's requirement row refuses stops the build by name before
+    // any records are published. The refusal names the refused width and its
+    // entry-source line.
     let refused = super::device::metal_refused_kernels(lowered);
     if let Some((id, reason)) = refused
         .iter()
@@ -177,14 +178,6 @@ fn device_section_builder(
     }
     let device_inputs = resolve_device_inputs(prepared, lowered, &program, diagnostic_path)?;
     let selection = prepared.device_selection.unwrap_or(DeviceSelection::Auto);
-    let cuda_libdevice =
-        super::resolve_cuda_libdevice(diagnostic_path).map_err(|diagnostic| vec![*diagnostic])?;
-    let amd_device_libs = if selection == DeviceSelection::Amd {
-        super::resolve_amd_device_libs(diagnostic_path).map_err(|diagnostic| vec![*diagnostic])?
-    } else {
-        None
-    };
-    let detected_arch = super::device::detected_ptx_target(false);
     // Each kernel's emitted body, by entry: KIR lowering reads them.
     #[cfg(all(
         feature = "device",
@@ -208,16 +201,10 @@ fn device_section_builder(
     let mut section = super::device::device_section_for_program(
         &program,
         &semantics,
-        &lowered.validated,
-        &lowered.interner,
         &super::device::DeviceSectionBuild {
             selection,
             inputs: &device_inputs,
-            ptx_target: super::device::ptx_target_for(detected_arch.as_deref()),
-            cuda_libdevice: cuda_libdevice.as_deref(),
-            amd_device_libs: amd_device_libs.as_deref(),
             repeating_steps: step_count,
-            device_function_metadata: &lowered.device_function_metadata,
         },
     )?;
     // The class records of the kernels whose launch KIR owns, for every
