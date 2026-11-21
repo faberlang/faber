@@ -242,3 +242,43 @@ fn a_record_local_in_a_lane_kernel_launches_through_kir() {
     assert_eq!(launches[0]["target"], "cranelift", "{kir}");
     assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
 }
+
+/// A kernel the native-body ABI cannot bind (a generated backward companion over tensor
+/// parameters) is admitted by the CPU image and launches through KIR: every launch is KIR's, none
+/// is left to another path, and the package's own assertions hold. No GPU is involved.
+#[test]
+fn a_kernel_the_native_abi_cannot_bind_launches_through_kir() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+    let case = root.join("acceptance/air-lane-vjp");
+    let directory = tempfile::tempdir().expect("create stats directory");
+    let stats = directory.path().join("stats.json");
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["run", "--device", "cpu", "--stats-file"])
+        .arg(&stats)
+        .arg(&case)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run faber");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "stdout={stdout:?} stderr={stderr:?}"
+    );
+    assert!(
+        stdout.ends_with("PASS: all 32 gradient elements match the hand-derived VJP\n"),
+        "stdout={stdout:?}"
+    );
+    let artifact: serde_json::Value =
+        serde_json::from_slice(&fs::read(&stats).expect("stats file")).expect("stats JSON");
+    let kir = &artifact["device"]["kir"];
+    let launches = kir["launches"].as_array().expect("KIR launches");
+    assert!(!launches.is_empty(), "{kir}");
+    assert!(
+        launches
+            .iter()
+            .all(|launch| launch["target"] == "cranelift"),
+        "{kir}"
+    );
+    assert!(kir["not_yet"].as_array().is_none_or(Vec::is_empty), "{kir}");
+}

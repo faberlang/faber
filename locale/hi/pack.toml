@@ -4832,10 +4832,6 @@ help = "कारण देखें: splitting के लिए linear lane gri
 message = "कर्नेल `{kernel}`: यह {partitions} विभाजनों में बँटेगा या नहीं, यह रन-टाइम आकारों पर निर्भर है"
 help = "अनुमानित splitting के लिए ऐसे run-time shapes चुनें जिनमें lane grid और उसके writes की ranges मेल खाती हों।"
 
-[diagnostics.INFO001.issues.whole_call]
-message = "कर्नेल `{kernel}` एक CPU वर्कर पर एक क्रमिक कॉल के रूप में चलता है"
-help = "स्वतंत्र per-item कार्य के लिए, `@ {nucleum}` फ़ंक्शन में `{itera}` loop और `{filum}` clause का उपयोग करें।"
-
 [diagnostics.INFO001.issues.not_placed]
 message = "कर्नेल `{kernel}` {device} डिवाइस पर नहीं रखा गया: {reason}"
 help = "कारण देखें और चुने गए device द्वारा समर्थित kernel रूप का उपयोग करें।"

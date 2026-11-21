@@ -5842,10 +5842,6 @@ help = "Causam inspice: divisio reticulum lineare viarum executionis, spatium vi
 message = "kernel `{kernel}`: whether it splits across the {partitions} partitions depends on run-time shapes"
 help = "Formas exsecutionis elige quae ordini viarum et scripturis eiusdem spatia congruentia praebent, ut divisio praedictibilis sit."
 
-[diagnostics.INFO001.issues.whole_call]
-message = "kernel `{kernel}` runs as one sequential call on one CPU worker"
-help = "Ad opus independens singulorum elementorum, utere functione `@ {nucleum}` cum circuitu `{itera}` et clausula `{filum}`."
-
 [diagnostics.INFO001.issues.not_placed]
 message = "kernel `{kernel}` is not placed on the {device} device: {reason}"
 help = "Causam inspice et forma nuclei utere quam machina electa sustinet."

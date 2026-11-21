@@ -6466,10 +6466,6 @@ help = "Check the reason: splitting needs a linear lane grid, a lane range, and 
 message = "kernel `{kernel}`: whether it splits across the {partitions} partitions depends on run-time shapes"
 help = "Choose run-time shapes that give the lane grid and its writes matching ranges for predictable splitting."
 
-[diagnostics.INFO001.issues.whole_call]
-message = "kernel `{kernel}` runs as one sequential call on one CPU worker"
-help = "For independent per-item work, use an `@ {nucleum}` function with an `{itera}` loop and `{filum}` clause."
-
 [diagnostics.INFO001.issues.not_placed]
 message = "kernel `{kernel}` is not placed on the {device} device: {reason}"
 help = "Check the reason and use a kernel form supported by the selected device."
