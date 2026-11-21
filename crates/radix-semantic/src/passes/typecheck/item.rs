@@ -284,7 +284,7 @@ impl TypeChecker<'_> {
             super::BodyFrame {
                 current_return: expected,
                 allow_inferred_return: expected.is_none(),
-                ..super::BodyFrame::default()
+                ..self.nested_body_frame()
             },
             |tc| {
                 tc.push_scope();

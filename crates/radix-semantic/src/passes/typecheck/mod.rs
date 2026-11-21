@@ -1516,6 +1516,20 @@ impl<'a> TypeChecker<'a> {
         }
     }
 
+    /// The frame for a body nested inside the current one: a closure or a
+    /// `praefixum` block. It runs where the enclosing body runs, so it keeps the
+    /// device, AIR, kernel-entry and shader context; its exit, error, generator,
+    /// trap and suspension channels start fresh.
+    pub(crate) fn nested_body_frame(&self) -> BodyFrame {
+        BodyFrame {
+            current_device_function: self.current_device_function,
+            current_air_function: self.current_air_function,
+            current_nucleum_entry: self.current_nucleum_entry,
+            current_shader_function: self.current_shader_function,
+            ..BodyFrame::default()
+        }
+    }
+
     /// Execute `body` inside `frame`, restoring the exact previous [`BodyFrame`]
     /// on exit and returning `(result, inferred_return)`.
     pub(crate) fn with_body_frame<T>(
@@ -1526,7 +1540,7 @@ impl<'a> TypeChecker<'a> {
         let prev = self.swap_body_frame(frame);
         let result = body(self);
         let inferred = self.inferred_return.take();
-        let _ = self.swap_body_frame(prev);
+        self.swap_body_frame(prev);
         (result, inferred)
     }
 }

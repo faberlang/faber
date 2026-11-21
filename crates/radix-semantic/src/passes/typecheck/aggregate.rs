@@ -301,8 +301,9 @@ impl TypeChecker<'_> {
         let expected_ret = explicit_ret.or_else(|| expected_sig.as_ref().map(|sig| sig.ret));
 
         // A closure must not inherit the enclosing function's exit, generator,
-        // device/shader, trap, or suspension permissions: even a statement body
-        // with an expected signature needs its own authored channels.
+        // trap, or suspension permissions: even a statement body with an
+        // expected signature needs its own authored channels. It runs where the
+        // enclosing body runs, so it keeps the device and shader context.
         let body_uses_statement_returns = matches!(
             body.kind,
             HirExpressionKind::Block(_)
@@ -318,7 +319,7 @@ impl TypeChecker<'_> {
                 },
                 current_error: explicit_err.map(ErrorSink::Function),
                 allow_inferred_return: !body_uses_statement_returns,
-                ..super::BodyFrame::default()
+                ..self.nested_body_frame()
             },
             |tc| match (body_uses_statement_returns, expected_ret) {
                 (true, _) => tc.check_expr(body),
