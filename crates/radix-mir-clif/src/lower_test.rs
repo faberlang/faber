@@ -1371,6 +1371,106 @@ fn conversation_lower_value_opener_emits_the_tagged_set_opener() {
 }
 
 #[test]
+fn conversation_lower_byte_list_opener_uses_the_byte_specific_set_opener() {
+    // A positional frame of small integers and a `lista<b8>` payload box into
+    // the same tagged cells, so only the conversion's static source type can
+    // tell them apart. The byte list takes the byte-specific set-opener; a
+    // number list stays on the positional crossing.
+    let mut types = TypeTable::new();
+    let handle = conversation_handle(&mut types);
+    let number = ty(&types, Primitive::Numerus);
+    let byte = MirType::semantic(types.bits(BitsWidth::B8));
+    let bytes = MirType::semantic(types.array(byte.semantic_id()));
+    let numbers = MirType::semantic(types.array(number.semantic_id()));
+    let value = ty(&types, Primitive::Valor);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let mut interner = Interner::new();
+    let route = interner.intern("consolum:funde");
+    let shape = |source: MirType| {
+        single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, handle), local(1, source)],
+            temps: vec![MirTemp {
+                id: MirTempId(0),
+                ty: value,
+                span: sample_span(),
+            }],
+            statements: vec![
+                runtime_call(
+                    MirIntrinsic::SermoOpen,
+                    vec![MirOperand::Constant(MirConstant::String(route))],
+                    Some(MirPlace::local(MirLocalId(0))),
+                    handle,
+                ),
+                runtime_call(
+                    MirIntrinsic::Convert(MirConversion {
+                        store: None,
+                        flavor: MirConversionFlavor::Runtime,
+                        source_ty: source,
+                        target_ty: value,
+                        params: Vec::new(),
+                        recovery: None,
+                        struct_defaults: Vec::new(),
+                    }),
+                    vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                    Some(MirPlace::temp(MirTempId(0))),
+                    value,
+                ),
+                runtime_call(
+                    MirIntrinsic::SermoSetOpener,
+                    vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        MirOperand::Temp(MirTempId(0)),
+                    ],
+                    None,
+                    vacuum,
+                ),
+            ],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        })
+    };
+    let emit = |program: &MirProgram| {
+        emit_program(
+            program,
+            &types,
+            &interner,
+            Some(MirFunctionId(0)),
+            ["true", "false", "none", "tuple"].map(str::to_owned),
+            &StructMeta::default(),
+        )
+        .expect("the boxed list opener lowers")
+    };
+    let names = |object: &crate::ClifObject, name: &str| {
+        object
+            .bytes
+            .windows(name.len())
+            .any(|window| window == name.as_bytes())
+    };
+    let bytes_object = emit(&shape(bytes));
+    assert!(
+        names(&bytes_object, "__faber_clif_v1_sermo_set_opener_bytes"),
+        "a lista<b8> opener names the byte-specific set-opener"
+    );
+    assert!(
+        !names(&bytes_object, "__faber_clif_v1_sermo_set_opener_valor"),
+        "a lista<b8> opener does not use the positional valor set-opener"
+    );
+    let numbers_object = emit(&shape(numbers));
+    assert!(
+        names(&numbers_object, "__faber_clif_v1_sermo_set_opener_valor"),
+        "a number-list opener keeps the positional crossing"
+    );
+    assert!(
+        !names(&numbers_object, "__faber_clif_v1_sermo_set_opener_bytes"),
+        "a number-list opener is not a byte payload"
+    );
+}
+
+#[test]
 fn conversation_lower_identity_value_opener_boxes_the_scalar() {
     // A leaf opener is typed `value` in HIR while the operand keeps its
     // own scalar representation, so the conversion is an identity at the

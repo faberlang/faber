@@ -9,9 +9,9 @@ use super::{
     __faber_clif_v1_sermo_materialize_i8, __faber_clif_v1_sermo_materialize_i64,
     __faber_clif_v1_sermo_materialize_strs, __faber_clif_v1_sermo_materialize_text,
     __faber_clif_v1_sermo_materialize_valor, __faber_clif_v1_sermo_open,
-    __faber_clif_v1_sermo_set_opener_i64, __faber_clif_v1_sermo_set_opener_nil,
-    __faber_clif_v1_sermo_set_opener_valor, CONVERSATIONS, Conversation, ConversationTable, Opener,
-    Slot, slot,
+    __faber_clif_v1_sermo_set_opener_bytes, __faber_clif_v1_sermo_set_opener_i64,
+    __faber_clif_v1_sermo_set_opener_nil, __faber_clif_v1_sermo_set_opener_valor, CONVERSATIONS,
+    Conversation, ConversationTable, Opener, Slot, slot,
 };
 use faber_leaf::{Arg, LeafErrorKind, Reply};
 
@@ -623,7 +623,7 @@ fn a_list_of_strings_opener_crosses_positionally() {
 }
 
 #[test]
-fn boxed_byte_list_opener_unboxes_before_whole_list_detection() {
+fn a_statically_typed_byte_list_opener_is_one_bytes_argument() {
     let handle = open("consolum:funde");
     assert!(handle > 0, "open returned {handle}");
     let first = boxed_opener(crate::TAG_BITS, 0x61);
@@ -632,24 +632,72 @@ fn boxed_byte_list_opener_unboxes_before_whole_list_detection() {
         (crate::TAG_OPT, i64::try_from(first as usize).unwrap()),
         (crate::TAG_OPT, i64::try_from(second as usize).unwrap()),
     ]);
-    unsafe { __faber_clif_v1_sermo_set_opener_valor(crate::test_arena_ptr(), handle, list) };
-    assert_eq!(
-        opener_of(handle),
-        [faber_leaf::Arg::Bytes(vec![0x61, 0x62])],
-        "transparent open-data boxes must not hide the byte-list shape"
-    );
-}
-
-#[test]
-fn a_whole_byte_list_opener_is_one_bytes_argument() {
-    let handle = open("consolum:funde");
-    assert!(handle > 0, "open returned {handle}");
-    let list = boxed_list(&[(crate::TAG_BITS, 0x61), (crate::TAG_BITS, 0x62)]);
-    unsafe { __faber_clif_v1_sermo_set_opener_valor(crate::test_arena_ptr(), handle, list) };
+    unsafe { __faber_clif_v1_sermo_set_opener_bytes(crate::test_arena_ptr(), handle, list) };
     assert_eq!(
         opener_of(handle),
         [faber_leaf::Arg::Bytes(vec![0x61, 0x62])],
         "a lista<b8> payload is one byte argument, not one per byte"
+    );
+}
+
+#[test]
+fn a_byte_list_open_data_box_is_one_bytes_argument() {
+    let handle = open("consolum:funde");
+    assert!(handle > 0, "open returned {handle}");
+    // Boxing a list<b8> into valor ticks each byte as a widened integer behind
+    // its own transparent box; the static byte-list decode must still see bytes.
+    let list = boxed_list(&[
+        (
+            crate::TAG_OPT,
+            i64::try_from(boxed_opener(crate::TAG_INT, 222) as usize).unwrap(),
+        ),
+        (
+            crate::TAG_OPT,
+            i64::try_from(boxed_opener(crate::TAG_INT, 173) as usize).unwrap(),
+        ),
+    ]);
+    unsafe { __faber_clif_v1_sermo_set_opener_bytes(crate::test_arena_ptr(), handle, list) };
+    assert_eq!(
+        opener_of(handle),
+        [faber_leaf::Arg::Bytes(vec![0xde, 0xad])]
+    );
+}
+
+#[test]
+fn small_integer_positional_frames_cross_positionally() {
+    // A `[0 ↦ value]` frame (http:listen) and an `[id, n]` frame
+    // (caelum:hauri) are lists of small integers. Neither is a byte list, so
+    // each element is its own positional argument instead of one byte payload.
+    let single = open("http:listen");
+    assert!(single > 0, "open returned {single}");
+    let frame = boxed_list(&[(
+        crate::TAG_OPT,
+        i64::try_from(boxed_opener(crate::TAG_INT, 0) as usize).unwrap(),
+    )]);
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(crate::test_arena_ptr(), single, frame) };
+    assert_eq!(opener_of(single), [faber_leaf::Arg::Int(0)]);
+
+    let pair = open("caelum:hauri");
+    assert!(pair > 0, "open returned {pair}");
+    let frame = boxed_list(&[(crate::TAG_INT, 7), (crate::TAG_INT, 2)]);
+    unsafe { __faber_clif_v1_sermo_set_opener_valor(crate::test_arena_ptr(), pair, frame) };
+    assert_eq!(
+        opener_of(pair),
+        [faber_leaf::Arg::Int(7), faber_leaf::Arg::Int(2)]
+    );
+}
+
+#[test]
+fn a_typed_byte_list_opener_falls_back_when_the_payload_is_not_bytes() {
+    // The byte specific export trusts the lowering's static type only as far as
+    // its payload agrees; any other box keeps the positional crossing.
+    let handle = open("solum:partem");
+    assert!(handle > 0, "open returned {handle}");
+    let list = boxed_list(&[(crate::TAG_TEXT, text_handle(b"/tmp/example"))]);
+    unsafe { __faber_clif_v1_sermo_set_opener_bytes(crate::test_arena_ptr(), handle, list) };
+    assert_eq!(
+        opener_of(handle),
+        [faber_leaf::Arg::Str("/tmp/example".to_owned())]
     );
 }
 
