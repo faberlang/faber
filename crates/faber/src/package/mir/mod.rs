@@ -1528,6 +1528,7 @@ on the CPU device",
                 .finish_cpu(&kir_units.units)
                 .map_err(|message| vec![mir_diag(input, message)])?;
             kir_units.modules = modules;
+            kir_units.cpu_image = Some(std::sync::Arc::clone(cpu));
             cpu.install_kir(table)
                 .map_err(|message| vec![mir_diag(input, message)])?;
             cpu_kir_units = Some(kir_units);
@@ -1706,7 +1707,8 @@ on the CPU device",
     if let Some(units) = cpu_kir_units {
         dispatcher.borrow_mut().set_kir_units(units);
     }
-    // The KIR modules compile in `set_kir_units`, so the compile timing is read after it.
+    // KIR class modules compile at their first selection, so this clock covers the artifact
+    // module (when the image has one) and the dispatcher's construction, not those modules.
     let (metal_library_compile_ns, metal_pipeline_compile_ns) =
         dispatcher.borrow().module_compile_timing();
     let module_compile_ns = elapsed_nanoseconds(dispatcher_start.elapsed())
