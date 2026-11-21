@@ -165,13 +165,40 @@ fn refusal(program: &radix_kir::Program) -> String {
 
 #[test]
 fn what_a_serial_fold_does_not_cover_is_refused_by_name() {
-    let mean = fold_program(
+    let mut k = KernelBuilder::new("wg");
+    let x = k.buffer("x", ScalarType::F32, Access::Read);
+    let out = k.buffer("out", ScalarType::F32, Access::Write);
+    let total = k.fold(
+        FoldOp::Sum,
+        ScalarType::F32,
+        FoldScope::Workgroup,
+        FoldOrder::defined(4),
+        Size::lit(4),
+        |i| x.load(i),
+    );
+    k.store(out.at(thread_x()), total);
+    let program = one_stage(k.finish(), Launch::linear(Size::lit(4), Size::lit(1)));
+    assert!(refusal(&program).contains("workgroup"), "{}", refusal(&program));
+}
+
+#[test]
+fn serial_mean_fold_computes_sum_over_count() {
+    let program = fold_program(
         FoldOp::Mean,
         ScalarType::F32,
         Size::lit(4),
-        FoldOrder::defined(128),
+        FoldOrder::defined(4),
     );
-    assert!(refusal(&mean).contains("mean"), "{}", refusal(&mean));
+    let memory = Memory::new()
+        .with_buffer("x", Buffer::from_f32(&[1.0, 2.0, 3.0, 4.0]))
+        .with_buffer("out", Buffer::zeroed(ScalarType::F32, 2));
+    let result = crate::kir::lane_tests::native(&program, &memory, &[(0, 2)]);
+    assert_eq!(result.status[0], crate::kernel::abi::STATUS_OK);
+    let got: Vec<f32> = result.buffers["out"]
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    assert_eq!(got, vec![2.5, 2.5]);
 }
 
 #[test]

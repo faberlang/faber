@@ -78,8 +78,11 @@ pub(super) struct Lane<'a, 'm> {
     pub extents: BTreeMap<(String, u8), Value>,
     pub scalars: BTreeMap<String, Val>,
     pub ranges: BTreeMap<String, Val>,
-    /// The launch's workgroup size (a nonzero `i64`).
-    pub workgroup: Value,
+    /// The launch's workgroup shape `[x, y, z]` and total lanes per workgroup (`x * y * z`),
+    /// plus the grid shape `[x, y, z]` (all nonzero `i64`s).
+    pub workgroup_shape: [Value; 3],
+    pub workgroup_total: Value,
+    pub grid_shape: [Value; 3],
     /// Whether the launch is one lane (a one-thread, one-group grid): the stage is a
     /// single sequential call, so a read of a write target sees the call's own earlier
     /// writes (see `cell_address`). A grid of lanes reads the launch snapshot, except for a cell
@@ -169,22 +172,9 @@ fn stored_places(block: &radix_kir::ir::Block) -> Vec<Place> {
     places
 }
 
-/// The structural limits of the subset: one-dimensional launches and no
-/// workgroup memory (a barrier-free lane grid has no use for it).
+/// The structural limits of the subset: no workgroup shared memory (a
+/// barrier-free lane grid has no use for it) and literal private array lengths.
 fn admit_stage(stage: &Stage) -> Result<(), PrintError> {
-    let one = |size: &Size| matches!(size, Size::Literal(1));
-    let launch = &stage.launch;
-    if ![
-        &launch.workgroup[1],
-        &launch.workgroup[2],
-        &launch.grid[1],
-        &launch.grid[2],
-    ]
-    .into_iter()
-    .all(one)
-    {
-        return Err(not_yet("a launch with more than one dimension"));
-    }
     if !stage.kernel.shared.is_empty() {
         return Err(not_yet("shared arrays"));
     }
@@ -193,7 +183,11 @@ fn admit_stage(stage: &Stage) -> Result<(), PrintError> {
             return Err(not_yet("a private array whose length is not a literal"));
         };
         let cell = cell_of_type(&array.elem)?;
-        if len.checked_mul(u64::from(cell.size())).and_then(|n| u32::try_from(n).ok()).is_none() {
+        if len
+            .checked_mul(u64::from(cell.size()))
+            .and_then(|n| u32::try_from(n).ok())
+            .is_none()
+        {
             return Err(impossible("a private array larger than 2^32 bytes"));
         }
     }
@@ -253,9 +247,15 @@ impl<'a, 'm> Lane<'a, 'm> {
             extents: BTreeMap::new(),
             scalars: BTreeMap::new(),
             ranges: BTreeMap::new(),
-            workgroup: zero,
-            sequential: matches!(stage.launch.workgroup[0], Size::Literal(1))
-                && matches!(stage.launch.grid[0], Size::Literal(1)),
+            workgroup_shape: [zero, zero, zero],
+            workgroup_total: zero,
+            grid_shape: [zero, zero, zero],
+            sequential: stage
+                .launch
+                .workgroup
+                .iter()
+                .chain(&stage.launch.grid)
+                .all(|size| matches!(size, Size::Literal(1))),
             own_cells: stored_places(&stage.kernel.body),
             locals: HashMap::new(),
             breaks: Vec::new(),
@@ -461,14 +461,28 @@ impl<'a, 'm> Lane<'a, 'm> {
             });
         }
 
-        // The launch's workgroup size, which maps the chunk's lane position to
-        // thread and group ids. Zero cannot divide.
-        let workgroup = self.stage.launch.workgroup[0].clone();
-        let size = self.size(&workgroup)?;
+        // The launch's workgroup and grid shapes, which map the chunk's linear
+        // lane position to 3D thread and group ids. Zero cannot divide.
         let zero = self.b.ins().iconst(types::I64, 0);
-        let empty = self.b.ins().icmp(IntCC::Equal, size, zero);
-        self.flag_bad(empty);
-        self.workgroup = size;
+        let wg_sizes = self.stage.launch.workgroup.clone();
+        let grid_sizes = self.stage.launch.grid.clone();
+        let mut wg_vals = [zero; 3];
+        let mut grid_vals = [zero; 3];
+        for axis in 0..3 {
+            let w = self.size(&wg_sizes[axis])?;
+            let empty = self.b.ins().icmp(IntCC::Equal, w, zero);
+            self.flag_bad(empty);
+            wg_vals[axis] = w;
+            let g = self.size(&grid_sizes[axis])?;
+            let empty_g = self.b.ins().icmp(IntCC::Equal, g, zero);
+            self.flag_bad(empty_g);
+            grid_vals[axis] = g;
+        }
+        let wg_xy = self.b.ins().imul(wg_vals[0], wg_vals[1]);
+        let wg_total = self.b.ins().imul(wg_xy, wg_vals[2]);
+        self.workgroup_shape = wg_vals;
+        self.workgroup_total = wg_total;
+        self.grid_shape = grid_vals;
         Ok(())
     }
 
@@ -521,7 +535,7 @@ impl<'a, 'm> Lane<'a, 'm> {
         let need_value = self.b.ins().iconst(types::I64, need);
         let mut short = self.b.ins().icmp(IntCC::UnsignedLessThan, len, need_value);
         if need > 0 {
-            let null = self.b.ins().icmp_imm(IntCC::Equal, read, 0);
+            let null = self.b.ins().icmp_imm_u(IntCC::Equal, read, 0);
             short = self.b.ins().bor(short, null);
         }
         self.fatal_if(short, self.fatal_prologue);
@@ -542,7 +556,21 @@ impl<'a, 'm> Lane<'a, 'm> {
                     parts: vec![read],
                 })
             }
-            Type::Vector { .. } => Err(not_yet("vector scalar parameters")),
+            Type::Vector { elem, width } => {
+                scalar_carrier(*elem)?;
+                let lanes = width.lanes();
+                self.require_len(read, len, i64::from(lanes * elem.size_bytes()));
+                let mut parts = Vec::with_capacity(lanes as usize);
+                for lane in 0..lanes {
+                    let offset = i64::from(lane * elem.size_bytes());
+                    let at = self.b.ins().iadd_imm_s(read, offset);
+                    parts.push(self.load_scalar(*elem, at).one());
+                }
+                Ok(Val {
+                    ty: ty.clone(),
+                    parts,
+                })
+            }
         }
     }
 

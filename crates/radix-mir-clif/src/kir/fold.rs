@@ -77,6 +77,13 @@ impl Lane<'_, '_> {
             FoldOp::Sum | FoldOp::Product => {
                 self.algebraic_fold(fold, partials, float_carrier(fold.ty)?)?
             }
+            FoldOp::Mean => {
+                let carrier = float_carrier(fold.ty)?;
+                let sum = self.algebraic_fold(fold, partials, carrier)?;
+                let count = self.size(&fold.domain.count)?;
+                let count_f = self.b.ins().fcvt_from_uint(carrier, count);
+                self.b.ins().fdiv(sum, count_f)
+            }
             FoldOp::Max | FoldOp::Min if is_integer(fold.ty) => self.int_extremum_fold(fold)?,
             FoldOp::Max | FoldOp::Min => self.extremum_fold(fold, float_carrier(fold.ty)?)?,
             // The result is the winner's coordinate, an unsigned index; the elements are floats or integers.

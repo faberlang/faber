@@ -688,19 +688,49 @@ impl Lane<'_, '_> {
         self.b.ins().icmp(cc, x, y)
     }
 
-    /// `ThreadId`, `GroupId` and `GroupSize`: the chunk's lane position split
-    /// by the workgroup size; the other axes are one wide.
+    /// `ThreadId`, `GroupId` and `GroupSize`: the chunk's linear lane position
+    /// unlinearized by the 3D workgroup and grid shapes (matching the oracle).
     fn lane_id(&mut self, axis: Axis, which: LaneId) -> Val {
-        let value = if axis == Axis::X {
-            let position = self.b.use_var(self.position);
-            match which {
-                LaneId::Thread => self.b.ins().urem(position, self.workgroup),
-                LaneId::Group => self.b.ins().udiv(position, self.workgroup),
-                LaneId::Size => self.workgroup,
+        let idx = match axis {
+            Axis::X => 0,
+            Axis::Y => 1,
+            Axis::Z => 2,
+        };
+        let value = match which {
+            LaneId::Size => self.workgroup_shape[idx],
+            LaneId::Thread => {
+                let position = self.b.use_var(self.position);
+                let linear = self.b.ins().urem(position, self.workgroup_total);
+                match axis {
+                    Axis::X => self.b.ins().urem(linear, self.workgroup_shape[0]),
+                    Axis::Y => {
+                        let q = self.b.ins().udiv(linear, self.workgroup_shape[0]);
+                        self.b.ins().urem(q, self.workgroup_shape[1])
+                    }
+                    Axis::Z => {
+                        let xy = self
+                            .b
+                            .ins()
+                            .imul(self.workgroup_shape[0], self.workgroup_shape[1]);
+                        self.b.ins().udiv(linear, xy)
+                    }
+                }
             }
-        } else {
-            let constant = i64::from(which == LaneId::Size);
-            self.b.ins().iconst(types::I64, constant)
+            LaneId::Group => {
+                let position = self.b.use_var(self.position);
+                let linear = self.b.ins().udiv(position, self.workgroup_total);
+                match axis {
+                    Axis::X => self.b.ins().urem(linear, self.grid_shape[0]),
+                    Axis::Y => {
+                        let q = self.b.ins().udiv(linear, self.grid_shape[0]);
+                        self.b.ins().urem(q, self.grid_shape[1])
+                    }
+                    Axis::Z => {
+                        let xy = self.b.ins().imul(self.grid_shape[0], self.grid_shape[1]);
+                        self.b.ins().udiv(linear, xy)
+                    }
+                }
+            }
         };
         Val::int(ScalarType::U32, value)
     }

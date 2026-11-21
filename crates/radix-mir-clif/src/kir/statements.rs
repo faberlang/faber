@@ -1,14 +1,14 @@
 //! Statements: bindings, control flow, stores and faults.
 
 use super::expressions::Overflow;
-use super::lane::{Lane, Local};
-use super::{impossible, not_yet};
+use super::lane::{Cell, Lane, Local};
 use super::values::{Val, is_u64};
+use super::{impossible, not_yet};
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{BlockArg, InstBuilder, types};
-use radix_kir::ir::{Block as KirBlock, Stmt};
+use cranelift_codegen::ir::{AtomicRmwOp, BlockArg, InstBuilder, MemFlagsData, types};
+use radix_kir::ir::{AtomicOp, Block as KirBlock, Place, Stmt};
 use radix_kir::printer::PrintError;
-use radix_kir::types::Type;
+use radix_kir::types::{AccessWidth, ScalarType, Type};
 
 impl Lane<'_, '_> {
     pub fn block(&mut self, block: &KirBlock) -> Result<(), PrintError> {
@@ -178,14 +178,91 @@ impl Lane<'_, '_> {
                 self.after_exit();
             }
             Stmt::Barrier => return Err(impossible("barriers")),
-            Stmt::Atomic { .. } => return Err(not_yet("atomics")),
-            Stmt::Fence { .. } => return Err(not_yet("fences")),
+            Stmt::Atomic {
+                op,
+                target,
+                value,
+                expected,
+                result,
+                ..
+            } => self.atomic(*op, target, value, expected.as_ref(), *result)?,
+            Stmt::Fence { .. } => {
+                self.b.ins().fence();
+            }
             Stmt::Fold(fold) => self.fold(fold)?,
             Stmt::Scan(_) => return Err(not_yet("scans")),
             Stmt::FragFill { .. }
             | Stmt::FragLoad { .. }
             | Stmt::FragStore { .. }
             | Stmt::TileMma { .. } => return Err(impossible("matrix fragments")),
+        }
+        Ok(())
+    }
+
+    /// Native atomic RMW or compare-exchange on a 32- or 64-bit integer cell.
+    fn atomic(
+        &mut self,
+        op: AtomicOp,
+        target: &Place,
+        value: &radix_kir::Expr,
+        expected: Option<&radix_kir::Expr>,
+        result: Option<radix_kir::ir::VarId>,
+    ) -> Result<(), PrintError> {
+        let val = self.expr(value)?;
+        let exp = expected.map(|e| self.expr(e)).transpose()?;
+        let (addr, cell) = self.cell_address(target, AccessWidth::W1, true)?;
+        let Cell::Scalar(scalar) = cell else {
+            return Err(impossible("an atomic on a non-scalar cell"));
+        };
+        let (clif_ty, signed) = match scalar {
+            ScalarType::I32 => (types::I32, true),
+            ScalarType::U32 => (types::I32, false),
+            ScalarType::I64 => (types::I64, true),
+            ScalarType::U64 => (types::I64, false),
+            _ => return Err(impossible("an atomic on anything but a 32- or 64-bit integer")),
+        };
+        let narrow = |this: &mut Self, v: cranelift_codegen::ir::Value| {
+            if clif_ty == types::I32 {
+                this.b.ins().ireduce(types::I32, v)
+            } else {
+                v
+            }
+        };
+        let arg = narrow(self, val.one());
+        let flags = MemFlagsData::new();
+        let old = match op {
+            AtomicOp::CompareExchange => {
+                let exp_val = exp.ok_or_else(|| impossible("compare-exchange without expected"))?;
+                let exp_arg = narrow(self, exp_val.one());
+                self.b.ins().atomic_cas(flags, addr, exp_arg, arg)
+            }
+            _ => {
+                let rmw_op = match op {
+                    AtomicOp::Add => AtomicRmwOp::Add,
+                    AtomicOp::Min if signed => AtomicRmwOp::Smin,
+                    AtomicOp::Min => AtomicRmwOp::Umin,
+                    AtomicOp::Max if signed => AtomicRmwOp::Smax,
+                    AtomicOp::Max => AtomicRmwOp::Umax,
+                    AtomicOp::And => AtomicRmwOp::And,
+                    AtomicOp::Or => AtomicRmwOp::Or,
+                    AtomicOp::Xor => AtomicRmwOp::Xor,
+                    AtomicOp::Exchange => AtomicRmwOp::Xchg,
+                    AtomicOp::CompareExchange => return Err(impossible("compare-exchange")),
+                };
+                self.b.ins().atomic_rmw(clif_ty, flags, rmw_op, addr, arg)
+            }
+        };
+        if let Some(var) = result {
+            let widened = if clif_ty == types::I32 {
+                if signed {
+                    self.b.ins().sextend(types::I64, old)
+                } else {
+                    self.b.ins().uextend(types::I64, old)
+                }
+            } else {
+                old
+            };
+            self.locals.insert(var, Local::Value(Val::int(scalar, widened)));
         }
         Ok(())
     }
