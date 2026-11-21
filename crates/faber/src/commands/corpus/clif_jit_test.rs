@@ -183,6 +183,40 @@ fn a_refusal_where_the_run_was_pinned_fails() {
     assert!(reason.expect("named refusal").contains("ENGINE002:refused"));
 }
 
+#[test]
+fn a_compile_time_rejection_matching_the_case_oracle_passes() {
+    let mut case = base_case();
+    case.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: true,
+        stdout: None,
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: Some("lockstep sources have different lengths".to_owned()),
+        check_only: false,
+    });
+    // The fragment is on the message line, not the error line the row summarizes.
+    let output = exited(
+        65,
+        "",
+        "error[SEM010:itera_lockstep_length_mismatch] analysis /d/main.fab\n\
+         message: lockstep sources have different lengths\ncompilation failed\n",
+    );
+    let (status, reason) = judge_refusal(&case, Judged::Pass, &output);
+    assert_eq!(status, "pass");
+    assert!(
+        reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("lockstep sources have different lengths")),
+        "{reason:?}"
+    );
+    // A different refusal, or a clean-exit expectation, still fails.
+    let other = exited(65, "", "error[SEM010:different] analysis /d/main.fab\n");
+    assert_eq!(judge_refusal(&case, Judged::Pass, &other).0, "fail");
+    case.expect.as_mut().expect("expectation").exit_nonzero = false;
+    assert_eq!(judge_refusal(&case, Judged::Pass, &output).0, "fail");
+}
+
 /// A stand-in `faber` for the clif-jit lane: `run --target clif-jit` either
 /// refuses the program (diagnostics plus the closing sentinel), default-engine routing returns an
 /// ENGINE refusal, or the program runs (stdout plus exit status).

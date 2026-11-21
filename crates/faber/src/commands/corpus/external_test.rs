@@ -473,6 +473,8 @@ fn api_emit_failure_judges_a_rejects_row_on_diagnostic_identity() {
         ("SEM017", "import_target_bound"),
         ("SEM017", "nondum_function_for_target"),
         ("PKG001", "E_DEVICE_UNSUPPORTED"),
+        ("PKG001", "leaf_unsupported_on_target"),
+        ("PKG001", "clif-subset"),
         ("CODEGEN001", "clif-subset"),
         ("CODEGEN001", "clif-policy"),
     ] {

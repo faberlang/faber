@@ -169,6 +169,15 @@ fn refusal_reason(output: &Output) -> String {
     format!("clif-jit refuses the program: {diagnostic}")
 }
 
+/// The child's complete diagnostic stream, the view a case's own stderr oracle is judged on.
+fn refusal_diagnostics(output: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    )
+}
+
 /// Execute one case and return a schema-1 JSON row without printing it.
 ///
 /// Not-applicable cases touch no fixtures and start no child. Applicable cases take both optional
@@ -298,8 +307,16 @@ fn run_case(case: &Case, faber: &Path) -> Value {
 }
 
 /// Report a named capability refusal or judge the case diagnostic oracle; unnamed failures fail.
+/// A compile-phase rejection that the case's own exit and stderr oracle describes passes.
 fn judge_refusal(case: &Case, _outcome: Judged, output: &Output) -> (&'static str, Option<String>) {
     if let Some(judged) = super::judge_reject_tokens(case, output) {
+        return judged;
+    }
+    // The row keeps the short refusal summary, but the case's own oracle sees the whole
+    // stream, wherever the fragment it pins was printed.
+    if let Some(judged) =
+        super::judge_compile_reject_expectation(case, &refusal_diagnostics(output))
+    {
         return judged;
     }
     super::judge_compile_failure(case, &refusal_reason(output))
