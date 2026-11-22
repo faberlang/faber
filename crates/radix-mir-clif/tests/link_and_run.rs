@@ -15,7 +15,8 @@ use radix_hir::DefId;
 use radix_lexer::{Interner, Span};
 use radix_mir::*;
 use radix_runtime_contract::trap::text::{
-    LIST_INDEX_OUT_OF_BOUNDS, MUT_UNION_MEMBER_CHANGED, NEGATIVE_INDEX,
+    ASCII_PACK_NEGATIVE_SOURCE, ASCII_PACK_WIDTH_OVERFLOW, LIST_INDEX_OUT_OF_BOUNDS,
+    MUT_UNION_MEMBER_CHANGED, NEGATIVE_INDEX,
 };
 use radix_types::{
     FuncSig, InstansPrecision, NumericWidth, ParamType, Primitive, SemanticParamMode, Type,
@@ -1770,6 +1771,126 @@ fn division_by_zero_exits_one_with_a_named_trap() {
         "stderr: {}",
         String::from_utf8_lossy(&run.stderr)
     );
+}
+
+/// `n ↦ ascii<N> via Hex` over a sized or an unbounded integer: the good rows print
+/// their zero-padded digits, and a failing source traps with its own identity — a negative
+/// source with `ascii_pack_negative_source` (before any width check, as the runner reports
+/// it) and a too-wide source with `ascii_pack_width_overflow`.
+#[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
+fn ascii_pack_failures_keep_their_own_identities() {
+    let mut interner = Interner::new();
+    let hex = interner.intern("Hex");
+    for (name, width, positive, failing, fragment) in [
+        (
+            "int-negative",
+            NumericWidth::I64,
+            MirConstant::Int(37),
+            MirConstant::Int(-5),
+            ASCII_PACK_NEGATIVE_SOURCE,
+        ),
+        (
+            "inf-negative",
+            NumericWidth::Inf,
+            MirConstant::Magnus("37".to_owned()),
+            MirConstant::Magnus("-5".to_owned()),
+            ASCII_PACK_NEGATIVE_SOURCE,
+        ),
+        (
+            "int-overflow",
+            NumericWidth::I64,
+            MirConstant::Int(37),
+            MirConstant::Int(65_536),
+            ASCII_PACK_WIDTH_OVERFLOW,
+        ),
+    ] {
+        let (program, types) = ascii_pack_program(hex, width, positive, failing.clone());
+        let run = build_and_run(
+            &format!("ascii-pack-{name}"),
+            &program,
+            &types,
+            &mut interner,
+        );
+        // EX_DATAERR: an unrecovered conversion failure, not a program-logic trap.
+        assert_eq!(
+            run.status.code(),
+            Some(65),
+            "{name}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            "ff\n0025\n",
+            "{name}: the good rows print before the failing source traps"
+        );
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(stderr.contains(fragment), "{name}: {stderr}");
+    }
+}
+
+/// The pack program of [`ascii_pack_failures_keep_their_own_identities`]:
+/// `u8 255 ↦ ascii<2>`, a positive source `↦ ascii<4>`, then the failing source.
+fn ascii_pack_program(
+    hex: radix_lexer::Symbol,
+    width: NumericWidth,
+    positive: MirConstant,
+    failing: MirConstant,
+) -> (MirProgram, TypeTable) {
+    let mut types = TypeTable::new();
+    let source = types.sized_numeric(Primitive::Numerus, width);
+    let byte = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
+    let capacity = |types: &mut TypeTable, width: u64| {
+        let index = types.intern_index(radix_types::IndexExpr::Literal(width));
+        types.bounded_ascii(index)
+    };
+    let ascii2 = MirType::semantic(capacity(&mut types, 2));
+    let ascii4 = MirType::semantic(capacity(&mut types, 4));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let pack =
+        |destination: u32, target: MirType, source: radix_types::TypeId, value: MirConstant| {
+            statement(MirStatementKind::RuntimeCall {
+                destination: Some(MirPlace::temp(MirTempId(destination))),
+                call: MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Convert(MirConversion {
+                        store: None,
+                        flavor: MirConversionFlavor::Runtime,
+                        source_ty: MirType::semantic(source),
+                        target_ty: target,
+                        params: vec![hex],
+                        recovery: None,
+                        struct_defaults: Vec::new(),
+                    }),
+                    args: vec![MirOperand::Constant(value)],
+                    return_ty: target,
+                },
+            })
+        };
+    let incipit = function(
+        1,
+        vec![],
+        vec![],
+        vec![temp(0, ascii2), temp(1, ascii4), temp(2, ascii4)],
+        vec![block(
+            0,
+            vec![
+                pack(0, ascii2, byte, MirConstant::Int(255)),
+                nota(MirOperand::Temp(MirTempId(0)), vacuum),
+                pack(1, ascii4, source, positive),
+                nota(MirOperand::Temp(MirTempId(1)), vacuum),
+                pack(2, ascii4, source, failing),
+                nota(MirOperand::Temp(MirTempId(2)), vacuum),
+            ],
+            MirTerminatorKind::Return(None),
+        )],
+        vacuum,
+    );
+    (
+        MirProgram {
+            functions: vec![incipit],
+        },
+        types,
+    )
 }
 
 #[test]

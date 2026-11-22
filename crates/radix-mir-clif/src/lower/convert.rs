@@ -3326,7 +3326,9 @@ impl FunctionLower<'_, '_> {
     /// Emit fixed-width zero-padded integer digits using a required binary/octal/hexadecimal hint.
     ///
     /// A null runtime text handle becomes a conversion failure; the integer's value is checked by
-    /// the runtime. Missing radix, a capacity outside `i64`, or runtime emission failures decline.
+    /// the runtime. A negative source keeps its own trap identity (`ascii_pack_negative_source`),
+    /// as on the runner: it fails before any width check, and a `⊥` recovery covers both identities.
+    /// Missing radix, a capacity outside `i64`, or runtime emission failures decline.
     fn sequence_pack(
         &mut self,
         conversion: &MirConversion,
@@ -3349,27 +3351,37 @@ impl FunctionLower<'_, '_> {
                 i64::try_from(capacity).map_err(|_| Decline::new("capacity"))?,
             );
             let radix = self.builder.ins().iconst(types::I32, radix);
-            let pack_symbol = if matches!(
+            let inf = matches!(
                 resolve(self.state.input.types, conversion.source_ty.semantic_id()),
                 Type::SizedNumeric(Primitive::Numerus, NumericWidth::Inf)
-            ) {
-                &abi::INF_PACK
+            );
+            // EDGE: every non-inf source rides the signed `i64` carrier (`u64` has no pack
+            // plan; its high bit would otherwise read as a sign), so one signed compare
+            // names a negative source; an inf answers through its runtime predicate.
+            let negative = if inf {
+                self.call_runtime(&abi::INF_NEGATIVE, &[value])?
+                    .ok_or_else(|| Decline::new("inf negative result"))?
             } else {
-                &abi::TEXT_PACK
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                self.builder.ins().icmp(IntCC::SignedLessThan, value, zero)
             };
+            let pack_symbol = if inf { &abi::INF_PACK } else { &abi::TEXT_PACK };
             let packed = self
                 .call_runtime(pack_symbol, &[value, width, radix])?
                 .ok_or_else(|| Decline::new("pack result"))?;
             let zero = self.builder.ins().iconst(types::I64, 0);
-            let failed = self.builder.ins().icmp(IntCC::Equal, packed, zero);
-            (
-                packed,
-                Some((
-                    failed,
-                    Failure::Static(trap_text::ASCII_PACK_WIDTH_OVERFLOW),
-                )),
-                Rep::Text,
-            )
+            let overflow = self.builder.ins().icmp(IntCC::Equal, packed, zero);
+            let failed = self.builder.ins().bor(negative, overflow);
+            let message = {
+                let negative_text =
+                    self.text_literal(trap_text::ASCII_PACK_NEGATIVE_SOURCE.as_bytes())?;
+                let overflow_text =
+                    self.text_literal(trap_text::ASCII_PACK_WIDTH_OVERFLOW.as_bytes())?;
+                self.builder
+                    .ins()
+                    .select(negative, negative_text, overflow_text)
+            };
+            (packed, Some((failed, Failure::Message(message))), Rep::Text)
         })
     }
 

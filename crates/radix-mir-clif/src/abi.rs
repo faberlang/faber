@@ -1544,6 +1544,14 @@ pub const INF_FLOAT_COMPARE: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, F64],
     ret: Some(I32),
 };
+/// Whether an inf holds a negative value: (value) -> 1 when negative, else 0.
+/// The ascii pack route keeps its negative-source failure identity apart from a
+/// width overflow with this predicate.
+pub const INF_NEGATIVE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_inf_negative",
+    params: &[Ptr],
+    ret: Some(I8),
+};
 /// Nonnegative inf to fixed-width radix text: (inf, digits, radix) -> text or null.
 pub const INF_PACK: RuntimeSymbol = RuntimeSymbol {
     name: "__faber_clif_v1_inf_pack",
@@ -2872,6 +2880,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     INF_DEC_COMPARE,
     INF_FLOAT_COMPARE,
     INF_PACK,
+    INF_NEGATIVE,
     TRAP_STORE_INF,
     INF_PARSE,
     INF_NEG,

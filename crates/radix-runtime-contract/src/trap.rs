@@ -284,6 +284,9 @@ pub mod text {
     /// An ascii pack width is too large for the packed cell.
     pub const ASCII_PACK_WIDTH_OVERFLOW: &str = "ascii_pack_width_overflow";
 
+    /// An ascii pack source is negative; the digits of a negative value are not packed.
+    pub const ASCII_PACK_NEGATIVE_SOURCE: &str = "ascii_pack_negative_source";
+
     /// A value kind `format_value` cannot render was passed to a format specification.
     pub const FORMAT_VALUE_OPERAND: &str = "format_value operand not admitted by ¶";
 

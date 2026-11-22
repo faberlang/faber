@@ -216,6 +216,15 @@ fn inf_pack_formats_full_radix_payloads_and_rejects_negative_values() {
     let negative_digits = text_new(arena, b"-1");
     let negative = unsafe { inf::__faber_clif_v1_inf_digits(arena, negative_digits) };
     assert!(unsafe { inf::__faber_clif_v1_inf_pack(arena, negative, 17, 16) }.is_null());
+    // The sign predicate behind the compiler's negative-source failure identity.
+    assert_eq!(
+        unsafe { inf::__faber_clif_v1_inf_negative(arena, negative) },
+        1
+    );
+    assert_eq!(
+        unsafe { inf::__faber_clif_v1_inf_negative(arena, value) },
+        0
+    );
 }
 
 #[test]

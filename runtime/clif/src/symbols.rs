@@ -206,6 +206,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(inf, __faber_clif_v1_inf_dec_compare),
         sym!(inf, __faber_clif_v1_inf_float),
         sym!(inf, __faber_clif_v1_inf_float_compare),
+        sym!(inf, __faber_clif_v1_inf_negative),
         sym!(inf, __faber_clif_v1_inf_pack),
         sym!(inf, __faber_clif_v1_inf_shift),
         sym!(inf, __faber_clif_v1_inf_box),

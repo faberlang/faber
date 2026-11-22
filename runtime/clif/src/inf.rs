@@ -406,6 +406,21 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_float_compare(
     }
 }
 
+/// Whether an inf holds a negative value: (value) -> 1 when negative, else 0.
+/// Lets the compiler keep the pack failure identities apart (a negative
+/// source is not a width overflow) without re-deriving the sign from digits.
+///
+/// # Safety
+///
+/// `value` came from this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_inf_negative(
+    _arena: *const super::Arena,
+    value: *const u8,
+) -> i8 {
+    i8::from(unsafe { big(value) }.is_negative())
+}
+
 /// A nonnegative inf as fixed-width, zero-padded lowercase digits in radix 2, 8 or 16.
 /// Returns null for negative values, unsupported radices or a digit count beyond `width`.
 ///

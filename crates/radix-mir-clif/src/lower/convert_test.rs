@@ -6,7 +6,7 @@ use super::{
     MemberTest, Num, Seq, dynamic_collection_conversion, dynamic_collection_kind, member_tests,
     numeric_conversion, sequence_conversion,
 };
-use crate::lower::{ProgramInput, lower_program_jit};
+use crate::lower::{ProgramInput, lower_program_jit, lower_program_jit_value};
 use crate::{StructMeta, abi, emit_program};
 use radix_lexer::{Interner, Span};
 use radix_mir::{
@@ -936,6 +936,208 @@ fn explicit_inf_to_text_runs_the_exact_runtime_conversion_on_jit() {
         std::ptr::addr_of!(TEST_INF_HANDLE) as usize,
         "the JIT must pass the exact inf handle through INF_TEXT"
     );
+}
+
+static PACKED_TEXT_HANDLE: u8 = 0;
+/// The answer the `INF_NEGATIVE` stub gives for the latest run.
+static INF_NEGATIVE_ANSWER: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(0);
+/// The inf handle the `INF_NEGATIVE` stub last received.
+static INF_NEGATIVE_INPUT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+extern "C" fn text_pack_stub(
+    _arena: *const std::ffi::c_void,
+    _value: i64,
+    _width: i64,
+    _radix: i32,
+) -> *const u8 {
+    std::ptr::addr_of!(PACKED_TEXT_HANDLE)
+}
+
+extern "C" fn inf_pack_stub(
+    _arena: *const std::ffi::c_void,
+    _value: *const u8,
+    _width: i64,
+    _radix: i32,
+) -> *const u8 {
+    std::ptr::addr_of!(PACKED_TEXT_HANDLE)
+}
+
+unsafe extern "C" fn inf_negative_stub(_arena: *const std::ffi::c_void, value: *const u8) -> i8 {
+    INF_NEGATIVE_INPUT.store(value as usize, std::sync::atomic::Ordering::SeqCst);
+    INF_NEGATIVE_ANSWER.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// An ascii pack keeps its two failure identities apart on the JIT: a negative source
+/// selects the `⊥` recovery even when the pack row itself succeeds, and the inf route asks
+/// `INF_NEGATIVE` for the sign of exactly its operand. The packed handle is never null here,
+/// so only the source's sign can fail the row; the trap texts the identities select are
+/// proven end to end by the link-and-run suite.
+#[test]
+fn ascii_pack_negative_source_selects_recovery_by_the_sources_sign() {
+    use std::sync::atomic::Ordering;
+
+    let mut interner = Interner::new();
+    let hex = interner.intern("Hex");
+    let recovered = interner.intern("rec");
+    for (name, width, value, inf_negative, recovers) in [
+        (
+            "negative int",
+            NumericWidth::I64,
+            MirConstant::Int(-5),
+            None,
+            true,
+        ),
+        (
+            "nonnegative int",
+            NumericWidth::I64,
+            MirConstant::Int(255),
+            None,
+            false,
+        ),
+        (
+            "negative inf",
+            NumericWidth::Inf,
+            MirConstant::Magnus("-5".to_owned()),
+            Some(1),
+            true,
+        ),
+        (
+            "nonnegative inf",
+            NumericWidth::Inf,
+            MirConstant::Magnus("37".to_owned()),
+            Some(0),
+            false,
+        ),
+    ] {
+        let mut types = TypeTable::new();
+        let source = types.sized_numeric(Primitive::Numerus, width);
+        let capacity = types.intern_index(radix_types::IndexExpr::Literal(3));
+        let ascii3 = MirType::semantic(types.bounded_ascii(capacity));
+        let program = MirProgram {
+            functions: vec![MirFunction {
+                id: MirFunctionId(0),
+                source: None,
+                name: None,
+                params: Vec::new(),
+                locals: vec![MirLocal {
+                    id: MirLocalId(0),
+                    name: None,
+                    ty: ascii3,
+                    mutable: false,
+                    span: Span::default(),
+                }],
+                temps: Vec::new(),
+                blocks: vec![MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![MirStatement {
+                        kind: MirStatementKind::RuntimeCall {
+                            destination: Some(MirPlace::local(MirLocalId(0))),
+                            call: MirRuntimeCall {
+                                intrinsic: MirIntrinsic::Convert(MirConversion {
+                                    store: None,
+                                    flavor: MirConversionFlavor::Runtime,
+                                    source_ty: MirType::semantic(source),
+                                    target_ty: ascii3,
+                                    params: vec![hex],
+                                    recovery: Some(MirOperand::Constant(MirConstant::String(
+                                        recovered,
+                                    ))),
+                                    struct_defaults: Vec::new(),
+                                }),
+                                args: vec![MirOperand::Constant(value)],
+                                return_ty: ascii3,
+                            },
+                        },
+                        span: Span::default(),
+                    }],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                            MirLocalId(0),
+                        )))),
+                        span: Span::default(),
+                    },
+                    span: Span::default(),
+                }],
+                return_ty: ascii3,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                shader_stage: None,
+                span: Span::default(),
+            }],
+        };
+        let structs = StructMeta::default();
+        let input = ProgramInput {
+            structs: &structs,
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: Some(MirFunctionId(0)),
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
+            device: None,
+        };
+        let runtime = [
+            (
+                abi::SET_DISPLAY_TOKENS.name,
+                (install_display_tokens as *const ()).cast::<u8>(),
+            ),
+            (
+                abi::CALL_ENTER.name,
+                (call_boundary_stub as *const ()).cast::<u8>(),
+            ),
+            (
+                abi::CALL_LEAVE.name,
+                (call_boundary_stub as *const ()).cast::<u8>(),
+            ),
+            (
+                abi::TEXT_PACK.name,
+                (text_pack_stub as *const ()).cast::<u8>(),
+            ),
+            (
+                abi::INF_PACK.name,
+                (inf_pack_stub as *const ()).cast::<u8>(),
+            ),
+            (
+                abi::INF_NEGATIVE.name,
+                (inf_negative_stub as *const ()).cast::<u8>(),
+            ),
+            (
+                abi::INF_DIGITS.name,
+                (inf_digits_stub as *const ()).cast::<u8>(),
+            ),
+        ];
+        if let Some(answer) = inf_negative {
+            INF_NEGATIVE_ANSWER.store(answer, Ordering::SeqCst);
+        }
+        INF_NEGATIVE_INPUT.store(0, Ordering::SeqCst);
+        let jit = lower_program_jit_value(&input, &runtime)
+            .unwrap_or_else(|error| panic!("{name} lowers on JIT: {error:?}"));
+        let mut cell = [0_i64; 2];
+        // SAFETY: every stub ignores its arena; the handles only decide which value the
+        // entry selected, and `cell` has room for the two words the value shim stores.
+        let status = unsafe { (jit.value_entry())(std::ptr::null(), cell.as_mut_ptr()) };
+        assert_eq!(status, 0, "{name}");
+        let packed = cell[1] as usize == std::ptr::addr_of!(PACKED_TEXT_HANDLE) as usize;
+        assert_eq!(
+            !packed, recovers,
+            "{name}: the recovery selection must follow the source's sign"
+        );
+        if recovers {
+            // The recovery default is a headered text literal; read its bytes back.
+            let handle = cell[1] as *const u8;
+            let length = usize::try_from(unsafe { *handle.cast::<i64>() }).unwrap_or(0);
+            let bytes = unsafe { std::slice::from_raw_parts(handle.add(8), length) };
+            assert_eq!(bytes, b"rec", "{name}: the recovery default is returned");
+        }
+        if width == NumericWidth::Inf {
+            assert_eq!(
+                INF_NEGATIVE_INPUT.load(Ordering::SeqCst),
+                std::ptr::addr_of!(TEST_INF_HANDLE) as usize,
+                "{name}: INF_NEGATIVE receives exactly the packed operand"
+            );
+        }
+    }
 }
 
 static DEC_FROM_INT_HANDLE: u8 = 0;
