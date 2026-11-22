@@ -316,7 +316,7 @@ silence.
   parameter does not become a size by inference: the explicit marker belongs
   where the run-time value is supplied. Reading a size value as read-only `int`
   is safe widening. Keep the lift and force distinct in compiler changes;
-  `corpus/tensor/size-law.fab` is the behavioral exemplar and
+  `corpus/reference/concept/size-law/size-law.fab` is the behavioral exemplar and
   `grammar/EBNF.md` is the surface reference.
 - The MIR runner is an interpreter, not a device executor: `faber run` and
   `faber test` refuse functions with compute-stage kernel metadata with
