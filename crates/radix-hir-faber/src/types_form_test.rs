@@ -12,14 +12,18 @@ use radix_hir::{
     HirModule, HirOwnerRef, HirStatement, HirStatementKind, HirTypeSlot,
 };
 use radix_lexer::{Span, TokenKind};
-use radix_types::{IndexExpr, InferVar, NumericWidth, TypeTable};
+use radix_types::{IndexExpr, IndexVar, InferVar, NumericWidth, RuntimeExtentId, TypeTable};
 
 /// Latin reader surface (`la`): the canonical built-in vocabulary.
 struct LaSurface;
 
 impl KeywordSurface for LaSurface {
-    fn keyword(&self, _kind: TokenKind) -> &'static str {
-        "kw"
+    fn keyword(&self, kind: TokenKind) -> &'static str {
+        if kind == TokenKind::Magnitudo {
+            "magnitudo"
+        } else {
+            "kw"
+        }
     }
 
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
@@ -144,6 +148,103 @@ fn missing_presentation_falls_back_to_canonical() {
         render_at(&codegen, &site, fx.list_u32, &LaSurface)
     );
     assert_eq!(render_at(&codegen, &site, fx.f32_ty, &LaSurface), "f32");
+}
+
+#[test]
+fn named_generic_size_argument_keeps_its_kind_marker() {
+    let mut fx = fixture();
+    let def_id = DefId(radix_types::USER_DEF_ID_BASE + 1);
+    let size_name = fx.interner.intern("C");
+    let size = fx.types.intern_index(IndexExpr::Param(size_name));
+    let base = fx.types.intern(Type::Struct(def_id));
+    let applied = fx.types.intern(Type::Applied(
+        base,
+        vec![radix_types::AppliedArg::Size(size)],
+    ));
+    let head = fx.interner.intern("Session");
+    let form = HirTypeForm {
+        ty: applied,
+        head: HirTypeFormHead::Named {
+            def_id,
+            path: vec![head],
+        },
+        args: vec![HirTypeFormArg::Size(size)],
+        label: None,
+    };
+    let site = declared_site(1);
+    let codegen = codegen_with_forms(&fx, vec![(site.clone(), form)]);
+
+    assert_eq!(
+        render_at(&codegen, &site, applied, &LaSurface),
+        "Session<magnitudo C>"
+    );
+}
+
+#[test]
+fn generic_size_arguments_keep_extent_aware_marker_spelling() {
+    let mut fx = fixture();
+    let def_id = DefId(radix_types::USER_DEF_ID_BASE + 1);
+    let head = fx.interner.intern("Session");
+    let param_name = fx.interner.intern("C");
+    let param = fx.types.intern_index(IndexExpr::Param(param_name));
+    let affine = fx.types.intern_index(IndexExpr::Affine {
+        base: param,
+        offset: 1,
+    });
+    let hole = fx.types.intern_index(IndexExpr::Infer(IndexVar(0)));
+    let two = fx.types.intern_index(IndexExpr::Literal(2));
+    let three = fx.types.intern_index(IndexExpr::Literal(3));
+    let shape = fx.types.intern_index(IndexExpr::Tuple(vec![two, three]));
+    let runtime = fx
+        .types
+        .intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarParameter {
+            parameter: 0,
+        }));
+    let runtime_affine = fx.types.intern_index(IndexExpr::Affine {
+        base: runtime,
+        offset: -1,
+    });
+    let base = fx.types.intern(Type::Struct(def_id));
+
+    let cases = [
+        (affine, "Session<magnitudo (C + 1)>", 10),
+        (hole, "Session<_>", 11),
+        (shape, "Session<[2, 3]>", 12),
+        (runtime, "Session<magnitudo n>", 13),
+        (runtime_affine, "Session<magnitudo (n - 1)>", 14),
+    ];
+    let mut forms = Vec::new();
+    let mut rendered = Vec::new();
+    for (size, expected, site_id) in cases {
+        let applied = fx.types.intern(Type::Applied(
+            base,
+            vec![radix_types::AppliedArg::Size(size)],
+        ));
+        let site = declared_site(site_id);
+        forms.push((
+            site.clone(),
+            HirTypeForm {
+                ty: applied,
+                head: HirTypeFormHead::Named {
+                    def_id,
+                    path: vec![head],
+                },
+                args: vec![HirTypeFormArg::Size(size)],
+                label: None,
+            },
+        ));
+        rendered.push((site, applied, expected));
+    }
+    let runtime_name = fx.interner.intern("n");
+    let codegen = codegen_with_forms(&fx, forms);
+    codegen
+        .runtime_parameter_names
+        .borrow_mut()
+        .insert(0, runtime_name);
+
+    for (site, applied, expected) in rendered {
+        assert_eq!(render_at(&codegen, &site, applied, &LaSurface), expected);
+    }
 }
 
 #[test]

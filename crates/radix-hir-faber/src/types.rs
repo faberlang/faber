@@ -370,7 +370,9 @@ impl super::FaberCodegen<'_> {
                         radix_types::AppliedArg::Type(id) => {
                             self.type_to_faber(*id, names, surface)
                         }
-                        radix_types::AppliedArg::Size(id) => self.format_figura(*id, surface),
+                        radix_types::AppliedArg::Size(id) => {
+                            self.generic_size_arg_to_faber(*id, surface)
+                        }
                     })
                     .collect();
                 format!("{}<{}>", base_str, args_str.join(", "))
@@ -1203,6 +1205,13 @@ impl super::FaberCodegen<'_> {
         }
     }
 
+    /// Render a size actual in a generic type-argument slot using the same marker policy as a
+    /// vector width: literal/parameter terms need an explicit marker, compound terms are grouped,
+    /// while holes, shapes, and already-lifted runtime extents retain their own spelling.
+    fn generic_size_arg_to_faber(&self, index: IndexId, surface: &impl KeywordSurface) -> String {
+        self.vector_width_to_faber(index, surface)
+    }
+
     /// Render mixed authored arguments in order, including an empty list as an empty vector.
     ///
     /// Type children recurse through their own forms; size/name/range arguments use the companion
@@ -1217,7 +1226,7 @@ impl super::FaberCodegen<'_> {
         args.iter()
             .map(|arg| match arg {
                 HirTypeFormArg::Type(child) => self.type_form_to_faber(child, names, surface),
-                HirTypeFormArg::Size(index) => Ok(self.format_figura(*index, surface)),
+                HirTypeFormArg::Size(index) => Ok(self.generic_size_arg_to_faber(*index, surface)),
                 HirTypeFormArg::Name(symbol) => Ok(self.symbol_to_string(*symbol)),
                 HirTypeFormArg::Range(range) => Ok(self.range_argument_to_faber(range)),
             })

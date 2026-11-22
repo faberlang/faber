@@ -517,6 +517,27 @@ fn marker_hole_prints_its_family() {
 
 // ── erratum carrier surface routing probe ───────────────────────────
 
+#[test]
+fn applied_user_type_size_arguments_keep_the_generic_marker() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let mut names = FxHashMap::default();
+    let size_name = interner.intern("C");
+    let size = types.intern_index(IndexExpr::Param(size_name));
+    let def_id = DefId(radix_types::USER_DEF_ID_BASE + 1);
+    let base = types.intern(Type::Struct(def_id));
+    let applied = types.intern(Type::Applied(
+        base,
+        vec![radix_types::AppliedArg::Size(size)],
+    ));
+    names.insert(def_id, interner.intern("Session"));
+
+    assert_eq!(
+        FaberCodegen::new(&types, &interner).type_to_faber(applied, &names, &LatinSurface),
+        "Session<magnitudo C>"
+    );
+}
+
 /// Probe surface that maps the `erratum` carrier identity to an English
 /// marker. If the emitter printed the definition name, the marker would
 /// never appear.
