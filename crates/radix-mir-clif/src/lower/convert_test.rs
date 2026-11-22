@@ -1116,6 +1116,30 @@ fn integer_tensor_store_rejects_explicit_float_and_policy_changing_conversions()
 }
 
 #[test]
+fn integer_tensor_store_kind_carries_the_declared_target_width() {
+    let mut table = TypeTable::new();
+    for (width, code) in [
+        (NumericWidth::I8, crate::abi::device::TENSOR_KIND_I8),
+        (NumericWidth::I16, crate::abi::device::TENSOR_KIND_I16),
+        // The widths with a dense cell of their own keep it at the store too.
+        (NumericWidth::I32, crate::abi::device::DENSE_KIND_I32),
+        (NumericWidth::I64, crate::abi::device::DENSE_KIND_I64),
+        (NumericWidth::U8, crate::abi::device::DENSE_KIND_U8),
+        (NumericWidth::U16, crate::abi::device::TENSOR_KIND_U16),
+        (NumericWidth::U32, crate::abi::device::DENSE_KIND_U32),
+        (NumericWidth::U64, crate::abi::device::DENSE_KIND_U64),
+    ] {
+        let element = table.sized_numeric(Primitive::Numerus, width);
+        assert_eq!(super::tensor_store_kind_code(&table, element), Some(code));
+    }
+    let plain = table.primitive(Primitive::Numerus);
+    assert_eq!(
+        super::tensor_store_kind_code(&table, plain),
+        Some(crate::abi::device::DENSE_KIND_I64)
+    );
+}
+
+#[test]
 fn tensor_representation_changes_require_matching_elements_and_shapes() {
     use super::tensor_representation_conversion;
     use radix_types::IndexExpr;

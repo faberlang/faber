@@ -674,7 +674,9 @@ impl FunctionLower<'_, '_> {
             else {
                 return Err(Decline::new("integer tensor store target"));
             };
-            let kind = super::tensor_kind_code(self.state.input.types, *element)
+            // TARGET: the store check must observe the declared target width, not the collapsed
+            // cell carrier (see `tensor_store_kind_code`).
+            let kind = super::tensor_store_kind_code(self.state.input.types, *element)
                 .ok_or_else(|| Decline::not_yet("integer tensor store kind"))?;
             let slot = site
                 .slot

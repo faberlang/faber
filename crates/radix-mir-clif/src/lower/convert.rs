@@ -875,6 +875,23 @@ pub(crate) fn tensor_integer_store(
     width(*to)
 }
 
+/// The bridge kind code an integer tensor store names for its target element. The store check
+/// must observe the declared target width, while [`super::tensor_kind_code`] collapses the small
+/// signed widths onto the `i64` cell carrier so reductions can widen every term; those widths
+/// therefore travel under their own bridge codes, and the bridge checks the narrow range over
+/// the widened backing every other tensor operation uses.
+pub(crate) fn tensor_store_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
+    match resolve(table, element) {
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8) => {
+            Some(abi::device::TENSOR_KIND_I8)
+        }
+        Type::SizedNumeric(Primitive::Numerus, NumericWidth::I16) => {
+            Some(abi::device::TENSOR_KIND_I16)
+        }
+        _ => super::tensor_kind_code(table, element),
+    }
+}
+
 /// Whether `source ↦ u64` reads a byte list as one 64-bit unsigned integer: the exact value spans
 /// the full unsigned interval, so like a raw-pattern read it needs an exact (`I128`) destination.
 pub(crate) fn bytes_u64_read(table: &TypeTable, source: TypeId, target: TypeId) -> bool {
