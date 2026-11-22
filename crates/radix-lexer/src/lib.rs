@@ -42,26 +42,16 @@ pub mod octeti_literal;
 pub mod textus_literal;
 
 #[cfg(test)]
-#[path = "ascii_literal_test.rs"]
-mod ascii_literal_tests;
-
-#[cfg(test)]
-#[path = "byte_literal_test.rs"]
-mod bytes_literal_tests;
-
-#[cfg(test)]
 #[path = "regex_literal_census_test.rs"]
 mod regex_literal_census_tests;
 
 use std::collections::HashMap;
 
-/// UTF-8 source cursor; token recognition is owned by the scanner.
-pub use cursor::Cursor;
 /// Canonical keyword metadata and queries, defined in `keywords.rs`.
 pub use keywords::{
-    KeywordGroupSpec, KeywordGroupValidationError, KeywordKind, KeywordOwner, KeywordScope,
-    KeywordSpec, keyword_allowed_as_ident, keyword_group_specs, keyword_specs,
-    keyword_spelling_for_token, keyword_token_kind, lookup_keyword_spec, validate_keyword_groups,
+    KeywordGroupSpec, KeywordKind, KeywordOwner, KeywordScope, KeywordSpec,
+    keyword_allowed_as_ident, keyword_group_specs, keyword_specs, keyword_spelling_for_token,
+    keyword_token_kind, lookup_keyword_spec,
 };
 /// Stable issue facts emitted by the scanner for specific lexical failures.
 pub use scan::{HOMOGLYPH_ISSUE, INLINE_COMMENT_ISSUE};

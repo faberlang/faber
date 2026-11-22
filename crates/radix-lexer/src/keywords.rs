@@ -350,10 +350,11 @@ pub struct KeywordGroupSpec {
 
 /// Structural problem found in the static group registry, not in a reader pack.
 ///
-/// [`validate_keyword_groups`] returns these in group/member declaration order;
-/// callers choose whether and how to render them as diagnostics.
+/// Test-only shape of the registry self-check: `validate_keyword_groups`
+/// returns these in group/member declaration order.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum KeywordGroupValidationError {
+enum KeywordGroupValidationError {
     /// The member slice is empty; `group` is the static diagnostic group id.
     MissingGroupMembers { group: &'static str },
 
@@ -478,7 +479,8 @@ const RELATIONAL_VIEW_GROUP: &[&str] = &["schema", "columna"];
 /// Static keyword families in declaration order, exposed through [`keyword_group_specs`].
 ///
 /// Member keys refer into the Latin registry, including tokenless rows if listed.
-/// [`validate_keyword_groups`] checks structural references, not pack translations.
+/// The test-only group self-check validates structural references, not pack
+/// translations.
 pub static KEYWORD_GROUP_SPECS: &[KeywordGroupSpec] = &[
     KeywordGroupSpec {
         id: "conditional",
@@ -1652,8 +1654,8 @@ pub fn keyword_specs() -> &'static [KeywordSpec] {
 
 /// Borrow all static keyword families in deterministic declaration order.
 ///
-/// Members are Latin registry keys. This returns declarations only; call
-/// [`validate_keyword_groups`] for structural checks. No pack data is consulted.
+/// Members are Latin registry keys. This returns declarations only; it does not
+/// check group structure. No pack data is consulted.
 #[must_use]
 pub fn keyword_group_specs() -> &'static [KeywordGroupSpec] {
     KEYWORD_GROUP_SPECS
@@ -1733,13 +1735,14 @@ pub fn keyword_spelling_for_token(kind: &TokenKind) -> Option<&'static str> {
 
 /// Check that each static group is nonempty and names only known registry keys.
 ///
-/// An empty vector means these structural checks passed, not that a reader pack
-/// is complete. Tokenless members are valid. Issues follow group then member
-/// declaration order; repeated bad members produce repeated errors. This does
-/// not check duplicate groups/members, alias targets, or token identities, and
-/// it does not emit diagnostics or load any packs.
-#[must_use]
-pub fn validate_keyword_groups() -> Vec<KeywordGroupValidationError> {
+/// Test-only registry self-check: an empty vector means these structural
+/// checks passed, not that a reader pack is complete. Tokenless members are
+/// valid. Issues follow group then member declaration order; repeated bad
+/// members produce repeated errors. This does not check duplicate
+/// groups/members, alias targets, or token identities, and it does not emit
+/// diagnostics or load any packs.
+#[cfg(test)]
+fn validate_keyword_groups() -> Vec<KeywordGroupValidationError> {
     let mut errors = Vec::new();
 
     for group in KEYWORD_GROUP_SPECS {

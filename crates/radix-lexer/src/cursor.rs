@@ -141,10 +141,12 @@ impl<'a> Cursor<'a> {
 
     /// Borrow the unconsumed suffix, empty at EOF, with the source's lifetime.
     ///
-    /// No allocation or mutation occurs; the cursor's position supplies the
+    /// No scanner path consumes the suffix as a whole; cursor tests use it to
+    /// observe remaining input, so it stays out of production builds. No
+    /// allocation or mutation occurs; the cursor's position supplies the
     /// UTF-8 boundary as long as its source-length precondition was respected.
-    #[must_use]
-    pub fn rest(&self) -> &'a str {
+    #[cfg(test)]
+    fn rest(&self) -> &'a str {
         &self.source[self.pos as usize..]
     }
 }
