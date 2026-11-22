@@ -697,10 +697,11 @@ fn corpus_rust_reports_a_rejection_as_its_own_outcome() {
 #[cfg(feature = "hir-rust")]
 #[test]
 fn corpus_canonical_reports_a_rejection_as_its_own_outcome() {
-    let suite = probe_suite(
-        &runtime_recipe("canonical"),
-        "[expect]\ncheck_only = true\n",
+    let recipe = format!(
+        "\n[targets.canonical]\nruntime = {}\n",
+        toml::Value::String(rust_runtime().display().to_string())
     );
+    let suite = probe_suite(&recipe, "[expect]\ncheck_only = true\n");
     let source =
         format!("+++ toml\ndiagnostics = [\"SEM002:unknown_type\"]\n+++ faber\n{REJECTED}");
     fs::write(suite.path().join("cases/probe/main.fab"), source)
@@ -726,7 +727,12 @@ fn corpus_canonical_reports_a_rejection_as_its_own_outcome() {
     .expect("valid program");
     let output = run_corpus(suite.path(), "canonical");
     assert_eq!(output.status.code(), Some(0));
-    assert_eq!(records(&output.stdout)[0]["status"], "pass");
+    assert_eq!(
+        records(&output.stdout)[0]["status"],
+        "pass",
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
 }
 
 #[cfg(feature = "hir-faber")]
