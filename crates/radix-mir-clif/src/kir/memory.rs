@@ -80,13 +80,19 @@ impl Lane<'_, '_> {
     }
 
     /// A vector value from its scalar lanes: packed into one `f32x4` when the
-    /// type is packed, one carrier per lane otherwise.
+    /// type is packed, one carrier per lane otherwise. Lanes that are all the
+    /// same value are one `splat`, which is what a scalar multiplicand over a
+    /// vector addend is.
     pub(super) fn from_lanes(&mut self, ty: Type, lanes: Vec<Value>) -> Val {
         if !is_packed_vector(&ty) {
             return Val { ty, parts: lanes };
         }
+        let same = lanes.iter().all(|lane| *lane == lanes[0]);
         let mut packed = self.b.ins().splat(types::F32X4, lanes[0]);
         for (index, lane) in lanes.iter().enumerate().skip(1) {
+            if same {
+                break;
+            }
             let at = u8::try_from(index).expect("a lane index below four");
             packed = self.b.ins().insertlane(packed, *lane, at);
         }

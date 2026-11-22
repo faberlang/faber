@@ -50,7 +50,9 @@
 //! Four `f32` lanes travel packed in one Cranelift `f32x4` value: a `W4`
 //! load or store is one vector memory access, `Extract` is `extractlane`, and
 //! an `Fma` over four lanes is one vector fused multiply-add, lane for lane
-//! the bits of four scalar ones.
+//! the bits of four scalar ones. An `Fma` whose multiplicand is one scalar of
+//! the addends' element type splats it once and then fuses, which is how a
+//! row of a product adds four columns a step.
 //! `Math` is the host libm (`HostExact`). Cranelift never contracts
 //! `a * b + c`, so only an explicit `Fma` fuses, which satisfies both
 //! determinism modes. Loads always read the launch snapshot, so a lane does
@@ -122,6 +124,9 @@ mod lane_tests;
 #[cfg(test)]
 #[path = "kir/numeric_test.rs"]
 mod numeric_tests;
+#[cfg(test)]
+#[path = "kir/product_test.rs"]
+mod product_tests;
 #[cfg(test)]
 #[path = "kir/row_test.rs"]
 mod row_tests;

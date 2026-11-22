@@ -89,6 +89,15 @@ impl Lane<'_, '_> {
             }
             Expr::Fma(a, b, c) => {
                 let (a, b, c) = (self.expr(a)?, self.expr(b)?, self.expr(c)?);
+                // A scalar multiplicand over a vector addend is broadcast: four
+                // columns of a row share one multiplier, one `f32x4` value.
+                let a = match (&a.ty, &b.ty) {
+                    (Type::Scalar(_), Type::Vector { width, .. }) if b.ty == c.ty => {
+                        let lane = a.one();
+                        self.from_lanes(b.ty.clone(), vec![lane; width.lanes() as usize])
+                    }
+                    _ => a,
+                };
                 if a.parts.len() != b.parts.len() || a.parts.len() != c.parts.len() {
                     return Err(internal("an fma of values with different carriers"));
                 }
