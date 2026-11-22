@@ -447,6 +447,9 @@ impl SemanticResult {
 /// discover files. String binding keys must match the program's import bindings.
 /// Target identity influences analysis but is not target availability or backend
 /// qualification. [`Self::base`] supplies an import-free starting configuration.
+// WHY: these are independent caller policy switches, not one state; callers set
+// them per analysis request and the fields are read separately.
+#[allow(clippy::struct_excessive_bools)]
 pub struct PassConfig {
     /// Target identity used by target-tagged checks and rewrite policy; it does
     /// not prove a backend feature is compiled in or an output route exists.

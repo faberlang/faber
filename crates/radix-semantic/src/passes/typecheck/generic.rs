@@ -191,6 +191,8 @@ impl TypeChecker<'_> {
     /// entries are false. This path does not look up flags by `policy_callee`;
     /// without a slice, axis-marker checking is disabled. Argument HIR, inference,
     /// diagnostics, and generic/shape side tables may be updated even on failure.
+    // WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+    #[allow(clippy::too_many_arguments)]
     pub fn check_user_function_call(
         &mut self,
         sig: &FuncSig,
@@ -320,6 +322,8 @@ impl TypeChecker<'_> {
     /// anonymous extent IDs are copied from the declaration. The rigid-method
     /// wrapper skips freshening and binding-vector resolution altogether.
     /// Failures do not roll back inference, HIR, or side-table entries.
+    // WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+    #[allow(clippy::too_many_arguments)]
     fn check_instantiated_call_impl(
         &mut self,
         sig: &FuncSig,

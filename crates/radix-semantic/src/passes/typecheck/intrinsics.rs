@@ -281,6 +281,8 @@ fn interned_catalog_name(checker: &TypeChecker<'_>, name: &str) -> Option<Symbol
 /// issues is emitted per invocation. This check neither inserts defaults nor
 /// binds generics. `false` means only these prechecks passed: it does not prove
 /// value argument types, nonzero value arity, or generic sorts are valid.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn reject_catalog_arity(
     checker: &mut TypeChecker<'_>,
     generic: &[CatalogGenericParam],
@@ -791,6 +793,8 @@ pub(super) fn check_intrinsic_method_call(
 /// constructed here. Axis markers, generic tensor targets, integer result ranges,
 /// and tensor shape relations are checked after the call signature. The returned
 /// type remains available after many diagnostics so shape analysis can continue.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
 fn check_registered_intrinsic(
     checker: &mut TypeChecker<'_>,
     entry: &MethodIntrinsic,

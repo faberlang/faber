@@ -282,6 +282,9 @@ impl TypeChecker<'_> {
     /// recovery. That type can contain unresolved inference variables or error types; the
     /// enclosing dispatcher checks the complete signature against `expected`.
     #[allow(clippy::ptr_arg)]
+    // WHY: the optional error slot is a caller-owned out-parameter; taking it by
+    // value keeps the existing `Option<&mut TypeId>` shape at every call site.
+    #[allow(clippy::needless_pass_by_value)]
     pub fn check_closure(
         &mut self,
         params: &mut Vec<HirParam>,

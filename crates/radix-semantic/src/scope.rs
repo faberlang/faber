@@ -1966,6 +1966,8 @@ impl Resolver {
     ///
     /// The caller supplies a matching symbol kind and type constructor. Provenance-free imports
     /// allocate independently so the legacy short-name collision guard can reject ambiguity.
+    // WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+    #[allow(clippy::too_many_arguments)]
     fn import_nominal_file_export(
         &mut self,
         name: LexSymbol,
@@ -2207,6 +2209,8 @@ impl Resolver {
     /// Same-package imports bypass the locale omission gate, not signature remapping. Only the
     /// first projected surface is retained beside the canonical name. Successful methods receive
     /// fresh callback IDs, but no symbol records or lexical bindings are installed for those IDs.
+    // WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+    #[allow(clippy::too_many_arguments)]
     fn import_interface_methods_partial(
         &mut self,
         namespace: &str,

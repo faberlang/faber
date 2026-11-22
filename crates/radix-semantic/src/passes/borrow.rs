@@ -1835,13 +1835,12 @@ impl<'a> BorrowChecker<'a> {
         } else {
             None
         };
-        let sources = match place {
-            Some(source) => vec![source],
-            None => {
-                let mut sources = self.call_result_sources(init);
-                sources.extend(element_storage);
-                sources
-            }
+        let sources = if let Some(source) = place {
+            vec![source]
+        } else {
+            let mut sources = self.call_result_sources(init);
+            sources.extend(element_storage);
+            sources
         };
         if sources.is_empty() {
             return;

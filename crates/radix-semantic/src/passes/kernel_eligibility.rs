@@ -512,6 +512,9 @@ pub fn scalar_f32_helpers(
 
 /// Work counters for testing closure complexity without timing-dependent assertions.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+// WHY: the shared `checks` postfix names one family of counters; dropping it
+// would make `candidate`, `dependency` and `propagation` read as nouns.
+#[allow(clippy::struct_field_names)]
 pub(super) struct DependencyClosureWork {
     /// Initial candidate visits, including candidates eventually removed.
     pub(super) candidate_checks: usize,

@@ -2357,8 +2357,7 @@ fn resolve_figura_expr(
     errors: &mut Vec<SemanticError>,
 ) {
     match figura {
-        FiguraExpr::Infer | FiguraExpr::Literal(_) => {}
-        FiguraExpr::Range(_) => {}
+        FiguraExpr::Infer | FiguraExpr::Literal(_) | FiguraExpr::Range(_) => {}
         FiguraExpr::Add(value, _)
         | radix_syntax::FiguraExpr::Subtract(value, _)
         | radix_syntax::FiguraExpr::Divide(value, _) => {
@@ -2443,9 +2442,8 @@ fn generic_arg_span(arg: &GenericArgExpr) -> radix_lexer::Span {
         GenericArgExpr::Size(FiguraExpr::Infer | FiguraExpr::Literal(_)) => {
             radix_lexer::Span::default()
         }
-        GenericArgExpr::Size(FiguraExpr::Range(range)) => range.span,
+        GenericArgExpr::Size(FiguraExpr::Range(range)) | GenericArgExpr::Range(range) => range.span,
         GenericArgExpr::Size(FiguraExpr::Var(ident)) | GenericArgExpr::Name(ident) => ident.span,
-        GenericArgExpr::Range(range) => range.span,
         GenericArgExpr::Size(FiguraExpr::Lift(extent)) => lift_extent_span(extent),
         GenericArgExpr::Size(
             FiguraExpr::Add(value, _)

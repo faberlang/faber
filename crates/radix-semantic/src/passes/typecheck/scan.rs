@@ -79,6 +79,8 @@ const ISSUE_SCAN_GROUP_DOMAIN_UNBOUNDED: &str = "scan_group_domain_unbounded";
 /// A non-shaped source returns the error type before group/body traversal. Failed group-domain
 /// proof also returns it, but other refusals may leave a provisional tensor type or domain;
 /// callers must use diagnostics for admission. Child HIR and arena changes are not rolled back.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn check_scan_expr(
     checker: &mut TypeChecker<'_>,
     op: HirReductionOp,

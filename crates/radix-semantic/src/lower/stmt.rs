@@ -168,9 +168,7 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
             if let (true, radix_syntax::ExprKind::Literal(radix_syntax::Literal::Int(value))) =
                 (decl.is_static, &decl.init.kind)
             {
-                if let Ok(value) = u64::try_from(*value) {
-                    lowerer.record_local_static_size(decl.name.name, value);
-                }
+                lowerer.record_local_static_size(decl.name.name, *value);
             }
             HirStatementKind::Local(radix_hir::HirLocal {
                 def_id,
@@ -1336,10 +1334,8 @@ impl Lowerer<'_> {
         let binding_span = binding_pattern_span(first_binding);
         let binding_name = match first_binding {
             radix_syntax::BindingPattern::Ident(ident) => ident.name,
-            radix_syntax::BindingPattern::NameHole(_) => {
-                self.fresh_itera_binding_name(first_binding)
-            }
-            radix_syntax::BindingPattern::Array { .. }
+            radix_syntax::BindingPattern::NameHole(_)
+            | radix_syntax::BindingPattern::Array { .. }
             | radix_syntax::BindingPattern::Object { .. } => {
                 self.fresh_itera_binding_name(first_binding)
             }
@@ -1498,10 +1494,8 @@ impl Lowerer<'_> {
             let binding_span = binding_pattern_span(first_binding);
             let binding_name = match first_binding {
                 radix_syntax::BindingPattern::Ident(ident) => ident.name,
-                radix_syntax::BindingPattern::NameHole(_) => {
-                    self.fresh_itera_binding_name(first_binding)
-                }
-                radix_syntax::BindingPattern::Array { .. }
+                radix_syntax::BindingPattern::NameHole(_)
+                | radix_syntax::BindingPattern::Array { .. }
                 | radix_syntax::BindingPattern::Object { .. } => {
                     self.fresh_itera_binding_name(first_binding)
                 }

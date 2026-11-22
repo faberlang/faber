@@ -69,6 +69,9 @@ pub struct CaptureFact {
 /// value is an empty row, not evidence that a body has been analyzed. Public
 /// fields and artifact restoration do not enforce consistency with HIR.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+// WHY: the flags are independent, observable body facts (failure, async,
+// generator, await); an enum would invent states the artifact can represent.
+#[allow(clippy::struct_excessive_bools)]
 pub struct FunctionFact {
     /// Direct unsuppressed `iace` in the body.
     pub direct_failure: bool,

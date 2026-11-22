@@ -815,7 +815,6 @@ impl FragmentDefinitionChecker<'_> {
             {
                 self.effect(span, "dynamic_function");
             }
-            return;
         }
     }
 

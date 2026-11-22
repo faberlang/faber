@@ -333,6 +333,8 @@ fn unroll_function(
 /// Statement-loop classification precedes descent, so nested recipes are validated on a clone
 /// at their multiplied cost. Tail handling first descends through the live tail expression, then
 /// classifies it; earlier tail-subtree changes and charges are outside the subsequent snapshot.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
 fn rewrite_block(
     presentation: &mut HirPresentation,
     block: &mut HirBlock,
@@ -529,6 +531,8 @@ fn first_decline_reason(errors: &[SemanticError]) -> Option<&str> {
 }
 
 /// Search statement-owned expressions and guard bodies when the statement is not a loop splice.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
 fn rewrite_nested_stmt(
     presentation: &mut HirPresentation,
     stmt: &mut HirStatement,
@@ -625,6 +629,8 @@ fn rewrite_nested_stmt(
 ///
 /// An `Itera` here has only its body rewritten. The expression itself is classified by the
 /// enclosing block's statement or tail handling; unlisted variants are not traversed here.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
 fn rewrite_nested_expr(
     presentation: &mut HirPresentation,
     expr: &mut HirExpression,
@@ -1125,6 +1131,8 @@ struct AccInfo {
 }
 
 /// Classify only expression statements; other statements have no direct splice recipe.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
 fn classify_itera_stmt(
     stmt: &HirStatement,
     block: &HirBlock,
@@ -1160,6 +1168,8 @@ fn classify_itera_stmt(
 /// `None` is not proof of admissibility: product and lockstep iteration have no recipe here.
 /// `De` is a recognized but unsupported source mode and returns `not_concrete`, rather than
 /// being mistaken for an element or integer-range traversal.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
 fn classify_itera_expr(
     expr: &HirExpression,
     block: &HirBlock,
@@ -1228,6 +1238,8 @@ fn classify_itera_expr(
 ///
 /// At enclosing multiplicity greater than one, defer accumulator chaining to the outer recipe
 /// and validate writes against function-root locals instead of the immediate block's locals.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
 fn classify_ab_loop(
     span: Span,
     index_def: DefId,
@@ -1299,6 +1311,8 @@ fn classify_ab_loop(
 /// refusal. The source expression is retained for per-lane gathers, not evaluated by this pass.
 /// It is cloned rather than hoisted into a single temporary, and is not screened by `body_decline`;
 /// final AIR purity must still check the expressions that emission introduces.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
 fn classify_ex_loop(
     span: Span,
     index_def: DefId,

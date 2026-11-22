@@ -149,7 +149,7 @@ impl TypeChecker<'_> {
             current_await_return_context: func.is_async && !func.is_generator,
             ..super::BodyFrame::default()
         };
-        let (_, inferred) = self.with_body_frame(frame, |tc| {
+        let ((), inferred) = self.with_body_frame(frame, |tc| {
             tc.install_function_shape_sources(&func.type_params, &func.params);
             if let Some(ret) = func.ret_ty {
                 tc.reject_tensor_edge_policy_value_type(ret, radix_lexer::Span::default());
@@ -280,7 +280,7 @@ impl TypeChecker<'_> {
         let HirExpressionKind::Block(body) = &mut inner.kind else {
             return self.check_expr(inner);
         };
-        let (_, inferred) = self.with_body_frame(
+        let ((), inferred) = self.with_body_frame(
             super::BodyFrame {
                 current_return: expected,
                 allow_inferred_return: expected.is_none(),

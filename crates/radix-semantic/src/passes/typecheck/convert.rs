@@ -4714,8 +4714,8 @@ impl TypeChecker<'_> {
                 // Matrix `verte` constructors carry nested rows. Give every synthesized zero
                 // the declared cell context, as vector constructors already do.
                 let row_ty = self.types.array(elem_ty);
-                let rows_ty = self.types.array(row_ty);
-                self.check_expr_with_expected(source, Some(rows_ty));
+                let matrix_ty = self.types.array(row_ty);
+                self.check_expr_with_expected(source, Some(matrix_ty));
             }
             Type::ModularWord(_)
             | Type::SaturatingWord(_)

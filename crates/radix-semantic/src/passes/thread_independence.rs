@@ -1924,6 +1924,8 @@ struct WrittenAccesses {
 /// addresses were solved: unsupported maps, unknown identities, and incompatible writes decline.
 /// The initial element fetch is included even if its binding is unused. No relation is inferred
 /// between separate outer nests, and no runtime synchronization is inserted.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
 fn prove(
     body: &HirBlock,
     source: &HirExpression,

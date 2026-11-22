@@ -1148,6 +1148,8 @@ fn same_seeded_failure(lhs: &KernelRequirementFailure, rhs: &KernelRequirementFa
 /// parameters with constant call-site values from the specialization of a
 /// private callee; both are `None` for a plain kernel. `recursive` is the
 /// legality pass's cycle verdict, folded into every target row.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
 fn analyze_kernel(
     def_id: DefId,
     function: &HirFunction,
@@ -1326,6 +1328,8 @@ fn target_rows(
 
 /// Requirements of one `fac machina` region: the same body facts a kernel
 /// body gets, over the block's statements, with no parameters.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
 fn analyze_region(
     region: &super::device_region::RegionBody<'_>,
     outer: &super::device_region::OuterNames,
@@ -1393,6 +1397,8 @@ fn analyze_region(
 /// its call site's shift expression proves (plus the launch conditions that
 /// keep them in the signed coordinate carrier), then unioned into the owner's
 /// per-target rows.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
 fn analyze_limes_callbacks(
     owner: &mut KernelRequirement,
     kernel_function: &HirFunction,
@@ -1424,6 +1430,8 @@ fn analyze_limes_callbacks(
 /// holds the callback definitions currently being analyzed, so a callback
 /// that reaches a policy already on the stack is recorded as a
 /// `RecursiveCall` instead of recursing forever.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
 fn analyze_limes_callbacks_inner(
     owner: &mut KernelRequirement,
     kernel_function: &HirFunction,
@@ -2812,6 +2820,8 @@ impl BodyFacts<'_> {
     ///   and grouped results): the declared type's range. A grouped `count`
     ///   also checks its result element stores against the source's total
     ///   extent, without changing that declared result range.
+    // WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+    #[allow(clippy::too_many_arguments)]
     fn evaluate_reduction(
         &mut self,
         expr: &HirExpression,
@@ -2900,6 +2910,8 @@ impl BodyFacts<'_> {
     /// of the scanned source), and a `count` scan's stored tally is bounded
     /// by the source extent exactly as the matching reduction's is. Every
     /// other scan keeps its declared result range.
+    // WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+    #[allow(clippy::too_many_arguments)]
     fn evaluate_scan(
         &mut self,
         expr: &HirExpression,

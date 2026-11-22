@@ -551,7 +551,7 @@ impl Lowerer<'_> {
     /// Compile-time declarations lower their initializer through the compile-time path and
     /// carry a `statica` marker; other declarations use ordinary expression lowering. This
     /// builds a `HirConst` even for mutable declarations; the item shape does not itself prove
-    /// compile-time evaluation. Assignment-form await syntax is recorded separately by DefId
+    /// compile-time evaluation. Assignment-form await syntax is recorded separately by `DefId`
     /// for re-emission, while semantic await posture remains on the constant.
     ///
     /// # Errors

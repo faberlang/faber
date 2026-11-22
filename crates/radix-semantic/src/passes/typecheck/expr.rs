@@ -1630,6 +1630,8 @@ impl TypeChecker<'_> {
     /// binders are released afterwards. Diagnostics do not suppress the body
     /// walk; an invalid range source uses `numerus` for recovery. Always
     /// returns `vacuum`, not an error sentinel for a diagnosed loop.
+    // WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+    #[allow(clippy::too_many_arguments)]
     fn check_itera_expr(
         &mut self,
         mode: radix_hir::HirIteraMode,

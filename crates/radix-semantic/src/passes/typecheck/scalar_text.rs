@@ -50,7 +50,7 @@ impl TypeChecker<'_> {
     ///
     /// Accepts only the exact Latin and English names in the local table. This name-only test
     /// does not establish a callee's identity or signature and does not mutate checker state.
-    pub fn is_interval_bound_helper_name(&self, name: &str) -> bool {
+    pub fn is_interval_bound_helper_name(name: &str) -> bool {
         SCALAR_INTERVAL_METHODS.contains(&name)
     }
 
@@ -92,7 +92,7 @@ impl TypeChecker<'_> {
         param_idx: usize,
         param_ty: TypeId,
     ) -> bool {
-        self.is_interval_bound_helper_name(func_name)
+        Self::is_interval_bound_helper_name(func_name)
             && INTERVAL_BOUND_PARAM_INDICES.contains(&param_idx)
             && self.is_text(param_ty)
     }
@@ -128,7 +128,7 @@ impl TypeChecker<'_> {
         let Some(interner) = self.interner else {
             return;
         };
-        if !self.is_interval_bound_helper_name(interner.resolve(method_name)) {
+        if !Self::is_interval_bound_helper_name(interner.resolve(method_name)) {
             return;
         }
         let Some(second_param) = sig.params.get(1) else {

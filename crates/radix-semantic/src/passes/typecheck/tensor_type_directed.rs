@@ -86,6 +86,8 @@ impl TypeChecker<'_> {
     ///
     /// Panics on out-of-range type/index handles reached during checking, or argument symbols
     /// outside the checker's interner. Valid handles and acyclic chains are caller obligations.
+    // WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+    #[allow(clippy::too_many_arguments)]
     pub fn check_tensor_receiver_method_call(
         &mut self,
         receiver: &HirExpression,

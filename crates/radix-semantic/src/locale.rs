@@ -389,6 +389,9 @@ impl LocalePack {
     /// emitter) always receive `Some`; the borrow is either into this pack's
     /// cache or the `'static` registry.
     #[must_use]
+    // WHY: `TokenKind` is a small Copy enum; the by-value signature keeps the
+    // reader and emitter call sites free of a borrow.
+    #[allow(clippy::needless_pass_by_value)]
     pub fn keyword_surface(&self, kind: TokenKind) -> Option<&str> {
         let latin = keyword_spelling_for_token(&kind)?;
         Some(

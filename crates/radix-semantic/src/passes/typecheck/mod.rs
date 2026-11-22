@@ -430,6 +430,9 @@ const ISSUE_MAIN_EXIT_OUT_OF_RANGE: &str = "main_exit_out_of_range";
 /// innermost active checking context, with `None` meaning no such context unless stated otherwise.
 /// Scope/frame helpers restore nested contexts, while declaration and inference tables last for
 /// the run. Finalization consumes the gathered constraints before these private tables disappear.
+// WHY: the boolean fields are independent checking contexts (body kind, deferral,
+// lint, folding); collapsing them would not make an illegal combination impossible.
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct TypeChecker<'a> {
     /// Resolver from collection/resolution, including imported contracts and built-in identities.
     /// Must describe the same HIR, type arena, and symbol namespace as this checker.
@@ -979,6 +982,8 @@ pub(crate) fn typecheck_with_interner(
 /// Invalid arena-local handles can panic in table access. In builds with integer overflow checks,
 /// exhausted HIR/definition ID space panics during allocator seeding or a subsequent rewrite;
 /// exhaustion is not converted to a semantic diagnostic.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn typecheck_with_config(
     hir: &mut HirModule,
     resolver: &Resolver,
@@ -1460,6 +1465,9 @@ impl<'a> TypeChecker<'a> {
 /// (functions, `praefixum` blocks, closures, and module entry) so no mode flag
 /// can leak across nested bodies.
 #[derive(Clone, Copy, Default)]
+// WHY: the frame carries independent per-body posture flags; each is saved and
+// restored separately at nested body boundaries.
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct BodyFrame {
     pub(crate) current_return: Option<TypeId>,
     pub(crate) current_error: Option<ErrorSink>,
@@ -1476,7 +1484,7 @@ pub(crate) struct BodyFrame {
     pub(crate) trap_error_flow: bool,
 }
 
-impl<'a> TypeChecker<'a> {
+impl TypeChecker<'_> {
     fn swap_body_frame(&mut self, frame: BodyFrame) -> BodyFrame {
         BodyFrame {
             current_return: std::mem::replace(&mut self.current_return, frame.current_return),

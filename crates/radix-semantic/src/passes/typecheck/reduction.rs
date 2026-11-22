@@ -814,6 +814,8 @@ impl TypeChecker<'_> {
 /// checking the remaining children; no bucket also returns it. Most other refusals continue
 /// checking and return a provisional type, so callers must inspect diagnostics. HIR, inferred
 /// types, coordinate-extent policies, and arena allocations are not rolled back on failure.
+// WHY: this internal analysis entry threads independently supplied context; grouping it into a wrapper would not shrink the argument set.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn check_reduction_expr(
     checker: &mut TypeChecker<'_>,
     op: HirReductionOp,

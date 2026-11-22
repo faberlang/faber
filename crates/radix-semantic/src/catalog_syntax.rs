@@ -859,22 +859,16 @@ fn expected_help(args: &[DiagnosticArg]) -> Option<String> {
 /// This is the first part of one help lookup, not a second diagnostic or parser-recovery pass.
 fn expected_help_issue(issue: &str, args: &[DiagnosticArg]) -> Option<String> {
     match issue {
-        "secus_si_else_if" => return Some("replace secus si with sin".to_owned()),
-        "requirit_iace" => return Some("write requirit cond iace err".to_owned()),
+        "secus_si_else_if" => Some("replace secus si with sin".to_owned()),
+        "requirit_iace" => Some("write requirit cond iace err".to_owned()),
         "requirit_else_rejected" | "reice_else_rejected" => {
-            return Some("use 'iace' for the recoverable payload".to_owned());
+            Some("use 'iace' for the recoverable payload".to_owned())
         }
-        "reice_iace" => return Some("write reice cond iace err".to_owned()),
-        "adfirma_else_rejected" => {
-            return Some("use 'mori' for the optional panic message".to_owned());
-        }
-        "adfirma_message_particle" => {
-            return Some("write adfirma cond mori message".to_owned());
-        }
-        "itera_mode" => {
-            return Some("choose one iteration mode before the iterable expression".to_owned());
-        }
-        "annotation_name" => return Some("add an annotation name after @".to_owned()),
+        "reice_iace" => Some("write reice cond iace err".to_owned()),
+        "adfirma_else_rejected" => Some("use 'mori' for the optional panic message".to_owned()),
+        "adfirma_message_particle" => Some("write adfirma cond mori message".to_owned()),
+        "itera_mode" => Some("choose one iteration mode before the iterable expression".to_owned()),
+        "annotation_name" => Some("add an annotation name after @".to_owned()),
         other => expected_help_issue_late(other, args),
     }
 }
