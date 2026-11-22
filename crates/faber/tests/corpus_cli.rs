@@ -1145,14 +1145,15 @@ fn corpus_external_target_pins_a_wrong_exit_status() {
 #[cfg(feature = "interpreter")]
 #[test]
 fn corpus_rejects_pins_the_target_cannot_judge_instead_of_panicking() {
-    for target in [
+    let targets = [
         "interpreter",
         "clif-jit",
-        "rust",
-        "canonical",
         "roundtrip",
         "gpu",
-    ] {
+        "rust",
+        "canonical",
+    ];
+    for target in targets {
         let recipe = match target {
             "rust" | "canonical" => runtime_recipe(target),
             "gpu" => "[targets.gpu]\nmode = 'gpu'\n".to_owned(),
@@ -1654,18 +1655,26 @@ fn corpus_invocation_and_config_exit_classes() {
 #[cfg(not(feature = "hir-rust"))]
 #[test]
 fn corpus_target_missing_from_the_build_exits_69() {
-    // The valid Rust recipe ensures the suite loads before the build's target
-    // gate refuses execution.
-    let suite = probe_suite(
-        &runtime_recipe("rust"),
-        "[expect]\ncheck_only = true\n\n[targets.rust]\n",
-    );
-    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["corpus", "--target", "rust"])
-        .arg(suite.path())
-        .output()
-        .expect("run corpus");
-    assert_eq!(output.status.code(), Some(69));
+    // A valid recipe ensures the suite loads before each build's target gate refuses execution.
+    // `canonical` is a corpus alias for `rust`, so both go through the HirRust build gate.
+    for target in ["rust", "canonical"] {
+        let suite = probe_suite(
+            &runtime_recipe(target),
+            &format!("[expect]\ncheck_only = true\n\n[targets.{target}]\n"),
+        );
+        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+            .args(["corpus", "--target", target])
+            .arg(suite.path())
+            .output()
+            .expect("run corpus");
+        assert_eq!(output.status.code(), Some(69), "{target}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let identity = format!("{}:{}", "PKG001", "target_not_in_this_build");
+        assert!(
+            stderr.contains(&identity),
+            "{target}: expected diagnostic identity {identity}, got {stderr}"
+        );
+    }
 }
 
 #[cfg(feature = "interpreter")]
