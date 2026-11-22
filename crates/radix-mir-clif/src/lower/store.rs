@@ -1105,7 +1105,14 @@ impl FunctionLower<'_, '_> {
                 };
                 self.trap_store_if(outside, value, site, width, ranged_type.as_deref())?;
                 if wide && width == NumericWidth::U64 && ranged_bounds.is_none() {
-                    Ok(value)
+                    // The check above proved the value lies in `[0, 2^64)`. A wide destination
+                    // keeps the exact carrier; a plain `u64` cell holds the low 64 bits as its
+                    // pattern, exactly like `inf_int_store` lands an inf value in the same slot.
+                    if keep_wide {
+                        Ok(value)
+                    } else {
+                        Ok(self.builder.ins().ireduce(types::I64, value))
+                    }
                 } else {
                     self.narrow(value)
                 }

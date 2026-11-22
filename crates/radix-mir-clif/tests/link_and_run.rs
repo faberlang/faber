@@ -3950,3 +3950,119 @@ fn rectangular_matrix_cells_display_and_value_copies_link_and_run() {
         )
     );
 }
+
+/// The exact-intermediate store programs for `i64::MIN / -1` (rulings 14 / 17):
+/// two unsized `numerus` locals divide to the exact `2^63`, and a checked
+/// declaration store lands it in a sized slot of `width`. The store conversion
+/// carries the named slot, as the compiler's implicit store node does.
+fn min_over_minus_one_store_program(
+    types: &mut TypeTable,
+    interner: &mut Interner,
+    width: NumericWidth,
+    slot: &str,
+) -> (MirProgram, TypeTable) {
+    let numerus = MirType::semantic(types.primitive(Primitive::Numerus));
+    let sized = MirType::semantic(types.sized_numeric(Primitive::Numerus, width));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let mut minuend = local(0, numerus);
+    minuend.mutable = true;
+    let mut divisor = local(1, numerus);
+    divisor.mutable = true;
+    let statements = vec![
+        assign(
+            MirPlace::local(MirLocalId(0)),
+            30,
+            numerus,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(i64::MIN))),
+        ),
+        assign(
+            MirPlace::local(MirLocalId(1)),
+            31,
+            numerus,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(-1))),
+        ),
+        assign(
+            MirPlace::temp(MirTempId(0)),
+            32,
+            numerus,
+            binary(
+                MirBinOp::Div,
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Place(MirPlace::local(MirLocalId(1))),
+            ),
+        ),
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(2))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: Some(radix_hir::HirStoreSite {
+                        kind: radix_hir::HirStoreKind::Declaration,
+                        slot: Some(interner.intern(slot)),
+                        inferred_from: None,
+                        inferred_text: None,
+                    }),
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: numerus,
+                    target_ty: sized,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Temp(MirTempId(0))],
+                return_ty: sized,
+            },
+        }),
+        nota(MirOperand::Place(MirPlace::local(MirLocalId(2))), vacuum),
+    ];
+    let incipit = function(
+        1,
+        vec![],
+        vec![minuend, divisor, local(2, sized)],
+        vec![temp(0, numerus)],
+        vec![block(0, statements, MirTerminatorKind::Return(None))],
+        vacuum,
+    );
+    let table = take_table(types);
+    (
+        MirProgram {
+            functions: vec![incipit],
+        },
+        table,
+    )
+}
+
+/// `i64::MIN / -1` is the exact `2^63`: the checked store into `u64` lands the
+/// whole value and prints it, while the same store into `i64` traps at the
+/// slot, naming the value and the declaration. Only the store decides.
+#[test]
+fn min_over_minus_one_stores_exact_in_u64_and_traps_only_in_i64() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let (program, table) =
+        min_over_minus_one_store_program(&mut types, &mut interner, NumericWidth::U64, "q");
+    let run = build_and_run("min-over-minus-one-u64", &program, &table, &mut interner);
+    assert!(
+        run.status.success(),
+        "exit {:?}: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "9223372036854775808\n"
+    );
+
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let (program, table) =
+        min_over_minus_one_store_program(&mut types, &mut interner, NumericWidth::I64, "r");
+    let run = build_and_run("min-over-minus-one-i64", &program, &table, &mut interner);
+    assert_eq!(run.status.code(), Some(70));
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "");
+    assert!(
+        String::from_utf8_lossy(&run.stderr)
+            .contains("9223372036854775808 does not fit in `i64` (declaration of `r`)"),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
