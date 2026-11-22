@@ -6028,6 +6028,71 @@ incipit {
 }
 
 #[test]
+fn bounded_sink_on_a_mut_parameter_propagates_on_the_declared_channel() {
+    // The sink method on a bounded list reached through a `mut` parameter (not
+    // only through a local) must keep its failable routing: the append goes
+    // through the checked helper, so the capacity failure leaves the callee on
+    // its `⇥` channel and the caller's catch sees it with the list unchanged.
+    // Without the routing, the bare append traps at capacity on the backend.
+    let source = r#"+++
+locale = "en"
++++
+fn grow(mut list<int, size 2> xs) → void ⇥ string {
+    xs.sink(3)
+}
+main {
+    mut list<int, size 2> xs ← [1, 2]
+    do {
+        grow(mut xs)
+        print "no overflow"
+    }
+    catch err {
+        print "reported"
+    }
+    print xs.length()
+}
+"#;
+    let dump = dump_source(source);
+
+    let grow_body = dump
+        .split("function f0")
+        .nth(1)
+        .expect("grow lowers")
+        .split("function f1")
+        .next()
+        .expect("the append helper follows grow");
+    assert!(
+        grow_body.contains("try_call f1"),
+        "the sink on a mut-parameter receiver calls the checked append helper: {dump}"
+    );
+    assert!(
+        !grow_body.contains("runtime collection append"),
+        "no bare append stays in the failable callee: {dump}"
+    );
+    assert_eq!(
+        dump.matches("runtime collection append").count(),
+        1,
+        "the program appends only inside the helper: {dump}"
+    );
+    assert!(
+        dump.matches("return_error").count() >= 2,
+        "the helper reports capacity and the callee propagates it on `⇥`: {dump}"
+    );
+    assert!(
+        dump.matches("try_call").count() >= 2,
+        "the sink helper and the call into the failable function are both failable calls: {dump}"
+    );
+
+    // The CLIF backend must lower that helper-call MIR rather than declining it.
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let unit =
+        crate::driver::analyze_source(&session, "bounded-sink-mut-parameter.fab", source, AnalyzeRequest::default())
+            .expect("bounded sink source analysis succeeds");
+    let result = crate::driver::compile_analyzed(&session, "bounded-sink-mut-parameter.fab", source, unit);
+    assert!(result.success(), "CLIF compilation failed: {:?}", result.diagnostics);
+}
+
+#[test]
 fn ascribed_json_object_literal_constructs_the_typed_map() {
     let dump = dump_source(
         r#"+++
