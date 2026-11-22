@@ -1,6 +1,6 @@
 # http/sse.fab — Server-Sent Events codec
 #
-# Public import: import from "norma:http/sse" sse
+# Public import: import from "norma:http/sse" let sse
 #
 # Pure format/parse of text/event-stream (WHATWG HTML living standard,
 # Server-sent events). Field names, multi-line data, comment lines,

@@ -16,7 +16,7 @@ locale = "en"
 #   1. Import works
 #   2. Each function can be called (host routes unavailable at test time)
 
-import from "norma:consolum" consolum
+import from "norma:consolum" let consolum
 
 main {
     # -----------------------------------------------------------------------

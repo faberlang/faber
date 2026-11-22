@@ -14,12 +14,12 @@ category = "simulation"
 #   faber run corpus/simulations/global-flood/smoke              (cpu, threaded)
 #   faber run --device interpreter corpus/simulations/global-flood/smoke
 
-import from "norma:process" process
+import from "norma:process" let process
 
-import from "§gf/params" params
-import from "§gf/sphere" sphere
-import from "§gf/terrain" terrain
-import from "§gf/kernels" kernels
+import from "§gf/params" let params
+import from "§gf/sphere" let sphere
+import from "§gf/terrain" let terrain
+import from "§gf/kernels" let kernels
 
 const int STEPS = 100
 

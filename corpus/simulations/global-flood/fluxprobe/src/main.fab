@@ -14,12 +14,12 @@
 #
 #   faber run corpus/simulations/global-flood/fluxprobe [--device cpu|reference]
 
-import from "norma:process" process
+import from "norma:process" let process
 
-import from "§gf/params" params
-import from "§gf/sphere" sphere
-import from "§gf/terrain" terrain
-import from "§gf/kernels" kernels
+import from "§gf/params" let params
+import from "§gf/sphere" let sphere
+import from "§gf/terrain" let terrain
+import from "§gf/kernels" let kernels
 
 # The wavy bed height at a unit-centre point (the ridge shape).
 kernel ridge_w(f64 x, f64 y, f64 z) → f64 {

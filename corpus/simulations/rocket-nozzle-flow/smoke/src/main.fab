@@ -20,14 +20,14 @@ category = "simulation"
 # The suite runs this package with the smoke directory as the working
 # directory, so the fixture resolves beside the package; from a repository
 # root the canonical package path resolves instead.
-import from "norma:process" process
-import from "§q1d/case" case_data
-import from "§q1d/q1d" q1d
-import from "§q1d/q1d_case" q1d_case
-import from "§q1d/q1d_geometry" q1d_geometry
-import from "§q1d/q1d_device_step" device_step
-import from "§q1d/q1d_report" report
-import from "§q1d/gas" gas
+import from "norma:process" let process
+import from "§q1d/case" let case_data
+import from "§q1d/q1d" let q1d
+import from "§q1d/q1d_case" let q1d_case
+import from "§q1d/q1d_geometry" let q1d_geometry
+import from "§q1d/q1d_device_step" let device_step
+import from "§q1d/q1d_report" let report
+import from "§q1d/gas" let gas
 
 # The smoke segment: the case's own coarse level and a few accepted steps.
 const int SEGMENT_STEPS = 4

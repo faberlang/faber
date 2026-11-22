@@ -12,11 +12,11 @@
 # `reference/`: the f32 device computation and the reference agree far inside
 # half a quantum, so both print the same bytes on every route.
 
-import from "norma:process" process
+import from "norma:process" let process
 
-import from "./params" params
-import from "./grid" grid
-import from "./kernels" kernels
+import from "./params" let params
+import from "./grid" let grid
+import from "./kernels" let kernels
 
 main {
     # --- Inputs (host): the synthetic corpus grid ---------------------------

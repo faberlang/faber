@@ -31,7 +31,7 @@ locale = "la"
 # EXPECTED OUTPUT:
 #   braced-fields-la
 
-importa ex "norma:text" publica text ut t
+importa ex "norma:text" publica sit t
 
 nota "braced-fields-la"
 

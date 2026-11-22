@@ -1,14 +1,14 @@
-import from "norma:process" process
+import from "norma:process" let process
 
-import from "./device_prepare" prepare
+import from "./device_prepare" let prepare
 
-import from "./device_kernels" kernels
+import from "./device_kernels" let kernels
 
-import from "./mesh" mesh
+import from "./mesh" let mesh
 
-import from "./partial_kernels" partial
+import from "./partial_kernels" let partial
 
-import from "./partial_prepare" partial_prepare
+import from "./partial_prepare" let partial_prepare
 
 # End-to-end f32 device solver: Jacobi-preconditioned conjugate gradients over
 # the factored operator (partial_samples then partial_action), with center and

@@ -39,7 +39,7 @@ locale = "en"
 # EXPECTED OUTPUT:
 #   7 (public.expected)
 
-import from "./lib" public lib
+import from "./lib" public let lib
 
 main {
     print lib.K

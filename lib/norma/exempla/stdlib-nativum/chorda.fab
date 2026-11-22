@@ -21,7 +21,7 @@ locale = "en"
 #   Salve
 #   Salve
 
-import from "norma:chorda" chorda
+import from "norma:chorda" let chorda
 
 main {
     print chorda.reverse("roma")

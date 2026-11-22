@@ -1,6 +1,6 @@
-importa ex "norma:fs" charta
+importa ex "norma:fs" sit charta
 
-importa ex "./campus_sparc" campus_sparc
+importa ex "./campus_sparc" sit campus_sparc
 
 # Binary caches preserve the common f32 inputs without scalar MIR packing.
 incipit argumenta args {

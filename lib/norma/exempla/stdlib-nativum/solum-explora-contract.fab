@@ -15,7 +15,7 @@ locale = "en"
 # Package test asserts fn explora splices into crate::solum; this exemplum only
 # verifies norma:solum import without invoking pre-gateway filesystem routes.
 
-import from "norma:solum" only
+import from "norma:solum" let only
 
 main {
     print "explora-contract"

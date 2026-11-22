@@ -15,7 +15,7 @@ locale = "en"
 #   1979-05-27T07:32:00Z
 #   verum
 
-import from "norma:tempus" tempus
+import from "norma:tempus" let tempus
 
 fn epochZero() → instant {
     return "1970-01-01T00:00:00Z" ↦ instant

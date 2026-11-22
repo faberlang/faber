@@ -16,7 +16,7 @@ locale = "en"
 # EXPECTED OUTPUT:
 #   amor
 
-import from "norma:chorda" chorda
+import from "norma:chorda" let chorda
 
 main {
     let string reversed ← chorda.reverse("roma")

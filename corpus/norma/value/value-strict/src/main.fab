@@ -8,9 +8,9 @@ locale = "en"
 # (io_fault_from). Output must match under `faber run` and a `faber build`
 # Rust binary.
 
-import from "norma:fault" fault
-import from "norma:toml" toml
-import from "norma:value" value
+import from "norma:fault" let fault
+import from "norma:toml" let toml
+import from "norma:value" let value
 
 fn kind_word(fault.IoFault f) → string {
     match f {

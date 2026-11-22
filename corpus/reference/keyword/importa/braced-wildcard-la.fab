@@ -8,7 +8,7 @@ syntax = "importa { ex = <source>, omnia = <alias> }"
 locale = "la"
 
 +++ faber
-importa ex "./lib" * ut auxilia
+importa ex "./lib" sit auxilia
 
 incipiet {
     nota auxilia.K

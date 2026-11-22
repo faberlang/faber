@@ -17,7 +17,7 @@ locale = "en"
 #   1. explora iace path — empty path segments (native body)
 #   2. describe/describet mori error text
 
-import from "norma:solum" only
+import from "norma:solum" let only
 
 main {
     # -----------------------------------------------------------------------

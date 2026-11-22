@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-import from "norma:deque" deque
+import from "norma:deque" let deque
 
 main {
     mut deque.Deque<int> d ← deque.empty<int>()

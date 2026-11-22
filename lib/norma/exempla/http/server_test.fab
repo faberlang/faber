@@ -4,7 +4,7 @@
 # Behavior cases live in src/http/server.fab. Live stream I/O is
 # exempla/http/server-io.
 
-import from "norma:http/server" server
+import from "norma:http/server" let server
 
 describe "server_import" {
     test "Listener Incoming and Stream construct" {

@@ -18,7 +18,7 @@ check_only = true
 # failure with the target's own diagnostic — `int('/')` on os.path's
 # separator raises `ValueError`. No checker refusal can or should catch
 # this: the door is deliberate, and the failure belongs to the target.
-import python "os.path" p
+import python "os.path" let p
 
 main {
     let int sep ← p.sep

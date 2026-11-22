@@ -20,7 +20,8 @@ locale = "en"
 #     `from`, `visibility`, `name`, `as` and `all`; the Latin `ex`,
 #     `visibilitas`, `nomen`, `ut` and `omnia` belong to `la` files.
 #   • `visibility = public` is the only visibility value; `name` and `as`
-#     bind the imported module like the sugar form `import from … name as alias`.
+#     record fields map to module/member bindings such as
+#     `import from "…" let module` and `import from "…" let { value as local }`.
 #
 # Common mistakes:
 #   • Writing the Latin field words in an `en` file — `PARSE050
@@ -35,7 +36,7 @@ locale = "en"
 # EXPECTED OUTPUT:
 #   braced-fields
 
-import from "norma:text" public text as t
+import from "norma:text" public let t
 
 print "braced-fields"
 

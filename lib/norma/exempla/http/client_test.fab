@@ -6,7 +6,7 @@
 # src/http/client.proba (relative import). Live verb I/O against a
 # fixture server is exempla/http/client-io.
 
-import from "norma:http/client" client
+import from "norma:http/client" let client
 
 describe "client_import" {
     test "Url and Client construct" {

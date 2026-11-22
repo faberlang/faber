@@ -4,7 +4,7 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "wildcard_import", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
 category = "package"
 summary = "A wildcard alias reaches only the members its module exports; calling a member the module never exports is a typecheck reject."
-syntax = "import from <source> * as <alias>; <alias>.<missing_member>(...)"
+syntax = "import from <source> let <name>"
 related = ["importa", "publica", "ut"]
 locale = "en"
 no_expected = "rejects"
@@ -31,10 +31,10 @@ check_only = true
 # See also: importa, publica, ut
 # =============================================================================
 
-# importa missing member - the alias reaches only exported members
+# importa missing member — the module binding reaches only exported members
 #
 # GRAMMAR:
-#   import from "./lib" * as L
+#   import from "./lib" let L
 #
 # Requires module layout: import-missing-member-reject.fab imports lib.fab
 # (package or module mode).
@@ -42,7 +42,7 @@ check_only = true
 # EXPECTED: SEM004:namespace_missing_export - `absent` is not on lib's
 # exported surface (lib.fab exports greet, K and Pt only).
 
-import from "./lib" * as L
+import from "./lib" let L
 
 main {
     print L.absent("x")

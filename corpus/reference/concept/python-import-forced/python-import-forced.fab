@@ -13,8 +13,8 @@ args = ["a1b2"]
 +++ faber
 # Both doors out of a target-native import: the scalar door converts silently
 # into an f64 cell, while the structural door needs the explicit ↦ transfer.
-import python "math" m
-import python "re" re
+import python "math" let m
+import python "re" let re
 
 main {
     let f64 root ← m.sqrt(2.0)

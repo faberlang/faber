@@ -15,7 +15,7 @@ args = ["3.0"]
 # observed directly by `if`. The checker admits the `unknown` operand for
 # the import's own target only, and the emitted condition is the target's
 # native comparison (`m.pi > 3.0`), so Python decides which arm runs.
-import python "math" m
+import python "math" let m
 
 main {
     if m.pi ≻ 3.0 {

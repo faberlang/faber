@@ -4,8 +4,8 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "expression", "literal", "nota_stmt"]
 category = "package"
 canonical = false
-summary = "A named import takes a local alias: `lib as mylib` binds the module under the alias the importer chooses."
-syntax = "import from <source> <name> as <alias>"
+summary = "A named import binds the module under the local name the importer chooses."
+syntax = "import from <source> let <name>"
 related = ["importa", "publica", "ut"]
 locale = "en"
 
@@ -15,22 +15,21 @@ locale = "en"
 # =============================================================================
 #
 # What this teaches:
-#   • `lib as mylib` binds the module under the alias, so members are reached
-#     as `mylib.greet` and `mylib.K`.
-#   • An alias and the exported surface compose: a function and a constant of
-#     the same module are both reachable through it.
+#   • `let mylib` binds the module under the chosen name, so members are
+#     reached as `mylib.greet` and `mylib.K`.
+#   • An explicit module binding reaches exported functions and constants.
 #
 # Common mistakes:
-#   • Using the file name instead of the alias after renaming it — the alias,
-#     not the module name, is the local binding.
+#   • Using the file name instead of the chosen local name — the name after
+#     `let` is the local binding.
 #
 # See also: importa, publica, ut
 # =============================================================================
 
-# importa alias — one module under an importer-chosen alias
+# importa module binding — one module under an importer-chosen name
 #
 # GRAMMAR:
-#   import from "./lib" lib as mylib
+#   import from "./lib" let mylib
 #
 # Requires module layout: alias.fab imports lib.fab
 # (package or module mode).
@@ -38,7 +37,7 @@ locale = "en"
 # EXPECTED OUTPUT:
 #   hi a! 7 (alias.expected)
 
-import from "./lib" lib as mylib
+import from "./lib" let mylib
 
 main {
     print mylib.greet("a"), mylib.K

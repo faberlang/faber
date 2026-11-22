@@ -1,6 +1,6 @@
 # http/chunked.fab — chunked transfer codec
 #
-# Public import: import from "norma:http/chunked" chunked
+# Public import: import from "norma:http/chunked" let chunked
 #
 # Pure encode/decode over bytes. No I/O (json/lexica role). RFC 7230 §4.1
 # chunked framing: size-line + optional well-formed chunk-ext, exact-size

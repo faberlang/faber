@@ -16,7 +16,7 @@ locale = "en"
 # `angustata` (failable `ascii ⇥ textus`) is covered in `crates/norma/chorda_test.rs`.
 # This exemplum exercises `temptat` and `comprimata` on the package path.
 
-import from "norma:chorda" chorda
+import from "norma:chorda" let chorda
 
 main {
     let ascii ∪ none present ← chorda.try_to_ascii("Authorization")

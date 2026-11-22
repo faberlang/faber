@@ -7,7 +7,7 @@ category = "package"
 # `ops` binds under the alias `o`, so the package identity map, the resolver
 # file interface, and implementor registration are all keyed by `o`.
 
-import from "./ops" ops as o
+import from "./ops" let o
 
 fn render(o.Utterable u) → string {
     return u.speak()

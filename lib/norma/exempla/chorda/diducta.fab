@@ -14,7 +14,7 @@ locale = "en"
 # Structural split only: returns [metadataWire, corpusWire] for downstream parsers.
 # Matches EBNF `+++` file frontmatter convention (line-trimmed closing fence).
 
-import from "norma:chorda" chorda
+import from "norma:chorda" let chorda
 
 fn newline() → string {
     return "\n"

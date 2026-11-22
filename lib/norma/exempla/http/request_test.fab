@@ -3,8 +3,8 @@
 #
 # Behavior cases live in src/http/request.proba.
 
-import from "norma:http/headers" headers
-import from "norma:http/request" request
+import from "norma:http/headers" let headers
+import from "norma:http/request" let request
 
 describe "request_import" {
     test "Request constructs" {

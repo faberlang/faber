@@ -587,7 +587,7 @@ fn sqrt_newton(float m) → float {
 +++ faber test
 # Colocated stdlib test source for math (public catalog).
 # Not importable; discovered only by the faber test path (`include_proba`).
-import from "./math" math
+import from "./math" let math
 
 fn sum_pi(float x) → float {
     return add(PI(), x)

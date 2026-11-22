@@ -2,7 +2,7 @@
 
 # time.fab — public Faber datetime library (native Faber catalog)
 #
-# Public import: import from "norma:time" time
+# Public import: import from "norma:time" let time
 # Method ledger: sibling radix docs/stdlib/tempus-methods.md
 # Layering: wire/civil native; clock read and timer verbs over stream `ad`
 # (`tempus:*` routes). Duration constants are pure numeric literals.

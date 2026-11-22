@@ -8,8 +8,8 @@ locale = "en"
 # The live two-ended request/response matrix lives in a later package; this
 # one proves the client surface and the listener lifecycle on one thread.
 
-import from "norma:http/client" client
-import from "norma:fault" fault
+import from "norma:http/client" let client
+import from "norma:fault" let fault
 
 main {
     # http:agent — reusable session and timed session both yield live handles.

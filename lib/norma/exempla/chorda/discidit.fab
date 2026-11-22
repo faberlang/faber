@@ -21,7 +21,7 @@ locale = "en"
 # EXPECTED OUTPUT:
 #   chorda/discidit.expected — split segments and residuum.
 
-import from "norma:chorda" chorda
+import from "norma:chorda" let chorda
 
 main {
     let list<string> head ← chorda.split_n("a=b=c", "=", 2)

@@ -2,23 +2,23 @@
 term = "selective_import"
 explains = ["selective_import"]
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "selective_import", "import_value_binding", "incipit_stmt", "fixum_decl", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "selective_import", "object_pattern", "pattern_property", "import_value_binding", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
 category = "package"
-summary = "Selective imports bind exported members by name: one exported value or type per fixum local, with the imported file interface supplying the complete type."
-syntax = "importa ex <source> [publica] fixum <member> [ut <local>]{, <member> [ut <local>]}"
-aliases = ["selective imports", "importa fixum"]
+summary = "Selective imports bind exported members by name with a braced object pattern."
+syntax = "importa ex <source> [publica] sit { <member> [ut <alias>], … }"
+aliases = ["selective imports", "importa sit"]
 related = ["importa", "ex"]
 locale = "la"
 
 +++ faber
 # =============================================================================
-# selective_import — selective value imports (EBNF rows [067] importa_sugar /
+# selective_import — selected value imports (EBNF rows [067] importa_sugar /
 # [071] selective_import / [072] import_value_binding).
 # =============================================================================
 #
 # What this teaches:
-#   • Value bindings — `importa ex "norma:console" fixum write_partial ut output,
-#     write_bytes ut output_bytes` imports one exported value member per `fixum`
+#   • Value bindings — `importa ex "norma:console" sit { write_partial ut output,
+#     write_bytes ut output_bytes }` imports one exported value member per
 #     local; the pre-`ut` identifier names an exported value in the imported
 #     file, the post-`ut` identifier is the caller-owned local binding
 #   • Values and types — functions and constants bind as values; a type
@@ -28,10 +28,9 @@ locale = "la"
 #   • Ordinary locals — the bindings obey ordinary local-binding rules
 #     (duplicates, shadowing, lints), are locale-resolved through the
 #     imported module, and are never re-exports
-#   • No wildcard mixing — wildcard members cannot mix into the selective
-#     list; `publica` before `fixum` re-exports each binding
-#   • Trailing comma — the current parser tolerates one trailing comma after
-#     the final member; the canonical spine keeps every comma required
+#   • Member patterns use an object pattern; `publica` before `sit` re-exports
+#     each binding
+#   • The member pattern is nonempty and has no trailing comma.
 #   • Callable values — an imported function binds as an ordinary callable
 #     local, so it can be passed or called like any other function value
 #

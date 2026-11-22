@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "package"
 canonical = false
 summary = "Sibling module consumed by importa ex … ."
-syntax = "importa ex \"<path>\" (<name> [ut <alias>] | *)"
+syntax = "importa ex \"<path>\" [sit <name>]"
 related = ["importa", "ex"]
 locale = "en"
 

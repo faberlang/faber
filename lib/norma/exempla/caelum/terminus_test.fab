@@ -1,7 +1,7 @@
 +++ faber test
 # caelum/terminus.proba — tests for TCP endpoint type
 
-import from "norma:caelum/terminus" terminus
+import from "norma:caelum/terminus" let terminus
 
 describe "terminus_construction" {
     test "host and port round-trip" {

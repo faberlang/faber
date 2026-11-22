@@ -2697,10 +2697,7 @@ impl Parser {
             Visibility::Privata
         };
 
-        let kind = if !targeted
-            && self.check_keyword_ident(TokenKind::Sit)
-            && self.import_let_starts_binding()
-        {
+        let kind = if self.check_keyword_ident(TokenKind::Sit) && self.import_let_starts_binding() {
             self.eat_keyword_ident(TokenKind::Sit);
             if self.eat(&TokenKind::LBrace) {
                 ImportKind::Selective {

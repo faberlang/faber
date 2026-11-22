@@ -45,7 +45,7 @@ fn try_parse(string wire) → json ∪ none {
 
 +++ faber test
 # Colocated behavior tests for the pure-Faber JSON wire codec.
-import from "./json" json_codec
+import from "./json" let json_codec
 
 @ json
 class Payload {

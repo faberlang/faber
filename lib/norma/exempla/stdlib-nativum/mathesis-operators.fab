@@ -20,7 +20,7 @@ locale = "en"
 #   verum
 #   16
 
-import from "norma:mathesis" mathesis
+import from "norma:mathesis" let mathesis
 
 main {
     let float x ← 1.5

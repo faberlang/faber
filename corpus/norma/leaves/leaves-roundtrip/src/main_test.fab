@@ -3,9 +3,9 @@ locale = "en"
 
 +++ faber test
 
-import from "norma:process" process
-import from "norma:time" time
-import from "norma:random" random
+import from "norma:process" let process
+import from "norma:time" let time
+import from "norma:random" let random
 
 describe "n2 leaves" {
     test "clock sleep zero and monotonic do not go backwards" {

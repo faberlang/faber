@@ -1,10 +1,10 @@
-import from "./case" case_data
-import from "./gas" gas
-import from "./q1d_case" q1d_case
-import from "./q1d_geometry" q1d_geometry
-import from "./q1d_device_step" device_step
-import from "./q1d_report" report
-import from "./q1d_checkpoint" checkpoint
+import from "./case" let case_data
+import from "./gas" let gas
+import from "./q1d_case" let q1d_case
+import from "./q1d_geometry" let q1d_geometry
+import from "./q1d_device_step" let device_step
+import from "./q1d_report" let report
+import from "./q1d_checkpoint" let checkpoint
 
 const f64 PI = 3.141592653589793238462643383279502884
 

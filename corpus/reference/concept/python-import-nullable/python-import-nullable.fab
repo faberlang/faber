@@ -14,7 +14,7 @@ args = ["bbb"]
 # The nullable bridge: a foreign none crosses into `string ∪ none` with no
 # str()/int() boundary conversion — the cell accepts none, so the store
 # keeps the target value as it is and printing shows Faber's `none`.
-import python "re" re
+import python "re" let re
 
 main {
     let string ∪ none hit ← re.match("a+", "bbb")

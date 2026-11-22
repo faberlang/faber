@@ -1,6 +1,6 @@
 +++ faber test
 # Colocated tests for main.fab.
-import from "./main" main
+import from "./main" let main
 
 describe "double" {
     test "doubles a positive number" {

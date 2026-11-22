@@ -14,10 +14,10 @@ locale = "en"
 #     listener then accepts the request the verb wrote, so method, target and
 #     body are checked from the server side.
 
-import from "norma:fault" fault
-import from "norma:http/client" client
-import from "norma:http/headers" headers
-import from "norma:http/server" server
+import from "norma:fault" let fault
+import from "norma:http/client" let client
+import from "norma:http/headers" let headers
+import from "norma:http/server" let server
 
 fn refused(fault.IoFault f) → bool {
     match f {

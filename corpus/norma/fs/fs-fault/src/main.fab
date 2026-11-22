@@ -16,9 +16,9 @@ locale = "en"
 #
 # Routes: solum:lege (fs.read_file) faults.
 
-import from "norma:fs" fs
-import from "norma:process" process
-import from "norma:fault" fault
+import from "norma:fs" let fs
+import from "norma:process" let process
+import from "norma:fault" let fault
 
 # The part of `path` below `base`, which is the stable name of the crossing.
 fn below(string path, string base) → string {

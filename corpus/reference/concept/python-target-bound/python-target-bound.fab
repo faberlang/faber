@@ -10,7 +10,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "importa_decl",
 +++ faber
 # Target-native import: `python` names the build target, "math" the Python
 # module, `m` the bound name. The program is bound to the python target.
-import python "math" m
+import python "math" let m
 
 main {
     print m.pi

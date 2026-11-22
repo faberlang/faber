@@ -16,7 +16,7 @@ locale = "en"
 # EXPECTED OUTPUT:
 #   localhost
 
-import from "norma:caelum/terminus" terminus
+import from "norma:caelum/terminus" let terminus
 
 main {
     let terminus.Endpoint endpoint ← terminus.Endpoint {

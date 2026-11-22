@@ -4,8 +4,8 @@ locale = "en"
 +++ faber test
 
 # Fs leaf conformance: the same Norma wrappers the acceptance program uses.
-import from "norma:fs" fs
-import from "norma:fault" fault
+import from "norma:fs" let fs
+import from "norma:fault" let fault
 
 fn write_then_read(string path, string payload) → string ⇥ fault.IoFault {
     fs.write_file(path, payload)

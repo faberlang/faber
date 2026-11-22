@@ -15,12 +15,12 @@
 # quantized and checked against the independent binary64 reference in
 # `reference/` on both devices.
 
-import from "norma:process" process
+import from "norma:process" let process
 
-import from "./params" params
-import from "./sphere" sphere
-import from "./terrain" terrain
-import from "./kernels" kernels
+import from "./params" let params
+import from "./sphere" let sphere
+import from "./terrain" let terrain
+import from "./kernels" let kernels
 
 const int STEPS = 100
 

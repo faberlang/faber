@@ -1,7 +1,7 @@
 # Negative: a missing export fails after the namespace resolves.
 # Expected: SEM004.namespace_missing_export.
 
-importa ex "norma:text" chorda
+importa ex "norma:text" sit chorda
 
 functio probe() → textus {
     redde chorda.not_a_member("abc")

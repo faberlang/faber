@@ -3,7 +3,7 @@
 category = "package"
 
 +++ faber
-import from "./shapes" * as s
+import from "./shapes" let s
 
 fn render(s.Figurable f) → string {
     return f.draw()

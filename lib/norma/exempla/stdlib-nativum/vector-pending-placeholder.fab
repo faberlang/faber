@@ -20,7 +20,7 @@ locale = "en"
 # This exemplum intentionally fails to compile; it is registered in the
 # per-backend EXPECTED_FAILURES lists.
 
-import from "norma:vector" vector
+import from "norma:vector" let vector
 
 main {
     vector.create([0])

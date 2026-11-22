@@ -14,7 +14,7 @@ locale = "en"
 # Filter ≠ clamp: retention walks scalars; it does not snap a whole cord to an interval endpoint.
 # Scalar ordering (Seam B): `c ≥ 'a'` inside `retenta` and native interval bodies.
 
-import from "norma:chorda" chorda
+import from "norma:chorda" let chorda
 
 main {
     let string slug ← chorda.keep_between("hello7!", "a", "z")

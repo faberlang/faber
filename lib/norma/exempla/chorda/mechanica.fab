@@ -18,7 +18,7 @@ locale = "en"
 #
 # N4a: encode/decode/try_decode are ordinary Faber bodies.
 
-import from "norma:chorda" chorda
+import from "norma:chorda" let chorda
 
 main {
     let list<b8> hello ← chorda.encode("Salve")

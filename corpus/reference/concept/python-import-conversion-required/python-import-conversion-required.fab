@@ -15,7 +15,7 @@ check_only = true
 +++ faber
 # A target-native import value needs an explicit conversion before it can be
 # stored in a structural cell.
-import python "math" m
+import python "math" let m
 
 main {
     let list<int> xs ← m.arange(5)

@@ -9,14 +9,14 @@ locale = "en"
 # finish_pending); the client I/O verbs run against a just-stopped port, where
 # every one faults with ConnectionRefused without needing a concurrent peer.
 
-import from "norma:fault" fault
-import from "norma:http" http
-import from "norma:http/client" client
-import from "norma:http/headers" headers
-import from "norma:http/response" response
-import from "norma:http/server" server
-import from "norma:text" text
-import from "norma:value" value
+import from "norma:fault" let fault
+import from "norma:http" let http
+import from "norma:http/client" let client
+import from "norma:http/headers" let headers
+import from "norma:http/response" let response
+import from "norma:http/server" let server
+import from "norma:text" let text
+import from "norma:value" let value
 
 fn refused(fault.IoFault f) → bool {
     match f {

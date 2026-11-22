@@ -15,7 +15,7 @@ locale = "en"
 # All 5 public functions are ad-routed (require host routes at runtime).
 # This exemplum verifies import and function signature availability.
 
-import from "norma:aleator" aleator
+import from "norma:aleator" let aleator
 
 main {
     # -----------------------------------------------------------------------

@@ -34,7 +34,7 @@ locale = "en"
 # EXPECTED OUTPUT:
 #   imported-constant-index.expected (7.0, 7.0, 8.0, 8.0)
 
-import from "./constantia" constantia
+import from "./constantia" let constantia
 
 fn read(tensor<f32, [8]> t) → f32 {
     return t[constantia.BASE]

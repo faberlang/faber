@@ -5,7 +5,7 @@
 # residual as src/mathesis.proba on this binary). This file proves the
 # directory module resolves and the genera construct.
 
-import from "norma:http/headers" headers
+import from "norma:http/headers" let headers
 
 describe "headers_import" {
     test "Headers and Header construct" {

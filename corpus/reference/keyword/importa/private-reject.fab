@@ -21,7 +21,7 @@ check_only = true
 # through the module binding is a semantic error, not a name that falls back to
 # a module-local definition.
 
-import from "./lib" lib
+import from "./lib" let lib
 
 main {
     print lib.hidden()

@@ -9,7 +9,7 @@ locale = "en"
 # removal. Output must match under `faber run` and a `faber build` Rust
 # binary.
 
-import from "norma:sorted_map" sorted_map
+import from "norma:sorted_map" let sorted_map
 
 main {
     mut sorted_map.SortedMap<string, int> m ← sorted_map.empty<string, int>()

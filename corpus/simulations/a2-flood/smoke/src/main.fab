@@ -13,11 +13,11 @@ category = "simulation"
 #   faber run --device interpreter corpus/simulations/a2-flood/smoke
 #   faber run --device cpu --threads 2 corpus/simulations/a2-flood/smoke
 
-import from "norma:process" process
+import from "norma:process" let process
 
-import from "§a2/params" params
-import from "§a2/grid" grid
-import from "§a2/kernels" kernels
+import from "§a2/params" let params
+import from "§a2/grid" let grid
+import from "§a2/kernels" let kernels
 
 main {
     # --- Inputs (host): the synthetic corpus grid ---------------------------

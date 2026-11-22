@@ -14,8 +14,8 @@ locale = "en"
 # EXPECTED OUTPUT:
 #   faber, 1, sample
 
-import from "norma:toml" toml
-import from "norma:valor" value
+import from "norma:toml" let toml
+import from "norma:valor" let value
 
 fn sampleToml() → string {
     return «name = "faber"

@@ -1,6 +1,6 @@
-importa ex "./aeqdsk" aeqdsk
+importa ex "./aeqdsk" sit aeqdsk
 
-importa ex "./paratio_sparc" paratio_sparc
+importa ex "./paratio_sparc" sit paratio_sparc
 
 nucleum hermite(f32 p0, f32 p1, f32 m0, f32 m1, f32 t) → f32 {
     sit f32 a ← 2.0 * (p0 - p1) + m0 + m1

@@ -10,9 +10,9 @@ locale = "en"
 #
 # Routes: http server bind/port/stop, websocket.connect, websocket.connect_tls.
 
-import from "norma:http/server" server
-import from "norma:websocket" websocket
-import from "norma:fault" fault
+import from "norma:http/server" let server
+import from "norma:websocket" let websocket
+import from "norma:fault" let fault
 
 # Local typed channels over the websocket client. Declaring the concrete
 # `⇥ fault.IoFault` here gives the call-site `do/catch` a resolved error union;

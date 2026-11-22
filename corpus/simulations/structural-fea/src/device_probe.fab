@@ -1,10 +1,10 @@
-import from "norma:process" process
+import from "norma:process" let process
 
-import from "./device_kernels" kernels
+import from "./device_kernels" let kernels
 
-import from "./device_prepare" prepare
+import from "./device_prepare" let prepare
 
-import from "./mesh" mesh
+import from "./mesh" let mesh
 
 fn run_probe() → void ⇥ string {
     let mesh.Problem problem ← mesh.arguments(process.argv())

@@ -1,8 +1,8 @@
-import from "norma:fs" fs
-import from "norma:process" process
-import from "./case" case_data
-import from "./gas" gas
-import from "./q1d" q1d
+import from "norma:fs" let fs
+import from "norma:process" let process
+import from "./case" let case_data
+import from "./gas" let gas
+import from "./q1d" let q1d
 
 main {
     let list<string> args ← process.argv()

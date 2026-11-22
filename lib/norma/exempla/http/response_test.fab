@@ -3,8 +3,8 @@
 #
 # Behavior cases live in src/http/response.proba.
 
-import from "norma:http/headers" headers
-import from "norma:http/response" response
+import from "norma:http/headers" let headers
+import from "norma:http/response" let response
 
 describe "response_import" {
     test "Response constructs" {

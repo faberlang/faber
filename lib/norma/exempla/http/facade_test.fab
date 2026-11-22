@@ -1,7 +1,7 @@
 +++ faber test
 # http/facade.proba — `import from "norma:http"` resolves (H1 fixture).
 
-import from "norma:http" http
+import from "norma:http" let http
 
 describe "facade_import" {
     test "norma:http resolves" {

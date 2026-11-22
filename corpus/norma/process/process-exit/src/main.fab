@@ -8,7 +8,7 @@ exit = 3
 
 # norma:process.exit_process ends the program with the requested status. The
 # line printed before the call reaches stdout; nothing after it runs.
-import from "norma:process" process
+import from "norma:process" let process
 
 main {
     print "before-exit"

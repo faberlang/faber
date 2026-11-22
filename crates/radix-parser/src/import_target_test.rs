@@ -94,6 +94,45 @@ fn en_target_import_records_target_specifier_and_binding() {
 }
 
 #[test]
+fn target_import_accepts_the_explicit_module_binding_marker() {
+    let result = parse_en("import python \"math\" let m");
+    assert!(result.success(), "{:?}", result.errors);
+    let [decl] = imports(&result)[..] else {
+        panic!("one import")
+    };
+    assert_eq!(target_word(&result, decl).as_deref(), Some("python"));
+    assert!(matches!(
+        &decl.kind,
+        ImportKind::Named {
+            alias: None,
+            inferred: false,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn target_import_accepts_an_explicit_selective_binding_pattern() {
+    let result = parse_en("import python \"math\" let { sqrt, pi as half_pi }");
+    assert!(result.success(), "{:?}", result.errors);
+    let [decl] = imports(&result)[..] else {
+        panic!("one import")
+    };
+    assert_eq!(target_word(&result, decl).as_deref(), Some("python"));
+    let ImportKind::Selective { members } = &decl.kind else {
+        panic!("expected target selective import")
+    };
+    assert_eq!(members.len(), 2);
+    assert_eq!(result.interner.resolve(members[1].name.name), "pi");
+    assert_eq!(
+        result
+            .interner
+            .resolve(members[1].alias.as_ref().expect("alias").name),
+        "half_pi"
+    );
+}
+
+#[test]
 fn en_go_target_import_resolves() {
     let result = parse_en("import go \"math\" m");
     assert!(result.success(), "{:?}", result.errors);

@@ -3,15 +3,15 @@
 # Generate ca.pem / cert.pem / key.pem in this directory first:
 # ../gen-test-certs .
 
-import from "norma:fs" fs
-import from "norma:process" process
-import from "norma:time" time
-import from "norma:http/server" server
-import from "norma:http/client" client
-import from "norma:http/headers" headers
-import from "norma:http/response" response
-import from "norma:http/sse" sse
-import from "norma:websocket" websocket
+import from "norma:fs" let fs
+import from "norma:process" let process
+import from "norma:time" let time
+import from "norma:http/server" let server
+import from "norma:http/client" let client
+import from "norma:http/headers" let headers
+import from "norma:http/response" let response
+import from "norma:http/sse" let sse
+import from "norma:websocket" let websocket
 
 fn port_path() → string {
     return fs.join([fs.temp_dir(), "na2-port"])

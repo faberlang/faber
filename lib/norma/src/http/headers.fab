@@ -1,6 +1,6 @@
 # http/headers.fab — HTTP header map
 #
-# Public import: import from "norma:http/headers" headers
+# Public import: import from "norma:http/headers" let headers
 # Grade D loanword (HTTP vocabulary is the standard name).
 #
 # Case-insensitive lookup over a multi-value list. The provider carrier is
