@@ -137,10 +137,10 @@ decide how the units must be cut and what has to be in their briefs.
   its crate resolves through, so no lock is ever a lane's file in a shared
   checkout. Stage 1 `scripta/check-lock-resolution` resolves each tracked
   `Cargo.lock` under `--locked` (it enumerates them with
-  `git ls-files '*/Cargo.lock'`, so a new nested workspace is covered when its
-  lock lands); a lane that leaves one stale fails there long before CI. Either
-  cut lanes so no unit changes dependencies, or give the pool shape one clone
-  per lane.
+  `git ls-files Cargo.lock '*/Cargo.lock'`, so a new nested workspace is covered
+  when its lock lands); a lane that leaves one stale fails there long before
+  CI. Either cut lanes so no unit changes dependencies, or give the pool shape
+  one clone per lane.
 - **Socket-binding tests are load-sensitive.** `crates/faber-leaf/src/`
   (`tcp_test.rs`, `http_test.rs`, `websocket_test.rs`, `error_test.rs`) and
   `crates/radix-module/src/mir/runner/http_route_test.rs` bind loopback ports
