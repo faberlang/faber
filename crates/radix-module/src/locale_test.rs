@@ -314,6 +314,7 @@ fn locale_pack_completeness_thread_body_exit_rows_in_every_pack() {
             "return_thread_outside_lane",
             "return_thread_with_value",
             "return_thread_in_nested_body",
+            "return_thread_lowering_pending",
         ] {
             assert_issue_template(&pack, "SEM010", issue);
         }

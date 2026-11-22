@@ -948,6 +948,7 @@ pub fn analyze_with_cli(
             proof_hir.as_ref().unwrap_or(&hir),
             &types,
             interner,
+            config.target,
         ));
     }
     // Module constant evaluation needs finished types and must replace

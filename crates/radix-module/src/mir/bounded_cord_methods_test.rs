@@ -9,8 +9,26 @@
 //! refused at check as `argument_type_mismatch`, never reaching MIR validation.
 
 use crate::codegen::Target;
-use crate::driver::{Config, Session};
-use crate::mir::{BufferHost, RunSourceError, run_source};
+use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
+use crate::mir::{BufferHost, RunSourceError, dump_analyzed_unit, run_source};
+
+#[test]
+fn bounded_ascii_predicate_arguments_lower_to_textus_mir() {
+    let session = Session::new(
+        Config::default()
+            .with_target(Target::HirTypeScript)
+            .with_latin_locale(),
+    );
+    let unit = analyze_source(
+        &session,
+        "bounded-cord.fab",
+        "incipit {\n    sit ascii<magnitudo 8> a ← 'abc'\n    sit ascii needle ← 'bc'\n    nota a.initium('a')\n    nota a.finis(needle)\n}\n",
+        AnalyzeRequest::default(),
+    )
+    .expect("bounded ASCII predicate source checks");
+
+    dump_analyzed_unit(unit.application_view()).expect("ASCII predicate operands lower and validate");
+}
 
 const ISSUE_ARGUMENT_TYPE_MISMATCH: &str = "argument_type_mismatch";
 

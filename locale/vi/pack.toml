@@ -4285,6 +4285,10 @@ help = "chỉ dùng `{redde} {filum}` bên trong thân vòng lặp `{filum}`"
 message = "`{redde} {filum}` không nhận giá trị"
 help = "bỏ giá trị; các làn gửi kết quả qua kho lưu trữ của chúng"
 
+[diagnostics.SEM010.issues.return_thread_lowering_pending]
+message = "Hạ mã hiện chưa hỗ trợ `return thread`; hãy bỏ câu lệnh này hoặc viết lại lane mà không thoát sớm."
+help = "Tránh thoát lane sớm cho đến khi hạ mã hỗ trợ."
+
 [diagnostics.SEM010.issues.return_thread_in_nested_body]
 message = "`{redde} {filum}` trong thân lồng nhau không thể kết thúc làn bên ngoài"
 help = "dùng trong chính thân làn, không dùng trong closure hoặc thân reduction lồng nhau"

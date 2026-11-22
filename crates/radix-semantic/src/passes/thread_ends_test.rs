@@ -4,7 +4,8 @@
 //!
 //! Latin fixtures use the test parser's explicit Latin surface.
 
-use crate::test_support::analyze_source_la;
+use crate::test_support::{analyze_source_for_target_la, analyze_source_la};
+use radix_target::Target;
 
 const BREAK: &str = "break_in_thread_body";
 const RETURN: &str = "return_in_thread_body";
@@ -187,8 +188,32 @@ fn thread_return_in_a_closure_outside_any_lane_is_refused_as_outside() {
 }
 
 #[test]
-fn thread_return_at_any_depth_of_its_lane_is_accepted_semantically() {
-    accepted(&lane("varia i32 n ← 0\n dum n ≺ 4 { redde filum }"));
+fn thread_return_at_any_depth_of_its_lane_is_refused_by_name_while_lowering_is_pending() {
+    let result = analyze_source_la(&lane("varia i32 n ← 0\n dum n ≺ 4 { redde filum }"));
+    assert!(result.diagnostics.iter().any(|diagnostic| {
+        diagnostic.is_error()
+            && diagnostic.kind == crate::SemanticErrorKind::TypeMismatch
+            && diagnostic.issue() == Some("return_thread_lowering_pending")
+    }));
+}
+
+#[test]
+fn correctly_placed_thread_return_is_allowed_for_faber_reemission() {
+    let result = analyze_source_for_target_la(&lane("redde filum"), Target::HirFaber);
+    assert!(result.success(), "{:?}", result.diagnostics);
+}
+
+#[test]
+fn invalid_thread_return_placement_stays_refused_for_faber_reemission() {
+    let result =
+        analyze_source_for_target_la("functio f() → vacuum { redde filum }", Target::HirFaber);
+    assert!(
+        result.diagnostics.iter().any(|diagnostic| {
+            diagnostic.is_error() && diagnostic.issue() == Some("return_thread_outside_lane")
+        }),
+        "{:?}",
+        result.diagnostics
+    );
 }
 
 #[test]

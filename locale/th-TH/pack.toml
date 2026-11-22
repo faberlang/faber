@@ -4265,6 +4265,10 @@ help = "ใช้ `{redde} {filum}` เฉพาะภายในบอดี�
 message = "`{redde} {filum}` ไม่รับค่า"
 help = "ลบค่าออก เลนส่งผลลัพธ์ผ่านสโตร์ของตน"
 
+[diagnostics.SEM010.issues.return_thread_lowering_pending]
+message = "การลดระดับยังไม่รองรับ `return thread`; ให้ลบคำสั่งนี้หรือเขียน lane ใหม่โดยไม่มีการออกก่อนกำหนด"
+help = "หลีกเลี่ยงการออกจาก lane ก่อนกำหนดจนกว่าจะรองรับการลดระดับ"
+
 [diagnostics.SEM010.issues.return_thread_in_nested_body]
 message = "`{redde} {filum}` ในบอดีที่ซ้อนกันไม่สามารถจบเลนรอบนอกได้"
 help = "ใช้ในบอดีของเลนเอง ไม่ใช่ในคลosureหรือบอดี reduction ที่ซ้อนกัน"

@@ -6184,9 +6184,8 @@ fn missing_array_row_is_a_named_lowering_error_not_a_dropped_statement() {
 }
 
 #[test]
-fn thread_return_is_refused_at_mir_lowering_by_name_until_lane_lowering_lands() {
-    let unit = analyze(
-        r"
+fn thread_return_is_refused_by_semantic_analysis_until_lane_lowering_lands() {
+    let source = r"
 @ nucleum
 @ publica
 functio k(in tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuum {
@@ -6194,17 +6193,15 @@ functio k(in tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuum {
         redde filum
     }
 }
-",
-    );
-    let errors = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
-        .expect_err("`redde filum` must not be mislowered");
-    assert!(
-        errors
-            .iter()
-            .any(|error| error.issue == "return_thread_lowering_pending"),
-        "{:?}",
-        errors.iter().map(|error| &error.issue).collect::<Vec<_>>()
-    );
+";
+    let session = Session::new(la_config().with_target(Target::HirTypeScript));
+    let diagnostics = match crate::driver::analyze_source(&session, "test.fab", source, AnalyzeRequest::default()) {
+        Err(diagnostics) => diagnostics,
+        Ok(_) => panic!("`redde filum` must be refused before MIR lowering"),
+    };
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == Some("SEM010") && diagnostic.issue() == Some("return_thread_lowering_pending")
+    }));
 }
 
 #[test]

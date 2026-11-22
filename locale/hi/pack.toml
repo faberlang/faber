@@ -4265,6 +4265,10 @@ help = "इसे केवल `{filum}` लूप के शरीर के �
 message = "`{redde} {filum}` कोई मान नहीं लेता"
 help = "मान हटाएँ; लेन अपने स्टोर के माध्यम से परिणाम देती हैं"
 
+[diagnostics.SEM010.issues.return_thread_lowering_pending]
+message = "लोअरिंग अभी `return thread` का समर्थन नहीं करता; इसे हटाएँ या lane body को early exit के बिना फिर से लिखें।"
+help = "लोअरिंग समर्थन उपलब्ध होने तक lane से जल्दी बाहर न निकलें।"
+
 [diagnostics.SEM010.issues.return_thread_in_nested_body]
 message = "नेस्टेड बॉडी में `{redde} {filum}` बाहरी लेन समाप्त नहीं कर सकता"
 help = "इसे लेन बॉडी में उपयोग करें, नेस्टेड क्लोज़र या रिडक्शन बॉडी में नहीं"

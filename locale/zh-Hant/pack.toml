@@ -4290,6 +4290,10 @@ help = "僅在 `{filum}` 迴圈主體內使用 `{redde} {filum}`"
 message = "`{redde} {filum}` 不接受值"
 help = "移除該值；各通道透過自己的儲存傳遞結果"
 
+[diagnostics.SEM010.issues.return_thread_lowering_pending]
+message = "降級目前尚未支援 `return thread`；請刪除此陳述，或改寫 lane 以避免提早退出。"
+help = "在降級支援此功能之前，請避免提早退出 lane。"
+
 [diagnostics.SEM010.issues.return_thread_in_nested_body]
 message = "巢狀主體中的 `{redde} {filum}` 無法結束外層通道"
 help = "請在通道主體本身使用，不要在巢狀閉包或歸約主體中使用"

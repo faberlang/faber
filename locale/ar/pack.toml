@@ -4289,6 +4289,10 @@ help = "استخدم `{redde} {filum}` داخل جسم حلقة `{filum}` فقط
 message = "لا يأخذ `{redde} {filum}` قيمة"
 help = "احذف القيمة؛ تنشر المسارات نتائجها عبر مخازنها"
 
+[diagnostics.SEM010.issues.return_thread_lowering_pending]
+message = "لا يدعم خفض البرنامج `return thread` بعد؛ أزل العبارة أو أعد كتابة جسم المسار دون إنهاء مبكر."
+help = "استخدم مسارًا عاديًا دون خروج مبكر من lane."
+
 [diagnostics.SEM010.issues.return_thread_in_nested_body]
 message = "لا يستطيع `{redde} {filum}` داخل جسم متداخل إنهاء المسار الخارجي"
 help = "استخدم `{redde} {filum}` في جسم المسار نفسه، لا في إغلاق أو جسم اختزال متداخل"

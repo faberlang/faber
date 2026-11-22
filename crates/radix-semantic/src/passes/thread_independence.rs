@@ -24,10 +24,11 @@
 //! diagnostics have no errors, before module-constant folding and target-sensitive HIR rewrites.
 //! When helper inference is enabled, its proof-only HIR clone marks eligible helpers as kernels
 //! without changing their authored roles in retained HIR. Findings are hard `TypeMismatch`
-//! diagnostics, normally with issue `thread_independence_unproven` and a reason; reduction effects
-//! and invalid exits use distinct issues. A refusal prevents later error-gated phases from running.
-//! Inputs stay immutable; only temporary state and a thread-local coordinate-work counter change.
-//! No files are read or written, no processes are launched, and no source program is executed.
+//! diagnostics, normally with issue `thread_independence_unproven` and a reason; reduction effects,
+//! invalid exits, and operations whose lowering is not implemented use distinct issues. A refusal
+//! prevents later error-gated phases from running. Inputs stay immutable; only temporary state and
+//! a thread-local coordinate-work counter change. No files are read or written, no processes are
+//! launched, and no source program is executed.
 
 mod calls;
 mod ends;
@@ -46,9 +47,12 @@ use radix_hir::{
 };
 use radix_intrinsics::{IntrinsicReceiver, IntrinsicReturnKind};
 use radix_lexer::{Interner, Span, Symbol};
+use radix_target::Target;
 
 /// Default diagnostic issue for a lane whose independence cannot be established.
 const ISSUE: &str = "filum_independence_unproven";
+/// A correctly placed lane return remains unavailable until lowering supports it.
+const ISSUE_RETURN_THREAD_LOWERING_PENDING: &str = "return_thread_lowering_pending";
 
 /// One view operation, retained in construction order and undone by `mapped` at an access.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2287,6 +2291,8 @@ impl HirVisitor for Scopes<'_> {
 /// such a body is itself a valid target.
 #[derive(Default)]
 struct ThreadReturns {
+    /// Whether this target requires the lowering-pending refusal for a correctly placed return.
+    refuse_lowering_pending: bool,
     /// Nested-body depths captured at active lane entries; last is the nearest candidate target.
     lane_nested_depths: Vec<u32>,
     /// Closure, reduction, scan, and sort body nesting, independent of sequential-loop nesting.
@@ -2382,7 +2388,11 @@ impl HirVisitor for ThreadReturns {
                 self.refuse("return_thread_with_value", stmt);
             } else {
                 match self.lane_nested_depths.last() {
-                    Some(depth) if *depth == self.nested_body_depth => {}
+                    Some(depth) if *depth == self.nested_body_depth => {
+                        if self.refuse_lowering_pending {
+                            self.refuse(ISSUE_RETURN_THREAD_LOWERING_PENDING, stmt);
+                        }
+                    }
                     Some(_) => self.refuse("return_thread_in_nested_body", stmt),
                     None => self.refuse("return_thread_outside_lane", stmt),
                 }
@@ -2403,16 +2413,23 @@ impl HirVisitor for ThreadReturns {
 /// Returns all structured findings, not a short-circuiting `Result`. An empty vector admits the
 /// checked forms under this pass's rules. Unknown facts and bounded-analysis failure cannot
 /// authorize an access that needs their evidence; unproved effects are refused. Kernel legality
-/// and borrow checks remain separate. Thread-return placement is traversed even when there are
-/// no lane proofs to build. Findings are grouped by traversal: body independence and helper
-/// effects first, then module-wide thread-return placement. This is not a globally span-sorted
+/// and borrow checks remain separate. `Target::HirFaber` preserves source HIR without lowering,
+/// so it skips only the lowering-pending refusal for correctly placed lane returns; placement
+/// refusals remain active. Thread-return placement is traversed even when there are no lane proofs
+/// to build. Findings are grouped by traversal: body independence and helper effects first, then
+/// module-wide thread-return placement. This is not a globally span-sorted
 /// list, and one source construct may violate more than one rule.
 ///
 /// # Panics
 ///
 /// May panic if HIR type IDs do not belong to `types`. Internal access collection requires a
 /// nonempty loop stack, established by the lane and reduction-term entry paths.
-pub(crate) fn check(hir: &HirModule, types: &TypeTable, interner: &Interner) -> Vec<SemanticError> {
+pub(crate) fn check(
+    hir: &HirModule,
+    types: &TypeTable,
+    interner: &Interner,
+    target: Target,
+) -> Vec<SemanticError> {
     let module = Module::build(hir, types, interner);
     let mut scopes = Scopes {
         module: &module,
@@ -2426,7 +2443,12 @@ pub(crate) fn check(hir: &HirModule, types: &TypeTable, interner: &Interner) -> 
     if let Some(entry) = &hir.entry {
         scopes.check_body(&[], entry);
     }
-    let mut thread_returns = ThreadReturns::default();
+    let mut thread_returns = ThreadReturns {
+        // Faber re-emission preserves analyzed HIR and has no MIR lowering step. Keep all
+        // placement refusals active there; only the lowering-specific refusal is inapplicable.
+        refuse_lowering_pending: target != Target::HirFaber,
+        ..ThreadReturns::default()
+    };
     thread_returns.visit_program(hir);
     scopes.errors.extend(thread_returns.errors);
     scopes.errors

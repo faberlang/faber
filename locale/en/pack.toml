@@ -5759,6 +5759,10 @@ message = "`{redde} {filum}` takes no value"
 help = "remove the value; lanes deliver results through their stores"
 
 
+[diagnostics.SEM010.issues.return_thread_lowering_pending]
+message = "`return thread` is not yet supported by lowering; remove it or restructure the lane without an early exit."
+help = "Avoid the early lane exit until lowering support is available."
+
 [diagnostics.SEM010.issues.return_thread_in_nested_body]
 message = "`{redde} {filum}` in a nested body cannot end the enclosing lane"
 help = "use `{redde} {filum}` in the lane body itself, not in a nested closure or reduction body"

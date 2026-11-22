@@ -5306,6 +5306,10 @@ help = "`{redde} {filum}` tantum intra corpus cicli `{filum}` utere"
 message = "`{redde} {filum}` valorem non accipit"
 help = "valorem dele; semitae per repositoria sua eventus tradunt"
 
+[diagnostics.SEM010.issues.return_thread_lowering_pending]
+message = "`redde filum` adhuc per gradus inferiores ferri non potest; eam dele aut corpus semitae sine exitu praematuro restitue."
+help = "Exspecta donec reductio `redde filum` sustineat; interim semitam sine exitu praematuro compone."
+
 [diagnostics.SEM010.issues.return_thread_in_nested_body]
 message = "`{redde} {filum}` in corpore interiore semitam circumdantem finire non potest"
 help = "in ipso corpore semitae utere, non in clausura vel reductione interiore"

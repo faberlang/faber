@@ -4298,6 +4298,10 @@ help = "仅在 `{filum}` 循环体内使用 `{redde} {filum}`"
 message = "`{redde} {filum}` 不接受值"
 help = "删除该值；各通道通过自己的存储传递结果"
 
+[diagnostics.SEM010.issues.return_thread_lowering_pending]
+message = "降级目前尚不支持 `return thread`；请删除该语句，或改写 lane 以避免提前退出。"
+help = "在降级支持此功能之前，请避免提前退出 lane。"
+
 [diagnostics.SEM010.issues.return_thread_in_nested_body]
 message = "嵌套主体中的 `{redde} {filum}` 不能结束外层通道"
 help = "在通道主体本身使用，不要在嵌套闭包或归约主体中使用"
