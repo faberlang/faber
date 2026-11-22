@@ -149,6 +149,35 @@ fn host_kernel_lowering_keeps_a_helper_kernel_call_as_a_plain_call() {
 }
 
 #[test]
+fn host_kernel_lowering_runs_a_rank_two_size_generic_kernel_with_a_helper_call() {
+    // Both kernels share one size-generic tensor shape; the helper call inside
+    // the lane body must instantiate with the caller's own run-time sizes.
+    let source = r"
+@ kernel
+fn sum2<size H, size W>(tensor<f32, [H, W]> t, i32 x, i32 y) → f32 {
+    if 0 ≤ x and 0 ≤ y then return t[[y, x]] + 1.0
+    return 0.0
+}
+@ kernel
+@ public
+fn k<size H, size W>(tensor<f32, [H, W]> t, mut tensor<f32, [H, W]> o) → void {
+    for from t at [i, j] thread lane let c {
+        o[[i, j]] ← sum2(t, j, i) * 2.0
+    }
+}
+main {
+    let int n ← 4
+    let tf32[size n, size n] a ← tf32[size n, size n] {}.fill(1.5)
+    mut tf32[size n, size n] b ← tf32[size n, size n] {}
+    k(a, mut b)
+    print b[[2, 3]]
+}
+";
+    let _device = dump(source, KernelLowering::Device);
+    assert_eq!(run_on_cpu(source), ["5.0"]);
+}
+
+#[test]
 fn host_kernel_lowering_keeps_coordinates_when_the_first_use_widens() {
     for declarations in [
         "let i64 wide ← i\n        let i32 narrow ← i",

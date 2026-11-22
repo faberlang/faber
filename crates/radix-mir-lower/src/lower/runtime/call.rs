@@ -128,12 +128,15 @@ impl FunctionBuilder<'_> {
     ///
     /// A bare MIR integer has no sized slot identity, so admitted scalar constants are materialized
     /// in a HIR-typed temp. Other operands and untyped constants pass through. Infinite-width
-    /// integers are not fixed scalar slots. Child failure returns `None`; names/spread/access
-    /// markers are outside this contract.
+    /// integers are not fixed scalar slots. An admitted lane coordinate keeps the device form's
+    /// `Numerus` storage, so a call into an i32 parameter takes the same typed coordinate view the
+    /// conversion and intrinsic seams materialize; without it the callee's specialized signature
+    /// and fragment instantiation would see an unsized `Numerus` argument. Child failure returns
+    /// `None`; names/spread/access markers are outside this contract.
     pub(in crate::lower) fn lower_call_arg_value(&mut self, arg: &HirExpression) -> Option<MirOperand> {
         let value = self.lower_expr_value(arg)?;
         if !matches!(value, MirOperand::Constant(MirConstant::Int(_) | MirConstant::UInt(_))) {
-            return Some(value);
+            return Some(self.adapt_lane_coordinate_operand(value, arg));
         }
         let Some(ty) = arg.ty else {
             return Some(value);
