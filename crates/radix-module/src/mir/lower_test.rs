@@ -6049,6 +6049,44 @@ main {
 }
 
 #[test]
+fn json_struct_wire_key_with_a_backslash_escape_loweres_decoded() {
+    // A `@ json` name is a text literal: `«a\\b»` names the three characters
+    // `a\b`, the same key the JSON object literal `{ "a\\b": 4 }` decodes to.
+    // Recording must store the decoded text, never the interned payload with
+    // its escape pair intact (corpus: json-genus/backslash-wire-key-keeps-one-backslash).
+    let source = r#"+++
+locale = "en"
++++
+@ json
+class Record {
+    @ json { name = «a\\b» }
+    mut int slashed
+    mut int plain
+}
+"#;
+    let unit = analyze(source);
+    let lowered =
+        lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()).expect("MIR lowering succeeds");
+    let validation = lowered.validated.validation();
+    let keys = validation
+        .json_struct_field_keys
+        .values()
+        .next()
+        .expect("the @ json class records one field-key map");
+    let interner = validation
+        .interner
+        .as_interner()
+        .expect("validation carries the interner");
+    let wire_key = |field: &str| {
+        keys.iter()
+            .find(|(symbol, _)| interner.resolve(**symbol) == field)
+            .map(|(_, key)| key.as_str())
+    };
+    assert_eq!(wire_key("slashed"), Some("a\\b"), "the wire key is the decoded literal text");
+    assert_eq!(wire_key("plain"), Some("plain"), "a field without an override keeps its name");
+}
+
+#[test]
 fn missing_array_row_is_a_named_lowering_error_not_a_dropped_statement() {
     // Loop and reduction lowering reach `lista<T>` rows through
     // `require_array`; a bare `find_array(..)?` returned `None` with no

@@ -585,3 +585,43 @@ fn imported_async_failable_receiver_method_awaits_and_validates() {
     validation.functions.insert(target_def, signature);
     validate_program(&program, &validation).expect("lowered awaited failable method MIR validates");
 }
+
+/// The `@ json` wire name is the annotation literal's decoded text, not its
+/// interned payload: the lexer stores literal contents undecoded, so `«a\\b»`
+/// interns as four characters while the wire key it names is the three
+/// characters `a\b`. Both payload shapes (stored string and expression
+/// literal) decode identically, and the corpus exemplar
+/// `behavior/json-genus/backslash-wire-key-keeps-one-backslash` pins the
+/// end-to-end decode.
+#[test]
+fn json_annotation_nomen_decodes_the_literal_payload() {
+    let mut interner = Interner::new();
+    let family = interner.intern("json");
+    let field_name = interner.intern("name");
+    // Raw payload of «a\\b»: the authored escape pair is still two characters.
+    let raw = interner.intern("a\\\\b");
+    let span = radix_lexer::Span::default();
+
+    let stored = HirAnnotation::with_fields(
+        family,
+        vec![radix_hir::HirAnnotationField { name: field_name, value: HirAnnotationValue::String(raw), span }],
+        span,
+    );
+    assert_eq!(json_annotation_nomen(&[stored], &interner), Some("a\\b".to_owned()));
+
+    let literal = HirAnnotation::with_fields(
+        family,
+        vec![radix_hir::HirAnnotationField {
+            name: field_name,
+            value: HirAnnotationValue::Expr(Box::new(HirExpression {
+                id: HirId(1),
+                kind: HirExpressionKind::Literal(radix_hir::HirLiteral::String(raw)),
+                ty: None,
+                span,
+            })),
+            span,
+        }],
+        span,
+    );
+    assert_eq!(json_annotation_nomen(&[literal], &interner), Some("a\\b".to_owned()));
+}

@@ -636,8 +636,12 @@ impl<'a> LoweringContextMaps<'a> {
         if is_json_struct {
             for field in &strukt.fields {
                 if !field.is_static() {
-                    let key = json_annotation_nomen(&field.annotations, self.interner).unwrap_or(field.name);
-                    json_field_keys.insert(field.name, self.interner.resolve(key).to_owned());
+                    // WHY: the annotation's literal payload is interned with its escapes
+                    // undecoded, exactly like every other text literal, so the wire name is
+                    // the decoded text; `json_annotation_nomen` applies the ordinary decoder.
+                    let key = json_annotation_nomen(&field.annotations, self.interner)
+                        .unwrap_or_else(|| self.interner.resolve(field.name).to_owned());
+                    json_field_keys.insert(field.name, key);
                 }
             }
         }
@@ -1444,22 +1448,27 @@ fn annotations_contain_family(annotations: &[HirAnnotation], interner: &Interner
 
 /// Read a JSON field-name override from the first field of the first `json` annotation.
 ///
-/// Accepts a stored string or an expression containing a string literal. Missing
-/// annotations/fields and all other values return `None`, so the caller retains
-/// the declared field name. Field keys and subsequent annotations are not searched.
-fn json_annotation_nomen(annotations: &[HirAnnotation], interner: &Interner) -> Option<Symbol> {
+/// Accepts a stored string or an expression containing a string literal. The
+/// payload symbol keeps its authored escapes (the lexer stores literal text
+/// undecoded), so the returned wire name is the decoded text, the same
+/// `decode_textus_literal` ordinary text literals use at their consumers.
+/// Missing annotations/fields and all other values return `None`, so the
+/// caller retains the declared field name. Field keys and subsequent
+/// annotations are not searched.
+fn json_annotation_nomen(annotations: &[HirAnnotation], interner: &Interner) -> Option<String> {
     let annotation = annotations
         .iter()
         .find(|annotation| interner.resolve(annotation.family) == "json")?;
     let field = annotation.fields.first()?;
-    match &field.value {
-        HirAnnotationValue::String(symbol) => Some(*symbol),
+    let symbol = match &field.value {
+        HirAnnotationValue::String(symbol) => *symbol,
         HirAnnotationValue::Expr(expr) => match &expr.kind {
-            HirExpressionKind::Literal(radix_hir::HirLiteral::String(symbol)) => Some(*symbol),
-            _ => None,
+            HirExpressionKind::Literal(radix_hir::HirLiteral::String(symbol)) => *symbol,
+            _ => return None,
         },
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(radix_lexer::textus_literal::decode_textus_literal(interner.resolve(symbol)))
 }
 
 /// Common signature input for HIR parameters and resolver-owned imported parameters.
