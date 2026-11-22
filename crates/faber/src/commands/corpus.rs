@@ -531,6 +531,35 @@ impl Case {
     fn setup_timeout(&self) -> Duration {
         self.timeout.max(Duration::from_secs(CASE_TIMEOUT_SECS))
     }
+
+    /// SHA-256 of the case's input file, or of a directory input's sorted file tree.
+    /// This travels with each result so the comparator can distinguish a changed case from a
+    /// regression against an older version of that case.
+    fn fingerprint(&self) -> Option<String> {
+        fn append(path: &Path, root: &Path, bytes: &mut Vec<u8>) -> std::io::Result<()> {
+            let metadata = fs::symlink_metadata(path)?;
+            if metadata.is_dir() {
+                let mut entries = fs::read_dir(path)?
+                    .map(|entry| entry.map(|entry| entry.path()))
+                    .collect::<Result<Vec<_>, _>>()?;
+                entries.sort();
+                for entry in entries {
+                    append(&entry, root, bytes)?;
+                }
+            } else if metadata.is_file() {
+                let relative = path.strip_prefix(root).unwrap_or(path);
+                bytes.extend_from_slice(relative.to_string_lossy().as_bytes());
+                bytes.push(0);
+                bytes.extend_from_slice(&fs::read(path)?);
+                bytes.push(0);
+            }
+            Ok(())
+        }
+
+        let mut bytes = Vec::new();
+        append(&self.input, &self.input, &mut bytes).ok()?;
+        Some(handroll::sha256_hex(&bytes))
+    }
 }
 
 /// One summary status shared by every target: failures win, otherwise at least one judged result
@@ -759,13 +788,14 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         }
     });
     rows.sort_by_key(|(index, _)| *index);
-    for (_, result) in rows {
+    for (index, mut result) in rows {
         match result["status"].as_str() {
             Some("pass") => passed += 1,
             Some("refused") => refused += 1,
             Some("not-applicable") => not_applicable += 1,
             _ => failed += 1,
         }
+        result["fingerprint"] = json!(suite.cases[index].fingerprint());
         match json_line(&result) {
             Ok(line) => println!("{line}"),
             Err(error) => {

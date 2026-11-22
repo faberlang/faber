@@ -512,12 +512,13 @@ pub(super) fn execute(
     let mut failed = 0;
     let mut not_applicable = 0;
     for (index, row) in rows.into_iter().enumerate() {
-        let Some(value) = row else {
+        let Some(mut value) = row else {
             super::fail_software(&format!(
                 "no result recorded for canonical case {}",
                 cases[index].id
             ))
         };
+        value["fingerprint"] = json!(cases[index].fingerprint());
         match value["status"].as_str() {
             Some("pass") => passed += 1,
             Some("refused") => refused += 1,

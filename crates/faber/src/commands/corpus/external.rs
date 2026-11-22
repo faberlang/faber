@@ -230,8 +230,9 @@ pub(super) fn execute(
         }
     });
     output_rows.sort_by_key(|(index, _, _)| *index);
-    for (_index, row, case_build_ms) in output_rows {
+    for (index, mut row, case_build_ms) in output_rows {
         build_ms += case_build_ms;
+        row["fingerprint"] = json!(cases[index].fingerprint());
         match row["status"].as_str() {
             Some("pass") => passed += 1,
             Some("refused") => refused += 1,
@@ -361,7 +362,7 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
         println!(
             "{}",
             json!({
-                "schema":1,"type":"case","case":case.id,"target":target,
+                "schema":1,"type":"case","case":case.id,"fingerprint":case.fingerprint(),"target":target,
                 "status":status,"phase":phase,"reason":reason,
                 "timing_ms":{"emit":ms(case_started),"total":ms(case_started)}
             })

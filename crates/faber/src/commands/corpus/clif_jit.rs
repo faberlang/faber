@@ -88,13 +88,14 @@ pub(super) fn execute(
         }
     });
     rows.sort_by_key(|(index, _)| *index);
-    for (_, result) in rows {
+    for (index, mut result) in rows {
         match result["status"].as_str() {
             Some("pass") => passed += 1,
             Some("refused") => refused += 1,
             Some("not-applicable") => not_applicable += 1,
             _ => failed += 1,
         }
+        result["fingerprint"] = json!(cases[index].fingerprint());
         println!("{result}");
     }
     let status = summary_status(passed, refused, failed);
