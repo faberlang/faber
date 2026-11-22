@@ -97,7 +97,7 @@ pub fn register(resolver: &mut Resolver, types: &mut TypeTable, interner: &mut I
 /// absent. `interner` must be the resolver's analysis interner; a populated slot avoids that
 /// mutation entirely.
 #[must_use]
-pub fn def_id(resolver: &Resolver, interner: &mut Interner) -> Option<DefId> {
+fn def_id(resolver: &Resolver, interner: &mut Interner) -> Option<DefId> {
     if let Some(def_id) = resolver.builtin_trapped_def_id() {
         return Some(def_id);
     }
@@ -167,10 +167,9 @@ fn is_applied(types: &TypeTable, def_id: DefId, resolver: &Resolver) -> bool {
 /// resolved against them keep working; if those rows are missing the item
 /// is skipped, which is defense in depth — registration defines both
 /// variants before normal lowering can use the genus. All inputs must share one analysis;
-/// generic parameter IDs advance the ordinary resolver counter. Missing variant rows can
-/// still intern parameter/field names and types before the function returns without an item.
-/// Empty common fields and annotations describe no additional payloads or behavior. This
-/// operation constructs a declaration before typechecking, not an acceptance certificate.
+/// generic parameter IDs advance the ordinary resolver counter. Empty common fields and
+/// annotations describe no additional payloads or behavior. This operation constructs a
+/// declaration before typechecking, not an acceptance certificate.
 pub fn inject_hir_item(
     items: &mut Vec<HirItem>,
     resolver: &mut Resolver,
@@ -184,24 +183,53 @@ pub fn inject_hir_item(
         return;
     }
 
-    let result_param = interner.intern(RESULT_PARAM);
-    let error_param = interner.intern(ERROR_PARAM);
-    let value = HirVariantField {
-        name: interner.intern(VALUE_FIELD),
-        ty: types.intern(Type::Param(result_param)),
-        span: Span::default(),
-    };
-    let error = HirVariantField {
-        name: interner.intern(ERROR_FIELD),
-        ty: types.intern(Type::Param(error_param)),
-        span: Span::default(),
-    };
-    let (Some(returned_def), Some(thrown_def)) = (
-        resolver.variant_child(def_id, interner.intern(RETURNED_VARIANT)),
-        resolver.variant_child(def_id, interner.intern(THROWN_VARIANT)),
-    ) else {
+    let Some(returned_def) = resolver.variant_child(def_id, interner.intern(RETURNED_VARIANT))
+    else {
         return;
     };
+    let Some(thrown_def) = resolver.variant_child(def_id, interner.intern(THROWN_VARIANT)) else {
+        return;
+    };
+
+    let result_param = interner.intern(RESULT_PARAM);
+    let error_param = interner.intern(ERROR_PARAM);
+    let type_params: Vec<_> = [result_param, error_param]
+        .map(|name| HirTypeParam {
+            def_id: resolver.fresh_def_id(),
+            kind: radix_syntax::GenericParamKind::Typus,
+            name,
+            span: Span::default(),
+            constraint: HirTypeParamConstraint::Any,
+            default: None,
+        })
+        .into();
+    // One row per canonical variant: (definition, variant, field, parameter).
+    // `returned` binds `value : R`; `thrown` binds `error : T`.
+    let variants: Vec<_> = [
+        (
+            returned_def,
+            interner.intern(RETURNED_VARIANT),
+            interner.intern(VALUE_FIELD),
+            result_param,
+        ),
+        (
+            thrown_def,
+            interner.intern(THROWN_VARIANT),
+            interner.intern(ERROR_FIELD),
+            error_param,
+        ),
+    ]
+    .map(|(variant_def, name, field, param)| HirVariant {
+        def_id: variant_def,
+        name,
+        fields: vec![HirVariantField {
+            name: field,
+            ty: types.intern(Type::Param(param)),
+            span: Span::default(),
+        }],
+        span: Span::default(),
+    })
+    .into();
 
     items.push(HirItem {
         annotations: Vec::new(),
@@ -209,39 +237,9 @@ pub fn inject_hir_item(
         def_id,
         kind: HirItemKind::Enum(HirEnum {
             name: interner.intern(TRAPPED_NAME),
-            type_params: vec![
-                HirTypeParam {
-                    def_id: resolver.fresh_def_id(),
-                    kind: radix_syntax::GenericParamKind::Typus,
-                    name: result_param,
-                    span: Span::default(),
-                    constraint: HirTypeParamConstraint::Any,
-                    default: None,
-                },
-                HirTypeParam {
-                    def_id: resolver.fresh_def_id(),
-                    kind: radix_syntax::GenericParamKind::Typus,
-                    name: error_param,
-                    span: Span::default(),
-                    constraint: HirTypeParamConstraint::Any,
-                    default: None,
-                },
-            ],
+            type_params,
             commune_fields: Vec::new(),
-            variants: vec![
-                HirVariant {
-                    def_id: returned_def,
-                    name: interner.intern(RETURNED_VARIANT),
-                    fields: vec![value],
-                    span: Span::default(),
-                },
-                HirVariant {
-                    def_id: thrown_def,
-                    name: interner.intern(THROWN_VARIANT),
-                    fields: vec![error],
-                    span: Span::default(),
-                },
-            ],
+            variants,
         }),
         span: Span::default(),
     });
