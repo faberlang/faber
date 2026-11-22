@@ -105,7 +105,8 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, copied, rep)
     }
 
-    /// Append non-unit yields to a collector if present, then copy to destination.
+    /// Hand non-unit yields to the generator's sink (collector list or producer yield), then copy
+    /// to destination.
     pub(super) fn runtime_cede(
         &mut self,
         destination: Option<&MirPlace>,
@@ -115,13 +116,9 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("cede shape"));
         };
         let (value, rep) = self.operand_narrow(argument)?;
-        if let (Some(collector), Some(item)) = (self.collector, value) {
-            let tag = self
-                .builder
-                .ins()
-                .iconst(types::I32, Self::element_tag(rep)?);
+        if let (Some(sink), Some(item)) = (self.collector, value) {
             let bits = self.element_bits(item, rep);
-            self.call_runtime(&abi::LIST_PUSH, &[collector, tag, bits])?;
+            self.cede_to_sink(sink, rep, bits)?;
         }
         self.define_result(destination, value, rep)
     }

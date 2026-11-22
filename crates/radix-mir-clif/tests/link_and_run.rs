@@ -4315,3 +4315,417 @@ fn min_over_minus_one_stores_exact_in_u64_and_traps_only_in_i64() {
         String::from_utf8_lossy(&run.stderr)
     );
 }
+
+/// A stepped walk over `def#7`, a producer printing `i + 100` before each `cede i`: unbounded
+/// when `limit` is `None`, else `while i < limit`. The entry (function 1) prints each value,
+/// leaves the walk after `stop`, then prints 999. With `filtered` the entry walks `def#8`
+/// instead, a producer whose body walks `def#7` and cedes only its even values.
+fn stepped_walk_program(limit: Option<i64>, stop: i64, filtered: bool) -> (MirProgram, TypeTable) {
+    let mut types = TypeTable::new();
+    let numerus = types.primitive(Primitive::Numerus);
+    let number = MirType::semantic(numerus);
+    let bivalens = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let list = MirType::semantic(types.intern(Type::Array(numerus)));
+    let int = |value| MirOperand::Constant(MirConstant::Int(value));
+    let at = |id| MirOperand::Place(MirPlace::local(MirLocalId(id)));
+    let runtime = |intrinsic, args, destination, return_ty| {
+        statement(MirStatementKind::RuntimeCall {
+            destination,
+            call: MirRuntimeCall {
+                intrinsic,
+                args,
+                return_ty,
+            },
+        })
+    };
+
+    // Producer locals: 0 = i. Temps: 0 = i + 100, 1 = cede result, 2 = i < limit.
+    let produce = vec![
+        assign(
+            MirPlace::temp(MirTempId(0)),
+            1,
+            number,
+            binary(MirBinOp::Add, at(0), int(100)),
+        ),
+        nota(MirOperand::Temp(MirTempId(0)), vacuum),
+        runtime(
+            MirIntrinsic::Cede,
+            vec![at(0)],
+            Some(MirPlace::temp(MirTempId(1))),
+            number,
+        ),
+        assign(
+            MirPlace::local(MirLocalId(0)),
+            2,
+            number,
+            binary(MirBinOp::Add, at(0), int(1)),
+        ),
+    ];
+    let start = block(
+        0,
+        vec![assign(
+            MirPlace::local(MirLocalId(0)),
+            0,
+            number,
+            MirValueKind::Operand(int(0)),
+        )],
+        MirTerminatorKind::Goto(MirBlockId(1)),
+    );
+    let producer_blocks = match limit {
+        None => vec![
+            start,
+            block(1, produce, MirTerminatorKind::Goto(MirBlockId(1))),
+        ],
+        Some(limit) => vec![
+            start,
+            block(
+                1,
+                vec![assign(
+                    MirPlace::temp(MirTempId(2)),
+                    3,
+                    bivalens,
+                    binary(MirBinOp::Lt, at(0), int(limit)),
+                )],
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(MirTempId(2)),
+                    then_block: MirBlockId(2),
+                    else_block: MirBlockId(3),
+                },
+            ),
+            block(2, produce, MirTerminatorKind::Goto(MirBlockId(1))),
+            block(3, vec![], MirTerminatorKind::Return(None)),
+        ],
+    };
+    let mut producer = function(
+        0,
+        vec![],
+        vec![MirLocal {
+            mutable: true,
+            ..local(0, number)
+        }],
+        vec![temp(0, number), temp(1, number), temp(2, bivalens)],
+        producer_blocks,
+        vacuum,
+    );
+    producer.source = Some(DefId(7));
+    producer.is_generator = true;
+
+    // Entry locals: 0 = index, 1 = x. Temps: 0 = cursor, 1 = length, 2 = index < length,
+    // 3 = x == stop, 4 = index + 1.
+    let cursor = MirPlace::temp(MirTempId(0));
+    let element = MirPlace {
+        base: MirPlaceBase::Temp(MirTempId(0)),
+        projections: vec![MirProjection::Index(at(0))],
+    };
+    let entry = function(
+        1,
+        vec![],
+        vec![
+            MirLocal {
+                mutable: true,
+                ..local(0, number)
+            },
+            MirLocal {
+                mutable: true,
+                ..local(1, number)
+            },
+        ],
+        vec![
+            temp(0, list),
+            temp(1, number),
+            temp(2, bivalens),
+            temp(3, bivalens),
+            temp(4, number),
+        ],
+        vec![
+            block(
+                0,
+                vec![
+                    runtime(
+                        MirIntrinsic::CursorStream(MirCursorStream {
+                            callee: if filtered { DefId(8) } else { DefId(7) },
+                            stepped: true,
+                        }),
+                        vec![],
+                        Some(cursor.clone()),
+                        list,
+                    ),
+                    assign(
+                        MirPlace::local(MirLocalId(0)),
+                        0,
+                        number,
+                        MirValueKind::Operand(int(0)),
+                    ),
+                ],
+                MirTerminatorKind::Goto(MirBlockId(1)),
+            ),
+            block(
+                1,
+                vec![
+                    runtime(
+                        MirIntrinsic::Collection(MirCollectionOp::Length),
+                        vec![MirOperand::Place(cursor)],
+                        Some(MirPlace::temp(MirTempId(1))),
+                        number,
+                    ),
+                    assign(
+                        MirPlace::temp(MirTempId(2)),
+                        1,
+                        bivalens,
+                        binary(MirBinOp::Lt, at(0), MirOperand::Temp(MirTempId(1))),
+                    ),
+                ],
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(MirTempId(2)),
+                    then_block: MirBlockId(2),
+                    else_block: MirBlockId(4),
+                },
+            ),
+            block(
+                2,
+                vec![
+                    assign(
+                        MirPlace::local(MirLocalId(1)),
+                        2,
+                        number,
+                        MirValueKind::Operand(MirOperand::Place(element)),
+                    ),
+                    nota(at(1), vacuum),
+                    assign(
+                        MirPlace::temp(MirTempId(3)),
+                        3,
+                        bivalens,
+                        binary(MirBinOp::Eq, at(1), int(stop)),
+                    ),
+                ],
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(MirTempId(3)),
+                    then_block: MirBlockId(4),
+                    else_block: MirBlockId(3),
+                },
+            ),
+            block(
+                3,
+                vec![
+                    assign(
+                        MirPlace::temp(MirTempId(4)),
+                        4,
+                        number,
+                        binary(MirBinOp::Add, at(0), int(1)),
+                    ),
+                    assign(
+                        MirPlace::local(MirLocalId(0)),
+                        5,
+                        number,
+                        MirValueKind::Operand(MirOperand::Temp(MirTempId(4))),
+                    ),
+                ],
+                MirTerminatorKind::Goto(MirBlockId(1)),
+            ),
+            block(
+                4,
+                vec![nota(int(999), vacuum)],
+                MirTerminatorKind::Return(None),
+            ),
+        ],
+        vacuum,
+    );
+    let mut functions = vec![producer, entry];
+    if filtered {
+        functions.push(evens_over(&mut types, DefId(7), DefId(8)));
+    }
+    (MirProgram { functions }, types)
+}
+
+/// Function 2, source `filter`: walks the producer `source` and cedes only its even values.
+fn evens_over(types: &mut TypeTable, source: DefId, filter: DefId) -> MirFunction {
+    let numerus = types.primitive(Primitive::Numerus);
+    let number = MirType::semantic(numerus);
+    let bivalens = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let list = MirType::semantic(types.intern(Type::Array(numerus)));
+    let int = |value| MirOperand::Constant(MirConstant::Int(value));
+    let at = |id| MirOperand::Place(MirPlace::local(MirLocalId(id)));
+    let runtime = |intrinsic, args, destination, return_ty| {
+        statement(MirStatementKind::RuntimeCall {
+            destination,
+            call: MirRuntimeCall {
+                intrinsic,
+                args,
+                return_ty,
+            },
+        })
+    };
+    // Locals: 0 = index, 1 = n. Temps: 0 = cursor, 1 = length, 2 = index < length,
+    // 3 = n % 2, 4 = even?, 5 = cede result, 6 = index + 1.
+    let cursor = MirPlace::temp(MirTempId(0));
+    let element = MirPlace {
+        base: MirPlaceBase::Temp(MirTempId(0)),
+        projections: vec![MirProjection::Index(at(0))],
+    };
+    let mut filter_fn = function(
+        2,
+        vec![],
+        vec![
+            MirLocal {
+                mutable: true,
+                ..local(0, number)
+            },
+            MirLocal {
+                mutable: true,
+                ..local(1, number)
+            },
+        ],
+        vec![
+            temp(0, list),
+            temp(1, number),
+            temp(2, bivalens),
+            temp(3, number),
+            temp(4, bivalens),
+            temp(5, number),
+            temp(6, number),
+        ],
+        vec![
+            block(
+                0,
+                vec![
+                    runtime(
+                        MirIntrinsic::CursorStream(MirCursorStream {
+                            callee: source,
+                            stepped: true,
+                        }),
+                        vec![],
+                        Some(cursor.clone()),
+                        list,
+                    ),
+                    assign(
+                        MirPlace::local(MirLocalId(0)),
+                        0,
+                        number,
+                        MirValueKind::Operand(int(0)),
+                    ),
+                ],
+                MirTerminatorKind::Goto(MirBlockId(1)),
+            ),
+            block(
+                1,
+                vec![
+                    runtime(
+                        MirIntrinsic::Collection(MirCollectionOp::Length),
+                        vec![MirOperand::Place(cursor)],
+                        Some(MirPlace::temp(MirTempId(1))),
+                        number,
+                    ),
+                    assign(
+                        MirPlace::temp(MirTempId(2)),
+                        1,
+                        bivalens,
+                        binary(MirBinOp::Lt, at(0), MirOperand::Temp(MirTempId(1))),
+                    ),
+                ],
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(MirTempId(2)),
+                    then_block: MirBlockId(2),
+                    else_block: MirBlockId(5),
+                },
+            ),
+            block(
+                2,
+                vec![
+                    assign(
+                        MirPlace::local(MirLocalId(1)),
+                        2,
+                        number,
+                        MirValueKind::Operand(MirOperand::Place(element)),
+                    ),
+                    assign(
+                        MirPlace::temp(MirTempId(3)),
+                        3,
+                        number,
+                        binary(MirBinOp::Mod, at(1), int(2)),
+                    ),
+                    assign(
+                        MirPlace::temp(MirTempId(4)),
+                        4,
+                        bivalens,
+                        binary(MirBinOp::Eq, MirOperand::Temp(MirTempId(3)), int(0)),
+                    ),
+                ],
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(MirTempId(4)),
+                    then_block: MirBlockId(3),
+                    else_block: MirBlockId(4),
+                },
+            ),
+            block(
+                3,
+                vec![runtime(
+                    MirIntrinsic::Cede,
+                    vec![at(1)],
+                    Some(MirPlace::temp(MirTempId(5))),
+                    number,
+                )],
+                MirTerminatorKind::Goto(MirBlockId(4)),
+            ),
+            block(
+                4,
+                vec![
+                    assign(
+                        MirPlace::temp(MirTempId(6)),
+                        5,
+                        number,
+                        binary(MirBinOp::Add, at(0), int(1)),
+                    ),
+                    assign(
+                        MirPlace::local(MirLocalId(0)),
+                        6,
+                        number,
+                        MirValueKind::Operand(MirOperand::Temp(MirTempId(6))),
+                    ),
+                ],
+                MirTerminatorKind::Goto(MirBlockId(1)),
+            ),
+            block(5, vec![], MirTerminatorKind::Return(None)),
+        ],
+        vacuum,
+    );
+    filter_fn.source = Some(filter);
+    filter_fn.is_generator = true;
+    filter_fn
+}
+
+/// A stepped walk over an effectful producer runs it lazily on the runtime's resumable producer:
+/// producer and consumer lines interleave, an early break abandons an endless producer, and a
+/// bounded producer runs to its end.
+#[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
+fn stepped_walk_interleaves_with_a_resumable_producer() {
+    let mut interner = Interner::new();
+    let (program, types) = stepped_walk_program(None, 3, false);
+    let output = build_and_run("stepped-endless", &program, &types, &mut interner);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "100\n0\n101\n1\n102\n2\n103\n3\n999\n",
+        "each produce line precedes its consume line, and the break ends the endless producer"
+    );
+
+    let (program, types) = stepped_walk_program(Some(3), -1, false);
+    let output = build_and_run("stepped-bounded", &program, &types, &mut interner);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "100\n0\n101\n1\n102\n2\n999\n"
+    );
+
+    // A producer whose body walks the endless producer: each value reaches the entry only
+    // through the filter, which is never confused with the producer it started.
+    let (program, types) = stepped_walk_program(None, 4, true);
+    let output = build_and_run("stepped-filtered", &program, &types, &mut interner);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "100\n0\n101\n102\n2\n103\n104\n4\n999\n"
+    );
+}

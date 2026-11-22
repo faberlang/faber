@@ -121,6 +121,9 @@ impl FunctionLower<'_, '_> {
 
     /// Decode projections; text indices/windows use text ABIs.
     pub(super) fn read_projected(&mut self, place: &MirPlace) -> Lowered<(Value, Rep)> {
+        if let Some(read) = self.stepped_cursor_read(place) {
+            return Ok(read);
+        }
         let slot = Self::base_slot(place);
         let (variable, rep) = self.slot(slot)?;
         let mut ty = self.place_type(&MirPlace {

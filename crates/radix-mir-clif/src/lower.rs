@@ -45,6 +45,7 @@ use radix_types::{
 };
 
 use crate::abi::{self, AbiTy, RuntimeSymbol};
+pub(crate) use stepped::{STEPPED_SHAPE_GAP, stepped_producer_refusal, stepped_walk_temps};
 pub(crate) use wide::{PatternFacts, bit_pattern_admitted};
 
 mod arith;
@@ -67,6 +68,7 @@ mod option;
 mod place;
 mod runtime;
 mod slots;
+mod stepped;
 mod store;
 mod wide;
 /// Shared conversion classification implemented in `lower/convert.rs`.
@@ -578,6 +580,9 @@ struct ModuleState<'a> {
     texts: FxHashMap<Vec<u8>, DataId>,
     shims: FxHashMap<MirFunctionId, FuncId>,
     pending_shims: Vec<MirFunctionId>,
+    /// Producer trampolines of generators walked lazily, by generator (see `stepped.rs`).
+    producer_bodies: FxHashMap<MirFunctionId, FuncId>,
+    pending_producers: Vec<MirFunctionId>,
     /// Functions deliberately exposed as runtime-callable entry points (entry shims, not the
     /// code pointers stored inside Faber function-value objects).
     runtime_addresses: FxHashSet<FuncId>,
@@ -614,6 +619,8 @@ pub(super) fn lower_module(
         texts: FxHashMap::default(),
         shims: FxHashMap::default(),
         pending_shims: Vec::new(),
+        producer_bodies: FxHashMap::default(),
+        pending_producers: Vec::new(),
         runtime_addresses: FxHashSet::default(),
         sermo_handles: conversation::sermo_handle_types(input.program),
         patterns: PatternFacts::of_program(input.types, input.program),
@@ -645,6 +652,8 @@ pub(super) fn lower_module(
             lower_function(&mut state, function)?;
         } else if let Some(id) = state.pending_shims.pop() {
             closure::define_value_shim(&mut state, id)?;
+        } else if let Some(id) = state.pending_producers.pop() {
+            stepped::define_producer_body(&mut state, id)?;
         } else {
             break;
         }
@@ -753,8 +762,11 @@ struct FunctionLower<'f, 'a> {
     function_refs: FxHashMap<MirFunctionId, FuncRef>,
     /// Hidden first argument; `None` only before entry binding, never a null-arena default.
     arena: Option<Value>,
+    /// A generator's sink: the eager collector list, or 0 when it runs as a producer.
     collector: Option<Value>,
     function_kind: FunctionKind,
+    /// Consumer state of the stepped cursor walks this function lowers lazily.
+    stepped: FxHashMap<MirTempId, stepped::SteppedCursor>,
     /// Static conversation route → handler function IDs known to this function.
     sermo_handlers: FxHashMap<Slot, MirFunctionId>,
     /// Slots holding a `valor` box whose static source type is a byte list. The
@@ -891,6 +903,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             sermo_handlers: FxHashMap::default(),
             byte_list_valors: handroll::FxHashSet::default(),
             collector: None,
+            stepped: FxHashMap::default(),
             function_kind: if function.is_generator {
                 FunctionKind::Generator
             } else {
@@ -957,6 +970,7 @@ impl FunctionLower<'_, '_> {
 
         let environment = self.state.closure_environment(function.id);
         self.declare_function_slots(function, environment.as_ref())?;
+        self.declare_stepped_cursors(function)?;
         self.bind_function_params(function, entry, environment.as_ref())?;
         self.begin_tensor_roots(function, entry);
 

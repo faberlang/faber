@@ -454,10 +454,9 @@ fn literal_cursor_and_tensor_view_behaviors_match_reference_execution() {
     }
 }
 #[test]
-fn effectful_and_infinite_cursors_still_decline_before_execution() {
+fn effectful_and_infinite_sync_cursors_run_lazily_on_the_resumable_producer() {
     for case in [
         "generator-consuming-an-infinite-generator-stays-lazy",
-        "infinite-async-cursor-with-early-break-terminates",
         "infinite-sync-cursor-with-early-break-terminates",
         "sync-cursor-step-interleaves-producer-and-consumer",
     ] {
@@ -465,8 +464,29 @@ fn effectful_and_infinite_cursors_still_decline_before_execution() {
             .join("corpus/behavior/lazy-cursor")
             .join(case)
             .join("main.fab");
-        assert_refused(&source, "stepped cursor stream");
+        let text = fs::read_to_string(&source).expect("corpus case");
+        let expected = radix::module::driver::stream_section_text(
+            &text,
+            radix::module::driver::SectionStream::Stdout,
+        )
+        .expect("corpus stdout");
+        let jit = run(&source, "clif-jit");
+        assert_eq!(jit.status.code(), Some(0), "{case}: {jit:?}");
+        assert_eq!(
+            jit.stdout,
+            expected.as_bytes(),
+            "{case}: producer and consumer effects interleave lazily"
+        );
     }
+}
+
+#[test]
+fn async_infinite_cursors_still_decline_before_execution() {
+    let source = root()
+        .join("corpus/behavior/lazy-cursor")
+        .join("infinite-async-cursor-with-early-break-terminates")
+        .join("main.fab");
+    assert_refused(&source, "stepped cursor stream");
 }
 
 #[cfg(feature = "interpreter")]

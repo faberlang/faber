@@ -100,12 +100,25 @@ struct ProducerEntry {
     join: Option<JoinHandle<()>>,
 }
 
+/// One table slot. A slot whose producer is mid-rendezvous stays reserved:
+/// the body running inside that `producer_next` may start producers of its own,
+/// and none of them may be issued the in-flight handle.
+enum Slot {
+    /// No producer: a later start may reuse this index.
+    Free,
+    /// A resumable producer, parked between steps.
+    Live(Box<ProducerEntry>),
+    /// Taken out by a `producer_next` that is running its body now.
+    InFlight,
+}
+
 /// The process-global producer table. Handles combine a run generation with a
 /// one-based slot index, so a reset cannot make an old handle resolve to a
-/// producer installed by a later run.
+/// producer installed by a later run, and an in-flight slot is never reissued,
+/// so a nested producer cannot alias the producer whose body started it.
 struct ProducerTable {
     generation: u32,
-    slots: Vec<Option<Box<ProducerEntry>>>,
+    slots: Vec<Slot>,
 }
 
 const HANDLE_INDEX_MASK: u64 = u32::MAX as u64;
@@ -142,7 +155,7 @@ impl ProducerTable {
         let slot = self
             .slots
             .iter()
-            .position(Option::is_none)
+            .position(|slot| matches!(slot, Slot::Free))
             .unwrap_or(self.slots.len());
         let Some(index) = u32::try_from(slot)
             .ok()
@@ -155,40 +168,78 @@ impl ProducerTable {
             return 0;
         };
         if slot == self.slots.len() {
-            self.slots.push(Some(Box::new(entry)));
+            self.slots.push(Slot::Live(Box::new(entry)));
         } else {
-            self.slots[slot] = Some(Box::new(entry));
+            self.slots[slot] = Slot::Live(Box::new(entry));
         }
         handle
     }
 
-    /// Take the entry a handle names out of the table, with its slot index
-    /// for a later [`ProducerTable::restore`].
-    ///
-    /// `None` for handle 0, a negative handle, a handle from another
-    /// generation, or a slot already taken (a finished or in-flight handle).
-    fn take(&mut self, handle: i64) -> Option<(usize, Box<ProducerEntry>)> {
+    /// The slot index a handle of the current generation names.
+    fn index(&self, handle: i64) -> Option<usize> {
         let encoded = u64::try_from(handle).ok()?;
         let generation = u32::try_from(encoded >> 32).ok()?;
         if generation == 0 || generation != self.generation {
             return None;
         }
-        let index = usize::try_from(encoded & HANDLE_INDEX_MASK)
+        usize::try_from(encoded & HANDLE_INDEX_MASK)
             .ok()?
-            .checked_sub(1)?;
-        let entry = self.slots.get_mut(index)?.take()?;
-        Some((index, entry))
+            .checked_sub(1)
     }
 
-    /// Put a still-resumable entry back after a yield. A slot unavailable
-    /// after a reset or re-occupation drops the entry, whose disconnection
-    /// cancels the body, rather than aliasing a live handle.
+    /// Take a live entry out for one rendezvous, leaving its slot reserved
+    /// as in flight, with its slot index for a later [`ProducerTable::restore`]
+    /// or [`ProducerTable::release`].
+    ///
+    /// `None` for handle 0, a negative handle, a handle from another
+    /// generation, or a slot not live (a finished or in-flight handle).
+    fn resume(&mut self, handle: i64) -> Option<(usize, Box<ProducerEntry>)> {
+        let index = self.index(handle)?;
+        let slot = self.slots.get_mut(index)?;
+        if !matches!(slot, Slot::Live(_)) {
+            return None;
+        }
+        match std::mem::replace(slot, Slot::InFlight) {
+            Slot::Live(entry) => Some((index, entry)),
+            Slot::Free | Slot::InFlight => None,
+        }
+    }
+
+    /// Remove a live entry for good (a cancel), freeing its slot. An
+    /// in-flight or free slot is left as it is.
+    fn cancel(&mut self, handle: i64) -> Option<Box<ProducerEntry>> {
+        let index = self.index(handle)?;
+        let slot = self.slots.get_mut(index)?;
+        if !matches!(slot, Slot::Live(_)) {
+            return None;
+        }
+        match std::mem::replace(slot, Slot::Free) {
+            Slot::Live(entry) => Some(entry),
+            Slot::Free | Slot::InFlight => None,
+        }
+    }
+
+    /// Put a still-resumable entry back after a yield. A slot that is no
+    /// longer this entry's in-flight reservation (a reset happened meanwhile)
+    /// drops the entry, whose disconnection cancels the body, rather than
+    /// aliasing a live handle.
     fn restore(&mut self, index: usize, entry: Box<ProducerEntry>) {
-        if let Some(slot) = self.slots.get_mut(index)
-            && slot.is_none()
-            && entry.generation == self.generation
+        if entry.generation == self.generation
+            && let Some(slot) = self.slots.get_mut(index)
+            && matches!(slot, Slot::InFlight)
         {
-            *slot = Some(entry);
+            *slot = Slot::Live(entry);
+        }
+    }
+
+    /// Free an in-flight reservation whose producer reached its terminal
+    /// outcome.
+    fn release(&mut self, index: usize, generation: u32) {
+        if generation == self.generation
+            && let Some(slot) = self.slots.get_mut(index)
+            && matches!(slot, Slot::InFlight)
+        {
+            *slot = Slot::Free;
         }
     }
 }
@@ -325,7 +376,7 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_next(
     // The entry is taken out for the whole rendezvous: no lock is held while
     // the body runs, so a producer body may itself start and drive nested
     // producers through these same entries.
-    let Some((index, entry)) = table().take(handle) else {
+    let Some((index, entry)) = table().resume(handle) else {
         write_value(value, 0);
         return NEXT_DONE;
     };
@@ -341,6 +392,7 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_next(
             NEXT_VALUE
         }
         Some(Outcome::Error(bits)) => {
+            table().release(index, entry.generation);
             close_entry(*entry);
             write_value(value, bits);
             NEXT_ERROR
@@ -350,6 +402,7 @@ pub unsafe extern "C" fn __faber_clif_v1_producer_next(
         // abort an extern "C" panic already is. Both free the handle and read
         // exhausted.
         Some(Outcome::Done) | None => {
+            table().release(index, entry.generation);
             close_entry(*entry);
             write_value(value, 0);
             NEXT_DONE
@@ -400,7 +453,7 @@ fn park_forever() -> ! {
 pub unsafe extern "C" fn __faber_clif_v1_producer_finish(_arena: *const super::Arena, handle: i64) {
     // Taking the entry drops the consumer's channel ends; disconnection is
     // the cancel signal every producer park resolves on its own.
-    drop(table().take(handle));
+    drop(table().cancel(handle));
 }
 
 #[cfg(test)]

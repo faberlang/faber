@@ -179,6 +179,11 @@ pub struct ClifCapability<'a> {
     /// fast path consumes the receiver directly in repeated Receive calls, leaving this marker
     /// temp unused; every cursor result that escapes that shape must remain a named gap.
     unused_sermo_cursor_temps: FxHashSet<radix_mir::MirTempId>,
+    /// Stepped cursor temps of the current function read only by their own walk (see
+    /// `lower::stepped_walk_temps`): the shape the resumable-producer lowering takes.
+    stepped_walk_temps: FxHashMap<radix_mir::MirTempId, DefId>,
+    /// For every function source: why it cannot run as a resumable producer, or `None`.
+    stepped_producers: FxHashMap<DefId, Option<&'static str>>,
 }
 
 /// Collect temporary slots read as operands, excluding statement destinations. A cursor result
@@ -458,6 +463,8 @@ impl<'a> ClifCapability<'a> {
             patterns: crate::lower::PatternFacts::default(),
             matrix_places: Vec::new(),
             unused_sermo_cursor_temps: FxHashSet::default(),
+            stepped_walk_temps: FxHashMap::default(),
+            stepped_producers: FxHashMap::default(),
         }
     }
 
@@ -559,6 +566,17 @@ impl<'a> ClifCapability<'a> {
                 function
                     .source
                     .filter(|source| finite_pure_generator_source(program, *source))
+            })
+            .collect();
+        self.stepped_producers = program
+            .functions
+            .iter()
+            .filter_map(|function| function.source)
+            .map(|source| {
+                (
+                    source,
+                    crate::lower::stepped_producer_refusal(program, source),
+                )
             })
             .collect();
         self.sermo_handles = sermo_handle_types(program);
@@ -1553,6 +1571,7 @@ impl MirVisitor for ClifCapability<'_> {
                 (!cursor_uses.0.contains(&temp)).then_some(temp)
             })
             .collect();
+        self.stepped_walk_temps = crate::lower::stepped_walk_temps(function);
         self.bit_pattern_ok =
             crate::lower::bit_pattern_admitted(self.types, function, &self.patterns);
         if let Some(reachable) = &self.reachable
@@ -1617,6 +1636,35 @@ impl MirVisitor for ClifCapability<'_> {
             });
             if !direct_pull {
                 self.record(Gap::not_yet("sermo inbound cursor stream".to_owned()));
+            }
+        }
+        // A stepped stream is lazy in the oracle: materializing it would change what the
+        // program prints and hang on an unbounded producer under `break`. A producer that
+        // is not provably finite and effect-free runs as a resumable producer, one `cede`
+        // per walk step, which takes only a walk whose cursor temp nothing else reads and a
+        // synchronous, infallible generator body.
+        if let MirStatementKind::RuntimeCall { destination, call } = &statement.kind
+            && let MirIntrinsic::CursorStream(stream) = &call.intrinsic
+            && stream.stepped
+            && !self.eager_generators.contains(&stream.callee)
+        {
+            let walk = destination.as_ref().is_some_and(|place| {
+                place.projections.is_empty()
+                    && matches!(place.base, radix_mir::MirPlaceBase::Temp(temp)
+                        if self.stepped_walk_temps.get(&temp) == Some(&stream.callee))
+            });
+            if walk {
+                // A callee with no body in this program resolves like an ambiguous one.
+                let refusal = self
+                    .stepped_producers
+                    .get(&stream.callee)
+                    .copied()
+                    .unwrap_or(Some("stepped cursor stream of an ambiguous producer"));
+                if let Some(reason) = refusal {
+                    self.record(Gap::not_yet(reason.to_owned()));
+                }
+            } else {
+                self.record(Gap::not_yet(crate::lower::STEPPED_SHAPE_GAP.to_owned()));
             }
         }
         radix_mir::visit::walk_stmt(self, statement);
@@ -1771,21 +1819,6 @@ impl MirVisitor for ClifCapability<'_> {
             && self.type_gap(conversion.source_ty).is_none()
             && self.type_gap(conversion.target_ty).is_none()
         {
-            radix_mir::visit::walk_runtime_call(self, call);
-            return;
-        }
-        // A stepped stream is lazy in the oracle: materializing it would change
-        // what the program prints. This CLIF lowering has no resumable generator frame, so
-        // refuse the precise cursor shape rather than changing producer/consumer ordering.
-        if let MirIntrinsic::CursorStream(stream) = &call.intrinsic
-            && stream.stepped
-            && !self.eager_generators.contains(&stream.callee)
-        {
-            // A cursor that may be infinite or has producer effects must resume one yield at a
-            // time so early termination and producer/consumer ordering remain observable.
-            self.record(Gap::not_yet(
-                "stepped cursor stream (requires lazy generator suspension)".to_owned(),
-            ));
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }

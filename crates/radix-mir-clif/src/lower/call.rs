@@ -1409,6 +1409,13 @@ impl FunctionLower<'_, '_> {
                     .expect("entry args returns a list");
                 self.define_result(destination, Some(list), Rep::List)
             }
+            MirIntrinsic::Collection(MirCollectionOp::Length)
+                if self
+                    .stepped_cursor_length(destination, &call.args)?
+                    .is_some() =>
+            {
+                Ok(())
+            }
             MirIntrinsic::Collection(op) => self.collection_op(destination, *op, &call.args),
             MirIntrinsic::TypeCheck(op) => {
                 let ([operand], Some(destination)) = (call.args.as_slice(), destination) else {
@@ -1420,17 +1427,17 @@ impl FunctionLower<'_, '_> {
             MirIntrinsic::Duplicate => self.runtime_duplicate(destination, call),
             MirIntrinsic::Cede => self.runtime_cede(destination, call),
             MirIntrinsic::CursorStream(stream) => {
+                let Some(destination) = destination else {
+                    return Err(Decline::new("cursor stream without destination"));
+                };
                 if stream.stepped
                     && !crate::capability::finite_pure_generator_source(
                         self.state.input.program,
                         stream.callee,
                     )
                 {
-                    return Err(Decline::not_yet("stepped cursor stream"));
+                    return self.stepped_cursor_start(destination, stream.callee, &call.args);
                 }
-                let Some(destination) = destination else {
-                    return Err(Decline::new("cursor stream without destination"));
-                };
                 self.cursor_stream(destination, stream.callee, &call.args)
             }
             MirIntrinsic::Assert => self.runtime_assert(call),

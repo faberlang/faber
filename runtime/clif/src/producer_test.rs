@@ -216,3 +216,45 @@ fn a_null_body_starts_no_producer() {
     // Handle 0 reads exhausted, like every unknown handle.
     assert_eq!(next(0), (NEXT_DONE, 0));
 }
+
+/// The outer body of a pipeline: it starts `counting_body` from inside its own
+/// rendezvous and yields only the even values it pulls, forever.
+unsafe extern "C" fn evens_body(env: *mut c_void) -> i64 {
+    let log = unsafe { &*(env.cast::<Log>()) };
+    let inner =
+        unsafe { __faber_clif_v1_producer_start(std::ptr::null(), Some(counting_body), env) };
+    note(log, &format!("inner handle {inner}"));
+    loop {
+        let (status, value) = next(inner);
+        if status != NEXT_VALUE {
+            return 2;
+        }
+        if value % 2 == 0 {
+            let resumed = unsafe { __faber_clif_v1_producer_yield(std::ptr::null(), value) };
+            if resumed != YIELD_RESUMED {
+                return 1;
+            }
+        }
+    }
+}
+
+#[test]
+fn a_producer_started_inside_a_rendezvous_never_takes_the_outer_handle() {
+    let log = new_log();
+    let outer = start(evens_body, &log);
+    assert!(outer > 0);
+    // Each outer step runs the outer body, which drives its own inner producer;
+    // the outer handle keeps naming the outer producer throughout.
+    assert_eq!(next(outer), (NEXT_VALUE, 2));
+    assert_eq!(next(outer), (NEXT_VALUE, 4));
+    assert_eq!(next(outer), (NEXT_VALUE, 6));
+    let inner = take_log(&log)
+        .into_iter()
+        .find_map(|line| line.strip_prefix("inner handle ").map(str::to_owned))
+        .and_then(|handle| handle.parse::<i64>().ok())
+        .expect("the outer body logged its inner handle");
+    assert!(inner > 0, "the nested start succeeded");
+    assert_ne!(inner, outer, "an in-flight slot is never reissued");
+    finish(outer);
+    assert_eq!(next(outer), (NEXT_DONE, 0));
+}
