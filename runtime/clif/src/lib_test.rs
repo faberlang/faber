@@ -807,6 +807,36 @@ fn inf_shift_float_decimal_compare_and_radix_pack_match_exact_values() {
 }
 
 #[test]
+fn inf_approximate_equality_matches_the_exact_default_tolerance_rule() {
+    let arena = crate::test_arena_ptr();
+    let integer = |digits: &str| unsafe {
+        inf::__faber_clif_v1_inf_digits(arena, text_new(arena, digits.as_bytes()))
+    };
+    // `10^9 · |a − b| ≤ max(|a|, |b|)` exactly: a difference of one is inside at
+    // 10^12, never at 5, and doubling 2^64 is far outside.
+    for (left, right, expected) in [
+        ("1000000000000", "1000000000001", true),
+        ("5", "6", false),
+        ("18446744073709551616", "18446744073709551617", true),
+        ("18446744073709551616", "18446744073709551616", true),
+        ("18446744073709551616", "36893488147419103232", false),
+        ("-7", "-7", true),
+    ] {
+        assert_eq!(
+            unsafe { inf::__faber_clif_v1_approx_inf(arena, integer(left), integer(right)) },
+            i8::from(expected),
+            "{left} ≈ {right}"
+        );
+    }
+    // A bounded peer joins through the same rule: 5 against the inf 5 is equal.
+    let bounded = inf::__faber_clif_v1_inf_int(arena, 5);
+    assert_eq!(
+        unsafe { inf::__faber_clif_v1_approx_inf(arena, bounded, integer("5")) },
+        1
+    );
+}
+
+#[test]
 fn inf_shifts_keep_sign_and_accept_huge_counts_without_materializing_them() {
     let arena = crate::test_arena_ptr();
     let integer = |digits: &str| unsafe {

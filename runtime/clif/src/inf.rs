@@ -555,6 +555,26 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_compare(
     }
 }
 
+/// The exact unbounded-integer `≈`: `10^9 · |a − b| ≤ max(|a|, |b|)`.
+///
+/// Mirrors `radix-mir-values::inf::fuzzy_equal`, the golden authority: the
+/// `Magnus` path applies no arithmetic resource ceilings to these exact
+/// intermediates, so a bounded and an unbounded operand follow one rule.
+///
+/// # Safety
+///
+/// Both handles came from this module.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_approx_inf(
+    _arena: *const super::Arena,
+    left: *const u8,
+    right: *const u8,
+) -> i8 {
+    let (a, b) = unsafe { (big(left), big(right)) };
+    let scaled = (a - b).abs() * Magnus::from_i128(1_000_000_000);
+    i8::from(scaled <= a.abs().max(b.abs()))
+}
+
 /// Decimal text of an inf.
 ///
 /// # Safety

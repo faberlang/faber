@@ -916,6 +916,287 @@ fn explicit_inf_to_text_runs_the_exact_runtime_conversion_on_jit() {
     );
 }
 
+static DEC_FROM_INT_HANDLE: u8 = 0;
+static INF_FROM_CONVERSION_HANDLE: u8 = 0;
+/// `(value, mode)` of every `INF_FROM_FLOAT` call, in call order.
+static INF_FROM_FLOAT_INPUTS: std::sync::Mutex<Vec<(f64, i32)>> = std::sync::Mutex::new(Vec::new());
+/// `(decimal handle, mode)` of every `INF_FROM_DEC` call, in call order.
+static INF_FROM_DEC_INPUTS: std::sync::Mutex<Vec<(usize, i32)>> = std::sync::Mutex::new(Vec::new());
+/// The scaled integer handed to `DEC_FROM_INT`, proving the decimal carrier is exact.
+static DEC_FROM_INT_INPUT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+/// The last integer joined through `INF_INT`, proving a recovery default reaches it exactly.
+static RECOVERY_INF_INT_INPUT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+unsafe extern "C" fn parse_status_stub(_arena: *const std::ffi::c_void) -> i32 {
+    0
+}
+
+extern "C" fn convert_message_stub(_arena: *const std::ffi::c_void, _code: i32) -> *const u8 {
+    std::ptr::addr_of!(INF_FROM_CONVERSION_HANDLE)
+}
+
+extern "C" fn text_len_stub(_arena: *const std::ffi::c_void, _text: *const u8) -> i64 {
+    0
+}
+
+unsafe extern "C" fn trap_conversion_stub(
+    _arena: *const std::ffi::c_void,
+    _text: *const u8,
+    _code: i64,
+) {
+}
+
+extern "C" fn dec_from_int_stub(_arena: *const std::ffi::c_void, value: i64) -> *const u8 {
+    DEC_FROM_INT_INPUT.store(value, std::sync::atomic::Ordering::SeqCst);
+    std::ptr::addr_of!(DEC_FROM_INT_HANDLE)
+}
+
+extern "C" fn inf_from_float_stub(
+    _arena: *const std::ffi::c_void,
+    value: f64,
+    mode: i32,
+) -> *const u8 {
+    INF_FROM_FLOAT_INPUTS
+        .lock()
+        .expect("inf-from-float inputs lock")
+        .push((value, mode));
+    std::ptr::addr_of!(INF_FROM_CONVERSION_HANDLE)
+}
+
+extern "C" fn inf_from_dec_stub(
+    _arena: *const std::ffi::c_void,
+    decimal: *const u8,
+    mode: i32,
+) -> *const u8 {
+    INF_FROM_DEC_INPUTS
+        .lock()
+        .expect("inf-from-dec inputs lock")
+        .push((decimal as usize, mode));
+    std::ptr::addr_of!(INF_FROM_CONVERSION_HANDLE)
+}
+
+extern "C" fn recovery_inf_int_stub(_arena: *const std::ffi::c_void, value: i64) -> *const u8 {
+    RECOVERY_INF_INT_INPUT.store(value, std::sync::atomic::Ordering::SeqCst);
+    std::ptr::addr_of!(INF_FROM_CONVERSION_HANDLE)
+}
+
+/// A float or decimal stored into `inf` rounds by its conversion clause on the JIT:
+/// every clause reaches the exact runtime row (`INF_FROM_FLOAT` / `INF_FROM_DEC`) with
+/// its mode word (0 floor, 1 ceil, 2 half-even, 3 trunc) and its operand carried
+/// exactly, and a `⊥` recovery default joins through the exact integer route.
+/// The rounding rules themselves live behind those symbols and are proven in the
+/// runtime crate; this pins the routing the corpus rounding cases execute.
+#[test]
+fn inf_stores_round_floats_and_decimals_by_their_clause_on_jit() {
+    use std::sync::atomic::Ordering;
+
+    let mut types = TypeTable::new();
+    let integer = MirType::semantic(types.primitive(Primitive::Numerus));
+    let float = MirType::semantic(types.primitive(Primitive::Fractus));
+    let decimal = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::D64));
+    let inf = MirType::semantic(types.sized_numeric(Primitive::Numerus, NumericWidth::Inf));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let mut interner = Interner::new();
+    let clauses = [
+        interner.intern("Floor"),
+        interner.intern("Ceil"),
+        interner.intern("HalfEven"),
+        interner.intern("Trunc"),
+    ];
+    let store_inf = |clause, operand, destination, source| MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(destination)),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: source,
+                    target_ty: inf,
+                    params: vec![clause],
+                    recovery: Some(MirOperand::Constant(MirConstant::Int(99))),
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![operand],
+                return_ty: inf,
+            },
+        },
+        span: Span::default(),
+    };
+    let local = |id, ty| MirLocal {
+        id: MirLocalId(id),
+        name: None,
+        ty,
+        mutable: false,
+        span: Span::default(),
+    };
+    let mut statements = vec![MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(0))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: integer,
+                    target_ty: decimal,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![MirOperand::Constant(MirConstant::Int(-250_000_000))],
+                return_ty: decimal,
+            },
+        },
+        span: Span::default(),
+    }];
+    for (index, clause) in clauses.into_iter().enumerate() {
+        statements.push(store_inf(
+            clause,
+            MirOperand::Constant(MirConstant::Float(-2.5)),
+            MirLocalId(1 + index as u32),
+            float,
+        ));
+    }
+    for (index, clause) in clauses.into_iter().enumerate() {
+        statements.push(store_inf(
+            clause,
+            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            MirLocalId(5 + index as u32),
+            decimal,
+        ));
+    }
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: [vec![(0, decimal)], (1..9).map(|id| (id, inf)).collect()]
+                .concat()
+                .into_iter()
+                .map(|(id, ty)| local(id, ty))
+                .collect(),
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements,
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    let structs = StructMeta::default();
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let runtime = [
+        (
+            abi::SET_DISPLAY_TOKENS.name,
+            (install_display_tokens as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::CALL_ENTER.name,
+            (call_boundary_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::CALL_LEAVE.name,
+            (call_boundary_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::PARSE_STATUS.name,
+            (parse_status_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::CONVERT_MESSAGE.name,
+            (convert_message_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::TEXT_LEN.name,
+            (text_len_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::TRAP_CONVERSION.name,
+            (trap_conversion_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::DEC_FROM_INT.name,
+            (dec_from_int_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::INF_FROM_FLOAT.name,
+            (inf_from_float_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::INF_FROM_DEC.name,
+            (inf_from_dec_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::INF_INT.name,
+            (recovery_inf_int_stub as *const ()).cast::<u8>(),
+        ),
+    ];
+    INF_FROM_FLOAT_INPUTS
+        .lock()
+        .expect("inf-from-float inputs lock")
+        .clear();
+    INF_FROM_DEC_INPUTS
+        .lock()
+        .expect("inf-from-dec inputs lock")
+        .clear();
+    DEC_FROM_INT_INPUT.store(0, Ordering::SeqCst);
+    RECOVERY_INF_INT_INPUT.store(0, Ordering::SeqCst);
+    let jit = lower_program_jit(&input, &runtime).expect("clause-driven inf stores lower on JIT");
+    // SAFETY: Every runtime stub ignores its arena; the fake handles are recorded as opaque
+    // pointers and never dereferenced.
+    let status = unsafe { (jit.incipit())(std::ptr::null()) };
+    assert_eq!(status, 0, "the entry returns cleanly");
+    assert_eq!(
+        DEC_FROM_INT_INPUT.load(Ordering::SeqCst),
+        -250_000_000,
+        "the decimal operand reaches its conversion as the exact scaled integer"
+    );
+    assert_eq!(
+        *INF_FROM_FLOAT_INPUTS
+            .lock()
+            .expect("inf-from-float inputs lock"),
+        [(-2.5, 0), (-2.5, 1), (-2.5, 2), (-2.5, 3)],
+        "each float clause reaches INF_FROM_FLOAT with its mode word and exact value"
+    );
+    let decimal_handle = std::ptr::addr_of!(DEC_FROM_INT_HANDLE) as usize;
+    assert_eq!(
+        *INF_FROM_DEC_INPUTS
+            .lock()
+            .expect("inf-from-dec inputs lock"),
+        [
+            (decimal_handle, 0),
+            (decimal_handle, 1),
+            (decimal_handle, 2),
+            (decimal_handle, 3)
+        ],
+        "each decimal clause reaches INF_FROM_DEC with its mode word and the decimal handle"
+    );
+    assert_eq!(
+        RECOVERY_INF_INT_INPUT.load(Ordering::SeqCst),
+        99,
+        "the recovery default joins through the exact integer route"
+    );
+}
+
 fn ty(types: &TypeTable, primitive: Primitive) -> MirType {
     MirType::semantic(types.primitive(primitive))
 }

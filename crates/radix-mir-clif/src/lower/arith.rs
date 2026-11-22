@@ -54,8 +54,20 @@ impl FunctionLower<'_, '_> {
                 );
                 let (a, a_rep) = self.scalar_wide(left)?;
                 let (b, b_rep) = self.scalar_wide(right)?;
-                let equal = if a_rep == Rep::Int && b_rep == Rep::Int && default_tolerance {
-                    if self.is_wide(a) || self.is_wide(b) {
+                // WHY: the default-tolerance rule is one rule for every integer pair (bounded,
+                // word or unbounded); an `inf` on either side joins its peer exactly through
+                // the unbounded runtime test instead of rounding through a float carrier.
+                let either_inf = matches!(a_rep, Rep::Inf) || matches!(b_rep, Rep::Inf);
+                let equal = if default_tolerance
+                    && matches!(a_rep, Rep::Int | Rep::Inf)
+                    && matches!(b_rep, Rep::Int | Rep::Inf)
+                {
+                    if either_inf {
+                        let a = self.inf_operand(a, a_rep)?;
+                        let b = self.inf_operand(b, b_rep)?;
+                        self.call_runtime(&abi::APPROX_INF, &[a, b])?
+                            .ok_or_else(|| Decline::new("approximate result"))?
+                    } else if self.is_wide(a) || self.is_wide(b) {
                         let a = self.widen(a);
                         let b = self.widen(b);
                         let zero = self.wide_const(0);

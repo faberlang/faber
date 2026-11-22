@@ -1057,6 +1057,14 @@ pub const APPROX_INT: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, I64],
     ret: Some(I8),
 };
+/// Exact unbounded-integer approximate-equality test: (left, right) -> 0/1.
+/// Computes `10^9 * |left - right| <= max(|left|, |right|)` over `inf` handles, like
+/// [`APPROX_INT`] but without the 64-bit carrier limit.
+pub const APPROX_INF: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_approx_inf",
+    params: &[Ptr, Ptr],
+    ret: Some(I8),
+};
 
 /// A list into a new set; equal elements collapse to the first occurrence.
 pub const LIST_TO_SET: RuntimeSymbol = RuntimeSymbol {
@@ -2691,6 +2699,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     FLOAT_REM,
     LIST_ARG_EXTREMUM,
     APPROX_INT,
+    APPROX_INF,
     LIST_TO_SET,
     LIST_RETAG,
     LIST_READ_SCALAR,

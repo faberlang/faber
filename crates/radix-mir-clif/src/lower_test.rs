@@ -3387,6 +3387,93 @@ fn extended_tensor_arithmetic_uses_a_distinct_collecting_bridge() {
     }
 }
 
+/// Mixed-width tensor arithmetic joins at the widest element before its narrowing
+/// store: `tensor<i32> + tensor<i64>` runs through the collecting method bridge with the
+/// joined element kind, and storing the joined tensor into a `tensor<i32>` slot narrows
+/// through the tensor store row, exactly the shape the mixed-width corpus cases lower to.
+#[test]
+fn mixed_width_tensor_arithmetic_joins_before_its_narrowing_store() {
+    let mut types = TypeTable::new();
+    let narrow = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let wide = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+    let narrow_tensor = MirType::semantic(types.intern(Type::Tensor(narrow, shape)));
+    let wide_tensor = MirType::semantic(types.intern(Type::Tensor(wide, shape)));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![
+            local(0, narrow_tensor),
+            local(1, wide_tensor),
+            local(2, wide_tensor),
+            local(3, narrow_tensor),
+        ],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorAdd),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                Some(MirPlace::local(MirLocalId(2))),
+                wide_tensor,
+            ),
+            runtime_call(
+                MirIntrinsic::Convert(MirConversion {
+                    store: Some(radix_hir::HirStoreSite {
+                        kind: radix_hir::HirStoreKind::Declaration,
+                        slot: None,
+                        inferred_from: None,
+                        inferred_text: None,
+                    }),
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: wide_tensor,
+                    target_ty: narrow_tensor,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(2)))],
+                Some(MirPlace::local(MirLocalId(3))),
+                narrow_tensor,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let route = crate::capability::DeviceRoute::default();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: Some(&route),
+    };
+    let bytes = lower_program(&input).expect("mixed-width tensor arithmetic lowers");
+    for symbol in [
+        &crate::abi::device::TENSOR_METHOD,
+        &crate::abi::device::TENSOR_STORE,
+    ] {
+        assert!(
+            bytes
+                .windows(symbol.name.len())
+                .any(|window| window == symbol.name.as_bytes()),
+            "{} joins the mixed-width shape",
+            symbol.name
+        );
+        assert!(crate::abi::device::collects_tensors(symbol));
+    }
+}
+
 #[test]
 fn optional_chain_calls_a_direct_method_only_on_the_present_path() {
     let mut types = TypeTable::new();

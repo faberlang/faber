@@ -25,6 +25,7 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(root, __faber_clif_v1_call_enter),
         sym!(root, __faber_clif_v1_call_leave),
         sym!(root, __faber_clif_v1_approx_int),
+        sym!(inf, __faber_clif_v1_approx_inf),
         sym!(root, __faber_clif_v1_char_code),
         sym!(root, __faber_clif_v1_char_digit),
         sym!(root, __faber_clif_v1_char_from_code),

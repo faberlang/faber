@@ -496,7 +496,7 @@ impl FunctionLower<'_, '_> {
             (MirCollectionOp::ScalarMath(function), Rep::Float | Rep::Int) => {
                 self.collection_scalar_math(destination, handle, rep, function)
             }
-            (MirCollectionOp::Approximate, Rep::Float | Rep::Int | Rep::Dec) => {
+            (MirCollectionOp::Approximate, Rep::Float | Rep::Int | Rep::Dec | Rep::Inf) => {
                 self.collection_approximate_scalar(destination, args)
             }
             (MirCollectionOp::Atan2, Rep::Float) => {
