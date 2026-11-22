@@ -4,6 +4,36 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 
+/// Whether an integer type's values can be negative.
+///
+/// Bare `numerus` is the signed 64-bit carrier; sized widths decide by their
+/// own signedness. Non-integer families return false.
+fn integer_type_can_be_negative(ty: &Type) -> bool {
+    match ty {
+        Type::Primitive(Primitive::Numerus) => true,
+        Type::SizedNumeric(Primitive::Numerus, width) => {
+            matches!(
+                width,
+                NumericWidth::I8 | NumericWidth::I16 | NumericWidth::I32 | NumericWidth::I64
+            )
+        }
+        _ => false,
+    }
+}
+
+/// Whether an integer type is one of the unsigned widths.
+///
+/// Bare `numerus` is signed, so it is not unsigned here.
+fn integer_type_is_unsigned(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::SizedNumeric(
+            Primitive::Numerus,
+            NumericWidth::U8 | NumericWidth::U16 | NumericWidth::U32 | NumericWidth::U64
+        )
+    )
+}
+
 impl FunctionBuilder<'_> {
     /// Look through receiver access markers and emit a registry-selected atomic intrinsic.
     ///
@@ -140,15 +170,71 @@ impl FunctionBuilder<'_> {
         } else {
             MirOperand::Constant(MirConstant::Int(1))
         };
+        let (base_start, exponent_start) =
+            self.integer_potentia_starts(base, exponent, receiver_ty, ty, &arg.expr, expr.span);
         self.assign(accumulator_place.clone(), accumulator_start, ty, expr.span);
-        self.assign(base_place.clone(), base, ty, expr.span);
-        self.assign(exponent_place.clone(), exponent, exponent_ty, expr.span);
+        self.assign(base_place.clone(), base_start, ty, expr.span);
+        self.assign(exponent_place.clone(), exponent_start, exponent_ty, expr.span);
 
         let done =
             self.emit_potentia_loop(&accumulator_place, &base_place, &exponent_place, exponent_ty, ty, expr.span);
         self.switch_to(done);
         self.assign(MirPlace::temp(destination), MirOperand::Place(accumulator_place), ty, expr.span);
         Some(MirOperand::Temp(destination))
+    }
+
+    /// Prepare the base and exponent stored before the integer power loop.
+    ///
+    /// A range-typed even power has an unsigned result type, but its base may
+    /// be signed. Squaring that base into the unsigned carrier is exact (the
+    /// square of the base is never larger than the power it starts), and every
+    /// later loop value is nonnegative. The base therefore never has to be
+    /// stored as a negative value in an unsigned slot, which would trap before
+    /// the power could run. Halving the exponent keeps `n` and `n/2` equivalent
+    /// for the peeled square.
+    fn integer_potentia_starts(
+        &mut self,
+        base: MirOperand,
+        exponent: MirOperand,
+        receiver_ty: TypeId,
+        result_ty: MirType,
+        exponent_expr: &HirExpression,
+        span: Span,
+    ) -> (MirOperand, MirOperand) {
+        let Some(half_value) = self.integer_power_peeled_half(receiver_ty, result_ty, exponent_expr) else {
+            return (base, exponent);
+        };
+        let half = MirOperand::Constant(MirConstant::Int(half_value));
+        if half_value == 0 {
+            return (MirOperand::Constant(MirConstant::Int(1)), half);
+        }
+        let squared = self.binary_temp(MirBinOp::Mul, base.clone(), base, result_ty, span);
+        (squared, half)
+    }
+
+    /// The halved exponent of an integer power that must start from its squared base.
+    ///
+    /// This is the case where the refined result type is unsigned and the
+    /// receiver can be negative. A constant nonnegative even exponent is the
+    /// only shape the range analysis types that way; a variable exponent keeps
+    /// the signed 64-bit cap. A zero exponent needs no base, so it returns 0
+    /// without a square.
+    fn integer_power_peeled_half(
+        &self,
+        receiver_ty: TypeId,
+        result_ty: MirType,
+        exponent_expr: &HirExpression,
+    ) -> Option<i64> {
+        if !integer_type_can_be_negative(self.normalized_type(receiver_ty))
+            || !integer_type_is_unsigned(self.normalized_type(result_ty.semantic_id()))
+        {
+            return None;
+        }
+        let exponent = radix_semantic::passes::const_int_value(exponent_expr)?;
+        if exponent < 0 || exponent % 2 != 0 {
+            return None;
+        }
+        i64::try_from(exponent / 2).ok()
     }
 
     /// Whether exponentiation uses a width-scaled decimal carrier after alias normalization.
@@ -309,3 +395,7 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Unreachable, span);
     }
 }
+
+#[cfg(test)]
+#[path = "numeric_test.rs"]
+mod numeric_test;

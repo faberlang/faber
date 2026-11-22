@@ -1958,6 +1958,236 @@ fn power_of_two_division_preserves_signed_floor_results() {
     );
 }
 
+/// The lowered integer power loop for `(-2).potentia(<exponent>)`: an even
+/// exponent squares the signed base into the unsigned result carrier first,
+/// the same shape `lower_integer_potentia` emits after the carrier split.
+fn integer_power_program(exponent: i64, width: NumericWidth) -> (MirProgram, TypeTable) {
+    let mut types = TypeTable::new();
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let result_ty = MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Numerus, width)));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let accumulator = MirLocalId(0);
+    let base = MirLocalId(1);
+    let count = MirLocalId(2);
+    let accumulator_place = MirPlace::local(accumulator);
+    let base_place = MirPlace::local(base);
+    let count_place = MirPlace::local(count);
+    let peel = exponent > 0 && exponent % 2 == 0;
+    let start = if peel { exponent / 2 } else { exponent };
+    let mut next_value = 0_u32;
+    let mut next = || {
+        let id = next_value;
+        next_value += 1;
+        id
+    };
+    let entry_statements = vec![
+        assign(
+            accumulator_place.clone(),
+            next(),
+            result_ty,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(1))),
+        ),
+        assign(
+            base_place.clone(),
+            next(),
+            result_ty,
+            if exponent == 0 {
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(1)))
+            } else if peel {
+                binary(
+                    MirBinOp::Mul,
+                    MirOperand::Constant(MirConstant::Int(-2)),
+                    MirOperand::Constant(MirConstant::Int(-2)),
+                )
+            } else {
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(-2)))
+            },
+        ),
+        assign(
+            count_place.clone(),
+            next(),
+            number,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(start))),
+        ),
+    ];
+    let loop_check = vec![assign(
+        MirPlace::temp(MirTempId(0)),
+        next(),
+        boolean,
+        binary(
+            MirBinOp::Gt,
+            MirOperand::Place(count_place.clone()),
+            MirOperand::Constant(MirConstant::Int(0)),
+        ),
+    )];
+    let body = vec![
+        assign(
+            MirPlace::temp(MirTempId(1)),
+            next(),
+            number,
+            binary(
+                MirBinOp::Mod,
+                MirOperand::Place(count_place.clone()),
+                MirOperand::Constant(MirConstant::Int(2)),
+            ),
+        ),
+        assign(
+            MirPlace::temp(MirTempId(2)),
+            next(),
+            boolean,
+            binary(
+                MirBinOp::NotEq,
+                MirOperand::Temp(MirTempId(1)),
+                MirOperand::Constant(MirConstant::Int(0)),
+            ),
+        ),
+    ];
+    let multiply = vec![assign(
+        accumulator_place.clone(),
+        next(),
+        result_ty,
+        binary(
+            MirBinOp::Mul,
+            MirOperand::Place(accumulator_place.clone()),
+            MirOperand::Place(base_place.clone()),
+        ),
+    )];
+    let shift = vec![
+        assign(
+            count_place.clone(),
+            next(),
+            number,
+            binary(
+                MirBinOp::Div,
+                MirOperand::Place(count_place.clone()),
+                MirOperand::Constant(MirConstant::Int(2)),
+            ),
+        ),
+        assign(
+            MirPlace::temp(MirTempId(3)),
+            next(),
+            boolean,
+            binary(
+                MirBinOp::Gt,
+                MirOperand::Place(count_place.clone()),
+                MirOperand::Constant(MirConstant::Int(0)),
+            ),
+        ),
+    ];
+    let square = vec![assign(
+        base_place.clone(),
+        next(),
+        result_ty,
+        binary(
+            MirBinOp::Mul,
+            MirOperand::Place(base_place.clone()),
+            MirOperand::Place(base_place.clone()),
+        ),
+    )];
+    let done = vec![nota(MirOperand::Place(accumulator_place), vacuum)];
+    let function = function(
+        1,
+        vec![],
+        vec![
+            MirLocal {
+                id: accumulator,
+                name: None,
+                ty: result_ty,
+                mutable: true,
+                span: span(),
+            },
+            MirLocal {
+                id: base,
+                name: None,
+                ty: result_ty,
+                mutable: true,
+                span: span(),
+            },
+            MirLocal {
+                id: count,
+                name: None,
+                ty: number,
+                mutable: true,
+                span: span(),
+            },
+        ],
+        vec![
+            temp(0, boolean),
+            temp(1, number),
+            temp(2, boolean),
+            temp(3, boolean),
+        ],
+        vec![
+            block(0, entry_statements, MirTerminatorKind::Goto(MirBlockId(1))),
+            block(
+                1,
+                loop_check,
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(MirTempId(0)),
+                    then_block: MirBlockId(2),
+                    else_block: MirBlockId(6),
+                },
+            ),
+            block(
+                2,
+                body,
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(MirTempId(2)),
+                    then_block: MirBlockId(3),
+                    else_block: MirBlockId(4),
+                },
+            ),
+            block(3, multiply, MirTerminatorKind::Goto(MirBlockId(4))),
+            block(
+                4,
+                shift,
+                MirTerminatorKind::Branch {
+                    condition: MirOperand::Temp(MirTempId(3)),
+                    then_block: MirBlockId(5),
+                    else_block: MirBlockId(1),
+                },
+            ),
+            block(5, square, MirTerminatorKind::Goto(MirBlockId(1))),
+            block(6, done, MirTerminatorKind::Return(None)),
+        ],
+        vacuum,
+    );
+    (
+        MirProgram {
+            functions: vec![function],
+        },
+        types,
+    )
+}
+
+#[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
+fn integer_power_over_a_negative_base_keeps_the_sign_and_the_exact_result() {
+    let cases = [
+        (0, NumericWidth::U8, "1\n"),
+        (2, NumericWidth::U64, "4\n"),
+        (3, NumericWidth::I64, "-8\n"),
+        (4, NumericWidth::U64, "16\n"),
+        (6, NumericWidth::U64, "64\n"),
+    ];
+    for (exponent, width, expected) in cases {
+        let (program, types) = integer_power_program(exponent, width);
+        let run = build_and_run("integer-power", &program, &types, &mut Interner::new());
+        assert!(
+            run.status.success(),
+            "exponent {exponent}: exit {:?}: {}",
+            run.status.code(),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            expected,
+            "exponent {exponent}"
+        );
+    }
+}
+
 #[test]
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn modular_division_keeps_exact_integer_result_until_store() {
