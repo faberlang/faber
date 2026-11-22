@@ -6429,3 +6429,249 @@ incipit {
         "the hidden size formal receives the explicit shape's element count"
     );
 }
+
+// ---------------------------------------------------------------------------
+// J — Closures capturing a value whose type carries a run-time size
+// ---------------------------------------------------------------------------
+
+/// What a closure body that reads a run-time-sized capture lowered to.
+struct RuntimeSizeClosures {
+    /// Per closure environment, the names of its captured bindings, sorted.
+    captures: Vec<Vec<String>>,
+    /// Calls left against a generic definition inside a closure body.
+    generic_calls_in_closures: usize,
+    /// Calls in closure bodies that reach a monomorphized instance directly.
+    instance_calls_in_closures: Vec<Vec<MirOperand>>,
+}
+
+/// Lower for the clif target and validate; then report how the closure bodies call. A closure
+/// that captures a run-time-sized value must bind the size in its own body, so every generic call
+/// it makes resolves to a concrete instance: no backend dispatches a generic definition.
+fn lower_runtime_size_closures(name: &str, source: &str) -> RuntimeSizeClosures {
+    let session = Session::new(Config::default().with_target(Target::MirClif));
+    let unit =
+        crate::driver::analyze_source(&session, name, source, AnalyzeRequest::default()).expect("analysis succeeds");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .unwrap_or_else(|errors| panic!("closure capturing a run-time-sized value lowers: {errors:?}"));
+    validate_program(lowered.validated.program(), lowered.validated.validation())
+        .expect("closure capturing a run-time-sized value validates");
+
+    let instances = lowered
+        .monomorphizations
+        .iter()
+        .map(|instance| instance.function)
+        .collect::<Vec<_>>();
+    let closure_functions = lowered
+        .closure_environments
+        .iter()
+        .map(|environment| environment.function)
+        .collect::<Vec<_>>();
+    let mut generic_calls_in_closures = 0;
+    let mut instance_calls_in_closures = Vec::new();
+    for function in lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .filter(|function| closure_functions.contains(&function.id))
+    {
+        for statement in function.blocks.iter().flat_map(|block| &block.statements) {
+            match &statement.kind {
+                MirStatementKind::Call { callee: MirCallee::Definition { .. }, .. } => generic_calls_in_closures += 1,
+                MirStatementKind::Call { callee: MirCallee::Function(target), args, .. }
+                    if instances.contains(target) =>
+                {
+                    instance_calls_in_closures.push(args.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+    let captures = lowered
+        .closure_environments
+        .iter()
+        .map(|environment| {
+            let mut names = environment
+                .captures
+                .iter()
+                .map(|capture| lowered.interner.resolve(capture.name).to_owned())
+                .collect::<Vec<_>>();
+            names.sort();
+            names
+        })
+        .collect();
+    RuntimeSizeClosures { captures, generic_calls_in_closures, instance_calls_in_closures }
+}
+
+#[test]
+fn closure_capturing_a_runtime_size_class_value_binds_the_size() {
+    let source = r#"
+class Weights<size D> {
+    let tensor<f32, [D]> out_norm
+}
+
+fn build(int d) → (int) → int {
+    let size D ← d
+    let tensor<f32, [D]> n ← tf32[D] {}
+    let Weights<size D> w ← Weights<size D> { out_norm = n }
+    return (int ignored) → int ∴ w.out_norm.length()
+}
+
+main {
+    let (int) → int count ← build(3)
+    print count(0)
+}
+"#;
+    let lowered = lower_runtime_size_closures("captured-runtime-size-value.fab", source);
+    assert_eq!(
+        lowered.captures,
+        [vec!["D".to_owned(), "w".to_owned()]],
+        "the environment carries the size witness beside the value whose type names it"
+    );
+    assert_eq!(lowered.generic_calls_in_closures, 0);
+}
+
+#[test]
+fn closure_calling_a_size_generic_function_reaches_a_concrete_instance() {
+    let source = r#"
+class Weights<size D> {
+    let tensor<f32, [D]> out_norm
+}
+
+fn width<size D>(Weights<size D> w, int k) → int {
+    let tensor<f32, [D]> scratch ← tf32[D] {}
+    return scratch.length() + k
+}
+
+fn build(int d) → (int) → int {
+    let size D ← d
+    let tensor<f32, [D]> n ← tf32[D] {}
+    let Weights<size D> w ← Weights<size D> { out_norm = n }
+    return (int k) → int ∴ width(w, k)
+}
+
+main {
+    let (int) → int run ← build(3)
+    print run(5)
+}
+"#;
+    let lowered = lower_runtime_size_closures("captured-runtime-size-call.fab", source);
+    assert_eq!(
+        lowered.generic_calls_in_closures, 0,
+        "the closure body binds the captured size, so the call is monomorphized like any caller's"
+    );
+    assert_eq!(
+        lowered.instance_calls_in_closures.len(),
+        1,
+        "the closure calls the size-generic function's concrete instance"
+    );
+}
+
+#[test]
+fn closure_passing_a_captured_size_as_a_hidden_size_argument() {
+    let source = r#"
+fn extent<size N>() → int {
+    let tensor<f32, [N]> scratch ← tf32[N] {}
+    return scratch.length()
+}
+
+fn build(int d) → (int) → int {
+    let size D ← d
+    let tensor<f32, [D]> n ← tf32[D] {}
+    return (int k) → int ∴ extent<size D>() + n.length() + k
+}
+
+main {
+    let (int) → int run ← build(3)
+    print run(5)
+}
+"#;
+    let lowered = lower_runtime_size_closures("captured-runtime-size-hidden.fab", source);
+    assert_eq!(lowered.generic_calls_in_closures, 0);
+    let [args] = lowered.instance_calls_in_closures.as_slice() else {
+        panic!("one instance call in the closure: {:?}", lowered.instance_calls_in_closures);
+    };
+    assert!(
+        matches!(args.as_slice(), [MirOperand::Place(_)]),
+        "the hidden size formal receives the captured size, not a constant: {args:?}"
+    );
+}
+
+#[test]
+fn closure_capturing_a_size_named_only_as_an_explicit_size_argument() {
+    let source = r#"
+fn extent<size N>() → int {
+    let tensor<f32, [N]> scratch ← tf32[N] {}
+    return scratch.length()
+}
+
+fn build(int d) → (int) → int {
+    let size D ← d
+    return (int k) → int ∴ extent<size D>() + k
+}
+
+main {
+    let (int) → int run ← build(3)
+    print run(5)
+}
+"#;
+    let lowered = lower_runtime_size_closures("captured-runtime-size-explicit.fab", source);
+    assert_eq!(
+        lowered.captures,
+        [vec!["D".to_owned()]],
+        "a size named only as an explicit size argument is captured for the hidden carrier"
+    );
+    let [args] = lowered.instance_calls_in_closures.as_slice() else {
+        panic!("one instance call in the closure: {:?}", lowered.instance_calls_in_closures);
+    };
+    assert!(matches!(args.as_slice(), [MirOperand::Place(_)]), "{args:?}");
+}
+
+#[test]
+fn closures_sharing_a_captured_runtime_size_class_value_each_bind_the_size() {
+    let source = r#"
+class Weights<size D> {
+    let tensor<f32, [D]> out_norm
+}
+
+class Model {
+    let (int) → string run
+    let (int) → int count
+}
+
+fn use_weights<size D>(Weights<size D> w, int k) → string {
+    return "k=§"(k)
+}
+
+fn build(int d) → Model {
+    let size D ← d
+    let tensor<f32, [D]> n ← tf32[D] {}
+    let Weights<size D> w ← Weights<size D> { out_norm = n }
+    return Model {
+        run = (int k) → string ∴ use_weights(w, k),
+        count = (int ignored) → int ∴ w.out_norm.length()
+    }
+}
+
+main {
+    let Model model ← build(3)
+    print model.run(5)
+    print model.count(0)
+}
+"#;
+    let lowered = lower_runtime_size_closures("captured-runtime-size-shared.fab", source);
+    assert_eq!(
+        lowered.captures,
+        [
+            vec!["D".to_owned(), "w".to_owned()],
+            vec!["D".to_owned(), "w".to_owned()]
+        ],
+        "each closure environment carries its own copy of the size witness"
+    );
+    assert_eq!(lowered.generic_calls_in_closures, 0);
+    assert_eq!(
+        lowered.instance_calls_in_closures.len(),
+        1,
+        "run calls the use_weights instance"
+    );
+}

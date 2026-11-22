@@ -836,14 +836,56 @@ struct ClosureCaptureCollector<'a, 'builder> {
 impl HirVisitor for ClosureCaptureCollector<'_, '_> {
     /// Observe resolved paths before descending so capture order follows HIR traversal.
     fn visit_expr(&mut self, expr: &HirExpression) {
-        if let HirExpressionKind::Path(def_id) = &expr.kind {
-            self.capture_path(*def_id);
+        match &expr.kind {
+            HirExpressionKind::Path(def_id) => self.capture_path(*def_id),
+            // An explicit `size D` argument reads the run-time size binding `D` as the callee's
+            // hidden size carrier, so the body needs it captured like any other read.
+            HirExpressionKind::Call(_, type_args, _, _) | HirExpressionKind::MethodCall(_, _, type_args, _, _) => {
+                for type_arg in type_args {
+                    if let Some(binding) = self.explicit_size_binding(*type_arg) {
+                        self.capture_path(binding);
+                    }
+                }
+            }
+            _ => {}
         }
         walk_expr(self, expr);
     }
 }
 
 impl ClosureCaptureCollector<'_, '_> {
+    /// The parent binding an explicit `size <name>` type argument names, or `None` for a
+    /// literal size, an ordinary type argument, or a name the parent does not bind as a value.
+    /// The argument reaches lowering only as its spelling, so the name is matched against the
+    /// parent's named locals and inherited captures, as the monomorphizer resolves its carrier.
+    fn explicit_size_binding(&self, type_arg: TypeId) -> Option<DefId> {
+        let Type::Param(symbol) = self.parent.types.get(type_arg) else {
+            return None;
+        };
+        let interner = self.parent.context.interner?;
+        let radix_types::ExplicitSize::Name(name) = radix_types::parse_explicit_size(interner.resolve(*symbol))? else {
+            return None;
+        };
+        let name = interner.lookup(name)?;
+        self.parent
+            .bindings
+            .iter()
+            .find(|(_, binding)| {
+                self.parent
+                    .locals
+                    .iter()
+                    .any(|local| local.id == binding.local && local.name == Some(name))
+            })
+            .map(|(def_id, _)| *def_id)
+            .or_else(|| {
+                self.parent
+                    .captured_binding_metadata
+                    .iter()
+                    .find(|(_, (captured, _))| *captured == name)
+                    .map(|(def_id, _)| *def_id)
+            })
+    }
+
     /// Prefer shared cells, then inherited captures, then ordinary named locals.
     ///
     /// Unknown paths can denote globals or definitions owned inside the body, so

@@ -969,6 +969,10 @@ mod const_member_lane_tests;
 mod closure_env_link_tests;
 
 #[cfg(test)]
+#[path = "captured_runtime_size_test.rs"]
+mod captured_runtime_size_tests;
+
+#[cfg(test)]
 #[path = "display_tokens_link_test.rs"]
 mod display_tokens_link_tests;
 #[cfg(test)]

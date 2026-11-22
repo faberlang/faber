@@ -2603,10 +2603,11 @@ pub mod device {
 /// fixed payload: `0` literal (`u64` little-endian), `1` scalar argument (`u32` index),
 /// `2` tensor axis (`u32` argument, `u32` axis), `3` product (child count, then children),
 /// `4` affine (child, `i128` offset), `5` exact divide (child, `u64` divisor). Field-axis
-/// expressions (`tensor.field[a, b].axis n`) have no opcode and are not encodable: the
-/// capability walk refuses them before lowering, so the bridge never sees one. The
-/// decoder reconstructs [`radix_mir::MirShapeExpr`] values and evaluates them with the
-/// runner's own expression evaluator, keeping failure semantics oracle-exact.
+/// expressions (`tensor.field[a, b].axis n`) have no opcode: callers first rewrite them as
+/// tensor axes of projected operands with [`project_shape_check`], so the bridge only ever
+/// receives tensor handles. The decoder reconstructs [`radix_mir::MirShapeExpr`] values and
+/// evaluates them with the runner's own expression evaluator, keeping failure semantics
+/// oracle-exact.
 ///
 /// Returns `None` for a field-axis expression, which callers treat as a named decline.
 pub(crate) fn encode_shape_check(check: &radix_mir::MirShapeCheck) -> Option<Vec<u8>> {
@@ -2662,6 +2663,149 @@ pub(crate) fn encode_shape_check(check: &radix_mir::MirShapeCheck) -> Option<Vec
         expr(&mut bytes, &binding.witness)?;
     }
     Some(bytes)
+}
+
+/// Rewrite a shape check's field-axis extents as tensor axes of projected call operands.
+///
+/// `tensor.field[a, b].axis n` over call operand `k` reads the same extent as axis `n` of the
+/// operand `k.a.b`, so the rewritten check takes that field place as an operand of its own and
+/// names it by a tensor axis. Operands no expression reads are dropped, and the rest are
+/// renumbered in first-use order: the bridge then receives only scalars and tensor handles,
+/// never the record that carried them. Returns `None` when a field path starts from an
+/// operand that names no storage (a constant or SSA value), which has no place to project.
+pub(crate) fn project_shape_check(
+    check: &radix_mir::MirShapeCheck,
+    args: &[MirOperand],
+) -> Option<(radix_mir::MirShapeCheck, Vec<MirOperand>)> {
+    let mut operands = ShapeOperands {
+        source: args,
+        keys: Vec::new(),
+        projected: Vec::new(),
+    };
+    let relations = check
+        .relations
+        .iter()
+        .map(|relation| {
+            Some(radix_mir::MirShapeRelation {
+                left: operands.rewrite(&relation.left)?,
+                right: operands.rewrite(&relation.right)?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let size_bindings = check
+        .size_bindings
+        .iter()
+        .map(|binding| {
+            Some(radix_mir::MirShapeBinding {
+                parameter: binding.parameter,
+                witness: operands.rewrite(&binding.witness)?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some((
+        radix_mir::MirShapeCheck {
+            relations,
+            size_bindings,
+        },
+        operands.projected,
+    ))
+}
+
+/// [`project_shape_check`] for the single extent of a shape-size read.
+pub(crate) fn project_shape_size(
+    expression: &radix_mir::MirShapeExpr,
+    args: &[MirOperand],
+) -> Option<(radix_mir::MirShapeExpr, Vec<MirOperand>)> {
+    let mut operands = ShapeOperands {
+        source: args,
+        keys: Vec::new(),
+        projected: Vec::new(),
+    };
+    let expression = operands.rewrite(expression)?;
+    Some((expression, operands.projected))
+}
+
+use radix_mir::{MirOperand, MirPlace, MirPlaceBase, MirProjection};
+
+/// The operand list a projected shape check reads, built in first-use order.
+struct ShapeOperands<'a> {
+    /// The original call operands the expressions index.
+    source: &'a [MirOperand],
+    /// Original operand index and field path of each projected operand.
+    keys: Vec<(u32, Vec<radix_lexer::Symbol>)>,
+    /// The projected operands, parallel to `keys`.
+    projected: Vec<MirOperand>,
+}
+
+impl ShapeOperands<'_> {
+    /// The new index of original operand `argument` read through `fields`, adding it on first use.
+    fn index(&mut self, argument: u32, fields: &[radix_lexer::Symbol]) -> Option<u32> {
+        if let Some(found) = self
+            .keys
+            .iter()
+            .position(|(known, path)| *known == argument && path.as_slice() == fields)
+        {
+            return u32::try_from(found).ok();
+        }
+        let operand = self.source.get(usize::try_from(argument).ok()?)?;
+        let operand = if fields.is_empty() {
+            operand.clone()
+        } else {
+            let mut place = match operand {
+                MirOperand::Place(place) => place.clone(),
+                MirOperand::Temp(temp) => MirPlace {
+                    base: MirPlaceBase::Temp(*temp),
+                    projections: Vec::new(),
+                },
+                MirOperand::Value(_) | MirOperand::Constant(_) => return None,
+            };
+            place
+                .projections
+                .extend(fields.iter().map(|field| MirProjection::Field(*field)));
+            MirOperand::Place(place)
+        };
+        let index = u32::try_from(self.projected.len()).ok()?;
+        self.keys.push((argument, fields.to_vec()));
+        self.projected.push(operand);
+        Some(index)
+    }
+
+    /// The same extent with every operand reference renumbered and every field axis projected.
+    fn rewrite(&mut self, expression: &radix_mir::MirShapeExpr) -> Option<radix_mir::MirShapeExpr> {
+        use radix_mir::MirShapeExpr;
+        Some(match expression {
+            MirShapeExpr::Literal(value) => MirShapeExpr::Literal(*value),
+            MirShapeExpr::ScalarArgument { argument } => MirShapeExpr::ScalarArgument {
+                argument: self.index(*argument, &[])?,
+            },
+            MirShapeExpr::TensorAxis { argument, axis } => MirShapeExpr::TensorAxis {
+                argument: self.index(*argument, &[])?,
+                axis: *axis,
+            },
+            MirShapeExpr::TensorFieldAxis {
+                argument,
+                fields,
+                axis,
+            } => MirShapeExpr::TensorAxis {
+                argument: self.index(*argument, fields)?,
+                axis: *axis,
+            },
+            MirShapeExpr::Product(factors) => MirShapeExpr::Product(
+                factors
+                    .iter()
+                    .map(|factor| self.rewrite(factor))
+                    .collect::<Option<Vec<_>>>()?,
+            ),
+            MirShapeExpr::Affine { base, offset } => MirShapeExpr::Affine {
+                base: Box::new(self.rewrite(base)?),
+                offset: *offset,
+            },
+            MirShapeExpr::Divide { numerator, divisor } => MirShapeExpr::Divide {
+                numerator: Box::new(self.rewrite(numerator)?),
+                divisor: *divisor,
+            },
+        })
+    }
 }
 
 /// Encode one shape extent for [`device::TENSOR_SHAPE_SIZE`]: the [`encode_shape_check`] wire

@@ -58,6 +58,9 @@ mod capability_test;
 #[cfg(test)]
 #[path = "kir_test.rs"]
 mod kir_test;
+#[cfg(test)]
+#[path = "shape_projection_test.rs"]
+mod shape_projection_test;
 
 use cranelift_codegen::ir::AbiParam;
 use cranelift_codegen::ir::InstBuilder;

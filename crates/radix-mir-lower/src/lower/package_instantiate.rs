@@ -1306,7 +1306,8 @@ impl PackageInstantiate<'_> {
     /// # Errors
     /// Returns `None` and appends a diagnostic at `span` if a required binding cannot resolve or a
     /// runtime shape lacks a formal witness. Indexed imports use the
-    /// `imported_device_bindings_unresolved` issue; other sources leave the issue string empty.
+    /// `imported_device_bindings_unresolved` issue; other sources use the `invalid_mir_*` issue
+    /// derived from the message.
     ///
     /// # Panics
     /// Invalid index handles can panic in the type table's lookups.
@@ -1320,19 +1321,26 @@ impl PackageInstantiate<'_> {
         span: Span,
     ) -> Option<MirMonomorphizationKey> {
         // Imported routes need a stable failure identity for admission errors, independent of
-        // the diagnostic's prose. Local unresolved bindings keep the generic classification.
-        let issue = if self.imported_devices.get(source).is_some() {
-            IMPORTED_DEVICE_BINDINGS_UNRESOLVED.to_owned()
-        } else {
-            String::new()
+        // the diagnostic's prose. Local unresolved bindings carry the invalid-MIR identity the
+        // unit monomorphizer gives the same failure, so neither reaches a package diagnostic
+        // without a named issue.
+        let imported = self.imported_devices.get(source).is_some();
+        let binding_error = |message: &str| {
+            if imported {
+                MirError {
+                    message: message.to_owned(),
+                    issue: IMPORTED_DEVICE_BINDINGS_UNRESOLVED.to_owned(),
+                    span,
+                    definition_span: None,
+                }
+            } else {
+                MirError::validation(span, message)
+            }
         };
         let unresolved = |state: &mut Self| {
-            state.errors.push(MirError {
-                message: "generic call signature has unresolved type parameter".to_owned(),
-                issue: issue.clone(),
-                span,
-                definition_span: None,
-            });
+            state
+                .errors
+                .push(binding_error("generic call signature has unresolved type parameter"));
         };
         let mut type_args = Vec::new();
         let mut shape_args = Vec::new();
@@ -1369,12 +1377,8 @@ impl PackageInstantiate<'_> {
                 };
                 let Some(concrete) = concrete else {
                     if contains_runtime {
-                        self.errors.push(MirError {
-                            message: "runtime generic shape has no stable formal carrier witness".to_owned(),
-                            issue: issue.clone(),
-                            span,
-                            definition_span: None,
-                        });
+                        self.errors
+                            .push(binding_error("runtime generic shape has no stable formal carrier witness"));
                         return None;
                     }
                     unresolved(self);

@@ -890,40 +890,6 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         )
     }
 
-    /// Recognize a generic size call whose argument is a closure capture that carries a
-    /// runtime scalar extent. Such a call must remain generic so its own formal carrier, rather
-    /// than a caller-local runtime binding, names the extent inside the callee body.
-    fn is_closure_capture_size_call(&self, caller: MirFunctionId, source: DefId, args: &[MirOperand]) -> bool {
-        if !self.generic_param_order.get(&source).is_some_and(|params| {
-            params
-                .iter()
-                .any(|param| param.kind == ParamKind::Magnitudo)
-        }) {
-            return false;
-        }
-        self.lowerer
-            .closure_environments
-            .iter()
-            .find(|environment| environment.function == caller)
-            .is_some_and(|environment| {
-                environment.captures.iter().any(|capture| {
-                    args.iter().any(|argument| {
-                        let MirOperand::Place(place) = argument else {
-                            return false;
-                        };
-                        place.projections.iter().any(|projection| {
-                            matches!(projection, MirProjection::ClosureCapture { environment: id, source: found }
-                                if *id == environment.id && *found == capture.source)
-                        })
-                    }) && !super::callable::runtime_scalar_bindings_in_type(
-                        self.lowerer.types,
-                        capture.ty.semantic_id(),
-                    )
-                    .is_empty()
-                })
-            })
-    }
-
     /// Recognize a generic generator named inside a cursor-stream intrinsic;
     /// this route has no `MirCallee` field for the seed predicate to inspect.
     fn is_generic_cursor_stream(&self, intrinsic: &MirIntrinsic) -> bool {
@@ -956,16 +922,6 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
         if !self.generic_param_order.contains_key(source) {
             return None;
         }
-        // A runtime-sized value read from a closure environment carries its concrete scalar
-        // binding in the capture type. Generic size instances use the callee's formal carrier as
-        // their stable key, which is not the same type-level origin as that captured binding. Keep
-        // this call against the generic template: its parameter's runtime field carrier supplies
-        // the size inside the function, while ordinary generic-call validation binds the actual
-        // captured extent at this call site.
-        if self.is_closure_capture_size_call(function, *source, &args) {
-            return None;
-        }
-
         let template = self.templates.get(source).cloned().or_else(|| {
             let error = if self.lowerer.unit.radix_lanes.lane_for(*source) == Some(radix_semantic::RadixLane::Air) {
                 MirError::missing_generic_air_template(span, source.0)
@@ -1631,6 +1587,12 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                 .get(parameter as usize)
                 .map(|param| param.local),
             RuntimeCarrierSource::Binding(binding) => {
+                // Inside a closure the size binding belongs to the enclosing function. The
+                // environment carries it beside every captured value whose type names it, so
+                // the carrier is read from that capture slot, matched by definition identity.
+                if let Some(place) = self.closure_capture_place(caller, binding) {
+                    return Some(MirOperand::Place(place));
+                }
                 let name = self.value_binding_symbol(binding);
                 name.and_then(|name| {
                     function
@@ -1659,6 +1621,26 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
             return None;
         };
         Some(MirOperand::Place(MirPlace::local(local)))
+    }
+
+    /// The place a closure body reads its capture of `binding` through, or `None` when `caller`
+    /// is not a closure or does not capture that definition. A shared capture addresses the
+    /// cell's content, as every other read of that capture in the body does.
+    fn closure_capture_place(&self, caller: MirFunctionId, binding: DefId) -> Option<MirPlace> {
+        let environment = self
+            .lowerer
+            .closure_environments
+            .iter()
+            .find(|environment| environment.function == caller)?;
+        let capture = environment
+            .captures
+            .iter()
+            .find(|capture| capture.source == binding)?;
+        let mut projections = vec![MirProjection::ClosureCapture { environment: environment.id, source: binding }];
+        if capture.mode == radix_mir::MirCaptureMode::Shared {
+            projections.push(MirProjection::SharedCell);
+        }
+        Some(MirPlace { base: MirPlaceBase::Local(environment.environment_local), projections })
     }
 
     /// Recover a local's source name by its resolved HIR identity, not by a global spelling guess.

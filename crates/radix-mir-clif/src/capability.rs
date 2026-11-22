@@ -2035,9 +2035,11 @@ impl MirVisitor for ClifCapability<'_> {
                         self.types, conversion.source_ty.semantic_id(), conversion.target_ty.semantic_id(),
                     )))
                 || matches!(&call.intrinsic, MirIntrinsic::TensorShapeCheck(check)
-                if crate::abi::encode_shape_check(check).is_some())
+                if crate::abi::project_shape_check(check, &call.args)
+                    .is_some_and(|(check, _)| crate::abi::encode_shape_check(&check).is_some()))
                 || matches!(&call.intrinsic, MirIntrinsic::TensorShapeSize(expression)
-                    if crate::abi::encode_shape_size(expression).is_some());
+                    if crate::abi::project_shape_size(expression, &call.args)
+                        .is_some_and(|(expression, _)| crate::abi::encode_shape_size(&expression).is_some()));
             if admitted {
                 radix_mir::visit::walk_runtime_call(self, call);
                 return;

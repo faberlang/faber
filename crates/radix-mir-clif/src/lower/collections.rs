@@ -3081,9 +3081,12 @@ impl FunctionLower<'_, '_> {
         let Some(destination) = destination else {
             return Err(Decline::new("shape size without destination"));
         };
-        let bytes = crate::abi::encode_shape_size(expression)
+        // Field axes read through projected operands, so the bridge sees only tensor handles.
+        let (expression, args) = crate::abi::project_shape_size(expression, args)
+            .ok_or_else(|| Decline::new("field-axis shape size over a non-place operand"))?;
+        let bytes = crate::abi::encode_shape_size(&expression)
             .ok_or_else(|| Decline::new("field-axis shape size"))?;
-        let extent = self.shape_bridge_call(&abi::device::TENSOR_SHAPE_SIZE, &bytes, args)?;
+        let extent = self.shape_bridge_call(&abi::device::TENSOR_SHAPE_SIZE, &bytes, &args)?;
         self.define_result(destination, extent, Rep::Float)
     }
 
@@ -3095,10 +3098,13 @@ impl FunctionLower<'_, '_> {
         check: &MirShapeCheck,
         args: &[MirOperand],
     ) -> Lowered<()> {
-        let bytes = crate::abi::encode_shape_check(check)
+        // Field axes read through projected operands, so the bridge sees only tensor handles.
+        let (check, args) = crate::abi::project_shape_check(check, args)
+            .ok_or_else(|| Decline::new("field-axis shape check over a non-place operand"))?;
+        let bytes = crate::abi::encode_shape_check(&check)
             .ok_or_else(|| Decline::new("field-axis shape check"))?;
         let error = self
-            .shape_bridge_call(&abi::device::TENSOR_SHAPE_CHECK, &bytes, args)?
+            .shape_bridge_call(&abi::device::TENSOR_SHAPE_CHECK, &bytes, &args)?
             .ok_or_else(|| Decline::new("tensor shape check result"))?;
         self.pending_shape_error = Some(error);
         Ok(())
