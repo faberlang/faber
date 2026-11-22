@@ -133,6 +133,9 @@ mod flow_range_produce_test;
 #[path = "flow_range_test.rs"]
 mod flow_range_test;
 #[cfg(test)]
+#[path = "list_element_witness_test.rs"]
+mod list_element_witness_test;
+#[cfg(test)]
 #[path = "loop_shape_test.rs"]
 mod loop_shape_test;
 #[cfg(test)]

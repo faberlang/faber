@@ -1065,6 +1065,33 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Whether a resolved index tree reads a call argument's first list element.
+    ///
+    /// WHY: such a term cannot serve as an unconditional run-time equation at a
+    /// call boundary, because an empty list has no first element to read;
+    /// `record_shape_relation` drops those rows instead of lowering a trapping
+    /// read. Traversal mirrors `index_contains_length_range` (affine, division,
+    /// and tuple children) and does not chase inference substitutions, so
+    /// callers must pass canonicalized terms.
+    pub(super) fn index_reads_call_argument_element(&self, index: crate::IndexId) -> bool {
+        match self.types.get_index(index) {
+            IndexExpr::Runtime(RuntimeExtentId::CallArgumentElementAxis { .. }) => true,
+            IndexExpr::Tuple(dimensions) => dimensions
+                .iter()
+                .any(|dimension| self.index_reads_call_argument_element(*dimension)),
+            IndexExpr::Affine { base, .. } => self.index_reads_call_argument_element(*base),
+            IndexExpr::Divide { numerator, .. } => {
+                self.index_reads_call_argument_element(*numerator)
+            }
+            IndexExpr::Literal(_)
+            | IndexExpr::Param(_)
+            | IndexExpr::Runtime(_)
+            | IndexExpr::LengthRange { .. }
+            | IndexExpr::Infer(_)
+            | IndexExpr::Unspecified => false,
+        }
+    }
+
     /// Rebuild a function type with invariant parameter, return, and alternate-exit types.
     ///
     /// Arity, async/generator posture, parameter mode, optionality, and `sponte` must

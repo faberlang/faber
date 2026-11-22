@@ -87,6 +87,13 @@ impl TypeChecker<'_> {
     /// IDs allocated for the same index expression. No equality solving or
     /// diagnostic is performed here. Rows retain insertion order within their
     /// owner's vector.
+    ///
+    /// A call row that reads a call argument's first list element is dropped:
+    /// an empty list has no element to read, and a boundary equation cannot
+    /// decline at run time. The list's element extents belong to its append
+    /// stores, and the function-entry boundary records no element equation
+    /// either; a generic size still reaches the callee through another carrier
+    /// or through the callee's own first-element witness.
     pub(crate) fn record_shape_relation(
         &mut self,
         left: IndexId,
@@ -112,6 +119,11 @@ impl TypeChecker<'_> {
                 .unwrap_or_default();
             let left = self.canonicalize_index(left);
             let right = self.canonicalize_index(right);
+            if self.index_reads_call_argument_element(left)
+                || self.index_reads_call_argument_element(right)
+            {
+                return;
+            }
             let duplicate = existing.iter().any(|row| {
                 if row.boundary != ShapeRelationBoundary::Call {
                     return false;
