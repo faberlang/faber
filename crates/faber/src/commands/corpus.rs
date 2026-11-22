@@ -2490,6 +2490,7 @@ pub(super) fn named_capability_refusal(diagnostics: &str) -> Option<String> {
             matches!(
                 (code, issue),
                 ("ENGINE001" | "ENGINE002", "refused")
+                    | ("CODEGEN001", "emitted_kernel_parallel_lowering_unavailable")
                     | (
                         "SEM017",
                         "import_target_bound" | "nondum_function_for_target"
@@ -2502,6 +2503,9 @@ pub(super) fn named_capability_refusal(diagnostics: &str) -> Option<String> {
                 && (issue.ends_with("_target_unsupported")
                     || issue.ends_with("_unsupported_on_target")
                     || issue.ends_with("_genus_collection_key_unsupported")
+                    || (issue.starts_with("swift_")
+                        && (issue.ends_with("_unsupported")
+                            || issue.ends_with("_not_implemented")))
                     || issue == "leaf_unsupported_on_target"
                     || issue == "cli_codegen_rust_only"
                     || issue == "clif-subset"
