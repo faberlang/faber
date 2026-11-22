@@ -82,6 +82,36 @@ fn static_spelled_lift_literal_parses() {
 }
 
 #[test]
+fn parenthesized_spelled_lift_term_parses() {
+    let result = parse_source("mut tf32[2, size (n - 1)] a ← tf32[2, size (n - 1)] {}");
+    assert!(result.success(), "{:?}", result.errors);
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Var(decl) = &program.statements[0].kind else {
+        panic!("expected var declaration");
+    };
+    let Some(ty) = &decl.ty else {
+        panic!("expected annotated type");
+    };
+    let TypeExprKind::Tensor(_, figura) = &ty.kind else {
+        panic!("expected tensor type with extents");
+    };
+    let FiguraExpr::Tuple(dims) = figura else {
+        panic!("expected tuple shape");
+    };
+    let FiguraExpr::Lift(extent) = &dims[1] else {
+        panic!("expected spelled lift in second extent");
+    };
+    let LiftExtent::Paren(term) = &**extent else {
+        panic!("expected parenthesized lift term, got {extent:?}");
+    };
+    let FiguraExpr::Subtract(base, amount) = &**term else {
+        panic!("expected subtraction term, got {term:?}");
+    };
+    assert!(matches!(&**base, FiguraExpr::Var(_)));
+    assert_eq!(*amount, 1);
+}
+
+#[test]
 fn construct_type_expression_parses_at_store_rhs() {
     let result = parse_source("const size N = 2\nlet tf32[2, N] a ← tf32[2, N] {}");
     assert!(result.success(), "{:?}", result.errors);
