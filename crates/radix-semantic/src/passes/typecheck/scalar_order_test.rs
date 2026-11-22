@@ -121,9 +121,8 @@ incipit {
 
 #[test]
 fn interval_helper_rejects_multi_char_bounded_ascii_bound() {
-    rejects_with_issue(
-        &compile(
-            r#"
+    let result = compile(
+        r#"
 functio retenta(textus s, textus infimum sponte, textus supremum sponte) → textus {
     redde s
 }
@@ -132,9 +131,11 @@ functio go(ascii<magnitudo 8> bound) {
     nota retenta("hello", bound, 'z')
 }
 "#,
-        ),
-        "argument_type_mismatch",
     );
+    rejects_with_issue(&result, "bounded_ascii_requires_explicit_text_conversion");
+    assert!(result.diagnostics.iter().any(|diag| {
+        diag.args == vec![DiagnosticArg::new("issue", "interval_bound_single_scalar")]
+    }));
 }
 
 #[test]
