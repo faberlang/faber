@@ -150,6 +150,11 @@ fn test_resolver_for_package(
 /// Callers must still supply a config and input paths suitable for package
 /// discovery; these callbacks do not create source fixtures or infer test roots.
 pub fn test_analysis_seams() -> AnalysisSeams {
+    // Build-time `praefixum` evaluation runs on the Cranelift JIT in this process. This crate
+    // never links a `runtime/*` crate, so the product that does supplies its symbols and host
+    // calls; registration is process-wide and repeated calls are ignored.
+    #[cfg(feature = "mir-clif")]
+    faber_cli::package::register_clif_runtime();
     AnalysisSeams {
         locale_loader: test_locale_pack,
         manifest_validator: accept_manifest,

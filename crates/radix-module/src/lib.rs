@@ -368,70 +368,18 @@ pub enum ClifEngine {
     Jit(ClifRuntimeTable),
 }
 
-/// Shared runtime symbol table used to resolve a JIT image's C ABI imports.
+/// The CLIF runtime registration a build that links the runtime supplies to the compiler.
 ///
-/// Names and raw addresses are retained without signature, duplicate-name, null, or lifetime
-/// validation; an empty/default table supplies no symbols. The embedding runtime must provide
-/// correct ABI-compatible functions and keep their code/data alive while the image uses them.
-/// Storing addresses as integers does not make arbitrary pointers safe to call.
+/// The types and the registry live in `radix-abi` so every target of a build shares one instance:
+/// `radix-module` has no crate edge to any `runtime/*` crate, and the binary that links the
+/// runtime registers the JIT import table and the runtime's host calls there once at startup.
+/// Build-time `praefixum` evaluation reads them; an evaluation that finds a half missing refuses
+/// the site by name instead of running its body elsewhere.
 #[cfg(feature = "mir-clif")]
-#[derive(Debug, Clone, Default)]
-pub struct ClifRuntimeTable(std::sync::Arc<[(&'static str, usize)]>);
-
-#[cfg(feature = "mir-clif")]
-impl ClifRuntimeTable {
-    /// Retain `(C name, address)` entries in supplied order without checking their ABI or validity.
-    ///
-    /// Empty input is allowed. This copies addresses, not the pointed-to code or its lifetime;
-    /// no symbol lookup or process loading occurs here.
-    #[must_use]
-    pub fn new(symbols: Vec<(&'static str, *const u8)>) -> Self {
-        Self(
-            symbols
-                .into_iter()
-                .map(|(name, address)| (name, address as usize))
-                .collect(),
-        )
-    }
-
-    /// Allocate an ordered copy of the stored entries as raw pointers for JIT import resolution.
-    ///
-    /// Empty tables return an empty vector. Pointer validity and symbol lifetime remain the
-    /// embedding runtime's responsibility; this conversion performs no validation or execution.
-    #[must_use]
-    pub fn symbols(&self) -> Vec<(&'static str, *const u8)> {
-        self.0
-            .iter()
-            .map(|(name, address)| (*name, *address as *const u8))
-            .collect()
-    }
-}
-
-/// Runtime symbol table installed by the process that links a CLIF runtime.
-///
-/// `radix-module` has no crate edge to any `runtime/*` crate, so the binary that
-/// links the runtime registers its table here once at startup; build-time
-/// `praefixum` evaluation reads it for the in-process JIT image. Code and data
-/// behind the addresses must stay alive for as long as an image uses them. The
-/// first installation wins; later calls are ignored.
-#[cfg(feature = "mir-clif")]
-static CLIF_RUNTIME: std::sync::OnceLock<ClifRuntimeTable> = std::sync::OnceLock::new();
-
-/// Register the runtime symbol table for in-process CLIF JIT execution.
-///
-/// Intended for the product binary, which links the runtime; this crate never
-/// links one itself. Nothing is validated, and the first call wins.
-#[cfg(feature = "mir-clif")]
-pub fn install_clif_runtime(table: ClifRuntimeTable) {
-    CLIF_RUNTIME.get_or_init(|| table);
-}
-
-/// The installed runtime symbol table, when the process registered one.
-#[cfg(feature = "mir-clif")]
-#[must_use]
-pub fn installed_clif_runtime() -> Option<&'static ClifRuntimeTable> {
-    CLIF_RUNTIME.get()
-}
+pub use radix_abi::clif_host::{
+    ClifHostOps, ClifRuntimeTable, install_clif_host_ops, install_clif_runtime, installed_clif_host_ops,
+    installed_clif_runtime,
+};
 
 /// Experimental Metal Shading Language source output.
 #[cfg(feature = "mir-metal")]

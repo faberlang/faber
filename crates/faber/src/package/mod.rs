@@ -50,8 +50,13 @@ mod clif_device;
 #[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
 /// Per-case JIT image routing for `faber test`, owned by `clif_device`.
 pub use clif_device::{CaseDeviceSession, run_test_case};
+#[cfg(feature = "mir-clif")]
+mod clif_host;
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 mod clif_jit;
+#[cfg(feature = "mir-clif")]
+/// CLIF runtime registration for build-time `praefixum` evaluation, owned by `clif_host`.
+pub use clif_host::register_clif_runtime;
 #[cfg(all(feature = "mir-clif", feature = "run", feature = "device-runtime"))]
 mod clif_registry;
 #[cfg(feature = "device-runtime")]

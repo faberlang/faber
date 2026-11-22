@@ -52,6 +52,11 @@ postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 radix-hygiene = { path = "../radix-hygiene" }
+# Build-time `praefixum` evaluation runs the lowered MIR on the Cranelift JIT in this process, which
+# needs the runtime's symbols and host calls. This crate never links a `runtime/*` crate, so its
+# tests take them from the product that does; the dev-dependency cycle back to this crate is
+# allowed by Cargo and used only by `mir-clif` tests.
+faber = { path = "../faber", default-features = false, features = ["run", "hir-rust", "hir-faber"] }
 # RP5: moved mir tests build temp package fixtures (`test_temp_dir`).
 tempfile = "3"
 

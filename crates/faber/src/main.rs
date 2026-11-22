@@ -34,8 +34,6 @@ fn main() {
     // The CLIF runtime is linked into this binary; hand its entry points to the compiler so
     // build-time `praefixum` evaluation runs on the Cranelift JIT with the linked runtime.
     #[cfg(feature = "mir-clif")]
-    radix::module::install_clif_runtime(radix::module::ClifRuntimeTable::new(
-        faber_rt_clif::runtime_symbols(),
-    ));
+    faber_cli::package::register_clif_runtime();
     commands::run();
 }

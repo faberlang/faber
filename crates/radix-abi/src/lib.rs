@@ -19,6 +19,10 @@
 //! aliases are raw integers, not validated Rust enums. Tagged nominal identities must come from the
 //! same compiled program as their payloads, not from an unrelated module's definition numbering.
 //!
+//! The one exception to "no state" is [`clif_host`], the process-wide registration a build that
+//! links a CLIF runtime fills so build-time `praefixum` evaluation can run on the Cranelift JIT
+//! without a compiler crate linking `runtime/*`; it stores addresses and never calls them.
+//!
 //! Reading the tables and calling [`diagnostic_symbol_v1`] performs no I/O, allocation, runtime
 //! probing, or diagnostic emission. An unlisted diagnostic pair returns `None` without a fallback.
 //! Host argument checks, traps, and status handling belong to the caller and runtime, not this
@@ -973,6 +977,10 @@ abi_diagnostics! {
     ("vide", "i64", "__faber_rt_v1_diagnostic_vide_i64"),
     ("vide", "d64", "__faber_rt_v1_diagnostic_vide_d64"),
 }
+
+/// Process-wide registration of the CLIF runtime a compiler build links: the JIT import table
+/// and the host calls build-time `praefixum` evaluation makes itself.
+pub mod clif_host;
 
 #[cfg(test)]
 #[path = "lib_test.rs"]

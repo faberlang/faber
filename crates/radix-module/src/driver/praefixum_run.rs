@@ -218,14 +218,11 @@ fn lower_and_run(unit: &AnalyzedModule, span: Span) -> Result<Value, SemanticErr
 
 /// Register this crate's own test runtime before the first in-process evaluation.
 ///
-/// The crate links the runtime for the JIT route, but its unit tests register the table the way a
-/// product binary does, so they exercise the installed-table route rather than the direct
-/// fallback. Non-test builds are a no-op.
+/// The crate has no `runtime/*` edge, so its unit tests take the host from the product crate that
+/// links the runtime and registers it the way a product binary does. Non-test builds are a no-op.
 #[cfg(test)]
 fn install_test_runtime() {
-    if crate::installed_clif_runtime().is_none() {
-        crate::install_clif_runtime(crate::ClifRuntimeTable::new(faber_rt_clif::runtime_symbols()));
-    }
+    faber_cli::package::register_clif_runtime();
 }
 
 #[cfg(not(test))]
@@ -270,14 +267,13 @@ pub fn run_linked_function(
         return Err(unsupported("no lowered body".to_owned()));
     };
     let result_ty = function.return_ty;
-    // A process that links a CLIF runtime registers its table at startup; this crate reaches the
-    // runtime directly for its own tests, so the direct binding remains the fallback in any
-    // process that has not registered one (a test harness, `radix`, corpus-matrix).
+    // The process that links a CLIF runtime registers its symbol table and host operations at
+    // startup; without them the site is refused by name, never run elsewhere.
     install_test_runtime();
-    let runtime = match crate::installed_clif_runtime() {
-        Some(table) => table.symbols(),
-        None => faber_rt_clif::runtime_symbols(),
+    let (Some(runtime), Some(host)) = (crate::installed_clif_runtime(), crate::installed_clif_host_ops()) else {
+        return Err(unsupported("no CLIF runtime registered in this process".to_owned()));
     };
+    let runtime = runtime.symbols();
     let image = radix_mir_clif::emit_jit_value(validated, interner, &runtime, function_id).map_err(|error| {
         if error.shape == radix_mir_clif::NO_VALUE_SHAPE {
             invalid("praefixum_no_result", span)
@@ -293,16 +289,18 @@ pub fn run_linked_function(
     // body, so the child runs the image and the parent classifies how it ended.
     let outcome = super::isolate::run_isolated(PRAEFIXUM_TIME_BUDGET, || {
         // SAFETY: `entry` is the value shim of `image`, which the forked child inherits whole; its
-        // runtime symbols are the table of the runtime linked into this process. `with_run_arena`
-        // installs the root arena the shim requires, and the cell is decoded before that arena is
-        // released.
-        let decoded = unsafe {
-            faber_rt_clif::with_run_arena(Vec::new(), |arena| {
+        // runtime symbols are the table of the runtime linked into this process. The run-scope
+        // wrapper installs the root arena the shim requires, and the cell is decoded before that
+        // arena is released.
+        let mut decoded = None;
+        unsafe {
+            (host.run_with_arena)(Vec::new(), &mut |arena| {
                 let mut cell = [0_i64; 2];
                 let _status = entry(arena, cell.as_mut_ptr());
-                super::value::decode(validated, result_ty, cell[0], cell[1])
-            })
-        };
+                decoded = Some(super::value::decode(validated, result_ty, cell[0], cell[1], host));
+            });
+        }
+        let decoded = decoded.unwrap_or_else(|| Err("the run scope returned without the body".to_owned()));
         let mut wire = Vec::new();
         match decoded.and_then(|value| {
             let mut payload = Vec::new();

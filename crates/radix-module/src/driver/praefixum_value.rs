@@ -33,8 +33,14 @@ use std::rc::Rc;
 ///
 /// Returns the reason (a type with no literal form, a tag the type does not take, or a field the
 /// definition lacks) for the site's unsupported-shape detail.
-pub(super) fn decode(validated: &ValidatedMir<'_>, ty: MirType, tag: i64, bits: i64) -> Result<Value, String> {
-    let reader = Reader { validated, table: validated.validation().types.as_table() };
+pub(super) fn decode(
+    validated: &ValidatedMir<'_>,
+    ty: MirType,
+    tag: i64,
+    bits: i64,
+    host: &crate::ClifHostOps,
+) -> Result<Value, String> {
+    let reader = Reader { validated, table: validated.validation().types.as_table(), host };
     reader.cell(ty.semantic_id(), tag, bits)
 }
 
@@ -42,6 +48,7 @@ pub(super) fn decode(validated: &ValidatedMir<'_>, ty: MirType, tag: i64, bits: 
 struct Reader<'a, 'v> {
     validated: &'a ValidatedMir<'v>,
     table: &'a TypeTable,
+    host: &'a crate::ClifHostOps,
 }
 
 impl Reader<'_, '_> {
@@ -65,7 +72,7 @@ impl Reader<'_, '_> {
         let ty = self.resolve(ty);
         if tag == abi::TAG_OPT {
             // SAFETY: an optional cell's payload is null or a live present-box handle.
-            let present = unsafe { faber_rt_clif::optional_cell(bits as *const faber_rt_clif::Present) };
+            let present = unsafe { (self.host.optional_cell)(bits as *const std::ffi::c_void) };
             let Some((inner_tag, inner_bits)) = present else {
                 return Ok(Value::Nil);
             };
@@ -89,12 +96,14 @@ impl Reader<'_, '_> {
             (Type::Primitive(Primitive::Bivalens), abi::TAG_BOOL) => Ok(Value::Bool(bits != 0)),
             (Type::Primitive(Primitive::Textus), abi::TAG_TEXT) => {
                 // SAFETY: a text cell's payload is a live text handle.
-                Ok(Value::Str(Text::new(unsafe { faber_rt_clif::text_string(bits as *const u8) })))
+                Ok(Value::Str(Text::new(unsafe {
+                    (self.host.text_string)(bits as *const std::ffi::c_void)
+                })))
             }
             (Type::Array(element), abi::TAG_LIST) => {
                 let element = *element;
                 // SAFETY: a list cell's payload is a live list handle.
-                let cells = unsafe { faber_rt_clif::list_cells(bits as *const faber_rt_clif::List) };
+                let cells = unsafe { (self.host.list_cells)(bits as *const std::ffi::c_void) };
                 let values = cells
                     .into_iter()
                     .map(|(tag, bits)| self.cell(element, i64::from(tag), bits))
@@ -104,7 +113,7 @@ impl Reader<'_, '_> {
             (Type::Tuple(parts), abi::TAG_TUPLE) => {
                 let parts = parts.clone();
                 // SAFETY: a tuple cell's payload is a live list handle.
-                let cells = unsafe { faber_rt_clif::list_cells(bits as *const faber_rt_clif::List) };
+                let cells = unsafe { (self.host.list_cells)(bits as *const std::ffi::c_void) };
                 if cells.len() != parts.len() {
                     return Err(self.unsupported(ty, tag));
                 }
@@ -118,7 +127,7 @@ impl Reader<'_, '_> {
             (Type::Map(key_ty, value_ty), abi::TAG_MAP) => {
                 let (key_ty, value_ty) = (*key_ty, *value_ty);
                 // SAFETY: a map cell's payload is a live map handle.
-                let entries = unsafe { faber_rt_clif::map_cells(bits as *const faber_rt_clif::Map) };
+                let entries = unsafe { (self.host.map_cells)(bits as *const std::ffi::c_void) };
                 let mut map: FxHashMap<MapKey, Value> = FxHashMap::default();
                 for (key_tag, key_bits, value_tag, value_bits) in entries {
                     let key = self.cell(key_ty, i64::from(key_tag), key_bits)?;
@@ -138,7 +147,7 @@ impl Reader<'_, '_> {
                     return Err(self.unsupported(ty, tag));
                 };
                 // SAFETY: a struct cell's payload is a live record handle.
-                let cells = unsafe { faber_rt_clif::record_cells(bits as *const faber_rt_clif::Record) };
+                let cells = unsafe { (self.host.record_cells)(bits as *const std::ffi::c_void) };
                 let mut fields: FxHashMap<Symbol, Value> = FxHashMap::default();
                 for (name, field_tag, field_bits) in cells {
                     let Some((symbol, field_ty)) = declared
