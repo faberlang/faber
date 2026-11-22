@@ -1,0 +1,112 @@
+//! A module-scope static size may end a ranged-policy range.
+//!
+//! `const size N = 8` is pre-scanned to a natural literal before signatures and
+//! bodies lower, so an end naming it resolves to that snapshot and enters the
+//! ordinary concrete ranged path. A `let size` witness and every other value
+//! name have no compile-time value there and stay refused as non-constant.
+
+use crate::PassConfig;
+use crate::locale::LocalePack;
+use crate::test_support::{AnalyzedFixture, analyze_source_with_config, entry_local_tys};
+use radix_target::Target;
+use radix_types::{IntPolicy, NumericWidth, Type};
+
+fn analyze_en(source: &str) -> AnalyzedFixture {
+    let mut config = PassConfig::for_target(Target::HirRust);
+    config.locale_pack = Some(
+        LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("installed English locale pack"),
+    );
+    analyze_source_with_config(source, config)
+}
+
+#[test]
+fn static_size_ends_lower_to_their_snapshot_for_every_policy() {
+    let fixture = analyze_en(
+        "const size ROWS = 8\n\nmain {\n    let trapping<i32, 0 ‥ ROWS> row ← 3\n    let wrapping<u32, 0 ‥ ROWS> step ← 2\n    let saturating<u32, 1 … ROWS> band ← 4\n    let saturating<u32, 1 … ROWS - 1> interior ← 5\n    print row\n    print step\n    print band\n    print interior\n}\n",
+    );
+    assert!(
+        fixture.is_ok(),
+        "a static size end must check: {:?}",
+        fixture.diagnostics
+    );
+    let parts: Vec<_> = entry_local_tys(&fixture)
+        .into_iter()
+        .map(|ty| match fixture.result.types.get(ty) {
+            Type::RangedInt {
+                policy,
+                width,
+                lo,
+                hi,
+                ..
+            } => (*policy, *width, *lo, *hi),
+            other => panic!("expected a ranged integer, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            (IntPolicy::Trapping, NumericWidth::I32, 0, 7),
+            (IntPolicy::Wrapping, NumericWidth::U32, 0, 7),
+            (IntPolicy::Saturating, NumericWidth::U32, 1, 8),
+            (IntPolicy::Saturating, NumericWidth::U32, 1, 7),
+        ]
+    );
+}
+
+#[test]
+fn value_name_and_runtime_witness_ends_stay_refused() {
+    for source in [
+        "fn bound(int n) → void {\n    let saturating<u32, 0 ‥ n> x ← 1\n    print x\n}\n\nmain {\n    bound(8)\n}\n",
+        "main {\n    let size N ← 8\n    let trapping<i32, 0 ‥ N> x ← 1\n    print x\n}\n",
+    ] {
+        let fixture = analyze_en(source);
+        assert!(
+            fixture
+                .diagnostics
+                .iter()
+                .any(|diag| diag.issue() == Some("ranged_policy_bound_not_constant")),
+            "a non-static end must stay refused: {:?}",
+            fixture.diagnostics
+        );
+    }
+}
+
+#[test]
+fn module_static_size_shadowed_by_a_local_or_generic_stays_refused() {
+    for source in [
+        // An ordinary parameter shadows the module static.
+        "const size ROWS = 8\n\nfn bound(int ROWS) → void {\n    let trapping<i32, 0 ‥ ROWS> x ← 1\n    print x\n}\n\nmain {\n    bound(3)\n}\n",
+        // A run-time size witness shadows it.
+        "const size ROWS = 8\n\nmain {\n    let int n ← 3\n    let size ROWS ← n\n    let trapping<i32, 0 ‥ ROWS> x ← 1\n    print x\n}\n",
+        // A generic size parameter shadows it.
+        "const size ROWS = 8\n\nfn bound<size ROWS>(trapping<i32, 0 ‥ ROWS> row) → void {\n    print row\n}\n\nmain {\n    bound(3)\n}\n",
+    ] {
+        let fixture = analyze_en(source);
+        assert!(
+            fixture
+                .diagnostics
+                .iter()
+                .any(|diag| diag.issue() == Some("ranged_policy_bound_not_constant")),
+            "a shadowing binding must not resolve to the module static: {:?}",
+            fixture.diagnostics
+        );
+    }
+}
+
+#[test]
+fn alias_body_size_end_is_still_refused() {
+    // An alias body lowers in the resolve pass, which has no static-size
+    // snapshot, so only a type written at its use site admits a size end today.
+    let fixture = analyze_en(
+        "const size ROWS = 8\n\ntype Row = trapping<i32, 0 ‥ ROWS>\n\nmain {\n    let Row x ← 3\n    print x\n}\n",
+    );
+    assert!(
+        fixture
+            .diagnostics
+            .iter()
+            .any(|diag| diag.issue() == Some("ranged_policy_bound_not_constant")),
+        "alias bodies are not resolved against module static sizes: {:?}",
+        fixture.diagnostics
+    );
+}

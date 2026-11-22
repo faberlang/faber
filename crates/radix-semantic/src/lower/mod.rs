@@ -1643,6 +1643,9 @@ mod empty_suite_test;
 #[path = "generic_alias_test.rs"]
 mod generic_alias_test;
 #[cfg(test)]
+#[path = "ranged_size_bound_test.rs"]
+mod ranged_size_bound_test;
+#[cfg(test)]
 #[path = "regex_literal_test.rs"]
 mod regex_literal_test;
 #[cfg(test)]

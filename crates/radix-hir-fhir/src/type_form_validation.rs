@@ -1435,8 +1435,8 @@ fn named_witness(
 
 /// Decode a literal `i128` endpoint or signed infinity without resolving names.
 ///
-/// Named endpoints and unparseable/out-of-range literals return `None`; callers
-/// reject those as nonconstant presentation ranges.
+/// Named endpoints and unparseable/out-of-range literals return `None`; a named
+/// endpoint is admitted by `validate_policy_range` through its symbol instead.
 fn range_endpoint(
     bound: &radix_hir::HirRangeBound,
 ) -> Option<radix_types::numeric_width::RangeEnd> {
@@ -1455,11 +1455,14 @@ fn range_endpoint(
     }
 }
 
-/// Compare one constant authored integer range with the witness's resolved bounds.
+/// Compare one authored integer range with the witness's resolved bounds.
 ///
-/// Named bounds have their symbols checked but are still refused as nonconstant.
-/// Unbounded numerics require both infinities; fixed-width carriers use the shared
-/// range resolver, preserving its inclusive/exclusive endpoint interpretation.
+/// A named or affine endpoint names a size witness, whose snapshot the lowering
+/// already resolved into the semantic range; here only its symbol is checked, and
+/// the resolved type stands as the record of that resolution. Literal ranges must
+/// reproduce the resolved bounds. Unbounded numerics require both infinities;
+/// fixed-width carriers use the shared range resolver, preserving its
+/// inclusive/exclusive endpoint interpretation.
 fn validate_policy_range(
     form: &radix_hir::HirTypeForm,
     ty: &radix_types::Type,
@@ -1469,12 +1472,19 @@ fn validate_policy_range(
     let [radix_hir::HirTypeFormArg::Range(range)] = form.args.as_slice() else {
         return Err(type_presentation_issue("policy_range_arity", site));
     };
+    let mut sized_end = false;
     for bound in [&range.lo, &range.hi] {
         if let radix_hir::HirRangeBound::Name { name, .. }
         | radix_hir::HirRangeBound::Affine { name, .. } = bound
         {
             check_symbol(*name)?;
+            sized_end = true;
         }
+    }
+    // A size-ended range was resolved against its witness while lowering, which
+    // owns the width and emptiness checks; the interned range carries the result.
+    if sized_end {
+        return Ok(());
     }
     let (Some(lo), Some(hi)) = (range_endpoint(&range.lo), range_endpoint(&range.hi)) else {
         return Err(type_presentation_issue("policy_range_not_constant", site));

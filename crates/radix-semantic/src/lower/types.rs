@@ -1467,7 +1467,12 @@ impl Lowerer<'_> {
 
     /// Lower one sized word wrapper (`modulus`/`saturatus`/`exactus`) and
     /// report its first width-lowering issue, if any. A range after the width
-    /// (`saturating<u32, 0‥8>`) takes the ranged path.
+    /// (`saturating<u32, 0‥8>`) takes the ranged path, and a range end may name
+    /// a module-scope static size (`const size N = 8`), which resolves to that
+    /// declaration's natural literal. A local or generic binding of the same
+    /// name shadows that declaration, and a size parameter, a `let size`
+    /// witness, and every other value name have no compile-time value here and
+    /// stay refused as non-constant.
     fn lower_word_type(
         &mut self,
         params: &[GenericArgExpr],
@@ -1477,11 +1482,29 @@ impl Lowerer<'_> {
         // The ranged path needs the original syntax, including endpoint inclusivity. Converting
         // to a type-only list first would reject the range before its policy can be checked.
         let mut ranged_issue = None;
-        if let Some(ty) = crate::numeric_width::lower_ranged_word(
+        let static_sizes = &self.module_static_sizes;
+        let local_scopes = &self.local_scopes;
+        let type_param_scopes = &self.type_param_scopes;
+        if let Some(ty) = crate::numeric_width::lower_ranged_word_with_sizes(
             policy,
             params,
             self.interner,
             self.types,
+            &mut |ident| {
+                let shadowed = type_param_scopes
+                    .iter()
+                    .rev()
+                    .any(|layer| layer.contains_key(&ident.name))
+                    || local_scopes
+                        .iter()
+                        .rev()
+                        .any(|scope| scope.contains_key(&ident.name));
+                if shadowed {
+                    None
+                } else {
+                    static_sizes.get(&ident.name).copied()
+                }
+            },
             &mut |issue| {
                 ranged_issue.get_or_insert(issue);
             },
