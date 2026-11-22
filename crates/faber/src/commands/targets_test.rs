@@ -252,8 +252,8 @@ fn rendered_table_contains_capability_rows_under_full_build() {
     );
     assert!(
         table.lines().any(|line| line.starts_with("clif ")
-            && line.contains("leaves=fs,stdio,process,clock,tcp,http,websocket ")),
-        "clif must declare exactly the fs, stdio, process, clock, tcp, http and websocket leaves it lowers:\n{table}"
+            && line.contains("leaves=fs,stdio,process,clock,entropy,tcp,http,websocket,machine")),
+        "clif must declare every native effect leaf it lowers:\n{table}"
     );
     // Capability truth under the full-targets build: device-runtime is
     // compiled, so it reports its row.

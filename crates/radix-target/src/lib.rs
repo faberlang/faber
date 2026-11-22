@@ -660,9 +660,11 @@ impl Target {
                 Leaf::Stdio,
                 Leaf::Process,
                 Leaf::Clock,
+                Leaf::Entropy,
                 Leaf::Tcp,
                 Leaf::Http,
                 Leaf::Websocket,
+                Leaf::Machine,
             ],
             Target::HirSwift
             | Target::HirPython
