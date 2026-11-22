@@ -4,6 +4,6 @@ mixed_pair_identifiers = 136
 mixed_pair_identifiers_public_floor = 110
 # The LLVM runtime carries the byte-identical Magnus twin, including its pre-existing `signum`
 # declaration; that adds one rowless-Latin identifier to the repository-wide Rust scan.
-rowless_latin_identifiers = 256
+rowless_latin_identifiers = 255
 rowless_latin_identifiers_public_floor = 218
 en_message_strings = 143

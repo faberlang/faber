@@ -1,0 +1,42 @@
++++ toml
+term = "bits"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "conversio_expr", "expression", "literal", "nota_stmt"]
+category = "bits"
+canonical = false
+summary = "A list<b8> never widens to list<int>: the bulk bits conversion keeps the element width."
+syntax = "raw ↦ list<int> — rejected"
+related = ["bits", "↦", "list<b8>"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM016:bits_conversion_width_mismatch"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# bits — A list<b8> never widens to list<int>.
+# =============================================================================
+#
+# What this teaches:
+#   • a list of raw bits converts only to its same-width numeric element
+#     (`list<b8> ↦ list<u8>`), never to a wider one
+#   • `list<b8> ↦ list<int>` is refused by name, not widened
+#
+# Common mistakes:
+#   • expecting the ordinary list-widening rule to apply — a `b8` is not a
+#     number, so the element does not widen
+#
+# See also: bits-bulk, bits-via-required
+# =============================================================================
+
+# bits reject case — expected compile failure
+#
+# This exemplum intentionally fails to compile.
+
+main {
+    let list<b8> raw ← |01 02|
+    let list<int> wide ← raw ↦ list<int>
+    print wide
+}

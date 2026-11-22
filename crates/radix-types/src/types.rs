@@ -454,16 +454,9 @@ impl TypeTable {
         if let Some(&cached) = self.find_equal_memo.borrow().get(candidate) {
             return Some(cached);
         }
-        // `octeti ≡ lista<octetus>` is type identity, but the two keep
-        // distinct carriers: the scan never answers a `lista` probe with the
-        // byte buffer row, or the reverse.
         let found = self.types.iter().enumerate().find_map(|(index, existing)| {
-            let carrier_split = matches!(
-                (existing, candidate),
-                (Type::Primitive(Primitive::Octeti), Type::Array(_))
-                    | (Type::Array(_), Type::Primitive(Primitive::Octeti))
-            );
-            (!carrier_split && self.type_equal(existing, candidate)).then_some(TypeId(index as u32))
+            self.type_equal(existing, candidate)
+                .then_some(TypeId(index as u32))
         });
         if let Some(id) = found {
             self.find_equal_memo
@@ -1159,7 +1152,7 @@ impl TypeTable {
         self.intern(Type::BoundedAscii { capacity })
     }
 
-    /// Allocate an `octeti<N>` bounded byte buffer.
+    /// Allocate a `lista<b8, magnitudo N>` bounded byte buffer.
     pub fn bounded_octeti(&mut self, capacity: IndexId) -> TypeId {
         self.intern(Type::BoundedOcteti { capacity })
     }
@@ -1543,14 +1536,6 @@ impl TypeTable {
         }
         match (a, b) {
             (Type::Primitive(pa), Type::Primitive(pb)) => pa == pb,
-            // `octeti` is exactly `lista<octetus>` (`octetus ≡ numerus<u8>`)
-            // for type identity — one type with a byte-buffer runtime
-            // representation, not two mutually assignable ones.
-            (Type::Primitive(Primitive::Octeti), Type::Array(inner))
-            | (Type::Array(inner), Type::Primitive(Primitive::Octeti)) => matches!(
-                self.get(*inner),
-                Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8)
-            ),
             (Type::SizedNumeric(pa, aw), Type::SizedNumeric(pb, bw)) => pa == pb && aw == bw,
             (Type::Bits(aw), Type::Bits(bw)) => aw == bw,
             (Type::ModularWord(aw), Type::ModularWord(bw))
@@ -2040,8 +2025,7 @@ impl TypeTable {
                 Type::Primitive(Primitive::Valor),
             ) => true,
             (Type::Array(_) | Type::Map(_, _), Type::Primitive(Primitive::Valor)) => true,
-            // bytes is semantic sugar for `lista<numerus<u8>>` and `lista<T>` widens to
-            // value, so bytes widens to value too.
+            // The internal byte-buffer carrier widens to `valor` like any list.
             (Type::Primitive(Primitive::Octeti), Type::Primitive(Primitive::Valor)) => true,
 
             // Structural assignability: type-argument positions are invariant
@@ -2289,7 +2273,7 @@ pub enum Type {
         capacity: IndexId,
     },
 
-    /// `octeti<N>` bounded byte buffer. Distinct from [`Primitive::Octeti`].
+    /// `lista<b8, magnitudo N>` bounded byte buffer. Distinct from [`Primitive::Octeti`].
     BoundedOcteti {
         capacity: IndexId,
     },

@@ -1,0 +1,39 @@
++++ toml
+term = "octetus"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "expression", "literal", "nota_stmt"]
+category = "bits"
+canonical = false
+summary = "`octetus` is retired with no alias, so using it as a type is an ordinary unknown type."
+syntax = "let octetus b ← 1 — rejected; write `b8` for raw bits or `u8` for a number"
+related = ["b8", "list<b8>"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM002:unknown_type"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# octetus — retired with no alias
+# =============================================================================
+#
+# What this teaches:
+#   • `octetus` is not a type word: raw bits are `b8` and an eight-bit number
+#     is `u8`
+#   • A use in a type position is an ordinary unknown type
+#     (`SEM002:unknown_type`), not a compatibility alias
+#
+# Common mistakes:
+#   • Writing `octetus` and expecting an eight-bit number — write `u8`
+#
+# See also: b8, list<b8>
+# =============================================================================
+
+# octetus retired — expected compile failure
+
+main {
+    let octetus b ← 1
+    print b
+}

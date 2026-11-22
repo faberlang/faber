@@ -3202,7 +3202,7 @@ contains exactly one `expression` between brackets.
 For a `lista<b8>` byte string, bracket indexing is a byte or an exclusive window:
 
 ```fab
-# One byte → u8. O(1). Traps on out-of-bounds.
+# One byte → b8. O(1). Traps on out-of-bounds.
 buf[i]
 # Exclusive window → lista<b8>. Fully in bounds or fail (no short slice, no pad).
 buf[lo ‥ hi]

@@ -784,41 +784,22 @@ fn nullable_inner_null_is_not_a_nullable_carrier() {
 }
 
 #[test]
-fn bytes_unifies_bidirectionally_with_list_integer_u8() {
-    // WHY: `octeti` is semantic sugar for `lista<numerus<u8>>`. Both directions
-    // must be assignable so bytes carries every `lista` method and either slot
-    // accepts the other. See `docs/factory/octeti-unify-lista/goal.md`, DEFER-029.
+fn bytes_carrier_does_not_unify_with_list_u8() {
+    // The internal byte-buffer carrier has no source spelling. A byte list is
+    // `lista<b8>`, and it crosses to a numeric list only through explicit `↦`.
     let mut types = TypeTable::new();
     let bytes = types.primitive(Primitive::Octeti);
     let u8 = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
     let lista_u8 = types.array(u8);
 
-    assert!(
-        types.is_assignable(bytes, lista_u8),
-        "octeti should widen to lista<u8>"
-    );
-    assert!(
-        types.is_assignable(lista_u8, bytes),
-        "lista<u8> should narrow to octeti"
-    );
-}
-
-/// D10.4 (L2-10): `octeti` is exactly `lista<octetus>` — type identity, not
-/// mutual assignability — while interning keeps the two carriers distinct.
-#[test]
-fn bytes_is_identical_to_list_bytes() {
-    let mut types = TypeTable::new();
-    let bytes = types.primitive(Primitive::Octeti);
-    let u8 = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
-    let lista_u8 = types.array(u8);
-
-    assert!(types.equals(bytes, lista_u8));
-    assert!(types.equals(lista_u8, bytes));
-    assert_ne!(bytes, lista_u8, "interning keeps the byte-buffer carrier");
+    assert!(!types.is_assignable(bytes, lista_u8));
+    assert!(!types.is_assignable(lista_u8, bytes));
+    assert!(!types.equals(bytes, lista_u8));
+    assert!(!types.equals(lista_u8, bytes));
     assert_eq!(
         types.find_equal(&Type::Array(u8)),
         Some(lista_u8),
-        "find_equal never answers a lista probe with the byte buffer row"
+        "a lista probe resolves to the interned lista"
     );
 }
 
@@ -1325,8 +1306,8 @@ fn f003_alias_wrapped_integer_to_float_not_assignable() {
 }
 
 #[test]
-fn f003_alias_wrapped_bytes_list_unify_still_works() {
-    // Alias-wrapped bytes and list<integer<u8>> must still unify bidirectionally.
+fn f003_alias_wrapped_bytes_carrier_does_not_unify_with_list_u8() {
+    // Aliases do not resurrect the retired byte-buffer bridge.
     let mut types = TypeTable::new();
     let bytes = types.primitive(Primitive::Octeti);
     let u8_id = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
@@ -1334,14 +1315,8 @@ fn f003_alias_wrapped_bytes_list_unify_still_works() {
     let alias_octeti = types.intern(Type::Alias(DefId(5), bytes));
     let alias_lista_u8 = types.intern(Type::Alias(DefId(6), lista_u8));
 
-    assert!(
-        types.is_assignable(alias_octeti, alias_lista_u8),
-        "F-003: alias-wrapped octeti must widen to alias-wrapped lista<u8>"
-    );
-    assert!(
-        types.is_assignable(alias_lista_u8, alias_octeti),
-        "F-003: alias-wrapped lista<u8> must narrow to alias-wrapped octeti"
-    );
+    assert!(!types.is_assignable(alias_octeti, alias_lista_u8));
+    assert!(!types.is_assignable(alias_lista_u8, alias_octeti));
 }
 
 #[test]

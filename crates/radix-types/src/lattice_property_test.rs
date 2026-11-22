@@ -61,7 +61,6 @@ fn build_comprehensive_table() -> (TypeTable, Vec<TypeId>) {
     let fractus = t.primitive(Primitive::Fractus);
     let bivalens = t.primitive(Primitive::Bivalens);
     let nihil = t.primitive(Primitive::Nihil);
-    let octeti = t.primitive(Primitive::Octeti);
     let _ignotum = t.primitive(Primitive::Ignotum);
     let _valor = t.primitive(Primitive::Valor);
     let _instans = t.primitive(Primitive::Instans);
@@ -95,7 +94,6 @@ fn build_comprehensive_table() -> (TypeTable, Vec<TypeId>) {
     // ── Core compound types (primitive-wrapped) ──────────────────────────
     ids.push(t.array(textus));
     ids.push(t.array(numerus));
-    ids.push(t.array(octeti));
     ids.push(t.map(textus, numerus));
     ids.push(t.set(fractus));
     ids.push(t.option(textus));
@@ -103,12 +101,6 @@ fn build_comprehensive_table() -> (TypeTable, Vec<TypeId>) {
     ids.push(t.cursor(textus));
     ids.push(t.reference(SemanticMutability::Immutable, numerus));
     ids.push(t.reference(SemanticMutability::Mutable, numerus));
-
-    // ── bytes <-> Array<u8> bridge ──────────────────────────────────────
-    let u8_id = t.sized_numeric(Primitive::Numerus, NumericWidth::U8);
-    ids.push(u8_id);
-    let lista_u8 = t.array(u8_id);
-    ids.push(lista_u8);
 
     // ── Indexed types ────────────────────────────────────────────────────
     let lit2 = t.intern_index(IndexExpr::Literal(2));
@@ -185,14 +177,10 @@ fn reflexivity_holds_for_all_types() {
 
 // ── Transitivity (pure lattice) ─────────────────────────────────────────────
 //
-// Subtype transitivity is checked over proper subtype edges only. Two edge
-// classes of `is_assignable` are deliberate non-subtype edges and are
-// classified explicitly (never skipped by a blanket filter):
+// Subtype transitivity is checked over proper subtype edges only. One edge
+// class of `is_assignable` is a deliberate non-subtype edge and is classified
+// explicitly (never skipped by a blanket filter):
 //
-// - `OctetiBridge`: `octeti` and exactly `lista<numerus<u8>>` are mutually
-//   assignable through D10.4 identity (`equals`), but the identity does not
-//   compose with element widening: `octeti` is NOT assignable to
-//   `lista<numerus>` (pinned by `octeti_u8_lista_bridge_is_outside_subtype_transitivity`).
 // - `OptionUnbox`: `Option(T)` -> `T` is a bare-assign unwrapping coercion.
 //   Combined with `nihil` -> `Option(T)` it would falsely imply `nihil` -> `T`
 //   (pinned by `option_unboxing_does_not_leak_nihil_into_concrete`).
@@ -203,16 +191,12 @@ const DEFAULT_LATTICE_SEED: u64 = 0x7426_fc87_a11c_e5ed;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CoercionEdge {
-    OctetiBridge,
     OptionUnbox,
 }
 
 /// Classify an assignable edge as a non-subtype coercion, or `None` when it
 /// is a proper subtype edge.
 fn coercion_edge(table: &TypeTable, from: TypeId, to: TypeId) -> Option<CoercionEdge> {
-    if is_bytes_u8_list_bridge(table, from, to) {
-        return Some(CoercionEdge::OctetiBridge);
-    }
     let unboxes = matches!(table.get(from), Type::Option(_))
         && !matches!(
             table.get(to),
@@ -297,32 +281,6 @@ fn transitivity_holds_exhaustively_over_comprehensive_table() {
 
     let violations = transitivity_violations(&table, triples.into_iter());
     assert_no_violations(&table, &violations, "exhaustive");
-}
-
-fn is_bytes_u8_list_bridge(table: &TypeTable, from: TypeId, to: TypeId) -> bool {
-    let is_octeti = |id| matches!(table.get(id), Type::Primitive(Primitive::Octeti));
-    let is_u8_lista = |id| {
-        matches!(table.get(id), Type::Array(inner)
-            if matches!(table.get(*inner), Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8)))
-    };
-
-    (is_octeti(from) && is_u8_lista(to)) || (is_u8_lista(from) && is_octeti(to))
-}
-
-#[test]
-fn bytes_u8_list_bridge_is_outside_subtype_transitivity() {
-    let mut table = TypeTable::new();
-    let octeti = table.primitive(Primitive::Octeti);
-    let u8_type = table.sized_numeric(Primitive::Numerus, NumericWidth::U8);
-    let lista_u8 = table.array(u8_type);
-    let numerus = table.primitive(Primitive::Numerus);
-    let lista_numerus = table.array(numerus);
-
-    assert!(table.is_assignable(octeti, lista_u8));
-    // Type arguments are invariant (ruling 21 row 25): `lista<u8>` is not a
-    // `lista<numerus>`, so the bridge cannot chain into a wider element.
-    assert!(!table.is_assignable(lista_u8, lista_numerus));
-    assert!(!table.is_assignable(octeti, lista_numerus));
 }
 
 // ── Option coercion edges (non-lattice, must not falsely imply transitivity) ─

@@ -372,23 +372,16 @@ fn nullable_inner_resolves_option_union_and_alias() {
 }
 
 #[test]
-fn bytes_unifies_bidirectionally_with_list_integer_u8() {
-    // WHY: `octeti` is semantic sugar for `lista<numerus<u8>>`. Both directions
-    // must be assignable so bytes carries every `lista` method and either slot
-    // accepts the other. See `docs/factory/octeti-unify-lista/goal.md`, DEFER-029.
+fn bytes_carrier_does_not_unify_with_list_integer_u8() {
+    // The internal byte-buffer carrier has no source spelling. A byte list is
+    // `lista<b8>`, and it crosses to a numeric list only through explicit `↦`.
     let mut types = TypeTable::new();
     let bytes = types.primitive(Primitive::Octeti);
     let u8 = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
     let list_u8 = types.array(u8);
 
-    assert!(
-        types.is_assignable(bytes, list_u8),
-        "octeti should widen to lista<u8>"
-    );
-    assert!(
-        types.is_assignable(list_u8, bytes),
-        "lista<u8> should narrow to octeti"
-    );
+    assert!(!types.is_assignable(bytes, list_u8));
+    assert!(!types.is_assignable(list_u8, bytes));
 }
 
 #[test]
