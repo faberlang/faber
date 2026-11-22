@@ -1,0 +1,20 @@
+# Canonical module: norma:kernel.
+
+# kernel.fab — the default-tier kernel tolerance for self-checking corpus cases.
+#
+# The definition is `radix_kir::KERNEL_ATOL` / `radix_kir::KERNEL_RTOL`; this
+# module is the source spelling a Faber case imports. A `radix-kir` test reads
+# this file and fails when either constant drifts from the exported one.
+#
+# A kernel result `got` is within the tolerance of `want` when
+# `|got - want| <= ATOL + RTOL * |want|`. A case with its own derived envelope
+# (a reduction bound, a bf16 store, a large summation) must state that reason;
+# it is not this tolerance.
+
+# Why: the absolute floor of the default-tier kernel tolerance.
+@ public
+const f64 ATOL = 0.000001
+
+# Why: the relative term of the default-tier kernel tolerance.
+@ public
+const f64 RTOL = 0.000001
