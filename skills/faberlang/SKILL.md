@@ -175,7 +175,7 @@ execution. Those belong to `faber`.
   checked byte for byte by `./scripta/check-compat-json-freshness` (it runs
   `crates/radix/examples/compat_measure.rs`). The other columns need backends built
   only in the private development repository; their JSON is committed here from
-  that measurement and the checker skips them. `corpus/measurement/README.md` has
+  that measurement and the checker skips them. `corpus/reference/measurement/README.md` has
   the table.
 - Locale packs are `locale/<id>/pack.toml` for `ar`, `en`, `hi`, `la`, `th-TH`,
   `vi`, `zh-Hans`, `zh-Hant`. `en` and `la` change together in one change; the
