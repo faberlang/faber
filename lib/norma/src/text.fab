@@ -107,11 +107,9 @@ fn is_palindrome(string s) → bool {
 @ public
 fn chars(string s) → list<string> {
     mut list<string> out ← []
-    mut int i ← 0
 
-    while i ≺ s.length() {
-        out.append(s.slice(i, i + 1) ⊥ "")
-        i ← i + 1
+    for range 0 ‥ s.length() let i {
+        out.append(s.slice(i, i + 1))
     }
 
     return out
@@ -125,16 +123,13 @@ fn chars(string s) → list<string> {
 @ public
 fn keep_if(string s, (string) → bool pred) → string {
     mut list<string> kept ← []
-    mut int i ← 0
 
-    while i ≺ s.length() {
-        let string c ← s.slice(i, i + 1) ⊥ ""
+    for range 0 ‥ s.length() let i {
+        let string c ← s.slice(i, i + 1)
 
         if pred(c) {
             kept.append(c)
         }
-
-        i ← i + 1
     }
 
     return join(kept, "")
@@ -149,12 +144,11 @@ fn keep_if(string s, (string) → bool pred) → string {
 @ public
 fn keep_between(string s, string lower optional, string upper optional) → string {
     mut list<string> kept ← []
-    mut int i ← 0
 
     # Start optimistic for each scalar and rule it out only when a present
     # bound excludes it.
-    while i ≺ s.length() {
-        let string c ← s.slice(i, i + 1) ⊥ ""
+    for range 0 ‥ s.length() let i {
+        let string c ← s.slice(i, i + 1)
         mut bool keep ← true
 
         if lower not is none and c ≺ lower {
@@ -168,8 +162,6 @@ fn keep_between(string s, string lower optional, string upper optional) → stri
         if keep {
             kept.append(c)
         }
-
-        i ← i + 1
     }
 
     return join(kept, "")
@@ -183,16 +175,13 @@ fn keep_between(string s, string lower optional, string upper optional) → stri
 @ public
 fn drop_if(string s, (string) → bool pred) → string {
     mut list<string> kept ← []
-    mut int i ← 0
 
-    while i ≺ s.length() {
-        let string c ← s.slice(i, i + 1) ⊥ ""
+    for range 0 ‥ s.length() let i {
+        let string c ← s.slice(i, i + 1)
 
         if pred(c) ≡ false {
             kept.append(c)
         }
-
-        i ← i + 1
     }
 
     return join(kept, "")
@@ -207,12 +196,11 @@ fn drop_if(string s, (string) → bool pred) → string {
 @ public
 fn drop_between(string s, string lower optional, string upper optional) → string {
     mut list<string> kept ← []
-    mut int i ← 0
 
     # Start with each scalar inside the purged interval; present bounds can
     # prove it lies outside and should be kept.
-    while i ≺ s.length() {
-        let string c ← s.slice(i, i + 1) ⊥ ""
+    for range 0 ‥ s.length() let i {
+        let string c ← s.slice(i, i + 1)
         mut bool drop ← true
 
         if lower not is none and c ≺ lower {
@@ -226,8 +214,6 @@ fn drop_between(string s, string lower optional, string upper optional) → stri
         if drop ≡ false {
             kept.append(c)
         }
-
-        i ← i + 1
     }
 
     return join(kept, "")
@@ -368,10 +354,9 @@ fn split_frontmatter(string document, string delimiter) → list<string> ⇥ str
 fn collapse_spaces(string s) → string {
     mut string out ← ""
     mut bool in_space ← false
-    mut int i ← 0
 
-    while i ≺ s.length() {
-        let string c ← s.slice(i, i + 1) ⊥ ""
+    for range 0 ‥ s.length() let i {
+        let string c ← s.slice(i, i + 1)
 
         if c ≡ " " {
             if not in_space {
@@ -383,8 +368,6 @@ fn collapse_spaces(string s) → string {
             out ← out + c
             in_space ← false
         }
-
-        i ← i + 1
     }
 
     return out

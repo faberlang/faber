@@ -176,9 +176,7 @@ fn insert<K>(mut list<K> index, K key) → void {
 # Remove a key from the sorted index.
 @ private
 fn remove<K>(mut list<K> index, K key) → void {
-    mut int i ← 0
-
-    while i ≺ index.length() {
+    for range 0 ‥ index.length() let i {
         let K ∪ none extans ← index.get(i)
 
         if extans not is none {
@@ -187,8 +185,6 @@ fn remove<K>(mut list<K> index, K key) → void {
                 return
             }
         }
-
-        i ← i + 1
     }
 }
 

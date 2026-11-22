@@ -373,11 +373,9 @@ fn body_text(value raw) → string {
 
 fn ascii_lower(string s) → string {
     mut string out ← ""
-    mut int i ← 0
 
-    while i ≺ s.length() {
-        out ← out + lower_char(s.slice(i, i + 1) ⊥ "")
-        i ← i + 1
+    for range 0 ‥ s.length() let i {
+        out ← out + lower_char(s.slice(i, i + 1))
     }
 
     return out

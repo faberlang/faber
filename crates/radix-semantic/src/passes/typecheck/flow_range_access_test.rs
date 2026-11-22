@@ -355,4 +355,27 @@ fn a_provably_out_of_range_slice_keeps_the_handler() {
     ));
 }
 
+// ── the stem walk over a text ──────────────────────────────────────────────
+
+#[test]
+fn the_stem_walk_over_a_text_proves_the_unit_slice_before_a_store() {
+    accepted(
+        "functio f(textus s) → textus {\n\
+         varia textus out ← \"\"\n\
+         itera ab 0‥s.longitudo() sit i {\n\
+             out ← out + s.sectio(i, i + 1)\n\
+         }\n\
+         redde out\n\
+         }",
+    );
+}
+
+#[test]
+fn a_while_walk_with_only_the_upper_bound_keeps_the_handler() {
+    rejected(&int_fn(
+        "textus s",
+        "    varia numerus i ← 0\n    dum i ≺ s.longitudo() {\n        n ← n + s.sectio(i, i + 1).longitudo()\n        i ← i + 1\n    }",
+    ));
+}
+
 // ── the map read is unchanged ─────────────────────────────────────────────

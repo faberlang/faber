@@ -203,13 +203,11 @@ fn try_decode_base64(string data) → list<b8> ∪ none {
 @ public
 fn hex(list<b8> data) → string {
     mut string out ← ""
-    mut int i ← 0
 
-    while i ≺ data.length() {
+    for range 0 ‥ data.length() let i {
         let int b ← byte_at(data, i)
         out ← out + hex_digit(b / 16)
         out ← out + hex_digit(b % 16)
-        i ← i + 1
     }
 
     return out
@@ -263,12 +261,10 @@ fn is_unreserved(string c) → bool {
 @ private
 fn percent_encode_bytes(list<b8> raw) → string {
     mut string out ← ""
-    mut int i ← 0
 
-    while i ≺ raw.length() {
+    for range 0 ‥ raw.length() let i {
         let int b ← byte_at(raw, i)
         out ← out + "%§§"(hex_digit_upper(b / 16), hex_digit_upper(b % 16))
-        i ← i + 1
     }
 
     return out
@@ -277,10 +273,9 @@ fn percent_encode_bytes(list<b8> raw) → string {
 @ private
 fn encode_form(string data, bool plus_space) → string {
     mut string out ← ""
-    mut int i ← 0
 
-    while i ≺ data.length() {
-        let string c ← data.slice(i, i + 1) ⊥ ""
+    for range 0 ‥ data.length() let i {
+        let string c ← data.slice(i, i + 1)
 
         if plus_space and c ≡ " " {
             out ← out + "+"
@@ -291,8 +286,6 @@ fn encode_form(string data, bool plus_space) → string {
         else {
             out ← out + percent_encode_bytes(c ↦ list<b8>)
         }
-
-        i ← i + 1
     }
 
     return out

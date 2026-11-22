@@ -34,14 +34,10 @@ fn from_target(string method, string target, headers.Headers headers, string bod
 }
 
 fn target_path(string target) → string {
-    mut int i ← 0
+    for range 0 ‥ target.length() let i {
+        let string c ← target.slice(i, i + 1)
 
-    while i ≺ target.length() {
-        let string c ← target.slice(i, i + 1) ⊥ ""
-
-        if c ≡ "?" or c ≡ "#" then return target.slice(0, i) ⊥ ""
-
-        i ← i + 1
+        if c ≡ "?" or c ≡ "#" then return target.slice(0, i)
     }
 
     return target

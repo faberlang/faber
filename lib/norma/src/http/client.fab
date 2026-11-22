@@ -582,12 +582,8 @@ fn host_of(string hostport) → string {
         return ""
     }
 
-    mut int i ← 0
-
-    while i ≺ hostport.length() {
-        if (hostport.slice(i, i + 1) ⊥ "") ≡ ":" then return hostport.slice(0, i) ⊥ ""
-
-        i ← i + 1
+    for range 0 ‥ hostport.length() let i {
+        if (hostport.slice(i, i + 1)) ≡ ":" then return hostport.slice(0, i)
     }
 
     return hostport
@@ -622,16 +618,13 @@ fn port_of(string hostport, string scheme) → int ∪ none {
     }
     else {
         mut int colon ← -1
-        mut int i ← 0
 
-        while i ≺ hostport.length() {
-            if (hostport.slice(i, i + 1) ⊥ "") ≡ ":" {
+        for range 0 ‥ hostport.length() let i {
+            if (hostport.slice(i, i + 1)) ≡ ":" {
                 if colon ≥ 0 then return null
 
                 colon ← i
             }
-
-            i ← i + 1
         }
 
         if colon ≺ 0 then return default_port(scheme)
@@ -677,26 +670,18 @@ fn is_default_port(string scheme, int port) → bool {
 fn is_host(string host) → bool {
     if host.length() ≡ 0 then return false
 
-    mut int i ← 0
-
-    while i ≺ host.length() {
-        let string c ← host.slice(i, i + 1) ⊥ ""
+    for range 0 ‥ host.length() let i {
+        let string c ← host.slice(i, i + 1)
 
         if c ≡ " " or c ≡ "/" or c ≡ "?" or c ≡ "#" or c ≡ "@" or c ≡ "[" or c ≡ "]" then return false
-
-        i ← i + 1
     }
 
     return true
 }
 
 fn host_literal(string host) → string {
-    mut int i ← 0
-
-    while i ≺ host.length() {
-        if (host.slice(i, i + 1) ⊥ "") ≡ ":" then return "[§]"(host)
-
-        i ← i + 1
+    for range 0 ‥ host.length() let i {
+        if (host.slice(i, i + 1)) ≡ ":" then return "[§]"(host)
     }
 
     return host
@@ -709,20 +694,16 @@ fn remainder_path(string remainder) → string {
 
     if first ≡ "?" or first ≡ "#" then return "/"
 
-    mut int i ← 0
-
-    while i ≺ remainder.length() {
-        let string c ← remainder.slice(i, i + 1) ⊥ ""
+    for range 0 ‥ remainder.length() let i {
+        let string c ← remainder.slice(i, i + 1)
 
         if c ≡ "?" or c ≡ "#" {
-            let string path ← remainder.slice(0, i) ⊥ ""
+            let string path ← remainder.slice(0, i)
 
             if path.length() ≡ 0 then return "/"
 
             return path
         }
-
-        i ← i + 1
     }
 
     return remainder
@@ -757,11 +738,9 @@ fn remainder_query(string remainder) → string {
 
 fn ascii_lower(string s) → string {
     mut string out ← ""
-    mut int i ← 0
 
-    while i ≺ s.length() {
-        out ← out + lower_char(s.slice(i, i + 1) ⊥ "")
-        i ← i + 1
+    for range 0 ‥ s.length() let i {
+        out ← out + lower_char(s.slice(i, i + 1))
     }
 
     return out
