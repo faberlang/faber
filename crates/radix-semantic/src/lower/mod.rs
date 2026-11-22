@@ -249,6 +249,10 @@ pub struct Lowerer<'a> {
     /// are pre-scanned so signatures can use them regardless of declaration order.
     module_static_sizes: FxHashMap<Symbol, u64>,
 
+    /// Block-local static `const size N = 3` declarations, layered alongside
+    /// `local_scopes`. A name resolves here only while no outer local shadows it.
+    local_static_sizes: Vec<FxHashMap<Symbol, u64>>,
+
     /// Figura recursion inside a tuple/width extent position. Bare value
     /// names are refused only at this depth; a root-position name keeps the
     /// whole-shape list reading.
@@ -396,6 +400,7 @@ impl<'a> Lowerer<'a> {
             errors: Vec::new(),
             current_span: Span::default(),
             local_scopes: Vec::new(),
+            local_static_sizes: Vec::new(),
             local_types: FxHashMap::default(),
             destructure_struct_shapes: FxHashMap::default(),
             destructure_callable_returns: FxHashMap::default(),
@@ -928,12 +933,22 @@ impl<'a> Lowerer<'a> {
     /// `pop_scope` shadow the same names in outer scopes.
     pub(super) fn push_scope(&mut self) {
         self.local_scopes.push(FxHashMap::default());
+        self.local_static_sizes.push(FxHashMap::default());
     }
 
     /// Leave the innermost local scope; an empty stack is a no-op. Per-definition
     /// type and label maps are not pruned here because IDs remain unique per run.
     pub(super) fn pop_scope(&mut self) {
         self.local_scopes.pop();
+        self.local_static_sizes.pop();
+    }
+
+    /// Record a block-local `const size N = 3` literal in the innermost scope,
+    /// so a later ranged-policy end can resolve its snapshot. No scope is a no-op.
+    pub(super) fn record_local_static_size(&mut self, name: Symbol, value: u64) {
+        if let Some(scope) = self.local_static_sizes.last_mut() {
+            scope.insert(name, value);
+        }
     }
 
     /// Bind `name` to `def_id` in the innermost open scope. Binding with no

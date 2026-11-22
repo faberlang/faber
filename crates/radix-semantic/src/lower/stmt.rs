@@ -164,11 +164,19 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
             // Declared sizes are already size terms. Unlike ordinary scalar
             // values, they do not need an explicit lift in annotation extents.
             lowerer.figura_extent_admissible_locals.insert(def_id);
+            let init = lowerer.lower_expr(&decl.init);
+            if let (true, radix_syntax::ExprKind::Literal(radix_syntax::Literal::Int(value))) =
+                (decl.is_static, &decl.init.kind)
+            {
+                if let Ok(value) = u64::try_from(*value) {
+                    lowerer.record_local_static_size(decl.name.name, value);
+                }
+            }
             HirStatementKind::Local(radix_hir::HirLocal {
                 def_id,
                 name: decl.name.name,
                 ty: None,
-                init: Some(lowerer.lower_expr(&decl.init)),
+                init: Some(init),
                 mutable: false,
                 is_await: false,
                 runtime_provided: false,

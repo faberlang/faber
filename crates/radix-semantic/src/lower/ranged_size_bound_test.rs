@@ -55,6 +55,38 @@ fn static_size_ends_lower_to_their_snapshot_for_every_policy() {
 }
 
 #[test]
+fn block_local_static_size_ends_lower_to_their_snapshot() {
+    let fixture = analyze_en(
+        "main {\n    const size ROWS = 8\n    let trapping<i32, 0 ‥ ROWS> row ← 3\n    let wrapping<u32, 1 ‥ ROWS - 1> band ← 4\n    print row\n    print band\n}\n",
+    );
+    assert!(
+        fixture.is_ok(),
+        "a block-local static size end must check: {:?}",
+        fixture.diagnostics
+    );
+    let parts: Vec<_> = entry_local_tys(&fixture)
+        .into_iter()
+        .filter_map(|ty| match fixture.result.types.get(ty) {
+            Type::RangedInt {
+                policy,
+                width,
+                lo,
+                hi,
+                ..
+            } => Some((*policy, *width, *lo, *hi)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            (IntPolicy::Trapping, NumericWidth::I32, 0, 7),
+            (IntPolicy::Wrapping, NumericWidth::U32, 1, 6),
+        ]
+    );
+}
+
+#[test]
 fn value_name_and_runtime_witness_ends_stay_refused() {
     for source in [
         "fn bound(int n) → void {\n    let saturating<u32, 0 ‥ n> x ← 1\n    print x\n}\n\nmain {\n    bound(8)\n}\n",

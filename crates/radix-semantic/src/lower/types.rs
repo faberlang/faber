@@ -1468,11 +1468,11 @@ impl Lowerer<'_> {
     /// Lower one sized word wrapper (`modulus`/`saturatus`/`exactus`) and
     /// report its first width-lowering issue, if any. A range after the width
     /// (`saturating<u32, 0‥8>`) takes the ranged path, and a range end may name
-    /// a module-scope static size (`const size N = 8`), which resolves to that
-    /// declaration's natural literal. A local or generic binding of the same
-    /// name shadows that declaration, and a size parameter, a `let size`
-    /// witness, and every other value name have no compile-time value here and
-    /// stay refused as non-constant.
+    /// a static size (`const size N = 8`), at module scope or in an enclosing
+    /// block, which resolves to that declaration's natural literal. A local or
+    /// generic binding of the same name shadows that declaration, and a size
+    /// parameter, a `let size` witness, and every other value name have no
+    /// compile-time value here and stay refused as non-constant.
     fn lower_word_type(
         &mut self,
         params: &[GenericArgExpr],
@@ -1484,6 +1484,7 @@ impl Lowerer<'_> {
         let mut ranged_issue = None;
         let static_sizes = &self.module_static_sizes;
         let local_scopes = &self.local_scopes;
+        let local_static_sizes = &self.local_static_sizes;
         let type_param_scopes = &self.type_param_scopes;
         if let Some(ty) = crate::numeric_width::lower_ranged_word_with_sizes(
             policy,
@@ -1491,18 +1492,21 @@ impl Lowerer<'_> {
             self.interner,
             self.types,
             &mut |ident| {
-                let shadowed = type_param_scopes
+                if type_param_scopes
                     .iter()
                     .rev()
                     .any(|layer| layer.contains_key(&ident.name))
-                    || local_scopes
-                        .iter()
-                        .rev()
-                        .any(|scope| scope.contains_key(&ident.name));
-                if shadowed {
-                    None
-                } else {
-                    static_sizes.get(&ident.name).copied()
+                {
+                    return None;
+                }
+                let local = local_scopes
+                    .iter()
+                    .zip(local_static_sizes)
+                    .rev()
+                    .find(|(scope, _)| scope.contains_key(&ident.name));
+                match local {
+                    Some((_, statics)) => statics.get(&ident.name).copied(),
+                    None => static_sizes.get(&ident.name).copied(),
                 }
             },
             &mut |issue| {

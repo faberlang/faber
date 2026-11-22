@@ -1313,8 +1313,8 @@ message = "范围需要存储策略词；单独的宽度标记不能带范围"
 help = "先写策略词，例如 saturating<u32, 0 ‥ 8>、trapping<i32, -2 ‥ 3> 或 wrapping<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
-message = "范围端点必须是整数字面量、∞ 或模块范围的静态 size"
-help = "写出整数、无穷符号（-∞ 仅限低端），或模块范围的静态 size，例如 const size N = 8；运行时值目前不能作为范围端点"
+message = "范围端点必须是整数字面量、∞ 或静态 size"
+help = "写出整数、无穷符号（-∞ 仅限低端），或静态 size，例如 const size N = 8；运行时值目前不能作为范围端点"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "带范围的存储策略接受一个宽度，然后是一个范围"

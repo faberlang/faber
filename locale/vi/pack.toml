@@ -1301,8 +1301,8 @@ message = "phạm vi cần một từ chính sách lưu; dấu chiều rộng tr
 help = "viết từ chính sách trước, ví dụ saturating<u32, 0 ‥ 8>, trapping<i32, -2 ‥ 3> hoặc wrapping<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
-message = "đầu mút của phạm vi phải là số nguyên literal, ∞, hoặc size tĩnh ở phạm vi mô-đun"
-help = "viết số nguyên, dấu vô cực (-∞ chỉ ở đầu thấp), hoặc size tĩnh ở phạm vi mô-đun như const size N = 8; giá trị lúc chạy chưa thể làm đầu mút phạm vi"
+message = "đầu mút của phạm vi phải là số nguyên literal, ∞, hoặc size tĩnh"
+help = "viết số nguyên, dấu vô cực (-∞ chỉ ở đầu thấp), hoặc size tĩnh như const size N = 8; giá trị lúc chạy chưa thể làm đầu mút phạm vi"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "chính sách lưu có phạm vi nhận chiều rộng rồi đến một phạm vi"

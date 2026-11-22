@@ -1613,8 +1613,8 @@ message = "ambitus verbum modi condendi requirit; signum latitudinis nudum ambit
 help = "scribe verbum modi primum, ut saturatus<u32, 0 ‥ 8>, exactus<i32, -2 ‥ 3> aut modulus<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
-message = "finis ambitus numerus integer litteralis, ∞, aut magnitudo stativa in ambitu moduli esse debet"
-help = "scribe numerum integrum, signum infinitum (-∞ tantum in fine infimo), aut magnitudinem stativam in ambitu moduli ut const size N = 8; valor temporis cursus finis ambitus esse nondum potest"
+message = "finis ambitus numerus integer litteralis, ∞, aut magnitudo stativa esse debet"
+help = "scribe numerum integrum, signum infinitum (-∞ tantum in fine infimo), aut magnitudinem stativam ut const size N = 8; valor temporis cursus finis ambitus esse nondum potest"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "modus condendi cum ambitu latitudinem et deinde unum ambitum accipit"
