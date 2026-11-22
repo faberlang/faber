@@ -25,5 +25,3 @@ must_use_candidate = "allow"
 # Structural / intentional
 # Operator ruling 2026-11-02: too_many_lines is off workspace-wide, like the two above; its findings are not debt.
 too_many_lines = "allow"
-# Residual pedantic judgment (API shape / noisy style)
-needless_pass_by_value = "allow"

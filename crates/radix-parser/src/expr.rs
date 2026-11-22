@@ -856,7 +856,7 @@ impl Parser {
         let mut expr = self.parse_range()?;
         let start = expr.span;
         let mut folded = false;
-        while self.check_keyword(TokenKind::Conversio) {
+        while self.check_keyword(&TokenKind::Conversio) {
             expr = self.parse_conversion_postfix(expr, start)?;
             folded = true;
         }
@@ -876,7 +876,7 @@ impl Parser {
     /// legitimately consume their operators here (`(x ↦ i32) ≻ 0` parses);
     /// another conversion is the fold's own continuation.
     fn peek_binary_operator(&self) -> Option<()> {
-        if self.conversion_postfix_enabled && self.check_keyword(TokenKind::Conversio) {
+        if self.conversion_postfix_enabled && self.check_keyword(&TokenKind::Conversio) {
             return None;
         }
         match self.peek().kind {
@@ -1434,7 +1434,7 @@ impl Parser {
                 return Err(self.spent_budget_error(ParseErrorKind::ExpressionInvalid, start));
             }
             let has_conversion_postfix =
-                self.conversion_postfix_enabled && self.check_keyword(TokenKind::Conversio);
+                self.conversion_postfix_enabled && self.check_keyword(&TokenKind::Conversio);
             let has_postfix = self.check(&TokenKind::LtAscii)
                 || self.check(&TokenKind::LParen)
                 || self.check(&TokenKind::Dot)
@@ -1447,7 +1447,7 @@ impl Parser {
                 || self.check(&TokenKind::BangDot)
                 || self.check(&TokenKind::BangBracket)
                 || self.check(&TokenKind::BangParen)
-                || self.check_keyword(TokenKind::Verte)
+                || self.check_keyword(&TokenKind::Verte)
                 || has_conversion_postfix;
             if has_postfix {
                 self.charge_fold(start)?;
@@ -1514,7 +1514,7 @@ impl Parser {
                     PostfixFamily::NonNull,
                     PostfixPayload::Call,
                 )?;
-            } else if self.check_keyword(TokenKind::Verte) {
+            } else if self.check_keyword(&TokenKind::Verte) {
                 expr = self.parse_verte_postfix(start, expr)?;
             } else if has_conversion_postfix {
                 expr = self.parse_conversion_postfix(expr, start)?;
@@ -3333,7 +3333,7 @@ impl Parser {
         // The cast is a full type annotation (`'∷' typeAnnotation` per the
         // EBNF), so a qualified type (`∷ pkg.Exitus`) parses through the type
         // grammar rather than a bare identifier.
-        let cast = if self.eat_keyword(TokenKind::Verte) {
+        let cast = if self.eat_keyword(&TokenKind::Verte) {
             Some(self.parse_type()?)
         } else {
             None

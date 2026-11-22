@@ -3901,9 +3901,9 @@ impl Parser {
     /// Types accumulate until the annotation type-start predicate stops; there is no comma-list
     /// loop here. Empty domains and leftover annotation arguments return named annotation errors.
     fn parse_radix_typus_domain_annotation(&mut self) -> Result<AnnotationKind, ParseError> {
-        self.expect_annotation_ident(TokenKind::Typus, "expected 'typus' after @ radix")?;
+        self.expect_annotation_ident(&TokenKind::Typus, "expected 'typus' after @ radix")?;
         let param = self.parse_ident()?;
-        self.expect_annotation_ident(TokenKind::In, "expected 'in' in @ radix typus domain")?;
+        self.expect_annotation_ident(&TokenKind::In, "expected 'in' in @ radix typus domain")?;
 
         let mut allowed = Vec::new();
         while self.is_annotation_type_start() {
@@ -4245,14 +4245,14 @@ impl Parser {
     /// `message` supplies diagnostic context rather than rendered prose; `expected` is canonical.
     fn expect_annotation_ident(
         &mut self,
-        expected: TokenKind,
+        expected: &TokenKind,
         message: &str,
     ) -> Result<(), ParseError> {
         if self.next_annotation_ident_is(expected.clone()) {
             self.advance();
             Ok(())
         } else {
-            let expected_spelling = keyword_spelling_for_token(&expected).unwrap_or("");
+            let expected_spelling = keyword_spelling_for_token(expected).unwrap_or("");
             Err(self
                 .invalid_annotation_error("expected_annotation_ident")
                 .with_arg("expected", expected_spelling)

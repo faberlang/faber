@@ -7,9 +7,11 @@ license = "MIT OR Apache-2.0"
 
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }
-# Operator rulings 2026-10-30 and 2026-11-02: these three are off workspace-wide.
+# Operator ruling 2026-10-30: must_use_candidate and implicit_hasher are off workspace-wide.
 must_use_candidate = "allow"
+# Operator ruling 2026-11-02: too_many_lines is off workspace-wide, like the two above.
 too_many_lines = "allow"
+# Operator ruling 2026-10-30: implicit_hasher remains allowed at this scope.
 implicit_hasher = "allow"
 
 

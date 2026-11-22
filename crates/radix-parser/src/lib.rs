@@ -1032,8 +1032,8 @@ impl Parser {
     }
 
     /// Check if current token is a specific keyword (exact match).
-    fn check_keyword(&self, kw: TokenKind) -> bool {
-        self.peek().kind == kw
+    fn check_keyword(&self, kw: &TokenKind) -> bool {
+        self.peek().kind == *kw
     }
 
     /// Resolve a symbol to the latin key the parser may claim, gated by the
@@ -1333,7 +1333,7 @@ impl Parser {
     }
 
     /// Consume an exact token kind; unlike `eat_keyword_ident`, this does not claim identifiers.
-    fn eat_keyword(&mut self, kw: TokenKind) -> bool {
+    fn eat_keyword(&mut self, kw: &TokenKind) -> bool {
         if self.check_keyword(kw) {
             self.advance();
             true
