@@ -32,7 +32,7 @@ locale = "en"
 #   • positional access attempt: point[0] / point.0
 #   • missing label: record<f32>
 #   • ∪ slot: record<g: ∪>
-#   • record ↦ class fence: r ↦ P  (use reconstruction P { g = r.g })
+#   • record <-> genus: a genus with the same labels converts with r ↦ P
 #
 # See also: genus, ceteri, iuncta
 # =============================================================================

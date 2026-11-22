@@ -37,6 +37,21 @@ impl FunctionBuilder<'_> {
         let source_type_id = source_ty.semantic_id();
         let ty = self.expr_ty(expr)?;
         let target = self.materialized_conversio_target(target, ty);
+        // A record and a genus with the same fields convert field by field in
+        // either direction. Lower the pair as an ordinary construction so every
+        // MIR backend runs it instead of refusing a generic runtime conversion.
+        match (
+            self.normalized_type(source_type_id).clone(),
+            self.normalized_type(target).clone(),
+        ) {
+            (Type::Record(_), Type::Struct(def_id)) => {
+                return self.lower_record_to_genus_conversio(source, def_id, expr);
+            }
+            (Type::Struct(def_id), Type::Record(fields)) => {
+                return self.lower_genus_to_record_conversio(source, def_id, &fields, expr);
+            }
+            _ => {}
+        }
         if recovery.is_none()
             && matches!(self.normalized_type(source_type_id), Type::Intervallum(..))
             && matches!(self.normalized_type(target), Type::Array(_) | Type::Tensor(_, _))
@@ -741,5 +756,94 @@ impl FunctionBuilder<'_> {
         });
         self.synthetic_helpers.insert(key, id);
         Some((id, default_args))
+    }
+
+    /// Lower `record<…> ↦ Genus` as a field-by-field construction.
+    ///
+    /// The source is evaluated once and every target field is read from that
+    /// temporary by name, so field order is irrelevant. This pair is infallible
+    /// once the checker has proved the field sets and types equal, so no
+    /// conversion recovery is emitted; a genus `creo` hook still runs.
+    fn lower_record_to_genus_conversio(
+        &mut self,
+        source: &HirExpression,
+        def_id: DefId,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let source_ty = self.expr_ty(source)?;
+        let operand = self.lower_expr_value(source)?;
+        let temp = self.assign_new_temp(MirValueKind::Operand(operand), source_ty, expr.span);
+        let target_ty = self.expr_ty(expr)?;
+        let field_names = self.conversio_struct_field_names(def_id);
+        let named: Vec<MirNamedOperand> = field_names
+            .into_iter()
+            .map(|name| MirNamedOperand {
+                name,
+                value: MirOperand::Place(MirPlace {
+                    base: MirPlaceBase::Temp(temp),
+                    projections: vec![MirProjection::Field(name)],
+                }),
+            })
+            .collect();
+        let constructed = self.construct_temp(
+            MirAggregateKind::Struct(def_id),
+            MirAggregateFields::Named(named),
+            target_ty,
+            expr.span,
+        );
+        self.call_creo_hook(def_id, &constructed, expr.span);
+        Some(constructed)
+    }
+
+    /// Lower `Genus ↦ record<…>` as a field-by-field construction.
+    ///
+    /// The record keeps the genus's declaration order as its written display
+    /// order; any target label the declaration metadata lacks is appended from
+    /// the target field set so construction stays complete.
+    fn lower_genus_to_record_conversio(
+        &mut self,
+        source: &HirExpression,
+        def_id: DefId,
+        target_fields: &FxHashMap<Symbol, TypeId>,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
+        let source_ty = self.expr_ty(source)?;
+        let operand = self.lower_expr_value(source)?;
+        let temp = self.assign_new_temp(MirValueKind::Operand(operand), source_ty, expr.span);
+        let target_ty = self.expr_ty(expr)?;
+        let mut field_names: Vec<Symbol> = self
+            .conversio_struct_field_names(def_id)
+            .into_iter()
+            .filter(|name| target_fields.contains_key(name))
+            .collect();
+        for name in target_fields.keys() {
+            if !field_names.contains(name) {
+                field_names.push(*name);
+            }
+        }
+        let named = field_names
+            .into_iter()
+            .map(|name| MirNamedOperand {
+                name,
+                value: MirOperand::Place(MirPlace {
+                    base: MirPlaceBase::Temp(temp),
+                    projections: vec![MirProjection::Field(name)],
+                }),
+            })
+            .collect();
+        Some(self.construct_temp(MirAggregateKind::Record, MirAggregateFields::Named(named), target_ty, expr.span))
+    }
+
+    /// Declaration field order for a genus, falling back to the field/type map
+    /// for imported genera whose ordered declaration list is not local.
+    fn conversio_struct_field_names(&self, def_id: DefId) -> Vec<Symbol> {
+        if let Some(fields) = self.context.structs.get(&def_id) {
+            return fields.iter().map(|field| field.name).collect();
+        }
+        self.context
+            .struct_field_types
+            .get(&def_id)
+            .map(|fields| fields.keys().copied().collect())
+            .unwrap_or_default()
     }
 }

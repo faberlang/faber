@@ -506,3 +506,26 @@ fn release_storage_releases_nested_unique_ledger_values() {
     Value::Ledger(Rc::new(RefCell::new(ledger))).release_storage();
     assert!(weak_nested.upgrade().is_none());
 }
+
+/// A record's written display order is not part of its value: two records of
+/// one type compare equal by field name and value even when written in
+/// different order. A changed field value still differs.
+#[test]
+fn record_equality_ignores_written_field_order() {
+    let (g, w) = (radix_lexer::Symbol(1), radix_lexer::Symbol(2));
+    let one_way = Value::Record(
+        field_map(&[(g, Value::Float(1.0)), (w, Value::Int(2))]),
+        Rc::from([g, w]),
+    );
+    let other_way = Value::Record(
+        field_map(&[(g, Value::Float(1.0)), (w, Value::Int(2))]),
+        Rc::from([w, g]),
+    );
+    assert!(values_equal(&one_way, &other_way));
+
+    let changed = Value::Record(
+        field_map(&[(g, Value::Float(1.0)), (w, Value::Int(3))]),
+        Rc::from([w, g]),
+    );
+    assert!(!values_equal(&one_way, &changed));
+}

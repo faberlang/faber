@@ -367,7 +367,7 @@ impl FunctionBuilder<'_> {
     /// without a `creo` method constructs unchanged. The context map selects
     /// the definition; this emits a destination-less call and does not check
     /// the hook's signature or alternate-exit behavior locally.
-    fn call_creo_hook(&mut self, def_id: DefId, constructed: &MirOperand, span: Span) {
+    pub(super) fn call_creo_hook(&mut self, def_id: DefId, constructed: &MirOperand, span: Span) {
         let Some(hook) = self.context.creo_hooks.get(&def_id).copied() else {
             return;
         };
