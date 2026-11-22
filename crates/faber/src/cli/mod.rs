@@ -836,6 +836,12 @@ pub struct CorpusArgs {
     /// unknown id is an error
     #[arg(long = "case", value_name = "ID,...", value_delimiter = ',')]
     pub case: Vec<String>,
+
+    /// Device the clif-jit target runs kernels on. The default, cpu, keeps a corpus run the
+    /// same on every host and needs no GPU; name a GPU to verify kernel execution on it (for
+    /// example `--domain gpu --device metal`). Other targets accept only cpu
+    #[arg(long, default_value = "cpu", value_parser = ["cpu", "metal", "cuda", "amd"])]
+    pub device: String,
 }
 
 /// Shared source-input grammar for phase inspection commands.

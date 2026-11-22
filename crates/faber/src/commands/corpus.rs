@@ -555,7 +555,22 @@ fn summary_status(passed: usize, refused: usize, failed: usize) -> &'static str 
 ///
 /// Runner worker panics are resumed on the main thread so an internal failure cannot disappear
 /// as a missing verdict.
+/// Why a `--device` does not fit the run's target, if it does not. Only the clif-jit lane takes a
+/// device; on any other target a GPU name would be ignored, and a run that silently checked the
+/// CPU instead must not read as a device verification.
+pub(super) fn device_misuse(device: &str, target: &str) -> Option<String> {
+    (device != "cpu" && target != "clif-jit").then(|| {
+        format!(
+            "--device {device} applies to the clif-jit target only (this run's target is {target})"
+        )
+    })
+}
+
 pub(super) fn cmd_corpus(args: &CorpusArgs) {
+    // Checked before anything else, ahead of every target's dispatch.
+    if let Some(message) = device_misuse(&args.device, &args.target) {
+        fail_config(&message);
+    }
     let started = Instant::now();
     let input = package::absolutize_path(&args.input);
     let discovering = Instant::now();
@@ -669,7 +684,7 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
         fail_unavailable("clif-jit corpus target requires a faber build with feature `mir-clif`");
         #[cfg(feature = "mir-clif")]
         {
-            clif_jit::execute(&suite.cases, &faber, discover_ms, started);
+            clif_jit::execute(&suite.cases, &faber, &args.device, discover_ms, started);
             return;
         }
     }

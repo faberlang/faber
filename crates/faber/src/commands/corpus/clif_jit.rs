@@ -43,7 +43,13 @@ const REFUSAL_SENTINEL: &str = "compilation failed";
 /// # Panics
 ///
 /// Resumes a worker panic on the calling thread rather than silently omitting that worker's rows.
-pub(super) fn execute(cases: &[Case], faber: &Path, discover_ms: f64, started: Instant) {
+pub(super) fn execute(
+    cases: &[Case],
+    faber: &Path,
+    device: &str,
+    discover_ms: f64,
+    started: Instant,
+) {
     let mut passed = 0;
     let mut refused = 0;
     let mut not_applicable = 0;
@@ -69,7 +75,7 @@ pub(super) fn execute(cases: &[Case], faber: &Path, discover_ms: f64, started: I
                     let Some(case) = cases.get(index) else {
                         break;
                     };
-                    out.push((index, run_case(case, faber)));
+                    out.push((index, run_case_on(case, faber, device)));
                 }
                 out
             }));
@@ -105,6 +111,7 @@ pub(super) fn execute(cases: &[Case], faber: &Path, discover_ms: f64, started: I
             "schema": 1,
             "type": "summary",
             "target": "clif-jit",
+            "device": device,
             "cases": cases.len(),
             "passed": passed,
             "refused": refused,
@@ -118,19 +125,30 @@ pub(super) fn execute(cases: &[Case], faber: &Path, discover_ms: f64, started: I
 
 /// Build arguments for the clif-jit corpus lane, adding `--` only when program arguments exist.
 ///
-/// Pin the JIT to the CPU device so this corpus leg is deterministic and does not require a host
-/// GPU. A case whose known-failure diagnostic names ENGINE001 or ENGINE002 uses the default engine
+/// The JIT runs on the CPU device unless the run names another (`--device`), so a default corpus
+/// leg is deterministic and does not require a host GPU. A case whose known-failure diagnostic names ENGINE001 or ENGINE002 uses the default engine
 /// route: it makes the same native attempt, but names an interpreter refusal with the corresponding
 /// ENGINE diagnostic. All other cases use the explicit `clif-jit` command. A pinned `device_mode`
 /// is forwarded as `--device-mode`, as the runner lane does; program arguments follow, with any
 /// `{file:<path>}` oracle placeholder resolved inside `output_dir`.
+#[cfg(test)]
 fn clif_jit_run_args(case: &Case, output_dir: Option<&Path>) -> Vec<String> {
-    let mut args = vec![
-        "run".to_owned(),
-        "--target".to_owned(),
-        "clif-jit".to_owned(),
-    ];
-    args.extend(["--device".to_owned(), "cpu".to_owned()]);
+    clif_jit_run_args_on(case, output_dir, "cpu")
+}
+
+/// `clif_jit_run_args` with the kernels on `device`: cpu unless the run names a GPU
+/// (`faber corpus --device metal`), which verifies kernel execution on that device.
+fn clif_jit_run_args_on(case: &Case, output_dir: Option<&Path>, device: &str) -> Vec<String> {
+    let mut args = vec!["run".to_owned()];
+    // A GPU run goes through the default engine, which is the same Cranelift JIT (it refuses what
+    // the JIT declines instead of falling back to the interpreter). The explicit `--target
+    // clif-jit` route does not admit a GPU device yet: it reports E_DEVICE_UNAVAILABLE where the
+    // default engine selects Metal on the same host, so naming it would fail every case for that
+    // reason instead of verifying its kernels.
+    if device == "cpu" {
+        args.extend(["--target".to_owned(), "clif-jit".to_owned()]);
+    }
+    args.extend(["--device".to_owned(), device.to_owned()]);
     super::append_device_mode_args(&mut args, case);
     args.push(case.input.display().to_string());
     if !case.args.is_empty() {
@@ -140,17 +158,21 @@ fn clif_jit_run_args(case: &Case, output_dir: Option<&Path>) -> Vec<String> {
     args
 }
 
-/// Recognize either an explicit JIT compile-decline sentinel or the named host/lane engine
-/// refusal. The engine diagnostic must be an error line and carry the unavailable exit status;
+/// Recognize either an explicit JIT compile-decline sentinel, the named host/lane engine
+/// refusal, or a device's named capability refusal. The engine diagnostic must be an error line and carry the unavailable exit status;
 /// this avoids mistaking program output that happens to contain the same text for a refusal.
 fn refused_at_compile(output: &Output) -> bool {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let mut engine_refusal = false;
     let mut last_line = None;
     for line in stderr.lines().filter(|line| !line.trim().is_empty()) {
+        // A device that lacks what a kernel needs refuses it by name (`needs: float64; missing
+        // on metal`): a declared capability, so a refusal, not a failure. A device that is not
+        // available at all (E_DEVICE_UNAVAILABLE) stays a failure.
         engine_refusal |= output.status.code() == Some(69)
             && (line.starts_with("error[ENGINE001:refused]")
-                || line.starts_with("error[ENGINE002:refused]"));
+                || line.starts_with("error[ENGINE002:refused]")
+                || line.starts_with("error[PKG001:E_DEVICE_UNSUPPORTED]"));
         last_line = Some(line);
     }
     engine_refusal || last_line.is_some_and(|line| line.trim() == REFUSAL_SENTINEL)
@@ -191,7 +213,13 @@ fn refusal_diagnostics(output: &Output) -> String {
 /// judge. A failed check-only library may use the shared library detour: the reference probe
 /// must independently report no entry, then `check --lower` must validate its MIR. Program output
 /// from that probe never supplies the verdict, and a program with an entry keeps its JIT failure.
+#[cfg(test)]
 fn run_case(case: &Case, faber: &Path) -> Value {
+    run_case_on(case, faber, "cpu")
+}
+
+/// `run_case` with the kernels on `device` (`faber corpus --device`; cpu by default).
+fn run_case_on(case: &Case, faber: &Path, device: &str) -> Value {
     let started = Instant::now();
     let Some(outcome) = case.target.outcome.judged() else {
         return json!({
@@ -239,7 +267,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         Err(reason) => return case_error(case, &reason, started),
     };
     let read_ms = ms(reading);
-    let run_args = clif_jit_run_args(case, file_output.dir());
+    let run_args = clif_jit_run_args_on(case, file_output.dir(), device);
     let mut argv = vec![faber.display().to_string()];
     argv.extend(run_args.iter().cloned());
     let mut command = Command::new(faber);

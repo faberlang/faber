@@ -4,7 +4,7 @@
 
 use super::super::fixture::Fixture;
 use super::super::{Case, Expected, Judged, Outcome, TargetExpectation};
-use super::{clif_jit_run_args, judge_refusal, refused_at_compile, run_case};
+use super::{clif_jit_run_args, clif_jit_run_args_on, judge_refusal, refused_at_compile, run_case};
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -48,6 +48,18 @@ fn exited(code: i32, stdout: &str, stderr: &str) -> Output {
         stdout: stdout.as_bytes().to_vec(),
         stderr: stderr.as_bytes().to_vec(),
     }
+}
+
+#[test]
+fn a_named_device_runs_on_the_default_engine_with_that_device() {
+    // `faber corpus --device metal` verifies kernels on the GPU through the default engine (the
+    // same Cranelift JIT; the explicit clif-jit target does not admit a GPU device yet). The cpu
+    // default keeps the explicit target.
+    let cpu = clif_jit_run_args(&base_case(), None);
+    let metal = clif_jit_run_args_on(&base_case(), None, "metal");
+    assert_eq!(cpu, clif_jit_run_args_on(&base_case(), None, "cpu"));
+    assert_eq!(metal, ["run", "--device", "metal", "/d/main.fab"]);
+    assert_eq!(&cpu[..3], ["run", "--target", "clif-jit"]);
 }
 
 #[test]
@@ -118,6 +130,18 @@ fn the_compile_refusal_is_detected_by_its_closing_line() {
         69,
         "",
         "error[ENGINE002:refused] refusing to run kernel `k`\n"
+    )));
+    // A device lacking what a kernel needs refuses it by name: a refusal. A device that is not
+    // available at all is a failure, so a run that never reached the device cannot pass for one.
+    assert!(refused_at_compile(&exited(
+        69,
+        "",
+        "error[PKG001:E_DEVICE_UNSUPPORTED] tool main.fab\nphase: tool\nmessage: kernel `k5` cannot launch through KIR: refused: needs: float64; missing on metal: float64\n"
+    )));
+    assert!(!refused_at_compile(&exited(
+        65,
+        "",
+        "error[PKG001:E_DEVICE_UNAVAILABLE] tool <unknown>\nphase: tool\n"
     )));
     // A trap prints its own error and exits with the trap status: a run, not a refusal.
     assert!(!refused_at_compile(&exited(

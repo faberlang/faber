@@ -1,5 +1,5 @@
 use super::selection::{DomainTable, SelectionError, Selectors, select};
-use super::{Case, Outcome, TargetExpectation, load_suite};
+use super::{Case, Outcome, TargetExpectation, device_misuse, load_suite};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -228,4 +228,17 @@ fn corpus_selection_every_domain_of_a_committed_suite_selects_the_suite() {
     for name in ["reference", "product", "simulations"] {
         every_domain_selects_the_suite(name);
     }
+}
+
+#[test]
+fn a_gpu_device_is_refused_on_every_target_but_clif_jit() {
+    // A device the run's target would ignore must stop the run, so a CPU check never reads as a
+    // device verification: rust, canonical, gpu and suite-recipe targets all refuse it.
+    for target in ["rust", "canonical", "gpu", "ts", "interpreter"] {
+        let message = device_misuse("metal", target).expect("refused");
+        assert!(message.contains(target), "{message}");
+    }
+    assert_eq!(device_misuse("metal", "clif-jit"), None);
+    assert_eq!(device_misuse("cuda", "clif-jit"), None);
+    assert_eq!(device_misuse("cpu", "rust"), None);
 }
