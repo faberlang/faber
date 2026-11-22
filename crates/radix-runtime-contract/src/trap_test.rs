@@ -345,6 +345,40 @@ fn language_traps_render_their_full_error_lines() {
 }
 
 #[test]
+fn the_clif_route_uses_the_shared_trap_texts() {
+    use super::text::{
+        EXP_OVERFLOW, INTEGER_INDEX_OUT_OF_RANGE, LOG_NON_FINITE_RESULT,
+        LOG_REQUIRES_POSITIVE_INPUT, MAIN_EXIT_OUT_OF_RANGE, OPTION_NONE_REQUIRED,
+        RECOVERABLE_FAILURE_CHANNEL, SQRT_OF_NEGATIVE_FLOAT,
+    };
+
+    assert_eq!(SQRT_OF_NEGATIVE_FLOAT, "sqrt of negative float");
+    assert_eq!(LOG_REQUIRES_POSITIVE_INPUT, "log requires positive input");
+    assert_eq!(LOG_NON_FINITE_RESULT, "log produced non-finite result");
+    assert_eq!(EXP_OVERFLOW, "exp overflow");
+    assert_eq!(INTEGER_INDEX_OUT_OF_RANGE, "integer index out of range");
+    assert_eq!(OPTION_NONE_REQUIRED, "none where a value is required");
+    assert_eq!(MAIN_EXIT_OUT_OF_RANGE, "main exit code outside 0..255");
+    assert_eq!(
+        RECOVERABLE_FAILURE_CHANNEL,
+        "recoverable runtime failure requires textus-compatible alternate-exit type"
+    );
+    assert_eq!(
+        trap_line(&text::list_lift_length_mismatch("add")),
+        "error: lista add length mismatch"
+    );
+    assert_eq!(
+        trap_line(&text::sermo_route_before_provider("signum")),
+        "error: sermo route signum before runner provider runtime"
+    );
+    assert_eq!(text::clif::TENSOR_HANDLE, "clif tensor handle");
+    assert_eq!(
+        trap_line(&text::tensor_conversion_element_count(3, 2)),
+        "error: tensor conversion expected 3 elements, got 2"
+    );
+}
+
+#[test]
 fn window_traps_render_their_bounds_inside_the_error_line() {
     assert_eq!(
         Trap::ListWindowOutOfBounds {

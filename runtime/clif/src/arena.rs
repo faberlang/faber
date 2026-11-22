@@ -17,6 +17,7 @@
 //! sweep at exit.
 
 use radix_runtime_contract::trap::TrapKind;
+use radix_runtime_contract::trap::text as trap_text;
 use std::alloc::{Layout, alloc, dealloc};
 use std::cell::{Cell, UnsafeCell};
 
@@ -45,7 +46,7 @@ pub(crate) const CHUNK_DATA: usize = 1 << 16;
 /// text and the program-logic exit class.
 #[cold]
 fn out_of_memory() -> ! {
-    crate::exit_trap("out of memory", TrapKind::ProgramLogic)
+    crate::exit_trap(trap_text::OUT_OF_MEMORY, TrapKind::ProgramLogic)
 }
 
 /// The layout of one chunk holding `capacity` data bytes: `None` when the

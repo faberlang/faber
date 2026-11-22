@@ -708,6 +708,13 @@ pub const TRAP: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr, I64],
     ret: None,
 };
+/// Trap with a record value (`error: <display>` on stderr). A registered fault
+/// variant leads with its stable code and exits with its class. Never returns.
+pub const TRAP_RECORD: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_trap_record",
+    params: &[Ptr],
+    ret: None,
+};
 /// Trap with a conversion failure message: (pointer, length). Never returns;
 /// the exit status is the conversion class.
 pub const TRAP_CONVERSION: RuntimeSymbol = RuntimeSymbol {
@@ -2666,6 +2673,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     ABORT_TEXT,
     ABORT_RECORD,
     TRAP,
+    TRAP_RECORD,
     TRAP_CONVERSION,
     TRAP_STORE,
     TRAP_FLOAT_STORE,

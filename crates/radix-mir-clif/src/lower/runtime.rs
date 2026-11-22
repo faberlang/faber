@@ -2,7 +2,7 @@
 
 use super::{
     Decline, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirPlace, MirRuntimeCall,
-    Rep, TrapCode, Value, abi, types,
+    Rep, TrapCode, Value, abi, trap_text, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -38,6 +38,15 @@ impl FunctionLower<'_, '_> {
         self.builder.ins().trap(TrapCode::unwrap_user(1));
         Ok(())
     }
+
+    /// End the program with a record value as the trap message. A registered fault variant
+    /// keeps its stable code so the shared trap line exits with that fault's class. The current
+    /// block is terminated.
+    pub(super) fn trap_with_record(&mut self, record: Value) -> Lowered<()> {
+        self.call_runtime(&abi::TRAP_RECORD, &[record])?;
+        self.builder.ins().trap(TrapCode::unwrap_user(1));
+        Ok(())
+    }
 }
 
 impl FunctionLower<'_, '_> {
@@ -60,7 +69,7 @@ impl FunctionLower<'_, '_> {
                 let (value, rep) = self.scalar_wide(argument)?;
                 self.render_text_operand(value, rep, argument, 0, false)?
             }
-            None => self.text_literal(b"assertion failed")?,
+            None => self.text_literal(trap_text::ASSERTION_FAILED.as_bytes())?,
         };
         self.abort_with(message)?;
         self.builder.switch_to_block(next);

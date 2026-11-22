@@ -237,7 +237,7 @@ impl MirRuntimeAbi {
                 MirRuntimeAbiKind::CoreSemantics,
                 matches!(op, crate::MirAtomicOp::Store),
             ),
-            MirIntrinsic::Panic => (
+            MirIntrinsic::Panic | MirIntrinsic::Abort => (
                 MirRuntimeAbiFamily::RuntimePanic,
                 MirRuntimeAbiKind::CoreSemantics,
                 true,

@@ -8,7 +8,7 @@ use super::{
     TrapCode, Type, Value, Variable, abi, bytes_tensor_conversion, bytes_u64_read,
     dynamic_collection_conversion, flat_tensor_conversion, is_byte_list, numeric_conversion,
     rep_of, resolve, sequence_conversion, tensor_array_conversion, tensor_bytes_conversion,
-    tensor_integer_store, types, u64_to_trapping_int, wrapping_u64_to_u64,
+    tensor_integer_store, trap_text, types, u64_to_trapping_int, wrapping_u64_to_u64,
 };
 
 impl FunctionLower<'_, '_> {
@@ -604,13 +604,13 @@ impl FunctionLower<'_, '_> {
                 _ => return Err(Decline::new("dynamic collection conversion representation")),
             };
             let message = if result_rep == Rep::List {
-                "valor to lista conversion failed"
+                trap_text::conversion_failed("valor", "lista")
             } else {
-                "valor to tabula conversion failed"
+                trap_text::conversion_failed("valor", "tabula")
             };
             let converted = self.finish_conversion(
                 collection,
-                Some((failure, Failure::Static(message))),
+                Some((failure, Failure::Owned(message))),
                 recovery,
                 result_rep,
                 region,

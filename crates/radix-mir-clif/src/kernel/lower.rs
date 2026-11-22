@@ -2660,7 +2660,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
             }
             MirIntrinsic::FilumReduce(op) => self.lower_thread_reduce(destination, op, &call.args),
             MirIntrinsic::Scan(op) => self.lower_sum_scan(destination, op, &call.args),
-            MirIntrinsic::Panic if destination.is_none() => {
+            MirIntrinsic::Panic | MirIntrinsic::Abort if destination.is_none() => {
                 // The panic ends the lane through its site; the rest of the
                 // MIR block (its `Unreachable`) lowers into a dead block.
                 let exit = self.checked_exit("kernel panic without a fault site")?;

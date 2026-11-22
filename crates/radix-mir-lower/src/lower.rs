@@ -593,9 +593,9 @@ pub fn lower_analyzed_unit(
         nihil: interner.intern(&unit.display_tokens.none),
         lockstep_length_mismatch: interner.intern("itera lockstep sources must have equal length"),
         ordo_no_member: interner.intern("no ordo member has this value"),
-        potentia_negative_exponent: interner.intern("numerus potentia failed: negative exponent"),
-        range_step_not_positive: interner.intern("range step must be positive"),
-        map_changed_size: interner.intern("map changed size during iteration"),
+        potentia_negative_exponent: interner.intern(radix_runtime_contract::trap::text::NEGATIVE_EXPONENT),
+        range_step_not_positive: interner.intern(radix_runtime_contract::trap::text::RANGE_STEP),
+        map_changed_size: interner.intern(radix_runtime_contract::trap::text::MAP_CHANGED_DURING_ITERATION),
         ponde_invalid_index: interner.intern(radix_runtime_contract::tensor::ERR_PONDE_INVALID_INDEX),
         accipe_invalid_index: interner.intern(radix_runtime_contract::tensor::ERR_ACCIPE_INVALID_INDEX),
         at_out_of_range: interner.intern("at: index out of range or key missing"),
@@ -603,7 +603,8 @@ pub fn lower_analyzed_unit(
         take_out_of_range: interner.intern("take_out_of_range § §"),
         ranged_push_past_maximum: interner.intern("list length range: push past the maximum"),
         ranged_remove_below_minimum: interner.intern("list length range: removal below the minimum"),
-        bounded_push_past_capacity: interner.intern("bounded collection push at capacity"),
+        bounded_push_past_capacity: interner
+            .intern(radix_runtime_contract::trap::text::BOUNDED_COLLECTION_PUSH_AT_CAPACITY),
     };
     let kernel_lowering = options.kernel_lowering;
     let infer_kernel_helpers = options.infer_kernel_helpers;

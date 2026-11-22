@@ -61,8 +61,7 @@ pub fn trap_line(text: &str) -> String {
     format!("{TRAP_LINE_PREFIX}{text}")
 }
 
-/// The text of each Faber-raised failure that more than one execution route
-/// raises.
+/// The text of each Faber-raised failure.
 ///
 /// A route never spells one of these inline: the runner, the clif lowering and
 /// the clif runtime all call into this module, so the trap line is
@@ -90,6 +89,9 @@ pub mod text {
 
     /// A text value cannot be converted to an instant.
     pub const TEXTUS_TO_INSTANS_CONVERSION_FAILED: &str = "textus to instans conversion failed";
+
+    /// An optional numeric value cannot be converted to its target.
+    pub const OPTIONAL_NUMERIC_CONVERSION_FAILED: &str = "optional numeric conversion failed";
 
     /// A Valor value cannot be converted to an instant.
     pub const VALOR_TO_INSTANS_CONVERSION_FAILED: &str = "valor to instans conversion failed";
@@ -240,6 +242,264 @@ pub mod text {
     #[must_use]
     pub fn text_window_outside(start: i128, end: i128, len: usize) -> String {
         format!("text range {start}‥{end} outside 0‥{len}")
+    }
+
+    /// `sqrt` of a negative number.
+    pub const SQRT_OF_NEGATIVE_FLOAT: &str = "sqrt of negative float";
+
+    /// `log` of a non-positive number.
+    pub const LOG_REQUIRES_POSITIVE_INPUT: &str = "log requires positive input";
+
+    /// `log` produced a non-finite result.
+    pub const LOG_NON_FINITE_RESULT: &str = "log produced non-finite result";
+
+    /// `exp` left the finite floating-point range.
+    pub const EXP_OVERFLOW: &str = "exp overflow";
+
+    /// An unbounded integer index does not fit the signed index carrier.
+    pub const INTEGER_INDEX_OUT_OF_RANGE: &str = "integer index out of range";
+
+    /// An absent optional was read where a value is required.
+    pub const OPTION_NONE_REQUIRED: &str = "none where a value is required";
+
+    /// A process exit status outside `0..=255`.
+    pub const MAIN_EXIT_OUT_OF_RANGE: &str = "main exit code outside 0..255";
+
+    /// A negative store value in an unsigned slot adds this note after the store message.
+    pub const UNSIGNED_SLOT_NEGATIVE: &str =
+        " (a negative value cannot be stored in an unsigned slot)";
+
+    /// A recoverable failure reached a function whose alternate-exit type cannot describe it.
+    pub const RECOVERABLE_FAILURE_CHANNEL: &str =
+        "recoverable runtime failure requires textus-compatible alternate-exit type";
+
+    /// A `sermo` value could not be materialized into its result cell.
+    pub const SERMO_MATERIALIZATION_FAILED: &str = "sermo materialization failed";
+
+    /// An ascii pack width is too large for the packed cell.
+    pub const ASCII_PACK_WIDTH_OVERFLOW: &str = "ascii_pack_width_overflow";
+
+    /// A value kind `format_value` cannot render was passed to a format specification.
+    pub const FORMAT_VALUE_OPERAND: &str = "format_value operand not admitted by ¶";
+
+    /// A decimal value cannot be stored in the 64-bit `d64` carrier.
+    pub const D64_DOES_NOT_FIT: &str = " does not fit in `d64`";
+
+    /// A decimal store trap names the site that produced the value.
+    #[must_use]
+    pub fn d64_store_suffix(site: &str) -> String {
+        format!("{D64_DOES_NOT_FIT} ({site})")
+    }
+
+    /// An interval expansion would be longer than the materializer can hold.
+    pub const INTERVAL_MATERIALIZATION_OVERFLOW: &str = "interval materialization length overflow";
+
+    /// A value has no open-data (boxed `valor`) form on the clif target.
+    pub const OPEN_DATA_UNAVAILABLE: &str = "this value has no open-data form on the clif target";
+
+    /// A value kind has no representation in the kernel valor bridge.
+    pub const VALUE_OUTSIDE_KERNEL_VALOR_BRIDGE: &str =
+        "value variant is outside kernel valor bridge";
+
+    /// A map key reached the kernel valor bridge as something other than textus.
+    pub const MAP_KEY_NOT_TEXTUS_VALOR: &str = "map key is not textus valor";
+
+    /// Native call frames exceeded the runner's depth limit.
+    pub const CALL_DEPTH_LIMIT_EXCEEDED: &str = "call depth limit of 10000 exceeded";
+
+    /// The arena could not obtain memory for a runtime allocation.
+    pub const OUT_OF_MEMORY: &str = "out of memory";
+
+    /// A `replace-each` result and its replacement count disagree.
+    pub const REPLACE_EACH_COUNT_MISMATCH: &str = "replace-each count mismatch";
+
+    /// A keyed sort received parallel lists of different lengths.
+    pub const SORT_BY_KEYS_LENGTH_MISMATCH: &str = "sort_by_keys length mismatch";
+
+    /// An `argmax`/`argmin` receiver holds an element kind the operation cannot order.
+    pub const ARGMAX_TYPE_MISMATCH: &str = "argmax/argmin receiver type mismatch";
+
+    /// A constant unbounded integer could not be parsed.
+    pub const INF_MALFORMED_INTEGER_CONSTANT: &str = "malformed integer constant";
+
+    /// An unbounded integer operation has no clif implementation.
+    pub const INF_UNSUPPORTED_OPERATION: &str = "unsupported inf operation";
+
+    /// An unbounded integer sum received a non-integer element.
+    pub const INF_SUM_ELEMENT_TYPE_MISMATCH: &str = "inf sum element type mismatch";
+
+    /// A shift would grow an unbounded integer past the runner ceiling.
+    pub const INF_SIZE_EXHAUSTED_IN_SHIFT: &str = "inf size exhausted in shift";
+
+    /// An unbounded integer shift received an operation it does not define.
+    pub const INF_INVALID_SHIFT_OPERATION: &str = "invalid inf shift operation";
+
+    /// A read of standard input failed.
+    #[must_use]
+    pub fn stdin_read_failed(error: impl std::fmt::Display) -> String {
+        format!("stdin read failed: {error}")
+    }
+
+    /// Parsing an unbounded integer text token grew past the digit ceiling.
+    #[must_use]
+    pub fn inf_digit_ceiling_exceeded(digits: usize) -> String {
+        format!(
+            "inf size exhausted in textus to inf: the digit token exceeds the runner ceiling of \
+             {digits} digits"
+        )
+    }
+
+    /// An unbounded integer operation would grow past the runner ceiling, named by `operation`.
+    #[must_use]
+    pub fn inf_size_exhausted(operation: &str, bits: u64) -> String {
+        format!(
+            "inf size exhausted in {operation}: the value would exceed the runner ceiling of \
+             {bits} bits"
+        )
+    }
+
+    /// A `sermo` route was opened with no host provider registered.
+    #[must_use]
+    pub fn sermo_route_before_provider(route: &str) -> String {
+        format!("sermo route {route} before runner provider runtime")
+    }
+
+    /// Two list operands of a list lift have different lengths.
+    #[must_use]
+    pub fn list_lift_length_mismatch(operation: &str) -> String {
+        format!("lista {operation} length mismatch")
+    }
+
+    /// A tensor value reached a runtime operation with the wrong element kind.
+    pub const TENSOR_NUMERIC_ELEMENT_TYPE_MISMATCH: &str = "tensor numeric element type mismatch";
+
+    /// A tensor sum received an element kind it cannot add.
+    pub const TENSOR_SUM_ELEMENT_TYPE_MISMATCH: &str = "tensor sum element type mismatch";
+
+    /// A tensor sum received a non-numeric element kind.
+    pub const TENSOR_SUM_REQUIRES_NUMERIC_ELEMENTS: &str = "tensor sum requires numeric elements";
+
+    /// A tensor extremum received an element kind it cannot order.
+    pub const TENSOR_EXTREMUM_ELEMENT_TYPE: &str = "tensor extremum element type";
+
+    /// A tensor shape list holds an element that is not a numerus.
+    pub const TENSOR_SHAPE_ELEMENT_NOT_NUMERUS: &str = "tensor shape element is not numerus";
+
+    /// A tensor conversion produced the wrong number of elements.
+    pub const TENSOR_CONVERSION_COUNT: &str = "tensor conversion count";
+
+    /// A byte-list tensor conversion received a non-byte element.
+    pub const BYTES_ELEMENT_NOT_A_BYTE: &str = "list<b8> element is not a byte";
+
+    /// A tensor lift received an unsupported element kind.
+    pub const TENSOR_LIFT_ELEMENT_TYPE: &str = "tensor lift element type";
+
+    /// A tensor lift produced the wrong result kind.
+    pub const TENSOR_LIFT_RESULT_KIND: &str = "tensor lift result kind";
+
+    /// A tensor lift received an unsupported operator.
+    pub const TENSOR_LIFT_OPERATOR: &str = "tensor lift operator";
+
+    /// A tensor lift received an inconsistent shape.
+    pub const TENSOR_LIFT_SHAPE: &str = "tensor lift shape";
+
+    /// A tensor lift received the wrong operand count.
+    pub const TENSOR_LIFT_OPERANDS: &str = "tensor lift operands";
+
+    /// A tensor matmul received an unsupported element kind.
+    pub const TENSOR_MATMUL_ELEMENT_TYPE: &str = "tensor matmul element type";
+
+    /// A tensor store received an unsupported element kind.
+    pub const TENSOR_STORE_ELEMENT_KIND: &str = "tensor store element kind";
+
+    /// A tensor store received a value outside its element range.
+    pub const TENSOR_STORE_ELEMENT_RANGE: &str = "tensor store element range";
+
+    /// A tensor copy received a mismatched lane count.
+    pub const TENSOR_COPY_INTO_LANE_COUNT: &str = "tensor copy into lane count";
+
+    /// A tensor copy received an unsupported element kind.
+    pub const TENSOR_COPY_INTO_ELEMENT_KIND: &str = "tensor copy into element kind";
+
+    /// A tensor axis is outside the tensor's rank.
+    pub const TENSOR_AXIS_OUT_OF_RANGE: &str = "tensor axis out of range";
+
+    /// A tensor shape expression received a non-integer scalar argument.
+    pub const TENSOR_SHAPE_SCALAR_NOT_INTEGER: &str =
+        "tensor shape scalar argument is not an integer";
+
+    /// A tensor shape expression's scalar argument is outside the extent carrier.
+    pub const TENSOR_SHAPE_EXPRESSION_OUT_OF_RANGE: &str =
+        "tensor shape expression argument is out of range";
+
+    /// A tensor shape axis argument is neither a tensor nor a vector.
+    pub const TENSOR_SHAPE_AXIS_NOT_TENSOR: &str =
+        "tensor shape axis argument is not a tensor or vector";
+
+    /// A tensor shape axis is outside the argument's rank.
+    pub const TENSOR_SHAPE_AXIS_OUT_OF_RANGE: &str = "tensor shape axis is out of range";
+
+    /// A tensor shape extent is negative.
+    pub const TENSOR_SHAPE_EXTENT_NEGATIVE: &str = "tensor shape extent is negative";
+
+    /// A tensor shape product left the extent carrier.
+    pub const TENSOR_SHAPE_PRODUCT_OVERFLOW: &str = "tensor shape product overflow";
+
+    /// A tensor shape affine expression overflowed the extent carrier.
+    pub const TENSOR_SHAPE_AFFINE_OVERFLOW: &str = "tensor shape affine expression overflow";
+
+    /// A tensor shape affine expression produced a negative extent.
+    pub const TENSOR_SHAPE_AFFINE_NEGATIVE: &str = "tensor shape affine expression is negative";
+
+    /// A tensor shape expression divided by zero.
+    pub const TENSOR_SHAPE_DIVISOR_ZERO: &str = "tensor shape expression divisor is zero";
+
+    /// A tensor shape expression's division did not divide exactly.
+    pub const TENSOR_SHAPE_DIVISION_INEXACT: &str =
+        "tensor shape expression division must be exact";
+
+    /// A tensor conversion expected a different element count.
+    #[must_use]
+    pub fn tensor_conversion_element_count(expected: usize, actual: usize) -> String {
+        format!("tensor conversion expected {expected} elements, got {actual}")
+    }
+
+    /// Two tensor runtime shapes disagree.
+    #[must_use]
+    pub fn tensor_runtime_shape_mismatch(left: u64, right: u64) -> String {
+        format!("tensor runtime shape mismatch: {left} != {right}")
+    }
+
+    /// A list element was not the scalar kind its accessor requires.
+    pub const LIST_ELEMENT_NOT_F64: &str = "list element is not f64";
+
+    /// A list element was not the scalar kind its accessor requires.
+    pub const LIST_ELEMENT_NOT_I64: &str = "list element is not i64";
+
+    /// A list element was not the scalar kind its accessor requires.
+    pub const LIST_ELEMENT_NOT_BOOL: &str = "list element is not bool";
+
+    /// The clif host runtime's own consistency checks. A correct lowering never
+    /// reaches one; if one fires, it prints the same trap line as every other
+    /// Faber-raised failure, so its wording lives here too.
+    pub mod clif {
+        /// A runtime tensor handle was not in the live registry.
+        pub const TENSOR_HANDLE: &str = "clif tensor handle";
+
+        /// A tensor cell carried an element kind the operation does not admit.
+        pub const TENSOR_ELEMENT_KIND: &str = "clif tensor element kind";
+
+        /// A lane tensor had fewer lanes than the operation reads.
+        pub const TENSOR_LANES_UNDERFLOW: &str = "clif tensor lanes underflow";
+
+        /// A tensor shape descriptor was malformed.
+        pub const TENSOR_SHAPE_DESCRIPTOR: &str = "clif tensor shape descriptor";
+
+        /// The tensor collector frame stack was empty or inconsistent.
+        pub const TENSOR_FRAME_STACK: &str = "clif tensor frame stack";
+
+        /// A tensor creation carried an invalid lane count.
+        pub const TENSOR_CREATE_LANE_COUNT: &str = "tensor create lane count";
     }
 }
 

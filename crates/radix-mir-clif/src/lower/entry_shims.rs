@@ -136,7 +136,7 @@ pub(super) fn define_entry_shims(
                     .ins()
                     .brif(invalid, trap_block, &[], valid_block, &[]);
                 builder.switch_to_block(trap_block);
-                let text = "main exit code outside 0..255";
+                let text = radix_runtime_contract::trap::text::MAIN_EXIT_OUT_OF_RANGE;
                 let data = state.string_data(text.as_bytes())?;
                 let global = state.module.declare_data_in_func(data, builder.func);
                 let pointer = builder.ins().symbol_value(state.pointer, global);

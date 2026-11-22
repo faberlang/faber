@@ -62,7 +62,9 @@ use std::sync::OnceLock;
 use radix_runtime_contract::display::{display_bivalens, display_fractus};
 use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_runtime_contract::trap::text::{self as trap_text, window_inside};
-use radix_runtime_contract::trap::{TrapKind, abort_exit_status, exit_status, trap_line};
+use radix_runtime_contract::trap::{
+    ABORT_LINE_PREFIX, TrapKind, abort_exit_status, exit_status, trap_line,
+};
 
 use crate::arena::{ArenaBuf, ArenaPointer};
 
@@ -1242,12 +1244,11 @@ pub extern "C" fn __faber_clif_v1_opt_some(
 /// `handle` is null or a present optional.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_opt_bits(
-    arena: *const Arena,
+    _arena: *const Arena,
     handle: *const Present,
 ) -> i64 {
     let Some(present) = (unsafe { handle.as_ref() }) else {
-        let message = text_new(arena, b"unwrap of nihil");
-        unsafe { __faber_clif_v1_abort_text(arena, message) }
+        exact_trap(trap_text::UNWRAP_OF_NIHIL);
     };
     present.bits
 }
@@ -1546,7 +1547,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_f64_cell(
         index_out_of_bounds(index);
     };
     if *tag != TAG_FLOAT {
-        exact_trap("list element is not f64");
+        exact_trap(trap_text::LIST_ELEMENT_NOT_F64);
     }
     bits
 }
@@ -1571,7 +1572,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_i64_cell(
         index_out_of_bounds(index);
     };
     if *tag != TAG_INT && *tag != TAG_U64 {
-        exact_trap("list element is not i64");
+        exact_trap(trap_text::LIST_ELEMENT_NOT_I64);
     }
     bits
 }
@@ -1596,7 +1597,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_bool_cell(
         index_out_of_bounds(index);
     };
     if *tag != TAG_BOOL {
-        exact_trap("list element is not bool");
+        exact_trap(trap_text::LIST_ELEMENT_NOT_BOOL);
     }
     bits
 }
@@ -1829,7 +1830,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sorted_by_keys(
     let items = &unsafe { list_ref(list) }.items;
     let keys = &unsafe { list_ref(keys) }.items;
     if items.len() != keys.len() {
-        unsafe { __faber_clif_v1_trap(arena, c"sort_by_keys length mismatch".as_ptr().cast(), 28) }
+        exact_trap(trap_text::SORT_BY_KEYS_LENGTH_MISMATCH);
     }
     let mut order: Vec<usize> = (0..items.len()).collect();
     order.sort_by(|&a, &b| element_order(keys[a].0, keys[a].1, keys[b].1));
@@ -1942,10 +1943,7 @@ fn read_line_from(reader: &mut impl BufRead) -> std::io::Result<Option<String>> 
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_read_line(arena: *const Arena) -> *const Present {
     let line = read_line_from(&mut std::io::stdin().lock()).unwrap_or_else(|error| {
-        exit_trap(
-            &format!("stdin read failed: {error}"),
-            TrapKind::ProgramLogic,
-        )
+        exit_trap(&trap_text::stdin_read_failed(error), TrapKind::ProgramLogic)
     });
     line.map_or(std::ptr::null(), |line| {
         arena.put(Present {
@@ -1970,10 +1968,7 @@ fn read_all_from(reader: &mut impl Read) -> std::io::Result<Option<String>> {
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_read_all(arena: *const Arena) -> *const Present {
     let input = read_all_from(&mut std::io::stdin().lock()).unwrap_or_else(|error| {
-        exit_trap(
-            &format!("stdin read failed: {error}"),
-            TrapKind::ProgramLogic,
-        )
+        exit_trap(&trap_text::stdin_read_failed(error), TrapKind::ProgramLogic)
     });
     input.map_or(std::ptr::null(), |input| {
         arena.put(Present {
@@ -2714,7 +2709,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sum_i64(
             .try_fold(0_u64, |total, &(_, bits)| {
                 total.checked_add(bits.cast_unsigned())
             })
-            .unwrap_or_else(|| exact_trap("numerus overflow"));
+            .unwrap_or_else(|| exact_trap(trap_text::NUMERUS_OVERFLOW));
         return total.cast_signed();
     }
     let mut total: i64 = 0;
@@ -2756,7 +2751,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sum_u64(
 /// `list` is a live runtime list of integer payloads.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_list_sum_wide(
-    arena: *const Arena,
+    _arena: *const Arena,
     list: *const List,
     mode: i32,
 ) -> i64 {
@@ -2767,11 +2762,11 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sum_wide(
         } else {
             i128::from(bits)
         };
-        total = total.checked_add(value).unwrap_or_else(|| unsafe {
-            __faber_clif_v1_trap(arena, c"numerus overflow".as_ptr().cast(), 16)
-        });
+        total = total
+            .checked_add(value)
+            .unwrap_or_else(|| exact_trap(trap_text::NUMERUS_OVERFLOW));
         if total < i128::from(i64::MIN) || total > i128::from(u64::MAX) {
-            unsafe { __faber_clif_v1_trap(arena, c"numerus overflow".as_ptr().cast(), 16) };
+            exact_trap(trap_text::NUMERUS_OVERFLOW);
         }
     }
     return_wide(total)
@@ -2853,7 +2848,7 @@ pub unsafe extern "C" fn __faber_clif_v1_abort_text(_arena: *const Arena, handle
     flush();
     let reason = text_str(unsafe { text_bytes(handle) });
     let mut stderr = std::io::stderr();
-    let _ = writeln!(stderr, "abort: {reason}");
+    let _ = writeln!(stderr, "{ABORT_LINE_PREFIX}{reason}");
     std::process::exit(abort_exit_status(&reason));
 }
 
@@ -2873,6 +2868,15 @@ pub unsafe extern "C" fn __faber_clif_v1_abort_record(
 ) -> ! {
     flush();
     let record = unsafe { &*record };
+    let reason = record_reason(record);
+    let mut stderr = std::io::stderr();
+    let _ = writeln!(stderr, "{ABORT_LINE_PREFIX}{reason}");
+    std::process::exit(abort_exit_status(&reason));
+}
+
+/// The reason text of a record value: a registered fault variant leads with its stable code,
+/// exactly as the runner prefixes it.
+fn record_reason(record: &Record) -> String {
     let display = record_text(record);
     let name = text_str(unsafe { text_bytes(record.name) });
     let code = record
@@ -2882,12 +2886,30 @@ pub unsafe extern "C" fn __faber_clif_v1_abort_record(
         .and_then(|(family, variant)| {
             radix_runtime_contract::fault_codes::fault_code(family, variant)
         });
-    let reason = match code {
+    match code {
         Some(code) => format!("{code} {display}"),
         None => display,
-    };
+    }
+}
+
+/// Trap with a record value, the runner's `error: <display>` (D5).
+///
+/// A registered fault variant keeps its stable code so the trap exits with that fault's
+/// sysexits class instead of the program-logic class.
+///
+/// # Safety
+///
+/// `record` is a live runtime record.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_trap_record(
+    _arena: *const Arena,
+    record: *const Record,
+) -> ! {
+    flush();
+    let record = unsafe { &*record };
+    let reason = record_reason(record);
     let mut stderr = std::io::stderr();
-    let _ = writeln!(stderr, "abort: {reason}");
+    let _ = writeln!(stderr, "{}", trap_line(&reason));
     std::process::exit(abort_exit_status(&reason));
 }
 
@@ -2959,7 +2981,7 @@ pub unsafe extern "C" fn __faber_clif_v1_trap_store(
     };
     let mut message = format!("{value}{}", String::from_utf8_lossy(bytes));
     if value < 0 && unsigned_slot != 0 {
-        message.push_str(" (a negative value cannot be stored in an unsigned slot)");
+        message.push_str(trap_text::UNSIGNED_SLOT_NEGATIVE);
     }
     exit_trap(&message, TrapKind::ProgramLogic)
 }
@@ -3016,7 +3038,7 @@ pub unsafe extern "C" fn __faber_clif_v1_trap_store_wide(
     let value = join_wide(low, high);
     let mut message = format!("{value}{}", String::from_utf8_lossy(bytes));
     if value < 0 && unsigned_slot != 0 {
-        message.push_str(" (a negative value cannot be stored in an unsigned slot)");
+        message.push_str(trap_text::UNSIGNED_SLOT_NEGATIVE);
     }
     exit_trap(&message, TrapKind::ProgramLogic)
 }
@@ -3112,12 +3134,12 @@ pub extern "C" fn __faber_clif_v1_parse_status(_arena: *const Arena) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_convert_message(arena: *const Arena, status: i32) -> *const u8 {
     let message = match status {
-        2 => "textus to numerus conversion out of range",
-        3 => "textus to fractus conversion failed",
-        4 => "decimal to numerus conversion out of range",
-        5 => "decimal to numerus conversion failed",
-        6 => "numerus to numerus conversion out of range",
-        _ => "textus to numerus conversion failed",
+        2 => trap_text::TEXTUS_TO_NUMERUS_CONVERSION_OUT_OF_RANGE.to_owned(),
+        3 => trap_text::conversion_failed("textus", "fractus"),
+        4 => trap_text::conversion_out_of_range("decimal", "numerus"),
+        5 => trap_text::conversion_failed("decimal", "numerus"),
+        6 => trap_text::conversion_out_of_range("numerus", "numerus"),
+        _ => trap_text::TEXTUS_TO_NUMERUS_CONVERSION_FAILED.to_owned(),
     };
     text_new(arena, message.as_bytes())
 }
@@ -3269,13 +3291,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_arg_extremum(
                 value < best
             }
         } else {
-            unsafe {
-                __faber_clif_v1_trap(
-                    arena,
-                    c"argmax/argmin receiver type mismatch".as_ptr().cast(),
-                    36,
-                )
-            }
+            exact_trap(trap_text::ARGMAX_TYPE_MISMATCH);
         };
         if replaces {
             winner = Some(index);
@@ -3704,7 +3720,7 @@ pub unsafe extern "C" fn __faber_clif_v1_interval_materialize(
         } else {
             current.checked_sub(stride)
         }
-        .unwrap_or_else(|| exact_trap("interval materialization length overflow"));
+        .unwrap_or_else(|| exact_trap(trap_text::INTERVAL_MATERIALIZATION_OVERFLOW));
     }
     list_new_from(arena, &items)
 }
@@ -4033,7 +4049,7 @@ fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
                 }) as i64,
             )
         }
-        _ => exact_trap("this value has no open-data form on the clif target"),
+        _ => exact_trap(trap_text::OPEN_DATA_UNAVAILABLE),
     };
     let boxed = arena.put(Present {
         tag: payload.0,
@@ -4763,13 +4779,13 @@ fn json_cell_is_finite(tag: i32, bits: i64) -> bool {
         TAG_MAP => {
             let map = unsafe { &*(bits as *const Map) };
             if map.set {
-                exact_trap("value variant is outside kernel valor bridge");
+                exact_trap(trap_text::VALUE_OUTSIDE_KERNEL_VALOR_BRIDGE);
             }
             map.entries
                 .iter()
                 .all(|&(key_tag, _, value_tag, value_bits)| {
                     if key_tag != TAG_TEXT {
-                        exact_trap("map key is not textus valor");
+                        exact_trap(trap_text::MAP_KEY_NOT_TEXTUS_VALOR);
                     }
                     json_cell_is_finite(value_tag, value_bits)
                 })
@@ -4812,7 +4828,7 @@ pub unsafe extern "C" fn __faber_clif_v1_call_enter(arena: *const Arena) {
     let depth = unsafe { &(*arena).call_depth };
     if depth.get() >= 10_000 {
         exit_trap(
-            "call depth limit of 10000 exceeded",
+            trap_text::CALL_DEPTH_LIMIT_EXCEEDED,
             radix_runtime_contract::trap::TrapKind::ProgramLogic,
         );
     }

@@ -25,7 +25,7 @@ impl FunctionLower<'_, '_> {
                     .ok_or_else(|| Decline::new("inf index status"))?;
                 let zero = self.builder.ins().iconst(types::I32, 0);
                 let failed = self.builder.ins().icmp(IntCC::NotEqual, status, zero);
-                self.trap_if(failed, "integer index out of range")?;
+                self.trap_if(failed, trap_text::INTEGER_INDEX_OUT_OF_RANGE)?;
                 Ok(index)
             }
             other => Err(Decline::new(format!("list index representation {other:?}"))),

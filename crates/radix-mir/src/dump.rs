@@ -527,6 +527,7 @@ fn intrinsic(value: &MirIntrinsic) -> String {
         MirIntrinsic::Collection(op) => format!("collection {}", collection_op(*op)),
         MirIntrinsic::Atomic(op) => format!("atomic {}", op.spelling()),
         MirIntrinsic::Panic => "panic".to_owned(),
+        MirIntrinsic::Abort => "abort".to_owned(),
         MirIntrinsic::Provider(provider) => provider_intrinsic(provider),
         MirIntrinsic::SermoOpen => "sermo_open".to_owned(),
         MirIntrinsic::SermoSetOpener => "sermo_set_opener".to_owned(),

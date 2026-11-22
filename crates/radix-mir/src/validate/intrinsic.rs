@@ -333,7 +333,7 @@ impl Validator<'_, '_> {
             }
             MirIntrinsic::Collection(op) => self.validate_collection_call(scope, *op, call, span),
             MirIntrinsic::Atomic(op) => self.validate_atomic_call(scope, *op, call, span),
-            MirIntrinsic::Panic => {
+            MirIntrinsic::Panic | MirIntrinsic::Abort => {
                 self.require_arg_count(call.args.len(), 1, span, "panic runtime call");
                 self.require_exact(
                     call.return_ty,

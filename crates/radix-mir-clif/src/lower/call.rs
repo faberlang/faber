@@ -7,7 +7,7 @@ use super::{
     MirRuntimeCall, MirSermoOp, MirStatementKind, MirTerminatorKind, MirType, Module, ModuleState,
     NumericWidth, Primitive, Rep, SemanticMutability, Signature, Slot, StackSlot, StackSlotData,
     StackSlotKind, TryCallInfo, TryTarget, Type, TypeTable, Value, abi, cranelift_error,
-    param_value_type, rep_of, resolve, types,
+    param_value_type, rep_of, resolve, trap_text, types,
 };
 
 #[derive(Clone, Copy)]
@@ -1314,7 +1314,8 @@ impl FunctionLower<'_, '_> {
                 self.cursor_stream(destination, stream.callee, &call.args)
             }
             MirIntrinsic::Assert => self.runtime_assert(call),
-            MirIntrinsic::Panic => {
+            MirIntrinsic::Panic | MirIntrinsic::Abort => {
+                let abort = matches!(call.intrinsic, MirIntrinsic::Abort);
                 let [argument] = call.args.as_slice() else {
                     return Err(Decline::new("panic arity"));
                 };
@@ -1324,14 +1325,22 @@ impl FunctionLower<'_, '_> {
                     .is_ok_and(|ty| self.state.is_sermo_handle(ty));
                 if rep == Rep::Record && !is_conversation {
                     // A record keeps its identity to the runtime: a registered fault variant
-                    // aborts with its own class, not the program-logic one.
+                    // exits with its own class, not the program-logic one.
                     self.device_barrier()?;
-                    self.abort_with_record(value)?;
+                    if abort {
+                        self.abort_with_record(value)?;
+                    } else {
+                        self.trap_with_record(value)?;
+                    }
                 } else {
                     let message = self.render_text_operand(value, rep, argument, 0, false)?;
-                    // The abort message is observable output: a pending device fault comes first.
+                    // The message is observable output: a pending device fault comes first.
                     self.device_barrier()?;
-                    self.abort_with(message)?;
+                    if abort {
+                        self.abort_with(message)?;
+                    } else {
+                        self.trap_with_text(message)?;
+                    }
                 }
                 // Continue in a dead block because MIR still supplies a terminator after panic.
                 let dead = self.builder.create_block();
@@ -1390,10 +1399,9 @@ impl FunctionLower<'_, '_> {
         let next = self.builder.create_block();
         self.builder.ins().brif(unavailable, fail, &[], next, &[]);
         self.builder.switch_to_block(fail);
-        let message = self.text_literal(
-            format!("sermo route {text} before runner provider runtime").as_bytes(),
-        )?;
-        self.abort_with(message)?;
+        let message =
+            self.text_literal(trap_text::sermo_route_before_provider(&text).as_bytes())?;
+        self.trap_with_text(message)?;
         self.builder.switch_to_block(next);
         self.define_result(destination, Some(handle), Rep::Record)?;
         if let Some(handler) = handler {

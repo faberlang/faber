@@ -283,7 +283,7 @@ impl FunctionLower<'_, '_> {
             value,
             Some((
                 failed,
-                convert::Failure::Static("sermo materialization failed"),
+                convert::Failure::Static(trap_text::SERMO_MATERIALIZATION_FAILED),
             )),
             None,
             rep,
@@ -318,7 +318,7 @@ impl FunctionLower<'_, '_> {
                 let message = self
                     .call_runtime(&abi::SERMO_FAULT_MESSAGE, &[handle])?
                     .ok_or_else(|| Decline::new("sermo fault message"))?;
-                self.abort_with(message)?;
+                self.trap_with_text(message)?;
             }
             Some(_) => return Err(Decline::not_yet("sermo fault channel")),
         }

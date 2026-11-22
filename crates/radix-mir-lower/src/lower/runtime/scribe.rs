@@ -5,8 +5,9 @@
 use super::*;
 
 impl FunctionBuilder<'_> {
-    /// Evaluate a panic payload, emit `Panic`, and terminate this path as `Unreachable`.
+    /// Evaluate a panic payload, emit `Abort`, and terminate this path as `Unreachable`.
     ///
+    /// An explicit `mori` is an abort, not a language trap: the host prints its abort line.
     /// Returns `None` even on successful lowering because no value reaches a continuation; child
     /// failure also returns `None`. Emitting this intrinsic does not panic the compiler.
     pub(in crate::lower) fn lower_mori(&mut self, value: &HirExpression, span: Span) -> Option<MirOperand> {
@@ -16,7 +17,7 @@ impl FunctionBuilder<'_> {
             kind: MirStatementKind::RuntimeCall {
                 destination: None,
                 call: radix_mir::MirRuntimeCall {
-                    intrinsic: radix_mir::MirIntrinsic::Panic,
+                    intrinsic: radix_mir::MirIntrinsic::Abort,
                     args: vec![value],
                     return_ty: numquam,
                 },

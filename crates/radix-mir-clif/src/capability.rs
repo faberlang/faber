@@ -1973,6 +1973,7 @@ impl MirVisitor for ClifCapability<'_> {
                     | MirIntrinsic::EligibilityScope(_)
                     | MirIntrinsic::Assert
                     | MirIntrinsic::Panic
+                    | MirIntrinsic::Abort
                     | MirIntrinsic::Cede
                     | MirIntrinsic::Duplicate
                     | MirIntrinsic::ReadLine

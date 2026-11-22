@@ -1161,10 +1161,12 @@ fn sequence_copy(table: &TypeTable, source: TypeId, target_type: &Type) -> Optio
 }
 
 /// Deferred message source paired with a generated failure flag, not a compiler diagnostic.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum Failure {
     /// Compiler-known text materialized only if the emitted failure branch needs it.
     Static(&'static str),
+    /// Compiler-known text assembled from the shared trap vocabulary.
+    Owned(String),
     /// A snapshotted `i32` runtime status code, rendered through `abi::CONVERT_MESSAGE` only when
     /// `raise` needs the text. Later status-setting calls cannot replace this captured value.
     Code(Value),
@@ -1291,7 +1293,7 @@ impl FunctionLower<'_, '_> {
             }
             None => (
                 absent,
-                Failure::Static("optional numeric conversion failed"),
+                Failure::Static(trap_text::OPTIONAL_NUMERIC_CONVERSION_FAILED),
             ),
         };
         let want = match plan.target {
@@ -1581,7 +1583,7 @@ impl FunctionLower<'_, '_> {
                     decoded,
                     Some((
                         failed,
-                        Failure::Static("bits list to textus conversion failed"),
+                        Failure::Owned(trap_text::conversion_failed("bits list", "textus")),
                     )),
                     Rep::Text,
                 )
@@ -1636,7 +1638,10 @@ impl FunctionLower<'_, '_> {
                 let failed = self.builder.ins().icmp(IntCC::Equal, narrowed, zero);
                 (
                     narrowed,
-                    Some((failed, Failure::Static("textus to ascii conversion failed"))),
+                    Some((
+                        failed,
+                        Failure::Owned(trap_text::conversion_failed("textus", "ascii")),
+                    )),
                     Rep::Text,
                 )
             }
@@ -1854,13 +1859,13 @@ impl FunctionLower<'_, '_> {
             resolve(self.state.input.types, conversion.source_ty.semantic_id()),
             Type::Vector(..)
         ) {
-            "vector to tensor conversion failed"
+            trap_text::conversion_failed("vector", "tensor")
         } else {
-            "lista to tensor conversion failed"
+            trap_text::conversion_failed("lista", "tensor")
         };
         let converted = self.finish_conversion(
             handle,
-            Some((failed, Failure::Static(message))),
+            Some((failed, Failure::Owned(message))),
             recovery,
             Rep::Tensor,
             region,
@@ -1953,7 +1958,7 @@ impl FunctionLower<'_, '_> {
             low,
             Some((
                 failed,
-                Failure::Static("numerus to numerus conversion out of range"),
+                Failure::Owned(trap_text::conversion_out_of_range("numerus", "numerus")),
             )),
             recovery,
             Rep::Int,
@@ -1997,7 +2002,10 @@ impl FunctionLower<'_, '_> {
             let failed = self.builder.ins().icmp(IntCC::Equal, map, zero);
             let converted = self.finish_conversion(
                 map,
-                Some((failed, Failure::Static("valor to map conversion failed"))),
+                Some((
+                    failed,
+                    Failure::Owned(trap_text::conversion_failed("valor", "map")),
+                )),
                 recovery,
                 Rep::Map,
                 region,
@@ -2038,7 +2046,10 @@ impl FunctionLower<'_, '_> {
         let failed = self.builder.ins().bor(not_map, null_map);
         let converted = self.finish_conversion(
             map,
-            Some((failed, Failure::Static("valor to map conversion failed"))),
+            Some((
+                failed,
+                Failure::Owned(trap_text::conversion_failed("valor", "map")),
+            )),
             recovery,
             Rep::Map,
             region,
@@ -2224,7 +2235,10 @@ impl FunctionLower<'_, '_> {
         let record = self.builder.ins().select(is_record, source_record, record);
         let converted = self.finish_conversion(
             record,
-            Some((failed, Failure::Static("valor to genus conversion failed"))),
+            Some((
+                failed,
+                Failure::Static(trap_text::VALOR_TO_GENUS_CONVERSION_FAILED),
+            )),
             recovery,
             Rep::Record,
             region,
@@ -2297,7 +2311,10 @@ impl FunctionLower<'_, '_> {
         let failed = self.builder.ins().icmp(IntCC::Equal, list, zero);
         let converted = self.finish_conversion(
             list,
-            Some((failed, Failure::Static("valor to lista conversion failed"))),
+            Some((
+                failed,
+                Failure::Owned(trap_text::conversion_failed("valor", "lista")),
+            )),
             recovery,
             Rep::List,
             region,
@@ -2363,7 +2380,10 @@ impl FunctionLower<'_, '_> {
         let failed = self.builder.ins().icmp(IntCC::Equal, valid, zero);
         let converted = self.finish_conversion(
             document,
-            Some((failed, Failure::Static("valor to json conversion failed"))),
+            Some((
+                failed,
+                Failure::Owned(trap_text::conversion_failed("valor", "json")),
+            )),
             recovery,
             Rep::Opt,
             region,
@@ -2542,7 +2562,10 @@ impl FunctionLower<'_, '_> {
         let failed = self.builder.ins().band(invalid_root, not_record);
         let converted = self.finish_conversion(
             record,
-            Some((failed, Failure::Static("valor to genus conversion failed"))),
+            Some((
+                failed,
+                Failure::Static(trap_text::VALOR_TO_GENUS_CONVERSION_FAILED),
+            )),
             recovery,
             Rep::Record,
             region,
@@ -3098,7 +3121,10 @@ impl FunctionLower<'_, '_> {
         let failed = self.builder.ins().icmp(IntCC::Equal, valid, zero);
         let converted = self.finish_conversion(
             value,
-            Some((failed, Failure::Static("valor to json conversion failed"))),
+            Some((
+                failed,
+                Failure::Owned(trap_text::conversion_failed("valor", "json")),
+            )),
             recovery,
             Rep::Opt,
             region,
@@ -3152,7 +3178,10 @@ impl FunctionLower<'_, '_> {
             let failed = self.builder.ins().icmp(IntCC::Equal, regrouped, zero);
             (
                 regrouped,
-                Some((failed, Failure::Static("bits list length mismatch"))),
+                Some((
+                    failed,
+                    Failure::Static(trap_text::BITS_LIST_LENGTH_MISMATCH),
+                )),
                 Rep::List,
             )
         })
@@ -3304,7 +3333,10 @@ impl FunctionLower<'_, '_> {
             let failed = self.builder.ins().icmp(IntCC::Equal, packed, zero);
             (
                 packed,
-                Some((failed, Failure::Static("ascii_pack_width_overflow"))),
+                Some((
+                    failed,
+                    Failure::Static(trap_text::ASCII_PACK_WIDTH_OVERFLOW),
+                )),
                 Rep::Text,
             )
         })
@@ -3350,7 +3382,7 @@ impl FunctionLower<'_, '_> {
         };
         Ok(Some((
             failed,
-            Failure::Static("lista to ranged lista conversion failed"),
+            Failure::Owned(trap_text::conversion_failed("lista", "ranged lista")),
         )))
     }
 
@@ -3582,21 +3614,25 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
         Ok({
             let (tag, rep, message) = match target {
-                Num::Int(_) => (abi::TAG_INT, Rep::Int, "valor to numerus conversion failed"),
+                Num::Int(_) => (
+                    abi::TAG_INT,
+                    Rep::Int,
+                    trap_text::conversion_failed("valor", "numerus"),
+                ),
                 Num::Float(_) => (
                     abi::TAG_FLOAT,
                     Rep::Float,
-                    "valor to fractus conversion failed",
+                    trap_text::conversion_failed("valor", "fractus"),
                 ),
                 Num::Bool => (
                     abi::TAG_BOOL,
                     Rep::Bool,
-                    "valor to bivalens conversion failed",
+                    trap_text::conversion_failed("valor", "bivalens"),
                 ),
                 _ => (
                     abi::TAG_TEXT,
                     Rep::Text,
-                    "valor to textus conversion failed",
+                    trap_text::conversion_failed("valor", "textus"),
                 ),
             };
             let wanted = self.builder.ins().iconst(types::I32, tag);
@@ -3646,7 +3682,7 @@ impl FunctionLower<'_, '_> {
                 let range_failure = self.builder.ins().band(has, outside);
                 failed = self.builder.ins().bor(failed, range_failure);
             }
-            (extracted, Some((failed, Failure::Static(message))))
+            (extracted, Some((failed, Failure::Owned(message))))
         })
     }
 
@@ -3667,7 +3703,7 @@ impl FunctionLower<'_, '_> {
                 instant,
                 Some((
                     failed,
-                    Failure::Static("textus to instans conversion failed"),
+                    Failure::Static(trap_text::TEXTUS_TO_INSTANS_CONVERSION_FAILED),
                 )),
             )
         })
@@ -3730,7 +3766,7 @@ impl FunctionLower<'_, '_> {
                 instant,
                 Some((
                     failed,
-                    Failure::Static("valor to instans conversion failed"),
+                    Failure::Static(trap_text::VALOR_TO_INSTANS_CONVERSION_FAILED),
                 )),
             )
         })
@@ -3869,7 +3905,7 @@ impl FunctionLower<'_, '_> {
                 big,
                 Some((
                     failed,
-                    Failure::Static("valor to numerus conversion failed"),
+                    Failure::Owned(trap_text::conversion_failed("valor", "numerus")),
                 )),
             )
         })
@@ -3887,7 +3923,7 @@ impl FunctionLower<'_, '_> {
                 stored,
                 Some((
                     failed,
-                    Failure::Static("textus to numerus conversion out of range"),
+                    Failure::Static(trap_text::TEXTUS_TO_NUMERUS_CONVERSION_OUT_OF_RANGE),
                 )),
             )
         })
@@ -4063,7 +4099,7 @@ impl FunctionLower<'_, '_> {
                     digit,
                     Some((
                         failed,
-                        Failure::Static("littera to numerus conversion failed"),
+                        Failure::Owned(trap_text::conversion_failed("littera", "numerus")),
                     )),
                 )
             }
@@ -4108,7 +4144,7 @@ impl FunctionLower<'_, '_> {
                 self.builder.ins().icmp(IntCC::NotEqual, parsed, zero),
                 Some((
                     self.builder.ins().icmp(IntCC::SignedLessThan, parsed, zero),
-                    Failure::Static("text to bivalens conversion failed"),
+                    Failure::Owned(trap_text::conversion_failed("text", "bivalens")),
                 )),
             )
         })
@@ -4243,7 +4279,10 @@ impl FunctionLower<'_, '_> {
         let failed = self.builder.ins().icmp(IntCC::Equal, letter, zero);
         (
             letter,
-            Some((failed, Failure::Static("littera conversion failed"))),
+            Some((
+                failed,
+                Failure::Static(trap_text::LITTERA_CONVERSION_FAILED),
+            )),
         )
     }
 
@@ -4361,7 +4400,7 @@ impl FunctionLower<'_, '_> {
                     value,
                     Some((
                         failed,
-                        Failure::Static("numerus to numerus conversion out of range"),
+                        Failure::Owned(trap_text::conversion_out_of_range("numerus", "numerus")),
                     )),
                 )
             }
@@ -4444,7 +4483,7 @@ impl FunctionLower<'_, '_> {
             converted,
             Some((
                 failed,
-                Failure::Static("fractus to numerus conversion out of range"),
+                Failure::Owned(trap_text::conversion_out_of_range("fractus", "numerus")),
             )),
         ))
     }
@@ -4570,10 +4609,7 @@ impl FunctionLower<'_, '_> {
             && (!matches!(rep, Rep::Text | Rep::Opt)
                 || (rep == Rep::Opt && self.error_channel != Some(super::ErrorChannel::OpenData)))
         {
-            return self.trap_if(
-                failed,
-                "recoverable runtime failure requires textus-compatible alternate-exit type",
-            );
+            return self.trap_if(failed, trap_text::RECOVERABLE_FAILURE_CHANNEL);
         }
         let raise = self.builder.create_block();
         self.builder.set_cold_block(raise);
@@ -4582,6 +4618,7 @@ impl FunctionLower<'_, '_> {
         self.builder.switch_to_block(raise);
         let message = match failure {
             Failure::Static(text) => self.text_literal(text.as_bytes())?,
+            Failure::Owned(text) => self.text_literal(text.as_bytes())?,
             Failure::Message(text) => text,
             Failure::Call(symbol) => self
                 .call_runtime(symbol, &[])?

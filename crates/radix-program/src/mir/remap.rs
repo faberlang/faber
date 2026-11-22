@@ -352,6 +352,7 @@ pub(super) fn remap_runtime_call_text_symbols(
         | MirIntrinsic::Scan(_)
         | MirIntrinsic::Atomic(_)
         | MirIntrinsic::Panic
+        | MirIntrinsic::Abort
         | MirIntrinsic::Sermo(_)
         | MirIntrinsic::SermoOpen
         | MirIntrinsic::SermoSetOpener

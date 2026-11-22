@@ -227,7 +227,10 @@ pub unsafe extern "C" fn __faber_clif_v1_regex_replace_each(
         .collect();
     let Some(replaced) = unsafe { program(regex) }.replace_each(&unsafe { text_of(text) }, &pieces)
     else {
-        exit_trap("replace-each count mismatch", TrapKind::ProgramLogic);
+        exit_trap(
+            trap_text::REPLACE_EACH_COUNT_MISMATCH,
+            TrapKind::ProgramLogic,
+        );
     };
     text_new(arena, replaced.as_bytes())
 }

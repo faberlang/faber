@@ -4,7 +4,8 @@
 
 use super::{
     Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirAggregateItem, MirConversion,
-    MirOperand, MirPlace, MirType, Rep, Type, TypeId, TypeTable, Value, abi, resolve, types,
+    MirOperand, MirPlace, MirType, Rep, Type, TypeId, TypeTable, Value, abi, resolve, trap_text,
+    types,
 };
 
 fn plain_float(table: &TypeTable, ty: TypeId) -> bool {
@@ -226,7 +227,7 @@ impl FunctionLower<'_, '_> {
             result,
             Some((
                 failed,
-                super::convert::Failure::Static("lista to matrix conversion failed"),
+                super::convert::Failure::Owned(trap_text::conversion_failed("lista", "matrix")),
             )),
             recovery,
             Rep::List,

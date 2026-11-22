@@ -3,7 +3,7 @@
 use super::{
     BitsWidth, BlockArg, Decline, FunctionLower, InstBuilder, IntCC, Lowered, MirCallee,
     MirOperand, MirOptionChainLink, MirOptionOp, MirType, Primitive, Rep, Type, Value, abi, rep_of,
-    resolve, types,
+    resolve, trap_text, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -259,7 +259,7 @@ impl FunctionLower<'_, '_> {
         } else if have == Rep::Opt && want != Rep::Unit {
             let zero = self.builder.ins().iconst(types::I64, 0);
             let absent = self.builder.ins().icmp(IntCC::Equal, value, zero);
-            self.trap_if(absent, "none where a value is required")?;
+            self.trap_if(absent, trap_text::OPTION_NONE_REQUIRED)?;
             let bits = self
                 .call_runtime(&abi::OPT_BITS, &[value])?
                 .ok_or_else(|| Decline::new("unwrap result"))?;

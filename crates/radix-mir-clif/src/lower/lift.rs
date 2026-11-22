@@ -71,28 +71,28 @@ pub(crate) fn list_lift(op: MirCollectionOp) -> Option<Lift> {
     })
 }
 
-/// Choose the runtime trap text for unequal list lengths before element evaluation begins.
+/// Choose the operation name for unequal list lengths before element evaluation begins.
 ///
-/// The fallback covers negation; unary lifts never compare two lengths, but keeping a message for
-/// every `Lift` lets the common traversal generate its checks without an operator-specific branch.
-fn mismatch_message(lift: Lift) -> &'static str {
+/// The fallback covers negation; unary lifts never compare two lengths, but naming every `Lift`
+/// lets the common traversal generate its checks without an operator-specific branch.
+fn mismatch_operation(lift: Lift) -> &'static str {
     match lift {
-        Lift::Binary(MirBinOp::Add) => "lista add length mismatch",
-        Lift::Binary(MirBinOp::Sub) => "lista sub length mismatch",
-        Lift::Binary(MirBinOp::Mul) => "lista mul length mismatch",
-        Lift::Binary(MirBinOp::Div) => "lista div length mismatch",
-        Lift::Binary(MirBinOp::Mod) => "lista mod length mismatch",
-        Lift::TrueDiv => "lista true div length mismatch",
-        Lift::Binary(MirBinOp::Lt) => "lista lt length mismatch",
-        Lift::Binary(MirBinOp::Gt) => "lista gt length mismatch",
-        Lift::Binary(MirBinOp::LtEq) => "lista lt-eq length mismatch",
-        Lift::Binary(MirBinOp::GtEq) => "lista gt-eq length mismatch",
-        Lift::Binary(MirBinOp::Eq) => "lista value-eq length mismatch",
-        Lift::Binary(MirBinOp::NotEq) => "lista value-not-eq length mismatch",
-        Lift::Binary(MirBinOp::And) => "lista and length mismatch",
-        Lift::Binary(MirBinOp::Or) => "lista or length mismatch",
-        Lift::Not => "lista not length mismatch",
-        _ => "lista neg length mismatch",
+        Lift::Binary(MirBinOp::Add) => "add",
+        Lift::Binary(MirBinOp::Sub) => "sub",
+        Lift::Binary(MirBinOp::Mul) => "mul",
+        Lift::Binary(MirBinOp::Div) => "div",
+        Lift::Binary(MirBinOp::Mod) => "mod",
+        Lift::TrueDiv => "true div",
+        Lift::Binary(MirBinOp::Lt) => "lt",
+        Lift::Binary(MirBinOp::Gt) => "gt",
+        Lift::Binary(MirBinOp::LtEq) => "lt-eq",
+        Lift::Binary(MirBinOp::GtEq) => "gt-eq",
+        Lift::Binary(MirBinOp::Eq) => "value-eq",
+        Lift::Binary(MirBinOp::NotEq) => "value-not-eq",
+        Lift::Binary(MirBinOp::And) => "and",
+        Lift::Binary(MirBinOp::Or) => "or",
+        Lift::Not => "not",
+        _ => "neg",
     }
 }
 
@@ -192,7 +192,8 @@ impl FunctionLower<'_, '_> {
                 None => length = Some(live),
                 Some(first) => {
                     let differ = self.builder.ins().icmp(IntCC::NotEqual, first, live);
-                    self.trap_if(differ, mismatch_message(lift))?;
+                    let message = trap_text::list_lift_length_mismatch(mismatch_operation(lift));
+                    self.trap_if(differ, &message)?;
                 }
             }
         }

@@ -39,7 +39,7 @@ use radix_runtime_contract::tensor::{
 };
 use radix_runtime_contract::trap::TrapKind;
 use radix_runtime_contract::trap::text::{
-    NUMERUS_OVERFLOW, TENSOR_SHAPE_SCALAR_NEGATIVE, size_lift_negative,
+    self as trap_text, NUMERUS_OVERFLOW, TENSOR_SHAPE_SCALAR_NEGATIVE, size_lift_negative,
 };
 
 use crate::arena_region::{
@@ -174,9 +174,9 @@ impl Tensor {
                 .map_err(|_| NUMERUS_OVERFLOW.to_owned()),
             DenseKind::Bool if tag == TAG_BOOL => match bits {
                 0 | 1 => Ok(bits as u64),
-                _ => Err("tensor store element range".to_owned()),
+                _ => Err(trap_text::TENSOR_STORE_ELEMENT_RANGE.to_owned()),
             },
-            _ => Err("tensor store element kind".to_owned()),
+            _ => Err(trap_text::TENSOR_STORE_ELEMENT_KIND.to_owned()),
         }
     }
 
@@ -321,9 +321,9 @@ impl TensorHost {
     fn get(&self, handle: i64) -> &Tensor {
         let index = self
             .live(handle)
-            .unwrap_or_else(|| exit_trap("clif tensor handle", TrapKind::ProgramLogic));
+            .unwrap_or_else(|| exit_trap(trap_text::clif::TENSOR_HANDLE, TrapKind::ProgramLogic));
         let Some(tensor) = self.entries[index].tensor.as_ref() else {
-            exit_trap("clif tensor handle", TrapKind::ProgramLogic)
+            exit_trap(trap_text::clif::TENSOR_HANDLE, TrapKind::ProgramLogic)
         };
         tensor
     }
@@ -332,9 +332,9 @@ impl TensorHost {
     fn get_mut(&mut self, handle: i64) -> &mut Tensor {
         let index = self
             .live(handle)
-            .unwrap_or_else(|| exit_trap("clif tensor handle", TrapKind::ProgramLogic));
+            .unwrap_or_else(|| exit_trap(trap_text::clif::TENSOR_HANDLE, TrapKind::ProgramLogic));
         let Some(tensor) = self.entries[index].tensor.as_mut() else {
-            exit_trap("clif tensor handle", TrapKind::ProgramLogic)
+            exit_trap(trap_text::clif::TENSOR_HANDLE, TrapKind::ProgramLogic)
         };
         tensor
     }
@@ -498,7 +498,7 @@ unsafe fn allocator(arena: *const Arena) -> RegionAllocator {
 /// The kind for an ABI code, or the run ends by name.
 fn kind_from_code(code: i64) -> DenseKind {
     DenseKind::from_code(code)
-        .unwrap_or_else(|| exit_trap("clif tensor element kind", TrapKind::ProgramLogic))
+        .unwrap_or_else(|| exit_trap(trap_text::clif::TENSOR_ELEMENT_KIND, TrapKind::ProgramLogic))
 }
 
 /// Read a runtime list of cells as one coordinate vector of nonnegative integers.
@@ -698,7 +698,7 @@ unsafe fn store_lane_vector(
     value_bits: i64,
 ) {
     if value_tag != TAG_LIST {
-        exit_trap("tensor store element kind", TrapKind::ProgramLogic);
+        exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic);
     }
     // SAFETY: a list-tagged cell carries a live list handle for the call.
     let incoming = unsafe { cells_of(value_bits as *mut List) };
@@ -710,7 +710,7 @@ unsafe fn store_lane_vector(
     let lanes = tensor.lanes.as_mut().expect("lane tensor storage");
     let slot = &mut lanes[offset];
     if slot.len() != incoming.len() {
-        exit_trap("tensor store element kind", TrapKind::ProgramLogic);
+        exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic);
     }
     slot.copy_from_slice(&incoming);
 }
@@ -746,13 +746,19 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_copy_into(
         (Some(slots), Some(source)) => {
             for (slot, lane) in slots.iter_mut().zip(&source) {
                 if slot.len() != lane.len() {
-                    exit_trap("tensor copy into lane count", TrapKind::ProgramLogic);
+                    exit_trap(
+                        trap_text::TENSOR_COPY_INTO_LANE_COUNT,
+                        TrapKind::ProgramLogic,
+                    );
                 }
                 slot.copy_from_slice(lane);
             }
         }
         (None, None) => destination.cells.copy_from_slice(&source_cells),
-        _ => exit_trap("tensor copy into element kind", TrapKind::ProgramLogic),
+        _ => exit_trap(
+            trap_text::TENSOR_COPY_INTO_ELEMENT_KIND,
+            TrapKind::ProgramLogic,
+        ),
     }
 }
 
@@ -768,7 +774,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_extent(
     usize::try_from(axis)
         .ok()
         .and_then(|axis| tensor.shape.get(axis).copied())
-        .unwrap_or_else(|| exit_trap("tensor axis out of range", TrapKind::ProgramLogic))
+        .unwrap_or_else(|| exit_trap(trap_text::TENSOR_AXIS_OUT_OF_RANGE, TrapKind::ProgramLogic))
 }
 
 /// The element count of a tensor: the product of its extents, rank zero counting one.
@@ -805,7 +811,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_mean(arena: *const Arena, handle
     let tensor = unsafe { host(arena) }.get(handle);
     if tensor.lanes.is_some() {
         exit_trap(
-            "tensor numeric element type mismatch",
+            trap_text::TENSOR_NUMERIC_ELEMENT_TYPE_MISMATCH,
             TrapKind::ProgramLogic,
         );
     }
@@ -816,7 +822,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_mean(arena: *const Arena, handle
             .or_else(|| tensor.int_at(offset).map(|integer| integer as f64))
             .unwrap_or_else(|| {
                 exit_trap(
-                    "tensor numeric element type mismatch",
+                    trap_text::TENSOR_NUMERIC_ELEMENT_TYPE_MISMATCH,
                     TrapKind::ProgramLogic,
                 )
             });
@@ -845,7 +851,10 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_sum(
                             exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic);
                         }
                     }
-                    None => exit_trap("tensor sum element type mismatch", TrapKind::ProgramLogic),
+                    None => exit_trap(
+                        trap_text::TENSOR_SUM_ELEMENT_TYPE_MISMATCH,
+                        TrapKind::ProgramLogic,
+                    ),
                 }
             }
             let total = total
@@ -862,7 +871,10 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_sum(
                             .checked_add(value)
                             .unwrap_or_else(|| exit_trap(NUMERUS_OVERFLOW, TrapKind::ProgramLogic));
                     }
-                    None => exit_trap("tensor sum element type mismatch", TrapKind::ProgramLogic),
+                    None => exit_trap(
+                        trap_text::TENSOR_SUM_ELEMENT_TYPE_MISMATCH,
+                        TrapKind::ProgramLogic,
+                    ),
                 }
             }
             i64::try_from(total)
@@ -881,7 +893,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_sum(
             i64::from_ne_bytes(total.to_ne_bytes())
         }
         DenseKind::Bool => exit_trap(
-            "tensor sum requires numeric elements",
+            trap_text::TENSOR_SUM_REQUIRES_NUMERIC_ELEMENTS,
             TrapKind::ProgramLogic,
         ),
     }
@@ -905,7 +917,12 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_extremum(
         tensor.float_at(offset).unwrap_or_else(|| {
             #[allow(clippy::cast_precision_loss)]
             tensor.int_at(offset).map_or_else(
-                || exit_trap("tensor extremum element type", TrapKind::ProgramLogic),
+                || {
+                    exit_trap(
+                        trap_text::TENSOR_EXTREMUM_ELEMENT_TYPE,
+                        TrapKind::ProgramLogic,
+                    )
+                },
                 |value| value as f64,
             )
         })
@@ -973,7 +990,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_flat(
             (TAG_INT, extent) if extent >= 0 => extent,
             (TAG_INT, extent) => exit_trap(&size_lift_negative(extent), TrapKind::ProgramLogic),
             _ => exit_trap(
-                "tensor shape element is not numerus",
+                trap_text::TENSOR_SHAPE_ELEMENT_NOT_NUMERUS,
                 TrapKind::ProgramLogic,
             ),
         })
@@ -984,7 +1001,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_flat(
         .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
     if flags & 1 != 0 {
         if cells.len() > count {
-            exit_trap("tensor conversion count", TrapKind::ProgramLogic);
+            exit_trap(trap_text::TENSOR_CONVERSION_COUNT, TrapKind::ProgramLogic);
         }
         cells.resize(count, (fill_tag, fill_bits));
     } else if cells.len() != count {
@@ -1013,7 +1030,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_flat(
 pub unsafe extern "C" fn __faber_clif_v1_tensor_flat_failure(arena: *const Arena) -> i64 {
     // SAFETY: live arena for the call.
     let (expected, actual) = unsafe { host(arena) }.flat_failure.unwrap_or_default();
-    let text = format!("tensor conversion expected {expected} elements, got {actual}");
+    let text = trap_text::tensor_conversion_element_count(expected, actual);
     text_new(arena, text.as_bytes()) as i64
 }
 
@@ -1040,7 +1057,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_bytes(
     for (_, bits) in cells {
         match u8::try_from(bits) {
             Ok(byte) => image.push(byte),
-            Err(_) => exit_trap("list<b8> element is not a byte", TrapKind::ProgramLogic),
+            Err(_) => exit_trap(trap_text::BYTES_ELEMENT_NOT_A_BYTE, TrapKind::ProgramLogic),
         }
     }
     let Some(count) = tensor_shape_element_count(&shape) else {
@@ -1066,7 +1083,10 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_from_bytes(
         raw.push(word);
     }
     if kind == DenseKind::Bool && raw.iter().any(|&cell| cell > 1) {
-        exit_trap("tensor store element range", TrapKind::ProgramLogic);
+        exit_trap(
+            trap_text::TENSOR_STORE_ELEMENT_RANGE,
+            TrapKind::ProgramLogic,
+        );
     }
     // SAFETY: live arena for the call.
     unsafe {
@@ -1117,7 +1137,7 @@ unsafe fn operand(arena: *const Arena, tag: i32, bits: i64) -> Operand {
                 (0..tensor.cells.len())
                     .map(|offset| {
                         tensor.float_at(offset).unwrap_or_else(|| {
-                            exit_trap("tensor lift element type", TrapKind::ProgramLogic)
+                            exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic)
                         })
                     })
                     .collect(),
@@ -1132,7 +1152,7 @@ unsafe fn operand(arena: *const Arena, tag: i32, bits: i64) -> Operand {
                 (0..tensor.cells.len())
                     .map(|offset| {
                         tensor.int_at(offset).unwrap_or_else(|| {
-                            exit_trap("tensor lift element type", TrapKind::ProgramLogic)
+                            exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic)
                         })
                     })
                     .collect(),
@@ -1155,7 +1175,7 @@ fn lift_float_cells(
         match kind {
             DenseKind::F32 => u64::from((value as f32).to_bits()),
             DenseKind::F64 => value.to_bits(),
-            _ => exit_trap("tensor lift result kind", TrapKind::ProgramLogic),
+            _ => exit_trap(trap_text::TENSOR_LIFT_RESULT_KIND, TrapKind::ProgramLogic),
         }
     })
 }
@@ -1184,7 +1204,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_lift(
     if !matches!(op, LIFT_ADD | LIFT_SUB | LIFT_MUL | LIFT_DIV)
         || (op == LIFT_DIV && !DenseKind::is_float(kind))
     {
-        exit_trap("tensor lift operator", TrapKind::ProgramLogic);
+        exit_trap(trap_text::TENSOR_LIFT_OPERATOR, TrapKind::ProgramLogic);
     }
     // SAFETY: operand cells name live tensors for the call.
     let left = unsafe { operand(arena, left_tag, left_bits) };
@@ -1193,7 +1213,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_lift(
     let (shape, roots) = match (&left, &right) {
         (Operand::Tensor { shape: left, .. }, Operand::Tensor { shape: right, .. }) => {
             if left != right {
-                exit_trap("tensor lift shape", TrapKind::ProgramLogic);
+                exit_trap(trap_text::TENSOR_LIFT_SHAPE, TrapKind::ProgramLogic);
             }
             (clone_copy(left), vec![left_bits, right_bits])
         }
@@ -1206,7 +1226,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_lift(
             (clone_copy(shape), roots)
         }
         (Operand::Scalar(_), Operand::Scalar(_)) => {
-            exit_trap("tensor lift operands", TrapKind::ProgramLogic)
+            exit_trap(trap_text::TENSOR_LIFT_OPERANDS, TrapKind::ProgramLogic)
         }
     };
     let count = tensor_shape_element_count(&shape)
@@ -1273,7 +1293,7 @@ fn float_series(operand: &Operand, count: usize) -> Cow<'_, [f64]> {
                     let widened = *bits as f64;
                     widened
                 }
-                _ => exit_trap("tensor lift element type", TrapKind::ProgramLogic),
+                _ => exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic),
             };
             Cow::Owned(vec![value; count])
         }
@@ -1294,7 +1314,7 @@ fn int_series(operand: &Operand, count: usize) -> Cow<'_, [i128]> {
     match operand {
         Operand::Scalar((tag, bits)) => {
             if *tag == TAG_FLOAT || *tag == TAG_FLOAT32 {
-                exit_trap("tensor lift element type", TrapKind::ProgramLogic)
+                exit_trap(trap_text::TENSOR_LIFT_ELEMENT_TYPE, TrapKind::ProgramLogic)
             }
             Cow::Owned(vec![i128::from(*bits); count])
         }
@@ -1324,7 +1344,7 @@ fn store_int_cell(kind: DenseKind, value: i128) -> u64 {
             u64::from(narrow)
         }
         DenseKind::F32 | DenseKind::F64 | DenseKind::Bool => {
-            exit_trap("tensor lift result kind", TrapKind::ProgramLogic)
+            exit_trap(trap_text::TENSOR_LIFT_RESULT_KIND, TrapKind::ProgramLogic)
         }
     }
 }
@@ -1362,7 +1382,10 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_matmul(
                                     tensor.int_at(offset).map(|value| value as f64)
                                 })
                                 .unwrap_or_else(|| {
-                                    exit_trap("tensor matmul element type", TrapKind::ProgramLogic)
+                                    exit_trap(
+                                        trap_text::TENSOR_MATMUL_ELEMENT_TYPE,
+                                        TrapKind::ProgramLogic,
+                                    )
                                 })
                         })
                         .collect(),
@@ -1378,7 +1401,10 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_matmul(
                     (0..tensor.cells.len())
                         .map(|offset| {
                             tensor.int_at(offset).unwrap_or_else(|| {
-                                exit_trap("tensor matmul element type", TrapKind::ProgramLogic)
+                                exit_trap(
+                                    trap_text::TENSOR_MATMUL_ELEMENT_TYPE,
+                                    TrapKind::ProgramLogic,
+                                )
                             })
                         })
                         .collect(),
@@ -1477,7 +1503,10 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_matmul(
             kind,
             matmul_unsigned,
         ),
-        _ => exit_trap("tensor matmul element type", TrapKind::ProgramLogic),
+        _ => exit_trap(
+            trap_text::TENSOR_MATMUL_ELEMENT_TYPE,
+            TrapKind::ProgramLogic,
+        ),
     };
     let mut shape = collect(unsafe { allocator(arena) }, left_batch.iter().copied());
     if vector_rhs {
@@ -1704,14 +1733,20 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_create_lanes(
 ) -> i64 {
     let _ = kind_from_code(lane_kind);
     let Ok(lanes) = usize::try_from(lanes) else {
-        exit_trap("clif tensor lanes underflow", TrapKind::ProgramLogic)
+        exit_trap(
+            trap_text::clif::TENSOR_LANES_UNDERFLOW,
+            TrapKind::ProgramLogic,
+        )
     };
     // SAFETY: live list handles for the call.
     let shape = unsafe { index_list(shape) };
     // SAFETY: live list handle for the call.
     let lane_cells = unsafe { cells_of(fill) };
     if lane_cells.len() != lanes {
-        exit_trap("tensor create lane count", TrapKind::ProgramLogic);
+        exit_trap(
+            trap_text::clif::TENSOR_CREATE_LANE_COUNT,
+            TrapKind::ProgramLogic,
+        );
     }
     let count = tensor_shape_element_count(&shape)
         .unwrap_or_else(|| exit_trap(ERR_ELEMENT_COUNT_OVERFLOW, TrapKind::ProgramLogic));
@@ -1751,7 +1786,10 @@ enum ShapeExpr {
 /// Read four little-endian bytes, or end the run on a short descriptor.
 fn u32_at(bytes: &[u8], at: &mut usize) -> u32 {
     let Some(word) = bytes.get(*at..*at + 4) else {
-        exit_trap("clif tensor shape descriptor", TrapKind::ProgramLogic)
+        exit_trap(
+            trap_text::clif::TENSOR_SHAPE_DESCRIPTOR,
+            TrapKind::ProgramLogic,
+        )
     };
     *at += 4;
     u32::from_le_bytes(word.try_into().expect("four bytes"))
@@ -1760,7 +1798,10 @@ fn u32_at(bytes: &[u8], at: &mut usize) -> u32 {
 /// Read eight little-endian bytes, or end the run on a short descriptor.
 fn u64_at(bytes: &[u8], at: &mut usize) -> u64 {
     let Some(word) = bytes.get(*at..*at + 8) else {
-        exit_trap("clif tensor shape descriptor", TrapKind::ProgramLogic)
+        exit_trap(
+            trap_text::clif::TENSOR_SHAPE_DESCRIPTOR,
+            TrapKind::ProgramLogic,
+        )
     };
     *at += 8;
     u64::from_le_bytes(word.try_into().expect("eight bytes"))
@@ -1770,7 +1811,10 @@ fn u64_at(bytes: &[u8], at: &mut usize) -> u64 {
 /// `encode_shape_check`; field-axis expressions have no opcode and never cross.
 fn shape_expr(bytes: &[u8], at: &mut usize) -> ShapeExpr {
     let Some(&opcode) = bytes.get(*at) else {
-        exit_trap("clif tensor shape descriptor", TrapKind::ProgramLogic)
+        exit_trap(
+            trap_text::clif::TENSOR_SHAPE_DESCRIPTOR,
+            TrapKind::ProgramLogic,
+        )
     };
     *at += 1;
     match opcode {
@@ -1794,7 +1838,10 @@ fn shape_expr(bytes: &[u8], at: &mut usize) -> ShapeExpr {
             let mut word = [0u8; 16];
             for byte in &mut word {
                 let Some(&next) = bytes.get(*at) else {
-                    exit_trap("clif tensor shape descriptor", TrapKind::ProgramLogic)
+                    exit_trap(
+                        trap_text::clif::TENSOR_SHAPE_DESCRIPTOR,
+                        TrapKind::ProgramLogic,
+                    )
                 };
                 *byte = next;
                 *at += 1;
@@ -1811,7 +1858,10 @@ fn shape_expr(bytes: &[u8], at: &mut usize) -> ShapeExpr {
                 divisor: u64_at(bytes, at),
             }
         }
-        _ => exit_trap("clif tensor shape descriptor", TrapKind::ProgramLogic),
+        _ => exit_trap(
+            trap_text::clif::TENSOR_SHAPE_DESCRIPTOR,
+            TrapKind::ProgramLogic,
+        ),
     }
 }
 
@@ -1853,12 +1903,12 @@ fn shape_value(
             Some(ShapeArgument::Scalar(value)) => {
                 u64::try_from(*value).map_err(|_| TENSOR_SHAPE_SCALAR_NEGATIVE.to_owned())
             }
-            Some(_) => Err("tensor shape scalar argument is not an integer".to_owned()),
-            None => Err("tensor shape expression argument is out of range".to_owned()),
+            Some(_) => Err(trap_text::TENSOR_SHAPE_SCALAR_NOT_INTEGER.to_owned()),
+            None => Err(trap_text::TENSOR_SHAPE_EXPRESSION_OUT_OF_RANGE.to_owned()),
         },
         ShapeExpr::TensorAxis { argument, axis } => {
             let Some(ShapeArgument::Tensor(handle)) = arguments.get(*argument as usize) else {
-                return Err("tensor shape axis argument is not a tensor or vector".to_owned());
+                return Err(trap_text::TENSOR_SHAPE_AXIS_NOT_TENSOR.to_owned());
             };
             // SAFETY: live arena for the evaluation; the handle names a registry tensor.
             let tensor = unsafe { host(arena) }.get(*handle);
@@ -1866,30 +1916,29 @@ fn shape_value(
                 .ok()
                 .and_then(|axis| tensor.shape.get(axis).copied())
             else {
-                return Err("tensor shape axis is out of range".to_owned());
+                return Err(trap_text::TENSOR_SHAPE_AXIS_OUT_OF_RANGE.to_owned());
             };
-            u64::try_from(dimension).map_err(|_| "tensor shape extent is negative".to_owned())
+            u64::try_from(dimension).map_err(|_| trap_text::TENSOR_SHAPE_EXTENT_NEGATIVE.to_owned())
         }
         ShapeExpr::Product(factors) => factors.iter().try_fold(1_u64, |product, factor| {
             product
                 .checked_mul(shape_value(arena, factor, arguments)?)
-                .ok_or_else(|| "tensor shape product overflow".to_owned())
+                .ok_or_else(|| trap_text::TENSOR_SHAPE_PRODUCT_OVERFLOW.to_owned())
         }),
         ShapeExpr::Affine { base, offset } => {
             let base = i128::from(shape_value(arena, base, arguments)?);
             let affine = base
                 .checked_add(*offset)
-                .ok_or_else(|| "tensor shape affine expression overflow".to_owned())?;
-            u64::try_from(affine)
-                .map_err(|_| "tensor shape affine expression is negative".to_owned())
+                .ok_or_else(|| trap_text::TENSOR_SHAPE_AFFINE_OVERFLOW.to_owned())?;
+            u64::try_from(affine).map_err(|_| trap_text::TENSOR_SHAPE_AFFINE_NEGATIVE.to_owned())
         }
         ShapeExpr::Divide { numerator, divisor } => {
             if *divisor == 0 {
-                return Err("tensor shape expression divisor is zero".to_owned());
+                return Err(trap_text::TENSOR_SHAPE_DIVISOR_ZERO.to_owned());
             }
             let numerator = shape_value(arena, numerator, arguments)?;
             if numerator % divisor != 0 {
-                return Err("tensor shape expression division must be exact".to_owned());
+                return Err(trap_text::TENSOR_SHAPE_DIVISION_INEXACT.to_owned());
             }
             Ok(numerator / divisor)
         }
@@ -1951,7 +2000,7 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_shape_check(
             Err(message) => return text_new(arena, message.as_bytes()) as i64,
         };
         if left != right {
-            let message = format!("tensor runtime shape mismatch: {left} != {right}");
+            let message = trap_text::tensor_runtime_shape_mismatch(left, right);
             return text_new(arena, message.as_bytes()) as i64;
         }
     }
@@ -1987,7 +2036,10 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_shape_size(
     let relations = u32_at(bytes, &mut at);
     let bindings = u32_at(bytes, &mut at);
     if relations != 0 || bindings == 0 {
-        exit_trap("clif tensor shape descriptor", TrapKind::ProgramLogic);
+        exit_trap(
+            trap_text::clif::TENSOR_SHAPE_DESCRIPTOR,
+            TrapKind::ProgramLogic,
+        );
     }
     let _parameter = u32_at(bytes, &mut at);
     match shape_value(arena, &shape_expr(bytes, &mut at), &arguments) {
@@ -2075,7 +2127,7 @@ pub unsafe extern "C" fn __faber_clif_v1_frame_enter(arena: *const Arena, words:
     usize::try_from(words)
         .ok()
         .and_then(|count| unsafe { host(arena) }.roots.enter(count))
-        .unwrap_or_else(|| exit_trap("clif tensor frame stack", TrapKind::ProgramLogic))
+        .unwrap_or_else(|| exit_trap(trap_text::clif::TENSOR_FRAME_STACK, TrapKind::ProgramLogic))
 }
 
 /// Close the root frame at `base`, and any above it.
@@ -2090,7 +2142,7 @@ pub unsafe extern "C" fn __faber_clif_v1_frame_leave(arena: *const Arena, base: 
 pub unsafe extern "C" fn __faber_clif_v1_tensor_pin(arena: *const Arena, handle: i64) {
     // SAFETY: live arena for the call.
     if !unsafe { host(arena) }.pin(handle) {
-        exit_trap("clif tensor handle", TrapKind::ProgramLogic);
+        exit_trap(trap_text::clif::TENSOR_HANDLE, TrapKind::ProgramLogic);
     }
 }
 

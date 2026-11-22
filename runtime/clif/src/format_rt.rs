@@ -7,6 +7,7 @@ use crate::format_spec::{
     FormatSpec, LayoutSpec, parse_format_spec, render_decimal, render_float, render_instans_preset,
     render_integer, render_magnus, render_text,
 };
+use radix_runtime_contract::trap::text as trap_text;
 
 /// # Safety
 ///
@@ -15,7 +16,7 @@ unsafe fn layout(spec: *const u8) -> LayoutSpec {
     let text = text_str(unsafe { text_bytes(spec) });
     match parse_format_spec(&text) {
         Ok(FormatSpec::Layout(layout)) => layout,
-        _ => exact_trap("format_value operand not admitted by ¶"),
+        _ => exact_trap(trap_text::FORMAT_VALUE_OPERAND),
     }
 }
 
@@ -126,7 +127,7 @@ pub unsafe extern "C" fn __faber_clif_v1_format_ins(
 ) -> *const u8 {
     let text = text_str(unsafe { text_bytes(spec) });
     let Ok(FormatSpec::Preset(preset)) = parse_format_spec(&text) else {
-        exact_trap("format_value operand not admitted by ¶")
+        exact_trap(trap_text::FORMAT_VALUE_OPERAND)
     };
     let iso = unsafe { crate::ins::text(value) };
     text_new(arena, render_instans_preset(&iso, preset).as_bytes())

@@ -282,8 +282,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 &format!("intrinsic Atomic({})", op.spelling()),
             )),
             MirIntrinsic::Assert => self.eval_assert(&call.args, span),
-            MirIntrinsic::Panic => {
-                // The abort message is observable output: a pending device fault comes first.
+            MirIntrinsic::Panic | MirIntrinsic::Abort => {
+                // The message is observable output: a pending device fault comes first.
                 self.flush_dispatcher()?;
                 self.eval_panic(&call.args, span)
             }

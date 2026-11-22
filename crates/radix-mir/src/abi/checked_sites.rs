@@ -2,8 +2,9 @@
 //!
 //! The language checks some values at run time on every target: an implicit store whose value
 //! was not proven to fit its integer slot traps (ruling 18, option F), a failable conversion
-//! without a `⊥` default fails through the function's `⇥` channel, and a failed check such as a
-//! non-positive range step panics. A device cannot raise these where they happen, so each one
+//! without a `⊥` default fails through the function's `⇥` channel, a failed check such as a
+//! non-positive range step panics, and an explicit `mori` with constant text aborts. A device
+//! cannot raise any of these where they happen, so each one
 //! becomes a fault-record site: the lane writes the site and leaves, and the host raises the
 //! site's outcome after the launch, withholding the kernel's outputs.
 //!
@@ -31,8 +32,8 @@ pub enum CheckedSiteKind {
     /// A failable conversion with no `⊥` default in a function whose error channel is text.
     /// Recoverable: the host delivers the conversion's failure text through that channel.
     Conversion,
-    /// A runtime panic with constant text (for example a range step that is not positive).
-    /// Fatal.
+    /// A runtime panic or an explicit `mori` with constant text (for example a range step
+    /// that is not positive, or a kernel body that stops with a fixed message). Fatal.
     Panic,
 }
 
@@ -82,7 +83,9 @@ pub fn checked_sites(function: &MirFunction, types: &TypeTable) -> Vec<CheckedSi
                     Some(CheckedSiteKind::Conversion) if !text_errors => None,
                     kind => kind,
                 },
-                MirIntrinsic::Panic => panic_text(&call.args).map(|_| CheckedSiteKind::Panic),
+                MirIntrinsic::Panic | MirIntrinsic::Abort => {
+                    panic_text(&call.args).map(|_| CheckedSiteKind::Panic)
+                }
                 _ => None,
             };
             if let Some(kind) = kind {
@@ -143,7 +146,7 @@ pub fn checked_site_text(
                 "numerus to numerus conversion out of range".to_owned()
             }
         }
-        (MirIntrinsic::Panic, CheckedSiteKind::Panic) => {
+        (MirIntrinsic::Panic | MirIntrinsic::Abort, CheckedSiteKind::Panic) => {
             let Some(text) = panic_text(&call.args) else {
                 return String::new();
             };
@@ -202,7 +205,7 @@ fn float_type(ty: MirType, types: &TypeTable) -> bool {
     }
 }
 
-/// The constant message of a panic call.
+/// The constant message of a panic or abort call.
 fn panic_text(args: &[MirOperand]) -> Option<radix_lexer::Symbol> {
     match args {
         [MirOperand::Constant(MirConstant::String(text))] => Some(*text),

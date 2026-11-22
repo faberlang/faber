@@ -1,6 +1,6 @@
 //! Which list operations are elementwise lifts, and which operator each is.
 
-use super::{Lift, list_lift, mismatch_message};
+use super::{Lift, list_lift, mismatch_operation};
 use radix_mir::{MirBinOp, MirCollectionOp};
 
 #[test]
@@ -28,7 +28,10 @@ fn arithmetic_and_comparison_lifts_map_to_their_scalar_operator() {
     ];
     for (op, lift) in table {
         assert_eq!(list_lift(op), Some(lift), "{op:?}");
-        assert!(mismatch_message(lift).ends_with("length mismatch"));
+        assert!(
+            super::trap_text::list_lift_length_mismatch(mismatch_operation(lift))
+                .ends_with("length mismatch")
+        );
     }
 }
 

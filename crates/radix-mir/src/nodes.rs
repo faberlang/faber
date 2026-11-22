@@ -1450,7 +1450,10 @@ pub enum MirIntrinsic {
     Collection(MirCollectionOp),
     /// Compiler-owned atomic operation with operation-specific access and type requirements.
     Atomic(MirAtomicOp),
-    /// Abort program execution with a message rather than taking an alternate-exit edge.
+    /// Raise a language failure with a message rather than taking an alternate-exit edge.
+    ///
+    /// Compiler-generated checks and unhandled failable calls use this intrinsic; a host
+    /// prints its shared trap line (`error: <text>`). An explicit `mori` uses [`Self::Abort`].
     Panic,
     /// Dispatch a resolved package or kernel service to the execution host.
     Provider(MirProvider),
@@ -1541,6 +1544,9 @@ pub enum MirIntrinsic {
     /// Active-execution permission. Appended to preserve the intrinsic tags
     /// carried by existing canonical device bodies.
     EligibilityScope(MirEligibilityScopeOp),
+    /// Explicit `mori`: abort the program with a message (`abort: <text>`) rather than a
+    /// language trap.
+    Abort,
 }
 
 /// The scalar operator a lane-wise [`MirVectorOp`] applies per lane.

@@ -132,7 +132,7 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_digits(
     let source = super::text_str(unsafe { super::text_bytes(digits) });
     match Magnus::parse_decimal(&source) {
         Ok(value) => make(arena, value),
-        Err(_) => exact_trap("malformed integer constant"),
+        Err(_) => exact_trap(trap_text::INF_MALFORMED_INTEGER_CONSTANT),
     }
 }
 
@@ -155,10 +155,7 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_parse(
     let source = super::text_str(unsafe { super::text_bytes(text) });
     let digits = source.strip_prefix(['-', '+']).unwrap_or(&source);
     if digits.len() > PARSE_DIGIT_CEILING {
-        exact_trap(&format!(
-            "inf size exhausted in textus to inf: the digit token exceeds the runner ceiling of \
-             {PARSE_DIGIT_CEILING} digits"
-        ));
+        exact_trap(&trap_text::inf_digit_ceiling_exceeded(PARSE_DIGIT_CEILING));
     }
     let radix = match radix {
         16 => Radix::Hex,
@@ -181,10 +178,7 @@ const INF_BIT_CEILING: u64 = 1 << 31;
 const INF_MUL_WORK_CEILING: u64 = 1 << 27;
 
 fn exhausted(operation: &str) -> ! {
-    exact_trap(&format!(
-        "inf size exhausted in {operation}: the value would exceed the runner ceiling of \
-         {INF_BIT_CEILING} bits"
-    ))
+    exact_trap(&trap_text::inf_size_exhausted(operation, INF_BIT_CEILING))
 }
 
 /// `left op right` for op 0 `+`, 1 `-`, 2 `*`, 3 `/`, 4 `%`, 5 `&`, 6 `|`,
@@ -234,7 +228,7 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_binary(
         5 => a.bit_and(b),
         6 => a.bit_or(b),
         7 => a.bit_xor(b),
-        _ => exact_trap("unsupported inf operation"),
+        _ => exact_trap(trap_text::INF_UNSUPPORTED_OPERATION),
     };
     make(arena, value)
 }
@@ -255,7 +249,7 @@ pub unsafe extern "C" fn __faber_clif_v1_list_sum_inf(
             super::TAG_INT => Magnus::from_i64(bits),
             super::TAG_U64 => Magnus::from_u64(u64::from_ne_bytes(bits.to_ne_bytes())),
             super::TAG_INF => unsafe { big(bits as *const u8) }.clone(),
-            _ => exact_trap("inf sum element type mismatch"),
+            _ => exact_trap(trap_text::INF_SUM_ELEMENT_TYPE_MISMATCH),
         };
         total = &total + &item;
         if total.exceeds_ceiling(INF_BIT_CEILING) {
@@ -289,14 +283,14 @@ pub unsafe extern "C" fn __faber_clif_v1_inf_shift(
                 const BIT_CEILING: u64 = 1 << 31;
                 let count = count
                     .to_u64()
-                    .unwrap_or_else(|| exact_trap("inf size exhausted in shift"));
+                    .unwrap_or_else(|| exact_trap(trap_text::INF_SIZE_EXHAUSTED_IN_SHIFT));
                 value
                     .shl_within(count, BIT_CEILING)
-                    .unwrap_or_else(|_| exact_trap("inf size exhausted in shift"))
+                    .unwrap_or_else(|_| exact_trap(trap_text::INF_SIZE_EXHAUSTED_IN_SHIFT))
             }
         }
         1 => value.shr(count.to_u64().unwrap_or(u64::MAX)),
-        _ => exact_trap("invalid inf shift operation"),
+        _ => exact_trap(trap_text::INF_INVALID_SHIFT_OPERATION),
     };
     make(arena, shifted)
 }
@@ -465,7 +459,7 @@ pub unsafe extern "C" fn __faber_clif_v1_trap_store_inf(
     };
     let mut message = format!("{}{}", number, String::from_utf8_lossy(bytes));
     if number.is_negative() && unsigned_slot != 0 {
-        message.push_str(" (a negative value cannot be stored in an unsigned slot)");
+        message.push_str(trap_text::UNSIGNED_SLOT_NEGATIVE);
     }
     exit_trap(&message, TrapKind::ProgramLogic)
 }

@@ -745,7 +745,7 @@ impl FunctionLower<'_, '_> {
                     .fcmp(FloatCC::GreaterThanOrEqual, number, zero);
                 let one = self.builder.ins().iconst(types::I8, 1);
                 let invalid = self.builder.ins().bxor(valid, one);
-                self.trap_if(invalid, "sqrt of negative float")?;
+                self.trap_if(invalid, trap_text::SQRT_OF_NEGATIVE_FLOAT)?;
                 Ok((self.builder.ins().sqrt(number), Rep::Float))
             }
             (MirUnOp::Exp | MirUnOp::Log, Rep::Float | Rep::Int) => self.exp_log(op, value, rep),
@@ -778,7 +778,7 @@ impl FunctionLower<'_, '_> {
             let positive = self.builder.ins().fcmp(FloatCC::GreaterThan, number, zero);
             let one = self.builder.ins().iconst(types::I8, 1);
             let invalid = self.builder.ins().bxor(positive, one);
-            self.trap_if(invalid, "log requires positive input")?;
+            self.trap_if(invalid, trap_text::LOG_REQUIRES_POSITIVE_INPUT)?;
         }
         let code = self.builder.ins().iconst(types::I32, i64::from(logarithm));
         let result = self
@@ -795,9 +795,9 @@ impl FunctionLower<'_, '_> {
         self.trap_if(
             trap,
             if logarithm {
-                "log produced non-finite result"
+                trap_text::LOG_NON_FINITE_RESULT
             } else {
-                "exp overflow"
+                trap_text::EXP_OVERFLOW
             },
         )?;
         Ok((result, Rep::Float))
@@ -893,7 +893,7 @@ impl FunctionLower<'_, '_> {
                 self.builder.ins().iconst(types::I64, 0)
             };
             let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
-            self.trap_if(is_zero, "modulus division failed")?;
+            self.trap_if(is_zero, trap_text::MODULUS_DIVISION_FAILED)?;
         }
         if matches!(
             (a_rep, b_rep),
@@ -1374,7 +1374,7 @@ impl FunctionLower<'_, '_> {
     }
 
     /// Emit a cold message-reporting trap edge, then continue in a fresh block.
-    pub(super) fn trap_if(&mut self, flag: Value, message: &'static str) -> Lowered<()> {
+    pub(super) fn trap_if(&mut self, flag: Value, message: &str) -> Lowered<()> {
         let trap = self.builder.create_block();
         self.builder.set_cold_block(trap);
         let next = self.builder.create_block();

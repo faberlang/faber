@@ -1,6 +1,7 @@
 use std::ffi::c_void;
 
 use faber_rt_clif::{Arena, run_program, sermo};
+use radix_runtime_contract::trap::{text::LIST_INDEX_OUT_OF_BOUNDS, trap_line};
 
 unsafe extern "C" fn open_conversation(arena: *const c_void) -> i32 {
     let route = b"tempus:monotonicum";
@@ -43,7 +44,8 @@ fn runtime_trap_flushes_stderr_before_process_exit() {
         .expect("spawn trap child");
 
     assert_eq!(child.status.code(), Some(70));
-    assert_eq!(child.stderr, b"error: array index out of bounds\n");
+    let expected = format!("{}\n", trap_line(LIST_INDEX_OUT_OF_BOUNDS));
+    assert_eq!(child.stderr, expected.as_bytes());
 }
 
 #[test]

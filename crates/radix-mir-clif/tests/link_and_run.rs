@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime};
 use radix_hir::DefId;
 use radix_lexer::{Interner, Span};
 use radix_mir::*;
+use radix_runtime_contract::trap::text::{LIST_INDEX_OUT_OF_BOUNDS, NEGATIVE_INDEX};
 use radix_types::{
     FuncSig, NumericWidth, ParamType, Primitive, SemanticParamMode, Type, TypeTable,
 };
@@ -1235,47 +1236,35 @@ fn proven_i64_list_reads_and_writes_link_and_run() {
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn list_index_controls_keep_native_bounds_traps() {
     for (name, index, proven, integer, message) in [
-        (
-            "proven-f64-negative",
-            -1,
-            true,
-            false,
-            "expected non-negative numerus index",
-        ),
+        ("proven-f64-negative", -1, true, false, NEGATIVE_INDEX),
         (
             "proven-f64-out-of-range",
             2,
             true,
             false,
-            "array index out of bounds",
+            LIST_INDEX_OUT_OF_BOUNDS,
         ),
         (
             "ordinary-list-out-of-range",
             2,
             false,
             false,
-            "array index out of bounds",
+            LIST_INDEX_OUT_OF_BOUNDS,
         ),
-        (
-            "proven-i64-negative",
-            -1,
-            true,
-            true,
-            "expected non-negative numerus index",
-        ),
+        ("proven-i64-negative", -1, true, true, NEGATIVE_INDEX),
         (
             "proven-i64-out-of-range",
             2,
             true,
             true,
-            "array index out of bounds",
+            LIST_INDEX_OUT_OF_BOUNDS,
         ),
         (
             "ordinary-i64-out-of-range",
             2,
             false,
             true,
-            "array index out of bounds",
+            LIST_INDEX_OUT_OF_BOUNDS,
         ),
     ] {
         let (program, types) = projected_list_program(index, proven, integer);

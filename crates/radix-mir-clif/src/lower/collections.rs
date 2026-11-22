@@ -2287,7 +2287,7 @@ impl FunctionLower<'_, '_> {
     /// the bits cross to the bridge, whose decimal cells are raw `TAG_INT`
     /// carriers. The suffix names the cell store in the trap text.
     pub(super) fn decimal_cell_raw(&mut self, value: Value, what: &str) -> Lowered<Value> {
-        let suffix = format!(" does not fit in `d64` ({what})");
+        let suffix = trap_text::d64_store_suffix(what);
         let data = self.state.string_data(suffix.as_bytes())?;
         let global = self
             .state
