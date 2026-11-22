@@ -125,30 +125,26 @@ pub(super) fn execute(
 
 /// Build arguments for the clif-jit corpus lane, adding `--` only when program arguments exist.
 ///
-/// The JIT runs on the CPU device unless the run names another (`--device`), so a default corpus
-/// leg is deterministic and does not require a host GPU. A case whose known-failure diagnostic names ENGINE001 or ENGINE002 uses the default engine
+/// The JIT runs on the CPU device unless the run names another (`--device`), and every named
+/// device uses the explicit `clif-jit` target so the corpus exercises the same engine route.
+/// A case whose known-failure diagnostic names ENGINE001 or ENGINE002 uses the default engine
 /// route: it makes the same native attempt, but names an interpreter refusal with the corresponding
-/// ENGINE diagnostic. All other cases use the explicit `clif-jit` command. A pinned `device_mode`
-/// is forwarded as `--device-mode`, as the runner lane does; program arguments follow, with any
-/// `{file:<path>}` oracle placeholder resolved inside `output_dir`.
+/// ENGINE diagnostic. A pinned `device_mode` is forwarded as `--device-mode`, as the runner lane does;
+/// program arguments follow, with any `{file:<path>}` oracle placeholder resolved inside `output_dir`.
 #[cfg(test)]
 fn clif_jit_run_args(case: &Case, output_dir: Option<&Path>) -> Vec<String> {
     clif_jit_run_args_on(case, output_dir, "cpu")
 }
 
-/// `clif_jit_run_args` with the kernels on `device`: cpu unless the run names a GPU
-/// (`faber corpus --device metal`), which verifies kernel execution on that device.
+/// `clif_jit_run_args` with the kernels on `device` (`faber corpus --device`; cpu by default).
 fn clif_jit_run_args_on(case: &Case, output_dir: Option<&Path>, device: &str) -> Vec<String> {
-    let mut args = vec!["run".to_owned()];
-    // A GPU run goes through the default engine, which is the same Cranelift JIT (it refuses what
-    // the JIT declines instead of falling back to the interpreter). The explicit `--target
-    // clif-jit` route does not admit a GPU device yet: it reports E_DEVICE_UNAVAILABLE where the
-    // default engine selects Metal on the same host, so naming it would fail every case for that
-    // reason instead of verifying its kernels.
-    if device == "cpu" {
-        args.extend(["--target".to_owned(), "clif-jit".to_owned()]);
-    }
-    args.extend(["--device".to_owned(), device.to_owned()]);
+    let mut args = vec![
+        "run".to_owned(),
+        "--target".to_owned(),
+        "clif-jit".to_owned(),
+        "--device".to_owned(),
+        device.to_owned(),
+    ];
     super::append_device_mode_args(&mut args, case);
     args.push(case.input.display().to_string());
     if !case.args.is_empty() {

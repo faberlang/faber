@@ -406,17 +406,7 @@ fn run_clif_jit_on_device_with(
                     clif_jit_reference_kernel_device_unavailable(),
                 ]));
             }
-            let admitted = match &route {
-                Route::Explicit { .. } => crate::package::mir::admit_device_session(
-                    &input_path,
-                    selection,
-                    &mut crate::package::mir::cpu_device_registry(None),
-                    shape,
-                ),
-                Route::Default { .. } => {
-                    open_selected_device_session(&input_path, selection, shape)
-                }
-            };
+            let admitted = open_selected_device_session(&input_path, selection, shape);
             let mut admitted = match admitted {
                 Ok(admitted) => admitted,
                 Err(diagnostics) => {
@@ -427,6 +417,9 @@ fn run_clif_jit_on_device_with(
                     )));
                 }
             };
+            if matches!(&route, Route::Explicit { .. }) {
+                eprintln!("{}", admitted.receipt);
+            }
             admitted.deterministic_kernels = config.deterministic_kernels;
             match run_bound_clif_jit_on_device(
                 &input_path,
@@ -515,21 +508,46 @@ fn open_selected_device_session(
             };
             let mut registry =
                 crate::package::mir::system_device_registry_spanning(metal_span, cuda_partitions);
-            let gpu = CpuDeviceShape {
-                workers: None,
-                ..shape
-            };
-            open_device_session(input, selection, &mut registry, gpu)
+            open_selected_device_session_from_registry(input, selection, shape, &mut registry)
         }
         DeviceSelection::Auto => {
             let mut registry = crate::package::mir::system_device_registry();
-            open_device_session(input, selection, &mut registry, CpuDeviceShape::default())
+            open_selected_device_session_from_registry(
+                input,
+                selection,
+                CpuDeviceShape::default(),
+                &mut registry,
+            )
         }
         DeviceSelection::Interpreter => Err(vec![radix::program::mir::mir_diag(
             input,
             "the reference selection has no device session",
         )]),
     }
+}
+
+/// Open the selected device from an already constructed registry.
+///
+/// Shared by the explicit and default JIT routes after each has selected the same system GPU
+/// runtimes. GPU routes do not inherit a CPU worker count; the requested partition shape remains.
+fn open_selected_device_session_from_registry(
+    input: &Path,
+    selection: DeviceSelection,
+    shape: CpuDeviceShape,
+    registry: &mut radix_device_core::registry::DeviceRegistry,
+) -> Result<AdmittedDeviceSession, Vec<Diagnostic>> {
+    let shape = if matches!(
+        selection,
+        DeviceSelection::Metal | DeviceSelection::Cuda | DeviceSelection::Amd
+    ) {
+        CpuDeviceShape {
+            workers: None,
+            ..shape
+        }
+    } else {
+        shape
+    };
+    crate::package::mir::open_device_session(input, selection, registry, shape)
 }
 
 /// Bind the preparation clock to the exact validated host and argument vector it measured.
@@ -5115,6 +5133,10 @@ unsafe extern "C" fn entry_args(arena: *const Arena) -> *mut List {
         list
     })
 }
+
+#[cfg(test)]
+#[path = "clif_device_route_test.rs"]
+mod route_test;
 
 #[cfg(all(feature = "interpreter", test))]
 #[path = "clif_device_test.rs"]

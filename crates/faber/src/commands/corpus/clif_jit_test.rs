@@ -52,15 +52,23 @@ fn exited(code: i32, stdout: &str, stderr: &str) -> Output {
 }
 
 #[test]
-fn a_named_device_runs_on_the_default_engine_with_that_device() {
-    // `faber corpus --device metal` verifies kernels on the GPU through the default engine (the
-    // same Cranelift JIT; the explicit clif-jit target does not admit a GPU device yet). The cpu
-    // default keeps the explicit target.
+fn every_named_device_uses_the_explicit_clif_jit_route() {
     let cpu = clif_jit_run_args(&base_case(), None);
-    let metal = clif_jit_run_args_on(&base_case(), None, "metal");
     assert_eq!(cpu, clif_jit_run_args_on(&base_case(), None, "cpu"));
-    assert_eq!(metal, ["run", "--device", "metal", "/d/main.fab"]);
     assert_eq!(&cpu[..3], ["run", "--target", "clif-jit"]);
+    for device in ["metal", "cuda"] {
+        assert_eq!(
+            clif_jit_run_args_on(&base_case(), None, device),
+            [
+                "run",
+                "--target",
+                "clif-jit",
+                "--device",
+                device,
+                "/d/main.fab"
+            ]
+        );
+    }
 }
 
 #[test]
