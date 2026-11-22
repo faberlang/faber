@@ -14,13 +14,15 @@ impl FunctionBuilder<'_> {
         Some(MirType::semantic(self.method_receiver_payload_id(ty.semantic_id())))
     }
 
-    /// Whether a host fixed-capacity append needs a failable helper for an active handler or trap.
-    pub(super) fn is_bounded_append_under_handler(&self, receiver: &HirExpression) -> bool {
+    /// Whether a host fixed-capacity append has a recovery route for its failure: an active
+    /// handler, an active trap, or the enclosing function's declared error channel. With none,
+    /// the bare operation stays and the backend's capacity trap is the documented death.
+    pub(super) fn is_bounded_append_recoverable(&self, receiver: &HirExpression) -> bool {
         let Some(receiver_ty) = receiver.ty else {
             return false;
         };
         self.device_role.is_none()
-            && (!self.handlers.is_empty() || !self.traps.is_empty())
+            && (!self.handlers.is_empty() || !self.traps.is_empty() || self.error_ty.is_some())
             && matches!(
                 self.types.get(self.method_receiver_payload_id(receiver_ty)),
                 Type::BoundedArray { .. } | Type::BoundedQueue { .. } | Type::BoundedStack { .. }

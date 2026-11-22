@@ -805,7 +805,7 @@ impl FunctionBuilder<'_> {
             ));
         }
         if op == MirCollectionOp::Append
-            && self.is_bounded_append_under_handler(receiver)
+            && self.is_bounded_append_recoverable(receiver)
             && let (Some(item_ty), Some(receiver_ty)) =
                 (self.expr_ty(&args[0].expr), self.checked_tensor_receiver_ty(receiver))
         {

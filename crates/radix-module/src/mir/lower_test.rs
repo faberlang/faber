@@ -5944,6 +5944,90 @@ functio exemplo() → vacuum {
 }
 
 #[test]
+fn bounded_append_in_a_failable_function_propagates_on_the_declared_channel() {
+    // Fixed-capacity lists, queues, and stacks use a failable helper so the
+    // capacity check precedes mutation and the error edge leaves the `⇥`
+    // function through its declared channel, where a caller's handler catches it.
+    let source = r"
+functio grow_list() → vacuum ⇥ textus {
+    varia lista<numerus, magnitudo 2> xs ← vacua
+    xs.appende(1)
+    xs.appende(2)
+    xs.appende(3)
+}
+functio grow_queue() → vacuum ⇥ textus {
+    varia queue<numerus, magnitudo 2> q ← vacua
+    q.appende(1)
+    q.appende(2)
+    q.appende(3)
+}
+functio grow_stack() → vacuum ⇥ textus {
+    varia stack<numerus, magnitudo 2> s ← vacua
+    s.appende(1)
+    s.appende(2)
+    s.appende(3)
+}
+incipit {
+    fac { grow_list() } cape err { nota err }
+    fac { grow_queue() } cape err { nota err }
+    fac { grow_stack() } cape err { nota err }
+}
+";
+    let dump = dump_source(source);
+
+    // Every append routes through one synthesized helper per receiver kind, so
+    // the only bare append statements are the three inside those helpers.
+    assert_eq!(
+        dump.matches("runtime collection append").count(),
+        3,
+        "each receiver kind appends only inside its helper: {dump}"
+    );
+    assert_eq!(
+        dump.matches("runtime collection length").count(),
+        3,
+        "each helper checks the live length before mutating: {dump}"
+    );
+    assert!(
+        dump.matches("try_call").count() >= 9,
+        "each of the nine appends is a failable call: {dump}"
+    );
+    assert!(
+        dump.matches("return_error").count() >= 12,
+        "every capacity failure returns on the error channel (nine propagation sites plus three helper exits): {dump}"
+    );
+
+    // The CLIF backend must lower that helper-call MIR rather than declining it.
+    let session = Session::new(la_config().with_target(Target::MirClif));
+    let unit =
+        crate::driver::analyze_source(&session, "bounded-append-propagates.fab", source, AnalyzeRequest::default())
+            .expect("bounded append source analysis succeeds");
+    let result = crate::driver::compile_analyzed(&session, "bounded-append-propagates.fab", source, unit);
+    assert!(result.success(), "CLIF compilation failed: {:?}", result.diagnostics);
+    assert!(
+        matches!(result.output, Some(crate::Output::ClifObject(_))),
+        "the compiled artifact is a CLIF object"
+    );
+}
+
+#[test]
+fn bounded_append_without_a_recovery_route_keeps_the_bare_operation() {
+    // In an infallible body with no handler, the raw append stays: the
+    // backend's capacity trap is the documented death for that shape.
+    let dump = dump_source(
+        r"
+incipit {
+    varia lista<numerus, magnitudo 2> xs ← [1, 2]
+    xs.appende(3)
+}
+",
+    );
+
+    assert_eq!(dump.matches("runtime collection append").count(), 1, "{dump}");
+    assert!(!dump.contains("try_call"), "no recovery route exists: {dump}");
+    assert!(!dump.contains("return_error"), "no error edge is invented: {dump}");
+}
+
+#[test]
 fn ascribed_json_object_literal_constructs_the_typed_map() {
     let dump = dump_source(
         r#"+++

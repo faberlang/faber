@@ -9,6 +9,10 @@ syntax = "queue<T> / stack<T> run-time receivers"
 related = ["queue", "stack", "cape"]
 locale = "en"
 
+[case.expect]
+exit = 70
+stderr_contains = "lista add length mismatch"
+
 +++ faber
 # =============================================================================
 # queue-stack — the run-time receivers, end to end
