@@ -60,6 +60,7 @@ mod jit;
 pub(crate) use jit::jit_libcall_symbols;
 mod call;
 mod conversation;
+pub(crate) use conversation::{directional_view_def, outbound_view_def};
 mod lift;
 pub(crate) mod matrix;
 mod operand;
@@ -581,6 +582,8 @@ struct ModuleState<'a> {
     /// code pointers stored inside Faber function-value objects).
     runtime_addresses: FxHashSet<FuncId>,
     sermo_handles: FxHashSet<TypeId>,
+    /// The outbound view's struct identity, or `None` when this program derives no outbound view.
+    outbound_view: Option<radix_hir::DefId>,
     /// Which functions pass an exact `u64` across a call as its pattern.
     patterns: PatternFacts,
 }
@@ -615,6 +618,7 @@ pub(super) fn lower_module(
         pending_shims: Vec::new(),
         runtime_addresses: FxHashSet::default(),
         sermo_handles: conversation::sermo_handle_types(input.program),
+        outbound_view: conversation::outbound_view_def(input.types, input.program),
         patterns: PatternFacts::of_program(input.types, input.program),
     };
 

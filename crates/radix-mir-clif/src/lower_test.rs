@@ -142,6 +142,16 @@ fn conversation_handle(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.intern(Type::Struct(radix_hir::DefId(1))))
 }
 
+/// An applied directional view type (`meus`/`tuus` shape) over the given builtin definition.
+fn directional_view(types: &mut TypeTable, def: radix_hir::DefId) -> MirType {
+    let base = types.intern(Type::Struct(def));
+    let text = types.intern(Type::Primitive(Primitive::Textus));
+    MirType::semantic(types.intern(Type::Applied(
+        base,
+        vec![radix_types::AppliedArg::Type(text)],
+    )))
+}
+
 fn runtime_call(
     intrinsic: MirIntrinsic,
     args: Vec<MirOperand>,
@@ -1357,6 +1367,175 @@ fn conversation_close_family_lowers_through_runtime_entry_points() {
             .any(|window| window == name.as_bytes());
         assert!(named, "the object names {name}");
     }
+}
+
+#[test]
+fn conversation_outbound_family_lowers_through_runtime_entry_points() {
+    let mut types = TypeTable::new();
+    let handle = conversation_handle(&mut types);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    // The builtin conversation status enum: `done`, `error` and `cancel` sit at
+    // positions 4, 5 and 6 behind the request/item/... variants before them.
+    let enum_def = radix_hir::DefId(7);
+    let status = MirType::semantic(types.intern(Type::Enum(enum_def)));
+    let mut interner = Interner::new();
+    let route = interner.intern("runtime:echo");
+    let payload = interner.intern("salve");
+    // The outbound view the finish admits: applied over the outbound view definition.
+    let view = directional_view(&mut types, radix_hir::DefId(2));
+    let receiver = MirOperand::Place(MirPlace::local(MirLocalId(1)));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, handle), local(1, view), local(2, status)],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::SermoOpen,
+                vec![MirOperand::Constant(MirConstant::String(route))],
+                Some(MirPlace::local(MirLocalId(0))),
+                handle,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::ViewMeus),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(1))),
+                view,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::Send),
+                vec![
+                    receiver.clone(),
+                    MirOperand::Constant(MirConstant::String(payload)),
+                ],
+                None,
+                vacuum,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::Flush),
+                vec![receiver.clone()],
+                None,
+                vacuum,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::Finish),
+                vec![receiver],
+                Some(MirPlace::local(MirLocalId(2))),
+                status,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut structs = StructMeta::default();
+    structs.enum_variants.insert(
+        enum_def,
+        vec![
+            radix_hir::DefId(20),
+            radix_hir::DefId(21),
+            radix_hir::DefId(22),
+            radix_hir::DefId(23),
+            radix_hir::DefId(11),
+            radix_hir::DefId(12),
+            radix_hir::DefId(13),
+        ],
+    );
+    for (variant, name) in [
+        (radix_hir::DefId(11), "status.done"),
+        (radix_hir::DefId(12), "status.error"),
+        (radix_hir::DefId(13), "status.cancel"),
+    ] {
+        structs.names.insert(variant, name.to_owned());
+    }
+
+    let object = emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &structs,
+    )
+    .expect("the conversation outbound family lowers");
+
+    for name in [
+        "__faber_clif_v1_sermo_send",
+        "__faber_clif_v1_sermo_flush",
+        "__faber_clif_v1_sermo_finish",
+        "__faber_clif_v1_record_new",
+    ] {
+        let named = object
+            .bytes
+            .windows(name.len())
+            .any(|window| window == name.as_bytes());
+        assert!(named, "the object names {name}");
+    }
+    let status_done = b"status.done";
+    assert!(
+        object
+            .bytes
+            .windows(status_done.len())
+            .any(|window| window == status_done),
+        "finish wraps the terminal as the status enum's variant record"
+    );
+}
+
+/// The inbound finish reports routing and the producer terminal in the runner, so lowering
+/// it with the outbound rule would answer `done` for an errored or cancelled conversation.
+#[test]
+fn conversation_inbound_finish_declines_by_name() {
+    let mut types = TypeTable::new();
+    let handle = conversation_handle(&mut types);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let status = MirType::semantic(types.intern(Type::Enum(radix_hir::DefId(7))));
+    let view = directional_view(&mut types, radix_hir::DefId(3));
+    let mut interner = Interner::new();
+    let route = interner.intern("runtime:echo");
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, handle), local(1, view), local(2, status)],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::SermoOpen,
+                vec![MirOperand::Constant(MirConstant::String(route))],
+                Some(MirPlace::local(MirLocalId(0))),
+                handle,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::ViewTuus),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(1))),
+                view,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::Finish),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                Some(MirPlace::local(MirLocalId(2))),
+                status,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let error = emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect_err("the inbound finish must not lower with the outbound rule");
+
+    assert_eq!(error.shape, "sermo inbound finish");
+    assert_eq!(error.category, "clif-subset");
 }
 
 /// The 8.1 program plus a materializing conversion out of the handle.

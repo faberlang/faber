@@ -430,6 +430,10 @@ struct Slot {
     /// the close-failed flag and consumed by the close-error export. A resource-ID failure would
     /// record here too, the same mailbox the MIR runner's conversation shares between the two.
     close_error: Option<String>,
+    /// Whether the outbound (`meus`) direction was finished. The runner keeps this flag on the
+    /// shared conversation, so every view of one conversation sees it; a flush of a closed send
+    /// half is the runner's flush failure.
+    meus_closed: bool,
 }
 
 impl Slot {
@@ -441,6 +445,7 @@ impl Slot {
             handler_error: None,
             closed: false,
             close_error: None,
+            meus_closed: false,
         }
     }
 
@@ -1471,6 +1476,47 @@ pub extern "C" fn __faber_clif_v1_sermo_close_error(
         .and_then(|open| open.close_error.take())
         .unwrap_or_default();
     super::text_new(arena, message.as_bytes())
+}
+
+/// The outbound send marker: (handle) -> unit. This runtime delivers no frame at the send
+/// site — the MIR runner's `Send` returns unit without sending one, and this tier holds no
+/// outbound buffer — so the call records the frame boundary only; the tag alone is not
+/// evidence of transport delivery. The payload never crosses, just as the runner's dispatch
+/// never evaluates it. Every handle, known or not, is accepted: the runner checks nothing
+/// here either.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_send(_arena: *const super::Arena, _handle: i64) {}
+
+/// Flush pending outbound frames of conversation `handle`, keeping it open:
+/// (handle) -> 1 while the send half is open, 0 once a finish closed it or the handle is
+/// unknown (fail closed). This runtime holds no outbound buffer, so an open half delivers
+/// nothing — the runner's flush is unit while the direction is open too. The caller turns a
+/// 0 into the shared closed-half flush failure, the runner's own flush error.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_flush(_arena: *const super::Arena, handle: i64) -> i8 {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    i8::from(slot(&mut table, handle).is_some_and(|open| !open.meus_closed))
+}
+
+/// Finish the outbound direction of conversation `handle`: (handle) -> the conversation
+/// terminal, 0 done, 1 error, 2 cancel — the codes the generated caller maps onto the builtin
+/// status enum's variants at the same positions the MIR runner's `status_variant` selects.
+/// The error and cancel terminals arrive with the inbound half, which this tier does not
+/// lower, so the outbound finish always answers done. It closes the send half (a later flush
+/// reports it) and, like the runner's outbound finish, neither serves nor releases the
+/// conversation: a recorded fault stays in its slot for the failed/fault exports. An unknown
+/// handle closes nothing and still answers done.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_finish(_arena: *const super::Arena, handle: i64) -> i32 {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(open) = slot(&mut table, handle) {
+        open.meus_closed = true;
+    }
+    0
 }
 
 /// Fault bytes as a raw (pointer, length) pair.

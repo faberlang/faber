@@ -1895,6 +1895,35 @@ pub const SERMO_FAILED: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: Some(I8),
 };
+/// The outbound send marker: (handle) -> unit. No frame crosses at the send site — the
+/// MIR runner's `Send` returns unit without sending one — so the call records the frame
+/// boundary only; the tag alone is not evidence of transport delivery. Every handle,
+/// known or not, is accepted.
+pub const SERMO_SEND: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_send",
+    params: &[I64],
+    ret: None,
+};
+/// Flush pending outbound frames, keeping the conversation open: (handle) -> 1 while the
+/// send half is open, 0 once a finish closed it or the handle is unknown (fail closed).
+/// This runtime holds no outbound buffer, so an open half delivers nothing; the caller
+/// turns a 0 into the shared closed-half flush failure.
+pub const SERMO_FLUSH: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_flush",
+    params: &[I64],
+    ret: Some(I8),
+};
+/// Finish the outbound direction: (handle) -> the conversation terminal, 0 done, 1 error,
+/// 2 cancel, mapped by the caller onto the builtin status enum's variants at the positions
+/// the MIR runner's `status_variant` selects. The error and cancel terminals arrive with the
+/// inbound half, so this entry answers done. Closing the send half makes a later flush report
+/// it; the finish neither serves nor releases the conversation, and a recorded fault stays in
+/// its slot. An unknown handle closes nothing and answers done.
+pub const SERMO_FINISH: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_finish",
+    params: &[I64],
+    ret: Some(I32),
+};
 /// Close a conversation explicitly: (handle) -> 1 when this call closed it, 0 for an earlier
 /// close or an unknown handle. A repeated close still clears the close mailbox; the first close
 /// retains the error the conversation ended with for [`SERMO_CLOSE_FAILED`] and
@@ -2889,6 +2918,9 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_FAULT_MESSAGE,
     SERMO_DRAIN,
     SERMO_FAILED,
+    SERMO_SEND,
+    SERMO_FLUSH,
+    SERMO_FINISH,
     SERMO_CLOSE,
     SERMO_CLOSE_FAILED,
     SERMO_CLOSE_ERROR,

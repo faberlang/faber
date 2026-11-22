@@ -369,6 +369,10 @@ pub mod text {
         format!("sermo route {route} before runner provider runtime")
     }
 
+    /// A flush of a conversation's outbound view after that view's finish closed it.
+    /// The same words the MIR runner's flush failure carries, so both routes read alike.
+    pub const SERMO_FLUSH_AFTER_CLOSED_SEND_HALF: &str = "sermo flush after closed send half";
+
     /// Two list operands of a list lift have different lengths.
     #[must_use]
     pub fn list_lift_length_mismatch(operation: &str) -> String {

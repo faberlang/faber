@@ -154,6 +154,13 @@ pub struct ClifCapability<'a> {
     /// reads it back from the same program-wide table (a handle passed to a
     /// helper keeps that type).
     sermo_handles: FxHashSet<TypeId>,
+    /// The outbound view's struct identity this program derives, or `None` when it derives no
+    /// outbound view. `Finish` covers both directional views in MIR; only the outbound one has a
+    /// lowering here, and this identity is how the walk tells them apart.
+    outbound_view: Option<DefId>,
+    /// Declared types of the visited function's storage slots in declaration order, keyed by
+    /// place base. Used for receiver checks that classify an operand through the slot it reads.
+    slot_tys: Vec<(radix_mir::MirPlaceBase, MirType)>,
     /// Cursor producers whose current body is effect-free and eligible for eager materialization.
     eager_generators: FxHashSet<DefId>,
     /// Dense host tensors that participate in a supported value conversion. This admits their
@@ -420,6 +427,8 @@ impl<'a> ClifCapability<'a> {
             device,
             interner,
             sermo_handles: FxHashSet::default(),
+            outbound_view: None,
+            slot_tys: Vec::new(),
             eager_generators: FxHashSet::default(),
             host_tensors: FxHashSet::default(),
             object_runtime,
@@ -529,6 +538,7 @@ impl<'a> ClifCapability<'a> {
             })
             .collect();
         self.sermo_handles = sermo_handle_types(program);
+        self.outbound_view = crate::lower::outbound_view_def(self.types, program);
         self.host_tensors = Self::host_tensor_types(self.types, program);
         self.patterns = crate::lower::PatternFacts::of_program(self.types, program);
         self.visit_program(program);
@@ -854,6 +864,34 @@ impl<'a> ClifCapability<'a> {
     fn is_sermo_handle(&self, ty: MirType) -> bool {
         self.sermo_handles
             .contains(&self.resolve_alias(ty.semantic_id()))
+    }
+
+    /// Whether a finish call's receiver resolves to the outbound view this program derives.
+    ///
+    /// The receiver is classified through its declared slot type: places and temps carry one,
+    /// and anything else (or an unknown view identity) is not proven outbound, so it stays a
+    /// gap. Views in filtered-out functions still contribute to the program-wide identity.
+    fn finish_receiver_is_outbound_view(&self, call: &MirRuntimeCall) -> bool {
+        let Some(outbound) = self.outbound_view else {
+            return false;
+        };
+        let slot_ty = match call.args.first() {
+            Some(MirOperand::Place(place)) if place.projections.is_empty() => self
+                .slot_tys
+                .iter()
+                .find(|(base, _)| *base == place.base)
+                .map(|(_, ty)| *ty),
+            Some(MirOperand::Temp(temp)) => self
+                .slot_tys
+                .iter()
+                .find(|(base, _)| *base == radix_mir::MirPlaceBase::Temp(*temp))
+                .map(|(_, ty)| *ty),
+            _ => None,
+        };
+        match slot_ty {
+            Some(ty) => crate::lower::directional_view_def(self.types, ty) == Some(outbound),
+            None => false,
+        }
     }
 
     /// A conversation handle materializing to a CLIF-supported value. The
@@ -1463,7 +1501,7 @@ impl MirVisitor for ClifCapability<'_> {
     /// Source signature metadata supplies optionality erased from the parameter's plain type;
     /// missing source/signature entries skip that check rather than proving non-optionality.
     fn visit_function(&mut self, function: &MirFunction) {
-        self.matrix_places = function
+        self.slot_tys = function
             .params
             .iter()
             .map(|p| (radix_mir::MirPlaceBase::Local(p.local), p.ty))
@@ -1479,13 +1517,17 @@ impl MirVisitor for ClifCapability<'_> {
                     .iter()
                     .map(|p| (radix_mir::MirPlaceBase::Temp(p.id), p.ty)),
             )
-            .filter_map(|(base, ty)| {
+            .collect();
+        self.matrix_places = self
+            .slot_tys
+            .iter()
+            .filter(|(_, ty)| {
                 matches!(
                     self.types.get(self.resolve_alias(ty.semantic_id())),
                     Type::Matrix(..)
                 )
-                .then_some(base)
             })
+            .map(|(base, _)| base.clone())
             .collect();
         self.bit_pattern_ok =
             crate::lower::bit_pattern_admitted(self.types, function, &self.patterns);
@@ -1942,6 +1984,18 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
+        // MIR lowers `meus.fini` and `tuus.fini` to one `Finish` tag, and the runner's inbound
+        // finish is a different operation: it starts routing, reports the producer terminal
+        // (error or cancel) and finishes the inbound half without closing the send half. Only
+        // the outbound rule lowers here, so a finish admits only when its receiver resolves to
+        // the outbound view; the inbound finish stays a named gap instead of a wrong `done`.
+        if matches!(call.intrinsic, MirIntrinsic::Sermo(MirSermoOp::Finish))
+            && !self.finish_receiver_is_outbound_view(call)
+        {
+            self.record(Gap::not_yet("sermo inbound finish".to_owned()));
+            radix_mir::visit::walk_runtime_call(self, call);
+            return;
+        }
         // Conversation-to-value conversion is materialization, not ordinary scalar display.
         // The conversion predicate recognizes only reply shapes with a lowering path; other
         // operations can pass this family-level gate and still be refused by the emitter.
@@ -1969,6 +2023,9 @@ impl MirVisitor for ClifCapability<'_> {
                             | MirSermoOp::ViewTuus
                             | MirSermoOp::DrainCursor
                             | MirSermoOp::ReleaseStorage
+                            | MirSermoOp::Send
+                            | MirSermoOp::Flush
+                            | MirSermoOp::Finish
                             | MirSermoOp::Close
                             | MirSermoOp::CloseFailed
                             | MirSermoOp::CloseError,

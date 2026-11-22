@@ -1192,6 +1192,56 @@ impl FunctionLower<'_, '_> {
                 }
                 Ok(())
             }
+            // The outbound family shares one handle argument: the send marker crosses no frame
+            // (the runner's `Send` returns unit and never evaluates its payload), flush keeps an
+            // open half open and fails a finished one through the shared closed-half words, and
+            // finish closes the outbound direction and answers the conversation terminal as the
+            // status enum's variant. The runner's inbound finish is a different operation
+            // (start routing, report the producer terminal, finish the inbound half), so a finish
+            // lowers only when its receiver resolves to the outbound view; the inbound finish
+            // stays a named gap until the receive/cursor half arrives.
+            MirIntrinsic::Sermo(MirSermoOp::Send) => {
+                let ([handle, _payload], None) = (call.args.as_slice(), destination) else {
+                    return Err(Decline::new("sermo send shape"));
+                };
+                let (handle, rep) = self.scalar(handle)?;
+                if rep != Rep::Record {
+                    return Err(Decline::new("sermo send receiver"));
+                }
+                self.call_runtime(&abi::SERMO_SEND, &[handle])?;
+                Ok(())
+            }
+            MirIntrinsic::Sermo(MirSermoOp::Flush) => {
+                let ([handle], None) = (call.args.as_slice(), destination) else {
+                    return Err(Decline::new("sermo flush shape"));
+                };
+                let (handle, rep) = self.scalar(handle)?;
+                if rep != Rep::Record {
+                    return Err(Decline::new("sermo flush receiver"));
+                }
+                let flushed = self.call_runtime(&abi::SERMO_FLUSH, &[handle])?;
+                let flushed = flushed.ok_or_else(|| Decline::new("sermo flush result"))?;
+                let open = self.builder.ins().iconst(types::I8, 1);
+                let closed = self.builder.ins().icmp(IntCC::NotEqual, flushed, open);
+                self.trap_if(closed, trap_text::SERMO_FLUSH_AFTER_CLOSED_SEND_HALF)?;
+                Ok(())
+            }
+            MirIntrinsic::Sermo(MirSermoOp::Finish) => {
+                let ([handle], Some(destination)) = (call.args.as_slice(), destination) else {
+                    return Err(Decline::new("sermo finish shape"));
+                };
+                let (handle, rep) = self.scalar(handle)?;
+                if rep != Rep::Record {
+                    return Err(Decline::new("sermo finish receiver"));
+                }
+                let receiver_ty = self.operand_type(&call.args[0])?;
+                if !self.state.is_outbound_view(receiver_ty) {
+                    return Err(Decline::new("sermo inbound finish"));
+                }
+                let terminal = self.call_runtime(&abi::SERMO_FINISH, &[handle])?;
+                let terminal = terminal.ok_or_else(|| Decline::new("sermo finish terminal"))?;
+                self.sermo_status_variant(destination, call.return_ty, terminal)
+            }
             // The close family shares one handle argument and one mailbox: the runtime keeps the
             // error the conversation ended with, the flag reads it without clearing and the error
             // accessor takes it (mirroring the runner's `close` recovery sequence).
@@ -1488,6 +1538,62 @@ impl FunctionLower<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// Wrap a conversation terminal as the status enum's fieldless variant.
+    ///
+    /// The runtime answers the terminal as 0 done, 1 error or 2 cancel; the builtin status
+    /// enum carries those variants at positions 4, 5 and 6 — the positions the MIR runner's
+    /// `status_variant` selects — and the result crosses as the variant's named record, the
+    /// same representation an authored enum construction lowers to.
+    fn sermo_status_variant(
+        &mut self,
+        destination: &MirPlace,
+        status_ty: MirType,
+        terminal: Value,
+    ) -> Lowered<()> {
+        const DONE: usize = 4;
+        const ERROR: usize = 5;
+        const CANCEL: usize = 6;
+        let Type::Enum(def) = resolve(self.state.input.types, status_ty.semantic_id()) else {
+            return Err(Decline::new("sermo finish status type"));
+        };
+        let variants = self
+            .state
+            .input
+            .structs
+            .enum_variants
+            .get(def)
+            .cloned()
+            .ok_or_else(|| Decline::new("sermo finish status variants"))?;
+        let terminal = self.builder.ins().uextend(types::I64, terminal);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let one = self.builder.ins().iconst(types::I64, 1);
+        let done = self.builder.ins().icmp(IntCC::Equal, terminal, zero);
+        let error = self.builder.ins().icmp(IntCC::Equal, terminal, one);
+        let mut names = Vec::with_capacity(3);
+        for position in [DONE, ERROR, CANCEL] {
+            let variant = variants
+                .get(position)
+                .copied()
+                .ok_or_else(|| Decline::new("sermo finish status variant missing"))?;
+            let name = self
+                .state
+                .input
+                .structs
+                .names
+                .get(&variant)
+                .cloned()
+                .unwrap_or_else(|| format!("def{}", variant.0));
+            names.push(self.text_literal(name.as_bytes())?);
+        }
+        // Cancel is the remaining terminal: neither done nor error.
+        let error_or_cancel = self.builder.ins().select(error, names[1], names[2]);
+        let name = self.builder.ins().select(done, names[0], error_or_cancel);
+        let variant_flag = self.builder.ins().iconst(types::I32, 1);
+        let record = self.call_runtime(&abi::RECORD_NEW, &[name, variant_flag])?;
+        let record = record.ok_or_else(|| Decline::new("sermo finish status record"))?;
+        self.define_result(destination, Some(record), Rep::Record)
     }
 
     /// Select nil/integer/boxed-data opener; static Faber routes call their MIR handler directly.

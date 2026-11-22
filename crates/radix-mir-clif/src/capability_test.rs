@@ -6,6 +6,7 @@ use crate::capability::{
 };
 use radix_lexer::{Interner, Span, Symbol};
 use radix_mir::*;
+use radix_types::AppliedArg;
 use radix_types::Type;
 use radix_types::vocabulary::Lowerability;
 use radix_types::{InstansPrecision, NumericWidth, Primitive, SemanticMutability, TypeTable};
@@ -1419,6 +1420,13 @@ fn conversation_handle(types: &mut TypeTable) -> MirType {
     MirType::semantic(types.intern(Type::Struct(radix_hir::DefId(1))))
 }
 
+/// An applied directional view type (`meus`/`tuus` shape) over the given builtin definition.
+fn directional_view(types: &mut TypeTable, def: radix_hir::DefId) -> MirType {
+    let base = types.intern(Type::Struct(def));
+    let text = types.intern(Type::Primitive(Primitive::Textus));
+    MirType::semantic(types.intern(Type::Applied(base, vec![AppliedArg::Type(text)])))
+}
+
 fn runtime_call(
     intrinsic: MirIntrinsic,
     args: Vec<MirOperand>,
@@ -1578,11 +1586,11 @@ fn conversation_ops_still_name_the_gap_in_storage_order() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
     let number = ty(&types, Primitive::Numerus);
-    let bivalens = ty(&types, Primitive::Bivalens);
+    let frame = MirType::semantic(types.intern(Type::Struct(radix_hir::DefId(9))));
     let vacuum = ty(&types, Primitive::Vacuum);
     let program = single_function(FunctionShape {
         params: Vec::new(),
-        locals: vec![local(0, handle), local(1, number)],
+        locals: vec![local(0, handle), local(1, frame)],
         temps: Vec::new(),
         statements: vec![
             // Admitted calls do not mask the directional operations, and the
@@ -1597,11 +1605,20 @@ fn conversation_ops_still_name_the_gap_in_storage_order() {
                 vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
                 number,
             ),
-            runtime_call(MirIntrinsic::Sermo(MirSermoOp::Send), Vec::new(), vacuum),
             runtime_call(
-                MirIntrinsic::Sermo(MirSermoOp::Finish),
-                Vec::new(),
-                bivalens,
+                MirIntrinsic::Sermo(MirSermoOp::Receive {
+                    frame: radix_hir::DefId(9),
+                }),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                frame,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::ResourceId),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Constant(MirConstant::String(Symbol(22))),
+                ],
+                number,
             ),
         ],
         terminator: MirTerminatorKind::Return(None),
@@ -1614,8 +1631,8 @@ fn conversation_ops_still_name_the_gap_in_storage_order() {
     let verdict = classify_with_types(&program, &types);
     let gaps = verdict.gaps();
     assert_eq!(gaps.len(), 2, "two gaps expected: {gaps:?}");
-    assert_eq!(gaps[0].shape(), "runtime call Sermo(Send)");
-    assert_eq!(gaps[1].shape(), "runtime call Sermo(Finish)");
+    assert_eq!(gaps[0].shape(), "runtime call Sermo(Receive");
+    assert_eq!(gaps[1].shape(), "runtime call Sermo(ResourceId)");
     assert_eq!(gaps[0].slug(), SLUG_CLIF_SUBSET);
 }
 
@@ -1666,6 +1683,105 @@ fn the_close_family_is_inside_the_subset() {
         "open, close, close-failed and close-error are inside the CLIF subset: {:?}",
         verdict.gaps()
     );
+}
+
+#[test]
+fn the_outbound_send_flush_and_finish_family_is_inside_the_subset() {
+    let mut types = TypeTable::new();
+    let handle = conversation_handle(&mut types);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let status = MirType::semantic(types.intern(Type::Enum(radix_hir::DefId(7))));
+    // The outbound view carries its frame payload as an applied argument, so the
+    // finish admission resolves the receiver through the applied base definition.
+    let view = directional_view(&mut types, radix_hir::DefId(2));
+    let receiver = MirOperand::Place(MirPlace::local(MirLocalId(1)));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, handle), local(1, view), local(2, status)],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::SermoOpen,
+                vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
+                handle,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::ViewMeus),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                view,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::Send),
+                vec![receiver.clone(), MirOperand::Constant(MirConstant::Int(3))],
+                vacuum,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::Flush),
+                vec![receiver.clone()],
+                vacuum,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::Finish),
+                vec![receiver],
+                status,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    assert!(
+        verdict.gaps().is_empty(),
+        "open, view, send, flush and an outbound finish are inside the CLIF subset: {:?}",
+        verdict.gaps()
+    );
+}
+
+#[test]
+fn the_inbound_finish_names_its_gap() {
+    let mut types = TypeTable::new();
+    let handle = conversation_handle(&mut types);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let status = MirType::semantic(types.intern(Type::Enum(radix_hir::DefId(7))));
+    // The views share one `Finish` tag; this program only derives the inbound one.
+    let view = directional_view(&mut types, radix_hir::DefId(3));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, handle), local(1, view), local(2, status)],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::SermoOpen,
+                vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
+                handle,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::ViewTuus),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                view,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::Finish),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                status,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    let gaps = verdict.gaps();
+    assert_eq!(gaps.len(), 1, "one gap expected: {gaps:?}");
+    assert_eq!(gaps[0].shape(), "sermo inbound finish");
+    assert_eq!(gaps[0].slug(), SLUG_CLIF_SUBSET);
 }
 
 #[test]

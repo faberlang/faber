@@ -7,10 +7,11 @@ use super::{
     __faber_clif_v1_sermo_close_failed, __faber_clif_v1_sermo_drain, __faber_clif_v1_sermo_failed,
     __faber_clif_v1_sermo_fault_kind, __faber_clif_v1_sermo_fault_message,
     __faber_clif_v1_sermo_fault_path, __faber_clif_v1_sermo_fault_record,
+    __faber_clif_v1_sermo_finish, __faber_clif_v1_sermo_flush,
     __faber_clif_v1_sermo_materialize_bytes, __faber_clif_v1_sermo_materialize_i8,
     __faber_clif_v1_sermo_materialize_i64, __faber_clif_v1_sermo_materialize_strs,
     __faber_clif_v1_sermo_materialize_text, __faber_clif_v1_sermo_materialize_valor,
-    __faber_clif_v1_sermo_open, __faber_clif_v1_sermo_set_opener_bytes,
+    __faber_clif_v1_sermo_open, __faber_clif_v1_sermo_send, __faber_clif_v1_sermo_set_opener_bytes,
     __faber_clif_v1_sermo_set_opener_i64, __faber_clif_v1_sermo_set_opener_nil,
     __faber_clif_v1_sermo_set_opener_valor, CONVERSATIONS, Conversation, ConversationTable, Opener,
     Slot, slot,
@@ -205,6 +206,46 @@ fn closing_a_faulted_leaf_conversation_reports_the_fault_message() {
         "a served leaf fault crosses as the same kind/path message"
     );
     assert!(!unsafe { crate::text_bytes(closed) }.is_empty());
+}
+
+#[test]
+fn send_flush_and_finish_close_the_outbound_half_of_an_echo_conversation() {
+    let arena = crate::test_arena_ptr();
+    let handle = open("runtime:echo");
+    assert!(handle > 0, "open returned {handle}");
+    __faber_clif_v1_sermo_set_opener_nil(arena, handle);
+
+    // The send marker delivers no frame; an open send half flushes without effect.
+    __faber_clif_v1_sermo_send(arena, handle);
+    assert_eq!(__faber_clif_v1_sermo_flush(arena, handle), 1);
+
+    // The outbound finish answers done and closes the send half; a repeated finish
+    // answers done again, and the closed half is what a later flush reports.
+    assert_eq!(__faber_clif_v1_sermo_finish(arena, handle), 0);
+    assert_eq!(__faber_clif_v1_sermo_finish(arena, handle), 0);
+    assert_eq!(__faber_clif_v1_sermo_flush(arena, handle), 0);
+}
+
+#[test]
+fn finishing_the_outbound_half_keeps_the_conversation_readable() {
+    let arena = crate::test_arena_ptr();
+    let handle = open("runtime:echo");
+    assert!(handle > 0, "open returned {handle}");
+    __faber_clif_v1_sermo_set_opener_i64(arena, handle, 5);
+    assert_eq!(__faber_clif_v1_sermo_finish(arena, handle), 0);
+
+    // An outbound finish neither serves nor releases the conversation: the cached
+    // reply is still there, and no fault was recorded.
+    assert_eq!(__faber_clif_v1_sermo_materialize_i64(arena, handle, 0), 5);
+    assert_eq!(__faber_clif_v1_sermo_failed(arena, handle), 0);
+}
+
+#[test]
+fn an_unknown_handle_fails_flush_closed_and_finishes_done() {
+    let arena = crate::test_arena_ptr();
+    __faber_clif_v1_sermo_send(arena, 0);
+    assert_eq!(__faber_clif_v1_sermo_flush(arena, 0), 0);
+    assert_eq!(__faber_clif_v1_sermo_finish(arena, 0), 0);
 }
 
 #[test]
