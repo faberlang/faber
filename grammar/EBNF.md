@@ -101,7 +101,7 @@ parameter ::= 'ceteri'? 'axis'? type_annotation name_slot 'sponte'? ('ut' IDENTI
 # [045] func_modifier
 func_modifier ::= 'argumenta' IDENTIFIER | 'errata' IDENTIFIER | 'exitus' (IDENTIFIER | NATURAL) | 'immutata' | 'iacit' | 'optiones' IDENTIFIER
 # [046] callable_posture
-callable_posture ::= 'fiet' | 'fiunt' | 'fient'
+callable_posture ::= ('fiet' 'fiunt'?) | 'fiunt' | 'fient'
 # [047] return_clause
 return_clause ::= '→' type_annotation
 # [048] alternate_exit_clause
@@ -1702,10 +1702,12 @@ wire operation such as `json.pange(value ↦ json)`.
 - `@ operandus [ceteri] TYPE NAME ...` defines a CLI positional argument
 - `@ futura` marks a function as async (legacy — prefer `fiet` posture word)
 - `@ cursor` marks a function as generator (legacy — prefer `fiunt` posture word)
-- Callable posture words (`fiet`/`fiunt`/`fient`) are recognized in the signature
-  slot after modifiers and before `→`/`⇥`/body; bare means synchronous finite
-  (`fiunt T` is a synchronous generator: a call to it has type `cursor<T>`, not
-  `lista<T>`; collect with `gen() ↦ lista<T>`)
+- Callable posture words are recognized in the signature slot after modifiers and
+  before `→`/`⇥`/body: `fiet` (async), `fiunt` (generator), or both in that order
+  (`fiet fiunt`, async generator); bare means synchronous finite, and the reverse
+  order (`fiunt fiet`) is refused by name. `fient` is the legacy single-word async
+  stream. (`fiunt T` is a synchronous generator: a call to it has type `cursor<T>`,
+  not `lista<T>`; collect with `gen() ↦ lista<T>`)
 - `@ publica` marks a declaration for the file's importable (export) surface; `@ interna` marks it package-internal (same-package importable only); `@ privata` is an explicit module-private marker. Unmarked top-level declarations are module-private by default; a declaration mixing distinct visibility tiers is rejected with `SEM019` (`conflicting_visibility`)
 - `@ protecta` is reserved and rejected with a semantic diagnostic; it has no package, subclass, or sibling-file visibility meaning
 - `@ doc` is not an annotation. Comments are the documentation: a line comment attaches forward to the declaration it precedes, and there is no doc marker.

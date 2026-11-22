@@ -1372,7 +1372,7 @@ impl Parser {
             ParsedKernelMode::default()
         };
 
-        let posture = self.parse_callable_posture();
+        let posture = self.parse_callable_posture()?;
 
         let ret = if self.eat(&TokenKind::Arrow) {
             Some(self.parse_type()?)
@@ -1546,19 +1546,33 @@ impl Parser {
         }
     }
 
-    /// Parse the optional callable-posture word after modifiers.
+    /// Parse the optional callable-posture words after modifiers.
     ///
     /// Bare signatures remain synchronous finite. The morphology words are
     /// contextual identifiers, so they are consumed only in this signature slot.
-    fn parse_callable_posture(&mut self) -> CallablePosture {
+    /// Posture composes as async then stream (`fiet fiunt`, en `async generator`);
+    /// the reverse order is refused by name. The legacy single-word async stream
+    /// (`fient`, en `async_generator`) stays until its retirement.
+    fn parse_callable_posture(&mut self) -> Result<CallablePosture, ParseError> {
         if self.eat_identifier_text("fiet") {
-            CallablePosture::AsyncFinite
+            if self.eat_identifier_text("fiunt") {
+                Ok(CallablePosture::AsyncStream)
+            } else {
+                Ok(CallablePosture::AsyncFinite)
+            }
         } else if self.eat_identifier_text("fiunt") {
-            CallablePosture::SyncStream
+            if self.check_keyword_ident(TokenKind::Fiet) {
+                return Err(ParseError::structured(
+                    ParseErrorKind::DeclarationInvalid,
+                    self.current_span(),
+                )
+                .with_arg("issue", "callable_posture_order_reversed"));
+            }
+            Ok(CallablePosture::SyncStream)
         } else if self.eat_identifier_text("fient") {
-            CallablePosture::AsyncStream
+            Ok(CallablePosture::AsyncStream)
         } else {
-            CallablePosture::SyncFinite
+            Ok(CallablePosture::SyncFinite)
         }
     }
 
@@ -2083,7 +2097,7 @@ impl Parser {
             self.expect_issue(&TokenKind::RParen, "interface_method_parameters_end")?;
 
             let modifiers = self.parse_func_modifiers()?;
-            let posture = self.parse_callable_posture();
+            let posture = self.parse_callable_posture()?;
 
             let ret = if self.eat(&TokenKind::Arrow) {
                 Some(self.parse_type()?)

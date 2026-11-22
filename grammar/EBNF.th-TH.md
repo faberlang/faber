@@ -101,7 +101,7 @@ parameter ::= 'ที่เหลือ'? 'แกน'? type_annotation name_slot
 # [045] func_modifier
 func_modifier ::= 'อาร์กิวเมนต์' IDENTIFIER | 'ข้อผิดพลาด' IDENTIFIER | 'ทางออก' (IDENTIFIER | NATURAL) | 'ไม่เปลี่ยนแปลง' | 'โยนผล' | 'ทางเลือก' IDENTIFIER
 # [046] callable_posture
-callable_posture ::= 'อะซิงก์' | 'สตรีม' | 'สตรีมอะซิงก์'
+callable_posture ::= ('อะซิงก์' 'สตรีม'?) | 'สตรีม' | 'สตรีมอะซิงก์'
 # [047] return_clause
 return_clause ::= '→' type_annotation
 # [048] alternate_exit_clause
@@ -1702,10 +1702,12 @@ wire operation such as `json.pange(value ↦ json)`.
 - `@ operandus [ที่เหลือ] TYPE NAME ...` defines a CLI positional argument
 - `@ futura` marks a function as async (legacy — prefer `อะซิงก์` posture word)
 - `@ cursor` marks a function as generator (legacy — prefer `สตรีม` posture word)
-- Callable posture words (`อะซิงก์`/`สตรีม`/`สตรีมอะซิงก์`) are recognized in the signature
-  slot after modifiers and before `→`/`⇥`/body; bare means synchronous finite
-  (`สตรีม T` is a synchronous generator: a call to it has type `cursor<T>`, not
-  `lista<T>`; collect with `gen() ↦ lista<T>`)
+- Callable posture words are recognized in the signature slot after modifiers and
+  before `→`/`⇥`/body: `อะซิงก์` (async), `สตรีม` (generator), or both in that order
+  (`อะซิงก์ สตรีม`, async generator); bare means synchronous finite, and the reverse
+  order (`สตรีม อะซิงก์`) is refused by name. `สตรีมอะซิงก์` is the legacy single-word async
+  stream. (`สตรีม T` is a synchronous generator: a call to it has type `cursor<T>`,
+  not `lista<T>`; collect with `gen() ↦ lista<T>`)
 - `@ สาธารณะ` marks a declaration for the file's importable (export) surface; `@ interna` marks it package-internal (same-package importable only); `@ privata` is an explicit module-private marker. Unmarked top-level declarations are module-private by default; a declaration mixing distinct visibility tiers is rejected with `SEM019` (`conflicting_visibility`)
 - `@ protecta` is reserved and rejected with a semantic diagnostic; it has no package, subclass, or sibling-file visibility meaning
 - `@ doc` is not an annotation. Comments are the documentation: a line comment attaches forward to the declaration it precedes, and there is no doc marker.

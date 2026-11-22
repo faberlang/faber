@@ -676,9 +676,14 @@ help = "copy from one value; set the other changes as braced fields"
 message = "invalid declaration"
 help = "check declaration keywords and required parts"
 
+[diagnostics.PARSE010.issues.callable_posture_order_reversed]
+message = "habitus callabilis est prius asynchronus deinde fluens; `fiunt` ante `fiet` non venit"
+help = "scribe `fiet fiunt`, aut solum `fiet`"
+
 [diagnostics.PARSE010.issues.declaration_not_top_level]
 message = "declarations are top-level; {functio} and type declarations cannot appear inside a block"
 help = "use a closure, or a top-level function for recursion"
+
 
 [diagnostics.PARSE010.issues.sum_type_function]
 message = "sum types are data only; a {functio} cannot be declared inside an {ordo} or {discretio}"

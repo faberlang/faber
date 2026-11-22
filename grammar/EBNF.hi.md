@@ -101,7 +101,7 @@ parameter ::= 'बाकी'? 'अक्ष'? type_annotation name_slot 'स्�
 # [045] func_modifier
 func_modifier ::= 'तर्क' IDENTIFIER | 'त्रुटि' IDENTIFIER | 'निर्गम' (IDENTIFIER | NATURAL) | 'अपरिवर्तित' | 'फेंकता' | 'चयन' IDENTIFIER
 # [046] callable_posture
-callable_posture ::= 'async' | 'जनक' | 'async_जनक'
+callable_posture ::= ('async' 'जनक'?) | 'जनक' | 'async_जनक'
 # [047] return_clause
 return_clause ::= '→' type_annotation
 # [048] alternate_exit_clause
@@ -1702,10 +1702,12 @@ wire operation such as `json.pange(value ↦ json)`.
 - `@ operandus [बाकी] TYPE NAME ...` defines a CLI positional argument
 - `@ futura` marks a function as async (legacy — prefer `async` posture word)
 - `@ cursor` marks a function as generator (legacy — prefer `जनक` posture word)
-- Callable posture words (`async`/`जनक`/`async_जनक`) are recognized in the signature
-  slot after modifiers and before `→`/`⇥`/body; bare means synchronous finite
-  (`जनक T` is a synchronous generator: a call to it has type `cursor<T>`, not
-  `lista<T>`; collect with `gen() ↦ lista<T>`)
+- Callable posture words are recognized in the signature slot after modifiers and
+  before `→`/`⇥`/body: `async` (async), `जनक` (generator), or both in that order
+  (`async जनक`, async generator); bare means synchronous finite, and the reverse
+  order (`जनक async`) is refused by name. `async_जनक` is the legacy single-word async
+  stream. (`जनक T` is a synchronous generator: a call to it has type `cursor<T>`,
+  not `lista<T>`; collect with `gen() ↦ lista<T>`)
 - `@ सार्वजनिक` marks a declaration for the file's importable (export) surface; `@ interna` marks it package-internal (same-package importable only); `@ privata` is an explicit module-private marker. Unmarked top-level declarations are module-private by default; a declaration mixing distinct visibility tiers is rejected with `SEM019` (`conflicting_visibility`)
 - `@ protecta` is reserved and rejected with a semantic diagnostic; it has no package, subclass, or sibling-file visibility meaning
 - `@ doc` is not an annotation. Comments are the documentation: a line comment attaches forward to the declaration it precedes, and there is no doc marker.

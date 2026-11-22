@@ -4688,6 +4688,20 @@ fn parses_fient_posture() {
 }
 
 #[test]
+fn parses_composed_async_generator_posture() {
+    let result = parse_ok_la("functio f() fiet fiunt → numerus { cede 1 }");
+    assert_eq!(func_posture(&result), CallablePosture::AsyncStream);
+}
+
+#[test]
+fn refuses_generator_before_async_posture_by_name() {
+    assert_parse_error_issue_la(
+        "functio f() fiunt fiet → numerus { cede 1 }",
+        "callable_posture_order_reversed",
+    );
+}
+
+#[test]
 fn parses_cede_as_yield_statement_only() {
     let result = parse_ok_la("functio f() fiunt → numerus { cede 1 }");
     let program = result.program.as_ref().expect("program");

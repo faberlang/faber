@@ -101,7 +101,7 @@ parameter ::= 'باقي'? 'محور'? type_annotation name_slot 'اختياري'
 # [045] func_modifier
 func_modifier ::= 'وسائط' IDENTIFIER | 'مخطئ' IDENTIFIER | 'مخرج' (IDENTIFIER | NATURAL) | 'ثابتة' | 'يرمي' | 'خيارات' IDENTIFIER
 # [046] callable_posture
-callable_posture ::= 'غيرمتزامن' | 'مولد' | 'مولد_غيرمتزامن'
+callable_posture ::= ('غيرمتزامن' 'مولد'?) | 'مولد' | 'مولد_غيرمتزامن'
 # [047] return_clause
 return_clause ::= '→' type_annotation
 # [048] alternate_exit_clause
@@ -1702,10 +1702,12 @@ wire operation such as `json.pange(value ↦ json)`.
 - `@ operandus [باقي] TYPE NAME ...` defines a CLI positional argument
 - `@ futura` marks a function as async (legacy — prefer `غيرمتزامن` posture word)
 - `@ cursor` marks a function as generator (legacy — prefer `مولد` posture word)
-- Callable posture words (`غيرمتزامن`/`مولد`/`مولد_غيرمتزامن`) are recognized in the signature
-  slot after modifiers and before `→`/`⇥`/body; bare means synchronous finite
-  (`مولد T` is a synchronous generator: a call to it has type `cursor<T>`, not
-  `lista<T>`; collect with `gen() ↦ lista<T>`)
+- Callable posture words are recognized in the signature slot after modifiers and
+  before `→`/`⇥`/body: `غيرمتزامن` (async), `مولد` (generator), or both in that order
+  (`غيرمتزامن مولد`, async generator); bare means synchronous finite, and the reverse
+  order (`مولد غيرمتزامن`) is refused by name. `مولد_غيرمتزامن` is the legacy single-word async
+  stream. (`مولد T` is a synchronous generator: a call to it has type `cursor<T>`,
+  not `lista<T>`; collect with `gen() ↦ lista<T>`)
 - `@ عام` marks a declaration for the file's importable (export) surface; `@ interna` marks it package-internal (same-package importable only); `@ privata` is an explicit module-private marker. Unmarked top-level declarations are module-private by default; a declaration mixing distinct visibility tiers is rejected with `SEM019` (`conflicting_visibility`)
 - `@ protecta` is reserved and rejected with a semantic diagnostic; it has no package, subclass, or sibling-file visibility meaning
 - `@ doc` is not an annotation. Comments are the documentation: a line comment attaches forward to the declaration it precedes, and there is no doc marker.

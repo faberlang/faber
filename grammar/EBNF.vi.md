@@ -101,7 +101,7 @@ parameter ::= 'còn_lại'? 'trục'? type_annotation name_slot 'tự_nguyện'?
 # [045] func_modifier
 func_modifier ::= 'đối_số' IDENTIFIER | 'lỗi' IDENTIFIER | 'thoát' (IDENTIFIER | NATURAL) | 'bất_biến' | 'ném_lỗi' | 'lựa_chọn' IDENTIFIER
 # [046] callable_posture
-callable_posture ::= 'async' | 'sinh' | 'async_sinh'
+callable_posture ::= ('async' 'sinh'?) | 'sinh' | 'async_sinh'
 # [047] return_clause
 return_clause ::= '→' type_annotation
 # [048] alternate_exit_clause
@@ -1702,10 +1702,12 @@ wire operation such as `json.pange(value ↦ json)`.
 - `@ operandus [còn_lại] TYPE NAME ...` defines a CLI positional argument
 - `@ futura` marks a function as async (legacy — prefer `async` posture word)
 - `@ cursor` marks a function as generator (legacy — prefer `sinh` posture word)
-- Callable posture words (`async`/`sinh`/`async_sinh`) are recognized in the signature
-  slot after modifiers and before `→`/`⇥`/body; bare means synchronous finite
-  (`sinh T` is a synchronous generator: a call to it has type `cursor<T>`, not
-  `lista<T>`; collect with `gen() ↦ lista<T>`)
+- Callable posture words are recognized in the signature slot after modifiers and
+  before `→`/`⇥`/body: `async` (async), `sinh` (generator), or both in that order
+  (`async sinh`, async generator); bare means synchronous finite, and the reverse
+  order (`sinh async`) is refused by name. `async_sinh` is the legacy single-word async
+  stream. (`sinh T` is a synchronous generator: a call to it has type `cursor<T>`,
+  not `lista<T>`; collect with `gen() ↦ lista<T>`)
 - `@ công_khai` marks a declaration for the file's importable (export) surface; `@ interna` marks it package-internal (same-package importable only); `@ privata` is an explicit module-private marker. Unmarked top-level declarations are module-private by default; a declaration mixing distinct visibility tiers is rejected with `SEM019` (`conflicting_visibility`)
 - `@ protecta` is reserved and rejected with a semantic diagnostic; it has no package, subclass, or sibling-file visibility meaning
 - `@ doc` is not an annotation. Comments are the documentation: a line comment attaches forward to the declaration it precedes, and there is no doc marker.

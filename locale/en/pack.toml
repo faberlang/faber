@@ -926,9 +926,14 @@ help = "copy from one value; set the other changes as braced fields"
 message = "invalid declaration"
 help = "check declaration keywords and required parts"
 
+[diagnostics.PARSE010.issues.callable_posture_order_reversed]
+message = "callable posture is async then stream; `generator` cannot come before `async`"
+help = "write `async generator`, or `async` alone"
+
 [diagnostics.PARSE010.issues.declaration_not_top_level]
 message = "declarations are top-level; {functio} and type declarations cannot appear inside a block"
 help = "move the declaration to the top level; use a closure for local behavior or a top-level function for recursion"
+
 
 [diagnostics.PARSE010.issues.sum_type_function]
 message = "sum types are data only; a {functio} cannot be declared inside an {ordo} or {discretio}"
