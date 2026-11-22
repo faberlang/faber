@@ -277,16 +277,21 @@ fn collect_runtime_shape_conflicts(
 }
 
 /// Whether an index names a function's formal carrier axis, rather than a
-/// particular caller's scalar binding or expression result.
+/// particular caller's scalar binding or expression result. An affine term over
+/// a formal axis (`N` witnessed as `axis + 1` by an `[N - 1]` formal) is still a
+/// stable formal carrier: exact natural arithmetic recovers the size from the
+/// instance's own parameter at run time, and every caller specializes to the
+/// same term.
 fn formal_runtime_witness(types: &TypeTable, witness: IndexId) -> bool {
-    matches!(
-        types.get_index(witness),
+    match types.get_index(witness) {
         IndexExpr::Runtime(
             RuntimeExtentId::FunctionParameterAxis { .. }
-                | RuntimeExtentId::FunctionParameterElementAxis { .. }
-                | RuntimeExtentId::FunctionParameterFieldAxis { .. }
-        )
-    )
+            | RuntimeExtentId::FunctionParameterElementAxis { .. }
+            | RuntimeExtentId::FunctionParameterFieldAxis { .. },
+        ) => true,
+        IndexExpr::Affine { base, .. } => formal_runtime_witness(types, *base),
+        _ => false,
+    }
 }
 
 /// Convert a formal size witness to the shape expression used at a call boundary.

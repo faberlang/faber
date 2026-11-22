@@ -167,6 +167,52 @@ main {
 }
 
 #[test]
+fn affine_formal_carries_a_runtime_extent_argument() {
+    // `N` is witnessed only through the affine formal `N - 1`; the caller's
+    // run-time extent still solves it (`N = extent + 1`, exact naturals), so
+    // the instance must lower and validate instead of refusing. The whole
+    // reference exemplar shape: static and dynamic callers in one unit.
+    let source = r#"+++
+locale = "en"
++++
+fn drop_one<size N>(tensor<f32, [N - 1]> value) → tensor<f32, [N - 1]> {
+    return value
+}
+fn half_width<size D>(tensor<f32, [(D) / 2]> value) → tensor<f32, [(D) / 2]> {
+    return value
+}
+fn cancel_offset<size N>(tensor<f32, [N]> value) → tensor<f32, [N]> {
+    return value
+}
+fn runtime_size(int value) → int {
+    return value
+}
+main {
+    let list<f32> three_values ← [1.0, 2.0, 3.0]
+    let list<f32> four ← [1.0, 2.0, 3.0, 4.0]
+    let tensor<f32, [3]> three ← three_values ↦ tensor<f32, [3]>
+    let tensor<f32, [3]> tail ← drop_one(three)
+    print tail.shape()[0]
+    let tensor<f32, [4]> four_lanes ← four ↦ tensor<f32, [4]>
+    let tensor<f32, [4]> half ← half_width(four_lanes)
+    print half.shape()[0]
+    let list<f32> empty_flat ← []
+    let tensor<f32, [0]> zero ← empty_flat ↦ tensor<f32, [0]>
+    let tensor<f32, [0]> canceled ← cancel_offset(zero)
+    print canceled.shape()[0]
+    let int n ← runtime_size(4)
+    let tensor<f32, [size (n - 1)]> dynamic ← three_values ↦ tensor<f32, [size (n - 1)]>
+    let tensor<f32, [size (n - 1)]> dynamic_tail ← drop_one(dynamic)
+    print dynamic_tail.shape()[0]
+}
+"#;
+    let unit = analyze_source(&session(), "affine_runtime.fab", source, AnalyzeRequest::default())
+        .expect("the affine runtime call should analyze");
+    dump_analyzed_unit(unit.application_view())
+        .expect("a run-time extent argument to an affine formal must lower and validate");
+}
+
+#[test]
 fn callee_argument_out_of_range_remains_rejected() {
     let mut unit = analyze();
     let invalid = unit

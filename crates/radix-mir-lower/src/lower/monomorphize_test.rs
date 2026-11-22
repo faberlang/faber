@@ -81,3 +81,20 @@ fn float_shape_extent_checks_exact_u64_range() {
     assert_eq!(float_shape_extent(-1.0), None);
     assert_eq!(float_shape_extent(f64::INFINITY), None);
 }
+
+#[test]
+fn affine_formal_axis_terms_are_stable_formal_carrier_witnesses() {
+    let mut types = TypeTable::new();
+    let axis = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
+        parameter: 0,
+        axis: 0,
+    }));
+    let one_past = types.intern_index(IndexExpr::Affine { base: axis, offset: 1 });
+    // `N` of `fn drop_one<size N>(tensor<f32, [N - 1]>)` is witnessed as `axis + 1`.
+    assert!(formal_runtime_witness(&types, one_past));
+    // A caller-local scalar binding is never a formal carrier, affine or not.
+    let local = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(7))));
+    let local_offset = types.intern_index(IndexExpr::Affine { base: local, offset: 1 });
+    assert!(!formal_runtime_witness(&types, local));
+    assert!(!formal_runtime_witness(&types, local_offset));
+}
