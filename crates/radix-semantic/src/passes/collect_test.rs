@@ -10,8 +10,8 @@ use radix_lexer::lex;
 use radix_lexer::{Interner, Span, Symbol};
 use radix_parser::parse;
 use radix_syntax::{
-    AstMutability, BlockStmt, EnumDecl, EnumMember, FuncDecl, ImportDecl, ImportKind, Program,
-    Stmt, StmtKind, TypeExpr, TypeExprKind, UnionDecl, VarDecl, Variant, Visibility,
+    AstMutability, BlockStmt, EnumDecl, EnumMember, FuncDecl, ImportClause, ImportDecl, ImportKind,
+    Program, Stmt, StmtKind, TypeExpr, TypeExprKind, UnionDecl, VarDecl, Variant, Visibility,
 };
 
 fn ident(interner: &mut Interner, name: &str) -> radix_syntax::Ident {
@@ -125,6 +125,7 @@ fn inferred_import_name_collision_requests_explicit_alias() {
             alias: None,
             inferred: true,
         },
+        clause: ImportClause::Bare,
         target: None,
         span: Span::default(),
     };
@@ -451,6 +452,7 @@ fn allows_duplicate_import_module_bindings() {
             alias: None,
             inferred: false,
         },
+        clause: ImportClause::Bare,
         target: None,
         span: Span::default(),
     };
@@ -462,6 +464,7 @@ fn allows_duplicate_import_module_bindings() {
             alias: None,
             inferred: false,
         },
+        clause: ImportClause::Bare,
         target: None,
         span: Span::default(),
     };
@@ -490,6 +493,7 @@ fn import_alias_binds_visible_name() {
             alias: Some(alias),
             inferred: false,
         },
+        clause: ImportClause::Bare,
         target: None,
         span: Span::default(),
     };

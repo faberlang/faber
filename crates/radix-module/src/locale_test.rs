@@ -1134,11 +1134,39 @@ fn write_callee_help_names_both_ways_out_in_every_installed_pack() {
             "{locale} help should name the console import: {help}"
         );
         assert!(help.contains("print(...)"), "{locale} help should show the call form: {help}");
+        // The member-import example quotes the braced pattern through the `{{`
+        // escape, so a literal `{` is legitimate here; an unfilled placeholder
+        // would already have failed rendering above. Guard only the placeholder
+        // shape: an identifier-like token braced without spaces.
         assert!(
-            !help.contains("{"),
+            !has_placeholder_shape(&help),
             "{locale} help should leave no unfilled placeholder: {help}"
         );
     }
+}
+
+/// Whether `text` contains a `{identifier}`-shaped token, the rendered form of
+/// an unfilled template placeholder. Literal braces from the `{{` escape are
+/// spaced (`{ print }`) and never match.
+fn has_placeholder_shape(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    for (idx, byte) in bytes.iter().enumerate() {
+        if *byte != b'{'
+            || !bytes
+                .get(idx + 1)
+                .is_some_and(|next| next.is_ascii_lowercase() || *next == b'_' || next.is_ascii_digit())
+        {
+            continue;
+        }
+        if bytes[idx + 1..]
+            .iter()
+            .position(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_')
+            .is_some_and(|end| bytes.get(idx + 1 + end) == Some(&b'}'))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[test]

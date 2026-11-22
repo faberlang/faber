@@ -76,6 +76,9 @@ pub(crate) mod format_test;
 pub(crate) mod format_test;
 /// Inspect the compile-time host kernel manifest without constructing an execution runtime.
 pub mod host;
+#[cfg(all(test, feature = "hir-faber"))]
+#[path = "import_clause_format_test.rs"]
+mod import_clause_format_test;
 /// Package scaffolding without invoking compiler phases.
 pub(crate) mod init;
 #[cfg(test)]

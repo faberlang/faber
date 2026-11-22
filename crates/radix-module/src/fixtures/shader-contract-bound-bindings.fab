@@ -12,7 +12,7 @@ locale = "la"
 # `ZqTex` and `ZqSampler`, function `zq_sample`) is written into a temp library
 # home by the driver test, which also supplies the target maps.
 
-importa ex "zqlib:shade" shade
+importa ex "zqlib:shade"
 
 @ shader_contract "varying"
 functio varying_matches(

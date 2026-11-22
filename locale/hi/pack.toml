@@ -1047,7 +1047,7 @@ help = "`+++ faber test` section अपने program section के केव�
 
 [diagnostics.SEM001.issues.scribe_callee]
 message = "अज्ञात identifier"
-help = "`{spelling}` आउटपुट कथन है, फ़ंक्शन नहीं: कंसोल फ़ंक्शन आयात करें (`{importa} {ex} \"norma:console\" {fixum} print`, फिर `print(...)` लिखें), या पहले मान को बाँधें (`{sit} _ x ← …`, फिर `{spelling} x`)"
+help = "`{spelling}` आउटपुट कथन है, फ़ंक्शन नहीं: कंसोल फ़ंक्शन आयात करें (`{importa} {ex} \"norma:console\" {sit} {{ print }`, फिर `print(...)` लिखें), या पहले मान को बाँधें (`{sit} _ x ← …`, फिर `{spelling} x`)"
 
 [diagnostics.SEM001.issues.unknown_record_field]
 message = "अज्ञात record field"
@@ -2767,7 +2767,7 @@ help = "function, closure या callable value को call करें"
 
 [diagnostics.SEM012.issues.namespace_not_callable]
 message = "module namespace callable नहीं है"
-help = "import binding के ज़रिए members तक पहुँचें (`m.f(...)`) या member को directly import करें (`{importa} {ex} \"./util\" {fixum} f`)"
+help = "import binding के ज़रिए members तक पहुँचें (`m.f(...)`) या member को directly import करें (`{importa} {ex} \"./util\" {sit} {{ f }`)"
 
 [diagnostics.SEM013]
 message = "गलत arity"
@@ -3805,6 +3805,14 @@ help = "सीमा हटा दें, या उसके भीतर क�
 [diagnostics.WARN036.issues.trap_error_channel_empty]
 message = "इस {capta} सीमा के भीतर कुछ भी विफल नहीं हो सकता: इसका त्रुटि चैनल खाली है"
 help = "सीमा हटा दें, या उसके भीतर कोई विफल हो सकने वाली कॉल करें"
+
+[diagnostics.WARN037]
+message = "यह import एक सेवानिवृत्त बाइंडिंग रूप का उपयोग करता है"
+help = "import को `{sit}` से बाँधें"
+
+[diagnostics.WARN037.issues.import_binding_retired]
+message = "`{form}` import बाइंडिंग रूप सेवानिवृत्त है"
+help = "मॉड्यूल बाँधने के लिए `{importa} {ex} \"…\" {sit} name` लिखें (डिफ़ॉल्ट नाम से मेल खाते समय नाम छोड़ सकते हैं), या सदस्यों के लिए `{sit} {{ member [as alias], … }` लिखें"
 
 
 [diagnostics.SEM060]

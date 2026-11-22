@@ -320,7 +320,7 @@ incipit { nota mod.later("x") }"#,
 #[test]
 fn namespace_function_used_as_a_value_keeps_its_imported_signature() {
     let result = analyze_import(
-        r#"importa ex "./mod" mod
+        r#"importa ex "./mod"
 functio apply((textus) → textus f) → textus {
     redde f("x")
 }

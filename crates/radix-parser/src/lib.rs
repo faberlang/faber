@@ -2144,6 +2144,10 @@ mod binding_words_test;
 mod import_target_test;
 
 #[cfg(test)]
+#[path = "import_binding_clause_test.rs"]
+mod import_binding_clause_test;
+
+#[cfg(test)]
 #[path = "nondum_function_test.rs"]
 mod nondum_function_test;
 

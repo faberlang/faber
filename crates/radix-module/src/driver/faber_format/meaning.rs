@@ -26,7 +26,7 @@
 use crate::driver::AnalyzedModule;
 use handroll::FxHashMap;
 use radix_hir::visit::{HirVisitorMut, walk_expr_mut};
-use radix_hir::{HirExpression, HirExpressionKind, HirLiteral};
+use radix_hir::{HirExpression, HirExpressionKind, HirItemKind, HirLiteral};
 use radix_types::{Primitive, Type, TypeId, TypeTable};
 use std::fmt::Write as _;
 
@@ -93,6 +93,7 @@ pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegme
     HandledBodyFlattener.visit_program_mut(&mut hir);
     BinaryFloatLiteralSpelling { types: &analysis.types }.visit_program_mut(&mut hir);
     normalize_empty_annotation_braces(&mut hir);
+    normalize_nonselective_import_bindings(&mut hir);
     // The keyword head is represented as a `kernel`/`nucleum` annotation before stacked
     // annotations during re-analysis. Its source position is syntax, not declaration meaning;
     // normalize that marker to the trailing position while preserving all other annotation order.
@@ -125,6 +126,27 @@ pub(crate) fn meaning_fingerprint(analysis: &AnalyzedModule) -> Vec<MeaningSegme
     let entry = format!("{:?} args={:?} async={}", hir.entry, hir.entry_args_name, hir.entry_is_async);
     segments.push(MeaningSegment { label: "entry".to_owned(), text: canon.canonicalize(&entry) });
     segments
+}
+
+/// Reduce each non-selective import item to its effective local binding.
+///
+/// A module import's authored `name` plus `alias` pair (the retired
+/// `name as alias` tail, the `* as alias` wildcard) and the canonical
+/// `let <local>` form bind the same local name, so the fingerprint compares
+/// the effective binding. Selective imports keep `name` (the exported member)
+/// and `alias` distinct: which member is imported is meaning, not spelling.
+fn normalize_nonselective_import_bindings(hir: &mut radix_hir::HirModule) {
+    for item in &mut hir.items {
+        if let HirItemKind::Import(import) = &mut item.kind
+            && !import.selective
+        {
+            for imported in &mut import.items {
+                if let Some(alias) = imported.alias.take() {
+                    imported.name = alias;
+                }
+            }
+        }
+    }
 }
 
 /// Remove empty annotation brace spelling from the comparison clone.

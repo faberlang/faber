@@ -47,9 +47,9 @@ use radix_hir::{
 use radix_lexer::{Span, Symbol};
 use radix_syntax::{
     AstMutability, AstParamMode, BindingPattern, CallablePosture, ClassDecl, ClassMember,
-    ClassMemberKind, EnumDecl, EnumValue, FuncDecl, ImportDecl, ImportKind, InterfaceDecl,
-    InterfaceMethod, Param, SchemaDecl, SizeDecl, Stmt, TypeAliasDecl, TypeParam, UnionDecl,
-    VarDecl, Variant,
+    ClassMemberKind, EnumDecl, EnumValue, FuncDecl, ImportClause, ImportDecl, ImportKind,
+    InterfaceDecl, InterfaceMethod, Param, SchemaDecl, SizeDecl, Stmt, TypeAliasDecl, TypeParam,
+    UnionDecl, VarDecl, Variant,
 };
 
 /// Runtime-supplied modifier binding as `(definition, binding name, source span)`.
@@ -1540,6 +1540,23 @@ impl Lowerer<'_> {
         let def_id = self.next_def_id();
         let annotations = self.lower_item_annotations(def_id, &stmt.annotations);
 
+        // WHY: retired binding tails stay accepted for one migration window so
+        // `faber format` can rewrite them; the warning names the authored form.
+        // Target-native imports keep their tails: their canonical shape is a
+        // separate, still-pending decision, so they never take this warning.
+        if decl.target.is_none()
+            && let Some(form) = retired_import_clause_form(&decl.kind, decl.clause)
+        {
+            self.push_error(
+                crate::SemanticErrorKind::Warning(crate::WarningKind::ImportBindingRetired),
+                vec![
+                    DiagnosticArg::new("issue", "import_binding_retired"),
+                    DiagnosticArg::new("form", form),
+                ],
+                retired_import_clause_span(decl),
+            );
+        }
+
         let selective = matches!(&decl.kind, ImportKind::Selective { .. })
             && self.interner.resolve(decl.path) != crate::kernel::KERNEL_GLOB_IMPORT;
         let path = self.interner.resolve(decl.path);
@@ -1657,6 +1674,41 @@ impl Lowerer<'_> {
             radix_syntax::AnnotationKind::Nucleum(_) => family == "nucleum",
             _ => false,
         }
+    }
+}
+
+/// The retired authored import tail of an untargeted import, if it used one.
+///
+/// The returned `form` names the authored shape for the retirement warning's
+/// `form` argument; the `sit` marker, the omitted default binding, and the
+/// braced record form are canonical and return `None`.
+fn retired_import_clause_form(kind: &ImportKind, clause: ImportClause) -> Option<&'static str> {
+    match (clause, kind) {
+        (ImportClause::Bare, ImportKind::Named { alias: Some(_), .. }) => Some("name as alias"),
+        (ImportClause::Bare, ImportKind::Named { .. }) => Some("name"),
+        (ImportClause::Wildcard, ImportKind::Wildcard { .. }) => Some("* as alias"),
+        (ImportClause::Fixum, ImportKind::Selective { .. }) => Some("const"),
+        _ => None,
+    }
+}
+
+/// Source span of the retired binding clause itself, not the whole import.
+///
+/// EDGE: a `fixum` member list reports its first through last member so the
+/// warning points at the selector's bindings rather than the import head.
+fn retired_import_clause_span(decl: &ImportDecl) -> Span {
+    match &decl.kind {
+        ImportKind::Named {
+            name,
+            alias: Some(alias),
+            ..
+        } => name.span.merge(alias.span),
+        ImportKind::Named { name, .. } => name.span,
+        ImportKind::Wildcard { alias } => alias.span,
+        ImportKind::Selective { members } => match (members.first(), members.last()) {
+            (Some(first), Some(last)) => first.span.merge(last.span),
+            _ => decl.span,
+        },
     }
 }
 

@@ -174,7 +174,7 @@ pub(super) mod imported {
     use crate::semantic::passes::visibility_annotation::VisibilityTier;
     use std::collections::BTreeMap;
 
-    pub(in crate::driver::praefixum) const IMPORT: &str = "importa ex \"./consts\" consts\n";
+    pub(in crate::driver::praefixum) const IMPORT: &str = "importa ex \"./consts\"\n";
 
     fn contract() -> ModuleImportContract {
         let mut interface = FileInterface::new();

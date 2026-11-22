@@ -1562,7 +1562,7 @@ help = "a `+++ faber test` section sees only `@ public` items of its program sec
 
 [diagnostics.SEM001.issues.scribe_callee]
 message = "unknown identifier"
-help = "`{spelling}` is the output statement, not a function: import the console function (`{importa} {ex} \"norma:console\" {fixum} print`, then write `print(...)`), or bind the value first (`{sit} _ x ← …`, then `{spelling} x`)"
+help = "`{spelling}` is the output statement, not a function: import the console function (`{importa} {ex} \"norma:console\" {sit} {{ print }`, then write `print(...)`), or bind the value first (`{sit} _ x ← …`, then `{spelling} x`)"
 
 [diagnostics.SEM001.issues.unknown_record_field]
 message = "unknown record field"
@@ -1746,7 +1746,7 @@ help = "rename one of the definitions"
 
 [diagnostics.SEM005.issues.default_import_name_collision]
 message = "two imports bind the same default name"
-help = "alias one of them: `{importa} {ex} \"…\" other_name`"
+help = "alias one of them: `{importa} {ex} \"…\" {sit} other_name`"
 
 [diagnostics.SEM005.issues.inferred_import_name_collision]
 message = "inferred import name conflicts with an existing definition"
@@ -1794,7 +1794,7 @@ help = "remove the publica marker"
 
 [diagnostics.SEM006.issues.kernel_glob_named_alias]
 message = "`{path}` must be imported as a named glob alias"
-help = "Use a named import such as `{importa} {ex} \"faber:*\" faber`, not a wildcard or selective import"
+help = "Use a named import such as `{importa} {ex} \"faber:*\" {sit} faber`, not a wildcard or selective import"
 
 [diagnostics.SEM006.issues.kernel_invalid_path]
 message = "{reason}"
@@ -2158,11 +2158,11 @@ help = "The `faber:*` kernel namespace is retired; call the relevant function fr
 
 [diagnostics.SEM008.issues.kernel_glob_named_alias]
 message = "`faber:*` must be imported with a named alias"
-help = "The `faber:*` kernel namespace is retired; use a current `{importa} {ex} \"norma:<module>\" name` import instead."
+help = "The `faber:*` kernel namespace is retired; use a current `{importa} {ex} \"norma:<module>\" {sit} <module>` import instead."
 
 [diagnostics.SEM008.issues.kernel_unknown_module]
 message = "unknown faber kernel module '{module}'; see faber host manifest"
-help = "The `faber:*` kernel namespace is retired; use a current `{importa} {ex} \"norma:<module>\" name` import instead."
+help = "The `faber:*` kernel namespace is retired; use a current `{importa} {ex} \"norma:<module>\" {sit} <module>` import instead."
 
 [diagnostics.SEM008.issues.labeled_actual_non_template_call]
 message = "labeled actual '{label}' is only legal at a template-call site"
@@ -3999,7 +3999,7 @@ help = "call a function, closure, or callable value"
 
 [diagnostics.SEM012.issues.namespace_not_callable]
 message = "module namespace is not callable"
-help = "reach members through the import binding (`m.f(...)`) or import the member directly (`{importa} {ex} \"./util\" {fixum} f`)"
+help = "reach members through the import binding (`m.f(...)`) or import the member directly (`{importa} {ex} \"./util\" {sit} {{ f }`)"
 
 [diagnostics.SEM012.issues.transfer_sink_retired]
 message = "'sink ⇇ value' (a callable on the left) was retired"
@@ -5737,6 +5737,14 @@ help = "drop the boundary, or call something failable inside it"
 [diagnostics.WARN036.issues.trap_error_channel_empty]
 message = "nothing inside this {capta} boundary can fail: its error channel is empty"
 help = "drop the boundary, or call something failable inside it"
+
+[diagnostics.WARN037]
+message = "this import uses a retired binding form"
+help = "bind the import with `{sit}`"
+
+[diagnostics.WARN037.issues.import_binding_retired]
+message = "the `{form}` import binding form is retired"
+help = "write `{importa} {ex} \"…\" {sit} name` to bind a module (the name may be omitted when it equals the default), or `{sit} {{ member [as alias], … }` to bind members"
 
 [diagnostics.SEM010.issues.or_pattern_binding_mismatch]
 message = "or-pattern alternatives must bind the same names and types"

@@ -2596,18 +2596,24 @@ impl Parser {
     /// import-value-binding := ident (`ut` ident)?
     /// ```
     ///
-    /// The parser only records the import specifier, visibility, and binding
-    /// shape, plus an optional validated target word. After `importa`, untargeted `{ ... }` uses
-    /// the record form; all other forms use the source-string tail. Both produce one `ImportDecl`,
-    /// with private visibility when omitted and source-order selective bindings. Target `None`
-    /// denotes a normal Faber import, not a target awaiting inference. Package/library resolution
-    /// later interprets the path; this routine does not load it or test target availability.
+    /// The parser only records the import specifier, visibility, binding
+    /// shape, and authored clause, plus an optional validated target word.
+    /// After `importa`, untargeted `{ ... }` uses the record form; all other
+    /// forms use the source-string tail. Both produce one `ImportDecl`, with
+    /// private visibility when omitted and source-order selective bindings. The
+    /// `sit` shapes are canonical; the unmarked name, `* ut`, and `fixum` tails
+    /// stay accepted for one migration window and are marked retired in
+    /// `ImportClause` so lowering can warn. Target `None` denotes a normal
+    /// Faber import, not a target awaiting inference. Package/library resolution
+    /// later interprets the path; this routine does not load it or test target
+    /// availability.
     fn parse_import_decl(&mut self) -> Result<StmtKind, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Importa)?;
 
         let target = self.parse_import_target()?;
-        let (path, visibility, kind) = if target.is_none() && self.check(&TokenKind::LBrace) {
+        let (path, visibility, kind, clause) = if target.is_none() && self.check(&TokenKind::LBrace)
+        {
             self.parse_import_record()?
         } else {
             self.parse_import_sugar(target.is_some())?
@@ -2618,6 +2624,7 @@ impl Parser {
             path,
             visibility,
             kind,
+            clause,
             target,
             span,
         }))
@@ -2666,14 +2673,15 @@ impl Parser {
     ///
     /// Untargeted tails require `ex` and may infer a named binding from the path. The canonical
     /// `sit` marker introduces either one explicit module binding or a braced selective pattern;
-    /// older unmarked and `fixum` tails remain accepted during migration. Targeted tails omit `ex`
-    /// and require an explicit binding shape. Empty source strings and the removed explicit-private
-    /// marker fail here. Lookahead keeps following declarations and expression continuations out of
-    /// the binding slot unless explicit public visibility selects it.
+    /// older unmarked and `fixum` tails remain accepted during migration and are reported as
+    /// their authored `ImportClause`. Targeted tails omit `ex` and require an explicit binding
+    /// shape. Empty source strings and the removed explicit-private marker fail here. Lookahead
+    /// keeps following declarations and expression continuations out of the binding slot unless
+    /// explicit public visibility selects it.
     fn parse_import_sugar(
         &mut self,
         targeted: bool,
-    ) -> Result<(radix_lexer::Symbol, Visibility, ImportKind), ParseError> {
+    ) -> Result<(radix_lexer::Symbol, Visibility, ImportKind, ImportClause), ParseError> {
         if !targeted {
             self.expect_keyword_ident(TokenKind::Ex)?;
         }
@@ -2697,64 +2705,80 @@ impl Parser {
             Visibility::Privata
         };
 
-        let kind = if self.check_keyword_ident(TokenKind::Sit) && self.import_let_starts_binding() {
-            self.eat_keyword_ident(TokenKind::Sit);
-            if self.eat(&TokenKind::LBrace) {
-                ImportKind::Selective {
-                    members: self.parse_braced_selective_import_members()?,
+        let (kind, clause) =
+            if self.check_keyword_ident(TokenKind::Sit) && self.import_let_starts_binding() {
+                self.eat_keyword_ident(TokenKind::Sit);
+                if self.eat(&TokenKind::LBrace) {
+                    (
+                        ImportKind::Selective {
+                            members: self.parse_braced_selective_import_members()?,
+                        },
+                        ImportClause::Sit,
+                    )
+                } else {
+                    let name = self.parse_decl_name()?;
+                    (
+                        ImportKind::Named {
+                            name,
+                            alias: None,
+                            inferred: false,
+                        },
+                        ImportClause::Sit,
+                    )
                 }
-            } else {
+            } else if self.eat(&TokenKind::Star) {
+                self.expect_keyword_ident(TokenKind::Ut)?;
+                let alias = self.parse_ident()?;
+                (ImportKind::Wildcard { alias }, ImportClause::Wildcard)
+            } else if self.check_keyword_ident(TokenKind::Fixum)
+                && self.import_fixum_starts_selective_list()
+            {
+                self.eat_keyword_ident(TokenKind::Fixum);
+                (
+                    ImportKind::Selective {
+                        members: self.parse_selective_import_members()?,
+                    },
+                    ImportClause::Fixum,
+                )
+            } else if Self::is_import_binding_name(&self.peek().kind)
+                && !self.at_following_import_decl()
+                && (explicit_visibility || !self.import_binding_continues_expression())
+                && (explicit_visibility || !matches!(self.peek().kind, TokenKind::Tag))
+            {
                 let name = self.parse_decl_name()?;
-                ImportKind::Named {
-                    name,
-                    alias: None,
-                    inferred: false,
-                }
-            }
-        } else if self.eat(&TokenKind::Star) {
-            self.expect_keyword_ident(TokenKind::Ut)?;
-            let alias = self.parse_ident()?;
-            ImportKind::Wildcard { alias }
-        } else if self.check_keyword_ident(TokenKind::Fixum)
-            && self.import_fixum_starts_selective_list()
-        {
-            self.eat_keyword_ident(TokenKind::Fixum);
-            ImportKind::Selective {
-                members: self.parse_selective_import_members()?,
-            }
-        } else if Self::is_import_binding_name(&self.peek().kind)
-            && !self.at_following_import_decl()
-            && (explicit_visibility || !self.import_binding_continues_expression())
-            && (explicit_visibility || !matches!(self.peek().kind, TokenKind::Tag))
-        {
-            let name = self.parse_decl_name()?;
-            let alias = if self.eat_keyword_ident(TokenKind::Ut) {
-                Some(self.parse_ident()?)
+                let alias = if self.eat_keyword_ident(TokenKind::Ut) {
+                    Some(self.parse_ident()?)
+                } else {
+                    None
+                };
+                (
+                    ImportKind::Named {
+                        name,
+                        alias,
+                        inferred: false,
+                    },
+                    ImportClause::Bare,
+                )
+            } else if targeted {
+                // A target specifier is the target's own module name; Faber never
+                // infers a binding from it.
+                return Err(Self::invalid_import_error_at(
+                    "import_target_binding_required",
+                    self.current_span(),
+                ));
             } else {
-                None
+                let name = self.infer_import_name(path, path_span)?;
+                (
+                    ImportKind::Named {
+                        name,
+                        alias: None,
+                        inferred: true,
+                    },
+                    ImportClause::Omitted,
+                )
             };
-            ImportKind::Named {
-                name,
-                alias,
-                inferred: false,
-            }
-        } else if targeted {
-            // A target specifier is the target's own module name; Faber never
-            // infers a binding from it.
-            return Err(Self::invalid_import_error_at(
-                "import_target_binding_required",
-                self.current_span(),
-            ));
-        } else {
-            let name = self.infer_import_name(path, path_span)?;
-            ImportKind::Named {
-                name,
-                alias: None,
-                inferred: true,
-            }
-        };
 
-        Ok((path, visibility, kind))
+        Ok((path, visibility, kind, clause))
     }
 
     /// Parse an untargeted braced import record into the same path/visibility/kind as sugar.
@@ -2763,9 +2787,10 @@ impl Parser {
     /// from the source. A wildcard alias excludes named/alias fields. Field spellings are
     /// reader-surface identities; unknown/repeated fields and trailing commas fail rather than
     /// silently accepting a last-wins record. Selective imports have no record representation here.
+    /// The authored clause is always the record form, never a retired sugar tail.
     fn parse_import_record(
         &mut self,
-    ) -> Result<(radix_lexer::Symbol, Visibility, ImportKind), ParseError> {
+    ) -> Result<(radix_lexer::Symbol, Visibility, ImportKind, ImportClause), ParseError> {
         self.expect_issue(&TokenKind::LBrace, "import_record_start")?;
 
         let mut path = None;
@@ -2845,7 +2870,7 @@ impl Parser {
             }
         };
 
-        Ok((path, visibility, kind))
+        Ok((path, visibility, kind, ImportClause::Record))
     }
 
     /// Read a record-field spelling without canonicalizing it before the locale check.

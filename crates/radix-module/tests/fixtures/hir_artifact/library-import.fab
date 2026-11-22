@@ -7,7 +7,7 @@ locale = "la"
 # Imports a library module — exercises LibraryRegistry, ResolverSnapshot, ResolvedUseIndex.
 # Gating fixture per CTM F2: must run first in any test suite.
 
-importa ex "norma:chorda" chorda
+importa ex "norma:chorda"
 
 functio salve() → textus {
     redde "Salve, Munde!"

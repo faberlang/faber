@@ -12,7 +12,7 @@ locale = "la"
 # is written into a temp library home by the driver test; the call arrives in
 # MIR as a provider runtime call and emits the spelling the target bindings give.
 
-importa ex "zqlib:shade" shade
+importa ex "zqlib:shade"
 
 @ shader_contract "varying"
 functio varying_matches(

@@ -1047,7 +1047,7 @@ help = "ส่วน `+++ faber test` เห็นเฉพาะรายกา
 
 [diagnostics.SEM001.issues.scribe_callee]
 message = "ตัวระบุไม่รู้จัก"
-help = "`{spelling}` เป็นคำสั่งส่งออก ไม่ใช่ฟังก์ชัน: นำเข้าฟังก์ชันคอนโซล (`{importa} {ex} \"norma:console\" {fixum} print` แล้วเขียน `print(...)`) หรือผูกค่าก่อน (`{sit} _ x ← …` แล้วเขียน `{spelling} x`)"
+help = "`{spelling}` เป็นคำสั่งส่งออก ไม่ใช่ฟังก์ชัน: นำเข้าฟังก์ชันคอนโซล (`{importa} {ex} \"norma:console\" {sit} {{ print }` แล้วเขียน `print(...)`) หรือผูกค่าก่อน (`{sit} _ x ← …` แล้วเขียน `{spelling} x`)"
 
 [diagnostics.SEM001.issues.unknown_record_field]
 message = "ฟิลด์เรกคอร์ดไม่รู้จัก"
@@ -2767,7 +2767,7 @@ help = "เรียกฟังก์ชัน, closure หรือค่า�
 
 [diagnostics.SEM012.issues.namespace_not_callable]
 message = "namespace ของ module เรียกใช้ไม่ได้"
-help = "เข้าถึงสมาชิกผ่านตัวผูก import (`m.f(...)`) หรือ import สมาชิกโดยตรง (`{importa} {ex} \"./util\" {fixum} f`)"
+help = "เข้าถึงสมาชิกผ่านตัวผูก import (`m.f(...)`) หรือ import สมาชิกโดยตรง (`{importa} {ex} \"./util\" {sit} {{ f }`)"
 
 [diagnostics.SEM013]
 message = "จำนวนอาร์กิวเมนต์ไม่ถูกต้อง"
@@ -3805,6 +3805,14 @@ help = "ตัดขอบเขตนี้ออก หรือเรีย�
 [diagnostics.WARN036.issues.trap_error_channel_empty]
 message = "ไม่มีสิ่งใดภายในขอบเขต {capta} นี้ที่จะล้มเหลวได้: ช่องทางข้อผิดพลาดว่างเปล่า"
 help = "ตัดขอบเขตนี้ออก หรือเรียกบางสิ่งที่อาจล้มเหลวภายใน"
+
+[diagnostics.WARN037]
+message = "การนำเข้านี้ใช้รูปแบบการผูกชื่อที่ปลดเกษียณแล้ว"
+help = "ผูกการนำเข้าด้วย `{sit}`"
+
+[diagnostics.WARN037.issues.import_binding_retired]
+message = "รูปแบบการผูกชื่อของ import แบบ `{form}` ถูกปลดเกษียณแล้ว"
+help = "เขียน `{importa} {ex} \"…\" {sit} name` เพื่อผูกโมดูล (ชื่อที่ตรงกับค่าเริ่มต้นละได้) หรือ `{sit} {{ member [as alias], … }` เพื่อผูกสมาชิก"
 
 
 [diagnostics.SEM060]

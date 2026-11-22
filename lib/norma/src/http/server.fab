@@ -445,7 +445,7 @@ describe "server" {
 # construct. Keep-alive decision cases live in server.fab. Live listen /
 # stream I/O runs in exempla/http/server-io.
 
-import from "./server" server
+import from "./server"
 
 describe "server_construct" {
     test "Listener Incoming and Stream construct" {

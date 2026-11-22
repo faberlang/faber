@@ -354,6 +354,11 @@ pub enum WarningKind {
     /// A `capta` boundary has an infallible body, so its result's error variant
     /// is uninhabited and the boundary only wraps the normal result.
     TrapErrorChannelEmpty,
+    /// An import binds through a retired migration-window tail (an unmarked
+    /// name, a `* ut` wildcard, or a `fixum` member selector). The import
+    /// still lowers as before; the warning names the authored form so it can
+    /// be rewritten before the tails are refused.
+    ImportBindingRetired,
 }
 
 /// Semantic diagnostic categories used by passes and command policy.

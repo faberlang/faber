@@ -1084,7 +1084,7 @@ help = "先声明标识符再使用{?suggestion|；你是不是想用 |？}"
 
 [diagnostics.SEM001.issues.scribe_callee]
 message = "未知标识符"
-help = "`{spelling}` 是输出语句，不是函数：导入控制台函数（`{importa} {ex} \"norma:console\" {fixum} print`，然后写 `print(...)`），或先绑定该值（`{sit} _ x ← …`，然后写 `{spelling} x`）"
+help = "`{spelling}` 是输出语句，不是函数：导入控制台函数（`{importa} {ex} \"norma:console\" {sit} {{ print }`，然后写 `print(...)`），或先绑定该值（`{sit} _ x ← …`，然后写 `{spelling} x`）"
 
 [diagnostics.SEM001.issues.unknown_record_field]
 message = "未知 record field"
@@ -2800,7 +2800,7 @@ help = "调用 function、closure 或可调用值"
 
 [diagnostics.SEM012.issues.namespace_not_callable]
 message = "module 命名空间不可调用"
-help = "通过 import 绑定访问成员 (`m.f(...)`)，或直接导入成员 (`{importa} {ex} \"./util\" {fixum} f`)"
+help = "通过 import 绑定访问成员 (`m.f(...)`)，或直接导入成员 (`{importa} {ex} \"./util\" {sit} {{ f }`)"
 
 [diagnostics.SEM013]
 message = "参数数量错误"
@@ -3838,6 +3838,14 @@ help = "去掉该边界，或在其中调用可能失败的内容"
 [diagnostics.WARN036.issues.trap_error_channel_empty]
 message = "此 {capta} 边界内部没有任何可能失败的东西：它的错误通道为空"
 help = "去掉该边界，或在其中调用可能失败的内容"
+
+[diagnostics.WARN037]
+message = "此导入使用了已退役的绑定形式"
+help = "用 `{sit}` 绑定导入"
+
+[diagnostics.WARN037.issues.import_binding_retired]
+message = "`{form}` 导入绑定形式已退役"
+help = "绑定模块时写 `{importa} {ex} \"…\" {sit} name`（与默认名相同时可省略名字），绑定成员时写 `{sit} {{ member [as alias], … }`"
 
 
 [diagnostics.SEM060]

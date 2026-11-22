@@ -3,7 +3,7 @@ locale = "en"
 
 +++ faber
 
-import from "zqstage:stage" stage
+import from "zqstage:stage"
 
 class VertexOut {
     @ Position

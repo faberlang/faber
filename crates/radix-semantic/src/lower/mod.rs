@@ -1682,5 +1682,9 @@ mod signed_pattern_test;
 mod pattern_import_test;
 
 #[cfg(test)]
+#[path = "import_clause_retired_test.rs"]
+mod import_clause_retired_test;
+
+#[cfg(test)]
 #[path = "radical_glyph_test.rs"]
 mod radical_glyph_test;

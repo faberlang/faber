@@ -128,6 +128,7 @@ pub(crate) const WARNING_KINDS: &[WarningKind] = &[
     WarningKind::PreferGuillemetQuote,
     WarningKind::MixedTemplateHoles,
     WarningKind::TrapErrorChannelEmpty,
+    WarningKind::ImportBindingRetired,
 ];
 
 // STABLE CODES
@@ -1703,6 +1704,12 @@ fn warning_spec(kind: WarningKind) -> DiagnosticSpec {
         WarningKind::TrapErrorChannelEmpty => DiagnosticSpec {
             code: "WARN036",
             help: Some("drop the boundary, or call something failable inside it"),
+        },
+        WarningKind::ImportBindingRetired => DiagnosticSpec {
+            code: "WARN037",
+            help: Some(
+                "bind the import with `let`: `import from \"…\" let name`, or `let { member [as alias], … }` for members",
+            ),
         },
     }
 }

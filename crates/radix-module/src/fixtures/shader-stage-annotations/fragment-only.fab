@@ -3,7 +3,7 @@ locale = "en"
 
 +++ faber
 
-import from "zqstage:stage" stage
+import from "zqstage:stage"
 
 @ Fragment
 fn shade(vector<f32, size 3> color) → vector<f32, size 4> {

@@ -1312,7 +1312,7 @@ help = "a `+++ faber test` section sees only `@ public` items of its program sec
 
 [diagnostics.SEM001.issues.scribe_callee]
 message = "unknown identifier"
-help = "`{spelling}` is the output statement, not a function: import the console function (`{importa} {ex} \"norma:console\" {fixum} print`, then write `print(...)`), or bind the value first (`{sit} _ x ← …`, then `{spelling} x`)"
+help = "`{spelling}` is the output statement, not a function: import the console function (`{importa} {ex} \"norma:console\" {sit} {{ print }`, then write `print(...)`), or bind the value first (`{sit} _ x ← …`, then `{spelling} x`)"
 
 [diagnostics.SEM001.issues.unknown_record_field]
 message = "unknown record field"
@@ -1488,7 +1488,7 @@ help = "rename one of the definitions"
 
 [diagnostics.SEM005.issues.default_import_name_collision]
 message = "two imports bind the same default name"
-help = "alias one of them: `{importa} {ex} \"…\" other_name`"
+help = "alias one of them: `{importa} {ex} \"…\" {sit} other_name`"
 
 [diagnostics.SEM005.issues.inferred_import_name_collision]
 message = "inferred import name conflicts with an existing definition"
@@ -3620,7 +3620,7 @@ help = "call a function, closure, or callable value"
 
 [diagnostics.SEM012.issues.namespace_not_callable]
 message = "moduli spatium nominum vocari non potest"
-help = "membra per nominationem moduli adhibe (`m.f(...)`), vel membrum directe importa (`{importa} {ex} \"./util\" {fixum} f`)"
+help = "membra per nominationem moduli adhibe (`m.f(...)`), vel membrum directe importa (`{importa} {ex} \"./util\" {sit} {{ f }`)"
 
 [diagnostics.SEM012.issues.transfer_sink_retired]
 message = "'sink ⇇ value' (a callable on the left) was retired"
@@ -5274,6 +5274,14 @@ help = "terminum omitte, aut aliquid fallibile intus voca"
 [diagnostics.WARN036.issues.trap_error_channel_empty]
 message = "nihil intra hunc {capta} terminum falli potest: canalis erroris vacuus est"
 help = "terminum omitte, aut aliquid fallibile intus voca"
+
+[diagnostics.WARN037]
+message = "haec importatio formam vinculi retractam adhibet"
+help = "vinculum importationis verbo `{sit}` scribe"
+
+[diagnostics.WARN037.issues.import_binding_retired]
+message = "forma vinculi importationis `{form}` retracta est"
+help = "scribe `{importa} {ex} \"…\" {sit} nomen` ad modulum vincendum (nomen praefinito aequans omitti potest), vel `{sit} {{ membrum [ut alias], … }` ad membra vincenda"
 
 
 [diagnostics.SEM060.issues.constant_deferred]

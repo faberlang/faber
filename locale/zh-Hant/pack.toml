@@ -1084,7 +1084,7 @@ help = "在使用前宣告變數{?suggestion|; did you mean |?}"
 
 [diagnostics.SEM001.issues.scribe_callee]
 message = "未知識別符"
-help = "`{spelling}` 是輸出陳述式，不是函式：匯入主控台函式（`{importa} {ex} \"norma:console\" {fixum} print`，然後寫 `print(...)`），或先綁定該值（`{sit} _ x ← …`，然後寫 `{spelling} x`）"
+help = "`{spelling}` 是輸出陳述式，不是函式：匯入主控台函式（`{importa} {ex} \"norma:console\" {sit} {{ print }`，然後寫 `print(...)`），或先綁定該值（`{sit} _ x ← …`，然後寫 `{spelling} x`）"
 
 [diagnostics.SEM001.issues.unknown_record_field]
 message = "未知記錄欄位"
@@ -2792,7 +2792,7 @@ help = "呼叫函式、閉包或可呼叫值"
 
 [diagnostics.SEM012.issues.namespace_not_callable]
 message = "module 命名空間不可呼叫"
-help = "透過 import 綁定存取成員 (`m.f(...)`)，或直接匯入成員 (`{importa} {ex} \"./util\" {fixum} f`)"
+help = "透過 import 綁定存取成員 (`m.f(...)`)，或直接匯入成員 (`{importa} {ex} \"./util\" {sit} {{ f }`)"
 
 [diagnostics.SEM013]
 message = "引數數量錯誤"
@@ -3830,6 +3830,14 @@ help = "移除該邊界，或在其中呼叫可能失敗的內容"
 [diagnostics.WARN036.issues.trap_error_channel_empty]
 message = "此 {capta} 邊界內部沒有任何可能失敗的東西：它的錯誤通道為空"
 help = "移除該邊界，或在其中呼叫可能失敗的內容"
+
+[diagnostics.WARN037]
+message = "此匯入使用了已退役的綁定形式"
+help = "用 `{sit}` 綁定匯入"
+
+[diagnostics.WARN037.issues.import_binding_retired]
+message = "`{form}` 匯入綁定形式已退役"
+help = "綁定模組時寫 `{importa} {ex} \"…\" {sit} name`（與預設名相同時可省略名字），綁定成員時寫 `{sit} {{ member [as alias], … }`"
 
 
 [diagnostics.SEM060]

@@ -793,6 +793,28 @@ pub struct VariantField {
     pub span: Span,
 }
 
+/// The authored binding clause of an import, as written before normalization.
+///
+/// GRAMMAR: `importa_sugar` / `importa_record` tails. The clause records which
+/// surface shape introduced the binding so later phases can warn on the
+/// retired migration-window tails without re-deriving them from `ImportKind`
+/// (a spelled name with and without the `sit` marker lowers identically).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportClause {
+    /// No binding clause; the module binds under the path-derived default name.
+    Omitted,
+    /// Canonical `sit` marker: one module binding or a braced member pattern.
+    Sit,
+    /// Braced import record (`importa { ex = …, … }`), not a sugar tail.
+    Record,
+    /// Retired unmarked tail: `import from "x" name [as alias]`.
+    Bare,
+    /// Retired wildcard tail: `import from "x" * as alias`.
+    Wildcard,
+    /// Retired member selector: `import from "x" const A, B as C`.
+    Fixum,
+}
+
 /// An import request and binding shape; module loading and path resolution happen elsewhere.
 #[derive(Debug)]
 pub struct ImportDecl {
@@ -803,6 +825,10 @@ pub struct ImportDecl {
     pub visibility: Visibility,
     /// Local binding form; no module/provider resolution has occurred.
     pub kind: ImportKind,
+
+    /// Authored binding clause as written; canonical and retired tails are
+    /// distinguished here, not in `kind`.
+    pub clause: ImportClause,
 
     /// Target word of a target-native import (`import python "math" m`),
     /// exactly as spelled. `None` for an ordinary Faber import. When set,

@@ -153,14 +153,14 @@ canon-violation · Evidence: live `lib/norma/src/` module layout (`fs`, `text`, 
 
 ```text
 # ✗ rejected (PKG001): retired nested path
-import from "norma:hal/json" json
+import from "norma:hal/json"
 
 # ✗ rejected (PKG001): retired Latin module name
-import from "norma:solum" fs
+import from "norma:solum" let fs
 
 # ✓ flat English norma module path
-import from "norma:json" json
-import from "norma:fs" fs
+import from "norma:json"
+import from "norma:fs"
 ```
 
 ## legacy-annotations
@@ -397,7 +397,7 @@ fn add(float a, float b) → float {
 }
 
 # ✓ src/math.proba (colocated, not importable, run by `faber test`)
-import from "./math" math
+import from "./math"
 
 describe "math catalog" {
     test "add is commutative on unit" {
@@ -830,15 +830,15 @@ non-preferred · Evidence: a header that states what the module is, its import a
 
 ```text
 # ✗ file starts cold
-import from "triga:math" math
+import from "triga:math"
 
 # ✓ charter first, then code
 # Voxel face quad construction helpers.
 #
-# Public import: import from "triga:face" face
+# Public import: import from "triga:face"
 # Depends on: triga:math, triga:geometry/data
 
-import from "triga:math" math
+import from "triga:math"
 ```
 
 When a file encodes a real posture decision, record the decision and its why in the charter — that prose is the point, not padding.

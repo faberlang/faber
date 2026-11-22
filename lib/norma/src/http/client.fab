@@ -777,7 +777,7 @@ fn is_digit(string c) → bool {
 # are compiled in src/http/client.fab (`faber check`); live route calls
 # run in exempla/http/client-io against a local fixture.
 
-import from "./client" client
+import from "./client"
 
 describe "client_construct" {
     test "Url and Client construct" {

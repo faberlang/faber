@@ -1040,7 +1040,7 @@ help = "صرح عن المعرف قبل استخدامه{?suggestion|؛ هل ق�
 
 [diagnostics.SEM001.issues.scribe_callee]
 message = "معرف غير معروف"
-help = "`{spelling}` جملة إخراج وليست دالة: استورد دالة وحدة التحكم (`{importa} {ex} \"norma:console\" {fixum} print` ثم اكتب `print(...)`)، أو اربط القيمة أولاً (`{sit} _ x ← …` ثم `{spelling} x`)"
+help = "`{spelling}` جملة إخراج وليست دالة: استورد دالة وحدة التحكم (`{importa} {ex} \"norma:console\" {sit} {{ print }` ثم اكتب `print(...)`)، أو اربط القيمة أولاً (`{sit} _ x ← …` ثم `{spelling} x`)"
 
 [diagnostics.SEM001.issues.unknown_record_field]
 message = "record field غير معروف"
@@ -2752,7 +2752,7 @@ help = "استدع functio أو closure أو قيمة قابلة للاستدع�
 
 [diagnostics.SEM012.issues.namespace_not_callable]
 message = "namespace الوحدة غير قابل للاستدعاء"
-help = "انسب إلى الأعضاء عبر ربط الاستيراد (`m.f(...)`) أو استورد العضو مباشرةً (`{importa} {ex} \"./util\" {fixum} f`)"
+help = "انسب إلى الأعضاء عبر ربط الاستيراد (`m.f(...)`) أو استورد العضو مباشرةً (`{importa} {ex} \"./util\" {sit} {{ f }`)"
 
 [diagnostics.SEM013]
 message = "عدد arguments غير صحيح"
@@ -3790,6 +3790,14 @@ help = "احذف الحدّ، أو نادِ شيئًا قابلًا للفشل �
 [diagnostics.WARN036.issues.trap_error_channel_empty]
 message = "لا شيء داخل حدّ {capta} هذا يمكن أن يفشل: قناة الخطأ فارغة"
 help = "احذف الحدّ، أو نادِ شيئًا قابلًا للفشل داخله"
+
+[diagnostics.WARN037]
+message = "يستخدم هذا الاستيراد شكل ربط مُحالًا إلى التقاعد"
+help = "اربط الاستيراد بـ `{sit}`"
+
+[diagnostics.WARN037.issues.import_binding_retired]
+message = "شكل ربط الاستيراد `{form}` مُحال إلى التقاعد"
+help = "اكتب `{importa} {ex} \"…\" {sit} name` لربط الوحدة (يمكن حذف الاسم إذا طابق الاسم الافتراضي)، أو `{sit} {{ member [as alias], … }` لربط الأعضاء"
 
 [diagnostics.LOCALE003]
 message = "reader locale `{locale_id}` في frontmatter غير معروف أو غير صالح"
