@@ -3267,8 +3267,8 @@ fn unsupported_expr_kind_name(kind: &HirExpressionKind) -> &'static str {
         | HirExpressionKind::Assign(_, _)
         // Await/yield expression forms lower through their own dispatch arms (`async_surface.rs`);
         // they are unreachable here.
-        | HirExpressionKind::Reddet(_)
-        | HirExpressionKind::Tacebit(_)
+        | HirExpressionKind::ReturnAwait(_)
+        | HirExpressionKind::Await(_)
         | HirExpressionKind::Yield(_)
         // CopyInto and SinkInto lower through their own visitor arms; they are unreachable on the
         // unsupported path.

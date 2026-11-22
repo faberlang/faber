@@ -884,7 +884,7 @@ fn item_has_rendered_annotations(item: &HirItem) -> bool {
 /// Reject HIR programs containing legacy unsupported nodes before emission.
 ///
 /// Generic `Cede` is rejected here. Source `cede` must lower to the
-/// distinct `Yield` HIR node; await forms must lower to `Reddet`, `Tacebit`, or
+/// distinct `Yield` HIR node; await forms must lower to `ReturnAwait`, `Await`, or
 /// await-local metadata. Re-emitting generic `Cede` would revive the old
 /// context-dependent await/yield ambiguity.
 fn reject_unsupported_legacy_hir(hir: &HirModule) -> Result<(), CodegenError> {

@@ -856,7 +856,7 @@ impl super::FaberCodegen<'_> {
             }
             HirStatementKind::Redde(value) => {
                 if let Some(HirExpression {
-                    kind: HirExpressionKind::Reddet(future),
+                    kind: HirExpressionKind::ReturnAwait(future),
                     ..
                 }) = value
                 {

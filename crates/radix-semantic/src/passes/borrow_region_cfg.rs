@@ -1314,8 +1314,8 @@ fn value_children(kind: &HirExpressionKind) -> Vec<&HirExpression> {
         K::Panic(value)
         | K::Throw(value)
         | K::Cede(value)
-        | K::Reddet(value)
-        | K::Tacebit(value)
+        | K::ReturnAwait(value)
+        | K::Await(value)
         | K::Yield(value)
         | K::Format { value, .. } => children.push(value),
         K::Verte {

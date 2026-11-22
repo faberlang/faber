@@ -4741,8 +4741,8 @@ pub(crate) fn construct_name(kind: &HirExpressionKind) -> &'static str {
         HirExpressionKind::CallDefault { .. } => "error channel call default",
         HirExpressionKind::Clausura(..) => "closure",
         HirExpressionKind::Cede(_)
-        | HirExpressionKind::Reddet(_)
-        | HirExpressionKind::Tacebit(_) => "await",
+        | HirExpressionKind::ReturnAwait(_)
+        | HirExpressionKind::Await(_) => "await",
         HirExpressionKind::Yield(_) => "yield",
         HirExpressionKind::Verte { .. } => "type ascription",
         HirExpressionKind::Conversio { .. } => "value conversion",

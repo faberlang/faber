@@ -1980,8 +1980,8 @@ pub(super) fn rewrite_expr(
         }
         HirExpressionKind::Unary(_, inner)
         | HirExpressionKind::Cede(inner)
-        | HirExpressionKind::Reddet(inner)
-        | HirExpressionKind::Tacebit(inner)
+        | HirExpressionKind::ReturnAwait(inner)
+        | HirExpressionKind::Await(inner)
         | HirExpressionKind::Yield(inner)
         | HirExpressionKind::Panic(inner)
         | HirExpressionKind::Throw(inner)

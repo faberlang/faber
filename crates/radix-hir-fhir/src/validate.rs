@@ -742,8 +742,8 @@ fn collect_expr_defs(
             collect_expr_defs(body, registry);
         }
         HirExpressionKind::Cede(inner)
-        | HirExpressionKind::Reddet(inner)
-        | HirExpressionKind::Tacebit(inner)
+        | HirExpressionKind::ReturnAwait(inner)
+        | HirExpressionKind::Await(inner)
         | HirExpressionKind::Yield(inner) => collect_expr_defs(inner, registry),
         HirExpressionKind::Verte {
             source, entries, ..
@@ -989,8 +989,8 @@ fn collect_hir_registry_for_hir<'a>(
             | HirExpressionKind::Panic(expr)
             | HirExpressionKind::Throw(expr)
             | HirExpressionKind::Cede(expr)
-            | HirExpressionKind::Reddet(expr)
-            | HirExpressionKind::Tacebit(expr)
+            | HirExpressionKind::ReturnAwait(expr)
+            | HirExpressionKind::Await(expr)
             | HirExpressionKind::Yield(expr) => {
                 collect_expr(expr, registry);
             }
@@ -2216,8 +2216,8 @@ pub(crate) fn validate_referential_integrity(
             }
             HirExpressionKind::Unary(_, inner)
             | HirExpressionKind::Cede(inner)
-            | HirExpressionKind::Reddet(inner)
-            | HirExpressionKind::Tacebit(inner)
+            | HirExpressionKind::ReturnAwait(inner)
+            | HirExpressionKind::Await(inner)
             | HirExpressionKind::Yield(inner)
             | HirExpressionKind::Ref(_, inner)
             | HirExpressionKind::Deref(inner)

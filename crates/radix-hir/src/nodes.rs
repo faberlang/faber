@@ -1646,7 +1646,7 @@ impl<'de> Deserialize<'de> for HirLocal {
 impl HirLocal {
     /// The stored value of a narrowing await-binding, as one expression a
     /// backend can emit through its ordinary checked-narrowing path:
-    /// `Conversio { implicit, source: Reddet(init) }` targeting the slot.
+    /// `Conversio { implicit, source: ReturnAwait(init) }` targeting the slot.
     /// `None` when the local carries no [`HirLocal::await_store`].
     ///
     /// The synthetic nodes reuse the initializer's own node unchanged; their
@@ -1665,7 +1665,7 @@ impl HirLocal {
         };
         let awaited_expr = HirExpression {
             id: HirId(u32::MAX),
-            kind: HirExpressionKind::Reddet(Box::new(init.clone())),
+            kind: HirExpressionKind::ReturnAwait(Box::new(init.clone())),
             ty: Some(awaited),
             span: init.span,
         };
@@ -2169,15 +2169,16 @@ pub enum HirExpressionKind {
     ),
 
     /// Legacy serialized/imported context-dependent `cede` carrier. New source
-    /// lowers `cede value` as `Yield`, while awaited operations use `Reddet`,
-    /// `Tacebit`, or await locals.
+    /// lowers `cede value` as `Yield`, while awaited operations use `ReturnAwait`,
+    /// `Await`, or await locals.
     Cede(Box<HirExpression>),
 
-    /// `reddet future` — await a promise and return its resolved value (fiet only).
-    Reddet(Box<HirExpression>),
+    /// Return-await (la `reddet`): await a promise and return its resolved value
+    /// (fiet only).
+    ReturnAwait(Box<HirExpression>),
 
-    /// `tacebit future` — await a promise to completion and discard the success value.
-    Tacebit(Box<HirExpression>),
+    /// Await (la `tacebit`): await a promise to completion and discard the success value.
+    Await(Box<HirExpression>),
 
     /// `cede value` — yield one item from a fiunt/fient stream.
     Yield(Box<HirExpression>),

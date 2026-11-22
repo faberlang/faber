@@ -1318,8 +1318,8 @@ impl HirVisitor for Collector<'_, '_> {
     fn visit_expr(&mut self, expr: &HirExpression) {
         match &expr.kind {
             HirExpressionKind::Ad { .. } => self.effect("ad", expr.span),
-            HirExpressionKind::Reddet(_)
-            | HirExpressionKind::Tacebit(_)
+            HirExpressionKind::ReturnAwait(_)
+            | HirExpressionKind::Await(_)
             | HirExpressionKind::Cede(_) => self.effect("await", expr.span),
             HirExpressionKind::ReadLine(_) => self.effect("lege", expr.span),
             HirExpressionKind::Scribe(..) => self.effect("scribe", expr.span),

@@ -377,8 +377,8 @@ impl HirVisitor for Reach<'_> {
             // a routed conversion. One is enough to forfeit inertness.
             HirExpressionKind::Ad { .. }
             | HirExpressionKind::CopyInto { .. }
-            | HirExpressionKind::Reddet(_)
-            | HirExpressionKind::Tacebit(_)
+            | HirExpressionKind::ReturnAwait(_)
+            | HirExpressionKind::Await(_)
             | HirExpressionKind::Clausura(..)
             | HirExpressionKind::Conversio { route: Some(_), .. } => self.disturbs = true,
             HirExpressionKind::MethodCall(receiver, name, _, args, _)
@@ -1044,8 +1044,8 @@ impl HirVisitor for EffectScan<'_> {
             },
             HirExpressionKind::Ad { .. }
             | HirExpressionKind::CopyInto { .. }
-            | HirExpressionKind::Reddet(_)
-            | HirExpressionKind::Tacebit(_)
+            | HirExpressionKind::ReturnAwait(_)
+            | HirExpressionKind::Await(_)
             | HirExpressionKind::Conversio { route: Some(_), .. } => self.opaque = true,
             HirExpressionKind::MethodCall(receiver, name, _, args, _)
                 if !is_access_intrinsic(receiver, *name, args.len(), self.types, self.interner)

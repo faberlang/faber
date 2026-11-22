@@ -586,7 +586,7 @@ impl HirVisitor for KernelWalk<'_, '_> {
             // the two await forms.
             HirExpressionKind::Cede(_) => self.asynchronous(expr.span, "cede"),
             HirExpressionKind::Yield(_) => self.asynchronous(expr.span, "yield"),
-            HirExpressionKind::Reddet(_) | HirExpressionKind::Tacebit(_) => {
+            HirExpressionKind::ReturnAwait(_) | HirExpressionKind::Await(_) => {
                 self.asynchronous(expr.span, "promise_result");
             }
             // Local recovery: an attached `cape` clause and a `capta` capture

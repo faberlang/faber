@@ -199,8 +199,8 @@ pub trait HirExpressionLoweringVisitor {
                 self.visit_clausura_expr(params, ret_ty.as_ref(), err_ty.as_ref(), body, expr)
             }
             HirExpressionKind::Yield(inner) => self.visit_cede_expr(inner, expr),
-            HirExpressionKind::Tacebit(inner) => self.visit_tacebit_expr(inner, expr),
-            HirExpressionKind::Reddet(inner) => self.visit_reddet_expr(inner, expr),
+            HirExpressionKind::Await(inner) => self.visit_await_expr(inner, expr),
+            HirExpressionKind::ReturnAwait(inner) => self.visit_return_await_expr(inner, expr),
             HirExpressionKind::Throw(value) => self.visit_throw_expr(value, expr),
             HirExpressionKind::Panic(value) => self.visit_panic_expr(value, expr),
             HirExpressionKind::TypeCheck { positive, expr: inner, ty } => {
@@ -670,13 +670,13 @@ pub trait HirExpressionLoweringVisitor {
     fn visit_cede_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand>;
 
     /// Evaluate an awaited payload carrier for effects and return unit, discarding its value.
-    fn visit_tacebit_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand>;
+    fn visit_await_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand>;
 
     /// Materialize an awaited success payload for an enclosing return.
     ///
     /// The builder returns unit for a vacuum payload; this hook itself does not emit the
     /// enclosing function's return terminator.
-    fn visit_reddet_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand>;
+    fn visit_return_await_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand>;
 
     /// Lower the complete assignment with its store/transfer semantics.
     ///
@@ -1156,12 +1156,12 @@ impl HirExpressionLoweringVisitor for FunctionBuilder<'_> {
         self.lower_cede_expr(inner, expr)
     }
 
-    fn visit_tacebit_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
-        self.lower_tacebit_expr(inner, expr)
+    fn visit_await_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
+        self.lower_await_expr(inner, expr)
     }
 
-    fn visit_reddet_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
-        self.lower_reddet_expr(inner, expr)
+    fn visit_return_await_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
+        self.lower_return_await_expr(inner, expr)
     }
 
     fn visit_assignment_expr(&mut self, expr: &HirExpression) -> Option<MirOperand> {

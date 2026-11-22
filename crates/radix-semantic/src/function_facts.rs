@@ -502,7 +502,7 @@ impl HirVisitor for BodyVisitor<'_> {
                 // distinct await operation before function facts run.
                 walk_expr(self, expr);
             }
-            HirExpressionKind::Reddet(_) | HirExpressionKind::Tacebit(_) => {
+            HirExpressionKind::ReturnAwait(_) | HirExpressionKind::Await(_) => {
                 // Distinct await operations — always require async context.
                 self.deps.requires_await = true;
                 walk_expr(self, expr);

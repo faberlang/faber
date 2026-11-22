@@ -1724,8 +1724,8 @@ impl HirVisitor for BodyProof<'_> {
             HirExpressionKind::Ad { .. }
             | HirExpressionKind::CopyInto { .. }
             | HirExpressionKind::Gradient { .. }
-            | HirExpressionKind::Reddet(_)
-            | HirExpressionKind::Tacebit(_)
+            | HirExpressionKind::ReturnAwait(_)
+            | HirExpressionKind::Await(_)
             | HirExpressionKind::Cede(_)
             | HirExpressionKind::Yield(_)
             | HirExpressionKind::Conversio { route: Some(_), .. } => {

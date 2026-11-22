@@ -50,6 +50,8 @@ pub mod package;
 mod shape;
 
 #[cfg(test)]
+mod await_variant_test;
+#[cfg(test)]
 mod commune_emit_test;
 #[cfg(test)]
 mod insere_node_test;

@@ -203,7 +203,7 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
             let future = lowerer.lower_expr(&stmt.future);
             HirStatementKind::Redde(Some(HirExpression {
                 id: lowerer.next_hir_id(),
-                kind: HirExpressionKind::Reddet(Box::new(future)),
+                kind: HirExpressionKind::ReturnAwait(Box::new(future)),
                 ty: None,
                 span,
             }))
@@ -212,7 +212,7 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
             let future = lowerer.lower_expr(&stmt.future);
             HirStatementKind::Expr(HirExpression {
                 id: lowerer.next_hir_id(),
-                kind: HirExpressionKind::Tacebit(Box::new(future)),
+                kind: HirExpressionKind::Await(Box::new(future)),
                 ty: None,
                 span,
             })

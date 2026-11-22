@@ -430,8 +430,8 @@ pub fn walk_expr<V: HirVisitor>(visitor: &mut V, expr: &HirExpression) {
         HirExpressionKind::Unary(_, operand)
         | HirExpressionKind::Widen { operand, .. }
         | HirExpressionKind::Cede(operand)
-        | HirExpressionKind::Reddet(operand)
-        | HirExpressionKind::Tacebit(operand)
+        | HirExpressionKind::ReturnAwait(operand)
+        | HirExpressionKind::Await(operand)
         | HirExpressionKind::Yield(operand)
         | HirExpressionKind::Ref(_, operand)
         | HirExpressionKind::Deref(operand)
@@ -1174,8 +1174,8 @@ pub fn walk_expr_mut<V: HirVisitorMut>(visitor: &mut V, expr: &mut HirExpression
         HirExpressionKind::Unary(_, operand)
         | HirExpressionKind::Widen { operand, .. }
         | HirExpressionKind::Cede(operand)
-        | HirExpressionKind::Reddet(operand)
-        | HirExpressionKind::Tacebit(operand)
+        | HirExpressionKind::ReturnAwait(operand)
+        | HirExpressionKind::Await(operand)
         | HirExpressionKind::Yield(operand)
         | HirExpressionKind::Ref(_, operand)
         | HirExpressionKind::Deref(operand)

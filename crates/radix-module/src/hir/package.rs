@@ -1320,8 +1320,8 @@ fn walk_expr_callees(expr: &HirExpression, index: &NucleumIndex, names: &mut Vec
         | HirExpressionKind::Praefixum(operand)
         | HirExpressionKind::Cede(operand)
         | HirExpressionKind::Yield(operand)
-        | HirExpressionKind::Reddet(operand)
-        | HirExpressionKind::Tacebit(operand)
+        | HirExpressionKind::ReturnAwait(operand)
+        | HirExpressionKind::Await(operand)
         | HirExpressionKind::Throw(operand)
         | HirExpressionKind::Panic(operand) => walk_expr_callees(operand, index, names),
         HirExpressionKind::Block(block) | HirExpressionKind::Loop(block) => walk_block_callees(block, index, names),

@@ -1383,7 +1383,7 @@ impl TypeChecker<'_> {
                 );
                 self.error_type
             }
-            HirExpressionKind::Reddet(inner) => {
+            HirExpressionKind::ReturnAwait(inner) => {
                 // `reddet future` — await a promissum<T> and produce T.
                 if !self.current_await_return_context {
                     self.error_issue(
@@ -1395,7 +1395,7 @@ impl TypeChecker<'_> {
                 let inner_ty = self.check_expr(inner);
                 self.await_success_type(inner_ty, inner.span, ISSUE_CEDE_REQUIRES_PROMISSUM)
             }
-            HirExpressionKind::Tacebit(inner) => {
+            HirExpressionKind::Await(inner) => {
                 // `tacebit future` — await to completion, discard success T.
                 if !self.current_await_context {
                     self.error_issue(

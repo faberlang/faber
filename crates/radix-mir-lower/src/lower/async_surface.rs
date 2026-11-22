@@ -1,6 +1,6 @@
 //! Lower yield and await expressions using MIR's existing payload carriers.
 //!
-//! `expr.rs` dispatches analyzed HIR `Yield`, `Tacebit`, and `Reddet` here.
+//! `expr.rs` dispatches analyzed HIR `Yield`, `Await`, and `ReturnAwait` here.
 //! These helpers consume the inner expression plus the enclosing expression's
 //! type/span and return an operand in the current function. Call and error-edge
 //! construction belongs to `runtime.rs`; awaited local stores use its separate
@@ -42,7 +42,7 @@ impl FunctionBuilder<'_> {
         Some(self.runtime_call_value(MirIntrinsic::Cede, vec![value], ty, expr.span))
     }
 
-    /// Evaluate `tacebit`'s operand for effects and return the vacuum carrier.
+    /// Evaluate `Await`'s operand for effects and return the vacuum carrier.
     ///
     /// The inner expression is lowered once, including any call/error edges.
     /// Its successful payload is discarded; an alternate exit is not caught
@@ -53,12 +53,12 @@ impl FunctionBuilder<'_> {
     ///
     /// Returns `None` if operand lowering fails; otherwise returns constant
     /// `Unit`, even when the discarded payload had a non-vacuum type.
-    pub(super) fn lower_tacebit_expr(&mut self, inner: &HirExpression, _expr: &HirExpression) -> Option<MirOperand> {
+    pub(super) fn lower_await_expr(&mut self, inner: &HirExpression, _expr: &HirExpression) -> Option<MirOperand> {
         self.lower_expr_value(inner)?;
         Some(MirOperand::Constant(MirConstant::Unit))
     }
 
-    /// Materialize `reddet`'s resolved payload at the analyzed expression type.
+    /// Materialize `ReturnAwait`'s resolved payload at the analyzed expression type.
     ///
     /// The caller supplies a payload-typed `expr` and an `inner` whose lowered
     /// operand carries that payload. A typed temp exposes this type to validation
@@ -69,7 +69,11 @@ impl FunctionBuilder<'_> {
     /// # Errors
     ///
     /// Returns `None` for child failure or a diagnosed missing result type.
-    pub(super) fn lower_reddet_expr(&mut self, inner: &HirExpression, expr: &HirExpression) -> Option<MirOperand> {
+    pub(super) fn lower_return_await_expr(
+        &mut self,
+        inner: &HirExpression,
+        expr: &HirExpression,
+    ) -> Option<MirOperand> {
         let value = self.lower_expr_value(inner)?;
         let ty = self.expr_ty(expr)?;
         if self.is_vacuum(ty) {

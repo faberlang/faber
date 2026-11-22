@@ -1097,7 +1097,7 @@ fn assert_morphology_hir_identities(lowered: &crate::hir::LoweredProgram) {
     let HirStatementKind::Redde(Some(forward_expr)) = &forward_body.statements[0].kind else {
         panic!("expected reddet return statement");
     };
-    assert!(matches!(forward_expr.kind, HirExpressionKind::Reddet(_)));
+    assert!(matches!(forward_expr.kind, HirExpressionKind::ReturnAwait(_)));
 
     let HirItemKind::Function(stream) = &items[2].kind else {
         panic!("expected stream function");
@@ -1111,7 +1111,7 @@ fn assert_morphology_hir_identities(lowered: &crate::hir::LoweredProgram) {
     let HirStatementKind::Expr(discard) = &stream_body.statements[1].kind else {
         panic!("expected tacebit expression statement");
     };
-    assert!(matches!(discard.kind, HirExpressionKind::Tacebit(_)));
+    assert!(matches!(discard.kind, HirExpressionKind::Await(_)));
     let HirStatementKind::Expr(yielded) = &stream_body.statements[2].kind else {
         panic!("expected yield expression statement");
     };

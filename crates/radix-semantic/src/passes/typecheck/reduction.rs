@@ -1721,7 +1721,7 @@ impl ReductionBodyState {
                 );
                 self.walk_expr(checker, value);
             }
-            HirExpressionKind::Reddet(value) | HirExpressionKind::Tacebit(value) => {
+            HirExpressionKind::ReturnAwait(value) | HirExpressionKind::Await(value) => {
                 effect(checker, expr.span, "async_posture");
                 self.walk_expr(checker, value);
             }

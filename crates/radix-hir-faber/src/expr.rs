@@ -1234,12 +1234,12 @@ impl super::FaberCodegen<'_> {
                 writer.write(" ");
                 self.write_expr(inner, names, surface, writer);
             }
-            HirExpressionKind::Reddet(inner) => {
+            HirExpressionKind::ReturnAwait(inner) => {
                 writer.write(surface.contextual_keyword("reddet"));
                 writer.write(" ");
                 self.write_expr(inner, names, surface, writer);
             }
-            HirExpressionKind::Tacebit(inner) => {
+            HirExpressionKind::Await(inner) => {
                 writer.write(surface.contextual_keyword("tacebit"));
                 writer.write(" ");
                 self.write_expr(inner, names, surface, writer);

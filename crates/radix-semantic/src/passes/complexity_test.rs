@@ -590,12 +590,12 @@ fn row_everything_else_does_not_count() {
         expr(HirExpressionKind::Cede(boxed(HirExpressionKind::Literal(
             HirLiteral::Int(1),
         )))),
-        expr(HirExpressionKind::Reddet(boxed(
+        expr(HirExpressionKind::ReturnAwait(boxed(
             HirExpressionKind::Literal(HirLiteral::Int(1)),
         ))),
-        expr(HirExpressionKind::Tacebit(boxed(
-            HirExpressionKind::Literal(HirLiteral::Int(1)),
-        ))),
+        expr(HirExpressionKind::Await(boxed(HirExpressionKind::Literal(
+            HirLiteral::Int(1),
+        )))),
         expr(HirExpressionKind::Yield(boxed(HirExpressionKind::Literal(
             HirLiteral::Int(1),
         )))),

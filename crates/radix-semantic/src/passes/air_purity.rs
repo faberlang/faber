@@ -539,8 +539,8 @@ impl AirPurityChecker<'_> {
                 self.check_expr(body);
             }
             HirExpressionKind::Cede(value)
-            | HirExpressionKind::Reddet(value)
-            | HirExpressionKind::Tacebit(value)
+            | HirExpressionKind::ReturnAwait(value)
+            | HirExpressionKind::Await(value)
             | HirExpressionKind::Yield(value) => {
                 self.reject(expr.span, "cede/await/yield");
                 self.check_expr(value);

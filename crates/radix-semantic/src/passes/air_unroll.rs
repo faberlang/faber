@@ -839,8 +839,8 @@ fn rewrite_nested_expr(
         | HirExpressionKind::Ref(_, operand)
         | HirExpressionKind::Deref(operand)
         | HirExpressionKind::Cede(operand)
-        | HirExpressionKind::Reddet(operand)
-        | HirExpressionKind::Tacebit(operand)
+        | HirExpressionKind::ReturnAwait(operand)
+        | HirExpressionKind::Await(operand)
         | HirExpressionKind::Yield(operand)
         | HirExpressionKind::TypeCheck { expr: operand, .. } => {
             rewrite_nested_expr(
@@ -1964,8 +1964,8 @@ impl BodyDecline<'_> {
             | HirExpressionKind::Ad { .. }
             | HirExpressionKind::TypeCheck { .. }
             | HirExpressionKind::Cede(_)
-            | HirExpressionKind::Reddet(_)
-            | HirExpressionKind::Tacebit(_)
+            | HirExpressionKind::ReturnAwait(_)
+            | HirExpressionKind::Await(_)
             | HirExpressionKind::Yield(_)
             | HirExpressionKind::Gradient { .. }
             | HirExpressionKind::OptionalChain(_, _)

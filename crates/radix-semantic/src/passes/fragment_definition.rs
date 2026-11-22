@@ -585,7 +585,7 @@ impl FragmentDefinitionChecker<'_> {
                 self.effect(expr.span, "generator_posture");
                 self.check_expr(value);
             }
-            HirExpressionKind::Reddet(value) | HirExpressionKind::Tacebit(value) => {
+            HirExpressionKind::ReturnAwait(value) | HirExpressionKind::Await(value) => {
                 self.effect(expr.span, "async_posture");
                 self.check_expr(value);
             }
