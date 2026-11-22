@@ -2279,6 +2279,7 @@ impl FunctionLower<'_, '_> {
     /// optional kind — each list cell is an optional cell the bridge decodes to its
     /// inner carrier or the none value — while every other element keeps the dense
     /// kind `flat_kind` admits.
+    #[allow(clippy::wrong_self_convention)]
     pub(super) fn from_flat_kind(&self, element: TypeId) -> Lowered<i64> {
         match optional_tensor_kind_code(self.state.input.types, element) {
             Some(kind) => Ok(kind),

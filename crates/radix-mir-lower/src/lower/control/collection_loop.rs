@@ -94,9 +94,7 @@ impl FunctionBuilder<'_> {
         if self.context.scrinium_def != Some(frame) {
             return None;
         }
-        let Some(statement) = self.block(current).statements.last() else {
-            return None;
-        };
+        let statement = self.block(current).statements.last()?;
         let MirStatementKind::RuntimeCall {
             destination: Some(destination),
             call:

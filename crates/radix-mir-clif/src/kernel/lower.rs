@@ -4976,7 +4976,8 @@ fn scaled_d64_literal(operand: &MirOperand) -> Option<i64> {
         }
         MirOperand::Constant(MirConstant::Float(value)) if value.is_finite() => {
             let scaled = (*value * SCALE as f64).round();
-            (scaled >= -9_223_372_036_854_775_808.0 && scaled < 9_223_372_036_854_775_808.0)
+            (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0)
+                .contains(&scaled)
                 .then_some(scaled as i64)
         }
         _ => None,

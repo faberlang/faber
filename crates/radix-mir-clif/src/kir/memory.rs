@@ -83,6 +83,7 @@ impl Lane<'_, '_> {
     /// type is packed, one carrier per lane otherwise. Lanes that are all the
     /// same value are one `splat`, which is what a scalar multiplicand over a
     /// vector addend is.
+    #[allow(clippy::wrong_self_convention)]
     pub(super) fn from_lanes(&mut self, ty: Type, lanes: Vec<Value>) -> Val {
         if !is_packed_vector(&ty) {
             return Val { ty, parts: lanes };

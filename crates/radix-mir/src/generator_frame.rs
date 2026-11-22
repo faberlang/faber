@@ -457,7 +457,7 @@ pub fn lower_generator(
     for block in &function.blocks {
         first_segment
             .entry(block.id)
-            .or_insert_with(|| take_block());
+            .or_insert_with(&mut take_block);
     }
     let mut blocks: Vec<MirBlock> = Vec::new();
     let mut dispatch: Vec<MirSwitchCase> = Vec::new();
@@ -617,7 +617,7 @@ pub fn lower_generator(
     // enters the original entry. Normal edges to the entry skip this restore.
     let entry_target = entry_original
         .and_then(|id| first_segment.get(&id).copied())
-        .unwrap_or_else(|| take_block());
+        .unwrap_or_else(&mut take_block);
     let prologue = take_block();
     let mut prologue_statements = Vec::new();
     for param in &function.params {
@@ -912,7 +912,7 @@ fn temp_ty(function: &MirFunction, id: MirTempId) -> Result<MirType, GeneratorFr
         .iter()
         .find(|temp| temp.id == id)
         .map(|temp| temp.ty)
-        .ok_or_else(|| GeneratorFrameError::MissingLocalType(MirLocalId(id.0)))
+        .ok_or(GeneratorFrameError::MissingLocalType(MirLocalId(id.0)))
 }
 
 fn frame_place(frame: MirLocalId, field: Symbol) -> MirPlace {

@@ -119,8 +119,8 @@ pub use capability::{RunnerDispatchStatus, classify_runner_lowerability, runner_
 /// Bounded behavioral classifier implemented in `run_tier`, using a trapping host.
 pub use run_tier::{classify_run_tier, classify_run_tier_with_kernel_execution};
 
-/// Host capability contract and buffered/process implementations, defined in `host.rs`.
-/// Runtime carriers and display context defined in [`value`].
+// Host capability contract and buffered/process implementations, defined in `host.rs`.
+// Runtime carriers and display context defined in [`value`].
 
 /// Issue of the runner error returned when program execution is closed in this process.
 pub const RUNNER_ISSUE_EXECUTION_CLOSED: &str = "execution_closed";
