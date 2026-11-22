@@ -1,8 +1,9 @@
 //! The faber integration tests, built as one test binary.
 //!
-//! Each file beside this one is a module of the single `integration` test
+//! Most files beside this one are modules of the single `integration` test
 //! target (`autotests = false` in Cargo.toml), so the compiler is linked once
-//! for all of them rather than once per file. Feature gates stay on each
+//! for all of them rather than once per file. Hygiene runs as a separate test
+//! target for CI's crate-level hygiene check. Feature gates stay on each
 //! module as its own `#![cfg(...)]`.
 
 mod c_build_cli_test;
@@ -32,7 +33,6 @@ mod format_integration_test;
 mod format_kernel_modules;
 mod hir_inspect_test;
 mod host_copy_into_device_route_test;
-mod hygiene;
 #[cfg(feature = "device")]
 mod kernel_clusters;
 mod kernel_complexity_test;

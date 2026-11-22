@@ -371,6 +371,7 @@ fn small_unwrap_and_open_integer_programs_preserve_output_and_abort() {
 fn cursor_conversation_shape_and_numeric_corpus_rows_execute_natively() {
     for case in [
         "corpus/behavior/route-serve/digestio-is-gone-with-the-only-kernel/main.fab",
+        "corpus/behavior/route-serve/dic-writes-stdout-and-mone-writes-stderr/main.fab",
         "corpus/behavior/route-serve/unknown-route-stays-unrouted/main.fab",
         "corpus/behavior/runtime-extent-itera/rank1-loops-run-with-and-without-a-coordinate/main.fab",
         "corpus/behavior/runtime-extent-itera/zero-runtime-extent-runs-zero-iterations/main.fab",
