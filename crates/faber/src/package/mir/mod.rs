@@ -37,6 +37,10 @@ pub use registry_source::{LazySystemRegistry, RegistrySource};
 #[path = "mir_test.rs"]
 mod tests;
 
+#[cfg(all(test, feature = "run", feature = "device-runtime"))]
+#[path = "device_admission_test.rs"]
+mod device_admission_tests;
+
 #[cfg(all(
     feature = "interpreter",
     all(test, feature = "run", feature = "device-runtime", target_os = "macos")
@@ -1468,6 +1472,26 @@ manifest) to run these kernels natively on the CPU device"
             crate::exit_status::CLASS_ARG,
             crate::exit_status::CLASS_UNAVAILABLE,
         );
+        if code == "E_DEVICE_UNSUPPORTED" {
+            let interner = validated
+                .validation()
+                .interner
+                .as_interner()
+                .ok_or_else(|| vec![mir_diag(input, "device run requires interner context")])?;
+            for (id, _) in &omitted {
+                let name = validated
+                    .program()
+                    .functions
+                    .iter()
+                    .find(|function| function.id == *id)
+                    .and_then(|function| function.name)
+                    .map_or_else(
+                        || id.0.to_string(),
+                        |symbol| interner.resolve(symbol).to_owned(),
+                    );
+                diagnostic = diagnostic.with_arg("kernel", name);
+            }
+        }
         if gpu_refused_widths {
             diagnostic = diagnostic.with_help(
                 "this package's kernels are refused by the selected GPU device; pass \

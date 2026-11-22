@@ -1,0 +1,39 @@
+use super::*;
+use radix::module::codegen::Target;
+use radix::module::driver::Config;
+
+#[test]
+fn constructor_abi_refusal_carries_kernel_argument_and_unavailable_class() {
+    let directory = crate::package::test_support::test_temp_dir("device-abi-refusal");
+    let input = directory.path().join("scalar_kernel.fab");
+    std::fs::write(
+        &input,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ kernel\n@ public\nfn narrowed(i32 n) → i16 {\n    return n ↦ i16 ⊥ 0\n}\n",
+    )
+    .expect("write package");
+    let config = Config::default().with_target(Target::MirFmirBinary);
+
+    let diagnostics = with_lowered_package_mir(&config, &input, |lowered| {
+        cpu_proba::open_case_dispatcher(&input, lowered, None)
+    })
+    .expect("package lowers")
+    .err()
+    .expect("the CPU device refuses the unsupported kernel ABI");
+    let refusal = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.issue() == Some("E_DEVICE_UNSUPPORTED"))
+        .expect("unsupported-kernel diagnostic");
+
+    assert!(
+        refusal
+            .args
+            .iter()
+            .any(|arg| arg.name == "kernel" && arg.value == "narrowed"),
+        "diagnostic argument identifies the source kernel: {refusal:?}"
+    );
+    assert_eq!(
+        crate::exit_status::status_for_run_diagnostic(refusal),
+        crate::exit_status::UNAVAILABLE,
+        "package-time device refusal is unavailable"
+    );
+}
