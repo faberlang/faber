@@ -495,10 +495,52 @@ unsafe fn allocator(arena: *const Arena) -> RegionAllocator {
     unsafe { RegionAllocator::new(arena) }
 }
 
-/// The kind for an ABI code, or the run ends by name.
+/// The kind for an ABI code, or the run ends by name. The narrow bridge codes
+/// (`TENSOR_KIND_I8/I16/U16`) name no dense kind of their own: they travel
+/// under widened `i64` backing, and their finished stores check the declared
+/// width through [`narrow_store`].
 fn kind_from_code(code: i64) -> DenseKind {
     DenseKind::from_code(code)
         .unwrap_or_else(|| exit_trap(trap_text::clif::TENSOR_ELEMENT_KIND, TrapKind::ProgramLogic))
+}
+
+/// One narrow element width's inclusive store range and display name.
+struct NarrowStore {
+    /// The smallest finished cell the declared width admits.
+    low: i128,
+    /// The largest finished cell the declared width admits.
+    high: i128,
+    /// The width's display name, as the store trap spells it.
+    name: &'static str,
+}
+
+/// The narrow store policy for an ABI kind code, or `None` for the dense kinds
+/// whose stores `store_int_cell` already narrows. The codes mirror
+/// `abi::device::TENSOR_KIND_I8/I16/U16`: signed narrow elements keep the
+/// sign-extended `i64` carrier so reductions widen every term, and the width
+/// applies once where the finished cell lands (ruling 17).
+fn narrow_store(code: i64) -> Option<NarrowStore> {
+    match code {
+        // `abi::device::TENSOR_KIND_I8`
+        10 => Some(NarrowStore {
+            low: i128::from(i8::MIN),
+            high: i128::from(i8::MAX),
+            name: "i8",
+        }),
+        // `abi::device::TENSOR_KIND_I16`
+        11 => Some(NarrowStore {
+            low: i128::from(i16::MIN),
+            high: i128::from(i16::MAX),
+            name: "i16",
+        }),
+        // `abi::device::TENSOR_KIND_U16`
+        12 => Some(NarrowStore {
+            low: 0,
+            high: i128::from(u16::MAX),
+            name: "u16",
+        }),
+        _ => None,
+    }
 }
 
 /// Read a runtime list of cells as one coordinate vector of nonnegative integers.
@@ -1362,7 +1404,15 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_matmul(
     right: i64,
     kind: i64,
 ) -> i64 {
-    let kind = kind_from_code(kind);
+    // WHY: the narrow widths arrive under their own checked bridge codes with
+    // widened `i64` backing; the backing kind computes, the declared width
+    // stores, so each finished cell is checked where it lands.
+    let narrow = narrow_store(kind);
+    let kind = if narrow.is_some() {
+        DenseKind::I64
+    } else {
+        kind_from_code(kind)
+    };
     let (left_shape, right_shape, left_values, right_values) = {
         // SAFETY: live arena; both handles name registry tensors.
         let host = unsafe { host(arena) };
@@ -1508,6 +1558,19 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_matmul(
             TrapKind::ProgramLogic,
         ),
     };
+    if let Some(narrow) = narrow {
+        // EDGE: the exact dot is checked only at its store, never per partial, so
+        // an intermediate past the width stays exact until the finished cell lands.
+        for &cell in &cells {
+            let value = i128::from(cell as i64);
+            if !(narrow.low..=narrow.high).contains(&value) {
+                exit_trap(
+                    &trap_text::tensor_element_does_not_fit(value, narrow.name),
+                    TrapKind::ProgramLogic,
+                );
+            }
+        }
+    }
     let mut shape = collect(unsafe { allocator(arena) }, left_batch.iter().copied());
     if vector_rhs {
         shape.push(rows);

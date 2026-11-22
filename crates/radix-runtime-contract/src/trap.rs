@@ -296,6 +296,14 @@ pub mod text {
         format!("{D64_DOES_NOT_FIT} ({site})")
     }
 
+    /// A finished tensor cell does not fit the tensor's declared element width.
+    /// The store, not the arithmetic, is where a width applies: the finished
+    /// value is exact, and only its landing in the cell is refused.
+    #[must_use]
+    pub fn tensor_element_does_not_fit(value: i128, element: &str) -> String {
+        format!("{value} does not fit in `{element}` (tensor element)")
+    }
+
     /// An interval expansion would be longer than the materializer can hold.
     pub const INTERVAL_MATERIALIZATION_OVERFLOW: &str = "interval materialization length overflow";
 

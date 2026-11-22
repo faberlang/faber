@@ -287,6 +287,18 @@ fn negative_tensor_shapes_keep_the_reference_trap_text() {
 }
 
 #[test]
+fn a_finished_tensor_cell_past_the_element_width_keeps_the_store_trap_text() {
+    assert_eq!(
+        trap_line(&text::tensor_element_does_not_fit(300, "i8")),
+        "error: 300 does not fit in `i8` (tensor element)",
+    );
+    assert_eq!(
+        trap_line(&text::tensor_element_does_not_fit(-32_769, "i16")),
+        "error: -32769 does not fit in `i16` (tensor element)",
+    );
+}
+
+#[test]
 fn language_traps_render_their_full_error_lines() {
     let cases = [
         (

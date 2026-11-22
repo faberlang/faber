@@ -2949,6 +2949,193 @@ fn host_tensor_object_prints_dense_cells() {
     }
 }
 
+/// One `i8` tensor matmul program: create a `ti8[1, 3]` receiver and a
+/// `ti8[3, 1]` argument by scalar fill, multiply them, and read the single
+/// finished cell. The MIR mirrors what package lowering emits for a small
+/// integer tensor product whose element width is narrower than its carrier.
+fn i8_matmul_program(
+    types: &mut TypeTable,
+    left_fill: i64,
+    right_fill: i64,
+) -> (MirProgram, TypeTable) {
+    let i8_element = types.intern(Type::SizedNumeric(Primitive::Numerus, NumericWidth::I8));
+    let mut tensor = |extents: &[u64]| {
+        let axes = extents
+            .iter()
+            .map(|&n| types.intern_index(radix_types::IndexExpr::Literal(n)))
+            .collect::<Vec<_>>();
+        let shape = types.intern_index(radix_types::IndexExpr::Tuple(axes));
+        MirType::semantic(types.intern(Type::Tensor(i8_element, shape)))
+    };
+    let left = tensor(&[1, 3]);
+    let right = tensor(&[3, 1]);
+    let product = tensor(&[1, 1]);
+    let shape_list = MirType::semantic(types.array(types.primitive(Primitive::Numerus)));
+    let element = MirType::semantic(i8_element);
+    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let place = |id| MirPlace::local(MirLocalId(id));
+    let construct = |id, ty, kind, items| {
+        statement(MirStatementKind::Construct {
+            destination: place(id),
+            aggregate: MirAggregate {
+                kind,
+                ty,
+                fields: MirAggregateFields::Ordered(items),
+            },
+        })
+    };
+    let shape_of = |extents: &[u64]| {
+        construct(
+            3,
+            shape_list,
+            MirAggregateKind::Array,
+            extents
+                .iter()
+                .map(|&extent| {
+                    MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(
+                        i64::try_from(extent).unwrap(),
+                    )))
+                })
+                .collect(),
+        )
+    };
+    let call = |destination: Option<MirPlace>,
+                op: MirCollectionOp,
+                args: Vec<MirOperand>,
+                return_ty: MirType| {
+        statement(MirStatementKind::RuntimeCall {
+            destination,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(op),
+                args,
+                return_ty,
+            },
+        })
+    };
+    let statements = vec![
+        construct(0, left, MirAggregateKind::Tensor, vec![]),
+        construct(1, right, MirAggregateKind::Tensor, vec![]),
+        construct(2, product, MirAggregateKind::Tensor, vec![]),
+        shape_of(&[1, 3]),
+        assign(
+            place(4),
+            0,
+            element,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(left_fill))),
+        ),
+        call(
+            Some(place(0)),
+            MirCollectionOp::TensorCreate,
+            vec![
+                MirOperand::Place(place(0)),
+                MirOperand::Place(place(4)),
+                MirOperand::Place(place(3)),
+            ],
+            left,
+        ),
+        shape_of(&[3, 1]),
+        assign(
+            place(4),
+            1,
+            element,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(right_fill))),
+        ),
+        call(
+            Some(place(1)),
+            MirCollectionOp::TensorCreate,
+            vec![
+                MirOperand::Place(place(1)),
+                MirOperand::Place(place(4)),
+                MirOperand::Place(place(3)),
+            ],
+            right,
+        ),
+        call(
+            Some(place(2)),
+            MirCollectionOp::TensorMatMul,
+            vec![MirOperand::Place(place(0)), MirOperand::Place(place(1))],
+            product,
+        ),
+        shape_of(&[0, 0]),
+        call(
+            Some(place(4)),
+            MirCollectionOp::TensorGet,
+            vec![MirOperand::Place(place(2)), MirOperand::Place(place(3))],
+            element,
+        ),
+        nota(MirOperand::Place(place(4)), unit),
+    ];
+    let locals = [left, right, product, shape_list, element]
+        .into_iter()
+        .zip(0..)
+        .map(|(ty, id)| MirLocal {
+            id: MirLocalId(id),
+            name: None,
+            ty,
+            mutable: false,
+            span: span(),
+        })
+        .collect();
+    let program = MirProgram {
+        functions: vec![function(
+            1,
+            vec![],
+            locals,
+            vec![],
+            vec![block(0, statements, MirTerminatorKind::Return(None))],
+            unit,
+        )],
+    };
+    (program, types.clone())
+}
+
+/// A finished `i8` matmul cell past the element width ends the run at its
+/// store: the dot is exact, and only the landing cell is refused.
+#[test]
+fn host_tensor_i8_matmul_traps_when_a_finished_cell_leaves_i8() {
+    let mut types = TypeTable::new();
+    let (program, types) = i8_matmul_program(&mut types, 100, 1);
+    let output = build_and_run_emitter(
+        "tensor-i8-matmul-trap",
+        &program,
+        &types,
+        &mut Interner::new(),
+        true,
+    );
+    assert_eq!(output.status.code(), Some(70), "{output:?}");
+    assert!(
+        output.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "error: 300 does not fit in `i8` (tensor element)\n",
+    );
+}
+
+/// An in-range `i8` matmul cell is stored exactly: three exact partial dots of
+/// ten land as one finished `30`.
+#[test]
+fn host_tensor_i8_matmul_stores_in_range_cells_exactly() {
+    let mut types = TypeTable::new();
+    let (program, types) = i8_matmul_program(&mut types, 10, 1);
+    let output = build_and_run_emitter(
+        "tensor-i8-matmul-exact",
+        &program,
+        &types,
+        &mut Interner::new(),
+        true,
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "30\n");
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// JSON struct extraction must apply the target field's scalar invariants, not just its box tag.
 /// Invalid ASCII and character payloads take the conversion recovery; valid non-ASCII
 /// single-scalar characters remain accepted.

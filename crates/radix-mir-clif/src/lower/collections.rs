@@ -4,7 +4,7 @@ use super::{
     MirMathFunction, MirNamedOperand, MirOperand, MirPlace, MirProjection, MirRuntimeCall,
     MirShapeCheck, MirType, Module, NumericWidth, Primitive, Rep, RuntimeSymbol, Type, TypeId,
     TypeTable, Value, abi, convert, dense_vector_lanes, lift, optional_tensor_kind_code, rep_of,
-    resolve, tensor_kind_code, trap_text, types,
+    resolve, tensor_kind_code, tensor_store_kind_code, trap_text, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -3117,7 +3117,12 @@ impl FunctionLower<'_, '_> {
         let Some(destination) = destination else {
             return Err(Decline::new("tensor matmul without destination"));
         };
-        let kind = self.tensor_result_kind(call)?;
+        // TARGET: every finished dot product is stored under the declared element
+        // width, not the collapsed cell carrier (see `tensor_store_kind_code`), so
+        // the small widths cross under their own checked bridge codes and the host
+        // matmul range-checks each completed cell, as the interpreter's per-element
+        // store does.
+        let kind = self.tensor_result_store_kind(call)?;
         let (left, left_rep) = self.scalar(left)?;
         if left_rep != Rep::Tensor {
             return Err(Decline::new("tensor matmul left operand"));
@@ -3501,6 +3506,17 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("tensor result type"));
         };
         tensor_kind_code(self.state.input.types, *element)
+            .ok_or_else(|| Decline::not_yet("tensor result element"))
+    }
+
+    /// The checked store kind code of a tensor call's result element: the declared
+    /// width each finished cell is stored under, not the collapsed cell carrier.
+    fn tensor_result_store_kind(&self, call: &MirRuntimeCall) -> Lowered<i64> {
+        let Type::Tensor(element, _) = self.state.input.types.get(call.return_ty.semantic_id())
+        else {
+            return Err(Decline::new("tensor result type"));
+        };
+        tensor_store_kind_code(self.state.input.types, *element)
             .ok_or_else(|| Decline::not_yet("tensor result element"))
     }
 }
