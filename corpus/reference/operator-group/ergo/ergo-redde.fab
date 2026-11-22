@@ -1,7 +1,7 @@
 +++ toml
 term = "ergo"
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "redde_stmt", "si_stmt", "arm", "ergo_joint", "secus_clause", "else_arm", "itera_stmt", "incipit_stmt", "fixum_decl", "hole_type", "array_literal", "argument_list", "argument", "call_expr", "call_suffix", "comparison", "equality", "equality_tail", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "redde_stmt", "si_stmt", "arm", "ergo_joint", "secus_clause", "else_arm", "itera_stmt", "incipit_stmt", "fixum_decl", "array_literal", "argument_list", "argument", "call_expr", "call_suffix", "comparison", "equality", "equality_tail", "multiplicative_expr", "expression", "literal", "nota_stmt"]
 category = "branch"
 canonical = true
 summary = "Introduces a compact statement consequent."
@@ -94,7 +94,7 @@ main {
     print gradus(55)
 
     # Linear search with early redde
-    let _ numeri ← [1, 2, 3, 4, 5]
+    let list<int> numeri ← [1, 2, 3, 4, 5]
     print inveni(numeri, 3)
     print inveni(numeri, 9)
 }

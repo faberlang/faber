@@ -2027,3 +2027,7 @@ mod pin_store_test;
 #[cfg(test)]
 #[path = "sink_method_test.rs"]
 mod sink_method_test;
+
+#[cfg(test)]
+#[path = "type_word_value_name_test.rs"]
+mod type_word_value_name_test;
