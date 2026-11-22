@@ -7,6 +7,39 @@
 //! diagnostics by issue and args, never by message text.
 
 use crate::test_support::{ParseExpectation, assert_parse_error_matches_la, parse_ok_la};
+use radix_syntax::{AwaitBindingForm, BindingPattern, StmtKind};
+
+#[test]
+fn await_directed_name_hole_is_accepted_and_keeps_its_surface_form() {
+    let result = parse_ok_la("functio f() fiet → vacuum { sit numerus ? ↢ fut }");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected function");
+    };
+    let body = func.body.as_ref().expect("body");
+    let StmtKind::Var(decl) = &body.statements[0].kind else {
+        panic!("expected var decl");
+    };
+    assert!(decl.is_await());
+    assert_eq!(decl.await_form, Some(AwaitBindingForm::Assignment));
+    assert!(matches!(decl.binding, BindingPattern::NameHole(_)));
+}
+
+#[test]
+fn destructuring_before_await_assign_still_requires_a_name() {
+    assert_parse_error_matches_la(
+        "functio f() fiet { fixum [x] ↢ future }",
+        ParseExpectation::Issue("await_binding_requires_name"),
+    );
+}
+
+#[test]
+fn writable_awaited_name_hole_is_refused_by_name() {
+    assert_parse_error_matches_la(
+        "functio f() fiet { varia numerus ? ↢ future }",
+        ParseExpectation::Issue("name_hole_writable_refused"),
+    );
+}
 
 #[test]
 fn writable_local_name_hole_is_refused_by_name() {
@@ -21,6 +54,14 @@ fn compile_time_local_name_hole_is_refused_by_name() {
     assert_parse_error_matches_la(
         "fixum numerus ? = 3",
         ParseExpectation::Args(&[("issue", "name_hole_writable_refused")]),
+    );
+}
+
+#[test]
+fn compile_time_awaited_name_hole_is_refused_by_name() {
+    assert_parse_error_matches_la(
+        "functio f() fiet { fixum numerus ? ↢ future }",
+        ParseExpectation::Issue("name_hole_writable_refused"),
     );
 }
 

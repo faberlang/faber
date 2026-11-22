@@ -1135,6 +1135,10 @@ impl Lowerer<'_> {
                         ty,
                         mutable: decl.mutability == radix_syntax::AstMutability::Mutable,
                         is_await: decl.is_await(),
+                        await_assignment: matches!(
+                            decl.await_form,
+                            Some(radix_syntax::AwaitBindingForm::Assignment)
+                        ),
                     });
                 HirStatementKind::Expr(init)
             }

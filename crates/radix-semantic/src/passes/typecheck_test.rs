@@ -69,6 +69,36 @@ fn failable_name_hole_initializer_still_requires_a_handler() {
 }
 
 #[test]
+fn awaited_name_hole_lowers_to_one_awaited_discard_and_keeps_arrow_form() {
+    let result = analyze(
+        "functio fetch() fiet → numerus { redde 7 }\n\
+         functio caller() fiet → vacuum { sit numerus ? ↢ fetch() }",
+    );
+    assert!(
+        result.success(),
+        "analysis failed: {:?}",
+        result.diagnostics
+    );
+    let discard = result
+        .presentation
+        .discard_binding_stmts
+        .iter()
+        .find(|discard| discard.is_await)
+        .expect("awaited discard presentation");
+    assert!(discard.await_assignment);
+    let hir = result.hir.as_ref().expect("analyzed HIR");
+    let radix_hir::HirItemKind::Function(caller) = &hir.items[1].kind else {
+        panic!("expected caller function");
+    };
+    let body = caller.body.as_ref().expect("caller body");
+    assert_eq!(body.statements.len(), 1);
+    let HirStatementKind::Expr(expr) = &body.statements[0].kind else {
+        panic!("the name hole must lower to one expression statement");
+    };
+    assert_eq!(expr.id, discard.expr_id);
+}
+
+#[test]
 fn awaited_name_hole_checks_the_payload_against_its_annotation() {
     test_support::assert_accepts(
         "functio fetch() fiet → vacuum { }\n\
@@ -81,6 +111,19 @@ fn awaited_name_hole_checks_the_payload_against_its_annotation() {
     test_support::assert_rejects_with_issue(
         "functio fetch() fiet → textus { redde \"data\" }\n\
          functio caller() fiet → vacuum { figendum numerus ? ← fetch() }",
+        "initializer_annotation_mismatch",
+    );
+    test_support::assert_accepts(
+        "functio fetch() fiet → vacuum { }\n\
+         functio caller() fiet → vacuum { sit vacuum ? ↢ fetch() }",
+    );
+    test_support::assert_accepts(
+        "functio fetch() fiet → textus { redde \"data\" }\n\
+         functio caller() fiet → vacuum { sit textus ? ↢ fetch() }",
+    );
+    test_support::assert_rejects_with_issue(
+        "functio fetch() fiet → textus { redde \"data\" }\n\
+         functio caller() fiet → vacuum { sit numerus ? ↢ fetch() }",
         "initializer_annotation_mismatch",
     );
 }

@@ -17,15 +17,15 @@
 use crate::surface::TypeBindingKind;
 use crate::{FaberCodegen, KeywordSurface};
 use radix_hir::{
-    DefId, HirAnnotation, HirBlock, HirBlockEnd, HirExpression, HirExpressionKind, HirFunction,
-    HirId, HirItem, HirItemKind, HirLiteral, HirModule, HirModuleEnd, HirOwnerRef, HirPresentation,
-    HirSourceAnchorId, HirStatement, HirStatementKind, HirTrivia, HirTriviaAttachment,
-    HirTriviaOwner, HirTriviaOwnerKind,
+    DefId, HirAnnotation, HirBlock, HirBlockEnd, HirDiscardBinding, HirExpression,
+    HirExpressionKind, HirFunction, HirId, HirItem, HirItemKind, HirLiteral, HirModule,
+    HirModuleEnd, HirOwnerRef, HirPresentation, HirSourceAnchorId, HirStatement, HirStatementKind,
+    HirTrivia, HirTriviaAttachment, HirTriviaOwner, HirTriviaOwnerKind,
 };
 use radix_lexer::{Interner, Span, TokenKind};
 use radix_syntax::CallablePosture;
-use radix_types::TypeTable;
 use radix_types::USER_DEF_ID_BASE;
+use radix_types::{Primitive, TypeTable};
 
 /// Minimal Latin surface for leaf tests (no reader-pack machinery).
 struct TestSurface;
@@ -242,6 +242,42 @@ fn render(hir: &HirModule, presentation: &HirPresentation, interner: &Interner) 
 }
 
 // ── Render slots ──
+
+#[test]
+fn emits_awaited_name_hole_with_its_await_arrow() {
+    let interner = Interner::new();
+    let types = TypeTable::new();
+    let ty = types.primitive(Primitive::Numerus);
+    let expr = literal_int(10, 7);
+    let hir = program(
+        Vec::new(),
+        Some(HirBlock::simple(
+            vec![HirStatement {
+                id: HirId(11),
+                kind: HirStatementKind::Expr(expr),
+                span: span(),
+            }],
+            None,
+            span(),
+        )),
+    );
+    let mut presentation = empty_presentation();
+    presentation.discard_binding_stmts.push(HirDiscardBinding {
+        expr_id: HirId(10),
+        ty: Some(ty),
+        mutable: false,
+        is_await: true,
+        await_assignment: true,
+    });
+    let output = FaberCodegen::new(&types, &interner)
+        .generate(&hir, &presentation, &TestSurface)
+        .expect("emission should succeed")
+        .code;
+    assert!(
+        output.contains("sit numerus ? ↢ 7"),
+        "the awaited discard must re-emit as a typed name hole: {output}"
+    );
+}
 
 #[test]
 fn emits_lifted_statement_trivia_before_block_tail() {

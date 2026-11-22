@@ -825,16 +825,21 @@ impl super::FaberCodegen<'_> {
                 self.write_local_stmt(local, names, surface, writer);
             }
             HirStatementKind::Expr(expr) => {
-                // Authored discard binding (`sit T ? ← expr`): lowering drops
-                // the declaration, so the presentation facts restore it.
+                // Authored discard binding (`sit T ? ← expr` or `sit T ? ↢ future`):
+                // lowering drops the declaration, so presentation facts restore it.
                 if let Some(discard) = self.discard_bindings.get(&expr.id) {
-                    let keyword = match (discard.is_await, discard.mutable) {
-                        (true, false) => surface.contextual_keyword("figendum"),
-                        (true, true) => surface.contextual_keyword("variandum"),
-                        (false, false) if discard.ty.is_some() => surface.contextual_keyword("sit"),
-                        (false, false) => surface.contextual_keyword("fixum"),
-                        (false, true) => surface.contextual_keyword("varia"),
-                    };
+                    let keyword =
+                        match (discard.is_await, discard.await_assignment, discard.mutable) {
+                            (true, true, false) => surface.contextual_keyword("sit"),
+                            (true, true, true) => surface.contextual_keyword("varia"),
+                            (true, false, false) => surface.contextual_keyword("figendum"),
+                            (true, false, true) => surface.contextual_keyword("variandum"),
+                            (false, _, false) if discard.ty.is_some() => {
+                                surface.contextual_keyword("sit")
+                            }
+                            (false, _, false) => surface.contextual_keyword("fixum"),
+                            (false, _, true) => surface.contextual_keyword("varia"),
+                        };
                     writer.write(keyword);
                     writer.write(" ");
                     if let Some(ty) = discard.ty {
@@ -846,7 +851,11 @@ impl super::FaberCodegen<'_> {
                         writer.write(&rendered);
                         writer.write(" ");
                     }
-                    writer.write("? ← ");
+                    writer.write(if discard.is_await && discard.await_assignment {
+                        "? ↢ "
+                    } else {
+                        "? ← "
+                    });
                     self.write_expr(expr, names, surface, writer);
                     writer.newline();
                     return;

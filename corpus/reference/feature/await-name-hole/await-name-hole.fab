@@ -1,0 +1,23 @@
++++ toml
+term = "await-name-hole"
+kind = "feature"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "callable_posture", "return_clause", "binding_decl", "sit_decl", "name_slot", "expression", "call_expr", "call_suffix", "argument_list", "argument"]
+category = "async"
+canonical = true
+summary = "Awaits and type-checks a promise while binding no name, with its initializer evaluated exactly once."
+syntax = "let T ? ↢ promise"
+related = ["?", "↢", "promise"]
+locale = "en"
+
++++ faber
+fn perform() async → int {
+    print "called"
+    return 7
+}
+
+main async {
+    let int ? ↢ perform()
+}
+
++++ text stdout
+called

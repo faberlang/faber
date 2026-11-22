@@ -3338,8 +3338,8 @@ pub struct HirPresentation {
     /// expansion.
     pub axis_sugar: Vec<HirAxisSugar>,
 
-    /// Initializer-expression ids of wildcard-bound declarations
-    /// (`sit T ? ← expr`), which lower to bare expression statements.
+    /// Initializer-expression ids of name-hole-bound declarations (`sit T ? ← expr` or
+    /// `sit T ? ↢ future`), which lower to bare expression statements.
     /// Emission restores the authored discard binding for exactly these.
     pub discard_binding_stmts: Vec<HirDiscardBinding>,
 
@@ -3739,7 +3739,7 @@ pub struct HirOrdoEnum {
     pub members: Vec<HirOrdoMember>,
 }
 
-/// Authored facts for one name-hole-bound declaration (`sit T ? ← expr`).
+/// Authored facts for one name-hole-bound declaration (`sit T ? ← expr` or `sit T ? ↢ future`).
 ///
 /// Keyed by the initializer expression id; the lowered statement keeps no
 /// `HirLocal`, so these facts ride the presentation sidecar.
@@ -3756,6 +3756,9 @@ pub struct HirDiscardBinding {
 
     /// Whether the authored initializer was an await.
     pub is_await: bool,
+
+    /// Whether the await used the `↢` assignment form rather than morphology with `←`.
+    pub await_assignment: bool,
 }
 
 /// Authored axis-reduction sugar for one rewritten method call.

@@ -2612,6 +2612,7 @@ impl KeywordPack for EnGuardPack {
             "from" => Some("ex"),
             "range" => Some("ab"),
             "at" => Some("apud"),
+            "mut" => Some("varia"),
             "const" => Some("fixum"),
             "let" => Some("sit"),
             "fn" => Some("functio"),
@@ -4847,6 +4848,29 @@ fn parses_variandum_await_binding() {
     assert!(decl.is_await());
     assert_eq!(decl.await_form, Some(AwaitBindingForm::Morphology));
     assert_eq!(decl.mutability, AstMutability::Mutable);
+}
+
+#[test]
+fn parses_await_directed_name_hole_in_english() {
+    let result = parse_ok_en("fn f() { let int ? ↢ fetch() }");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected function");
+    };
+    let body = func.body.as_ref().expect("body");
+    let StmtKind::Var(decl) = &body.statements[0].kind else {
+        panic!("expected var decl");
+    };
+    assert!(matches!(decl.binding, BindingPattern::NameHole(_)));
+    assert_eq!(decl.await_form, Some(AwaitBindingForm::Assignment));
+}
+
+#[test]
+fn english_mut_await_directed_name_hole_is_refused_by_name() {
+    assert_en_parse_error_issue(
+        "fn f() { mut int ? ↢ fetch() }",
+        "name_hole_writable_refused",
+    );
 }
 
 #[test]

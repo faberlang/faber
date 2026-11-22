@@ -560,7 +560,10 @@ impl Parser {
                 None,
             )
         } else if self.eat(&TokenKind::AwaitAssign) {
-            if !matches!(binding, BindingPattern::Ident(_)) {
+            if !matches!(
+                binding,
+                BindingPattern::Ident(_) | BindingPattern::NameHole(_)
+            ) {
                 return Err(Self::expected_issue_error(
                     "await_binding_requires_name",
                     self.previous_span(),

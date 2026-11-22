@@ -79,6 +79,27 @@ fn positional_name_holes_are_not_bindings_or_unused_warnings() {
 }
 
 #[test]
+fn awaited_name_hole_is_not_an_unused_binding() {
+    let result = analyze_source_la(
+        "functio fetch() fiet → numerus { redde 7 }\n\
+         functio discard() fiet → vacuum { sit numerus ? ↢ fetch() }\n",
+    );
+    assert!(
+        result.success(),
+        "awaited name-hole declaration should analyze: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        result.diagnostics.iter().all(|diagnostic| {
+            !(diagnostic.kind == SemanticErrorKind::Warning(WarningKind::UnusedVariable)
+                && diagnostic.issue() == Some("unused_variable"))
+        }),
+        "the awaited name hole must not warn as unused: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn variant_payload_name_holes_bind_nothing_and_may_repeat() {
     let result = analyze_source_la(
         "discretio Forma {\nRectum {\nnumerus w\nnumerus h\n},\nPunctum\n}\nfunctio main() → vacuum {\nsit Forma f ← finge Rectum { w = 3, h = 4 } ∷ Forma\ndiscerne f {\ncasu Rectum sit ?, h { nota h }\ncasu Punctum { tacet }\n}\ndiscerne f {\ncasu Rectum sit ?, ? { tacet }\ncasu Punctum { tacet }\n}\n}\n",
