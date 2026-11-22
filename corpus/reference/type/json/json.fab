@@ -27,7 +27,7 @@ check_only = true
 # See also:
 # =============================================================================
 
-import from "norma:json" json
+import from "norma:json"
 
 @ json
 class Payload {
@@ -46,6 +46,7 @@ main {
     print payload.name
     print wire
     print tentativa
+
     do {
         let json reparsed ← json.parse(wire)
         let Payload roundtrip ← reparsed ↦ Payload

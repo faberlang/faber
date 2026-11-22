@@ -14,9 +14,9 @@
 # - Hash: sha256, sha384, sha512
 # - HMAC: hmac-sha256, hmac-sha384, hmac-sha512
 
-import from "norma:value" value
+import from "norma:value"
 
-import from "norma:fault" fault
+import from "norma:fault"
 
 @ conversion
 fn io_fault_from(value raw) → fault.IoFault {
@@ -35,9 +35,13 @@ fn digest(string alg, list<b8> data) → list<b8> ⇥ string {
     if data.length() ≻ 67108864 {
         throw "norma:crypto.digest: input exceeds 67108864-byte limit"
     }
+
     if alg ≡ "sha256" then return sha256(data)
+
     if alg ≡ "sha384" then return sha384(data)
+
     if alg ≡ "sha512" then return sha512(data)
+
     throw "norma:crypto.digest: algorithm must be sha256, sha384, or sha512"
 }
 
@@ -97,14 +101,17 @@ fn word32(list<u8> buf, int off) → wrapping<u32> {
 @ private
 fn schedule32(list<u8> buf, int init) → list<wrapping<u32>> {
     mut list<wrapping<u32>> w ← []
+
     for range 0 ‥ 16 let i {
         w.append(word32(buf, init + i * 4))
     }
+
     for range 16 ‥ 64 let i {
         let wrapping<u32> s0 ← sigma0_32(w[i - 15])
         let wrapping<u32> s1 ← sigma1_32(w[i - 2])
         w.append(s1 + w[i - 7] + s0 + w[i - 16])
     }
+
     return w
 }
 
@@ -118,6 +125,7 @@ fn compress32(list<wrapping<u32>> state, list<wrapping<u32>> w, list<wrapping<u3
     mut wrapping<u32> f ← state[5]
     mut wrapping<u32> g ← state[6]
     mut wrapping<u32> h ← state[7]
+
     for range 0 ‥ 64 let i {
         let wrapping<u32> s1 ← Sigma1_32(e)
         let wrapping<u32> choose ← e ∧ f ⊻ ¬ e ∧ g
@@ -134,6 +142,7 @@ fn compress32(list<wrapping<u32>> state, list<wrapping<u32>> w, list<wrapping<u3
         b ← a
         a ← t1 + t2
     }
+
     mut list<wrapping<u32>> result ← []
     result.append(a + state[0])
     result.append(b + state[1])
@@ -152,6 +161,7 @@ fn compress32(list<wrapping<u32>> state, list<wrapping<u32>> w, list<wrapping<u3
 @ private
 fn serialize32(list<wrapping<u32>> h) → list<u8> {
     mut list<u8> out ← []
+
     for range 0 ‥ 8 let i {
         let wrapping<u32> word ← h[i]
         out.append(((word ⇒ 24) ↦ wrapping<u8>) ↦ u8)
@@ -159,6 +169,7 @@ fn serialize32(list<wrapping<u32>> h) → list<u8> {
         out.append(((word ⇒ 8) ↦ wrapping<u8>) ↦ u8)
         out.append((word ↦ wrapping<u8>) ↦ u8)
     }
+
     return out
 }
 
@@ -167,17 +178,22 @@ fn serialize32(list<wrapping<u32>> h) → list<u8> {
 fn pad32(list<b8> data) → list<u8> {
     let int bit_len ← data.length() * 8
     mut list<u8> padded ← []
+
     for range 0 ‥ data.length() let i {
         padded.append(data.get(i) coalesce 0 ∷ b8 ↦ u8)
     }
+
     padded.append(128 ∷ u8)
+
     while padded.length() % 64 ≢ 56 {
         padded.append(0 ∷ u8)
     }
+
     for range 0 ‥ 8 let i {
         let int shift ← (7 - i) * 8
         padded.append(((bit_len ⇒ shift) ↦ wrapping<u8>) ↦ u8)
     }
+
     return padded
 }
 
@@ -192,10 +208,12 @@ fn sha256(list<b8> data) → list<b8> {
     let list<wrapping<u32>> k ← K32()
     mut list<wrapping<u32>> state ← [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
     let int n_blocks ← padded.length() / 64
+
     for range 0 ‥ n_blocks let bi {
         let list<wrapping<u32>> w ← schedule32(padded, bi * 64)
         state ← compress32(state, w, k)
     }
+
     let list<u8> out ← serialize32(state)
     let list<b8> result ← out ↦ list<b8>
     return result
@@ -244,14 +262,17 @@ fn word64(list<u8> buf, int off) → wrapping<u64> {
 @ private
 fn schedule64(list<u8> buf, int init) → list<wrapping<u64>> {
     mut list<wrapping<u64>> w ← []
+
     for range 0 ‥ 16 let i {
         w.append(word64(buf, init + i * 8))
     }
+
     for range 16 ‥ 80 let i {
         let wrapping<u64> s0 ← sigma0_64(w[i - 15])
         let wrapping<u64> s1 ← sigma1_64(w[i - 2])
         w.append(s1 + w[i - 7] + s0 + w[i - 16])
     }
+
     return w
 }
 
@@ -265,6 +286,7 @@ fn compress64(list<wrapping<u64>> state, list<wrapping<u64>> w, list<wrapping<u6
     mut wrapping<u64> f ← state[5]
     mut wrapping<u64> g ← state[6]
     mut wrapping<u64> h ← state[7]
+
     for range 0 ‥ 80 let i {
         let wrapping<u64> s1 ← Sigma1_64(e)
         let wrapping<u64> choose ← e ∧ f ⊻ ¬ e ∧ g
@@ -281,6 +303,7 @@ fn compress64(list<wrapping<u64>> state, list<wrapping<u64>> w, list<wrapping<u6
         b ← a
         a ← t1 + t2
     }
+
     mut list<wrapping<u64>> result ← []
     result.append(a + state[0])
     result.append(b + state[1])
@@ -297,6 +320,7 @@ fn compress64(list<wrapping<u64>> state, list<wrapping<u64>> w, list<wrapping<u6
 @ private
 fn serialize64(list<wrapping<u64>> h, int n_words) → list<u8> {
     mut list<u8> out ← []
+
     for range 0 ‥ n_words let i {
         let wrapping<u64> word ← h[i]
         out.append(((word ⇒ 56) ↦ wrapping<u8>) ↦ u8)
@@ -308,6 +332,7 @@ fn serialize64(list<wrapping<u64>> h, int n_words) → list<u8> {
         out.append(((word ⇒ 8) ↦ wrapping<u8>) ↦ u8)
         out.append((word ↦ wrapping<u8>) ↦ u8)
     }
+
     return out
 }
 
@@ -315,21 +340,27 @@ fn serialize64(list<wrapping<u64>> h, int n_words) → list<u8> {
 fn pad64(list<b8> data) → list<u8> {
     let int bit_len ← data.length() * 8
     mut list<u8> padded ← []
+
     for range 0 ‥ data.length() let i {
         padded.append(data.get(i) coalesce 0 ∷ b8 ↦ u8)
     }
+
     padded.append(128 ∷ u8)
+
     while padded.length() % 128 ≢ 112 {
         padded.append(0 ∷ u8)
     }
+
     # 128-bit length field: high 64 bits are zero under the 64 MiB limit.
     for range 0 ‥ 8 let i {
         padded.append(0 ∷ u8)
     }
+
     for range 0 ‥ 8 let i {
         let int shift ← (7 - i) * 8
         padded.append(((bit_len ⇒ shift) ↦ wrapping<u8>) ↦ u8)
     }
+
     return padded
 }
 
@@ -344,10 +375,12 @@ fn sha512_engine(list<b8> data, list<wrapping<u64>> iv, int n_words) → list<b8
     let list<wrapping<u64>> k ← K64()
     mut list<wrapping<u64>> state ← copy iv
     let int n_blocks ← padded.length() / 128
+
     for range 0 ‥ n_blocks let bi {
         let list<wrapping<u64>> w ← schedule64(padded, bi * 128)
         state ← compress64(state, w, k)
     }
+
     let list<u8> out ← serialize64(state, n_words)
     let list<b8> result ← out ↦ list<b8>
     return result
@@ -375,11 +408,14 @@ fn hmac(string alg, list<b8> key, list<b8> data) → list<b8> ⇥ string {
     if data.length() ≻ 67108864 {
         throw "norma:crypto.hmac: input exceeds 67108864-byte limit"
     }
+
     if key.length() ≻ 1048576 {
         throw "norma:crypto.hmac: key exceeds 1048576-byte limit"
     }
+
     mut string hash ← ""
     mut int block ← 0
+
     if alg ≡ "hmac-sha256" {
         hash ← "sha256"
         block ← 64
@@ -395,13 +431,16 @@ fn hmac(string alg, list<b8> key, list<b8> data) → list<b8> ⇥ string {
     else {
         throw "norma:crypto.hmac: algorithm must be hmac-sha256, hmac-sha384, or hmac-sha512"
     }
+
     # SEM065: `key` is an unmarked read-only parameter and `list<b8>` is a
     # shareable container payload, so `mut` cannot bind it directly; the
     # `copy` makes an independently mutable working key for the block branch.
     mut list<b8> k ← copy key
+
     if k.length() ≻ block {
         k ← digest(hash, k)
     }
+
     let list<b8> inner ← digest(hash, concat_bytes(xor_pad(k, block, 54), data))
     return digest(hash, concat_bytes(xor_pad(k, block, 92), inner))
 }
@@ -415,14 +454,18 @@ fn byte_int(list<b8> src, int i) → int {
 fn xor_pad(list<b8> key, int block, int mask) → list<b8> {
     mut list<u8> out ← []
     mut int i ← 0
+
     while i ≺ block {
         mut int b ← 0
+
         if i ≺ key.length() {
             b ← byte_int(key, i)
         }
+
         out.append((b ⊻ mask) ↦ u8 ⊥ 0)
         i ← i + 1
     }
+
     return out ↦ list<b8>
 }
 

@@ -6,7 +6,7 @@
 # status / headers / body plus status-class predicates. Built by the server
 # and read by the client — must not live in either file.
 
-import from "norma:http/headers" headers
+import from "norma:http/headers"
 
 @ public
 class Response {

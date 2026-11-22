@@ -50,14 +50,17 @@ stderr_contains = "range step must be positive"
 main {
     # (a) i64 edge: eight values, counted without overflow.
     mut int n ← 0
+
     for range 9223372036854775800 … 9223372036854775807 let i {
         n ← n + 1
     }
+
     print n
 
     # (b) run-time step: a non-positive step aborts at loop entry.
     mut int s ← -2
     print "start"
+
     for range 0 ‥ 5 step s let i {
         print i
     }

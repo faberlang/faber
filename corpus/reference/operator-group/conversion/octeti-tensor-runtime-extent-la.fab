@@ -54,6 +54,7 @@ incipit {
     nota grid[[0, 0]]
     nota grid[[1, 2]]
     nota dims
+
     fac {
         sit tensor<f32, [2, magnitudo n]> bad ← short_raw ↦ tensor<f32, [2, magnitudo n]> via Le
         nota bad[[0, 0]]

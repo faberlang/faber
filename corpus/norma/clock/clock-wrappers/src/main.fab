@@ -5,7 +5,7 @@ locale = "en"
 # norma:time clock wrappers: now, active, the unit constants, sleep and the
 # interval Ticker. Only monotone and range facts are asserted, never a
 # specific instant.
-import from "norma:time" time
+import from "norma:time"
 
 main {
     assert time.MILLISECOND() ≡ 1

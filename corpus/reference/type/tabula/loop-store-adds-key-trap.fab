@@ -35,10 +35,12 @@ stderr_contains = "map changed size during iteration"
 main {
     mut map<string, int> stock ← { "pear": 3 }
     print "before"
+
     for from stock let count {
         stock["fig"] ← count
         print "stored"
     }
+
     print "unreached"
 }
 

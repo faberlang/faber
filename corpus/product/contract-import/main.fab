@@ -7,7 +7,7 @@ category = "package"
 # `shapes.Figurable` in its `implements` clause, so it is assignable to a
 # parameter typed by that contract, and `f.draw()` dispatches to `Circle`.
 
-import from "./shapes" shapes
+import from "./shapes"
 
 fn render(shapes.Figurable f) → string {
     return f.draw()

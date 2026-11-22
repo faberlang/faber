@@ -20,6 +20,7 @@ fn larger(Cell a, Cell b) → int {
     if b.value ≻ a.value {
         a ← b
     }
+
     return a.value
 }
 

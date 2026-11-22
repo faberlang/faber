@@ -33,9 +33,11 @@ locale = "en"
 
 fn ap<T, U>((T) → U f, list<T> xs) → list<U> {
     mut list<U> out ← empty
+
     for from xs let x {
         out.append(f(x))
     }
+
     return out
 }
 

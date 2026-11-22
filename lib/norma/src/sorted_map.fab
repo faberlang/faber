@@ -85,6 +85,7 @@ class SortedMap<K, V> {
         if not self.entries.has(key) {
             insert<K>(mut self.index, key)
         }
+
         self.entries.put(key, value)
     }
 
@@ -110,14 +111,18 @@ class SortedMap<K, V> {
     # Values in key-ascending order. Nominal projection.
     fn values() → list<V> {
         mut list<V> out ← []
+
         for from self.index let k {
             # has verified by construction; get cannot miss.
             let V ∪ none v ← self.entries.get(k)
+
             if v ≡ null {
                 continue
             }
+
             out.append(v)
         }
+
         return out
     }
 }
@@ -172,14 +177,17 @@ fn insert<K>(mut list<K> index, K key) → void {
 @ private
 fn remove<K>(mut list<K> index, K key) → void {
     mut int i ← 0
+
     while i ≺ index.length() {
         let K ∪ none extans ← index.get(i)
+
         if extans not is none {
             if equals<K>(extans, key) {
                 remove_at<K>(mut index, i)
                 return
             }
         }
+
         i ← i + 1
     }
 }
@@ -199,19 +207,25 @@ fn equals<K>(K a, K b) → bool {
 fn remove_at<K>(mut list<K> index, int positio) → void {
     mut list<K> out ← []
     mut int i ← 0
+
     while i ≺ index.length() {
         let K ∪ none extans ← index.get(i)
+
         if extans ≡ null {
             i ← i + 1
             continue
         }
+
         if i ≢ positio {
             out.append(extans)
         }
+
         i ← i + 1
     }
+
     while not index.is_empty() {
         index.remove_last()
     }
+
     index.extend(out)
 }

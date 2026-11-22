@@ -45,6 +45,7 @@ class Acct {
         if n ≻ self.bal {
             throw "insufficient"
         }
+
         self.bal ← self.bal - n
         return self.bal
     }
@@ -52,6 +53,7 @@ class Acct {
 
 main {
     mut Acct a ← Acct { bal = 10 }
+
     do {
         print a.withdraw(3)
         print a.withdraw(30)
@@ -59,6 +61,7 @@ main {
     catch e {
         print "caught §"(e)
     }
+
     print a.withdraw(1) ⊥ (-1)
     print a.withdraw(99) ⊥ (-1)
 }

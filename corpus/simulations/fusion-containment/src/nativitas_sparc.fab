@@ -1,4 +1,4 @@
-importa ex "norma:crypto" crypto
+importa ex "norma:crypto"
 
 # sparc-lcfs-volume-birth-v1. Fixed run seed: 0x6a09e667f3bcc909.
 # Address = ASCII FUSION-SPARC-LCFS-VOLUME-BIRTH-v1 plus NUL, then
@@ -28,31 +28,40 @@ functio praepara(lista<f64> raw_lcfs) → Regio ⇥ textus {
     varia f64 r_max ← raw_lcfs[0]
     varia f64 z_min ← raw_lcfs[1]
     varia f64 z_max ← raw_lcfs[1]
+
     itera ab 0 ‥ n sit i {
         sit f64 r ← raw_lcfs[2 * i]
         sit f64 z ← raw_lcfs[2 * i + 1]
         vertices.appende(r)
         vertices.appende(z)
+
         si r ≺ r_min {
             r_min ← r
         }
+
         si r ≻ r_max {
             r_max ← r
         }
+
         si z ≺ z_min {
             z_min ← z
         }
+
         si z ≻ z_max {
             z_max ← z
         }
     }
+
     sit f64 area2 ← area_doubla(vertices, n)
+
     si non finitus(area2) aut area2 ≡ 0.0 {
         iace "LCFS polygon area must be finite and nonzero"
     }
+
     si r_min ≤ 0.0 aut r_max ≤ r_min aut z_max ≤ z_min {
         iace "LCFS polygon bounds must be finite and nondegenerate"
     }
+
     redde Regio { vertices = vertices, vertex_count = n, r_min = r_min, r_max = r_max, z_min = z_min, z_max = z_max }
 }
 
@@ -60,32 +69,41 @@ functio valida_lcfs(lista<f64> raw_lcfs) → numerus ⇥ textus {
     si raw_lcfs.longitudo() % 2 ≢ 0 aut raw_lcfs.longitudo() ≺ 6 {
         iace "LCFS must contain at least three R,Z points"
     }
+
     varia numerus n ← raw_lcfs.longitudo() / 2
+
     itera ab 0 ‥ n sit i {
         sit f64 r ← raw_lcfs[2 * i]
         sit f64 z ← raw_lcfs[2 * i + 1]
+
         si non finitus(r) aut non finitus(z) {
             iace "LCFS polygon coordinates must be finite"
         }
+
         si r ≤ 0.0 {
             iace "LCFS polygon radii must be positive"
         }
     }
+
     si n ≻ 3 et raw_lcfs[0] ≡ raw_lcfs[2 * (n - 1)] et raw_lcfs[1] ≡ raw_lcfs[2 * (n - 1) + 1] {
         n ← n - 1
     }
+
     si n ≺ 3 {
         iace "LCFS polygon must have at least three vertices"
     }
+
     redde n
 }
 
 functio area_doubla(lista<f64> vertices, numerus n) → f64 {
     varia f64 area2 ← 0.0
+
     itera ab 0 ‥ n sit i {
         sit numerus next ← (i + 1) % n
         area2 ← area2 + vertices[2 * i] * vertices[2 * next + 1] - vertices[2 * next] * vertices[2 * i + 1]
     }
+
     redde area2
 }
 
@@ -94,20 +112,25 @@ functio genera(u64 semen, numerus id_globale, Regio lcfs) → lista<f64> ⇥ tex
     si id_globale ≺ 0 {
         iace "global ID must be a nonnegative i64"
     }
+
     si lcfs.vertex_count ≺ 3 aut lcfs.vertices.longitudo() ≢ 2 * lcfs.vertex_count {
         iace "invalid prepared LCFS polygon"
     }
+
     si lcfs.r_min ≤ 0.0 aut lcfs.r_max ≤ lcfs.r_min aut lcfs.z_max ≤ lcfs.z_min {
         iace "invalid prepared LCFS bounds"
     }
+
     varia u64 counter ← 0
     varia f64 r ← 0.0
     varia f64 z ← 0.0
     varia bivalens accepta ← falsum
+
     dum counter ≺ 1000000 et non accepta {
         r ← lcfs.r_min + uniforme(semen, id_globale, 0, counter, 0) * (lcfs.r_max - lcfs.r_min)
         z ← lcfs.z_min + uniforme(semen, id_globale, 0, counter, 1) * (lcfs.z_max - lcfs.z_min)
         sit f64 jacobian ← uniforme(semen, id_globale, 0, counter, 2)
+
         si intra(lcfs, r, z) et jacobian ≺ r / lcfs.r_max {
             accepta ← verum
         }
@@ -115,9 +138,11 @@ functio genera(u64 semen, numerus id_globale, Regio lcfs) → lista<f64> ⇥ tex
             counter ← counter + 1
         }
     }
+
     si non accepta {
         iace "position rejection counter exhausted"
     }
+
     sit f64 energy_ratio ← 3500000.0 * 1.602176634e-19 / (6.6446573450e-27 * 299792458.0 * 299792458.0)
     sit f64 magnitude ← (energy_ratio * (energy_ratio + 2.0)).radix()
     sit f64 cosine ← 1.0 - 2.0 * uniforme(semen, id_globale, 1, 0, 0)
@@ -145,27 +170,34 @@ functio uniforme(u64 semen, numerus id_globale, numerus rivus, u64 counter, nume
     octeti(varia data, lane ↦ u64, 4)
     sit lista<b8> digest ← crypto.digest("sha256", data)
     varia b64 word ← 0
+
     itera ab 0 ‥ 8 sit i {
         sit b64 byte ← ((digest[i] ↦ u8) ↦ u64) ↦ b64
         word ← word ∨ byte ⇐ 8 * i
     }
+
     sit u64 mantissa ← (word ⇒ 11) ↦ u64
     redde (mantissa ↦ f64) / 9007199254740992.0
 }
 
 functio intra(Regio lcfs, f64 r, f64 z) → bivalens {
     varia bivalens inside ← falsum
+
     itera ab 0 ‥ lcfs.vertex_count sit i {
         sit numerus next ← (i + 1) % lcfs.vertex_count
         sit f64 r0 ← lcfs.vertices[2 * i]
         sit f64 z0 ← lcfs.vertices[2 * i + 1]
         sit f64 r1 ← lcfs.vertices[2 * next]
         sit f64 z1 ← lcfs.vertices[2 * next + 1]
+
         si r0 ≢ r1 aut z0 ≢ z1 {
             sit f64 cross ← (r - r0) * (z1 - z0) - (z - z0) * (r1 - r0)
+
             si cross ≡ 0.0 et r ≥ r0.minimus(r1) et r ≤ r0.maximus(r1) et z ≥ z0.minimus(z1) et z ≤ z0.maximus(z1) ergo redde verum
+
             si z0 ≻ z ≢ z1 ≻ z {
                 sit f64 crossing_r ← r0 + (z - z0) * (r1 - r0) / (z1 - z0)
+
                 si r ≺ crossing_r {
                     si inside {
                         inside ← falsum
@@ -177,5 +209,6 @@ functio intra(Regio lcfs, f64 r, f64 z) → bivalens {
             }
         }
     }
+
     redde inside
 }

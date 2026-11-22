@@ -5,7 +5,7 @@ locale = "en"
 # Pure-module proof for norma:time civil conversions (corpus coverage E20).
 # Output must match under `faber run` and a `faber build` Rust binary.
 
-import from "norma:time" time
+import from "norma:time"
 
 main {
     let instant t ← time.parse("2024-02-29T13:45:09Z")

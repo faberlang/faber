@@ -32,24 +32,31 @@ kernel patterns(tensor<f64, [32]> prm, mut tensor<f64, [32]> clock, mut tensor<f
 
 main {
     mut list<f64> pl ← []
+
     for range 0 ‥ 32 let k {
         pl.append(0.0)
     }
+
     pl[0] ← 1.6894047089530974e-4
     let tensor<f64, [32]> prm ← pl ↦ tensor<f64, [32]>
     mut list<f64> cl ← []
+
     for range 0 ‥ 32 let k {
         cl.append(0.0)
     }
+
     mut tensor<f64, [32]> clock ← cl ↦ tensor<f64, [32]>
     mut tensor<f64, [6]> out ← tensor<f64, [6]> {}
+
     do device {
         patterns(prm, mut clock, mut out)
     }
     catch err {
         print "patterns,fail"
     }
+
     let list<f64> ov ← out.flatten()
+
     for range 0 ‥ 6 let k {
         print "patterns,§,§"(k, ov[k])
     }

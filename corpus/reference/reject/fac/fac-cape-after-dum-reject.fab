@@ -33,6 +33,7 @@ check_only = true
 
 main {
     mut int i ← 0
+
     do {
         i ← i + 1
     } while i ≺ 3 catch e {

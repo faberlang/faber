@@ -24,6 +24,7 @@ main {
     let list<d64> ol ← [0.0, 0.0, 0.0]
     mut tensor<d64, [size N]> o ← ol ↦ tensor<d64, [size N]>
     k(xs, mut o)
+
     for range 0 ‥ n let i {
         print o[[i]]
     }

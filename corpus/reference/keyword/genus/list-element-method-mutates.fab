@@ -19,18 +19,23 @@ class Counter {
 
 main {
     mut list<Counter> items ← []
+
     for range 0 ‥ 3 let i {
         items.append(Counter { n = 0 })
     }
+
     for range 0 ‥ 5 let pass {
         for range 0 ‥ 3 let i {
             items[i].bump()
         }
     }
+
     mut int total ← 0
+
     for from items let c {
         total ← total + c.n
     }
+
     print total
 }
 

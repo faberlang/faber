@@ -84,6 +84,7 @@ main {
     # 5. a condition on a value read from the device
     do device {
         bump(z, mut t, 1)
+
         if t[[0]] ≻ 0.5 then bump(z, mut t, 2)
     }
 

@@ -16,7 +16,9 @@ fn scale(u8 x, u8 by) → u16 {
 
 fn clamp8(int n) → u8 {
     if n ≺ 0 then return 0
+
     if n ≻ 255 then return 255
+
     return n
 }
 

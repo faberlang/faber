@@ -11,6 +11,7 @@ fn grade(int points) → string {
 
 fn classify(int hour) → string {
     mut string out ← ""
+
     if hour ≺ 6 {
         out ← "night"
     }
@@ -23,6 +24,7 @@ fn classify(int hour) → string {
     else {
         out ← "evening"
     }
+
     return out
 }
 
@@ -30,21 +32,28 @@ main {
     print grade(95), grade(85), grade(10)
     print classify(3), classify(9), classify(14), classify(20)
     mut int n ← 0
+
     do {
         n ↑
+
         if n ≥ 2 {
             continue
         }
+
         print n
     } while n ≺ 4
+
     print "done", n
     mut int m ← 0
+
     do {
         m ↑
+
         if m ≡ 3 {
             break
         }
     } while m ≺ 10
+
     print m
     mut int count ← 5
     count ↓

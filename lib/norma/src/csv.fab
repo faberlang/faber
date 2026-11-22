@@ -4,14 +4,17 @@
 # Method ledger: docs/stdlib/csv-methods.md
 # Internal dependency: norma:text (split_n + join)
 
-import from "norma:text" text
+import from "norma:text"
 
 # Why: Strip a single trailing CR when rows arrive CRLF-split (v1 LF contract).
 @ private
 fn normalize_row(string row) → string {
     if row.length() ≡ 0 then return row
+
     let string last ← row.slice(row.length() - 1, row.length()) ⊥ ""
+
     if last ≡ "\r" then return row.slice(0, row.length() - 1) ⊥ ""
+
     return row
 }
 
@@ -20,12 +23,15 @@ fn normalize_row(string row) → string {
 @ public
 fn parse(string wire) → list<list<string>> {
     if wire.length() ≡ 0 then return empty
+
     let list<string> rows ← wire.split("\n")
     mut list<list<string>> map ← []
+
     for from rows let row {
         let string normalized ← normalize_row(row)
         map.append(normalized.split(","))
     }
+
     return map
 }
 
@@ -34,8 +40,10 @@ fn parse(string wire) → list<list<string>> {
 @ public
 fn stringify(list<list<string>> map) → string {
     mut list<string> rows ← []
+
     for from map let fields {
         rows.append(text.join(fields, ","))
     }
+
     return text.join(rows, "\n")
 }

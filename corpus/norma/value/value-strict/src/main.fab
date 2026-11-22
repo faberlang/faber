@@ -34,20 +34,24 @@ main {
     value.require_strings(doc, ["name", "lang"])
     print "require_strings-ok"
     mut string failure ← ""
+
     do {
         value.require_strings(doc, ["name", "n"])
     }
     catch err {
         failure ← err
     }
+
     print failure
     mut string missing ← ""
+
     do {
         value.require_strings(doc, ["name", "gone"])
     }
     catch err {
         missing ← err
     }
+
     print missing
 
     # io_fault_from selects the variant by the record's kind word and falls

@@ -33,8 +33,10 @@ check_only = true
 
 main {
     mut int x
+
     if true {
         x ← 1
     }
+
     print x
 }

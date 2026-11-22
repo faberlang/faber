@@ -1,8 +1,8 @@
-import from "./case" case_data
+import from "./case" let case_data
 
-import from "./gas" gas
+import from "./gas"
 
-import from "./q1d_geometry" q1d_geometry
+import from "./q1d_geometry"
 
 const f64 PI = 3.141592653589793238462643383279502884
 
@@ -91,9 +91,11 @@ fn reference_scales(case_data.Case input_case) → ReferenceScales ⇥ string {
     require_positive_f64(temperature_scale, "Q1DNORM nonfinite_temperature_scale", "Q1DNORM nonpositive_temperature_scale")
     let int throat_index ← input_case.contour.throat_node_index
     let list<case_data.ContourNode> nodes ← input_case.contour.nodes
+
     if throat_index ≺ 0 or throat_index ≥ nodes.length() {
         throw "Q1DNORM throat_node_index_out_of_range"
     }
+
     let f64 throat_radius ← nodes[throat_index].radius_m ↦ f64
     require_positive_f64(throat_radius, "Q1DNORM nonfinite_throat_radius", "Q1DNORM nonpositive_throat_radius")
     let f64 thermal_product ← gas_constant * temperature_scale
@@ -123,13 +125,16 @@ fn reference_scales(case_data.Case input_case) → ReferenceScales ⇥ string {
 
 fn normalize_geometry(q1d_geometry.Geometry input_geometry, ReferenceScales scales) → NormalizedGeometry ⇥ string {
     let int cells ← input_geometry.cells
+
     if cells ≤ 0 or input_geometry.face_x.length() ≢ cells + 1 or input_geometry.face_area.length() ≢ cells + 1 or input_geometry.cell_volume.length() ≢ cells or input_geometry.cell_center.length() ≢ cells {
         throw "Q1DNORM geometry_shape_mismatch"
     }
+
     mut list<f32> normalized_face_x ← empty
     mut list<f32> normalized_face_area ← empty
     mut list<f32> normalized_cell_volume ← empty
     mut list<f32> normalized_cell_center ← empty
+
     for range 0 ‥ input_geometry.face_x.length() let face {
         let f64 face_x_m ← input_geometry.face_x[face]
         let f64 face_area_m2 ← input_geometry.face_area[face]
@@ -140,13 +145,16 @@ fn normalize_geometry(q1d_geometry.Geometry input_geometry, ReferenceScales scal
         let f64 face_area_over_rt2 ← face_area_m2 / scales.area_m2
         require_positive_f64(face_area_over_rt2, "Q1DNORM nonfinite_face_area_over_rt2", "Q1DNORM nonpositive_face_area_over_rt2")
         let f32 face_x_device ← gas.narrow_device_f32(face_x_over_rt)
+
         if face_x_over_rt ≢ 0.0 and (face_x_device ↦ f64) ≡ 0.0 {
             throw "Q1DNORM face_x_f32_underflow"
         }
+
         let f32 face_area_device ← gas.positive_device_f32(face_area_over_rt2)
         normalized_face_x.append(face_x_device)
         normalized_face_area.append(face_area_device)
     }
+
     for range 0 ‥ cells let cell {
         let f64 cell_volume_m3 ← input_geometry.cell_volume[cell]
         let f64 cell_center_m ← input_geometry.cell_center[cell]
@@ -158,34 +166,43 @@ fn normalize_geometry(q1d_geometry.Geometry input_geometry, ReferenceScales scal
         require_finite_f64(cell_center_over_rt, "Q1DNORM nonfinite_cell_center_over_rt")
         let f32 volume_device ← gas.positive_device_f32(cell_volume_over_rt3)
         let f32 center_device ← gas.narrow_device_f32(cell_center_over_rt)
+
         if cell_center_over_rt ≢ 0.0 and (center_device ↦ f64) ≡ 0.0 {
             throw "Q1DNORM cell_center_f32_underflow"
         }
+
         normalized_cell_volume.append(volume_device)
         normalized_cell_center.append(center_device)
     }
+
     return NormalizedGeometry { cells = cells, face_x_over_rt = normalized_face_x, face_area_over_rt2 = normalized_face_area, cell_volume_over_rt3 = normalized_cell_volume, cell_center_over_rt = normalized_cell_center }
 }
 
 fn normalize_device_inputs(case_data.Case input_case, ReferenceScales scales) → DeviceInputs ⇥ string {
     let f64 gamma ← input_case.model.gamma ↦ f64
     require_positive_f64(gamma, "Q1DNORM nonfinite_gamma", "Q1DNORM nonpositive_gamma")
+
     if gamma ≤ 1.0 {
         throw "Q1DNORM gamma_not_above_one"
     }
+
     let f32 gamma_device ← gas.narrow_device_f32(gamma)
+
     if gamma_device ≤ 1.0 {
         throw "Q1DNORM gamma_rounds_to_one"
     }
+
     let f64 ambient_pressure ← input_case.model.ambient_pressure_Pa ↦ f64
     require_positive_f64(ambient_pressure, "Q1DNORM nonfinite_ambient_pressure", "Q1DNORM nonpositive_ambient_pressure")
     let f64 ambient_pressure_ratio ← ambient_pressure / scales.pressure_Pa
     require_positive_f64(ambient_pressure_ratio, "Q1DNORM nonfinite_ambient_pressure_ratio", "Q1DNORM nonpositive_ambient_pressure_ratio")
     let f32 ambient_pressure_device ← gas.positive_device_f32(ambient_pressure_ratio)
     let case_data.InitialCondition initial ← input_case.initial_condition
+
     if initial.velocity_m_s.length() ≢ 2 {
         throw "Q1DNORM invalid_initial_velocity_dimension"
     }
+
     let f64 initial_temperature ← initial.temperature_K ↦ f64
     let f64 initial_pressure ← initial.pressure_Pa ↦ f64
     let f64 gas_constant ← input_case.model.Rgas_J_kg_K ↦ f64
@@ -195,9 +212,11 @@ fn normalize_device_inputs(case_data.Case input_case, ReferenceScales scales) �
     require_positive_f64(initial_pressure, "Q1DNORM nonfinite_initial_pressure", "Q1DNORM nonpositive_initial_pressure")
     require_finite_f64(velocity_x, "Q1DNORM nonfinite_initial_velocity_x")
     require_finite_f64(velocity_r, "Q1DNORM nonfinite_initial_velocity_r")
+
     if velocity_r ≢ 0.0 {
         throw "Q1DNORM nonzero_initial_radial_velocity"
     }
+
     let f64 initial_density ← initial_pressure / (gas_constant * initial_temperature)
     require_positive_f64(initial_density, "Q1DNORM nonfinite_initial_density", "Q1DNORM nonpositive_initial_density")
     # The q1D state has only axial momentum; radial input was rejected above.
@@ -211,9 +230,11 @@ fn normalize_device_inputs(case_data.Case input_case, ReferenceScales scales) �
     require_positive_f64(initial_energy_over_p0, "Q1DNORM nonfinite_initial_energy_over_p0", "Q1DNORM nonpositive_initial_energy_over_p0")
     let f32 initial_rho_device ← gas.positive_device_f32(initial_rho_over_rho0)
     let f32 initial_mx_device ← gas.narrow_device_f32(initial_mx_over_rho0_v0)
+
     if initial_mx_over_rho0_v0 ≢ 0.0 and (initial_mx_device ↦ f64) ≡ 0.0 {
         throw "Q1DNORM initial_mx_f32_underflow"
     }
+
     let f32 initial_energy_device ← gas.positive_device_f32(initial_energy_over_p0)
     validate_device_initial_state(initial_rho_device, initial_mx_device, initial_energy_device, gamma_device)
     return DeviceInputs { gamma = gamma_device, ambient_pressure_over_p0 = ambient_pressure_device, initial_rho_over_rho0 = initial_rho_device, initial_mx_over_rho0_v0 = initial_mx_device, initial_energy_over_p0 = initial_energy_device }
@@ -224,13 +245,16 @@ fn validate_device_geometry(NormalizedGeometry geometry) → void ⇥ string {
         let f32 left_face ← geometry.face_x_over_rt[cell]
         let f32 right_face ← geometry.face_x_over_rt[cell + 1]
         let f32 center ← geometry.cell_center_over_rt[cell]
+
         if right_face ≤ left_face {
             throw "Q1DNORM f32_face_order_collapse"
         }
+
         if center ≤ left_face or center ≥ right_face {
             throw "Q1DNORM f32_cell_center_outside_faces"
         }
     }
+
     return
 }
 
@@ -268,6 +292,7 @@ fn normalize_times(case_data.Case input_case, q1d_geometry.Geometry input_geomet
 
 fn normalized_total_volume(q1d_geometry.Geometry input_geometry, ReferenceScales scales) → f64 ⇥ string {
     mut f64 total_volume ← 0.0
+
     for range 0 ‥ input_geometry.cell_volume.length() let cell {
         let f64 cell_volume ← input_geometry.cell_volume[cell]
         require_positive_f64(cell_volume, "Q1DNORM nonfinite_cell_volume", "Q1DNORM nonpositive_cell_volume")
@@ -276,14 +301,17 @@ fn normalized_total_volume(q1d_geometry.Geometry input_geometry, ReferenceScales
         total_volume ← total_volume + normalized_volume
         require_positive_f64(total_volume, "Q1DNORM nonfinite_total_volume_over_rt3", "Q1DNORM nonpositive_total_volume_over_rt3")
     }
+
     return total_volume
 }
 
 fn require_positive_f64(f64 value, string finite_issue, string positive_issue) → void ⇥ string {
     require_finite_f64(value, finite_issue)
+
     if value ≤ 0.0 {
         throw positive_issue
     }
+
     return
 }
 
@@ -291,6 +319,7 @@ fn require_finite_f64(f64 value, string issue) → void ⇥ string {
     if not finite_f64(value) {
         throw issue
     }
+
     return
 }
 

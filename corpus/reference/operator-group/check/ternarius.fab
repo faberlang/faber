@@ -47,8 +47,11 @@ locale = "en"
 # More than two outcomes: a function that returns each case, not a chain.
 fn gradus(int puncta) → string {
     if puncta ≥ 90 then return "A"
+
     if puncta ≥ 80 then return "B"
+
     if puncta ≥ 70 then return "C"
+
     return "F"
 }
 

@@ -22,17 +22,19 @@ fn increment(mut int count) → int {
 }
 
 main {
-    let float ? ← 7.0
-    let int ? ← 7
+    let float _ ← 7.0
+    let int _ ← 7
     let size ? ← 6
     mut int evaluations ← 0
-    let int ? ← increment(mut evaluations)
+    let int _ ← increment(mut evaluations)
     let _ closure ← float ? ∴ 2.0
-    let [?, middle, ?] ← [1, 2, 3]
+    let [_, middle, _] ← [1, 2, 3]
     mut int count ← 0
-    for from [4, 5] ? {
+
+    for from [4, 5] let __itera_element_0 {
         count ← count + 1
     }
+
     print ignored(9.0), closure(1.0), middle, count, evaluations
 }
 

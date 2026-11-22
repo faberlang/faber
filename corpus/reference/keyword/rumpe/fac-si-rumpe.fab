@@ -27,17 +27,20 @@ locale = "en"
 
 main {
     mut int valorem ← 0
+
     do {
         if true {
             if true {
                 break
             }
         }
+
         valorem ← 2
     }
     catch err {
         valorem ← 3
     }
+
     print valorem
 }
 

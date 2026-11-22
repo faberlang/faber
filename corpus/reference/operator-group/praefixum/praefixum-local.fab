@@ -80,9 +80,11 @@ fn grid_cells(int multiplier) → int {
 fn dash_line() → string {
     const string dashes = comptime {
         mut string acc ← ""
+
         for range 0 ‥ 6 let i {
             acc ← acc + "-"
         }
+
         return acc
     }
     return dashes
@@ -91,9 +93,11 @@ fn dash_line() → string {
 fn squares_upto() → list<int> {
     const list<int> squares = comptime {
         mut list<int> acc ← empty
+
         for range 1 ‥ 6 let i {
             acc.append(quadratum(i))
         }
+
         return acc
     }
     return squares
@@ -105,9 +109,11 @@ main {
     }
     const _ total_sq = comptime {
         mut int total ← 0
+
         for range 1 ‥ 5 let i {
             total ← total + quadratum(i)
         }
+
         return total
     }
     const int nested = comptime {

@@ -15,7 +15,7 @@ locale = "en"
 #   3
 #   name,count\nalpha,1\nbeta,2
 
-import from "norma:csv" csv
+import from "norma:csv"
 
 main {
     let list<list<string>> grid ← csv.parse("name,count\nalpha,1\nbeta,2")

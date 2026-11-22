@@ -38,6 +38,7 @@ main {
     let list<f32> l3 ← [1.0, 2.0, 3.0]
     mut tf32[size n] d ← l2 ↦ tensor<f32, [size n]>
     let tf32[size m] s ← l3 ↦ tensor<f32, [size m]>
+
     do {
         assign(mut d, s)
         print d.flatten()

@@ -44,16 +44,19 @@ main {
     let tf32[3] cols ← [10.0, 20.0, 30.0] ↦ tensor<f32, [3]>
     mut tf32[2, 3] grid ← tf32[2, 3] {}
     mut tf32[2, 3] plain ← tf32[2, 3] {}
+
     for from rows at [i] thread outer let row {
         for from cols at [j] thread inner let col {
             grid[[i, j]] ← row + col
         }
     }
+
     for from rows at [i] let row {
         for from cols at [j] let col {
             plain[[i, j]] ← row + col
         }
     }
+
     print grid
     print plain
 }

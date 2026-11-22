@@ -49,9 +49,11 @@ related = ["reduce", "range", "for"]
 main {
     let int n ← 0
     mut int walked ← 0
+
     for range 5 ‥ 1 let k {
         walked ← walked + k
     }
+
     print walked
     print reduce via sum from 5 ‥ 1 let k {
         return k

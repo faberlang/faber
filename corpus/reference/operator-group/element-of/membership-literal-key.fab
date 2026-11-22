@@ -28,9 +28,11 @@ main {
     mut map<string, int> puncta ← empty
     puncta["alpha"] ← 1
     puncta["beta"] ← 2
+
     if "beta" ∈ puncta {
         print "literal key in"
     }
+
     if "gamma" ∉ puncta {
         print "literal key out"
     }

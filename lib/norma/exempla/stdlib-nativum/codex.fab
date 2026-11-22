@@ -13,7 +13,7 @@ locale = "en"
 #
 # N4a: all public functions are ordinary Faber bodies.
 
-import from "norma:encoding" encoding
+import from "norma:encoding"
 
 main {
     assert encoding.base64(|61 62 63|) ≡ "YWJj"

@@ -101,6 +101,7 @@ kernel w2_init<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> nx, te
     let f64 u0 ← 2.0 * W2_PI * rad / W2_PERIOD
     let f64 amp ← (rad * om * u0 + 0.5 * u0 * u0) / g
     let f64 h0 ← W2_GH0 / g
+
     for from h at [i, j] thread lane let old {
         let f64 cx ← nx[[i, j]]
         let f64 cy ← ny[[i, j]]
@@ -247,6 +248,7 @@ fn w2_run(int n, f64 cfl) → void {
         print "w2,fail,setup,§"(n)
         process.exit_process(1)
     }
+
     do device {
         copy_plane(h_ref, mut ha)
         copy_plane(hat_qx, mut hax)
@@ -266,6 +268,7 @@ fn w2_run(int n, f64 cfl) → void {
     # runaway), two SSP-RK2 stages per step, buffers rotating ha -> hb -> hc.
     mut f64 now ← 0.0
     mut int steps ← 0
+
     while now ≺ W2_DAY5 and steps ≺ 20000 {
         do device {
             kernels.advance(prm, mut clock)
@@ -295,13 +298,16 @@ fn w2_run(int n, f64 cfl) → void {
             print "w2,fail,step,§,§"(n, steps)
             process.exit_process(1)
         }
+
         steps ← steps + 1
         let list<f64> ckl ← clock.flatten()
         now ← ckl[params.CLK_T ↦ int]
+
         if steps % 200 ≡ 0 {
             print "w2,n,§,cfl,§,progress,steps,§,t,§"(n, cfl, steps, now)
         }
     }
+
     let list<f64> ckl ← clock.flatten()
     print "w2,n,§,cfl,§,steps,§,t,§,dt,§"(n, cfl, steps, ckl[params.CLK_T ↦ int], ckl[params.CLK_DT ↦ int])
     print "w2,n,§,om-e,§,§,§"(n, ckl[params.CLK_OM_END ↦ int], ckl[(params.CLK_OM_END ↦ int) + 1], ckl[(params.CLK_OM_END ↦ int) + 2])
@@ -311,11 +317,13 @@ fn w2_run(int n, f64 cfl) → void {
     let list<f64> qxf ← hax.flatten()
     let list<f64> qyf ← hay.flatten()
     let list<f64> qzf ← haz.flatten()
+
     for range 0 ‥ 6 * p let r {
         for range 0 ‥ p let c {
             let int f ← r / p
             let int lr ← r - f * p - params.GHOST
             let int lc ← c - params.GHOST
+
             if lr ≥ 0 and lr ≺ n and lc ≥ 0 and lc ≺ n {
                 print "h,§,§,§"(r, c, hf[r * p + c])
                 print "q,§,§,§,§,§"(r, c, qxf[r * p + c], qyf[r * p + c], qzf[r * p + c])
@@ -330,9 +338,11 @@ main {
     # step, the C16 velocity error must not change with the CFL (the
     # temporal part was first order before).
     w2_run(16, 0.1)
+
     if W2_NMAX ≥ 32 {
         w2_run(32, 0.4)
     }
+
     if W2_NMAX ≥ 64 {
         w2_run(64, 0.4)
     }

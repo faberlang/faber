@@ -5,6 +5,7 @@ locale = "en"
 @ public
 kernel w_lit<size R>(tensor<i32, [1]> tgt, mut tensor<i32, [R]> log) → void {
     let i32 t ← tgt[0]
+
     if t ≥ 0 {
         {
             log[0] ← t
@@ -15,6 +16,7 @@ kernel w_lit<size R>(tensor<i32, [1]> tgt, mut tensor<i32, [R]> log) → void {
 @ public
 kernel w_row<size R>(tensor<i32, [1]> tgt, u32 row, mut tensor<i32, [R]> log) → void {
     let i32 t ← tgt[0]
+
     if t ≥ 0 {
         {
             log[row] ← t
@@ -26,6 +28,7 @@ kernel w_row<size R>(tensor<i32, [1]> tgt, u32 row, mut tensor<i32, [R]> log) �
 kernel w_row_lane<size R>(tensor<i32, [1]> tgt, u32 row, mut tensor<i32, [R]> log) → void {
     for from log at [y] thread lane let lv {
         let i32 t ← tgt[0]
+
         if t ≥ 0 {
             {
                 if y ≡ 0 {

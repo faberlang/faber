@@ -24,6 +24,7 @@ import from "./partial_prepare" partial_prepare
 @ public
 kernel residual<size D>(tensor<f32, [D]> action, tensor<f32, [D]> force, tensor<f32, [D]> free, mut tensor<f32, [D]> out) → void {
     let f32 zero ← 0.0 ↦ f32
+
     for from out at [i] thread lane let value {
         out[i] ← free[i] ≢ zero ✓ (force[i] - action[i]) ✗ zero
     }
@@ -43,6 +44,7 @@ kernel multiply_into<size D>(tensor<f32, [D]> a, tensor<f32, [D]> b, mut tensor<
 @ public
 kernel scale_into<size D>(tensor<f32, [D]> a, f32 scale, mut tensor<f32, [D]> out) → void {
     let f32 safe ← scale ≡ (0.0 ↦ f32) ✓ 1.0 ✗ scale
+
     for from out at [i] thread lane let value {
         out[i] ← a[i] / safe
     }
@@ -51,6 +53,7 @@ kernel scale_into<size D>(tensor<f32, [D]> a, f32 scale, mut tensor<f32, [D]> ou
 @ public
 kernel abs_into<size D>(tensor<f32, [D]> a, mut tensor<f32, [D]> out) → void {
     let f32 zero ← 0.0 ↦ f32
+
     for from out at [i] thread lane let value {
         out[i] ← a[i] ≺ zero ✓ zero - a[i] ✗ a[i]
     }
@@ -59,6 +62,7 @@ kernel abs_into<size D>(tensor<f32, [D]> a, mut tensor<f32, [D]> out) → void {
 @ public
 kernel scaled_square_into<size D>(tensor<f32, [D]> a, f32 scale, mut tensor<f32, [D]> out) → void {
     let f32 safe ← scale ≡ (0.0 ↦ f32) ✓ 1.0 ✗ scale
+
     for from out at [i] thread lane let value {
         out[i] ← (a[i] / safe) * (a[i] / safe)
     }
@@ -84,6 +88,7 @@ kernel max_into<size D>(tensor<f32, [D]> a, mut tensor<f32, [1]> out) → void {
 kernel local_diagonal(tensor<f32, [24, 24]> stiffness, wrapping<i64> nx, wrapping<i64> ny, wrapping<i64> nz, wrapping<i64> ix, wrapping<i64> iy, wrapping<i64> iz, wrapping<i64> axis) → f32 ⇥ string {
     let wrapping<i64> zero ← 0 ↦ wrapping<i64>
     mut f32 total ← 0.0
+
     for range 0 ‥ 8 let a {
         let i64 a_index ← a
         let i64 corner ← a_index % 4
@@ -94,12 +99,14 @@ kernel local_diagonal(tensor<f32, [24, 24]> stiffness, wrapping<i64> nx, wrappin
         let wrapping<i64> ex ← ix - ox
         let wrapping<i64> ey ← iy - oy
         let wrapping<i64> ez ← iz - oz
+
         if ex ≥ zero and ex ≺ nx and ey ≥ zero and ey ≺ ny and ez ≥ zero and ez ≺ nz {
             let wrapping<i64> a64 ← a ↦ wrapping<i64>
             let i64 row ← (3 * a64 + axis) ↦ i64
             total ← total + stiffness.get([row, row])
         }
     }
+
     return total
 }
 
@@ -118,6 +125,7 @@ kernel initialize_patch<size D>(tensor<f32, [24, 24]> stiffness, i32 nx, i32 ny,
         let i64 plane ← nx_extent * ny_extent
         let i64 dof ← d
         let i64 physical64 ← physical_dofs
+
         if dof ≥ physical64 {
             diagonal[d] ← 1.0
             rhs[d] ← 0.0
@@ -155,25 +163,33 @@ fn read_scalar(tensor<f32, [1]> cell) → f64 {
 # the physical block: the patch initializer reads both by dof.
 fn fixed_mask(mesh.Mesh m, int physical, int padded) → list<f32> {
     mut list<f32> values ← []
+
     for range 0 ‥ padded let dof {
         mut f32 value ← 0.0
+
         if dof ≺ physical {
             value ← (m.fixed[dof / 3] ✓ 1.0 ✗ 0.0) ↦ f32
         }
+
         values.append(value)
     }
+
     return values
 }
 
 fn prescribed_mask(mesh.Mesh m, int physical, int padded) → list<f32> {
     mut list<f32> values ← []
+
     for range 0 ‥ padded let dof {
         mut f32 value ← 0.0
+
         if dof ≺ physical {
             value ← m.prescribed[dof] ↦ f32
         }
+
         values.append(value)
     }
+
     return values
 }
 
@@ -206,6 +222,7 @@ fn run() → void ⇥ string {
     mut tensor<f32, [size padded]> work ← prepare.zero_values(padded) ↦ tensor<f32, [size padded]>
     mut tensor<f32, [size padded]> squares ← prepare.zero_values(padded) ↦ tensor<f32, [size padded]>
     mut tensor<f32, [1]> cell ← tf32[1] {}
+
     if problem.mode ≡ "patch" {
         let tensor<f32, [size padded]> fixed ← fixed_mask(model, physical, padded) ↦ tensor<f32, [size padded]>
         let tensor<f32, [size padded]> prescribed ← prescribed_mask(model, physical, padded) ↦ tensor<f32, [size padded]>
@@ -214,6 +231,7 @@ fn run() → void ⇥ string {
     else {
         kernels.initialize(stiffness, problem.nx, problem.ny, problem.nz, physical ↦ i32, problem.fx ↦ f32, problem.fy ↦ f32, problem.fz ↦ f32, mut diagonal, mut rhs, mut free)
     }
+
     # One operator application is stress assembly from the input vector, then
     # the transpose scatter back to the displacement dofs. The strain/stress
     # scratch stays device-resident across iterations; projected 0 keeps the
@@ -228,12 +246,14 @@ fn run() → void ⇥ string {
     scaled_square_into(r, initial_scale ↦ f32, mut squares)
     sum_into(squares, mut cell)
     let f64 initial ← initial_scale * read_scalar(cell).sqrt()
+
     if initial ≡ 0.0 {
         print "meta,§,§,§,§,§,§,§,§,§,§,§"(problem.nx, problem.ny, problem.nz, problem.lx, problem.ly, problem.lz, problem.young, problem.poisson, problem.fx, problem.fy, problem.fz)
         print "solver,0,0.0"
         print "summary,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0"
         return
     }
+
     let f64 target ← problem.tolerance * initial
     kernels.precondition(r, diagonal, free, mut direction)
     multiply_into(r, direction, mut work)
@@ -242,15 +262,18 @@ fn run() → void ⇥ string {
     mut int iteration ← 0
     mut bool converged ← false
     mut f64 relative ← 0.0
+
     while iteration ≺ problem.max_iterations {
         partial.partial_samples(scratch_domain, direction, gradients, material[0], material[1], material[2], problem.nx, problem.ny, problem.nz, cells, 0, mut strain, mut stress)
         partial.partial_action(direction, gradients, stress, problem.nx, problem.ny, problem.nz, physical ↦ i32, cells, material[3], 0, mut product)
         multiply_into(direction, product, mut work)
         sum_into(work, mut cell)
         let f64 curvature ← read_scalar(cell)
+
         if not mesh.finite(curvature) or curvature ≤ 0.0 or rz ≤ 0.0 {
             throw "FEA012 pcg_breakdown"
         }
+
         let f64 alpha ← rz / curvature
         kernels.advance(direction, product, free, alpha ↦ f32, mut u, mut r)
         iteration ← iteration + 1
@@ -260,6 +283,7 @@ fn run() → void ⇥ string {
         scaled_square_into(r, recursive_scale ↦ f32, mut squares)
         sum_into(squares, mut cell)
         let f64 recursive ← recursive_scale * read_scalar(cell).sqrt()
+
         if recursive ≤ target {
             partial.partial_samples(scratch_domain, u, gradients, material[0], material[1], material[2], problem.nx, problem.ny, problem.nz, cells, 0, mut strain, mut stress)
             partial.partial_action(u, gradients, stress, problem.nx, problem.ny, problem.nz, physical ↦ i32, cells, material[3], 0, mut product)
@@ -270,17 +294,20 @@ fn run() → void ⇥ string {
             scaled_square_into(r, actual_scale ↦ f32, mut squares)
             sum_into(squares, mut cell)
             let f64 actual ← actual_scale * read_scalar(cell).sqrt()
+
             if actual ≤ target {
                 relative ← actual / initial
                 converged ← true
                 break
             }
+
             kernels.precondition(r, diagonal, free, mut direction)
             multiply_into(r, direction, mut work)
             sum_into(work, mut cell)
             rz ← read_scalar(cell)
             continue
         }
+
         kernels.precondition(r, diagonal, free, mut z)
         multiply_into(r, z, mut work)
         sum_into(work, mut cell)
@@ -289,6 +316,7 @@ fn run() → void ⇥ string {
         kernels.direction(z, free, beta ↦ f32, mut direction)
         rz ← next_rz
     }
+
     if not converged {
         partial.partial_samples(scratch_domain, u, gradients, material[0], material[1], material[2], problem.nx, problem.ny, problem.nz, cells, 0, mut strain, mut stress)
         partial.partial_action(u, gradients, stress, problem.nx, problem.ny, problem.nz, physical ↦ i32, cells, material[3], 0, mut product)
@@ -301,6 +329,7 @@ fn run() → void ⇥ string {
         let f64 final_norm ← final_scale * read_scalar(cell).sqrt()
         throw "FEA013 iteration_limit relative_residual=§"(final_norm / initial)
     }
+
     # Stress recovery at centers (point 8) and the eight Gauss points, then
     # von Mises and per-sample energy from the same samples.
     partial.partial_samples(scratch_domain, u, gradients, material[0], material[1], material[2], problem.nx, problem.ny, problem.nz, cells, 1, mut strain, mut stress)
@@ -316,44 +345,55 @@ fn run() → void ⇥ string {
 # JIT host lowering yet.
 fn max_center_von_mises<size Q>(tensor<f32, [Q]> von_mises, int samples) → f64 {
     mut f64 maximum ← 0.0
+
     for range 0 ‥ samples let s {
         let f64 value ← von_mises[s] ↦ f64
+
         if s % 9 ≡ 8 and value ≻ maximum {
             maximum ← value
         }
     }
+
     return maximum
 }
 
 fn max_gauss_von_mises<size Q>(tensor<f32, [Q]> von_mises, int samples) → f64 {
     mut f64 maximum ← 0.0
+
     for range 0 ‥ samples let s {
         let f64 value ← von_mises[s] ↦ f64
+
         if s % 9 ≢ 8 and value ≻ maximum {
             maximum ← value
         }
     }
+
     return maximum
 }
 
 fn compliance_of<size P>(list<f64> force_values, tensor<f32, [P]> u, int physical) → f64 {
     mut f64 total ← 0.0
+
     for range 0 ‥ physical let dof {
         total ← total + force_values[dof] * (u[dof] ↦ f64)
     }
+
     return total
 }
 
 fn strain_energy_of<size P>(tensor<f32, [P]> u, tensor<f32, [P]> internal, int physical) → f64 {
     mut f64 total ← 0.0
+
     for range 0 ‥ physical let dof {
         total ← total + (u[dof] ↦ f64) * (internal[dof] ↦ f64)
     }
+
     return 0.5 * total
 }
 
 fn reaction_of<size P>(mesh.Mesh m, tensor<f32, [P]> internal, list<f64> force_values) → list<f64> {
     mut list<f64> reaction ← [0.0, 0.0, 0.0]
+
     for range 0 ‥ m.fixed.length() let node {
         if m.fixed[node] {
             for range 0 ‥ 3 let axis {
@@ -361,29 +401,35 @@ fn reaction_of<size P>(mesh.Mesh m, tensor<f32, [P]> internal, list<f64> force_v
             }
         }
     }
+
     return reaction
 }
 
 fn tip_mean_of<size P>(mesh.Mesh m, mesh.Problem p, tensor<f32, [P]> u) → f64 {
     mut f64 tip_z ← 0.0
     mut int count ← 0
+
     for range 0 ‥ m.fixed.length() let node {
         if node % (p.nx + 1) ≡ p.nx {
             tip_z ← tip_z + (u[3 * node + 2] ↦ f64)
             count ← count + 1
         }
     }
+
     return tip_z / (count ↦ f64)
 }
 
 fn displacement_max_of<size P>(tensor<f32, [P]> u, int physical) → f64 {
     mut f64 maximum ← 0.0
+
     for range 0 ‥ physical let dof {
         let f64 magnitude ← (u[dof] ↦ f64).abs()
+
         if magnitude ≻ maximum {
             maximum ← magnitude
         }
     }
+
     return maximum
 }
 
@@ -393,6 +439,7 @@ fn write_summary<size P, size Q>(mesh.Mesh m, mesh.Problem p, int physical, int 
             throw "FEA014 nonfinite_displacement"
         }
     }
+
     let list<f64> force_values ← m.force
     let list<f64> reaction ← reaction_of(m, internal, force_values)
     print "meta,§,§,§,§,§,§,§,§,§,§,§"(p.nx, p.ny, p.nz, p.lx, p.ly, p.lz, p.young, p.poisson, p.fx, p.fy, p.fz)

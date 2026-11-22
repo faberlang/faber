@@ -1,45 +1,45 @@
 # NA3: live core surfaces on one program. Zero @ unstable remains in
 # lib/norma (Q2 delete). @ future is caller posture, not a stub.
 
-import from "norma:text" text
+import from "norma:text"
 
-import from "norma:encoding" encoding
+import from "norma:encoding"
 
-import from "norma:csv" csv
+import from "norma:csv"
 
-import from "norma:json" json
+import from "norma:json"
 
-import from "norma:toml" toml
+import from "norma:toml"
 
-import from "norma:value" value
+import from "norma:value"
 
-import from "norma:crypto" crypto
+import from "norma:crypto"
 
-import from "norma:fs" fs
+import from "norma:fs"
 
-import from "norma:process" process
+import from "norma:process"
 
-import from "norma:time" time
+import from "norma:time"
 
-import from "norma:math" math
+import from "norma:math"
 
-import from "norma:random" random
+import from "norma:random"
 
-import from "norma:console" console
+import from "norma:console"
 
-import from "norma:http/client" client
+import from "norma:http/client"
 
-import from "norma:http/server" server
+import from "norma:http/server"
 
-import from "norma:http/chunked" chunked
+import from "norma:http/chunked"
 
-import from "norma:http/sse" sse
+import from "norma:http/sse"
 
-import from "norma:websocket" websocket
+import from "norma:websocket"
 
-import from "norma:net" net
+import from "norma:net"
 
-import from "norma:net/listener" listener
+import from "norma:net/listener"
 
 main {
     let list<string> parts ← text.split_n("a=b=c", "=", 2)
@@ -71,12 +71,14 @@ main {
     console.write_partial("")
     let list<b8> framed ← chunked.encode(|68|)
     mut list<b8> body ← |00|
+
     do {
         body ← chunked.decode(framed)
     }
     catch err {
         panic "na3: chunked.decode: §"(err)
     }
+
     assert body ≡ |68|
     let sse.Event event ← sse.Event { name = "ping", data = "one" }
     assert sse.stringify(event).length() ≻ 0

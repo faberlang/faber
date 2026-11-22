@@ -23,21 +23,21 @@
 # stays loopback HTTP/1.1.
 # Faber packages own request routing and response policy around the handle loop.
 
-import from "norma:http/headers" headers
+import from "norma:http/headers"
 # Alias cannot be `request`: a field type `request.Request` makes that
 # prefix a non-namespace (SEM005/SEM002). Same alias as http/server.fab
 # so PKG001 does not fire.
-import from "norma:http/request" httpreq
+import from "norma:http/request" let httpreq
 
-import from "norma:http/response" response
+import from "norma:http/response"
 
-import from "norma:http/chunked" chunked
+import from "norma:http/chunked"
 
-import from "norma:http/server" server
+import from "norma:http/server"
 
-import from "norma:http/client" client
+import from "norma:http/client"
 
-import from "norma:fault" fault
+import from "norma:fault"
 
 # =========================================================================
 # HTTP CLIENT

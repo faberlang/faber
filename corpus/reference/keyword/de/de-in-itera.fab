@@ -42,6 +42,7 @@ check_only = true
 main {
     # Iterate over tabula keys
     let map<string, string> persona ← { "nomen": "Marcus", "urbs": "Roma" }
+
     for ref persona let clavis {
         print clavis
     }
@@ -53,12 +54,14 @@ main {
 
     # Iterate over lista indices
     let list<int, size 3> numeri ← [10, 20, 30]
+
     for ref numeri let index {
         print "index: § valor: §"(index, numeri[index])
     }
 
     # With numerus-valued tabula
     let map<string, int> forma ← { "alpha": 1, "beta": 2 }
+
     for ref forma let k {
         print k
     }

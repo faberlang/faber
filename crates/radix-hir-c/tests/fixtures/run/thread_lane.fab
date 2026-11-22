@@ -8,7 +8,10 @@ locale = "en"
 
 main {
     let list<int> xs ← [1, 2, 3]
-    for from xs at [i] thread lane let v { }
+
+    for from xs at [i] thread lane let v {
+    }
+
     for from xs at [i] let v {
         print i, v
     }

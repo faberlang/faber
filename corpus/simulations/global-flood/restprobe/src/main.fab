@@ -58,12 +58,15 @@ kernel ridge_faces<size R, size C>(tensor<f64, [R, C]> bed, mut tensor<f64, [R, 
         let f64 my ← 0.25 + 0.5 * ((bn[[i, j]] + bed[[i, j]]) / 8000.0) * ((bn[[i, j]] + bed[[i, j]]) / 8000.0)
         mut f64 ox ← mx
         mut f64 oy ← my
+
         if sxl ≥ 0.0 {
             ox ← 0.0
         }
+
         if syl ≥ 0.0 {
             oy ← 0.0
         }
+
         open_x[[i, j]] ← ox
         open_y[[i, j]] ← oy
     }
@@ -81,8 +84,10 @@ kernel copy_plane<size R, size C>(tensor<f64, [R, C]> src, mut tensor<f64, [R, C
 @ public
 kernel vel_mag<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> h, tensor<f64, [R, C]> qx, tensor<f64, [R, C]> qy, tensor<f64, [R, C]> qz, mut tensor<f64, [R, C]> out) → void {
     let f64 h_dry ← prm[params.PRM_H_DRY]
+
     for from out at [i, j] thread lane let old {
         let f64 hv ← h[[i, j]]
+
         if hv ≥ h_dry {
             out[[i, j]] ← (qx[[i, j]] * qx[[i, j]] + qy[[i, j]] * qy[[i, j]] + qz[[i, j]] * qz[[i, j]]).sqrt() / hv
         }
@@ -104,9 +109,11 @@ kernel depth_drift<size R, size C>(tensor<f64, [R, C]> h, tensor<f64, [R, C]> h_
 # forces while keeping every other slot); flip_on = 1 keeps the profile.
 fn prm_block(int flip_on) → tensor<f64, [32]> {
     mut list<f64> block ← params.parameter_block(params.CORPUS_N, params.flip_profile(params.FLIP_DURATION_HOURS))
+
     if flip_on ≡ 0 {
         block[params.PRM_FLIP_K ↦ int] ← 0.0
     }
+
     return block ↦ tensor<f64, [32]> ⊥ tensor<f64, [32]> {}
 }
 
@@ -225,10 +232,13 @@ main {
 
     mut list<f64> aq ← []
     aq.append(params.AQUA_DEPTH ↦ f64)
+
     for range 1 ‥ 8 let k {
         aq.append(0.0)
     }
+
     let tensor<f64, [8]> aqr ← aq ↦ tensor<f64, [8]> ⊥ tensor<f64, [8]> {}
+
     do device {
         sphere.cell_geometry(setup_prm, mut nx, mut ny, mut nz, mut area, mut inv_ds)
         sphere.face_geometry(setup_prm, mut xn_x, mut xn_y, mut xn_z, mut x_len, mut yn_x, mut yn_y, mut yn_z, mut y_len)
@@ -247,13 +257,17 @@ main {
     for range 0 ‥ 3 let phase {
         let tensor<f64, [32]> prm ← phase ≡ 1 ✓ prm_block(1) ✗ prm_block(0)
         mut list<f64> clock_list ← []
+
         for range 0 ‥ params.CLOCK_SIZE let k {
             clock_list.append(0.0)
         }
+
         if phase ≡ 2 {
             clock_list[params.CLK_THETA ↦ int] ← 0.9032
         }
+
         clock ← clock_list ↦ tensor<f64, [32]>
+
         do device {
             if phase ≡ 1 {
                 terrain.aquaplanet(prm, aqr, mut bed_raw, mut sill_x, mut open_x, mut sill_y, mut open_y)
@@ -264,6 +278,7 @@ main {
                 terrain.fill_ghosts(src_row, src_col, bed_raw, mut bed)
                 ridge_faces(bed, mut sill_x, mut open_x, mut sill_y, mut open_y)
             }
+
             if phase ≡ 2 {
                 # The frozen mid-flip bulge: pin theta (the flip is off, so
                 # it stays), run the clock once, and move the working bed
@@ -287,6 +302,7 @@ main {
                 kernels.potential(prm, clock, src_row, src_col, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, ha, bed_static, sill_static_x, sill_static_y, nx, ny, nz, mut bed, mut sill_x, mut sill_y)
                 kernels.init_state(prm, bed, mut ha, mut hax, mut hay, mut haz)
             }
+
             if phase ≡ 0 {
                 # The ghost-fill ruling: with the flip off the loop never
                 # refreshes the potential, so the ghost beds must be
@@ -304,6 +320,7 @@ main {
                 kernels.potential(prm, clock, src_row, src_col, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, ha, bed_static, sill_static_x, sill_static_y, nx, ny, nz, mut bed, mut sill_x, mut sill_y)
                 kernels.init_state(prm, bed, mut ha, mut hax, mut hay, mut haz)
             }
+
             kernels.init_state(prm, bed, mut ha, mut hax, mut hay, mut haz)
             terrain.fill_ghosts(src_row, src_col, ha, mut h_ref)
             kernels.cell_rate(prm, h_ref, hax, hay, haz, inv_ds, mut scratch)
@@ -313,6 +330,7 @@ main {
             print "restprobe,fail,init"
             process.exit_process(1)
         }
+
         do device {
             copy_plane(h_ref, mut ha)
         }
@@ -320,7 +338,9 @@ main {
             print "restprobe,fail,copy"
             process.exit_process(1)
         }
+
         mut f64 mass_before ← 0.0
+
         if phase ≡ 1 {
             do device {
                 kernels.product(h_ref, area, mut scratch)
@@ -330,8 +350,10 @@ main {
                 print "restprobe,fail,mass0"
                 process.exit_process(1)
             }
+
             mass_before ← stats.flatten()[params.ST_MASS ↦ int]
         }
+
         for range 0 ‥ STEPS let step {
         do device {
             kernels.advance(prm, mut clock)
@@ -360,6 +382,7 @@ main {
             process.exit_process(1)
         }
         }
+
         if phase ≢ 1 {
             do device {
                 vel_mag(prm, ha, hax, hay, haz, mut scratch)
@@ -369,6 +392,7 @@ main {
                 print "restprobe,fail,measure"
                 process.exit_process(1)
             }
+
             do device {
                 kernels.wave_speed(scratch, mut readout)
                 kernels.wave_speed(h_ref2, mut readout2)
@@ -377,6 +401,7 @@ main {
                 print "restprobe,fail,drift"
                 process.exit_process(1)
             }
+
             print "rest,steps,§"(STEPS)
             print "rest,max-vel-mps,§"(readout.flatten()[params.CLK_RATE ↦ int])
             print "rest,max-h-drift-m,§"(readout2.flatten()[params.CLK_RATE ↦ int])
@@ -390,6 +415,7 @@ main {
                 print "restprobe,fail,mass1"
                 process.exit_process(1)
             }
+
             let f64 mass_after ← stats.flatten()[params.ST_MASS ↦ int]
             print "moving,steps,§"(STEPS)
             print "moving,mass-before,§"(mass_before)

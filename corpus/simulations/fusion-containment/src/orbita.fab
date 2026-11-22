@@ -26,6 +26,7 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
         varia f32 vx ← initia[[p, 3]]
         varia f32 vy ← initia[[p, 4]]
         varia f32 vz ← initia[[p, 5]]
+
         si recenter ≡ 1 {
             # initia contains physical v(0); rotate backward by half the
             # Boris angle so the stored velocity is the staggered v(-dt/2).
@@ -42,6 +43,7 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
             sit f32 bx0 ← br0 * x / r0 - bp0 * y / r0
             sit f32 by0 ← br0 * y / r0 + bp0 * x / r0
             sit f32 bmag0 ← (bx0 * bx0 + by0 * by0 + bz0 * bz0).radix()
+
             si bmag0 ≻ 0.0 {
                 sit f32 h0 ← delta_t * bmag0 * 0.5
                 sit f32 th0 ← h0 / ((1.0 + h0 * h0).radix() + 1.0)
@@ -57,9 +59,11 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
                 vz ← vz + (ax0 * ty0 - ay0 * tx0) * ss0
             }
         }
+
         sit f32 vis_initia ← vx * vx + vy * vy + vz * vz
         varia i32 gradus ← 0
         varia f32 murus ← 0.0
+
         dum gradus ≺ summa_graduum et murus ≤ 0.0 {
             sit f32 r ← (x * x + y * y).radix()
             sit f32 qr ← ((r - 2.0) * 16.0).maximus(0.0).minimus(32.0)
@@ -89,6 +93,7 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
             z ← z + vz * delta_t
             gradus ← gradus + 1
             sit f32 radius ← (x * x + y * y).radix()
+
             si (radius - 3.0) * (radius - 3.0) + z * z ≥ 1.0 {
                 si z ≥ 0.0 {
                     murus ← radius ≥ 3.0 ✓ 1.0 ✗ 2.0
@@ -98,6 +103,7 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
                 }
             }
         }
+
         muri[[p]] ← murus
         gradus_ultimi[[p]] ← gradus ↦ f32
         loca_x[[p]] ← x

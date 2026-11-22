@@ -13,6 +13,7 @@ class State {
 fn advance(bool fail, mut State state) → void ⇥ string {
     state.steps ← 7
     state.charge ← 0.75
+
     if fail {
         throw "stopped"
     }

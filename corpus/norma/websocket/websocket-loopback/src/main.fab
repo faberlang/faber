@@ -10,9 +10,9 @@ locale = "en"
 # tcp-loopback proof relies on. No async task, no second process, no fixed
 # port.
 
-import from "norma:http/server" server
+import from "norma:http/server"
 
-import from "norma:websocket" websocket
+import from "norma:websocket"
 
 main {
     let server.Listener listener ← server.bind(0)

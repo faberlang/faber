@@ -55,11 +55,13 @@ async_main {
     let client.Receive got_stream ← client.finish_pending(second)
     mut string text ← ""
     mut bool done ← false
+
     while not done {
         let client.Chunk piece ← http.receive(got_stream)
         text ← text + piece.text
         done ← piece.done
     }
+
     assert text ≡ "chunk-one"
 
     # Pure facade constructors and re-exports.
@@ -76,8 +78,10 @@ async_main {
 
     # keep_alive follows the Connection header.
     mut headers.Headers closing ← http.empty_headers()
+
     if closing.append("Connection", "close") {
     }
+
     assert http.keep_alive(none)
     assert not http.keep_alive(closing)
 
@@ -89,12 +93,14 @@ async_main {
     assert server_listener.port() ≻ 0
     server_listener.stop()
     mut bool tls_refused ← false
+
     do {
         http.bind_tls(0, "/nonexistent/cert.pem", "/nonexistent/key.pem")
     }
     catch err {
         tls_refused ← true
     }
+
     assert tls_refused
 
     # session: a reusable client handle.
@@ -107,15 +113,24 @@ async_main {
     let void stopped ↤ call 'http:stop' (gone)
     let string dead ← "http://127.0.0.1:§/"(dead_port)
     mut int refusals ← 0
+
     do { await_const response.Response r1 ← http.get(dead) } catch err { if refused(err) { refusals ← refusals + 1 } }
+
     do { await_const response.Response r2 ← http.post(dead, "b") } catch err { if refused(err) { refusals ← refusals + 1 } }
+
     do { await_const response.Response r3 ← http.put(dead, "b") } catch err { if refused(err) { refusals ← refusals + 1 } }
+
     do { await_const response.Response r4 ← http.delete(dead) } catch err { if refused(err) { refusals ← refusals + 1 } }
+
     do { await_const response.Response r5 ← http.patch(dead, "b") } catch err { if refused(err) { refusals ← refusals + 1 } }
+
     mut map<string, string> pairs ← {}
     pairs.put("x-verb", "pairs")
+
     do { await_const response.Response r6 ← http.send_request("OPTIONS", dead, pairs, "") } catch err { if refused(err) { refusals ← refusals + 1 } }
+
     do { http.open_request("GET", dead, none, "") } catch err { if refused(err) { refusals ← refusals + 1 } }
+
     assert refusals ≡ 7
 
     print "http-facade-ok"

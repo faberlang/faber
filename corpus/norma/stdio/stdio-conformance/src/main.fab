@@ -5,7 +5,7 @@ locale = "en"
 # N3 stdio leaf: TTY probes plus a write. Output must match under
 # `faber run` and a `faber build` Rust binary.
 
-import from "norma:console" console
+import from "norma:console"
 
 main {
     let bool out ← console.stdout_is_tty()

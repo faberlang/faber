@@ -36,11 +36,14 @@ locale = "en"
 
 main {
     mut int counter ← 0
+
     do {
         counter ← counter + 1
         print "Iteration §"(counter)
     } while counter ≺ 3
+
     mut int attempts ← 0
+
     do {
         attempts ← attempts + 1
         print "Attempt §"(attempts)

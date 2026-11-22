@@ -38,8 +38,10 @@ fn at_after_drain(mut list<int> xs, int i) → int {
         while xs.length() ≻ 0 {
             xs.remove_last()
         }
+
         return xs[i]
     }
+
     return 0
 }
 

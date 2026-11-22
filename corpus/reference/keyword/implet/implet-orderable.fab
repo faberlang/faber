@@ -43,7 +43,7 @@ locale = "en"
 #   verum
 #   larger tuple: c
 
-import from "norma:order" const Orderable
+import from "norma:order" let { Orderable }
 
 class Person implements Orderable<Person> {
     mut string label = ""
@@ -56,6 +56,7 @@ class Person implements Orderable<Person> {
 
 fn larger<T implements Orderable<T>>(T a, T b) → T {
     if a.compare(b) ≻ 0 then return a
+
     return b
 }
 

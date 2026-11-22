@@ -5,8 +5,6 @@ kind = "concept"
 category = "kernel"
 canonical = false
 summary = "a kernel writes its result back to the caller through a mut tensor output parameter, which the TypeScript emitter emits rather than refuses."
-+++ text stdout
-2048.0
 
 +++ faber
 @ kernel
@@ -29,11 +27,16 @@ main {
     const size N = 1024
     mut tensor<f32, [size N]> a ← tf32[size N] {}
     mut tensor<f32, [size N]> b ← tf32[size N] {}
+
     for range 0 ‥ 20 let t {
         step(a, mut b)
         step(b, mut a)
     }
+
     mut tensor<f32, [1]> out ← tf32[1] {}
     total(a, mut out)
     print out[[0]]
 }
+
++++ text stdout
+2048.0

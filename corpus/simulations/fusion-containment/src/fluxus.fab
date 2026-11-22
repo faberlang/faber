@@ -3,8 +3,10 @@
 @ publica
 functio tabula<magnitudo G>(varia tensor<f32, [G, G, 4]> data) → vacuum {
     sit f64 h ← 2.0 / ((G - 1) ↦ f64)
+
     itera ab 0 ‥ G sit i {
         sit f64 r ← 2.0 + (i ↦ f64) * h
+
         itera ab 0 ‥ G sit j {
             sit f64 z ← -1.0 + (j ↦ f64) * h
             sit f64 d ← r * r - 9.0
@@ -34,9 +36,11 @@ functio derivata(f32 p0, f32 p1, f32 m0, f32 m1, f32 t) → f32 {
 @ nucleum
 functio cella(f32 q, i64 ultima) → i64 {
     varia i64 i ← 0
+
     dum i ≺ ultima et ((i + 1) ↦ f32) ≤ q {
         i ← i + 1
     }
+
     redde i.maximus(0).minimus(9223372036854775807)
 }
 
@@ -46,6 +50,7 @@ functio cella(f32 q, i64 ultima) → i64 {
 @ nucleum
 functio pars<magnitudo G>(tensor<f32, [G, G, 4]> data, f32 r, f32 z, i32 component) → f32 {
     si component ≡ 1 ergo redde 3.0 / r
+
     sit i64 ultima ← G - 2
     sit f32 scala ← ((G - 1) ↦ f32) * 0.5
     sit f32 h ← 1.0 / scala
@@ -57,6 +62,7 @@ functio pars<magnitudo G>(tensor<f32, [G, G, 4]> data, f32 r, f32 z, i32 compone
     sit i64 jp ← (j + 1).maximus(0).minimus(G - 1)
     sit f32 u ← qr - (i ↦ f32)
     sit f32 w ← qz - (j ↦ f32)
+
     si component ≡ 0 {
         sit f32 a ← derivata(data[[i, j, 0]], data[[i, jp, 0]], h * data[[i, j, 2]], h * data[[i, jp, 2]], w)
         sit f32 b ← derivata(data[[ip, j, 0]], data[[ip, jp, 0]], h * data[[ip, j, 2]], h * data[[ip, jp, 2]], w)
@@ -64,6 +70,7 @@ functio pars<magnitudo G>(tensor<f32, [G, G, 4]> data, f32 r, f32 z, i32 compone
         sit f32 d ← derivata(data[[ip, j, 1]], data[[ip, jp, 1]], h * data[[ip, j, 3]], h * data[[ip, jp, 3]], w)
         redde -hermite(a, b, h * c, h * d, u) * scala / r
     }
+
     sit f32 a ← hermite(data[[i, j, 0]], data[[i, jp, 0]], h * data[[i, j, 2]], h * data[[i, jp, 2]], w)
     sit f32 b ← hermite(data[[ip, j, 0]], data[[ip, jp, 0]], h * data[[ip, j, 2]], h * data[[ip, jp, 2]], w)
     sit f32 c ← hermite(data[[i, j, 1]], data[[i, jp, 1]], h * data[[i, j, 3]], h * data[[i, jp, 3]], w)
@@ -82,6 +89,7 @@ functio integra<magnitudo N, magnitudo G>(tensor<f32, [N]> semina, tensor<f32, [
         varia f32 vx ← initia[[p, 3]]
         varia f32 vy ← initia[[p, 4]]
         varia f32 vz ← initia[[p, 5]]
+
         {
             # initia contains physical v(0); rotate backward by half the
             # Boris angle so the stored velocity is the staggered v(-dt/2).
@@ -92,6 +100,7 @@ functio integra<magnitudo N, magnitudo G>(tensor<f32, [N]> semina, tensor<f32, [
             sit f32 bx0 ← br0 * x / r0 - bp0 * y / r0
             sit f32 by0 ← br0 * y / r0 + bp0 * x / r0
             sit f32 bmag0 ← (bx0 * bx0 + by0 * by0 + bz0 * bz0).radix()
+
             si bmag0 ≻ 0.0 {
                 sit f32 h0 ← delta_t * bmag0 * 0.5
                 sit f32 th0 ← h0 / ((1.0 + h0 * h0).radix() + 1.0)
@@ -107,10 +116,12 @@ functio integra<magnitudo N, magnitudo G>(tensor<f32, [N]> semina, tensor<f32, [
                 vz ← vz + (ax0 * ty0 - ay0 * tx0) * ss0
             }
         }
+
         sit f32 vis_initia ← vx * vx + vy * vy + vz * vz
         varia i32 gradus ← 0
         varia f32 murus ← 0.0
         varia f32 tempus_ictus ← -1.0
+
         dum gradus ≺ summa_graduum et murus ≤ 0.0 {
             sit f32 r ← (x * x + y * y).radix()
             sit f32 br ← pars(tabula, r, z, 0)
@@ -137,6 +148,7 @@ functio integra<magnitudo N, magnitudo G>(tensor<f32, [N]> semina, tensor<f32, [
             z ← z + vz * delta_t
             gradus ← gradus + 1
             sit f32 radius ← (x * x + y * y).radix()
+
             si (radius - 3.0) * (radius - 3.0) + z * z ≥ 1.0 {
                 # Find the wall point along this step's straight drift segment.
                 # Endpoint bracketing is timestep-limited; grazing re-entry is
@@ -144,26 +156,31 @@ functio integra<magnitudo N, magnitudo G>(tensor<f32, [N]> semina, tensor<f32, [
                 varia f32 inferior ← 0.0
                 varia f32 superior ← 1.0
                 varia i32 iteratio ← 0
+
                 dum iteratio ≺ 24 {
                     sit f32 medium ← (inferior + superior) * 0.5
                     sit f32 mx ← vetus_x + medium * (x - vetus_x)
                     sit f32 my ← vetus_y + medium * (y - vetus_y)
                     sit f32 mz ← vetus_z + medium * (z - vetus_z)
                     sit f32 mr ← (mx * mx + my * my).radix()
+
                     si (mr - 3.0) * (mr - 3.0) + mz * mz ≥ 1.0 {
                         superior ← medium
                     }
                     secus {
                         inferior ← medium
                     }
+
                     iteratio ← iteratio + 1
                 }
+
                 sit f32 fractio ← (inferior + superior) * 0.5
                 x ← vetus_x + fractio * (x - vetus_x)
                 y ← vetus_y + fractio * (y - vetus_y)
                 z ← vetus_z + fractio * (z - vetus_z)
                 tempus_ictus ← ((gradus - 1) ↦ f32) * delta_t + fractio * delta_t
                 sit f32 radius_ictus ← (x * x + y * y).radix()
+
                 si z ≥ 0.0 {
                     murus ← radius_ictus ≥ 3.0 ✓ 1.0 ✗ 2.0
                 }
@@ -172,6 +189,7 @@ functio integra<magnitudo N, magnitudo G>(tensor<f32, [N]> semina, tensor<f32, [
                 }
             }
         }
+
         tempora_ictuum[[p]] ← tempus_ictus
         muri[[p]] ← murus
         gradus_ultimi[[p]] ← gradus ↦ f32

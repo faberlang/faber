@@ -33,7 +33,7 @@ locale = "en"
 # See also: ↦, json
 # =============================================================================
 
-import from "norma:json" json
+import from "norma:json"
 
 @ json
 class Leaf {
@@ -56,9 +56,11 @@ fn attempt(string label, string wire) → void {
         let json doc ← json.parse(wire)
         let Config cfg ← doc ↦ Config
         mut string note ← "absent"
+
         if cfg.note not is none {
             note ← "present"
         }
+
         print "ok,§,§,§,§,§,§,§,§,§"(label, cfg.name, cfg.gamma, cfg.cells, note, cfg.leaf.ratio, cfg.leaves[0].ratio, cfg.index["k"].ratio, cfg.leaves[1].ratio)
     }
     catch err {

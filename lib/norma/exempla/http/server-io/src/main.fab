@@ -12,22 +12,25 @@
 #   port = listen port (default 18766)
 #   n    = frame count (default 8)
 
-import from "norma:http/server" server
+import from "norma:http/server"
 
-import from "norma:http/sse" sse
+import from "norma:http/sse"
 
-import from "norma:http/headers" headers
+import from "norma:http/headers"
 
-import from "norma:http/request" httpreq
+import from "norma:http/request" let httpreq
 
-import from "norma:process" process
+import from "norma:process"
 
 fn arg_at(int index, string fallback) → string {
     let list<string> args ← process.argv()
+
     if args.length() ≻ index {
         let string ∪ none item ← args.get(index)
+
         if item not is none then return item ↦ string
     }
+
     return fallback
 }
 
@@ -35,10 +38,12 @@ fn arg_at(int index, string fallback) → string {
 fn stall_frame() → list<b8> {
     mut string block ← "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
     mut int i ← 0
+
     while i ≺ 10 {
         block ← block + block
         i ← i + 1
     }
+
     return block ↦ list<b8>
 }
 
@@ -57,11 +62,13 @@ main {
     let headers.Headers head ← req.headers
     let bool persist ← server.keep_alive(head)
     let server.Stream stream ← server.open_sse(incoming)
+
     if mode ≡ "stall" {
         let list<b8> frame ← stall_frame()
         print "frame-bytes"
         print frame.length()
         mut int i ← 0
+
         while i ≺ n {
             print "write-start"
             print i
@@ -73,6 +80,7 @@ main {
     }
     else {
         mut int i ← 0
+
         while i ≺ n {
             print "write-start"
             print i
@@ -83,6 +91,7 @@ main {
             i ← i + 1
         }
     }
+
     server.finish_stream(stream, persist)
     server.stop(listener.handle)
     print "done"

@@ -45,12 +45,14 @@ main {
     print window(s, 0 - 1, 3)
     print window(s, 4, 2)
     print window(s, 6, 7)
+
     do {
         print s.slice(2, far)
     }
     catch err {
         print "end past the length reported"
     }
+
     do {
         print s.slice(far, far + 1)
     }

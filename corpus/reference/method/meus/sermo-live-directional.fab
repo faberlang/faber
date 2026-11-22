@@ -38,9 +38,11 @@ main {
     m.sink("ping")
     let status outbound ← m.finish()
     let recv<string> t ← s.recv<string>()
+
     for from t.cursor() let frame {
         assert frame.data ≡ "salve"
     }
+
     let status inbound ← t.finish()
     let channel s2 ← call 'runtime:echo' ("salve")
     let recv<string> t2 ← s2.recv<string>()

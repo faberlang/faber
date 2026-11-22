@@ -8,11 +8,11 @@
 #
 #   faber run corpus/simulations/global-flood/potflip [--device cpu|reference]
 
-import from "§gf/params" params
+import from "§gf/params"
 
-import from "§gf/sphere" sphere
+import from "§gf/sphere"
 
-import from "§gf/kernels" kernels
+import from "§gf/kernels"
 
 main {
     let int n ← 16
@@ -53,6 +53,7 @@ main {
     # cover the 24 h.
     mut f64 now ← 0.0
     mut int rounds ← 0
+
     while now ≺ 90000.0 and rounds ≺ 4000 {
         do device {
             kernels.advance(prm, mut clock)
@@ -61,18 +62,22 @@ main {
         catch err {
             print "potflip,fail"
         }
+
         now ← clock.flatten()[params.CLK_T ↦ int]
         rounds ← rounds + 1
     }
+
     do device {
         kernels.potential(prm, clock, src_row, src_col, kind, dr_r0, dr_r1, dr_c0, dr_c1, wtx, wty, bed_static, bed_static, sill_static_x, sill_static_y, nx, ny, nz, mut bed, mut sill_x, mut sill_y)
     }
     catch err {
         print "potflip,fail,potential"
     }
+
     let list<f64> ckl ← clock.flatten()
     print "potflip,theta,§,rate,§,t,§"(ckl[params.CLK_THETA ↦ int], ckl[params.CLK_THETA_RATE ↦ int], ckl[params.CLK_T ↦ int])
     let list<f64> bf ← bed.flatten()
+
     # Sample cells across three panels and latitudes.
     for range 0 ‥ 6 let k {
         let int r ← 4 * p + 3 + 2 * k

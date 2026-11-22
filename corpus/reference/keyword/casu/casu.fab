@@ -42,6 +42,7 @@ locale = "en"
 
 main {
     let _ code ← 200
+
     switch code {
         case 200 {
             print "ok"

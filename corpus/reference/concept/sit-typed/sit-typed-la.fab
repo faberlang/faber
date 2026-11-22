@@ -22,12 +22,14 @@ functio scala(numerus basis) → numerus {
 
 functio elige(bivalens lata) → numerus {
     sit numerus electum
+
     si lata {
         electum ← LIMES
     }
     secus {
         electum ← 1
     }
+
     redde electum
 }
 

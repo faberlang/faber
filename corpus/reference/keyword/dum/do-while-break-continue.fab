@@ -28,16 +28,21 @@ locale = "en"
 
 main {
     mut int i ← 0
+
     do {
         i ← i + 1
+
         if i ≡ 2 {
             continue
         }
+
         if i ≡ 5 {
             break
         }
+
         print i
     } while i ≺ 10
+
     print "end §"(i)
 }
 

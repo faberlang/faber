@@ -38,7 +38,7 @@ locale = "en"
 # EXPECTED OUTPUT:
 #   imported-constant.expected (10)
 
-import from "./constantia" constantia
+import from "./constantia"
 
 const int D = constantia.BASE * 2
 

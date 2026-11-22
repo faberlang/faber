@@ -39,6 +39,7 @@ locale = "en"
 main {
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
     mut tf32[2, 2, 2] cube ← flat ↦ tensor<f32, [2, 2, 2]>
+
     for from cube at [i, j, k] let cell {
         print i, j, k, cell
     }

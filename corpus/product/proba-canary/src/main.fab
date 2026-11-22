@@ -18,6 +18,7 @@ fn double(int n) → int {
 @ public
 fn clamp_low(int n, int floor) → int {
     if n ≺ floor then return floor
+
     return n
 }
 

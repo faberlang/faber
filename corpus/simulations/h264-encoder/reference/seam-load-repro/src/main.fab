@@ -3,7 +3,7 @@
 # conversation function) but never calls it. On the MIR runner this package
 # fails at module load if the runner refuses to instantiate the unresolved
 # generic `recv<list<int>>` in the never-executed function.
-import from "§h264/encode" encode
+import from "§h264/encode"
 
 main {
     print "seam-load-repro loaded"

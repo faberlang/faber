@@ -17,13 +17,13 @@ stderr_contains = "numerus overflow"
 +++ faber
 main {
     let int max ← 9223372036854775807
-    let wrapping<u8> wrapped ← (reduce via sum from 0 ‥ 2 let i {
+    let wrapping<u8> wrapped ← reduce via sum from 0 ‥ 2 let i {
         return max
-    }) ↦ wrapping<u8>
+    } ↦ wrapping<u8>
     print wrapped
-    let wrapping<u8> overflow ← (reduce via sum from 0 ‥ 3 let i {
+    let wrapping<u8> overflow ← reduce via sum from 0 ‥ 3 let i {
         return max
-    }) ↦ wrapping<u8>
+    } ↦ wrapping<u8>
     print overflow
 }
 

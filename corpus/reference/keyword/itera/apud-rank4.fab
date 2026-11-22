@@ -40,6 +40,7 @@ locale = "en"
 main {
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0]
     let tf32[2, 2, 2, 2] hypercube ← flat ↦ tensor<f32, [2, 2, 2, 2]>
+
     for from hypercube at [i, j, k, l] let cell {
         print i, j, k, l, cell
     }

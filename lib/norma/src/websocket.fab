@@ -4,7 +4,7 @@
 # Leaves: websocket:connect, websocket:connect_open, websocket:connect_finish,
 # websocket:accept, websocket:send, websocket:receive, websocket:close.
 
-import from "norma:fault" fault
+import from "norma:fault"
 
 # Boundary row: a leaf failure crosses as the `{kind, path}` record and this
 # `@ conversion` row turns it into the typed `IoFault` at the `⇥` edge.
@@ -72,10 +72,13 @@ fn send_text(Socket socket, string text) → void ⇥ fault.IoFault {
 @ public
 fn receive_text(Socket socket) → string ∪ none ⇥ fault.IoFault {
     let value raw ← call 'websocket:receive' ([socket.id ↦ value]) ↦ value
+
     do {
         let map<string, value> fields ↤ raw
         let bool done ← fields["done"] ↦ bool ⊥ false
+
         if done then return null
+
         return fields["text"] ↦ string
     }
     catch err {

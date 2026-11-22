@@ -21,6 +21,7 @@ stderr_contains = "unproved_call_effect"
 # from a plain loop after the thread loop to keep output on the host.
 main {
     let tensor<i32, [4]> values ← [1, 2, 3, 4] ↦ tensor<i32, [4]>
+
     for from values at [i] thread lane let x {
         print x
     }

@@ -38,7 +38,6 @@ interface B {
 }
 
 class C implements A, B {
-
     fn a() → int {
         return 1
     }

@@ -39,7 +39,9 @@ locale = "en"
 
 fn clamp(int x) → int {
     if x ≺ 0 then return 0
+
     if x ≻ 100 then return 100
+
     return x
 }
 
@@ -47,6 +49,7 @@ fn inveni(list<int> res, int quaesitum) → int ∪ none {
     for from res let item {
         if item ≡ quaesitum then return item
     }
+
     return null
 }
 

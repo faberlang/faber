@@ -3,17 +3,19 @@
 # Ordinary Faber. Renders a codec-neutral value tree as TOML text.
 # Nested maps become [tables]; lists of maps become [[array of tables]].
 
-import from "norma:text" text
+import from "norma:text"
 
 @ public
 fn stringify(value document) → string ⇥ string {
     if document is none {
         throw "norma:toml.stringify: TOML has no null"
     }
+
     if document is map<string, value> {
         let map<string, value> fields ↤ document ⊥ empty
         return encode_document(document)
     }
+
     throw "norma:toml.stringify: document must be a table"
 }
 
@@ -37,8 +39,10 @@ fn quote(string s) → string {
     let int s_size ← s.length()
     mut string out ← «"»
     mut int i ← 0
+
     while i ≺ s_size {
         let string c ← s.slice(i, i + 1) ⊥ ""
+
         if c ≡ «"» {
             out ← out + «\\"»
         }
@@ -57,58 +61,77 @@ fn quote(string s) → string {
         else {
             out ← out + c
         }
+
         i ← i + 1
     }
+
     return out + «"»
 }
 
 fn is_bare_key(string key) → bool {
     let int key_size ← key.length()
+
     if key_size ≡ 0 then return false
+
     mut int i ← 0
+
     while i ≺ key_size {
         let string c ← key.slice(i, i + 1) ⊥ ""
+
         if not "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-".contains(c) then return false
+
         i ← i + 1
     }
+
     return true
 }
 
 fn emit_key(string key) → string {
     if is_bare_key(key) then return key
+
     return quote(key)
 }
 
 fn encode_scalar(value node) → string ⇥ string {
     if node is bool {
         if as_bool(node) then return "true"
+
         return "false"
     }
+
     if node is string then return quote(as_text(node))
+
     if node is int then return as_integer(node) ↦ string
+
     if node is float then return as_float(node) ↦ string
+
     if node is instant {
         let string wire ↤ node ⊥ ""
         return wire
     }
+
     if node is none {
         throw "norma:toml.stringify: TOML has no null"
     }
+
     do {
         let inf big ↤ node
         return big ↦ string
     }
     catch err {
     }
+
     throw "norma:toml.stringify: unsupported scalar"
 }
 
 fn encode_array(list<value> items) → string ⇥ string {
     mut list<string> encoded ← empty
+
     for from items let item {
         if item is map<string, value> {
             throw "norma:toml.stringify: table arrays must be top-level [[tables]]"
         }
+
         if item is list<value> {
             let list<value> nested ↤ item ⊥ empty
             encoded.append(encode_array(nested))
@@ -117,6 +140,7 @@ fn encode_array(list<value> items) → string ⇥ string {
             encoded.append(encode_scalar(item))
         }
     }
+
     return text.join(["[", text.join(encoded, ", "), "]"], "")
 }
 
@@ -124,6 +148,7 @@ fn is_table_array(list<value> items) → bool {
     for from items let item {
         if not (item is map<string, value>) then return false
     }
+
     return true
 }
 
@@ -132,16 +157,20 @@ fn encode_value(value node) → string ⇥ string {
         let list<value> items ↤ node ⊥ empty
         return encode_array(items)
     }
+
     if node is map<string, value> {
         let map<string, value> table ↤ node ⊥ empty
         mut list<string> keys ← table.keys()
         keys.sort()
         mut list<string> pairs ← empty
+
         for from keys let key {
             pairs.append(text.join([emit_key(key), " = ", encode_value(table[key])], ""))
         }
+
         return text.join(["{ ", text.join(pairs, ", "), " }"], "")
     }
+
     return encode_scalar(node)
 }
 
@@ -149,9 +178,11 @@ fn encode_members(map<string, value> fields) → string ⇥ string {
     mut list<string> keys ← fields.keys()
     keys.sort()
     mut list<string> members ← empty
+
     for from keys let key {
         members.append(text.join([emit_key(key), " = ", encode_value(fields[key])], ""))
     }
+
     return text.join(members, "\n") + "\n"
 }
 
@@ -161,14 +192,17 @@ fn encode_document(value document) → string ⇥ string {
     keys.sort()
     mut list<string> members ← empty
     mut list<string> tables ← empty
+
     for from keys let key {
         let value item ↤ fields[key]
+
         if item is map<string, value> {
             let map<string, value> inner ↤ item ⊥ empty
             tables.append(text.join(["[", emit_key(key), "]\n", encode_members(inner), "\n"], ""))
         }
         elif item is list<value> {
             let list<value> items ↤ item ⊥ empty
+
             if is_table_array(items) {
                 for from items let entry {
                     let map<string, value> inner ↤ entry ⊥ empty
@@ -183,5 +217,6 @@ fn encode_document(value document) → string ⇥ string {
             members.append(text.join([emit_key(key), " = ", encode_value(item)], ""))
         }
     }
+
     return text.join(members, "\n") + "\n" + text.join(tables, "")
 }

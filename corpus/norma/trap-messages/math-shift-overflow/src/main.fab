@@ -6,7 +6,7 @@ exit = 70
 stderr_contains = "error: numerus overflow"
 
 +++ faber
-import from "norma:math" math
+import from "norma:math"
 
 main {
     print math.shift_left(1, 64)

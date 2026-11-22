@@ -2,9 +2,9 @@
 # [1, 1] chooses [0, 1], the first wet donor, while its own RHS values differ.
 # The selected donor's updated depth and momentum must be copied to the ghost.
 
-import from "§gf/params" params
+import from "§gf/params"
 
-import from "§gf/kernels" kernels
+import from "§gf/kernels"
 
 main {
     mut tensor<f64, [32]> prm ← tensor<f64, [32]> {}

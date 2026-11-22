@@ -35,6 +35,7 @@ main {
     # http:get against the stopped port faults with ConnectionRefused.
     let string url ← "http://127.0.0.1:§/"(port)
     mut bool refused ← false
+
     do {
         client.get(url)
         assert false panic "http:get against a stopped port succeeded"
@@ -50,6 +51,7 @@ main {
             }
         }
     }
+
     assert refused
 
     print "http-client-only-ok"

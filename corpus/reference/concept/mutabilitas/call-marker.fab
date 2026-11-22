@@ -40,7 +40,6 @@ fn make() → list<int> {
 }
 
 class Sink {
-
     fn run(mut list<int> xs) → void {
         xs.append(2)
     }

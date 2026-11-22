@@ -1,10 +1,10 @@
-importa ex "./aeqdsk" aeqdsk
+importa ex "./aeqdsk"
 
-importa ex "./nativitas_sparc" nativitas_sparc
+importa ex "./nativitas_sparc"
 
-importa ex "./paratio_sparc" paratio_sparc
+importa ex "./paratio_sparc"
 
-importa ex "./campus_sparc" campus_sparc
+importa ex "./campus_sparc"
 
 functio hex_f32(f32 valor) → ascii<magnitudo 8> {
     redde ((valor ↦ b32) ↦ u32) ↦ ascii<magnitudo 8> via Hex
@@ -16,8 +16,11 @@ functio launch_bits(lista<f64> launches, numerus offset) → textus {
 
 functio nomen_status(f64 status) → textus {
     si status ≡ 1.0 ergo redde "wall_hit"
+
     si status ≡ 2.0 ergo redde "finite_time_survivor"
+
     si status ≡ 3.0 ergo redde "field_domain_exit"
+
     redde "invalid_status"
 }
 
@@ -69,37 +72,47 @@ incipit argumenta args {
     varia f64 dtau ← 0.049133479595184326
     varia numerus steps ← 8192
     varia numerus field_mode ← 0
+
     si scenario ≡ "cpu-smoke" {
         source_count ← 8
         steps ← 1024
     }
+
     si scenario ≡ "refinement-half-step" {
         source_count ← 8
         dtau ← 0.024566739797592163
         steps ← 16384
     }
+
     si scenario ≡ "uniform-b-control-256" {
         source_count ← 2
         dtau ← 0.024566739797592163
         steps ← 16384
         field_mode ← 1
     }
+
     varia lista<f64> launches ← vacua
+
     itera ab 0 ‥ source_count sit source_id {
         sit lista<f64> birth ← nativitas_sparc.genera(SEMEN, source_id, lcfs)
+
         itera ab 0 ‥ 6 sit component {
             launches.appende((birth[component] ↦ f32) ↦ f64)
         }
     }
+
     varia lista<f64> orbit_lcfs ← exemplum lcfs.vertices
     varia lista<f64> orbit_wall ← exemplum equilibrium.wall
+
     si field_mode ≡ 1 {
         orbit_lcfs ← vacua
         orbit_wall ← vacua
     }
+
     sit lista<f64> result ← campus_sparc.integra_orbitas(prepared, launches, orbit_lcfs, orbit_wall, dtau, steps, field_mode, 0.0, 0.0, field_mode ≡ 1 ✓ 12.0 ✗ 0.0)
     emitte_config(scenario, source_count, dtau, steps)
     emitte_source(equilibrium)
+
     itera ab 0 ‥ source_count sit source_id {
         sit numerus offset ← source_id * 24
         emitte_launch(source_id, launches, source_id * 6)

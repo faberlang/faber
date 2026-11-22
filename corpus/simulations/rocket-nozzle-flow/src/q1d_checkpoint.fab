@@ -1,10 +1,10 @@
 # Checkpoint wire validation for segmented normalized q1D Metal runs.
 
-import from "norma:fs" fs
+import from "norma:fs"
 
-import from "norma:json" codec
+import from "norma:json" let codec
 
-import from "./q1d_device_step" device_step
+import from "./q1d_device_step" let device_step
 
 const string CHECKPOINT_SCHEMA = "faber.rocket-nozzle-flow.checkpoint"
 
@@ -32,28 +32,38 @@ fn parse_checkpoint(string wire, string current_case_content, int expected_cells
     if expected_cells ≤ 0 {
         throw "Q1DCHK expected_cell_count_invalid"
     }
+
     if not finite_f64(horizon) or horizon ≤ 0.0 {
         throw "Q1DCHK horizon_invalid"
     }
+
     let value document ← parse_document(wire)
     let map<string, value> fields ← object_value(document, "checkpoint")
     check_keys(fields, ["schema", "version", "case_content", "cells", "state_density_bits", "state_momentum_x_bits", "state_total_energy_bits", "seed"], "checkpoint")
     let string schema ← string_field(fields, "schema", "checkpoint")
+
     if schema ≢ CHECKPOINT_SCHEMA {
         throw "Q1DCHK schema_mismatch"
     }
+
     let int version ← integer_field(fields, "version", "checkpoint")
+
     if version ≢ CHECKPOINT_VERSION {
         throw "Q1DCHK unsupported_version"
     }
+
     let string case_content ← string_field(fields, "case_content", "checkpoint")
+
     if case_content ≢ current_case_content {
         throw "Q1DCHK case_identity_mismatch"
     }
+
     let int cells ← integer_field(fields, "cells", "checkpoint")
+
     if cells ≢ expected_cells {
         throw "Q1DCHK cell_count_mismatch"
     }
+
     let list<f32> state_density ← f32_bits_field(fields, "state_density_bits", cells)
     let list<f32> state_momentum_x ← f32_bits_field(fields, "state_momentum_x_bits", cells)
     let list<f32> state_total_energy ← f32_bits_field(fields, "state_total_energy_bits", cells)
@@ -62,27 +72,37 @@ fn parse_checkpoint(string wire, string current_case_content, int expected_cells
     let map<string, value> seed_fields ← object_value(required(fields, "seed", "checkpoint"), "checkpoint.seed")
     check_keys(seed_fields, ["initialized", "time", "accepted_steps", "rejected_attempts", "residual_initial", "next_diagnostic_time", "next_snapshot_time", "diagnostic_times", "diagnostic_residuals", "diagnostic_mass_flow", "diagnostic_thrust"], "checkpoint.seed")
     let bool initialized ← boolean_field(seed_fields, "initialized", "checkpoint.seed")
+
     if not initialized {
         throw "Q1DCHK seed_not_initialized"
     }
+
     let f64 time ← number_field(seed_fields, "time", "checkpoint.seed") ↦ f64
+
     if not finite_f64(time) or time ≺ 0.0 or time ≻ horizon {
         throw "Q1DCHK seed_time_out_of_horizon"
     }
+
     let int accepted_steps ← integer_field(seed_fields, "accepted_steps", "checkpoint.seed")
     let int rejected_attempts ← integer_field(seed_fields, "rejected_attempts", "checkpoint.seed")
+
     if accepted_steps ≺ 0 or rejected_attempts ≺ 0 {
         throw "Q1DCHK seed_step_count_invalid"
     }
+
     let f64 residual_initial ← number_field(seed_fields, "residual_initial", "checkpoint.seed") ↦ f64
+
     if not finite_f64(residual_initial) or residual_initial ≺ 0.0 {
         throw "Q1DCHK residual_baseline_invalid"
     }
+
     let f64 next_diagnostic_time ← number_field(seed_fields, "next_diagnostic_time", "checkpoint.seed") ↦ f64
     let f64 next_snapshot_time ← number_field(seed_fields, "next_snapshot_time", "checkpoint.seed") ↦ f64
+
     if not finite_f64(next_diagnostic_time) or not finite_f64(next_snapshot_time) or next_diagnostic_time ≤ time or next_snapshot_time ≤ time {
         throw "Q1DCHK seed_next_event_not_future"
     }
+
     let list<f64> diagnostic_times ← f64_list_field(seed_fields, "diagnostic_times", "checkpoint.seed")
     let list<f64> diagnostic_residuals ← f64_list_field(seed_fields, "diagnostic_residuals", "checkpoint.seed")
     let list<f64> diagnostic_mass_flow ← f64_list_field(seed_fields, "diagnostic_mass_flow", "checkpoint.seed")
@@ -115,21 +135,25 @@ fn object_value(value raw, string path) → map<string, value> ⇥ string {
     if raw not is map<string, value> {
         throw "Q1DCHK wrong_type: " + path + " must be an object"
     }
+
     return raw ↦ map<string, value> ⊥ empty
 }
 
 fn check_keys(map<string, value> fields, list<string> allowed, string path) → void ⇥ string {
     let list<string> actual ← fields.keys()
+
     for from actual let key {
         if not includes(allowed, key) {
             throw "Q1DCHK unknown_field: " + path + "." + key
         }
     }
+
     for from allowed let key {
         if not fields.has(key) {
             throw "Q1DCHK missing_field: " + path + "." + key
         }
     }
+
     return
 }
 
@@ -137,6 +161,7 @@ fn includes(list<string> values, string target) → bool {
     for from values let value {
         if value ≡ target then return true
     }
+
     return false
 }
 
@@ -144,95 +169,126 @@ fn required(map<string, value> fields, string key, string path) → value ⇥ st
     if not fields.has(key) {
         throw "Q1DCHK missing_field: " + path + "." + key
     }
+
     return fields.get(key)
 }
 
 fn string_field(map<string, value> fields, string key, string path) → string ⇥ string {
     let value raw ← required(fields, key, path)
+
     if raw not is string {
         throw "Q1DCHK wrong_type: " + path + "." + key + " must be a string"
     }
+
     return raw ↦ string ⊥ ""
 }
 
 fn boolean_field(map<string, value> fields, string key, string path) → bool ⇥ string {
     let value raw ← required(fields, key, path)
+
     if raw not is bool {
         throw "Q1DCHK wrong_type: " + path + "." + key + " must be a boolean"
     }
+
     return raw ↦ bool ⊥ false
 }
 
 fn integer_field(map<string, value> fields, string key, string path) → int ⇥ string {
     let value raw ← required(fields, key, path)
+
     if raw is int then return raw ↦ int ⊥ 0
+
     throw "Q1DCHK wrong_type: " + path + "." + key + " must be an integer"
 }
 
 fn number_field(map<string, value> fields, string key, string path) → float ⇥ string {
     let value raw ← required(fields, key, path)
+
     if raw is int then return raw ↦ float ⊥ 0.0
+
     if raw is float then return raw ↦ float ⊥ 0.0
+
     throw "Q1DCHK wrong_type: " + path + "." + key + " must be numeric"
 }
 
 fn f32_bits_field(map<string, value> fields, string key, int expected_cells) → list<f32> ⇥ string {
     let value raw ← required(fields, key, "checkpoint")
+
     if raw not is list<value> {
         throw "Q1DCHK wrong_type: checkpoint." + key + " must be a list"
     }
+
     let list<value> values ← raw ↦ list<value> ⊥ empty
+
     if values.length() ≢ expected_cells {
         throw "Q1DCHK state_shape_mismatch: checkpoint." + key
     }
+
     mut list<f32> restored ← empty
+
     for range 0 ‥ values.length() let index {
         let value raw_bits ← values[index]
+
         if raw_bits not is int {
             throw "Q1DCHK wrong_type: checkpoint." + key + " must contain integers"
         }
+
         let int bits ← raw_bits ↦ int ⊥ (-1)
+
         if bits ≺ 0 or bits ≻ 4294967295 {
             throw "Q1DCHK state_bits_out_of_range: checkpoint." + key
         }
+
         let u32 unsigned_bits ← bits ↦ u32 ⊥ 0
         let b32 pattern ← unsigned_bits ↦ b32
         let f32 number ← pattern ↦ f32
+
         if not finite_f32(number) {
             throw "Q1DCHK state_nonfinite: checkpoint." + key
         }
+
         restored.append(number)
     }
+
     return restored
 }
 
 fn f64_list_field(map<string, value> fields, string key, string path) → list<f64> ⇥ string {
     let value raw ← required(fields, key, path)
+
     if raw not is list<value> {
         throw "Q1DCHK wrong_type: " + path + "." + key + " must be a list"
     }
+
     let list<value> values ← raw ↦ list<value> ⊥ empty
     mut list<f64> parsed ← empty
+
     for range 0 ‥ values.length() let index {
         let value raw_number ← values[index]
+
         if raw_number is int {
             let float number ← raw_number ↦ float ⊥ 0.0
+
             if not finite_f64(number ↦ f64) {
                 throw "Q1DCHK history_nonfinite: " + path + "." + key
             }
+
             parsed.append(number ↦ f64)
         }
         elif raw_number is float {
             let float number ← raw_number ↦ float ⊥ 0.0
+
             if not finite_f64(number ↦ f64) {
                 throw "Q1DCHK history_nonfinite: " + path + "." + key
             }
+
             parsed.append(number ↦ f64)
         }
         else {
             throw "Q1DCHK wrong_type: " + path + "." + key + " must contain numbers"
         }
     }
+
     return parsed
 }
 
@@ -241,55 +297,72 @@ fn case_gamma(string case_content) → f32 ⇥ string {
     let map<string, value> root ← object_value(document, "case")
     let map<string, value> model ← object_value(required(root, "model", "case"), "case.model")
     let f64 gamma_value ← number_field(model, "gamma", "case.model") ↦ f64
+
     if not finite_f64(gamma_value) or gamma_value ≤ 1.0 {
         throw "Q1DCHK case_gamma_invalid"
     }
+
     let f32 gamma ← gamma_value ↦ f32 ⊥ 0.0
+
     if not finite_f32(gamma) or gamma ≤ 1.0 {
         throw "Q1DCHK case_gamma_invalid"
     }
+
     return gamma
 }
 
 fn validate_state(list<f32> density, list<f32> momentum_x, list<f32> total_energy, f32 gamma) → void ⇥ string {
     let f32 finite_limit ← 3.4028234e38
+
     for range 0 ‥ density.length() let index {
         let f32 rho ← density[index]
         let f32 momentum ← momentum_x[index]
         let f32 energy ← total_energy[index]
+
         if not finite_f32(rho) or not finite_f32(momentum) or not finite_f32(energy) or rho ≤ 0.0 {
             throw "Q1DCHK state_invalid"
         }
+
         let f32 kinetic ← 0.5 * momentum * momentum / rho
         let f32 internal ← energy - kinetic
         let f32 pressure ← (gamma - 1.0) * internal
+
         if not finite_f32(kinetic) or not finite_f32(internal) or not finite_f32(pressure) or internal ≤ 0.0 or pressure ≤ 0.0 or pressure ≻ finite_limit {
             throw "Q1DCHK state_eos_invalid"
         }
     }
+
     return
 }
 
 fn validate_diagnostics(list<f64> times, list<f64> residuals, list<f64> mass_flow, list<f64> thrust, f64 time, f64 residual_initial) → void ⇥ string {
     let int count ← times.length()
+
     if count ≡ 0 or residuals.length() ≢ count or mass_flow.length() ≢ count or thrust.length() ≢ count {
         throw "Q1DCHK history_shape_mismatch"
     }
+
     if times[0] ≢ 0.0 or residuals[0] ≢ residual_initial {
         throw "Q1DCHK history_origin_mismatch"
     }
+
     mut f64 previous_time ← -1.0
+
     for range 0 ‥ count let index {
         let f64 diagnostic_time ← times[index]
         let f64 residual ← residuals[index]
+
         if not finite_f64(diagnostic_time) or diagnostic_time ≺ 0.0 or index ≻ 0 and diagnostic_time ≤ previous_time or diagnostic_time ≻ time {
             throw "Q1DCHK history_time_invalid"
         }
+
         if not finite_f64(residual) or residual ≺ 0.0 or not finite_f64(mass_flow[index]) or not finite_f64(thrust[index]) {
             throw "Q1DCHK history_value_invalid"
         }
+
         previous_time ← diagnostic_time
     }
+
     return
 }
 

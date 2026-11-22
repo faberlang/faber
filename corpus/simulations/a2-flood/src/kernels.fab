@@ -40,7 +40,7 @@
 # slot with the maximum over the freshly written state, which is the same
 # number.
 
-import from "./params" params
+import from "./params"
 
 const f32 PI = 3.14159265358979
 
@@ -96,6 +96,7 @@ kernel kind_of(u8 raw) → i32 {
 # Effective bed before the centrifugal tilt: terrain, floored at the ocean floor.
 kernel z_static(params.Params p, f32 elev, u8 kind) → f32 {
     if is_ocean(kind_of(kind)) then return elev.maximum(-p.ocean_floor)
+
     return elev
 }
 
@@ -103,11 +104,13 @@ kernel z_static(params.Params p, f32 elev, u8 kind) → f32 {
 # field outside the open edges keeps.
 kernel rest_depth(params.Params p, f32 elev, u8 kind) → f32 {
     if is_ocean(kind_of(kind)) then return (-z_static(p, elev, kind)).maximum(0.0)
+
     return 0.0
 }
 
 kernel vel(params.Params p, vector<f32, size 4> s) → vector<f32, size 2> {
     if s[0] ≺ p.h_dry then return vec2(0.0, 0.0)
+
     return vec2(s[1] / s[0], s[2] / s[0])
 }
 
@@ -116,13 +119,17 @@ kernel vel(params.Params p, vector<f32, size 4> s) → vector<f32, size 2> {
 # theta'(t) = k sin^(2p)(pi s / T) on 0 < s < T.
 kernel flip_rate(params.Params p, f32 t) → f32 {
     let f32 s ← t - p.flip_start
+
     if s ≤ 0.0 or s ≥ p.flip_duration then return 0.0
+
     return p.flip_k * (PI * s / p.flip_duration).sin().power(2.0 * p.flip_power)
 }
 
 kernel flip_accel(params.Params p, f32 t) → f32 {
     let f32 s ← t - p.flip_start
+
     if s ≤ 0.0 or s ≥ p.flip_duration then return 0.0
+
     let f32 x ← PI * s / p.flip_duration
     return p.flip_k * 2.0 * p.flip_power * x.sin().power(2.0 * p.flip_power - 1.0) * x.cos() * PI / p.flip_duration
 }
@@ -168,6 +175,7 @@ class Geo {
 # lattice and renormalized.
 kernel geo_at<size GH, size GW>(params.Params p, tensor<vector<f32, size 4>, [GH, GW, 3]> geo, i32 x, i32 y) → Geo {
     let i32 step ← p.geo_step
+
     if step ≻ 0 {
         let i32 qx ← x / step
         let i32 qy ← y / step
@@ -180,6 +188,7 @@ kernel geo_at<size GH, size GW>(params.Params p, tensor<vector<f32, size 4>, [GH
         let vector<f32, size 4> v2 ← mix4(mix4(geo[[y0, x0, 2]], geo[[y0, x0 + 1, 2]], fx), mix4(geo[[y0 + 1, x0, 2]], geo[[y0 + 1, x0 + 1, 2]], fx), fy)
         return Geo { n = normalize3(xyz(v0)), ex = normalize3(xyz(v1)), ey = normalize3(xyz(v2)), tan_lat = v0[3], east_x = v1[3], east_y = v2[3] }
     }
+
     return Geo { n = vec3(0.0, 0.0, 1.0), ex = vec3(1.0, 0.0, 0.0), ey = vec3(0.0, 1.0, 0.0), tan_lat = 0.0, east_x = 0.0, east_y = 0.0 }
 }
 
@@ -211,15 +220,18 @@ kernel open_ghost<size GH, size GW>(params.Params p, tensor<vector<f32, size 4>,
     let vector<f32, size 2> vi ← vel(p, e)
     let f32 hf ← rest_depth(p, el_e, kd_e)
     mut vector<f32, size 2> vf ← vec2(0.0, 0.0)
+
     if hf ≻ p.h_dry {
         vf ← far_velocity(p, geo, clock, ex, ey)
     }
+
     let f32 ci ← (p.g * hi).sqrt()
     let f32 cf ← (p.g * hf).sqrt()
     let f32 uni ← vi.dot(nrm)
     let f32 unf ← vf.dot(nrm)
     mut f32 h ← 0.0
     mut vector<f32, size 2> v ← vec2(0.0, 0.0)
+
     if hi ≤ p.h_dry and hf ≤ p.h_dry {
         h ← 0.0
     }
@@ -243,9 +255,11 @@ kernel open_ghost<size GH, size GW>(params.Params p, tensor<vector<f32, size 4>,
         let vector<f32, size 2> upstream ← un ≥ 0.0 ✓ vi ✗ vf
         v ← upstream - nrm * upstream.dot(nrm) + nrm * un
     }
+
     if h ≺ p.h_dry {
         v ← vec2(0.0, 0.0)
     }
+
     return cell(h, h * v[0], h * v[1], zg)
 }
 
@@ -279,24 +293,29 @@ kernel line_x<size H, size W, size GH, size GW>(params.Params p, tensor<vector<f
     mut vector<f32, size 4> m1 ← s_w1[[i, j]]
     mut vector<f32, size 4> p1 ← s_e1[[i, j]]
     mut vector<f32, size 4> p2 ← s_e2[[i, j]]
+
     if j ≺ 2 {
         let vector<f32, size 4> inner ← j ≡ 0 ✓ s_e1[[i, j]] ✗ c
         let f32 el_i ← j ≡ 0 ✓ z_e1[[i, j]] ✗ elev[[i, j]]
         let u8 kd_i ← j ≡ 0 ✓ k_e1[[i, j]] ✗ kinds[[i, j]]
         m2 ← open_ghost(p, geo, clock, m2, inner, z_w2[[i, j]], k_w2[[i, j]], el_i, kd_i, 0, i, vec2(-1.0, 0.0), (2 - j) ↦ f32)
     }
+
     if j ≡ 0 {
         m1 ← open_ghost(p, geo, clock, m1, s_e1[[i, j]], z_w1[[i, j]], k_w1[[i, j]], z_e1[[i, j]], k_e1[[i, j]], 0, i, vec2(-1.0, 0.0), 1.0)
     }
+
     if j ≡ W - 1 {
         p1 ← open_ghost(p, geo, clock, p1, s_w1[[i, j]], z_e1[[i, j]], k_e1[[i, j]], z_w1[[i, j]], k_w1[[i, j]], W - 1, i, vec2(1.0, 0.0), 1.0)
     }
+
     if j ≥ W - 2 {
         let vector<f32, size 4> inner ← j ≡ W - 1 ✓ s_w1[[i, j]] ✗ c
         let f32 el_i ← j ≡ W - 1 ✓ z_w1[[i, j]] ✗ elev[[i, j]]
         let u8 kd_i ← j ≡ W - 1 ✓ k_w1[[i, j]] ✗ kinds[[i, j]]
         p2 ← open_ghost(p, geo, clock, p2, inner, z_e2[[i, j]], k_e2[[i, j]], el_i, kd_i, W - 1, i, vec2(1.0, 0.0), (j + 3 - W) ↦ f32)
     }
+
     return Line { m2 = m2, m1 = m1, p1 = p1, p2 = p2 }
 }
 
@@ -319,24 +338,29 @@ kernel line_y<size H, size W, size GH, size GW>(params.Params p, tensor<vector<f
     mut vector<f32, size 4> m1 ← s_n1[[i, j]]
     mut vector<f32, size 4> p1 ← s_s1[[i, j]]
     mut vector<f32, size 4> p2 ← s_s2[[i, j]]
+
     if i ≺ 2 {
         let vector<f32, size 4> inner ← i ≡ 0 ✓ s_s1[[i, j]] ✗ c
         let f32 el_i ← i ≡ 0 ✓ z_s1[[i, j]] ✗ elev[[i, j]]
         let u8 kd_i ← i ≡ 0 ✓ k_s1[[i, j]] ✗ kinds[[i, j]]
         m2 ← open_ghost(p, geo, clock, m2, inner, z_n2[[i, j]], k_n2[[i, j]], el_i, kd_i, j, 0, vec2(0.0, -1.0), (2 - i) ↦ f32)
     }
+
     if i ≡ 0 {
         m1 ← open_ghost(p, geo, clock, m1, s_s1[[i, j]], z_n1[[i, j]], k_n1[[i, j]], z_s1[[i, j]], k_s1[[i, j]], j, 0, vec2(0.0, -1.0), 1.0)
     }
+
     if i ≡ H - 1 {
         p1 ← open_ghost(p, geo, clock, p1, s_n1[[i, j]], z_s1[[i, j]], k_s1[[i, j]], z_n1[[i, j]], k_n1[[i, j]], j, H - 1, vec2(0.0, 1.0), 1.0)
     }
+
     if i ≥ H - 2 {
         let vector<f32, size 4> inner ← i ≡ H - 1 ✓ s_n1[[i, j]] ✗ c
         let f32 el_i ← i ≡ H - 1 ✓ z_n1[[i, j]] ✗ elev[[i, j]]
         let u8 kd_i ← i ≡ H - 1 ✓ k_n1[[i, j]] ✗ kinds[[i, j]]
         p2 ← open_ghost(p, geo, clock, p2, inner, z_s2[[i, j]], k_s2[[i, j]], el_i, kd_i, j, H - 1, vec2(0.0, 1.0), (i + 3 - H) ↦ f32)
     }
+
     return Line { m2 = m2, m1 = m1, p1 = p1, p2 = p2 }
 }
 
@@ -344,6 +368,7 @@ kernel line_y<size H, size W, size GH, size GW>(params.Params p, tensor<vector<f
 
 kernel minmod(f32 a, f32 b) → f32 {
     if a * b ≤ 0.0 then return 0.0
+
     return a.abs() ≺ b.abs() ✓ a ✗ b
 }
 
@@ -365,6 +390,7 @@ kernel recon(params.Params p, vector<f32, size 4> l, vector<f32, size 4> c, vect
     mut f32 se ← 0.0
     mut f32 su ← 0.0
     mut f32 sv ← 0.0
+
     if l[0] ≻ p.h_dry and c[0] ≻ p.h_dry and r[0] ≻ p.h_dry {
         let vector<f32, size 2> vl ← vel(p, l)
         let vector<f32, size 2> vr ← vel(p, r)
@@ -373,6 +399,7 @@ kernel recon(params.Params p, vector<f32, size 4> l, vector<f32, size 4> c, vect
         su ← minmod(vc[0] - vl[0], vr[0] - vc[0])
         sv ← minmod(vc[1] - vl[1], vr[1] - vc[1])
     }
+
     let f32 eta ← c[0] + c[3]
     let f32 h_e ← c[0] + 0.5 * sh
     let f32 h_w ← c[0] - 0.5 * sh
@@ -382,22 +409,29 @@ kernel recon(params.Params p, vector<f32, size 4> l, vector<f32, size 4> c, vect
 # HLL flux normal to a face: (mass, normal momentum, tangential momentum).
 kernel hll(params.Params p, f32 h_l, f32 u_l, f32 v_l, f32 h_r, f32 u_r, f32 v_r) → vector<f32, size 3> {
     if h_l ≤ 0.0 and h_r ≤ 0.0 then return vec3(0.0, 0.0, 0.0)
+
     let f32 c_l ← (p.g * h_l).sqrt()
     let f32 c_r ← (p.g * h_r).sqrt()
     mut f32 s_l ← (u_l - c_l).minimum(u_r - c_r)
     mut f32 s_r ← (u_l + c_l).maximum(u_r + c_r)
+
     if h_l ≤ 0.0 {
         s_l ← u_r - 2.0 * c_r
         s_r ← u_r + c_r
     }
+
     if h_r ≤ 0.0 {
         s_l ← u_l - c_l
         s_r ← u_l + 2.0 * c_l
     }
+
     let vector<f32, size 3> f_l ← vec3(h_l * u_l, h_l * u_l * u_l + 0.5 * p.g * h_l * h_l, h_l * u_l * v_l)
     let vector<f32, size 3> f_r ← vec3(h_r * u_r, h_r * u_r * u_r + 0.5 * p.g * h_r * h_r, h_r * u_r * v_r)
+
     if s_l ≥ 0.0 then return f_l
+
     if s_r ≤ 0.0 then return f_r
+
     let vector<f32, size 3> u_lv ← vec3(h_l, h_l * u_l, h_l * v_l)
     let vector<f32, size 3> u_rv ← vec3(h_r, h_r * u_r, h_r * v_r)
     return (f_l * s_r - f_r * s_l + (u_rv - u_lv) * (s_l * s_r)) / (s_r - s_l)
@@ -428,11 +462,13 @@ kernel rhs<size H, size W, size GH, size GW>(params.Params p, tensor<vector<f32,
     let vector<f32, size 3> ax ← axis_rhs(p, lx.m2, lx.m1, c, lx.p1, lx.p2)
     let vector<f32, size 3> ay ← axis_rhs(p, rot(ly.m2), rot(ly.m1), rot(c), rot(ly.p1), rot(ly.p2))
     mut vector<f32, size 3> r ← vec3(ax[0] + ay[0], ax[1] + ay[2], ax[2] + ay[1])
+
     if c[0] ≥ p.h_dry {
         let vector<f32, size 2> f ← flip_force(p, g, alpha)
         r[1] ← r[1] + c[0] * f[0]
         r[2] ← r[2] + c[0] * f[1]
     }
+
     return r
 }
 
@@ -440,13 +476,16 @@ kernel rhs<size H, size W, size GH, size GW>(params.Params p, tensor<vector<f32,
 
 kernel clip_dry(params.Params p, vector<f32, size 4> s_in) → vector<f32, size 4> {
     mut vector<f32, size 4> s ← s_in
+
     if s[0] ≺ 0.0 {
         s[0] ← 0.0
     }
+
     if s[0] ≺ p.h_dry {
         s[1] ← 0.0
         s[2] ← 0.0
     }
+
     return s
 }
 
@@ -455,6 +494,7 @@ kernel clip_dry(params.Params p, vector<f32, size 4> s_in) → vector<f32, size 
 # curvature term.
 kernel finish(params.Params p, tensor<f32, [24]> clock, Geo g, vector<f32, size 4> s_in, f32 dt) → vector<f32, size 4> {
     mut vector<f32, size 4> s ← clip_dry(p, s_in)
+
     if s[0] ≥ p.h_dry {
         let vector<f32, size 2> v ← vec2(s[1] / s[0], s[2] / s[0])
         let f32 sf ← p.g * p.manning * p.manning * v.dot(v).sqrt() / s[0].power(4.0 ÷ 3.0)
@@ -468,6 +508,7 @@ kernel finish(params.Params p, tensor<f32, [24]> clock, Geo g, vector<f32, size 
         s[1] ← q0[0] * c - q0[1] * n
         s[2] ← q0[1] * c + q0[0] * n
     }
+
     return s
 }
 
@@ -538,6 +579,7 @@ kernel advance(params.Params p, mut tensor<f32, [24]> clock) relaxed → void {
     let vector<f32, size 3> al_end ← frame_accel(p, theta_end, rate_end, flip_accel(p, t + dt))
     let i32 k_lo ← 0
     let i32 k_hi ← 3
+
     for range k_lo ‥ k_hi let k {
         clock[params.CLK_OM_START + k] ← om_start[k]
         clock[params.CLK_OM_END + k] ← om_end[k]
@@ -554,6 +596,7 @@ kernel potential<size H, size W, size GH, size GW>(params.Params p, tensor<f32, 
     let vector<f32, size 3> spin ← spin_axis(p, clock[params.CLK_THETA]) * p.omega0
     let vector<f32, size 3> om ← clock_vec3(clock, params.CLK_OM_START)
     let f32 r2 ← p.radius * p.radius
+
     for from state at [i, j] thread lane let c {
         let vector<f32, size 3> n ← geo_at(p, geo, j, i).n
         let f32 flip ← -0.5 * r2 * (om.dot(om) - om.dot(n) * om.dot(n) - (spin.dot(spin) - spin.dot(n) * spin.dot(n)))
@@ -567,6 +610,7 @@ kernel potential<size H, size W, size GH, size GW>(params.Params p, tensor<f32, 
 kernel stage1<size H, size W, size GH, size GW>(params.Params p, tensor<f32, [H, W]> elev, tensor<u8, [H, W]> kinds, tensor<vector<f32, size 4>, [GH, GW, 3]> geo, tensor<f32, [24]> clock, tensor<vector<f32, size 4>, [H, W]> src, mut tensor<vector<f32, size 4>, [H, W]> dst) relaxed → void {
     let f32 dt ← clock[params.CLK_DT]
     let vector<f32, size 3> al ← clock_vec3(clock, params.CLK_AL_START)
+
     for from src at [i, j] thread lane let c {
         let Geo g ← geo_at(p, geo, j, i)
         let vector<f32, size 3> r ← rhs(p, src, elev, kinds, geo, clock, c, i, j, al, g)
@@ -581,6 +625,7 @@ kernel stage1<size H, size W, size GH, size GW>(params.Params p, tensor<f32, [H,
 kernel stage2<size H, size W, size GH, size GW>(params.Params p, tensor<f32, [H, W]> elev, tensor<u8, [H, W]> kinds, tensor<vector<f32, size 4>, [GH, GW, 3]> geo, tensor<f32, [24]> clock, tensor<vector<f32, size 4>, [H, W]> stage, mut tensor<vector<f32, size 4>, [H, W]> state) relaxed → void {
     let f32 dt ← clock[params.CLK_DT]
     let vector<f32, size 3> al ← clock_vec3(clock, params.CLK_AL_END)
+
     for from stage at [i, j] thread lane let u1 {
         let vector<f32, size 4> u0 ← state[[i, j]]
         let Geo g ← geo_at(p, geo, j, i)

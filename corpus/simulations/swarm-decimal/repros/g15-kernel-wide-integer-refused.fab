@@ -33,8 +33,10 @@ main {
     let list<i64> data ← [123456789, 20000000000, 7, -300000000]
     let tensor<i64, [4]> x ← data ↦ tensor<i64, [4]>
     mut tensor<i64, [4]> y ← data ↦ tensor<i64, [4]>
+
     do all {
         blocks(x, mut y)
     }
+
     print y
 }

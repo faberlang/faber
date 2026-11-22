@@ -78,6 +78,7 @@ functio conatus(bivalens malum) → numerus {
         si malum {
             iace "x"
         }
+
         redde 1
     }
     cape err {

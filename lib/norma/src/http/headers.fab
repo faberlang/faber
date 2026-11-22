@@ -26,7 +26,9 @@ class Headers {
     # Returns false and leaves the map unchanged when name or value is illegal.
     fn append(string name, string value) → bool {
         if not is_token(name) then return false
+
         if not is_field_value(value) then return false
+
         self.entries.append(Header { name = name, value = value })
         return true
     }
@@ -34,9 +36,11 @@ class Headers {
     # First value whose name matches under ASCII case-fold; nihil if absent.
     fn get(string name) → string ∪ none {
         let string folded ← ascii_lower(name)
+
         for from self.entries let entry {
             if ascii_lower(entry.name) ≡ folded then return entry.value
         }
+
         return null
     }
 
@@ -44,11 +48,13 @@ class Headers {
     fn values(string name) → list<string> {
         let string folded ← ascii_lower(name)
         mut list<string> out ← []
+
         for from self.entries let entry {
             if ascii_lower(entry.name) ≡ folded {
                 out.append(entry.value)
             }
         }
+
         return out
     }
 }
@@ -61,10 +67,12 @@ fn empty() → Headers {
 fn ascii_lower(string s) → string {
     mut string out ← ""
     mut int i ← 0
+
     while i ≺ s.length() {
         out ← out + lower_char(s.slice(i, i + 1) ⊥ "")
         i ← i + 1
     }
+
     return out
 }
 
@@ -72,34 +80,46 @@ fn lower_char(string c) → string {
     let string upper ← "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     let string lower ← "abcdefghijklmnopqrstuvwxyz"
     mut int i ← 0
+
     while i ≺ 26 {
         if (upper.slice(i, i + 1) ⊥ "") ≡ c then return lower.slice(i, i + 1) ⊥ ""
+
         i ← i + 1
     }
+
     return c
 }
 
 fn is_token(string name) → bool {
     if name.length() ≡ 0 then return false
+
     mut int i ← 0
+
     while i ≺ name.length() {
         if not is_tchar(name.slice(i, i + 1) ⊥ "") then return false
+
         i ← i + 1
     }
+
     return true
 }
 
 fn is_tchar(string c) → bool {
     if "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".contains(c) then return true
+
     return "!#$%&'*+-.^_`|~".contains(c)
 }
 
 fn is_field_value(string value) → bool {
     mut int i ← 0
+
     while i ≺ value.length() {
         let string c ← value.slice(i, i + 1) ⊥ ""
+
         if c ≡ "\r" or c ≡ "\n" then return false
+
         i ← i + 1
     }
+
     return true
 }

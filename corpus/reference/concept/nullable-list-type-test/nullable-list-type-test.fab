@@ -16,6 +16,7 @@ fn next(mut list<int> calls, int ∪ none result) → int ∪ none {
 
 main {
     let list<int ∪ none> xs ← [null, 3]
+
     for from xs let x {
         print x is int
         assert (x not is int) ≡ (x is none)

@@ -30,8 +30,10 @@ check_only = true
 
 class V {
     mut int a
+
     @ private
     fn secret() → int { return 1 }
+
     fn open() → int { return self.secret() }
 }
 

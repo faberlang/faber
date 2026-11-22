@@ -11,9 +11,9 @@ locale = "en"
 # result is asserted against the bytes the program wrote. The byte-write round
 # trip runs last so a pinned byte-route gap on one target cannot hide the rest.
 
-import from "norma:fs" fs
+import from "norma:fs"
 
-import from "norma:process" process
+import from "norma:process"
 
 async_main {
     let string dir ← fs.temp_dir()

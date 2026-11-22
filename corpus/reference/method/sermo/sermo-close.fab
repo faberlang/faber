@@ -57,30 +57,36 @@ functio defice(numerus n) → numerus ⇥ textus {
 
 functio summa(lista<numerus> partes) → numerus {
     varia numerus totum ← 0
+
     itera ex partes sit pars {
         totum ← totum + pars
     }
+
     redde totum
 }
 
 incipit {
     # Four conversations finish at once; their handles wait in the pool.
     varia tabula<numerus, sermo> piscina ← vacua
+
     itera ab 0 ‥ 4 sit i {
         piscina[i] ← ad 'numeri:bis' (i)
     }
 
     # A longer conversation streams while the finished ones hold nothing.
     sit sermo longus ← ad 'numeri:numera' (5)
+
     itera ab 0 ‥ 4 sit i {
         nota piscina[i] ↦ numerus
     }
+
     nota summa(longus ↦ lista<numerus>)
 
     # Reading waits for the handler (a failed read defaults to 0); close()
     # then reports the error the conversation ended with.
     sit sermo fractus ← ad 'numeri:defice' (7)
     nota fractus ↦ numerus ⊥ 0
+
     fac {
         sit bivalens clausa ← fractus.close()
         nota clausa

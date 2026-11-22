@@ -23,6 +23,7 @@ check_only = true
 main {
     mut map<string, int> m ← empty
     m["a"] ← 1
+
     for from m let v {
         m.delete("a")
     }

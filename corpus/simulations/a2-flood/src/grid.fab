@@ -8,9 +8,9 @@
 # where the files would round them, so the corpus-size run needs no input
 # files and no working directory.
 
-import from "norma:math" math
+import from "norma:math"
 
-import from "./params" params
+import from "./params"
 
 # The grid is a fixed 8 x 8; the extent still flows through Meta as runtime
 # values, exactly as the file-driven program's terrain.json would carry them.
@@ -29,12 +29,15 @@ fn terrain_z(int x, int y) → float {
     let float fx ← x ↦ float
     let float fy ← y ↦ float
     mut float z ← 5.0 + 40.0 * (fx - n * 0.6)
+
     if fx ≺ n * 0.6 {
         z ← -200.0 + 6.0 * fx * (200.0 ÷ n)
     }
+
     if (fx - n * 0.3) * (fx - n * 0.3) + (fy - n * 0.5) * (fy - n * 0.5) ≺ 4.0 {
         z ← 8.0
     }
+
     return z
 }
 
@@ -46,6 +49,7 @@ fn terrain_z(int x, int y) → float {
 fn geo_nodes() → list<vector<f32, size 4>> {
     let list<float> data ← [0.6596887707710266, -1.7507414817810059, 0.11520528048276901, 0.0, 0.6602523326873779, -1.7445014715194702, 0.11224568635225296, 0.0, 0.654640257358551, -1.750038504600525, 0.1146523505449295, 0.0, 0.6552016139030457, -1.7438163757324219, 0.11170578002929688, 0.0]
     mut list<vector<f32, size 4>> nodes ← []
+
     for range 0 ‥ 4 let k {
         let float lat ← (data[4 * k] ↦ f32) ↦ float
         let float lon ← (data[4 * k + 1] ↦ f32) ↦ float
@@ -66,5 +70,6 @@ fn geo_nodes() → list<vector<f32, size 4>> {
         nodes.append([ex_x ↦ f32, ex_y ↦ f32, ex_z ↦ f32, cg ↦ f32] ↦ vector<f32, size 4>)
         nodes.append([ey_x ↦ f32, ey_y ↦ f32, ey_z ↦ f32, sg ↦ f32] ↦ vector<f32, size 4>)
     }
+
     return nodes
 }

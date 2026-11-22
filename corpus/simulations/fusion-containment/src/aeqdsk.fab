@@ -1,4 +1,4 @@
-importa ex "norma:fs" charta
+importa ex "norma:fs" sit charta
 
 @ privata
 fixum regex REGULA_SPATIUM = regex /\s+/
@@ -56,56 +56,73 @@ functio integer(textus token) → numerus ⇥ textus {
     si non REGULA_INTEGER.consentit(token) {
         iace "malformed integer field"
     }
+
     redde token ↦ numerus
 }
 
 functio fractus(textus field) → f64 ⇥ textus {
     sit textus token ← field.recide()
+
     si non REGULA_FRACTUS.consentit(token) {
         iace "malformed numeric field"
     }
+
     sit textus normalis ← token.muta("D", "E").muta("d", "E")
     sit f64 valor ← normalis ↦ f64
+
     si non finitus(valor) {
         iace "non-finite numeric field"
     }
+
     redde valor
 }
 
 functio blocum(lista<textus> lineae, numerus initium, numerus desideratus, textus nomen) → Blocum ⇥ textus {
     varia lista<f64> valores ← vacua
     varia numerus index ← initium
+
     dum valores.longitudo() ≺ desideratus {
         si index ≥ lineae.longitudo() {
             iace "truncated GEQDSK while reading §"(nomen)
         }
+
         sit textus recordum ← lineae[index]
         sit ascii ascii_recordum ← recordum ↦ ascii
         sit textus recordum_textus ← ascii_recordum ↦ textus
         sit textus contentum ← REGULA_SPATIA_POST.muta(recordum_textus, "")
+
         si REGULA_TAB.consentit(contentum) {
             iace "malformed fixed-width § record"(nomen)
         }
+
         sit numerus longitudo ← contentum.longitudo()
+
         si longitudo ≡ 0 aut longitudo % 16 ≢ 0 {
             iace "malformed fixed-width § record"(nomen)
         }
+
         si longitudo ≻ 80 {
             iace "too many values in § record"(nomen)
         }
+
         sit numerus agri ← longitudo / 16
+
         si agri ≻ 5 {
             iace "too many values in § record"(nomen)
         }
+
         si valores.longitudo() + agri ≻ desideratus {
             iace "too many values in § block"(nomen)
         }
+
         itera ab 0 ‥ agri sit i {
             sit textus ager ← contentum.sectio(i * 16, (i + 1) * 16)
             valores.appende(fractus(ager))
         }
+
         index ← index + 1
     }
+
     redde Blocum { valores = valores, proximus = index }
 }
 
@@ -122,9 +139,11 @@ functio valida_dimensiones(f64 rdim, f64 zdim) → vacuum ⇥ textus {
 
 functio valida_r(f64 rdim, f64 rcentr, f64 rleft, f64 rmaxis) → vacuum ⇥ textus {
     sit f64 rright ← rleft + rdim
+
     si rleft ≤ 0.0 aut non finitus(rright) aut rright ≤ rleft {
         iace "grid R domain must remain positive"
     }
+
     si rcentr ≤ 0.0 aut rmaxis ≤ 0.0 {
         iace "R center and magnetic-axis coordinates must be positive"
     }
@@ -133,6 +152,7 @@ functio valida_r(f64 rdim, f64 rcentr, f64 rleft, f64 rmaxis) → vacuum ⇥ tex
 functio valida_z(f64 zdim, f64 zmid) → vacuum ⇥ textus {
     sit f64 zbottom ← zmid - zdim / 2.0
     sit f64 ztop ← zmid + zdim / 2.0
+
     si non finitus(zbottom) aut non finitus(ztop) aut ztop ≤ zbottom {
         iace "invalid Z grid domain"
     }
@@ -140,6 +160,7 @@ functio valida_z(f64 zdim, f64 zmid) → vacuum ⇥ textus {
 
 functio valida_fluxus(f64 simag, f64 sibry) → vacuum ⇥ textus {
     sit f64 fluxus ← sibry - simag
+
     si non finitus(fluxus) aut fluxus ≡ 0.0 {
         iace "flux span must be finite and nonzero"
     }
@@ -156,6 +177,7 @@ functio valida_puncta(lista<f64> puncta, textus nomen, f64 rleft, f64 rright, f6
     itera ab 0 ‥ puncta.longitudo() / 2 sit i {
         sit f64 r ← puncta[2 * i]
         sit f64 z ← puncta[2 * i + 1]
+
         si r ≺ rleft aut r ≻ rright aut z ≺ zbottom aut z ≻ ztop {
             iace "§ point § lies outside the grid"(nomen, i)
         }
@@ -166,23 +188,30 @@ functio legit_caput(lista<textus> lineae) → Caput ⇥ textus {
     si lineae.longitudo() ≡ 0 {
         iace "missing GEQDSK header record"
     }
+
     sit textus caput ← lineae[0]
     sit ascii ascii_caput ← caput ↦ ascii
     sit textus caput_textus ← ascii_caput ↦ textus
+
     si caput_textus.recide().longitudo() ≡ 0 {
         iace "missing GEQDSK header record"
     }
+
     sit lista<textus> verba_capitis ← REGULA_SPATIUM.divide(caput_textus.recide())
+
     si verba_capitis.longitudo() ≺ 3 {
         iace "GEQDSK header must end with idum, nr, and nz"
     }
+
     sit numerus ultima ← verba_capitis.longitudo()
     sit numerus idum ← integer(verba_capitis[ultima - 3])
     sit numerus nr ← integer(verba_capitis[ultima - 2])
     sit numerus nz ← integer(verba_capitis[ultima - 1])
+
     si nr ≺ 3 aut nr ≻ 513 aut nz ≺ 3 aut nz ≻ 513 {
         iace "unsupported GEQDSK grid extent"
     }
+
     redde Caput { idum = idum, nr = nr, nz = nz }
 }
 
@@ -190,12 +219,14 @@ functio legit_numeros(lista<textus> lineae, numerus index) → Numeri ⇥ textus
     si index ≥ lineae.longitudo() {
         iace "truncated GEQDSK while reading boundary and wall counts"
     }
+
     sit textus linea_numerorum ← lineae[index]
     sit ascii ascii_numerorum ← linea_numerorum ↦ ascii
     sit textus numeri_textus ← ascii_numerorum ↦ textus
     sit lista<textus> numeri ← REGULA_SPATIUM.divide(numeri_textus.recide())
     varia numerus boundary_count ← 0
     varia numerus wall_count ← 0
+
     si numeri.longitudo() ≡ 2 {
         boundary_count ← integer(numeri[0])
         wall_count ← integer(numeri[1])
@@ -204,27 +235,34 @@ functio legit_numeros(lista<textus> lineae, numerus index) → Numeri ⇥ textus
         si numeri_textus.longitudo() ≢ 10 {
             iace "boundary and wall counts must contain exactly two integers"
         }
+
         boundary_count ← integer(numeri_textus.sectio(0, 5).recide())
         wall_count ← integer(numeri_textus.sectio(5, 10).recide())
     }
+
     si boundary_count ≺ 3 {
         iace "boundary point count must be at least three"
     }
+
     si wall_count ≺ 3 {
         iace "wall point count must be at least three"
     }
+
     redde Numeri { boundary_count = boundary_count, wall_count = wall_count, proximus = index + 1 }
 }
 
 functio finis_records(lista<textus> lineae, numerus index) → vacuum ⇥ textus {
     varia numerus cursor ← index
+
     dum cursor ≺ lineae.longitudo() {
         sit textus trailing ← lineae[cursor]
         sit ascii ascii_trailing ← trailing ↦ ascii
         sit textus trailing_textus ← ascii_trailing ↦ textus
+
         si trailing_textus.recide().longitudo() ≻ 0 {
             iace "unexpected trailing data after wall coordinates"
         }
+
         cursor ← cursor + 1
     }
 }
@@ -235,18 +273,23 @@ functio interpreta(lista<textus> lineae) → Aequilibrium ⇥ textus {
     sit Blocum scalars_block ← blocum(lineae, index, 20, "header scalars")
     index ← scalars_block.proximus
     sit lista<f64> scalars ← scalars_block.valores
+
     si non duplicata_prope(scalars[7], scalars[11]) {
         iace "inconsistent duplicate simag header values"
     }
+
     si non duplicata_prope(scalars[5], scalars[13]) {
         iace "inconsistent duplicate rmaxis header values"
     }
+
     si non duplicata_prope(scalars[6], scalars[15]) {
         iace "inconsistent duplicate zmaxis header values"
     }
+
     si non duplicata_prope(scalars[8], scalars[17]) {
         iace "inconsistent duplicate sibry header values"
     }
+
     valida_dominium(scalars)
     sit Blocum fpol_block ← blocum(lineae, index, header_info.nr, "fpol")
     index ← fpol_block.proximus
@@ -279,11 +322,13 @@ functio interpreta(lista<textus> lineae) → Aequilibrium ⇥ textus {
 @ publica
 functio lege(textus via) → Aequilibrium ⇥ textus {
     varia lista<textus> lineae ← vacua
+
     fac {
         lineae ← charta.read_lines(via)
     }
     cape err {
         iace "cannot read GEQDSK file"
     }
+
     redde interpreta(lineae)
 }

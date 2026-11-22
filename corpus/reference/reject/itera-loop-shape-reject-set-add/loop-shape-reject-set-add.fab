@@ -21,6 +21,7 @@ check_only = true
 # declared before the loop when growth is what is meant.
 main {
     mut set<int> s ← [1]
+
     for from s let x {
         s.add(x + 1)
     }

@@ -37,9 +37,11 @@ fn finite(f64 x) → bool {
 @ public
 fn zeros(int count) → list<f64> {
     mut list<f64> values ← []
+
     for range 0 ‥ count let i {
         values.append(0.0)
     }
+
     return values
 }
 
@@ -59,9 +61,11 @@ fn parse_number(string text) → f64 {
 @ public
 fn arguments(list<string> args) → Problem ⇥ string {
     if args.length() ≡ 0 then return defaults()
+
     if args.length() ≢ 14 {
         throw "FEA001 usage: mode nx ny nz lx ly lz E nu fx fy fz tolerance max_iterations"
     }
+
     return Problem { mode = args[0], nx = parse_integer(args[1]), ny = parse_integer(args[2]), nz = parse_integer(args[3]), lx = parse_number(args[4]), ly = parse_number(args[5]), lz = parse_number(args[6]), young = parse_number(args[7]), poisson = parse_number(args[8]), fx = parse_number(args[9]), fy = parse_number(args[10]), fz = parse_number(args[11]), tolerance = parse_number(args[12]), max_iterations = parse_integer(args[13]) }
 }
 
@@ -69,9 +73,11 @@ fn validate_resolution(Problem p) → void ⇥ string {
     if p.nx ≺ 1 or p.ny ≺ 1 or p.nz ≺ 1 {
         throw "FEA003 invalid_resolution"
     }
+
     if p.nx ≻ 128 or p.ny ≻ 128 or p.nz ≻ 128 {
         throw "FEA003 mesh_limit"
     }
+
     if p.nx * p.ny * p.nz ≻ 32768 {
         throw "FEA003 mesh_limit"
     }
@@ -83,6 +89,7 @@ fn validate_material_geometry(Problem p) → void ⇥ string {
             throw "FEA004 invalid_dimension_or_modulus"
         }
     }
+
     if not finite(p.poisson) or p.poisson ≤ -1.0 or p.poisson ≥ 0.5 {
         throw "FEA005 invalid_poisson_ratio"
     }
@@ -94,6 +101,7 @@ fn validate_load(Problem p) → void ⇥ string {
             throw "FEA006 nonfinite_load"
         }
     }
+
     if p.mode ≡ "beam" and p.fx ≡ 0.0 and p.fy ≡ 0.0 and p.fz ≡ 0.0 {
         throw "FEA006 zero_load"
     }
@@ -103,6 +111,7 @@ fn validate_solver(Problem p) → void ⇥ string {
     if not finite(p.tolerance) or p.tolerance ≤ 0.0 or p.tolerance ≥ 1.0 {
         throw "FEA007 invalid_tolerance"
     }
+
     if p.max_iterations ≺ 1 or p.max_iterations ≻ 100000 {
         throw "FEA007 invalid_iterations"
     }
@@ -112,6 +121,7 @@ fn validate(Problem p) → void ⇥ string {
     if p.mode ≢ "beam" and p.mode ≢ "patch" {
         throw "FEA002 unknown_mode"
     }
+
     validate_resolution(p)
     validate_material_geometry(p)
     validate_load(p)
@@ -128,6 +138,7 @@ fn boundary_node(int ix, int iy, int iz, Problem p) → bool {
 
 fn face_weight(int ix, int iy, int iz, Problem p) → f64 {
     if p.mode ≢ "beam" or ix ≢ p.nx then return 0.0
+
     let f64 wy ← (iy ≡ 0 or iy ≡ p.ny) ✓ 0.5 ✗ 1.0
     let f64 wz ← (iz ≡ 0 or iz ≡ p.nz) ✓ 0.5 ✗ 1.0
     return wy * wz / (p.ny * p.nz ↦ f64)
@@ -174,6 +185,7 @@ fn nodes(Problem p, mut list<f64> coordinates, mut list<bool> fixed, mut list<f6
 
 fn cells(Problem p) → list<int> {
     mut list<int> connectivity ← []
+
     for range 0 ‥ p.nz let iz {
         for range 0 ‥ p.ny let iy {
             for range 0 ‥ p.nx let ix {
@@ -188,6 +200,7 @@ fn cells(Problem p) → list<int> {
             }
         }
     }
+
     return connectivity
 }
 

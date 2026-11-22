@@ -9,7 +9,7 @@
 #           the initial unhappy share to ~15%
 #   cap     round cap
 
-import from "./sim" sim
+import from "./sim"
 
 @ cli { name = "schelling" }
 @ operand { type = int, binding = d }

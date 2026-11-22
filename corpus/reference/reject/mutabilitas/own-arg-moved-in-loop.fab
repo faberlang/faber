@@ -26,6 +26,7 @@ fn eat(own list<int> xs) → void {
 main {
     mut list<int> a ← [1, 2, 3]
     mut bool again ← true
+
     while again {
         eat(own a)
         again ← false

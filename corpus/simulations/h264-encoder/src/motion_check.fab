@@ -1,7 +1,7 @@
 # Fixed motion-search vector emitter. This entry point exercises only the
 # diagnostic wrapper around inter.sad and inter.choose_motion; it is not used
 # by the encoder's normal package entry point.
-import from "./inter" inter
+import from "./inter"
 
 fn byte(int value) → b8 {
     return (value ↦ u8 ⊥ 0) ↦ b8
@@ -10,31 +10,41 @@ fn byte(int value) → b8 {
 fn emit_case(string name, int width, int height, int mb_x, int mb_y, int pattern, int seed) → void {
     mut list<b8> source ← empty
     mut list<b8> reference ← empty
+
     for range 0 ‥ 256 let i {
         let int x ← i % 16
         mut int value ← (i * 37 + seed * 19 + i / 16 * 11 + x * (seed + 3)) % 256
+
         if pattern ≡ 1 {
             value ← 73
         }
+
         if pattern ≡ 2 {
             value ← 255
         }
+
         if pattern ≡ 3 {
             value ← 20 + x % 2
         }
+
         source.append(byte(value))
     }
+
     let int reference_size ← width * height
+
     for range 0 ‥ reference_size let i {
         let int x ← i % width
         let int y ← i / width
         mut int value ← (i * 17 + seed * 31 + y * 23 + x * y * 3 + x * x + seed * y) % 256
+
         if pattern ≡ 1 {
             value ← 73
         }
+
         if pattern ≡ 2 {
             value ← 0
         }
+
         if pattern ≡ 3 {
             if x ≡ 0 {
                 value ← 200
@@ -46,14 +56,18 @@ fn emit_case(string name, int width, int height, int mb_x, int mb_y, int pattern
                 value ← 20 + x % 2
             }
         }
+
         reference.append(byte(value))
     }
+
     let inter.MotionCheck result ← inter.inspect_motion(source, reference, width, height, mb_x, mb_y)
     print "case § § § § § § § §"(name, width, height, mb_x, mb_y, pattern, seed, 25)
+
     for range 0 ‥ 25 let index {
         let int offset ← index * 3
         print "candidate § § § § §"(name, index, result.candidates[offset], result.candidates[offset + 1], result.candidates[offset + 2])
     }
+
     print "selected § § §"(name, result.dx, result.dy)
 }
 

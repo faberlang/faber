@@ -21,9 +21,11 @@ locale = "en"
 
 fn risky(int n) → int ⇥ string {
     print "call §"(n)
+
     if n ≻ 5 {
         throw "too big"
     }
+
     return n
 }
 
@@ -37,6 +39,7 @@ main {
         if risky(9) ≻ 0 and risky(1) ≻ 0 {
             print "1 both"
         }
+
         print "unreached"
     }
     catch e {
@@ -54,11 +57,13 @@ main {
 
     # 3. A failed loop condition exits the loop and reaches its handler.
     mut int i ← 0
+
     do {
         while risky(i) ≺ 100 {
             i ← i + 1
             print i
         }
+
         print "unreached"
     }
     catch e {
@@ -91,6 +96,7 @@ main {
     catch e {
         print "6 caught"
     }
+
     print "6 after"
 }
 

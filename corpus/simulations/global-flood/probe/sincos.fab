@@ -33,17 +33,21 @@ main {
     let tensor<f64, [size R, size C]> xs ← xl ↦ tensor<f64, [size R, size C]>
     mut tensor<f64, [size R, size C]> s ← tensor<f64, [size R, size C]> {}
     mut tensor<f64, [size R, size C]> c ← tensor<f64, [size R, size C]> {}
+
     do device {
         sincos(xs, mut s, mut c)
     }
     catch err {
         print "sincos,fail"
     }
+
     let list<f64> sv ← s.flatten()
     let list<f64> cv ← c.flatten()
+
     for range 0 ‥ 9 let k {
         print "sincos,sin,§,§"(k, sv[k])
     }
+
     for range 0 ‥ 9 let k {
         print "sincos,cos,§,§"(k, cv[k])
     }

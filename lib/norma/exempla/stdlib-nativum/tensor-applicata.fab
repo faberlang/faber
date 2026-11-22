@@ -14,7 +14,7 @@ locale = "en"
 # EXPECTED OUTPUT:
 #   14
 
-import from "norma:tensor" tensor
+import from "norma:tensor"
 
 main {
     let list<int> flat ← [1, 2, 3, 4]

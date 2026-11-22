@@ -30,6 +30,7 @@ fn connect_tls_here(string url, string ca_path) → websocket.Socket ⇥ fault.I
 # closed port. A connect to it is refused by the kernel.
 fn stopped_port() → int {
     mut int port ← 0
+
     do {
         let server.Listener listener ← server.bind(0)
         port ← listener.port()
@@ -39,6 +40,7 @@ fn stopped_port() → int {
     catch err {
         panic "websocket-refused: bind/port/stop: §"(err)
     }
+
     return port
 }
 
@@ -46,6 +48,7 @@ main {
     # (1) A bound-then-stopped ephemeral port refuses the plaintext connect.
     let int closed_port ← stopped_port()
     mut bool refused ← false
+
     do {
         connect_plain("ws://127.0.0.1:§/"(closed_port))
         assert false panic "websocket.connect to a stopped port succeeded"
@@ -61,11 +64,13 @@ main {
             }
         }
     }
+
     assert refused
 
     # (2) A non-ws scheme is rejected before any socket is opened. The port
     # in the URL is never connected to.
     mut bool invalid ← false
+
     do {
         connect_plain("http://127.0.0.1:1/")
         assert false panic "websocket.connect accepted a non-ws URL"
@@ -80,16 +85,19 @@ main {
             }
         }
     }
+
     assert invalid
 
     # (3a) connect_tls against a live listener with a missing CA file: the TCP
     # connection succeeds, then wrap_tls reads the CA path and faults NotFound
     # before any TLS handshake. The listener is stopped at the end.
     mut bool ca_missing ← false
+
     do {
         let server.Listener live ← server.bind(0)
         let int live_port ← live.port()
         assert live_port ≻ 0
+
         do {
             connect_tls_here("wss://127.0.0.1:§/"(live_port), "/nonexistent/websocket-refused-ca.pem")
             assert false panic "websocket.connect_tls with a missing CA file succeeded"
@@ -105,16 +113,19 @@ main {
                 }
             }
         }
+
         live.stop()
     }
     catch err {
         panic "websocket-refused: live bind/stop: §"(err)
     }
+
     assert ca_missing
 
     # (3b) The same missing CA file against the stopped port: connect() runs
     # before wrap_tls() reads the CA path, so the refused connect faults first.
     mut bool tls_refused ← false
+
     do {
         connect_tls_here("wss://127.0.0.1:§/"(closed_port), "/nonexistent/websocket-refused-ca.pem")
         assert false panic "websocket.connect_tls to a stopped port succeeded"
@@ -129,6 +140,7 @@ main {
             }
         }
     }
+
     assert tls_refused
 
     print "websocket-refused-ok"

@@ -1,14 +1,14 @@
 # N4b: stat, spawn, interval, and plaintext TCP listen on both runtimes.
 
-import from "norma:fs" fs
+import from "norma:fs"
 
-import from "norma:process" process
+import from "norma:process"
 
-import from "norma:time" time
+import from "norma:time"
 
-import from "norma:net" net
+import from "norma:net"
 
-import from "norma:net/listener" listener
+import from "norma:net/listener"
 
 main {
     let string dir ← fs.temp_dir()

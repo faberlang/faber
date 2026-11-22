@@ -28,6 +28,7 @@ fn compute(int n) async → int ⇥ string {
     if n ≻ 3 {
         throw "too big"
     }
+
     return n * 2
 }
 
@@ -44,6 +45,7 @@ async_main {
     catch e {
         print "compute caught: §"(e)
     }
+
     do {
         await_const int v ← compute(5)
         print v
@@ -51,6 +53,7 @@ async_main {
     catch e {
         print "compute caught: §"(e)
     }
+
     do {
         await_const int v ← relay(2)
         print v
@@ -58,6 +61,7 @@ async_main {
     catch e {
         print "relay caught: §"(e)
     }
+
     do {
         await_const int v ← relay(5)
         print v

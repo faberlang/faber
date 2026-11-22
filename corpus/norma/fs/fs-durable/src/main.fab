@@ -7,9 +7,9 @@ locale = "en"
 # sibling temporary `.NAME.faber-conde-PID-NANOS` in the target's directory,
 # flush it, rename it over the target and remove its own temporary. Each case
 # asserts the replaced content and that no temporary sibling survives.
-import from "norma:fs" fs
+import from "norma:fs"
 
-import from "norma:process" process
+import from "norma:process"
 
 main {
     let string dir ← fs.join([fs.temp_dir(), "norma-fs-durable-§"(process.pid())])

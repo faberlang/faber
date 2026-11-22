@@ -23,9 +23,11 @@ check_only = true
 
 main {
     let int x ← 1
+
     if true {
         let int x ← 2
         print x
     }
+
     print x
 }

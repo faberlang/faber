@@ -48,6 +48,7 @@ fn divisio(int a, int b) → int ⇥ string {
     if b ≡ 0 {
         throw "per nihil"
     }
+
     return a / b
 }
 

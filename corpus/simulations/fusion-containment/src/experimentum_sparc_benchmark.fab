@@ -32,10 +32,12 @@ incipit argumenta args {
     varia numerus completed ← 0
     varia numerus crossings ← 0
     varia f32 maximum_drift ← 0.0
+
     itera ab 0 ‥ N sit i {
         sit vf32[4] position ← positions[[i]]
         sit vf32[4] energy ← energies[[i]]
         sit f32 status ← position[0]
+
         si status ≅ 1.0 {
             hits ← hits + 1
         }
@@ -48,14 +50,19 @@ incipit argumenta args {
         secus {
             invalid ← invalid + 1
         }
+
         completed ← completed + (position[1] ↦ numerus via Trunc)
+
         si energy[1] ≅ 1.0 {
             crossings ← crossings + 1
         }
+
         si energy[0] ≢ energy[0] aut energy[0] ≅ ∞ {
             invalid ← invalid + 1
         }
+
         maximum_drift ← maximum_drift.maximus(energy[0])
+
         si i ≺ 64 {
             sit vf32[4] momentum ← momenta[[i]]
             sit vf32[4] event ← wall_events[[i]]
@@ -63,5 +70,6 @@ incipit argumenta args {
             nota "sample,§,§,§,§,§,§,§,§,§,§,§,§,§,§"(i, status, position[1], position[2], position[3], momentum[0], momentum[1], momentum[2], momentum[3], energy[0], event[0], event[1], event[2], segment[0])
         }
     }
+
     nota "summary,§,§,§,§,§,§,§,§"(N, survivors, hits, exits, invalid, completed, crossings, maximum_drift)
 }

@@ -47,10 +47,13 @@ main {
     print sales[["west", 2024]]
     print sales.length()
     mut list<string> rows ← empty
+
     for from sales at [region, year] let total {
         rows.append("§/§=§"(region, year, total))
     }
+
     rows.sort()
+
     for from rows let row {
         print row
     }

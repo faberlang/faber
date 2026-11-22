@@ -22,12 +22,14 @@ fn scale(int base) → int {
 
 fn pick(bool wide) → int {
     let int chosen
+
     if wide {
         chosen ← LIMIT
     }
     else {
         chosen ← 1
     }
+
     return chosen
 }
 

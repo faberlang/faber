@@ -21,6 +21,7 @@ check_only = true
 # the loop needs an ordered view.
 main {
     mut list<int> xs ← [3, 1, 2]
+
     for from xs let x {
         xs.sort()
     }

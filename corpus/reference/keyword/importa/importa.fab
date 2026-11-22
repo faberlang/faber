@@ -43,7 +43,7 @@ locale = "en"
 #
 # BACKEND: Rust/Go e2e whitelist — single-file compile cannot resolve sibling.
 
-import from "./auxilium" let auxilium
+import from "./auxilium"
 
 main {
     print auxilium.saluta("Marcus")

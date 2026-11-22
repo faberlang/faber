@@ -4,9 +4,9 @@ locale = "en"
 +++ faber
 # fs leaf tree routes: create_dir, touch, copy, rename, set_mode, list_dir,
 # delete, and remove_tree on a populated directory.
-import from "norma:fs" fs
+import from "norma:fs"
 
-import from "norma:process" process
+import from "norma:process"
 
 main {
     let string root ← fs.join([fs.temp_dir(), "fs-tree-§"(process.pid())])

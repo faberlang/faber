@@ -31,7 +31,9 @@ check_only = true
 class V {
     @ private
     mut int a
+
     fn set(int x) → void { self.a ← x }
+
     fn get() → int { return self.a }
 }
 

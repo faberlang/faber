@@ -53,12 +53,14 @@ fn probe(value v) → string {
 # `is int` guards the narrowing, so the fallback never triggers for an integer.
 fn narrow(value v) → int {
     if v is int then return v ↦ int ⊥ (-2)
+
     return -1
 }
 
 # Past `i64` the integer is still there: `is inf`, then `↦ inf`.
 fn widen(value v) → inf {
     if v is inf then return v ↦ inf ⊥ (-3)
+
     return 0
 }
 
@@ -66,6 +68,7 @@ fn risky(int n) → int ⇥ string {
     if n ≻ 5 {
         throw "too big"
     }
+
     return n
 }
 
@@ -77,6 +80,7 @@ fn attempt(int n) → string ⇥ string {
     }
     catch err {
     }
+
     return "caught"
 }
 

@@ -33,6 +33,7 @@ locale = "la"
 
 functio potentiae() fiunt → numerus {
     varia numerus n ← 1
+
     dum verum {
         nota "produco §"(n)
         cede n
@@ -43,10 +44,12 @@ functio potentiae() fiunt → numerus {
 incipit {
     itera ex potentiae() sit n {
         nota "consumo §"(n)
+
         si n ≥ 4 {
             rumpe
         }
     }
+
     nota "finis"
 }
 

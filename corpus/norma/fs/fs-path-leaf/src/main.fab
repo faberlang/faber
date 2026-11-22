@@ -5,7 +5,7 @@ locale = "en"
 # norma:fs/path called directly: join, parent, file_name, extension, resolve,
 # home and temp_dir. Only environment-independent facts are asserted (the temp
 # directory and home are non-empty absolute paths; the projections are exact).
-import from "norma:fs/path" path
+import from "norma:fs/path"
 
 main {
     let string joined ← path.join(["alpha", "beta", "notes.txt"])

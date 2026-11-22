@@ -12,7 +12,7 @@
 # values were cross-checked against the normative tables and FFmpeg's public
 # h264_cavlc.c tables; this writer does not call or copy a decoder implementation.
 
-import from "./bits" bits
+import from "./bits"
 
 # Table 9-5. Rows are TrailingOnes 0..3; columns are TotalCoeff 1..16.
 # The three tables are nC ranges [0,2), [2,4), and [4,8). Values are the
@@ -83,24 +83,30 @@ fn cavlc_token(mut bits.Bits out, int total_coeff, int trailing_ones, int n_c) �
         cavlc_zero_token(mut out, n_c)
         return
     }
+
     if n_c ≡ -1 {
         bits.bits_put_bits(mut out, CHROMA_TOKEN_BITS[total_coeff][trailing_ones], CHROMA_TOKEN_LEN[total_coeff][trailing_ones])
         return
     }
+
     if n_c ≺ 0 {
         panic "CAVLC nC=-2 is not admitted in the 4:2:0 path"
     }
+
     if n_c ≥ 8 {
         bits.bits_put_bits(mut out, (total_coeff - 1) * 4 + trailing_ones, 6)
         return
     }
+
     mut int table ← 0
+
     if n_c ≥ 4 {
         table ← 2
     }
     elif n_c ≥ 2 {
         table ← 1
     }
+
     if table ≡ 0 {
         bits.bits_put_bits(mut out, TOKEN_BITS0[trailing_ones][total_coeff - 1], TOKEN_LEN0[trailing_ones][total_coeff - 1])
     }
@@ -117,6 +123,7 @@ fn cavlc_write_zero(mut bits.Bits out, int n_c, int max_coeff) → CavlcResult {
     if max_coeff ≢ 4 and max_coeff ≢ 15 and max_coeff ≢ 16 {
         panic "CAVLC max_coeff must be 4, 15, or 16"
     }
+
     cavlc_zero_token(mut out, n_c)
     return CavlcResult { total_coeff = 0, trailing_ones = 0, total_zeros = 0 }
 }
@@ -125,17 +132,21 @@ fn cavlc_total_zeros(mut bits.Bits out, int total_coeff, int total_zeros, int ma
     if total_coeff ≡ max_coeff {
         return
     }
+
     if total_zeros ≺ 0 or total_zeros ≻ max_coeff - total_coeff {
         panic "CAVLC total_zeros exceeds block bounds"
     }
+
     if max_coeff ≡ 4 {
         let int row ← total_coeff - 1
         bits.bits_put_bits(mut out, CHROMA_ZERO_BITS[row][total_zeros], CHROMA_ZERO_LEN[row][total_zeros])
         return
     }
+
     if max_coeff ≢ 15 and max_coeff ≢ 16 {
         panic "CAVLC total_zeros requires max_coeff 4, 15, or 16"
     }
+
     let int row ← total_coeff - 1
     bits.bits_put_bits(mut out, TOTAL_ZERO_BITS[row][total_zeros], TOTAL_ZERO_LEN[row][total_zeros])
 }
@@ -144,6 +155,7 @@ fn cavlc_run_before(mut bits.Bits out, int zeros_left, int run) → void {
     if zeros_left ≤ 0 {
         return
     }
+
     let int row ← zeros_left ≥ 7 ✓ 6 ✗ zeros_left - 1
     bits.bits_put_bits(mut out, RUN_BITS[row][run], RUN_LEN[row][run])
 }
@@ -162,21 +174,28 @@ fn cavlc_level(mut bits.Bits out, int level, bool first, int trailing_ones, mut 
     mut int suffix_size ← 0
     mut int suffix ← 0
     mut bool selected ← false
+
     while not selected {
         suffix_size ← suffix_length
+
         if prefix ≡ 14 and suffix_length ≡ 0 {
             suffix_size ← 4
         }
+
         if prefix ≥ 15 {
             suffix_size ← prefix - 3
         }
+
         mut int base ← prefix.minimum(15) ⇐ suffix_length
+
         if prefix ≥ 15 and suffix_length ≡ 0 {
             base ← base + 15
         }
+
         if prefix ≥ 16 {
             base ← base + (one ⇐ prefix - 3) - 4096
         }
+
         if level_code ≥ base and level_code ≺ base + (one ⇐ suffix_size) {
             suffix ← level_code - base
             selected ← true
@@ -186,14 +205,18 @@ fn cavlc_level(mut bits.Bits out, int level, bool first, int trailing_ones, mut 
             assert prefix ≤ 32
         }
     }
+
     for range 0 ‥ prefix let zero {
         bits.bits_put_bit(mut out, 0)
     }
+
     bits.bits_put_bit(mut out, 1)
     bits.bits_put_bits(mut out, suffix, suffix_size)
+
     if suffix_length ≡ 0 {
         suffix_length ← 1
     }
+
     if suffix_length ≡ 1 and magnitude ≻ 3 {
         suffix_length ← 2
     }
@@ -216,14 +239,18 @@ fn cavlc_write(mut bits.Bits out, list<int> coeffs, int n_c, int max_coeff) → 
     if max_coeff ≢ 4 and max_coeff ≢ 15 and max_coeff ≢ 16 {
         panic "CAVLC max_coeff must be 4, 15, or 16"
     }
+
     if coeffs.length() ≺ max_coeff {
         panic "CAVLC coefficient scan is short"
     }
+
     mut list<int> levels ← []
     mut list<int> runs ← []
     mut int run ← 0
+
     for range 0 ‥ max_coeff let i {
         let int value ← coeffs[i]
+
         if value ≡ 0 {
             run ← run + 1
         }
@@ -233,12 +260,17 @@ fn cavlc_write(mut bits.Bits out, list<int> coeffs, int n_c, int max_coeff) → 
             run ← 0
         }
     }
+
     let int total_coeff ← levels.length()
+
     if total_coeff ≡ 0 then return cavlc_write_zero(mut out, n_c, max_coeff)
+
     mut int trailing_ones ← 0
     mut int ti ← total_coeff - 1
+
     while ti ≥ 0 and trailing_ones ≺ 3 {
         let int magnitude ← levels[ti] ≺ 0 ✓ 0 - levels[ti] ✗ levels[ti]
+
         if magnitude ≢ 1 {
             ti ← -1
         }
@@ -247,20 +279,25 @@ fn cavlc_write(mut bits.Bits out, list<int> coeffs, int n_c, int max_coeff) → 
             ti ← ti - 1
         }
     }
+
     cavlc_token(mut out, total_coeff, trailing_ones, n_c)
     mut int sign_i ← total_coeff - 1
+
     while sign_i ≥ total_coeff - trailing_ones {
         bits.bits_put_bit(mut out, levels[sign_i] ≺ 0 ✓ 1 ✗ 0)
         sign_i ← sign_i - 1
     }
+
     mut int suffix_length ← total_coeff ≻ 10 and trailing_ones ≺ 3 ✓ 1 ✗ 0
     mut int level_i ← total_coeff - trailing_ones - 1
     mut bool first ← true
+
     while level_i ≥ 0 {
         cavlc_level(mut out, levels[level_i], first, trailing_ones, mut suffix_length)
         first ← false
         level_i ← level_i - 1
     }
+
     # `total_zeros` counts zeros before the last nonzero in scan order. Zeros
     # after that coefficient are outside the coded residual range and must not
     # be folded into the total (a lone DC coefficient therefore has
@@ -269,11 +306,13 @@ fn cavlc_write(mut bits.Bits out, list<int> coeffs, int n_c, int max_coeff) → 
     cavlc_total_zeros(mut out, total_coeff, total_zeros, max_coeff)
     mut int zeros_left ← total_zeros
     mut int run_i ← total_coeff - 1
+
     while run_i ≻ 0 and zeros_left ≻ 0 {
         let int before ← runs[run_i]
         cavlc_run_before(mut out, zeros_left, before)
         zeros_left ← zeros_left - before
         run_i ← run_i - 1
     }
+
     return CavlcResult { total_coeff = total_coeff, trailing_ones = trailing_ones, total_zeros = total_zeros }
 }

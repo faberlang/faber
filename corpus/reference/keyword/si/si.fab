@@ -15,28 +15,34 @@ locale = "en"
 test "si runs its body on a verum condition" {
     let int x ← 10
     mut bool maior ← false
+
     if x ≻ 5 {
         maior ← true
     }
+
     assert maior
 }
 
 test "si skips its body on a falsum condition" {
     let int x ← 10
     mut bool maior ← false
+
     if x ≻ 20 {
         maior ← true
     }
+
     assert not maior
 }
 
 test "si block body runs every statement" {
     let int aetas ← 25
     mut int gradus ← 0
+
     if aetas ≥ 18 {
         gradus ← gradus + 1
         gradus ← gradus + 1
     }
+
     assert gradus ≡ 2
 }
 # =============================================================================
@@ -68,9 +74,11 @@ test "si block body runs every statement" {
 main {
     # Simple truthy branch — only the first condition matches
     let int x ← 10
+
     if x ≻ 5 {
         print "x maior quam 5"
     }
+
     if x ≻ 20 {
         # skipped: 10 ≯ 20
         print "x maior quam 20"
@@ -78,6 +86,7 @@ main {
 
     # Block body: multiple statements run together when condition holds
     let int aetas ← 25
+
     if aetas ≥ 18 {
         print "Adult"
         print "Can vote"

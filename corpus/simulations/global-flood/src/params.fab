@@ -8,7 +8,7 @@
 # `tensor<f64, [32]> prm` and `tensor<f64, [32]> clock`; the literal 32 in a
 # kernel signature is PRM_SIZE / CLOCK_SIZE.
 
-import from "norma:math" math
+import from "norma:math"
 
 # --- Corpus-size run -----------------------------------------------------------
 
@@ -254,10 +254,12 @@ fn flip_profile(float duration_hours) → FlipProfile {
     # Normalize so the rate integrates to the full angle over the duration.
     let int n ← 4000
     mut float integral ← 0.0
+
     for range 0 ‥ n let i {
         let float s ← ((i ↦ float) + 0.5) ÷ (n ↦ float) * duration_seconds
         integral ← integral + math.sin(math.PI() * s ÷ duration_seconds).power(2.0 * power)
     }
+
     let float k ← angle ÷ (integral * duration_seconds ÷ (n ↦ float))
     return FlipProfile { axis_x = axis_x, axis_y = axis_y, axis_z = 0.0, power = power, k = k, duration_seconds = duration_seconds }
 }
@@ -266,9 +268,11 @@ fn flip_profile(float duration_hours) → FlipProfile {
 @ public
 fn parameter_block(int n, FlipProfile flip) → list<f64> {
     mut list<f64> block ← []
+
     for range 0 ‥ PRM_SIZE let k {
         block.append(0.0)
     }
+
     let int g ← GHOST
     let int p ← n + 2 * g
     block[PRM_N ↦ int] ← n ↦ f64

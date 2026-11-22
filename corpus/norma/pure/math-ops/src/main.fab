@@ -5,7 +5,7 @@ locale = "en"
 # Pure-module proof for norma:math (corpus coverage E20).
 # Output must match under `faber run` and a `faber build` Rust binary.
 
-import from "norma:math" math
+import from "norma:math"
 
 main {
     print math.PI()

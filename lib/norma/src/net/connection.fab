@@ -2,11 +2,11 @@
 
 # net/connection.fab — TCP socket (connected byte stream)
 
-import from "norma:fault" fault
+import from "norma:fault"
 
-import from "norma:net/endpoint" endpoint
+import from "norma:net/endpoint"
 
-import from "norma:value" value
+import from "norma:value"
 
 # Boundary row: a leaf failure crosses as the `{kind, path}` record and this
 # `@ conversion` row turns it into the typed `IoFault` at the `⇥` edge.
@@ -52,11 +52,16 @@ class Socket {
 fn socket_read(Socket socket, int n optional) → list<b8> ∪ none ⇥ fault.IoFault {
     if n is none {
         let list<b8> data ← call 'caelum:hauri' (socket.id) ↦ list<b8>
+
         if data.length() ≡ 0 then return null
+
         return data
     }
+
     let list<b8> data ← call 'caelum:hauri' ([socket.id, n coalesce 0]) ↦ list<b8>
+
     if data.length() ≡ 0 then return null
+
     return data
 }
 

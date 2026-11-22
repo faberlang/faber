@@ -6,52 +6,68 @@ locale = "en"
 # written step, inclusive ends, the counter running past i64, and list position.
 # Nested range clauses are omitted because the runner rejects them before C emission.
 main {
-    for range 0‥4 let i {
+    for range 0 ‥ 4 let i {
         print i
     }
-    for range 0…4 let i {
+
+    for range 0 … 4 let i {
         print i
     }
-    for range 4‥0 let i {
+
+    for range 4 ‥ 0 let i {
         print i
     }
-    for range 4…0 let i {
+
+    for range 4 … 0 let i {
         print i
     }
-    for range 10‥0 step 3 let i {
+
+    for range 10 ‥ 0 step 3 let i {
         print i
     }
-    for range 0…10 step 5 let i {
+
+    for range 0 … 10 step 5 let i {
         print i
     }
-    for range 3‥3 let i {
+
+    for range 3 ‥ 3 let i {
         print i
     }
-    for range 3…3 let i {
+
+    for range 3 … 3 let i {
         print i
     }
-    for range 9223372036854775806…9223372036854775807 let i {
+
+    for range 9223372036854775806 … 9223372036854775807 let i {
         print i
     }
-    for range 0‥6 let i {
+
+    for range 0 ‥ 6 let i {
         if i ≡ 1 {
             continue
         }
+
         if i ≡ 4 {
             break
         }
+
         print i
     }
+
     mut int total ← 0
-    for range 1…5 mut n {
+
+    for range 1 … 5 let mut n {
         n ← n * 10
         total ← total + n
     }
+
     print total
     let list<string> days ← ["mon", "tue", "wed"]
+
     for from days at [i] let day {
         print i, day
     }
+
     debug "to stderr"
     warn "also stderr"
 }

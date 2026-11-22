@@ -22,6 +22,7 @@ main {
 
     let string file ← fs.join([run, "known.txt"])
     fs.write_file(file, "streaming digest\n")
+
     do {
         let string digest ← digest_file(file)
         assert digest ≡ "9fc6b00b90d7ebcd30655ee58aecdce9b989811ac70f783af8abd9f983989478"
@@ -32,6 +33,7 @@ main {
     }
 
     let string missing ← fs.join([run, "missing.txt"])
+
     do {
         let string digest ← digest_file(missing)
         assert false panic "fs-digest-file: hashing a missing file succeeded: §"(digest)

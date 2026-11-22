@@ -43,7 +43,6 @@ class Deque<T> {
     # =========================================================================
     # STATE (nominal / present predicate)
     # =========================================================================
-
     fn length() → int {
         return self.head.length() + self.tail.length()
     }
@@ -55,7 +54,6 @@ class Deque<T> {
     # =========================================================================
     # MUTATION (Imperativus — in-place on a mut receiver)
     # =========================================================================
-
     fn append(T v) → void {
         self.tail.append(v)
     }
@@ -66,33 +64,41 @@ class Deque<T> {
 
     fn pop_back() → T ∪ none {
         if not self.tail.is_empty() then return self.tail.remove_last()
+
         if not self.head.is_empty() {
             # Rebalance: reverse head into tail so the head-side elements
             # become accessible from the tail end.
             while not self.head.is_empty() {
                 let T ∪ none moved ← self.head.remove_last()
+
                 if moved not is none {
                     self.tail.append(moved)
                 }
             }
+
             return self.tail.remove_last()
         }
+
         return null
     }
 
     fn pop_front() → T ∪ none {
         if not self.head.is_empty() then return self.head.remove_last()
+
         if not self.tail.is_empty() {
             # Rebalance: reverse tail into head so the tail-side elements
             # become accessible from the head end.
             while not self.tail.is_empty() {
                 let T ∪ none moved ← self.tail.remove_last()
+
                 if moved not is none {
                     self.head.append(moved)
                 }
             }
+
             return self.head.remove_last()
         }
+
         return null
     }
 
@@ -103,13 +109,17 @@ class Deque<T> {
     # `head` stores the head-side reversed, so its tail is the queue head.
     fn first() → T ∪ none {
         if not self.head.is_empty() then return self.head.last()
+
         if not self.tail.is_empty() then return self.tail.first()
+
         return null
     }
 
     fn last() → T ∪ none {
         if not self.tail.is_empty() then return self.tail.last()
+
         if not self.head.is_empty() then return self.head.first()
+
         return null
     }
 
@@ -123,10 +133,12 @@ class Deque<T> {
         # head is stored reversed (its tail is the queue head), so walk it
         # tail-first to emit in head order.
         mut int i ← self.head.length()
+
         while i ≻ 0 {
             i ← i - 1
             out.append(self.head[i])
         }
+
         out.extend(self.tail)
         return out
     }

@@ -46,6 +46,7 @@ fn validata(string input) → string ⇥ string {
     if input.length() ≡ 0 {
         throw "empty input"
     }
+
     return "valid: §"(input)
 }
 
@@ -73,6 +74,7 @@ main {
         if true {
             throw "force throw"
         }
+
         print "should not reach"
     }
     catch err {

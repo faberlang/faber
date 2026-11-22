@@ -44,6 +44,7 @@ fn require_finite_f64(f64 value, string issue) → void ⇥ string {
 
 fn require_positive_f64(f64 value, string finite_issue, string positive_issue) → void ⇥ string {
     require_finite_f64(value, finite_issue)
+
     require value ≻ 0.0 throw positive_issue
 }
 
@@ -51,7 +52,9 @@ fn primitive_from_conserved(f64 density, f64 momentum, f64 energy, f64 gamma) �
     require_positive_f64(density, "q1d_host_fields.nonfinite_density", "q1d_host_fields.nonpositive_density")
     require_finite_f64(momentum, "q1d_host_fields.nonfinite_momentum")
     require_finite_f64(energy, "q1d_host_fields.nonfinite_energy")
+
     require gamma ≻ 1.0 throw "q1d_host_fields.invalid_gamma"
+
     let f64 velocity ← momentum / density
     let f64 kinetic ← 0.5 * momentum * momentum / density
     let f64 internal ← energy - kinetic
@@ -68,7 +71,9 @@ fn primitive_from_conserved(f64 density, f64 momentum, f64 energy, f64 gamma) �
 
 fn minmod(f64 left, f64 right) → f64 {
     if left * right ≤ 0.0 then return 0.0
+
     if left.abs() ≺ right.abs() then return left
+
     return right
 }
 
@@ -80,16 +85,20 @@ fn limited_slope(f64 q_left, f64 q, f64 q_right, f64 x_left, f64 x, f64 x_right)
 
 fn positive_factor(f64 value, f64 slope, f64 offset, f64 current) → f64 {
     let f64 candidate ← value + slope * offset
+
     if candidate ≤ 0.0 {
         let f64 factor ← 0.99 * value / (0.0 - slope * offset)
+
         if factor ≺ current then return factor
     }
+
     return current
 }
 
 fn reconstruct_face(list<f64> rho, list<f64> momentum, list<f64> total_energy, list<f64> face_x, list<f64> cell_center, f64 gamma, int cell, int side, int order) → PrimitiveState ⇥ string {
     let int cells ← rho.length()
     let PrimitiveState center ← primitive_from_conserved(rho[cell], momentum[cell], total_energy[cell], gamma)
+
     if order ≡ 0 or cell ≡ 0 or cell + 1 ≡ cells then return center
 
     let PrimitiveState left ← primitive_from_conserved(rho[cell - 1], momentum[cell - 1], total_energy[cell - 1], gamma)
@@ -108,6 +117,7 @@ fn reconstruct_face(list<f64> rho, list<f64> momentum, list<f64> total_energy, l
     factor ← positive_factor(center.pressure, pressure_slope, left_offset, factor)
     factor ← positive_factor(center.pressure, pressure_slope, right_offset, factor)
     mut f64 offset ← left_offset
+
     if side ≡ 1 {
         offset ← right_offset
     }
@@ -136,7 +146,9 @@ fn inlet_state(PrimitiveState interior, f64 gamma, f64 p0, f64 rho0) → Primiti
     let f64 coefficient_c ← (gamma - 1.0) * outgoing * outgoing / (2.0 * gamma) - stagnation_temperature
     let f64 discriminant ← coefficient_b * coefficient_b - 4.0 * coefficient_a * coefficient_c
     require_finite_f64(discriminant, "q1d_host_fields.nonfinite_inlet_discriminant")
+
     require discriminant ≥ 0.0 throw "q1d_host_fields.inlet_characteristic_no_real_root"
+
     let f64 root_temperature ← (-coefficient_b + discriminant.sqrt()) / (2.0 * coefficient_a)
     let f64 boundary_temperature ← root_temperature * root_temperature
     let f64 boundary_velocity ← outgoing + 2.0 * root_gamma * root_temperature / (gamma - 1.0)
@@ -151,14 +163,19 @@ fn inlet_state(PrimitiveState interior, f64 gamma, f64 p0, f64 rho0) → Primiti
     require_positive_f64(boundary_pressure, "q1d_host_fields.nonfinite_inlet_pressure", "q1d_host_fields.nonpositive_inlet_pressure")
     require_positive_f64(boundary_density, "q1d_host_fields.nonfinite_inlet_density", "q1d_host_fields.nonpositive_inlet_density")
     require_positive_f64(boundary_sound_squared, "q1d_host_fields.nonfinite_inlet_sound_squared", "q1d_host_fields.nonpositive_inlet_sound_squared")
+
     require boundary_velocity ≥ 0.0 throw "q1d_host_fields.inlet_velocity_points_outward"
+
     let f64 boundary_sound ← boundary_sound_squared.sqrt()
+
     require boundary_velocity ≺ boundary_sound throw "q1d_host_fields.inlet_state_not_subsonic"
+
     return PrimitiveState { density = boundary_density, velocity = boundary_velocity, pressure = boundary_pressure, energy = boundary_energy, sound_speed = boundary_sound }
 }
 
 fn outlet_state(PrimitiveState interior, f64 gamma, f64 back_pressure) → PrimitiveState ⇥ string {
     if interior.velocity ≥ interior.sound_speed then return interior
+
     require_positive_f64(back_pressure, "q1d_host_fields.nonfinite_back_pressure", "q1d_host_fields.nonpositive_back_pressure")
     let f64 density_factor ← (back_pressure / interior.pressure).power(1.0 / gamma)
     let f64 boundary_density ← interior.density * density_factor
@@ -170,25 +187,32 @@ fn outlet_state(PrimitiveState interior, f64 gamma, f64 back_pressure) → Primi
     let f64 outgoing ← interior.velocity + 2.0 * interior.sound_speed / (gamma - 1.0)
     let f64 boundary_velocity ← outgoing - 2.0 * sound_speed / (gamma - 1.0)
     require_finite_f64(boundary_velocity, "q1d_host_fields.nonfinite_outlet_velocity")
+
     require boundary_velocity ≥ 0.0 throw "q1d_host_fields.outlet_velocity_points_inward"
+
     require boundary_velocity ≺ sound_speed throw "q1d_host_fields.outlet_state_not_subsonic"
+
     let f64 boundary_energy ← back_pressure / (gamma - 1.0) + 0.5 * boundary_density * boundary_velocity * boundary_velocity
     return PrimitiveState { density = boundary_density, velocity = boundary_velocity, pressure = back_pressure, energy = boundary_energy, sound_speed = sound_speed }
 }
 
 fn minimum(f64 left, f64 right) → f64 {
     if left ≺ right then return left
+
     return right
 }
 
 fn maximum(f64 left, f64 right) → f64 {
     if left ≻ right then return left
+
     return right
 }
 
 fn hlle_component(f64 speed_left, f64 speed_right, f64 state_left, f64 state_right, f64 flux_left, f64 flux_right) → f64 {
     if speed_left ≥ 0.0 then return flux_left
+
     if speed_right ≤ 0.0 then return flux_right
+
     return (speed_right * flux_left - speed_left * flux_right + speed_left * speed_right * (state_right - state_left)) / (speed_right - speed_left)
 }
 
@@ -208,7 +232,9 @@ fn hlle_flux(PrimitiveState left, PrimitiveState right, f64 gamma) → FaceFlux 
     let f64 speed_right ← maximum(maximum(left.velocity + left.sound_speed, right.velocity + right.sound_speed), roe_velocity + roe_sound)
     require_finite_f64(speed_left, "q1d_host_fields.nonfinite_left_wave_speed")
     require_finite_f64(speed_right, "q1d_host_fields.nonfinite_right_wave_speed")
+
     require speed_right ≻ speed_left throw "q1d_host_fields.collapsed_wave_speeds"
+
     let f64 flux_mass_left ← left.density * left.velocity
     let f64 flux_mass_right ← right.density * right.velocity
     let f64 flux_momentum_left ← left.density * left.velocity * left.velocity + left.pressure
@@ -220,39 +246,53 @@ fn hlle_flux(PrimitiveState left, PrimitiveState right, f64 gamma) → FaceFlux 
 
 fn validate_inputs(list<f64> rho, list<f64> momentum, list<f64> total_energy, list<f64> face_x, list<f64> face_area, list<f64> cell_volume, list<f64> cell_center, f64 gamma, f64 p0, f64 rho0, f64 pa, int order) → void ⇥ string {
     let int cells ← rho.length()
+
     require cells ≻ 0 throw "q1d_host_fields.empty_state"
+
     if momentum.length() ≢ cells or total_energy.length() ≢ cells or cell_volume.length() ≢ cells or cell_center.length() ≢ cells {
         throw "q1d_host_fields.cell_array_length_mismatch"
     }
+
     if face_x.length() ≢ cells + 1 or face_area.length() ≢ cells + 1 {
         throw "q1d_host_fields.face_array_length_mismatch"
     }
+
     require_finite_f64(gamma, "q1d_host_fields.nonfinite_gamma")
+
     require gamma ≻ 1.0 throw "q1d_host_fields.invalid_gamma"
+
     require_positive_f64(p0, "q1d_host_fields.nonfinite_p0", "q1d_host_fields.nonpositive_p0")
     require_positive_f64(rho0, "q1d_host_fields.nonfinite_rho0", "q1d_host_fields.nonpositive_rho0")
     require_positive_f64(pa, "q1d_host_fields.nonfinite_back_pressure", "q1d_host_fields.nonpositive_back_pressure")
+
     if order ≢ 0 and order ≢ 1 {
         throw "q1d_host_fields.unsupported_reconstruction_order"
     }
+
     for range 0 ‥ face_x.length() let face {
         require_finite_f64(face_x[face], "q1d_host_fields.nonfinite_face_x")
         require_positive_f64(face_area[face], "q1d_host_fields.nonfinite_face_area", "q1d_host_fields.nonpositive_face_area")
+
         if face ≻ 0 and face_x[face] ≤ face_x[face - 1] {
             throw "q1d_host_fields.face_x_not_strictly_increasing"
         }
     }
+
     for range 0 ‥ cells let cell {
         require_finite_f64(cell_center[cell], "q1d_host_fields.nonfinite_cell_center")
         require_positive_f64(cell_volume[cell], "q1d_host_fields.nonfinite_cell_volume", "q1d_host_fields.nonpositive_cell_volume")
+
         if cell_center[cell] ≺ face_x[cell] or cell_center[cell] ≻ face_x[cell + 1] {
             throw "q1d_host_fields.cell_center_outside_faces"
         }
+
         if cell ≻ 0 and cell_center[cell] ≤ cell_center[cell - 1] {
             throw "q1d_host_fields.cell_centers_not_strictly_increasing"
         }
+
         let PrimitiveState state ← primitive_from_conserved(rho[cell], momentum[cell], total_energy[cell], gamma)
     }
+
     return
 }
 
@@ -266,6 +306,7 @@ fn compute_spatial_residual(list<f64> rho, list<f64> momentum, list<f64> total_e
     mut list<f64> cell_pressure ← empty
     mut list<f64> cell_velocity ← empty
     mut list<f64> cell_sound ← empty
+
     for range 0 ‥ cells let cell {
         let PrimitiveState state ← primitive_from_conserved(rho[cell], momentum[cell], total_energy[cell], gamma)
         cell_pressure.append(state.pressure)
@@ -277,9 +318,11 @@ fn compute_spatial_residual(list<f64> rho, list<f64> momentum, list<f64> total_e
     mut list<f64> momentum_flux ← empty
     mut list<f64> energy_flux ← empty
     let int face_count ← cells + 1
+
     for range 0 ‥ face_count let face {
         mut PrimitiveState left_state ← primitive_from_conserved(1.0, 0.0, 1.0, gamma)
         mut PrimitiveState right_state ← primitive_from_conserved(1.0, 0.0, 1.0, gamma)
+
         if face ≡ 0 {
             let PrimitiveState interior ← primitive_from_conserved(rho[0], momentum[0], total_energy[0], gamma)
             left_state ← inlet_state(interior, gamma, p0, rho0)
@@ -297,6 +340,7 @@ fn compute_spatial_residual(list<f64> rho, list<f64> momentum, list<f64> total_e
             left_state ← reconstruct_face(rho, momentum, total_energy, face_x, cell_center, gamma, left_cell, 1, order)
             right_state ← reconstruct_face(rho, momentum, total_energy, face_x, cell_center, gamma, right_cell, 0, order)
         }
+
         let FaceFlux flux ← hlle_flux(left_state, right_state, gamma)
         require_finite_f64(flux.mass, "q1d_host_fields.nonfinite_mass_flux")
         require_finite_f64(flux.momentum, "q1d_host_fields.nonfinite_momentum_flux")
@@ -311,6 +355,7 @@ fn compute_spatial_residual(list<f64> rho, list<f64> momentum, list<f64> total_e
     mut list<f64> energy_rhs ← empty
     mut f64 max_radius ← 0.0
     mut f64 momentum_source ← 0.0
+
     for range 0 ‥ cells let cell {
         let f64 area_left ← face_area[cell]
         let f64 area_right ← face_area[cell + 1]
@@ -324,14 +369,17 @@ fn compute_spatial_residual(list<f64> rho, list<f64> momentum, list<f64> total_e
         require_finite_f64(density_rate, "q1d_host_fields.nonfinite_density_rhs")
         require_finite_f64(momentum_rate, "q1d_host_fields.nonfinite_momentum_rhs")
         require_finite_f64(energy_rate, "q1d_host_fields.nonfinite_energy_rhs")
+
         if radius ≻ max_radius {
             max_radius ← radius
         }
+
         momentum_source ← momentum_source + pressure * (area_right - area_left)
         rho_rhs.append(density_rate)
         momentum_rhs.append(momentum_rate)
         energy_rhs.append(energy_rate)
     }
+
     require_finite_f64(momentum_source, "q1d_host_fields.nonfinite_momentum_source")
 
     let f64 left_mass_outward ← -(face_area[0] * mass_flux[0])

@@ -39,10 +39,12 @@ main {
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
     mut tf32[4] t ← flat ↦ tensor<f32, [4]>
     mut f32 total ← 0.0
+
     for from t let x {
         print x
         total ← total + x
     }
+
     print total
 }
 

@@ -39,9 +39,11 @@ main {
     # et: loop stops when currit becomes falsum (after 3 iterations)
     mut bool currit ← true
     mut int conatus ← 0
+
     while currit and conatus ≺ 5 {
         print "conatus: §"(conatus)
         conatus ← conatus + 1
+
         if conatus ≥ 3 {
             # breaks the et condition on next check
             currit ← false
@@ -51,6 +53,7 @@ main {
     # aut: continues while at least one counter is positive
     mut int a ← 5
     mut int b ← 3
+
     while a ≻ 0 or b ≻ 0 {
         print "a: § b: §"(a, b)
         a ← a - 1

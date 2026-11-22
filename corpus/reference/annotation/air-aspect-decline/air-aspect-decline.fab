@@ -38,8 +38,10 @@ check_only = true
 # lanes exist and no unroll obligation is recorded.
 fn deambulatio(int n) → int {
     let int summa ← 0
+
     for range n ‥ 4 let i {
     }
+
     return summa
 }
 

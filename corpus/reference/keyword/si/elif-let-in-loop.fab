@@ -33,8 +33,10 @@ locale = "en"
 
 fn elif_chain(list<int> xs, string k) → list<string> {
     mut list<string> out ← empty
+
     for from xs let x {
         mut string name ← "none"
+
         if k ≡ "a" {
             let string t ← "A"
             name ← t
@@ -43,15 +45,19 @@ fn elif_chain(list<int> xs, string k) → list<string> {
             let string t ← "B"
             name ← t
         }
+
         out.append(name)
     }
+
     return out
 }
 
 fn if_else(list<int> xs, string k) → list<string> {
     mut list<string> out ← empty
+
     for from xs let x {
         mut string name ← "none"
+
         if k ≡ "a" {
             let string t ← "A"
             name ← t
@@ -60,15 +66,19 @@ fn if_else(list<int> xs, string k) → list<string> {
             let string t ← "other"
             name ← t
         }
+
         out.append(name)
     }
+
     return out
 }
 
 fn ladder(list<int> xs) → list<string> {
     mut list<string> out ← empty
+
     for from xs let x {
         mut string name ← "none"
+
         if x ≡ 1 {
             let string t ← "one"
             name ← t
@@ -85,15 +95,19 @@ fn ladder(list<int> xs) → list<string> {
             let string t ← "many"
             name ← t
         }
+
         out.append(name)
     }
+
     return out
 }
 
 fn nested(list<int> xs, string k) → list<string> {
     mut list<string> out ← empty
+
     for from xs let x {
         mut string name ← "none"
+
         if k ≡ "a" {
             name ← "A"
         }
@@ -107,15 +121,19 @@ fn nested(list<int> xs, string k) → list<string> {
                 name ← t
             }
         }
+
         out.append(name)
     }
+
     return out
 }
 
 fn arms(list<int> xs) → list<string> {
     mut list<string> out ← empty
+
     for from xs let x {
         mut string name ← "none"
+
         switch x {
             case 1 {
                 let string t ← "case-one"
@@ -130,26 +148,33 @@ fn arms(list<int> xs) → list<string> {
                 name ← t
             }
         }
+
         out.append(name)
     }
+
     return out
 }
 
 fn block_scope(list<int> xs) → list<string> {
     mut list<string> out ← empty
+
     for from xs let x {
         mut string name ← "none"
+
         do {
             let string t ← "block"
             name ← t
         }
+
         out.append(name)
     }
+
     return out
 }
 
 fn elif_value(int x) → string {
     mut string name ← "none"
+
     if x ≡ 1 {
         name ← "A"
     }
@@ -157,6 +182,7 @@ fn elif_value(int x) → string {
         let string t ← "B"
         name ← t
     }
+
     return name
 }
 

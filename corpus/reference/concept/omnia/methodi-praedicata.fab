@@ -46,6 +46,7 @@ main {
     # Guard-shaped reject: the true `any` result throws into this catch.
     do {
         reject mixed.any(int d ∴ d ≺ 0) throw "negative dimension"
+
         print "accepted"
     }
     catch err {

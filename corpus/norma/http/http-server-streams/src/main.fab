@@ -11,28 +11,30 @@ locale = "en"
 # (open_sse / write_event / send_event, event_bytes, event_chunk), keep_alive,
 # keep_alive_version, bind_at, bind_limited, bind_full and stop.
 
-import from "norma:fault" fault
+import from "norma:fault"
 
-import from "norma:http/client" client
+import from "norma:http/client"
 
-import from "norma:http/headers" headers
+import from "norma:http/headers"
 
-import from "norma:http/response" response
+import from "norma:http/response"
 
-import from "norma:http/server" server
+import from "norma:http/server"
 
-import from "norma:http/sse" sse
+import from "norma:http/sse"
 
-import from "norma:text" text
+import from "norma:text"
 
 fn drain(client.Receive got) → string ⇥ fault.IoFault {
     mut string body ← ""
     mut bool done ← false
+
     while not done {
         let client.Chunk chunk ← got.next()
         body ← body + chunk.text
         done ← chunk.done
     }
+
     return body
 }
 
@@ -55,8 +57,10 @@ main {
     let server.Incoming one ← listener.accept()
     assert one.req.path ≡ "/with"
     mut headers.Headers with_headers ← headers.empty()
+
     if with_headers.append("x-via", "reply_with") {
     }
+
     server.reply_with(one, response.of(202, with_headers, "prebuilt"))
     let client.Receive got_with ← client.finish_pending(first)
     assert got_with.status ≡ 202
@@ -131,22 +135,28 @@ main {
 
     # bind_tls: a certificate that does not exist is refused with a fault.
     mut bool tls_refused ← false
+
     do {
         server.bind_tls(0, "/nonexistent/cert.pem", "/nonexistent/key.pem")
     }
     catch err {
         tls_refused ← true
     }
+
     assert tls_refused
 
     # keep_alive: HTTP/1.1 defaults on, Connection: close turns it off, and
     # HTTP/1.0 defaults off unless it names keep-alive.
     mut headers.Headers closing ← headers.empty()
+
     if closing.append("Connection", "close") {
     }
+
     mut headers.Headers keeping ← headers.empty()
+
     if keeping.append("Connection", "Keep-Alive") {
     }
+
     assert server.keep_alive(headers.empty())
     assert not server.keep_alive(closing)
     assert not server.keep_alive_version("HTTP/1.0", headers.empty())

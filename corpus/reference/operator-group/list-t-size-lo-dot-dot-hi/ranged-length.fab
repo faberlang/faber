@@ -45,6 +45,7 @@ main {
 
     # Lengths 2 to 4: the fifth push does not fit.
     mut list<int, size 2 ‥ 5> ys ← [10, 20]
+
     do {
         ys.append(30)
         ys.append(40)
@@ -54,6 +55,7 @@ main {
     catch err {
         print "full: §"(err)
     }
+
     print ys
 
     # Removal stops at the minimum.
@@ -66,6 +68,7 @@ main {
     catch err {
         print "min: §"(err)
     }
+
     print ys
 
     # The sugar and the range are one type.

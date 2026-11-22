@@ -18,6 +18,7 @@ check_only = true
 # written in a loop header. Bind the sorted value to a name, then loop over it.
 main {
     let list<int> xs ← [3, 1, 2]
+
     for from sort via asc from xs let x {
         print x
     }

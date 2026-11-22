@@ -47,11 +47,13 @@ fn exercise(int rows, int cols) → void {
     mut tensor<f32, [size R, size C]> x ← tf32[size R, size C] {}
     mut tensor<f32, [size C]> weight ← tf32[size C] {}
     mut tensor<f32, [size C]> bias ← tf32[size C] {}
+
     for range 0 ‥ rows let i {
         for range 0 ‥ cols let j {
             x[[i, j]] ← ((i * cols + j) * 37 % 101 ↦ f32) / 37.0 - 1.0
         }
     }
+
     for range 0 ‥ cols let j {
         weight[j] ← 0.8 + (j % 11 ↦ f32) * 0.02
         bias[j] ← (j % 7 ↦ f32) * 0.03 - 0.09
@@ -62,6 +64,7 @@ fn exercise(int rows, int cols) → void {
     print "return"
     print rows
     print cols
+
     for range 0 ‥ rows let i {
         for range 0 ‥ cols let j {
             print probabilities[[i, j]]
@@ -74,6 +77,7 @@ fn exercise(int rows, int cols) → void {
     print "assign"
     print rows
     print cols
+
     for range 0 ‥ rows let i {
         for range 0 ‥ cols let j {
             print o[[i, j]]
@@ -85,6 +89,7 @@ fn exercise(int rows, int cols) → void {
     print "return"
     print rows
     print cols
+
     for range 0 ‥ rows let i {
         for range 0 ‥ cols let j {
             print rms[[i, j]]
@@ -96,6 +101,7 @@ fn exercise(int rows, int cols) → void {
     print "assign"
     print rows
     print cols
+
     for range 0 ‥ rows let i {
         for range 0 ‥ cols let j {
             print o[[i, j]]
@@ -107,6 +113,7 @@ fn exercise(int rows, int cols) → void {
     print "return"
     print rows
     print cols
+
     for range 0 ‥ rows let i {
         for range 0 ‥ cols let j {
             print layer[[i, j]]
@@ -118,6 +125,7 @@ fn exercise(int rows, int cols) → void {
     print "assign"
     print rows
     print cols
+
     for range 0 ‥ rows let i {
         for range 0 ‥ cols let j {
             print o[[i, j]]

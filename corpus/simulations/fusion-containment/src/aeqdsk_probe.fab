@@ -1,4 +1,4 @@
-importa ex "./aeqdsk" aeqdsk
+importa ex "./aeqdsk"
 
 functio imprime(textus genus, lista<fractus> values) → vacuum {
     itera ab 0 ‥ values.longitudo() sit i {
@@ -16,9 +16,11 @@ functio probat(textus via) → vacuum ⇥ textus {
     imprime("pprime", aequilibrium.pprime)
     imprime("psi", aequilibrium.psi)
     imprime("qpsi", aequilibrium.qpsi)
+
     itera ab 0 ‥ aequilibrium.boundary.longitudo() / 2 sit i {
         nota "boundary,§,§,§"(i, aequilibrium.boundary[2 * i], aequilibrium.boundary[2 * i + 1])
     }
+
     itera ab 0 ‥ aequilibrium.wall.longitudo() / 2 sit i {
         nota "wall,§,§,§"(i, aequilibrium.wall[2 * i], aequilibrium.wall[2 * i + 1])
     }

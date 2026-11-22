@@ -39,6 +39,7 @@ fn inlet_state_component<size N>(tensor<f32, [N]> density, tensor<f32, [N]> mome
         let f32 boundary_sound ← (gamma * boundary_pressure / boundary_density).sqrt()
         let bool valid ← rho_input ≻ 0.0 and internal_input ≻ 0.0 and pressure_input ≻ 0.0 and gamma ≻ 1.0 and stagnation_pressure ≻ 0.0 and stagnation_density ≻ 0.0 and sound_input ≻ 0.0 and stagnation_temperature ≻ 0.0 and discriminant ≥ 0.0 and boundary_temperature ≻ 0.0 and boundary_pressure ≻ 0.0 and boundary_density ≻ 0.0 and boundary_velocity ≥ 0.0 and boundary_sound ≻ 0.0 and boundary_velocity ≺ boundary_sound and component ≥ 0 ∷ i32 and component ≤ 2 ∷ i32
         mut f32 selected_component ← 0.0
+
         if component ≡ 0 ∷ i32 {
             selected_component ← boundary_density
         }
@@ -48,6 +49,7 @@ fn inlet_state_component<size N>(tensor<f32, [N]> density, tensor<f32, [N]> mome
         elif component ≡ 2 ∷ i32 {
             selected_component ← boundary_energy
         }
+
         result[[i]] ← valid ✓ selected_component ✗ 0.0
     }
 }
@@ -113,6 +115,7 @@ fn outlet_state_component<size N>(tensor<f32, [N]> density, tensor<f32, [N]> mom
         let bool valid ← rho_input ≻ 0.0 and internal_input ≻ 0.0 and pressure_input ≻ 0.0 and gamma ≻ 1.0 and velocity_input ≥ 0.0 and sound_input ≻ 0.0 and (supersonic or subsonic_valid) and component ≥ 0 ∷ i32 and component ≤ 2 ∷ i32
         mut f32 input_component ← 0.0
         mut f32 subsonic_component ← 0.0
+
         if component ≡ 0 ∷ i32 {
             input_component ← rho_input
             subsonic_component ← boundary_density
@@ -125,6 +128,7 @@ fn outlet_state_component<size N>(tensor<f32, [N]> density, tensor<f32, [N]> mom
             input_component ← energy_input
             subsonic_component ← boundary_energy
         }
+
         let f32 selected_component ← supersonic ✓ input_component ✗ subsonic_component
         result[[i]] ← valid ✓ selected_component ✗ 0.0
     }

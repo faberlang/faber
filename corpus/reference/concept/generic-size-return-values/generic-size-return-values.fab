@@ -17,10 +17,12 @@ class Session<size C> {
 
 fn caches<size C>(tensor<f32, [2, C]> sc) → list<tensor<f32, [C, 4]>> {
     mut list<tensor<f32, [C, 4]>> ka ← empty
+
     for range 0 ‥ 3 let l {
         let tensor<f32, [C, 4]> k ← tf32[C, 4] {}
         ka.append(k)
     }
+
     return ka
 }
 

@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-import from "./checks" checks
+import from "./checks"
 
 fn forward() → int ⇥ checks.Failure {
     return checks.check(true)
@@ -20,12 +20,14 @@ main {
         print err.nuntius
         print checks.describe(err)
     }
+
     do {
         print forward()
     }
     catch err {
         print err.reason
     }
+
     do {
         throw checks.Failure { reason = "direct", code = 3, nuntius = "local" }
     }

@@ -54,6 +54,7 @@ fn classify(Color c) → void {
     if c ∈ [Color.rubrum, Color.viridis] {
         print "enum in"
     }
+
     if c ∉ [Color.rubrum, Color.caeruleum] {
         print "enum out"
     }
@@ -62,9 +63,11 @@ fn classify(Color c) → void {
 main {
     # list
     let list<int> primi ← [2, 3, 5, 7]
+
     if 5 ∈ primi {
         print "list in"
     }
+
     if 4 ∉ primi {
         print "list out"
     }
@@ -73,9 +76,11 @@ main {
     mut set<string> visi ← empty
     visi.add("alpha")
     visi.add("beta")
+
     if "alpha" ∈ visi {
         print "set in"
     }
+
     if "gamma" ∉ visi {
         print "set out"
     }
@@ -86,9 +91,11 @@ main {
     puncta["beta"] ← 2
     let string present ← "beta"
     let string absent ← "gamma"
+
     if present ∈ puncta {
         print "map key in"
     }
+
     if absent ∉ puncta {
         print "map key out"
     }

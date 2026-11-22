@@ -23,10 +23,12 @@ locale = "en"
 main {
     mut f64 e ← 1.0
     mut int i ← 0
+
     while i ≺ 27 {
         e ← e / 2.0
         i ← i + 1
     }
+
     let f64 a ← 1.0
     let f64 b ← 1.0 + e
     let f64 c ← 1.0 - e

@@ -29,6 +29,7 @@ locale = "en"
 
 main {
     let channel s ← call 'runtime:echo' ("salve")
+
     for from s.recv<string>().cursor() let frame {
         assert frame.data ≡ "salve"
     }

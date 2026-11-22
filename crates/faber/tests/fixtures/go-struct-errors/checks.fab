@@ -15,6 +15,7 @@ fn check(bool fail) → int ⇥ Failure {
     if fail {
         throw Failure { reason = "denied", code = 9, nuntius = "detail" }
     }
+
     return 7
 }
 

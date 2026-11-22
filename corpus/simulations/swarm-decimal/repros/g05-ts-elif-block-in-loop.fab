@@ -1,7 +1,9 @@
 fn names(list<int> xs, string k) → list<string> {
     mut list<string> out ← empty
+
     for from xs let x {
         mut string name ← "none"
+
         if k ≡ "a" {
             let string t ← "A"
             name ← t
@@ -10,8 +12,10 @@ fn names(list<int> xs, string k) → list<string> {
             let string t ← "B"
             name ← t
         }
+
         out.append(name)
     }
+
     return out
 }
 

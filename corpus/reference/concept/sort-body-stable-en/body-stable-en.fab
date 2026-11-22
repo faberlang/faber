@@ -16,6 +16,7 @@ class Person {
 
 fn names(list<Person> ps) → string {
     mut string out ← ""
+
     for from ps let p {
         if out ≡ "" {
             out ← p.name
@@ -24,6 +25,7 @@ fn names(list<Person> ps) → string {
             out ← out + " " + p.name
         }
     }
+
     return out
 }
 

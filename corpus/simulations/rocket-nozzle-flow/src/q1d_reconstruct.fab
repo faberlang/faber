@@ -1,17 +1,21 @@
 kernel minmod_gradient(f32 left, f32 right) → f32 {
     if left * right ≤ 0.0 then return 0.0
+
     return left.abs() ≺ right.abs() ✓ left ✗ right
 }
 
 kernel limited_slope(f32 q_left, f32 q, f32 q_right, f32 x_left, f32 x, f32 x_right) → f32 {
     mut f32 left_gradient ← 0.0
     mut f32 right_gradient ← 0.0
+
     if x ≻ x_left {
         left_gradient ← (q - q_left) / (x - x_left)
     }
+
     if x_right ≻ x {
         right_gradient ← (q_right - q) / (x_right - x)
     }
+
     return minmod_gradient(left_gradient, right_gradient)
 }
 
@@ -21,16 +25,20 @@ kernel pressure_from_conserved(f32 density, f32 momentum_x, f32 total_energy, f3
 
 kernel positive_slope_factor(f32 value, f32 slope, f32 face_offset, f32 current_factor) → f32 {
     let f32 face_value ← value + slope * face_offset
+
     if face_value ≤ 0.0 {
         let f32 factor ← 0.99 * value / (0.0 - slope * face_offset)
         return factor ≺ current_factor ✓ factor ✗ current_factor
     }
+
     return current_factor
 }
 
 kernel select_primitive_component(i32 component, f32 density, f32 velocity, f32 pressure) → f32 {
     if component ≡ 0 then return density
+
     if component ≡ 1 then return velocity
+
     return pressure
 }
 
@@ -87,9 +95,11 @@ kernel reconstruct_component<size N>(tensor<f32, [N]> density, tensor<f32, [N]> 
         let f32 component_slope ← select_primitive_component(component, rho_slope, velocity_slope, pressure_slope)
         let f32 face_offset ← side ≡ 0 ✓ left_offset ✗ right_offset
         mut f32 reconstructed ← center_value
+
         if order ≡ 1 {
             reconstructed ← center_value + factor * component_slope * face_offset
         }
+
         output[[i]] ← reconstructed
     }
 }

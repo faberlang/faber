@@ -37,20 +37,25 @@ genus Nodus {
 
 functio ultimus(Nodus caput) → numerus {
     de Nodus ∪ nihil cursus ← caput
+
     dum cursus non est nihil {
         si cursus.proximus est nihil ergo redde cursus.valor
+
         cursus ← cursus.proximus
     }
+
     redde caput.valor
 }
 
 functio longitudo(Nodus caput) → numerus {
     de Nodus ∪ nihil cursus ← caput
     varia numerus mensura ← 0
+
     dum cursus non est nihil {
         mensura ← mensura + 1
         cursus ← cursus.proximus
     }
+
     redde mensura
 }
 

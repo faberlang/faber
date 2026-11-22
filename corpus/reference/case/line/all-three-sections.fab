@@ -8,11 +8,14 @@ grammar = ["fab_file", "toml_section", "faber_section", "file_section", "stream_
 +++ faber
 main {
     mut int total ← 0
+
     while true {
         let string ∪ none next ← line
+
         if next ≡ null {
             break
         }
+
         do {
             total ← total + (next coalesce "" ↦ int)
         }
@@ -20,6 +23,7 @@ main {
             warn "skipped: «§»"(next coalesce "")
         }
     }
+
     print "total §"(total)
 }
 

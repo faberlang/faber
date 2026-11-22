@@ -19,7 +19,9 @@ fn port_path() → string {
 
 fn is_serve() → bool {
     let list<string> args ← process.argv()
+
     if args.length() ≡ 0 then return false
+
     return (args.get(0) coalesce "") ≡ "serve"
 }
 
@@ -34,9 +36,11 @@ fn run_serve() → void {
     assert port ≻ 0
     fs.write_file(port_path(), port ↦ string)
     mut bool running ← true
+
     while running {
         let server.Incoming incoming ← listener.accept()
         let string path ← incoming.req.path
+
         if path ≡ "/json" {
             server.reply(incoming, 200, headers.empty(), incoming.req.body)
         }
@@ -57,19 +61,23 @@ fn run_serve() → void {
             server.reply(incoming, 404, headers.empty(), "missing")
         }
     }
+
     listener.stop()
 }
 
 fn wait_port() → string {
     let string path ← port_path()
     mut int spins ← 0
+
     while not fs.exists(path) {
         time.sleep(50)
         spins ← spins + 1
+
         if spins ≻ 200 {
             panic "na2: port file missing"
         }
     }
+
     return fs.read_file<string>(path)
 }
 
@@ -85,19 +93,23 @@ fn run_client() → void {
     let response.Response streamed ← client.get_on(session, sse_url)
     assert streamed.status ≡ 200
     mut list<sse.Event> events ← []
+
     do {
         events ← sse.parse(streamed.body)
     }
     catch err {
         panic "na2: sse.parse: §"(err)
     }
+
     assert events.length() ≥ 2
     mut int seen ← 0
+
     for from events let event {
         if event.data ≡ "one" or event.data ≡ "two" {
             seen ← seen + 1
         }
     }
+
     assert seen ≥ 2
 
     let string ws_url ← "wss://127.0.0.1:§/ws"(port)

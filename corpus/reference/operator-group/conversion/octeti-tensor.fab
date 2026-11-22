@@ -60,6 +60,7 @@ main {
     print be[[1]]
     print grid[[0, 0]]
     print grid[[1, 1]]
+
     do {
         let tensor<f32, [2]> bad ← short_bytes ↦ tensor<f32, [2]> via Le
         print bad[[0]]

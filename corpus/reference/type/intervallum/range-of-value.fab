@@ -37,10 +37,13 @@ locale = "en"
 
 main {
     let range<int> r ← 2 ‥ 5
+
     for range r let i {
         print i
     }
+
     let range<int> inclusive ← 2 … 5
+
     for range inclusive let j {
         print j
     }

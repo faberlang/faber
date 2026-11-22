@@ -74,12 +74,14 @@ main {
     # put overwrites; the bracket store writes too
     m.put("a", 10)
     print m["a"]
+
     do {
         print m.at("zz")
     }
     catch err {
         print "map at reported"
     }
+
     print "before"
     print m["zz"]
     print "after"

@@ -18,9 +18,11 @@ import from "§gf/kernels" kernels
 main {
     let tensor<f64, [32]> prm ← params.parameter_block(params.CORPUS_N, params.flip_profile(params.FLIP_DURATION_HOURS)) ↦ tensor<f64, [32]>
     mut list<f64> clock_list ← []
+
     for range 0 ‥ params.CLOCK_SIZE let k {
         clock_list.append(0.0)
     }
+
     mut tensor<f64, [32]> clock ← clock_list ↦ tensor<f64, [32]>
 
     let list<f64> pm ← prm.flatten()
@@ -31,6 +33,7 @@ main {
     print "kin,profile-az,§"(pm[(params.PRM_AXIS ↦ int) + 2])
 
     mut tensor<f64, [1, 4]> rate_plane ← tensor<f64, [1, 4]> {}
+
     for range 1 ‥ 82 let k {
         do device {
             kernels.advance(prm, mut clock)
@@ -41,6 +44,7 @@ main {
             print "kin,fail"
             process.exit_process(1)
         }
+
         if k ≡ 1 or k ≡ 9 or k ≡ 27 or k ≡ 45 or k ≡ 63 or k ≡ 81 {
             let list<f64> ck ← clock.flatten()
             print "kin,t,§"(ck[params.CLK_T ↦ int])

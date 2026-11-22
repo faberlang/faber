@@ -53,6 +53,7 @@ main {
 
     # iace with interpolated message
     let int code ← 404
+
     do {
         throw "Error code: §"(code)
     }
@@ -62,10 +63,12 @@ main {
 
     # Conditional iace inside fac — validation guard
     let int value ← -5
+
     do {
         if value ≺ 0 {
             throw "Value must be non-negative"
         }
+
         print "Value is valid"
     }
     catch err {

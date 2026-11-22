@@ -1,6 +1,6 @@
 # Canonical English names remain accepted (missing-row fallback).
 
-importa ex "norma:text" chorda
+importa ex "norma:text" sit chorda
 
 functio probe() → textus {
     redde chorda.reverse("abc")

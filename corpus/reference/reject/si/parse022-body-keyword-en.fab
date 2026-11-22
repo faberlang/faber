@@ -17,5 +17,6 @@ check_only = true
 +++ faber
 main {
     let int a ← 1
+
     if a == 1 { print a }
 }

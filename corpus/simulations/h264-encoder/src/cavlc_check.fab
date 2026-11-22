@@ -2,15 +2,16 @@
 # modules when validating the residual writer; it is not part of the encoder's
 # normal entry path.
 
-import from "./bits" bits
+import from "./bits"
 
-import from "./cavlc" cavlc
+import from "./cavlc"
 
 fn emit(string name, list<int> scan, int n_c, int max_coeff) → void {
     mut bits.Bits out ← bits.bits_new()
     out.used ← out.used
     let cavlc.CavlcResult result ← cavlc.cavlc_write(mut out, scan, n_c, max_coeff)
     print "case § tc § t1 § tz § bits §"(name, result.total_coeff, result.trailing_ones, result.total_zeros, out.used)
+
     for from bits.bits_bytes(out) let byte {
         print byte
     }

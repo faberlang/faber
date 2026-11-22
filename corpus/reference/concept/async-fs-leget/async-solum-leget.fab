@@ -33,9 +33,9 @@ locale = "en"
 # declares the wrapper with compatibility `@ futura`; callers consume it through
 # the explicit morphology forms such as `figendum`.
 
-import from "norma:fs" charta
+import from "norma:fs" let charta
 
-import from "norma:process" process
+import from "norma:process"
 
 async_main {
     let string textPath ← "§/faber-async-fs-leget-§.txt"(charta.temp_dir(), process.pid())

@@ -39,18 +39,22 @@ locale = "la"
 
 incipit {
     varia numerus i ← 0
+
     dum i ≺ 3 {
         i ← i + 1
+
         fac omnia {
             si i ≥ 2 et i ≺ 3 {
                 iace "secunda"
             }
+
             nota "ok §"(i)
         }
         cape err {
             nota "interceptum §"(i)
         }
     }
+
     nota "finis §"(i)
 }
 

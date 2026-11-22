@@ -32,9 +32,11 @@ kernel map_lanes(tensor<f32, [16]> source, mut tensor<f32, [16]> output) → voi
 main args args {
     mut tensor<f32, [16]> source ← tf32[16] {}
     mut tensor<f32, [16]> output ← tf32[16] {}
+
     for range 0 ‥ 16 let i {
         source[[i]] ← i ↦ f32
     }
+
     if args.length() ≻ 0 and args[0] ≡ "host-thread" {
         map_host_threads(source, mut output)
     }
@@ -44,6 +46,7 @@ main args args {
     else {
         map_sequential(source, mut output)
     }
+
     print output[[15]]
 }
 

@@ -1,6 +1,6 @@
-import from "./bits" bits
+import from "./bits"
 
-import from "./cavlc" cavlc
+import from "./cavlc"
 
 main {
     mut bits.Bits out ← bits.bits_new()

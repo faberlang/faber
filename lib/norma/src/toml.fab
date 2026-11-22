@@ -13,9 +13,9 @@
 # from predicate overrides — norma:value's generic predicates are correct.
 
 
-import from "norma:toml/solve" parser
+import from "norma:toml/solve" let parser
 
-import from "norma:toml/serialize" encoder
+import from "norma:toml/serialize" let encoder
 
 # =========================================================================
 # SERIALIZATION (wire floor)

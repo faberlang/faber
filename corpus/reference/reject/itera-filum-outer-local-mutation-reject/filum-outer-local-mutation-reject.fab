@@ -20,6 +20,7 @@ incipit {
     varia numerus totalis ← 0
     varia tensor<numerus, [4]> lanes ← vacua
     varia tensor<numerus, [4]> output ← vacua
+
     itera ex lanes apud [i] filum lane sit value {
         totalis ← totalis + 1
         output[i] ← value

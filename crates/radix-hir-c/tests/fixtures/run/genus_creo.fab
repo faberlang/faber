@@ -10,6 +10,7 @@ class Terminus {
         if self.valor ≺ 0 {
             self.valor ← 0
         }
+
         if self.valor ≻ 100 {
             self.valor ← 100
         }

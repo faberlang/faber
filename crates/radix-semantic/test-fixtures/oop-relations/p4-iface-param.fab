@@ -7,7 +7,6 @@ interface Greets {
 }
 
 class Hello implements Greets {
-
     fn greet() → string {
         return "hello"
     }

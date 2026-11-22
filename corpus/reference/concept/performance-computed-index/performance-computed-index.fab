@@ -14,39 +14,49 @@ locale = "en"
 # corpus execution uses one sweep of the direct walk.
 fn sum_computed(list<int> values, int node_count, int repeats) → int {
     mut int total ← 0
+
     for range 0 ‥ repeats let pass {
         for range 0 ‥ node_count let node {
             for range 0 ‥ 3 let component {
                 total ← total + values[3 * node + component]
             }
         }
+
         total ← total + 0 * pass
     }
+
     return total
 }
 
 fn sum_direct(list<int> values, int repeats) → int {
     mut int total ← 0
+
     for range 0 ‥ repeats let pass {
         for from values let value {
             total ← total + value
         }
+
         total ← total + 0 * pass
     }
+
     return total
 }
 
 main args args {
     mut list<int> values ← []
+
     for range 0 ‥ 200000 let node {
         for range 0 ‥ 3 let component {
             values.append(3 * node + component)
         }
     }
+
     mut int repeats ← 1
+
     if args.length() ≻ 1 and args[1] ≡ "benchmark" {
         repeats ← 50
     }
+
     if args.length() ≻ 0 and args[0] ≡ "computed" {
         print sum_computed(values, 200000, repeats)
     }

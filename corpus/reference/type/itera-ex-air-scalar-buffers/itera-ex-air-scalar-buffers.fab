@@ -49,17 +49,20 @@ check_only = true
 @ radix lane "air"
 fn full_bytes() → void {
     let list<b8, size 8> xs ← |de ad be ef ba dc fe ca| ↦ list<b8, size 8>
+
     for from xs let b { }
 }
 
 @ radix lane "air"
 fn full_ascii() → void {
     let ascii<size 8> xs ← 'alphabet' ↦ ascii<size 8>
+
     for from xs let c { }
 }
 
 @ radix lane "air"
 fn full_string() → void {
     let string<size 8> xs ← "abcdefgh" ↦ string<size 8>
+
     for from xs let c { }
 }

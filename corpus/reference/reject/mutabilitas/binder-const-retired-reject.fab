@@ -23,6 +23,7 @@ check_only = true
 
 main {
     let list<int> xs ← [1, 2, 3]
+
     for from xs const x {
         print x
     }

@@ -48,11 +48,13 @@ fn f(int a, string s) → string {
             return "empty"
         }
     }
+
     return "ok"
 }
 
 fn g(int a) → int {
     mut int t ← 0
+
     for range 0 ‥ a let i {
         guard {
             if i ≡ 2 {
@@ -62,8 +64,10 @@ fn g(int a) → int {
                 break
             }
         }
+
         t ← t + i
     }
+
     return t
 }
 

@@ -5,7 +5,7 @@
 # order below is the contract (see README.md). Floats print in the language's
 # shortest round-trip form.
 
-import from "./data" data
+import from "./data"
 
 const float PI = 3.141592653589793
 
@@ -69,8 +69,10 @@ class State {
     # its remaining quantity shrinks.
     fn close(bool final, float dt, float rate, list<Phase> phases) → void {
         self.t ← self.t + dt
+
         if final {
             self.p ← self.p + 1
+
             if self.p ≺ phases.length() {
                 let Phase nxt ← phases[self.p]
                 self.q ← nxt.qty
@@ -98,13 +100,16 @@ class Stats {
             if self.steps ≡ 1 {
                 self.takeoff_margin ← margin
             }
+
             if margin ≺ self.min_margin {
                 self.min_margin ← margin
             }
+
             if failed and margin ≺ self.min_margin_fail {
                 self.min_margin_fail ← margin
             }
         }
+
         if cur ≻ self.max_current {
             self.max_current ← cur
         }
@@ -119,6 +124,7 @@ class RuleResult {
 
     fn line() → string {
         if self.ok then return self.name + " pass"
+
         return self.name + " FAIL " + self.why
     }
 }
@@ -141,29 +147,36 @@ fn air_density(float h_abs, float temp_c, float site_alt) → float {
 # Per-cell open-circuit voltage: piecewise linear in SoC, first segment with soc <= s1.
 fn ocv(float soc_in) → float {
     mut float soc ← soc_in
+
     if soc ≺ 0.0 {
         soc ← 0.0
     }
+
     if soc ≻ 1.0 {
         soc ← 1.0
     }
+
     for range 0 ‥ 7 let i {
         let float s0 ← data.OCV_SOC[i]
         let float s1 ← data.OCV_SOC[i + 1]
         let float v0 ← data.OCV_VOLTS[i]
         let float v1 ← data.OCV_VOLTS[i + 1]
+
         if soc ≤ s1 then return v0 + (v1 - v0) * ((soc - s0) / (s1 - s0))
     }
+
     return data.OCV_VOLTS[7]
 }
 
 # Glauert fixed point v = vh^2 / sqrt(Va^2 + (Vc + v)^2): fixed count, damped 0.5, start at vh.
 fn induced_velocity(float vh, float v_air, float vc) → float {
     mut float vi ← vh
+
     for range 0 ‥ GLAUERT_ITERS let k {
         let float f ← vh * vh / (v_air * v_air + (vc + vi) * (vc + vi)).sqrt()
         vi ← 0.5 * (vi + f)
     }
+
     return vi
 }
 
@@ -176,9 +189,11 @@ fn rotor_load(data.Aircraft ac, Pack d, Phase ph, float rho, float weight, float
     let float t_r ← thrust / n_act
     let float vh ← (t_r / (2.0 * rho * d.area)).sqrt()
     let float vi ← induced_velocity(vh, v_air, ph.vc)
+
     if ph.vc + vi ≤ 0.0 {
         throw "vortex_ring"
     }
+
     let float mu ← v_air / ac.v_tip_mps
     let float p_ind ← n_act * (t_r * (ph.vc + vi) / ac.fm)
     let float p_prof ← n_act * (ac.k_prof * rho * d.area * (ac.v_tip_mps * ac.v_tip_mps * ac.v_tip_mps) * (1.0 + 4.65 * (mu * mu)))
@@ -190,9 +205,11 @@ fn rotor_load(data.Aircraft ac, Pack d, Phase ph, float rho, float weight, float
 # discriminant means the pack cannot deliver the power (pack_collapse).
 fn pack_current(Pack d, float voc, float p_elec) → float ⇥ string {
     let float disc ← voc * voc - 4.0 * d.r_pack * p_elec
+
     if disc ≺ 0.0 {
         throw "pack_collapse"
     }
+
     return (voc - disc.sqrt()) / (2.0 * d.r_pack)
 }
 
@@ -216,12 +233,15 @@ fn num(float x) → string {
 # The phase loop of one mission, advancing s and st in place.
 fn run_phases(data.Aircraft ac, data.Mission m, Pack d, list<Phase> phases, float payload, float fail_at, bool record, mut State s, mut Stats st) → void ⇥ string {
     let float dt_s ← m.dt_s
+
     while s.p ≺ phases.length() {
         let Phase ph ← phases[s.p]
         st.steps ← st.steps + 1
+
         if st.steps ≻ MAX_STEPS {
             throw "step_limit"
         }
+
         let bool final ← s.q ≤ ph.rate * dt_s
         let float dt ← final ✓ s.q / ph.rate ✗ dt_s
         let float mass ← d.base_kg + payload * ph.carry
@@ -234,6 +254,7 @@ fn run_phases(data.Aircraft ac, data.Mission m, Pack d, list<Phase> phases, floa
         mut float p_elec ← ac.p_avionics_w
         mut float n_act ← ac.n_rotors
         mut float weight ← 0.0
+
         if not ph.ground {
             n_act ← failed ✓ ac.n_rotors - ac.lost_on_motor_out ✗ ac.n_rotors
             weight ← mass * G
@@ -241,20 +262,26 @@ fn run_phases(data.Aircraft ac, data.Mission m, Pack d, list<Phase> phases, floa
             thrust ← ld.thrust
             p_elec ← ld.p_elec
         }
+
         let float cur ← pack_current(d, voc, p_elec)
         let float vterm ← voc - cur * d.r_pack
+
         if not ph.ground {
             let float kv ← vterm / d.v_ref
             let float tmax ← ac.tmax_ref_n * (kv * kv) * (rho / RHO0)
             margin ← n_act * tmax / weight
         }
+
         st.observe(ph.ground, failed, margin, cur)
         s.soc ← s.soc - cur * dt / (3600.0 * d.cap_ah)
+
         if s.soc ≤ 0.0 {
             throw "pack_empty"
         }
+
         s.alt ← s.alt + ph.vc * dt
         s.close(final, dt, ph.rate, phases)
+
         if record {
             st.rows.append(num(s.t) + "," + ph.name + "," + num(s.alt) + "," + num(ph.vg) + "," + num(mass) + "," + num(thrust) + "," + num(p_elec) + "," + num(cur) + "," + num(vterm) + "," + num(s.soc) + "," + num(margin))
         }
@@ -312,6 +339,7 @@ fn passes(data.Aircraft ac, data.Mission m, float payload, float dist) → bool 
     for from evaluate(ac, m, payload, dist) let rule {
         if not rule.ok then return false
     }
+
     return true
 }
 
@@ -320,10 +348,14 @@ fn passes(data.Aircraft ac, data.Mission m, float payload, float dist) → bool 
 fn max_payload(data.Aircraft ac, data.Mission m, float dist) → float ∪ none {
     mut float lo ← 0.0
     mut float hi ← data.PAYLOAD_CAP_KG
+
     if not passes(ac, m, lo, dist) then return null
+
     if passes(ac, m, hi, dist) then return hi
+
     while hi - lo ≻ data.PAYLOAD_RES_KG {
         let float mid ← 0.5 * (lo + hi)
+
         if passes(ac, m, mid, dist) {
             lo ← mid
         }
@@ -331,6 +363,7 @@ fn max_payload(data.Aircraft ac, data.Mission m, float dist) → float ∪ none 
             hi ← mid
         }
     }
+
     return lo
 }
 
@@ -339,10 +372,14 @@ fn max_payload(data.Aircraft ac, data.Mission m, float dist) → float ∪ none 
 fn max_range(data.Aircraft ac, data.Mission m, float payload) → float ∪ none {
     mut float lo ← 0.0
     mut float hi ← data.RANGE_CAP_M
+
     if not passes(ac, m, payload, lo) then return null
+
     if passes(ac, m, payload, hi) then return hi
+
     while hi - lo ≻ data.RANGE_RES_M {
         let float mid ← 0.5 * (lo + hi)
+
         if passes(ac, m, payload, mid) {
             lo ← mid
         }
@@ -350,11 +387,13 @@ fn max_range(data.Aircraft ac, data.Mission m, float payload) → float ∪ none
             hi ← mid
         }
     }
+
     return lo
 }
 
 @ public
 fn fmt(float ∪ none x) → string {
     if x ≡ null then return "none"
+
     return num(x coalesce 0.0)
 }

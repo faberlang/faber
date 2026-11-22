@@ -18,6 +18,7 @@ check_only = true
 # written in a loop header. Bind the reduced value to a name, then loop over it.
 incipit {
     sit lista<numerus> xs ← [3, 1, 2]
+
     itera ex reducta via summa ex xs sit x {
         nota x
     }

@@ -1,4 +1,4 @@
-importa ex "./aeqdsk" aeqdsk
+importa ex "./aeqdsk"
 
 genus Reticulum {
     sit numerus nr
@@ -42,18 +42,23 @@ functio finitus(f64 valor) → bivalens {
 functio valida_ingressum(aeqdsk.Aequilibrium aequilibrium) → vacuum ⇥ textus {
     sit numerus nr ← aequilibrium.nr
     sit numerus nz ← aequilibrium.nz
+
     si nr ≺ 3 aut nr ≻ 513 aut nz ≺ 3 aut nz ≻ 513 {
         iace "unsupported GEQDSK grid extent"
     }
+
     si aequilibrium.scalars.longitudo() ≢ 20 {
         iace "GEQDSK scalar metadata must contain twenty values"
     }
+
     si aequilibrium.fpol.longitudo() ≢ nr {
         iace "GEQDSK fpol profile length does not match nr"
     }
+
     si aequilibrium.psi.longitudo() ≢ nr * nz {
         iace "GEQDSK psi grid length does not match nr and nz"
     }
+
     itera ab 0 ‥ aequilibrium.scalars.longitudo() sit i {
         si non finitus(aequilibrium.scalars[i]) {
             iace "GEQDSK scalar metadata must be finite"
@@ -65,9 +70,11 @@ functio valida_reticulum(Reticulum reticulum) → vacuum ⇥ textus {
     si non finitus(reticulum.r_min) aut reticulum.r_min ≤ 0.0 {
         iace "rounded R minimum must be finite and positive"
     }
+
     si non finitus(reticulum.z_min) aut non finitus(reticulum.dr) aut reticulum.dr ≤ 0.0 aut non finitus(reticulum.dz) aut reticulum.dz ≤ 0.0 {
         iace "rounded grid spacing and origin must be finite and valid"
     }
+
     si non finitus(reticulum.r_max) aut non finitus(reticulum.z_max) aut reticulum.r_max ≤ reticulum.r_min aut reticulum.z_max ≤ reticulum.z_min {
         iace "rounded field grid bounds must be finite and span the nodes"
     }
@@ -96,89 +103,120 @@ functio metadatum(aeqdsk.Aequilibrium aequilibrium) → Reticulum ⇥ textus {
 
 functio fpol_communis(aeqdsk.Aequilibrium aequilibrium, numerus nr) → lista<f64> ⇥ textus {
     varia lista<f64> fpol ← vacua
+
     itera ab 0 ‥ nr sit i {
         sit f64 valor ← aequilibrium.fpol[i]
+
         si non finitus(valor) {
             iace "GEQDSK fpol profile must be finite"
         }
+
         sit f64 rotundatum ← (valor ↦ f32) ↦ f64
+
         si non finitus(rotundatum) {
             iace "rounded fpol profile must be finite"
         }
+
         fpol.appende(rotundatum)
     }
+
     redde fpol
 }
 
 # WHY: GEQDSK is Z-major with R fastest; prepared nodes are [R][Z].
 functio psi_communis(aeqdsk.Aequilibrium aequilibrium, numerus nr, numerus nz) → lista<f64> ⇥ textus {
     varia lista<f64> psi ← vacua
+
     itera ab 0 ‥ nr sit ir {
         itera ab 0 ‥ nz sit iz {
             sit f64 valor ← aequilibrium.psi[iz * nr + ir]
+
             si non finitus(valor) {
                 iace "GEQDSK psi node must be finite"
             }
+
             sit f64 rotundatum ← (valor ↦ f32) ↦ f64
+
             si non finitus(rotundatum) {
                 iace "rounded psi node must be finite"
             }
+
             psi.appende(rotundatum)
         }
     }
+
     redde psi
 }
 
 functio f_ad_fluxum(lista<f64> fpol, f64 psi, f64 simag, f64 sibry) → f64 ⇥ textus {
     sit numerus numerus ← fpol.longitudo()
     sit f64 spatium_fluxus ← sibry - simag
+
     si non finitus(spatium_fluxus) aut spatium_fluxus ≡ 0.0 {
         iace "profile flux span must be finite and nonzero"
     }
+
     si spatium_fluxus ≻ 0.0 {
         si psi ≤ simag ergo redde fpol[0]
+
         si psi ≥ sibry ergo redde fpol[numerus - 1]
     }
     secus {
         si psi ≥ simag ergo redde fpol[0]
+
         si psi ≤ sibry ergo redde fpol[numerus - 1]
     }
+
     sit f64 coordinata ← (psi - simag) / spatium_fluxus * ((numerus - 1) ↦ f64)
+
     si non finitus(coordinata) {
         iace "normalized fpol coordinate must be finite"
     }
+
     varia numerus index ← ⌊coordinata⌋
+
     si index ≥ numerus - 1 {
         index ← numerus - 2
     }
+
     sit f64 fractio ← coordinata - (index ↦ f64)
     sit f64 valor ← fpol[index] * (1.0 - fractio) + fpol[index + 1] * fractio
+
     si non finitus(valor) {
         iace "interpolated fpol value must be finite"
     }
+
     redde valor
 }
 
 functio bphi_communis(lista<f64> psi, lista<f64> fpol, Reticulum reticulum) → lista<f64> ⇥ textus {
     varia lista<f64> bphi ← vacua
+
     itera ab 0 ‥ reticulum.nr sit ir {
         sit f64 radius ← reticulum.r_min + (ir ↦ f64) * reticulum.dr
+
         si non finitus(radius) aut radius ≤ 0.0 {
             iace "prepared field node R must be finite and positive"
         }
+
         itera ab 0 ‥ reticulum.nz sit iz {
             sit numerus index ← ir * reticulum.nz + iz
             sit f64 raw_bphi ← f_ad_fluxum(fpol, psi[index], reticulum.simag, reticulum.sibry) / radius
+
             si non finitus(raw_bphi) {
                 iace "prepared Bphi node must be finite"
             }
+
             sit f64 rotundatum ← (raw_bphi ↦ f32) ↦ f64
+
             si non finitus(rotundatum) {
                 iace "rounded Bphi node must be finite"
             }
+
             bphi.appende(rotundatum)
         }
     }
+
     redde bphi
 }
 
@@ -186,18 +224,23 @@ functio valida_lineam(lista<f64> valores, f64 spatium) → f64 ⇥ textus {
     si valores.longitudo() ≺ 3 {
         iace "natural spline extent must be at least three"
     }
+
     si non finitus(spatium) aut spatium ≤ 0.0 {
         iace "natural spline spacing must be finite and positive"
     }
+
     sit f64 spatium_quadratum ← spatium * spatium
+
     si non finitus(spatium_quadratum) aut spatium_quadratum ≡ 0.0 {
         iace "natural spline spacing is outside binary64 range"
     }
+
     itera ab 0 ‥ valores.longitudo() sit i {
         si non finitus(valores[i]) {
             iace "natural spline input must be finite"
         }
     }
+
     redde spatium_quadratum
 }
 
@@ -207,35 +250,46 @@ functio secunda_unitatis(lista<f64> valores) → lista<f64> ⇥ textus {
     varia lista<f64> pivota ← vacua
     varia lista<f64> reducta ← vacua
     varia lista<f64> secunda ← vacua
+
     itera ab 0 ‥ numerus sit i {
         dextra.appende(0.0)
         pivota.appende(0.0)
         reducta.appende(0.0)
         secunda.appende(0.0)
     }
+
     itera ab 1 ‥ numerus - 1 sit i {
         dextra[i] ← 6.0 * (valores[i + 1] - 2.0 * valores[i] + valores[i - 1])
     }
+
     reducta[0] ← dextra[0] / 2.0
+
     itera ab 1 ‥ numerus - 1 sit i {
         sit f64 divisor ← 4.0 - pivota[i - 1]
+
         si non finitus(divisor) aut divisor ≤ 0.0 {
             iace "natural spline system has an invalid pivot"
         }
+
         pivota[i] ← 1.0 / divisor
         reducta[i] ← (dextra[i] - reducta[i - 1]) / divisor
+
         si non finitus(pivota[i]) aut non finitus(reducta[i]) {
             iace "natural spline solve produced a non-finite coefficient"
         }
     }
+
     secunda[numerus - 1] ← dextra[numerus - 1]
+
     itera ab 1 ‥ numerus sit offset {
         sit numerus i ← numerus - 1 - offset
         secunda[i] ← reducta[i] - pivota[i] * secunda[i + 1]
+
         si non finitus(secunda[i]) {
             iace "natural spline solve produced a non-finite coefficient"
         }
     }
+
     redde secunda
 }
 
@@ -246,61 +300,81 @@ functio derivata_lineae(lista<f64> valores, f64 spatium) → lista<f64> ⇥ text
     sit lista<f64> derivatae_unitatis ← secunda_unitatis(valores)
     varia lista<f64> secunda ← vacua
     varia lista<f64> prima ← vacua
+
     itera ab 0 ‥ numerus sit i {
         sit f64 valor ← derivatae_unitatis[i] / spatium_quadratum
+
         si non finitus(valor) {
             iace "natural spline second derivative is non-finite"
         }
+
         secunda.appende(valor)
         prima.appende(0.0)
     }
+
     prima[0] ← (valores[1] - valores[0]) / spatium - spatium * (2.0 * secunda[0] + secunda[1]) / 6.0
+
     itera ab 1 ‥ numerus sit i {
         sit f64 secans ← (valores[i] - valores[i - 1]) / spatium
         prima[i] ← secans + spatium * (secunda[i - 1] + 2.0 * secunda[i]) / 6.0
+
         si non finitus(prima[i]) {
             iace "natural spline first derivative is non-finite"
         }
     }
+
     si non finitus(prima[0]) {
         iace "natural spline first derivative is non-finite"
     }
+
     redde prima
 }
 
 functio derivata_r(lista<f64> valores, numerus nr, numerus nz, f64 dr) → lista<f64> ⇥ textus {
     varia lista<f64> proventus ← vacua
+
     itera ab 0 ‥ nr * nz sit i {
         proventus.appende(0.0)
     }
+
     itera ab 0 ‥ nz sit iz {
         varia lista<f64> linea ← vacua
+
         itera ab 0 ‥ nr sit ir {
             linea.appende(valores[ir * nz + iz])
         }
+
         sit lista<f64> prima ← derivata_lineae(linea, dr)
+
         itera ab 0 ‥ nr sit ir {
             proventus[ir * nz + iz] ← prima[ir]
         }
     }
+
     redde proventus
 }
 
 functio derivata_z(lista<f64> valores, numerus nr, numerus nz, f64 dz) → lista<f64> ⇥ textus {
     varia lista<f64> proventus ← vacua
+
     itera ab 0 ‥ nr * nz sit i {
         proventus.appende(0.0)
     }
+
     itera ab 0 ‥ nr sit ir {
         varia lista<f64> linea ← vacua
+
         itera ab 0 ‥ nz sit iz {
             linea.appende(valores[ir * nz + iz])
         }
+
         sit lista<f64> prima ← derivata_lineae(linea, dz)
+
         itera ab 0 ‥ nz sit iz {
             proventus[ir * nz + iz] ← prima[iz]
         }
     }
+
     redde proventus
 }
 

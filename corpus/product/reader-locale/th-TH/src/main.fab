@@ -19,25 +19,31 @@ check_only = true
 
 ฟังก์ชัน นับคะแนน(จาก รายการ<จํานวน> marks) → จํานวน {
     แก้ไขได้ จํานวน total ← 0
+
     วน จาก marks กำหนด mark {
         ถ้า mark ≺ 0 {
             ไปต่อ
         }
+
         ถ้า mark ≥ 40 {
             total ← total + 1
         }
+
         ถ้า total ≥ 3 {
             หยุด
         }
     }
+
     คืน total
 }
 
 ฟังก์ชัน ลดลง(จํานวน start) → จํานวน {
     แก้ไขได้ จํานวน current ← start
+
     ขณะ current ≻ 0 {
         current ← current - 1
     }
+
     คืน current
 }
 

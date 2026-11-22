@@ -9,6 +9,7 @@ locale = "en"
 
 fn pick(ref int x optional) → int {
     if x is none then return 0
+
     return x
 }
 

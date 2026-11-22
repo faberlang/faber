@@ -28,13 +28,16 @@ locale = "en"
 
 main {
     mut int x ← 0
+
     do {
         while x ≺ 3 {
             x ← x + 1
+
             if x ≡ 2 {
                 break
             }
         }
+
         print x
     }
     catch err {

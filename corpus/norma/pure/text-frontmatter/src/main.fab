@@ -6,7 +6,7 @@ locale = "en"
 # its metadata and body wires; a missing or unclosed fence fails on the error
 # channel. Output must match under `faber run` and a `faber build` Rust binary.
 
-import from "norma:text" text
+import from "norma:text"
 
 main {
     let list<string> parts ← text.split_frontmatter("+++\nkey = 1\n+++\nbody line\n", "+++")
@@ -14,28 +14,34 @@ main {
     print parts.get(0) coalesce "?"
     print parts.get(1) coalesce "?"
     mut string unopened ← ""
+
     do {
         text.split_frontmatter("no fence here", "+++")
     }
     catch err {
         unopened ← err
     }
+
     print unopened
     mut string unclosed ← ""
+
     do {
         text.split_frontmatter("+++\nkey = 1\n", "+++")
     }
     catch err {
         unclosed ← err
     }
+
     print unclosed
     mut string bare ← ""
+
     do {
         text.split_frontmatter("+++\n+++\n", "")
     }
     catch err {
         bare ← err
     }
+
     print bare
 }
 

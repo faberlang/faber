@@ -33,17 +33,21 @@ main {
 
     mut list<f32> elev_list ← []
     mut list<u8> kind_list ← []
+
     for range 0 ‥ h let y {
         for range 0 ‥ w let x {
             let float z ← grid.terrain_z(x, y)
             elev_list.append(z ↦ f32)
             mut int kind ← 0
+
             if z ≺ 0.0 {
                 kind ← 1
             }
+
             kind_list.append(kind ↦ u8)
         }
     }
+
     let tensor<f32, [H, W]> elev ← elev_list ↦ tensor<f32, [H, W]>
     let tensor<u8, [H, W]> kinds ← kind_list ↦ tensor<u8, [H, W]>
     let tensor<vector<f32, size 4>, [GH, GW, 3]> geo ← grid.geo_nodes() ↦ tensor<vector<f32, size 4>, [GH, GW, 3]>
@@ -66,13 +70,17 @@ main {
         kernels.init_state(p, elev, kinds, mut a)
         kernels.init_state(p, elev, kinds, mut b)
         kernels.wave_speed(p, a, mut clock)
+
         for range 0 ‥ params.STEPS let k {
             kernels.advance(p, mut clock)
+
             if k % params.POTENTIAL_EVERY ≡ 0 then kernels.potential(p, elev, kinds, geo, clock, mut a)
+
             kernels.stage1(p, elev, kinds, geo, clock, a, mut b)
             kernels.stage2(p, elev, kinds, geo, clock, b, mut a)
             kernels.wave_speed(p, a, mut clock)
         }
+
         kernels.depth_plane(a, mut depth)
     }
     catch err {
@@ -84,10 +92,12 @@ main {
     let list<f32> flat ← depth.flatten()
     let int steps ← params.STEPS
     print "a2-flood,grid,§,§,steps,§"(meta.width, meta.height, steps)
+
     for range 0 ‥ flat.length() let k {
         let float depth_m ← flat[k] ↦ float
         print depth_m ↦ int via Floor
     }
+
     let float dt ← clock[params.CLK_DT] ↦ float
     let float dt_centis ← dt * 100.0
     print "a2-flood,final-dt-centiseconds,§"(dt_centis ↦ int via Floor)

@@ -29,10 +29,12 @@ main {
     let list<f32> cal ← [1.0, 2.0, 3.0, 4.0]
     let tensor<f32, [C]> ca ← cal ↦ tensor<f32, [C]>
     mut list<f32> cl ← []
+
     for range 0 ‥ cells let i {
         cl.append((i ↦ f32))
         cl.append((i ↦ f32))
     }
+
     let tensor<f32, [C, 2]> cnt ← cl ↦ tensor<f32, [C, 2]>
     mut tensor<f32, [C]> out ← tensor<f32, [C]> {}
     r1(pos, ca, mut out)

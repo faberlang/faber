@@ -37,11 +37,13 @@ main {
             if i ≡ 1 {
                 continue
             }
+
             print i
         }
         catch err {
             print "caught"
         }
+
         print "after"
     }
 }

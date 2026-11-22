@@ -15,6 +15,7 @@ fn clamp(int value, int low, int high) → int {
             return high
         }
     }
+
     return value
 }
 

@@ -60,6 +60,7 @@ main {
     print q.length()
     print q
     print q.remove_first()
+
     for from q let x {
         print x
     }
@@ -72,9 +73,11 @@ main {
     s.append("b")
     print s.length()
     print s.remove_last()
+
     for from s let x {
         print x
     }
+
     print s.remove_last()
     print s.remove_last()
 
@@ -87,6 +90,7 @@ main {
     # C3 — bounded push at capacity rides the `⇥` channel, not a panic
     # ---------------------------------------------------------------------
     mut queue<int, size 2> bq ← empty
+
     do {
         push_bounded(bq)
         print "no trap"
@@ -94,7 +98,9 @@ main {
     catch err {
         print "capacity reported"
     }
+
     mut stack<int, size 2> bs ← empty
+
     do {
         push_bounded_stack(bs)
     }

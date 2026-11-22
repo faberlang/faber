@@ -1,12 +1,12 @@
-import from "./gas" gas
+import from "./gas"
 
-import from "./q1d_reconstruct" reconstruction
+import from "./q1d_reconstruct" let reconstruction
 
-import from "./q1d_boundary" boundary
+import from "./q1d_boundary" let boundary
 
-import from "./q1d_flux" hlle
+import from "./q1d_flux" let hlle
 
-import from "./q1d_residual" finite_volume
+import from "./q1d_residual" let finite_volume
 
 # One lane per face assembles the two conservative states adjacent to that
 # shared face. Primitive reconstruction is cell-shaped; boundary states are
@@ -30,6 +30,7 @@ kernel face_conserved_component<size N, size F>(tensor<f32, [N]> rho_left_face, 
         }
         else {
             mut int cell ← face
+
             if side ≡ 0 {
                 cell ← face - 1
                 rho ← rho_right_face[[cell]]
@@ -108,12 +109,15 @@ fn spatial_operator<size N, size F>(tensor<f32, [N]> density, tensor<f32, [N]> m
     mut tensor<f32, [F]> flow_momentum_right ← tf32[F] {}
     mut tensor<f32, [F]> flow_energy_right ← tf32[F] {}
     spatial_operator_flow(density, momentum_x, total_energy, center_x, face_x, face_area, cell_volume, gamma, stagnation_pressure, stagnation_density, back_pressure, order, mut cell_pressure, mut mass_flux, mut momentum_flux, mut energy_flux, mut density_rhs, mut momentum_rhs, mut energy_rhs, mut boundary_summary, mut flow_inlet_validity, mut flow_outlet_validity, mut flow_left_face_x, mut flow_right_face_x, mut flow_rho_left, mut flow_velocity_left, mut flow_pressure_left, mut flow_rho_right, mut flow_velocity_right, mut flow_pressure_right, mut flow_inlet_density, mut flow_inlet_momentum, mut flow_inlet_energy, mut flow_outlet_density, mut flow_outlet_momentum, mut flow_outlet_energy, mut flow_density_left, mut flow_momentum_left, mut flow_energy_left, mut flow_density_right, mut flow_momentum_right, mut flow_energy_right)
+
     if boundary_summary[[0]] ≡ 0 {
         throw "Q1DDEVICE inlet_state_invalid"
     }
+
     if boundary_summary[[1]] ≡ 0 {
         throw "Q1DDEVICE outlet_state_invalid"
     }
+
     return
 }
 
@@ -126,9 +130,11 @@ fn spatial_operator_flow<size N, size F>(tensor<f32, [N]> density, tensor<f32, [
     if N ≡ 0 {
         throw "Q1DDEVICE empty_cell_state"
     }
+
     if F ≢ N + 1 {
         throw "Q1DDEVICE face_count_must_equal_cells_plus_one"
     }
+
     if order ≢ 0 and order ≢ 1 {
         throw "Q1DDEVICE unsupported_reconstruction_order"
     }

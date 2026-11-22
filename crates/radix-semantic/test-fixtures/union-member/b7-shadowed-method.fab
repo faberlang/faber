@@ -1,10 +1,12 @@
 class Alpha {
     mut string tag
+
     fn code(int n) → int { return n }
 }
 
 class Beta {
     mut string tag
+
     fn code(string s) → int { return 1 }
 }
 

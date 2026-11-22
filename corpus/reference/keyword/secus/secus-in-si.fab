@@ -46,6 +46,7 @@ locale = "en"
 main {
     # Two-way branch: exactly one arm runs
     let int puncta ← 85
+
     if puncta ≥ 90 {
         print "gradus: A"
     }
@@ -56,6 +57,7 @@ main {
 
     # Each branch may contain several statements
     let int calor ← 22
+
     if calor ≻ 30 {
         print "calidum"
         print "aquam bibe"
@@ -68,6 +70,7 @@ main {
 
     # sin chains additional tests; first match wins (75 → C)
     let int gradus ← 75
+
     if gradus ≥ 90 {
         print "A - optimum"
     }

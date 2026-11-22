@@ -19,6 +19,7 @@ stderr_contains = "inconsistent_written_coordinate"
 incipit {
     varia tensor<numerus, [3]> lanes ← vacua
     varia tensor<numerus, [15]> scratch ← vacua
+
     itera ex lanes apud [i] filum lane sit value {
         itera ab 0‥4 sit j {
             scratch[[i * 4 + j]] ← 1

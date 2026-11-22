@@ -6,9 +6,9 @@ locale = "en"
 # a "*" segment lists its directory and joins every entry (the star matches
 # exactly one segment), a literal segment is appended only when that path
 # exists, and every hit is an absolute path joined onto the root.
-import from "norma:fs" fs
+import from "norma:fs"
 
-import from "norma:process" process
+import from "norma:process"
 
 main {
     let string root ← fs.join([fs.temp_dir(), "norma-fs-glob-§"(process.pid())])

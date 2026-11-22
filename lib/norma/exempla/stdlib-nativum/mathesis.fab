@@ -31,7 +31,7 @@ locale = "en"
 #   -8.0
 #   NaN
 
-import from "norma:math" mathesis
+import from "norma:math" let mathesis
 
 main {
     let float pi ← mathesis.PI()

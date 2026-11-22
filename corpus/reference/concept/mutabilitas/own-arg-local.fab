@@ -45,6 +45,7 @@ main {
     dup(copy b.xs)
     print b.xs.length()
     mut list<int> c ← [1]
+
     if a.length() ≻ 5 {
         eat(own c)
     }

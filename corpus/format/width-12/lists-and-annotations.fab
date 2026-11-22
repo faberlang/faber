@@ -13,12 +13,14 @@ class Point {
     mut int z
 }
 
-fn show(int alpha, int beta, int gamma, int delta, int epsilon) {
+fn show(int alpha, int beta, int gamma, int delta, int epsilon) → void {
     print alpha, beta, gamma, delta, epsilon
 }
 
-fn unpack(Point origin) {
-    from origin let x, y, z
+fn unpack(Point origin) → void {
+    let int x ← origin.x
+    let int y ← origin.y
+    let int z ← origin.z
     print x
 }
 

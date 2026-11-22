@@ -42,6 +42,7 @@ locale = "en"
 
 main {
     let _ tag ← "z"
+
     switch tag {
         case "a" {
             print "a"

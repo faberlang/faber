@@ -8,6 +8,7 @@ kernel residual_component<size N, size F>(tensor<f32, [F]> face_flux, tensor<f32
         let f32 flux_right ← face_flux[[cell + 1]]
         let f32 area_left ← face_area[[cell]]
         let f32 area_right ← face_area[[cell + 1]]
+
         if component ≡ 1 {
             let f32 pressure ← cell_pressure[[cell]]
             residual[[cell]] ← -(area_right * (flux_right - pressure) - area_left * (flux_left - pressure)) / volume

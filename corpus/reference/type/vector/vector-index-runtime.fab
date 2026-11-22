@@ -44,16 +44,19 @@ main {
     let vector<f32, size 3> v ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>
     mut f32 sum ← 0.0
     mut int i ← 0
+
     while i ≺ 3 {
         sum ← sum + v[i]
         i ← i + 1
     }
+
     print sum
     let int k ← 2
     print v[k]
     print lane(v, 1)
     mut vector<f32, size 3> w ← [0.0, 0.0, 0.0] ↦ vector<f32, size 3>
     mut int j ← 0
+
     while j ≺ 3 {
         w[j] ← v[j] * 2.0
         print w[j]

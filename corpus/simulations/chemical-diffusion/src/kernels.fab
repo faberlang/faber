@@ -4,6 +4,7 @@
 kernel react<size R, size C>(tensor<f32, [R, C]> old_u, tensor<f32, [R, C]> old_v, mut tensor<f32, [R, C]> reacted_u, mut tensor<f32, [R, C]> reacted_v, i32 case_id, f32 dt) → void {
     for from old_u at [row, col] thread lane let u {
         let f32 v ← old_v[[row, col]]
+
         if case_id ≡ 1 {
             reacted_u[[row, col]] ← u
             reacted_v[[row, col]] ← v
@@ -26,8 +27,10 @@ kernel diffuse<size R, size C>(tensor<f32, [R, C]> center_u, tensor<f32, [R, C]>
     let tensor<f32, [R, C]> down_v ← center_v.shift([-1, 0]).edge<wrap>()
     let tensor<f32, [R, C]> left_v ← center_v.shift([0, 1]).edge<wrap>()
     let tensor<f32, [R, C]> right_v ← center_v.shift([0, -1]).edge<wrap>()
+
     for from center_u at [row, col] thread lane let u {
         let f32 v ← center_v[[row, col]]
+
         if case_id ≡ 3 {
             next_u[[row, col]] ← u
             next_v[[row, col]] ← v

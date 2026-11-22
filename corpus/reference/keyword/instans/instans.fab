@@ -39,7 +39,7 @@ check_only = true
 # EXPECTED OUTPUT:
 #   Smoke asserts exit 0 only.
 
-import from "norma:time" tempus
+import from "norma:time" let tempus
 
 fn epoch_wire(instant t) → string {
     return t ↦ string

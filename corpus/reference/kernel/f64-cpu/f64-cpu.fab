@@ -61,12 +61,15 @@ main {
     mut tensor<f64, [35]> divided32 ← tf64[35] {}
     mut tensor<f64, [35]> divided64 ← tf64[35] {}
     mut tensor<f32, [35]> rounded ← tf32[35] {}
+
     for range 0 ‥ 35 let i {
         source[[i]] ← 16777217.0 + (i ↦ f64)
         narrow[[i]] ← (16777217 + i) ↦ i32
         wide[[i]] ← 33554433 + i
     }
+
     precision(source, narrow, wide, mut authored, mut divided32, mut divided64, mut rounded)
+
     for range 0 ‥ 35 let i {
         print authored[[i]]
         print divided32[[i]]

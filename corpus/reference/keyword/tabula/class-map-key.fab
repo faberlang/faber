@@ -21,6 +21,7 @@ main {
     values.put(Key { name = "a" }, 1)
     mut set<Key> keys ← empty
     keys.add(Key { name = "a" })
+
     if keys.has(Key { name = "a" }) {
         print values.get(Key { name = "a" })
     }

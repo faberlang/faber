@@ -25,7 +25,7 @@ locale = "en"
 #
 # Requires module layout: lectio-importata.fab imports lectio.fab.
 
-import from "./lectio" lectio
+import from "./lectio"
 
 main {
     print lectio.Tab.LIMIT

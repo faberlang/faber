@@ -6,9 +6,9 @@ locale = "en"
 # Missing-key reads wait for the runner fix (F17) and are not asserted here.
 # Output must match under `faber run` and a `faber build` Rust binary.
 
-import from "norma:toml" toml
+import from "norma:toml"
 
-import from "norma:value" value
+import from "norma:value"
 
 main {
     let value doc ← toml.parse("title = \"x\"\nn = 42\nf = 1.5\nb = true\narr = [1, 2, 3]\n[server]\nport = 8080\nname = \"s\"\n[[items]]\nid = 1\n[[items]]\nid = 2\n")

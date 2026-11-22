@@ -52,6 +52,7 @@ fn clamp(int x, int min, int max) → int {
     if x ≺ min or x ≻ max {
         panic "value out of range"
     }
+
     return x
 }
 
@@ -60,6 +61,7 @@ fn accessus(list<int> res, int index) → int {
     if index ≺ 0 or index ≥ res.length() {
         panic "index out of bounds"
     }
+
     return res[index]
 }
 

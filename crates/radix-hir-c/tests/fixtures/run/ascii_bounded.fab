@@ -11,9 +11,11 @@ main {
     let ascii<size 8> a ← 'ab'
     let ascii<size 8> b ← 'ab'
     print a.length(), a.is_empty()
+
     if a ≡ b {
         print 1
     }
+
     let string s ← a ↦ string
     print s
     let string raw ← "héj"

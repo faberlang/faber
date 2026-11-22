@@ -7,7 +7,7 @@ locale = "en"
 # Route:
 #   consolum:scribe — console.print (stdout + newline), the write_line route
 
-import from "norma:console" const print
+import from "norma:console" let { print }
 
 main {
     print("print-one")

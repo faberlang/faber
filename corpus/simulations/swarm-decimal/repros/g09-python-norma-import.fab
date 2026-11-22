@@ -1,9 +1,10 @@
-import from "norma:crypto" crypto
+import from "norma:crypto"
 
-import from "norma:encoding" encoding
+import from "norma:encoding"
 
 main {
     let list<b8> data ← |61 62 63|
+
     do {
         print encoding.hex(crypto.digest("sha256", data))
     }

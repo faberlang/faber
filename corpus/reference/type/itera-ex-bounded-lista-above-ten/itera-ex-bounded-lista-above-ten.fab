@@ -31,17 +31,21 @@ locale = "en"
 
 fn total(list<f32, size 12> w) → f32 {
     mut f32 s ← 0.0
+
     for from w let x {
         s ← s + x
     }
+
     return s
 }
 
 fn count(list<int, size 64> xs) → int {
     mut int n ← 0
+
     for from xs let x {
         n ← n + x
     }
+
     return n
 }
 

@@ -10,7 +10,7 @@ locale = "en"
 # only the first byte is pinned. End of input is none for both read_line and
 # read_bytes; the trailing blank line stays a present empty string.
 
-import from "norma:console" console
+import from "norma:console"
 
 main {
     let string ∪ none a ← console.read_line()

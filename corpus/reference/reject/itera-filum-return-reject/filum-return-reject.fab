@@ -25,6 +25,7 @@ fn run(tf32[2, 2] src, mut tf32[2, 2] dst) → void {
         if v ≻ 1.0 {
             return
         }
+
         dst[[i, j]] ← v
     }
 }

@@ -29,6 +29,7 @@ class Node {
 
 fn bump(Node head) → void {
     ref Node ∪ none cur ← head
+
     while cur not is none {
         cur.value ← 99
         cur ← cur.next

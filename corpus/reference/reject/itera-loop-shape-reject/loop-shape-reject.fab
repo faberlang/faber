@@ -20,6 +20,7 @@ check_only = true
 # queue with `while`.
 main {
     mut list<int> xs ← [1, 2, 3]
+
     for from xs let x {
         xs.append(x)
     }

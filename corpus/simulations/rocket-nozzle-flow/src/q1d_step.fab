@@ -34,6 +34,7 @@ kernel invalid_flags<size N>(tensor<f32, [N]> density, tensor<f32, [N]> momentum
     let f32 finite_limit ← 3.4028234e38
     let bool gamma_finite ← gamma ≡ gamma and gamma ≤ finite_limit and gamma ≥ -finite_limit
     let bool gamma_valid ← gamma_finite and gamma ≻ 1.0
+
     for from density at [i] thread lane let rho {
         let f32 momentum ← momentum_x[[i]]
         let f32 energy ← total_energy[[i]]
@@ -41,6 +42,7 @@ kernel invalid_flags<size N>(tensor<f32, [N]> density, tensor<f32, [N]> momentum
         let bool momentum_finite ← momentum ≡ momentum and momentum ≤ finite_limit and momentum ≥ -finite_limit
         let bool energy_finite ← energy ≡ energy and energy ≤ finite_limit and energy ≥ -finite_limit
         mut bool admissible ← rho_finite and momentum_finite and energy_finite and gamma_valid and rho ≻ 0.0
+
         if admissible {
             let f32 kinetic ← 0.5 * momentum * momentum / rho
             let f32 internal ← energy - kinetic
@@ -50,6 +52,7 @@ kernel invalid_flags<size N>(tensor<f32, [N]> density, tensor<f32, [N]> momentum
             let bool pressure_finite ← pressure ≡ pressure and pressure ≤ finite_limit and pressure ≥ -finite_limit
             admissible ← kinetic_finite and internal_finite and internal ≻ 0.0 and pressure_finite and pressure ≻ 0.0
         }
+
         if admissible {
             bad[[i]] ← 0.0
         }
@@ -69,15 +72,26 @@ kernel copy_component<size N>(tensor<f32, [N]> source, mut tensor<f32, [N]> dest
 @ public
 fn decide_step(f32 dt, int retries, int max_retries, f32 bad_max) → StepDecision {
     let f32 zero ← 0.0
+
     if not finite_f32(dt) then return StepDecision { action = "failed", dt = dt, retries = retries, issue = "q1d_step.nonfinite_dt" }
+
     if dt ≡ zero or dt ≺ zero then return StepDecision { action = "failed", dt = dt, retries = retries, issue = "q1d_step.nonpositive_dt" }
+
     if max_retries ≺ 0 or max_retries ≻ 8 then return StepDecision { action = "failed", dt = dt, retries = retries, issue = "q1d_step.invalid_max_retries" }
+
     if retries ≺ 0 or retries ≻ max_retries then return StepDecision { action = "failed", dt = dt, retries = retries, issue = "q1d_step.invalid_retry_count" }
+
     if not finite_f32(bad_max) then return StepDecision { action = "failed", dt = dt, retries = retries, issue = "q1d_step.nonfinite_bad_flag" }
+
     if bad_max ≡ zero then return StepDecision { action = "accept", dt = dt, retries = retries, issue = "" }
+
     if bad_max ≺ zero or bad_max ≻ 1.0 then return StepDecision { action = "failed", dt = dt, retries = retries, issue = "q1d_step.invalid_bad_flag" }
+
     if retries ≡ max_retries then return StepDecision { action = "failed", dt = dt, retries = retries, issue = "q1d_step.retry_exhausted" }
+
     let f32 next_dt ← dt * 0.5
+
     if not finite_f32(next_dt) or next_dt ≡ zero then return StepDecision { action = "failed", dt = dt, retries = retries, issue = "q1d_step.dt_underflow" }
+
     return StepDecision { action = "retry", dt = next_dt, retries = retries + 1, issue = "" }
 }

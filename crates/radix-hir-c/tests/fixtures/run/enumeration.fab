@@ -43,6 +43,7 @@ fn name(Color c) → string {
             return "b"
         }
     }
+
     return "?"
 }
 

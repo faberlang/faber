@@ -41,9 +41,11 @@ fn construct<T, size Shape>(list<T> data) → tensor<T, Shape> ⇥ string {
 @ public
 fn product(list<int> shape) → int {
     mut int product ← 1
+
     for from shape let dim {
         product ← product * dim
     }
+
     return product
 }
 
@@ -60,9 +62,11 @@ fn product(list<int> shape) → int {
 fn apply<T, size Shape>(tensor<T, Shape> grid, (T) → T f) → tensor<T, Shape> {
     let list<T> flat ↤ grid
     mut list<T> mapped ← []
+
     for from flat let elem {
         mapped.append(f(elem))
     }
+
     do {
         return mapped ↦ tensor<T, Shape>
     }

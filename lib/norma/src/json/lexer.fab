@@ -22,12 +22,14 @@ fn is_whitespace(string c) → bool {
 fn skip_whitespace(string s, int i) → int {
     let int s_size ← s.length()
     mut int pos ← i
+
     while pos ≺ s_size {
         if is_whitespace(s.slice(pos, pos + 1) ⊥ "") {
             pos ← pos + 1
         }
         else then return pos
     }
+
     return pos
 }
 
@@ -52,7 +54,9 @@ fn is_terminator(string c) → bool {
 @ public
 fn is_control(string c) → bool {
     let list<b8> encoded ← c ↦ list<b8>
+
     if encoded.length() ≢ 1 then return false
+
     return encoded.get(0) coalesce 32 ∷ b8 ≺ 32 ∷ b8
 }
 
@@ -65,16 +69,24 @@ fn is_control(string c) → bool {
 @ public
 fn escape_char(string c) → string ∪ none {
     if c ≡ «"» then return «\\"»
+
     if c ≡ "\\" then return "\\\\"
+
     if c ≡ "\n" then return "\\n"
+
     if c ≡ "\r" then return "\\r"
+
     if c ≡ "\t" then return "\\t"
+
     if is_control(c) {
         let list<b8> encoded ← c ↦ list<b8>
         let int code ← (encoded.get(0) coalesce 0 ∷ b8 ↦ u8) ↦ int
+
         if code ≡ 8 then return "\\b"
+
         if code ≡ 12 then return "\\f"
     }
+
     return null
 }
 
@@ -83,7 +95,9 @@ fn escape_char(string c) → string ∪ none {
 @ public
 fn needs_escape(string c) → bool {
     if c ≡ «"» or c ≡ "\\" then return true
+
     if escape_char(c) not is none then return true
+
     return is_control(c)
 }
 
@@ -111,13 +125,21 @@ fn hex_digit(int digit) → string {
 @ public
 fn unescape_char(string s) → string ∪ none {
     if s ≡ «"» then return «"»
+
     if s ≡ "\\" then return "\\"
+
     if s ≡ "/" then return "/"
+
     if s ≡ "n" then return "\n"
+
     if s ≡ "r" then return "\r"
+
     if s ≡ "t" then return "\t"
+
     if s ≡ "b" then return ([8] ↦ list<b8>) ↦ string ⊥ ""
+
     if s ≡ "f" then return ([12] ↦ list<b8>) ↦ string ⊥ ""
+
     return null
 }
 
@@ -131,9 +153,12 @@ fn hex_value(string c) → int ∪ none {
     let string lower ← "0123456789abcdef"
     let string upper ← "0123456789ABCDEF"
     mut int digit ← 0
+
     while digit ≺ 16 {
         if (lower.slice(digit, digit + 1) ⊥ "") ≡ c or (upper.slice(digit, digit + 1) ⊥ "") ≡ c then return digit
+
         digit ← digit + 1
     }
+
     return null
 }

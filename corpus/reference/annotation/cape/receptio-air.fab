@@ -87,6 +87,7 @@ functio conatus(bivalens malum) → numerus {
         si malum {
             iace "x"
         }
+
         redde 1
     }
     cape err {
@@ -125,6 +126,7 @@ functio lectio_in_regione(textus s, bivalens malum) → numerus {
         si malum {
             iace "x"
         }
+
         sit numerus v ← s ↦ numerus ⊥ 0
         redde v
     }

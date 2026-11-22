@@ -42,9 +42,9 @@ locale = "en"
 # concurrent runs never share a path; each read route can prove its
 # accepted result shape independently of the harness working directory.
 
-import from "norma:fs" charta
+import from "norma:fs" let charta
 
-import from "norma:process" process
+import from "norma:process"
 
 main {
     let string textPath ← "§/faber-fs-lege-generic-§.txt"(charta.temp_dir(), process.pid())

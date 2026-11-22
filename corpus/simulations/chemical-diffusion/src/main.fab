@@ -1,17 +1,21 @@
 # Gray–Scott regular-work fixture. The executable accepts:
 #   CASE STEPS DT SHAPE
 # where CASE is coupled|diffusion|equilibrium|reaction and SHAPE is small|medium.
-import from "./kernels" kernels
+import from "./kernels"
 
 fn distance_on_torus(int a, int b, int extent) → int {
     mut int d ← a - b
+
     if d ≺ 0 {
         d ← 0 - d
     }
+
     let int wrapped ← extent - d
+
     if wrapped ≺ d {
         d ← wrapped
     }
+
     return d
 }
 
@@ -24,6 +28,7 @@ fn initialize<size R, size C>(i32 case_id, i32 center_seed_cells, i32 corner_see
         for range 0 ‥ C let col {
             mut f32 u0 ← 1.0
             mut f32 v0 ← 0.0
+
             if case_id ≡ 3 {
                 u0 ← 0.5
             }
@@ -32,11 +37,13 @@ fn initialize<size R, size C>(i32 case_id, i32 center_seed_cells, i32 corner_see
                 let int center_col ← C / 2
                 let bool center_seed ← distance_on_torus(row, center_row, R) ≤ center_seed_cells and distance_on_torus(col, center_col, C) ≤ center_seed_cells
                 let bool edge_seed ← distance_on_torus(row, 0, R) ≤ corner_seed_cells and distance_on_torus(col, 0, C) ≤ corner_seed_cells
+
                 if center_seed or edge_seed {
                     u0 ← 0.5
                     v0 ← 0.25
                 }
             }
+
             u[[row, col]] ← u0
             v[[row, col]] ← v0
         }
@@ -62,6 +69,7 @@ fn advance<size R, size C>(int steps, i32 case_id, f32 dt, mut tensor<f32, [R, C
 fn verify_state<size R, size C>(tensor<f32, [R, C]> u, tensor<f32, [R, C]> v) → void {
     for from u at [row, col] let u_value {
         let f32 v_value ← v[[row, col]]
+
         if not (acceptable(u_value) and acceptable(v_value)) {
             panic "simulation produced a nonfinite or negative concentration"
         }
@@ -70,6 +78,7 @@ fn verify_state<size R, size C>(tensor<f32, [R, C]> u, tensor<f32, [R, C]> v) �
 
 fn emit_csv<size R, size C>(string selected_case, tensor<f32, [R, C]> u, tensor<f32, [R, C]> v) → void {
     print "case,row,col,u,v"
+
     for from u at [row, col] let u_value {
         print "§,§,§,§,§"(selected_case, row, col, u_value, v[[row, col]])
     }
@@ -85,6 +94,7 @@ fn simulate_small(string selected_case, i32 case_id, int steps, float host_dt) �
     let f32 dt ← host_dt ↦ f32
     initialize(case_id, 2, 1, mut current_u, mut current_v)
     advance(steps, case_id, dt, mut current_u, mut current_v, mut next_u, mut next_v, mut reacted_u, mut reacted_v)
+
     if steps % 2 ≡ 0 {
         verify_state(current_u, current_v)
         emit_csv(selected_case, current_u, current_v)
@@ -105,6 +115,7 @@ fn simulate_medium(string selected_case, i32 case_id, int steps, float host_dt) 
     let f32 dt ← host_dt ↦ f32
     initialize(case_id, 2, 1, mut current_u, mut current_v)
     advance(steps, case_id, dt, mut current_u, mut current_v, mut next_u, mut next_v, mut reacted_u, mut reacted_v)
+
     if steps % 2 ≡ 0 {
         verify_state(current_u, current_v)
         emit_csv(selected_case, current_u, current_v)
@@ -129,6 +140,7 @@ fn simulate_refine1(string selected_case, i32 case_id, int steps, float host_dt)
     let f32 dt ← host_dt ↦ f32
     initialize(case_id, 4, 2, mut current_u, mut current_v)
     advance(steps, case_id, dt, mut current_u, mut current_v, mut next_u, mut next_v, mut reacted_u, mut reacted_v)
+
     if steps % 2 ≡ 0 {
         verify_state(current_u, current_v)
         emit_csv(selected_case, current_u, current_v)
@@ -149,6 +161,7 @@ fn simulate_refine2(string selected_case, i32 case_id, int steps, float host_dt)
     let f32 dt ← host_dt ↦ f32
     initialize(case_id, 8, 4, mut current_u, mut current_v)
     advance(steps, case_id, dt, mut current_u, mut current_v, mut next_u, mut next_v, mut reacted_u, mut reacted_v)
+
     if steps % 2 ≡ 0 {
         verify_state(current_u, current_v)
         emit_csv(selected_case, current_u, current_v)
@@ -163,23 +176,30 @@ main args args {
     if args.length() ≻ 4 {
         panic "usage: chemical-diffusion [CASE [STEPS [DT [SHAPE]]]]"
     }
+
     mut string selected_case ← "coupled"
     mut int steps ← 40
     mut float dt ← 0.1
     mut string selected_shape ← "medium"
+
     if args.length() ≻ 0 {
         selected_case ← args[0]
     }
+
     if args.length() ≻ 1 {
         steps ← args[1] ↦ int ⊥ (-1)
     }
+
     if args.length() ≻ 2 {
         dt ← args[2] ↦ float ⊥ (-1.0)
     }
+
     if args.length() ≻ 3 {
         selected_shape ← args[3]
     }
+
     mut i32 case_id ← -1
+
     if selected_case ≡ "coupled" {
         case_id ← 0
     }
@@ -192,30 +212,37 @@ main args args {
     elif selected_case ≡ "reaction" {
         case_id ← 3
     }
+
     if case_id ≺ 0 {
         panic "case must be coupled, diffusion, equilibrium, or reaction"
     }
+
     if steps ≺ 0 or steps ≻ 1000 {
         panic "steps must be between 0 and 1000"
     }
+
     if not (dt ≻ 0.0 and dt ≤ 0.25) {
         panic "dt must be finite, positive, and no greater than 0.25"
     }
+
     # The five-point periodic linear bound is dt * D * (2 / h^2) <= 1/2 for the
     # largest diffusivity. At the frozen spacing h = 1 this is the historical
     # `dt * 0.16 <= 0.25` check; the refined shapes carry their own spacing, so
     # the bound tightens with the square of h. This linear check does not prove
     # nonlinear stability or guarantee positivity.
     mut float grid_h ← 1.0
+
     if selected_shape ≡ "refine1" {
         grid_h ← 0.5
     }
     elif selected_shape ≡ "refine2" {
         grid_h ← 0.25
     }
+
     if dt * 0.16 * 2.0 / (grid_h * grid_h) ≻ 0.5 {
         panic "dt violates the five-point diffusion stability bound"
     }
+
     if selected_shape ≡ "small" {
         simulate_small(selected_case, case_id, steps, dt)
     }

@@ -64,9 +64,11 @@ main {
     # --- Terrain: the corpus-size aquaplanet -----------------------------------
     mut list<f64> recipe_list ← []
     recipe_list.append(params.AQUA_DEPTH ↦ f64)
+
     for range 1 ‥ 8 let k {
         recipe_list.append(0.0)
     }
+
     let tensor<f64, [8]> recipe ← recipe_list ↦ tensor<f64, [8]>
     mut tensor<f64, [R, C]> bed_raw ← tensor<f64, [R, C]> {}
     mut tensor<f64, [R, C]> bed_static ← tensor<f64, [R, C]> {}
@@ -231,6 +233,7 @@ main {
     print "global-flood,seam-faces-ok,§"((st[params.ST_MIRRORS_OK ↦ int] + 0.5) ↦ int via Floor)
     print "global-flood,cfl-dt-seconds,§"(cfl_dt ↦ int via Floor)
     print "global-flood,first-dt-seconds,§"(ck[params.CLK_DT ↦ int] ↦ int via Floor)
+
     do device {
         kernels.plane_sum(area, params.ST_AREA, mut stats)
         kernels.product(ha, area, mut scratch)
@@ -242,6 +245,7 @@ main {
         print "global-flood: kernel failure at report"
         process.exit_process(1)
     }
+
     let list<f64> st2 ← stats.flatten()
     let list<f64> ck2 ← clock.flatten()
     let f64 final_mass_ppb ← (st2[params.ST_MASS ↦ int] ÷ (sphere_area * depth) - 1.0) * 1000000000.0

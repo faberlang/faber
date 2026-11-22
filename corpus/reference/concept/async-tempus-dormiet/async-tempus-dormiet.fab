@@ -32,7 +32,7 @@ locale = "en"
 # Norma currently declares the async wrapper with compatibility `@ futura`; this
 # example consumes it through `tacebit`.
 
-import from "norma:time" tempus
+import from "norma:time" let tempus
 
 async_main {
     tempus.sleep(0)

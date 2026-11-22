@@ -12,6 +12,7 @@ const bool LOUD = true
 
 fn fib(int n) → int {
     if n ≺ 2 then return n
+
     return fib(n - 1) + fib(n - 2)
 }
 

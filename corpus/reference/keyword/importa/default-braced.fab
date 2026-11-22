@@ -30,7 +30,7 @@ locale = "en"
 # The canonical record spells the source field and lets visibility/name defaults
 # materialize the same ImportDecl as `importa ex "norma:text"`.
 
-import from "norma:text" text
+import from "norma:text"
 
 print "importa-braced"
 

@@ -24,9 +24,11 @@ main {
     print label("item", quiet())
     mut string acc ← ""
     mut int i ← 0
+
     while i ≺ 5 {
         acc ← acc + "§,"(i)
         i ← i + 1
     }
+
     print acc
 }

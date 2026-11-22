@@ -5,11 +5,11 @@ locale = "en"
 # Pure-module proof for norma:crypto hmac/digest against RFC 4231 (E20).
 # Output must match under `faber run` and a `faber build` Rust binary.
 
-import from "norma:crypto" crypto
+import from "norma:crypto"
 
-import from "norma:encoding" encoding
+import from "norma:encoding"
 
-import from "norma:text" text
+import from "norma:text"
 
 main {
     # RFC 4231 test case 2: key "Jefe", data "what do ya want for nothing?"

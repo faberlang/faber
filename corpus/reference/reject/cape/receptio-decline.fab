@@ -63,9 +63,11 @@ functio custos_itera() → vacuum {
 functio reicit(bivalens malum) → numerus ⇥ textus {
     fac {
         si malum { iace "x" }
+
         redde 1
     } cape err {
         iace "reicitur"
     }
+
     redde 2
 }

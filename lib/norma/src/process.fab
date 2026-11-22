@@ -20,7 +20,7 @@
 # - Future (exec_async): async, returns promise
 # - Environment uses read_env (read) - simple and consistent
 
-import from "norma:fault" fault
+import from "norma:fault"
 
 # Boundary row: the leaf's `{kind, path}` crossing record becomes the
 # declared IoFault; the reporting bodies stay canonical `call` one-liners.
@@ -137,10 +137,13 @@ fn exec_async(string command) → string ⇥ fault.IoFault {
 @ public
 fn read_env(string name) → string ∪ none {
     let value raw ← call 'processus:lege' (name) ↦ value
+
     do {
         let map<string, value> fields ↤ raw
         let bool present ← fields["present"] ↦ bool ⊥ false
+
         if present then return fields["value"] ↦ string
+
         return null
     }
     catch err {

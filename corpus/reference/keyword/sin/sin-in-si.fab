@@ -42,6 +42,7 @@ locale = "en"
 
 main {
     let int hour ← 14
+
     if hour ≺ 6 {
         print "Late night"
     }

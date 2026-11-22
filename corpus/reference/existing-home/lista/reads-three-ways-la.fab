@@ -54,12 +54,14 @@ incipit {
     nota xs.apud(far) ⊥ 0
     nota s.apud(1) ⊥ "?"
     nota s.apud(far) ⊥ "?"
+
     fac {
         nota xs.apud(far)
     }
     cape err {
         nota "list at reported"
     }
+
     fac {
         nota s.apud(far)
     }

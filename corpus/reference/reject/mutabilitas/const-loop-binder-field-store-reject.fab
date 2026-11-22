@@ -27,6 +27,7 @@ class P {
 
 main {
     mut list<P> ps ← [P { x = 1 }]
+
     for from ps let q {
         q.x ← 7
     }

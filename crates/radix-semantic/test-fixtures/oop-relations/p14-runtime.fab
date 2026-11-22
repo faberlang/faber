@@ -7,14 +7,12 @@ interface Greets {
 }
 
 class Formal implements Greets {
-
     fn greet() → string {
         return "good evening"
     }
 }
 
 class Casual implements Greets {
-
     fn greet() → string {
         return "yo"
     }

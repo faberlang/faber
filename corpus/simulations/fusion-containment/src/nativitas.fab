@@ -1,4 +1,4 @@
-importa ex "norma:crypto" crypto
+importa ex "norma:crypto"
 
 # equilibrium-birth-v1 / sha256-address-v1. ASCII domain includes its final NUL.
 # Each integer address is serialized little-endian at its specified width.
@@ -17,10 +17,12 @@ functio uniforme(u64 semen, u64 id, u64 rivus, u64 index, u64 linea) → f64 ⇥
     octeti(varia data, linea, 4)
     sit lista<b8> digestum ← crypto.digest("sha256", data)
     varia b64 verbum ← 0
+
     itera ab 0 ‥ 8 sit i {
         sit b64 octetus ← ((digestum[i] ↦ u8) ↦ u64) ↦ b64
         verbum ← verbum ∨ octetus ⇐ 8 * i
     }
+
     sit u64 mantissa ← (verbum ⇒ 11) ↦ u64
     redde (mantissa ↦ f64) / 9007199254740992.0
 }
@@ -34,22 +36,27 @@ functio genera(u64 semen, u64 id) → lista<f64> ⇥ textus {
     sit f64 r_hi ← (9.0 + 8.0.radix()).radix()
     sit f64 z_hi ← (0.5 * (9.0 - 73.0.radix())).radix()
     varia u64 index ← 0
+
     dum verum {
         sit f64 r ← r_lo + uniforme(semen, id, 0, index, 0) * (r_hi - r_lo)
         sit f64 z ← -z_hi + uniforme(semen, id, 0, index, 1) * (2.0 * z_hi)
         sit f64 acceptio ← uniforme(semen, id, 0, index, 2)
         sit f64 delta ← r * r - 9.0
         sit f64 psi ← 0.03125 * (delta * delta) + 0.125 * r * r * z * z
+
         si psi ≤ 0.25 et acceptio ≺ r / r_hi {
             sit f64 cosinus ← 1.0 - 2.0 * uniforme(semen, id, 1, 0, 0)
             sit f64 azimuth ← 6.283185307179586 * uniforme(semen, id, 1, 0, 1)
             sit f64 transversa ← 0.4 * (1.0 - cosinus * cosinus).radix()
             redde [r, 0.0, z, transversa * azimuth.cos(), transversa * azimuth.sin(), 0.4 * cosinus]
         }
+
         si index ≡ 18446744073709551615 {
             iace "position rejection counter exhausted"
         }
+
         index ← index + 1
     }
+
     iace "position rejection counter exhausted"
 }

@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-import from "norma:vector" vector
+import from "norma:vector"
 
 main {
     let vector<f32, size 3> a ← [1.0, 2.0, 3.0] ↦ vector<f32, size 3>

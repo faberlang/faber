@@ -43,7 +43,7 @@ locale = "la"
 # See also: importa, ex
 # =============================================================================
 
-importa ex "norma:console" fixum write_partial ut output, write_bytes ut output_bytes
+importa ex "norma:console" sit { write_partial ut output, write_bytes ut output_bytes }
 
 functio scribe((textus) → vacuum sink, textus nomen) → vacuum {
     sink(nomen)

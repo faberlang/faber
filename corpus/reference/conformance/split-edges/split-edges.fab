@@ -42,9 +42,11 @@ fn pieces(string pat, string text) → string {
     do {
         let regex r ← pat ↦ regex
         mut string out ← ""
+
         for from r.split(text) let piece {
             out ← out + "<§>"(piece)
         }
+
         return out
     }
     catch err {

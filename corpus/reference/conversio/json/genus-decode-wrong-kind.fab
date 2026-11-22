@@ -32,7 +32,7 @@ locale = "en"
 # See also: ↦, json, ⊥
 # =============================================================================
 
-import from "norma:json" json
+import from "norma:json"
 
 @ json
 class Child {

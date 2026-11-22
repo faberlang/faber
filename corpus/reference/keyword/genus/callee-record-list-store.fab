@@ -21,9 +21,11 @@ class H {
 
 fn build(int n) → H {
     mut list<int> v ← empty
+
     for range 0 ‥ n let i {
         v.append(i * 10)
     }
+
     return H { values = v, n = n }
 }
 

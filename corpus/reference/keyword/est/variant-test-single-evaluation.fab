@@ -26,8 +26,12 @@ locale = "en"
 # =============================================================================
 
 union Forma {
-    Numerus { int v },
-    Textus { string v }
+    Numerus {
+        int v
+    },
+    Textus {
+        string v
+    }
 }
 
 fn subject() → Forma {

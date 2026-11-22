@@ -24,7 +24,9 @@ functio minima_tot(tensor<f32, [4]> a) → f32 {
 }
 
 functio maxima_vacua() → f32 ∪ nihil {
-    redde reducta via maxima ex 0 ‥ 0 sit k { redde k ↦ f32 }
+    redde reducta via maxima ex 0 ‥ 0 sit k {
+        redde k ↦ f32
+    }
 }
 
 functio numera_maiora(tensor<f32, [4]> a) → numerus {

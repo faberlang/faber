@@ -10,7 +10,7 @@ locale = "en"
 # (read_bytes_async). stdout and stderr are exact goldens; stdin is
 # `one\ntwo\n` so the line read and the byte read see distinct data.
 
-import from "norma:console" console
+import from "norma:console"
 
 main {
     console.write_line_async("async-line")

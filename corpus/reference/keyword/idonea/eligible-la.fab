@@ -13,13 +13,17 @@ locale = "la"
 # Latin uses the same contextual canonical identity.
 incipit {
     sit numerus idonea ← 7
+
     fac idonea {
         nota idonea
     }
+
     varia numerus i ← 0
+
     fac idonea {
         i ↑
     } dum i ≺ 2
+
     nota i
 }
 

@@ -18,9 +18,11 @@ main {
     xs[1] ← 10
     print ys
     mut int total ← 0
+
     for from xs let x {
         total ← total + x
     }
+
     print total
     let list<string> names ← ["a", "b"]
     print names

@@ -13,6 +13,7 @@ locale = "en"
 
 fn inspect(ref list<int> values, int i) → void {
     print values[i]
+
     for from values let item {
         print item
     }

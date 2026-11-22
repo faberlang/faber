@@ -19,15 +19,18 @@ kernel partial_maxima<size N>(tensor<f32, [N]> radius, mut tensor<f32, [32]> par
         # WHY: block and lane are each 0..31, so this address stays <=1023; the
         # wrapping carrier avoids a trapping store without wrapping in-domain.
         let wrapping<u32> block_index ← block ↦ wrapping<u32>
+
         for range 0 ‥ 32 let lane {
             let wrapping<u32> lane_index ← lane ↦ wrapping<u32>
             let wrapping<u32> cell ← block_index * 32 + lane_index
             let int cell_index ← cell ↦ int ⊥ 0
             let f32 candidate ← radius.get([cell_index]) ⊥ 0.0
+
             if candidate ≻ block_maximum {
                 block_maximum ← candidate
             }
         }
+
         partials[[block]] ← block_maximum
     }
 }
@@ -54,12 +57,16 @@ kernel consume_dt<size N>(tensor<f32, [N]> radius, tensor<f32, [1]> dt, mut tens
 @ public
 fn reduction_block_count(int cell_count) → int ⇥ string {
     require cell_count ≻ 0 throw "q1d_time.cell_count_must_be_positive"
+
     require cell_count ≺ 1025 throw "q1d_time.cell_count_exceeds_1024"
+
     mut int count ← 0
+
     for range 0 ‥ 32 let block {
         if block * 32 ≺ cell_count {
             count ← count + 1
         }
     }
+
     return count
 }

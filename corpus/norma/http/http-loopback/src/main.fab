@@ -10,11 +10,11 @@ locale = "en"
 # websocket-loopback proofs rely on. No stored promise, no async task, no
 # second process, no fixed port.
 
-import from "norma:http/client" client
+import from "norma:http/client"
 
-import from "norma:http/headers" headers
+import from "norma:http/headers"
 
-import from "norma:http/server" server
+import from "norma:http/server"
 
 main {
     let int handle ↤ call 'http:listen' ([0 ↦ value])
@@ -22,6 +22,7 @@ main {
     assert port ≻ 0
     let string base ← "http://127.0.0.1:§"(port)
     mut headers.Headers request_headers ← headers.empty()
+
     if request_headers.append("x-client", "loop") {
     }
 
@@ -36,8 +37,10 @@ main {
     assert sent not is none
     assert (sent ↦ string) ≡ "loop"
     mut headers.Headers response_headers ← headers.empty()
+
     if response_headers.append("x-proof", "yes") {
     }
+
     server.reply(incoming, 200, response_headers, "hello-body")
 
     # Client half two: read the head, then drain the body.
@@ -45,11 +48,13 @@ main {
     assert got.status ≡ 200
     mut string body ← ""
     mut bool done ← false
+
     while not done {
         let client.Chunk chunk ← got.next()
         body ← body + chunk.text
         done ← chunk.done
     }
+
     assert body ≡ "hello-body"
     let string ∪ none proof ← got.headers.get("x-proof")
     assert proof not is none
@@ -63,18 +68,22 @@ main {
     assert incoming_post.req.path ≡ "/submit"
     assert incoming_post.req.body ≡ "post-body"
     mut headers.Headers proofed_headers ← headers.empty()
+
     if proofed_headers.append("x-proof", "posted") {
     }
+
     server.reply(incoming_post, 201, proofed_headers, "created-body")
     let client.Receive got_post ← client.finish_pending(pending_post)
     assert got_post.status ≡ 201
     mut string post_body ← ""
     mut bool post_done ← false
+
     while not post_done {
         let client.Chunk post_chunk ← got_post.next()
         post_body ← post_body + post_chunk.text
         post_done ← post_chunk.done
     }
+
     assert post_body ≡ "created-body"
     let string ∪ none posted ← got_post.headers.get("x-proof")
     assert posted not is none

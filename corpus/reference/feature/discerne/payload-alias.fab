@@ -52,6 +52,7 @@ union Shape {
 
 main {
     let Shape s ← variant Rect { w = 3, h = 4 } ∷ Shape
+
     match s {
         case Circle let r as radius {
             print radius

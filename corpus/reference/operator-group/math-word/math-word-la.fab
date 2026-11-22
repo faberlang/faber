@@ -32,6 +32,7 @@ incipit {
     nota cos 0.0
 
     sit lista<f64> sin ← [1.0, 2.0]
+
     itera ex sin sit v {
         nota v
     }

@@ -16,14 +16,19 @@
 
 fn basis3(int index) → vector<f32, size 3> {
     if index ≡ 0 then return [1.0, 0.0, 0.0] ↦ vector<f32, size 3>
+
     if index ≡ 1 then return [0.0, 1.0, 0.0] ↦ vector<f32, size 3>
+
     return [0.0, 0.0, 1.0] ↦ vector<f32, size 3>
 }
 
 fn basis4(int index) → vector<f32, size 4> {
     if index ≡ 0 then return [1.0, 0.0, 0.0, 0.0] ↦ vector<f32, size 4>
+
     if index ≡ 1 then return [0.0, 1.0, 0.0, 0.0] ↦ vector<f32, size 4>
+
     if index ≡ 2 then return [0.0, 0.0, 1.0, 0.0] ↦ vector<f32, size 4>
+
     return [0.0, 0.0, 0.0, 1.0] ↦ vector<f32, size 4>
 }
 
@@ -55,10 +60,13 @@ fn uniform4(f32 value) → vector<f32, size 4> {
 @ public
 fn sqrt_f32(f32 value) → f32 {
     if value ≤ 0.0 then return 0.0
+
     mut f32 estimate ← value
+
     for range 0‥12 let _ {
         estimate ← (estimate + value / estimate) * 0.5
     }
+
     return estimate
 }
 
@@ -80,7 +88,9 @@ fn length<size N>(vector<f32, size N> v) → f32 {
 @ public
 fn normalized3(vector<f32, size 3> v) → vector<f32, size 3> {
     let f32 len ← length(v)
+
     if len ≤ 0.000001 then return [0.0, 0.0, 0.0] ↦ vector<f32, size 3>
+
     return v.multiplied(uniform3(1.0 / len))
 }
 
@@ -99,7 +109,9 @@ fn lerp3(vector<f32, size 3> a, vector<f32, size 3> b, f32 amount) → vector<f3
 @ public
 fn project3(vector<f32, size 3> v, vector<f32, size 3> axis) → vector<f32, size 3> {
     let f32 denominator ← axis.dot(axis)
+
     if denominator ≤ 0.000001 then return [0.0, 0.0, 0.0] ↦ vector<f32, size 3>
+
     let f32 scale ← v.dot(axis) / denominator
     return axis.multiplied(uniform3(scale))
 }
@@ -187,9 +199,11 @@ fn apply_point(matrix<f32, [4, 4]> m, vector<f32, size 3> point) → vector<f32,
     let vector<f32, size 4> applied ← m.apply(p)
     let f32 w ← applied.dot(basis4(3))
     mut f32 divisor ← w
+
     if w.abs() ≤ 0.000001 {
         divisor ← 1.0
     }
+
     let vector<f32, size 4> divided ← applied.multiplied(uniform4(1.0 / divisor))
     let f32 rx ← divided.dot(basis4(0))
     let f32 ry ← divided.dot(basis4(1))
@@ -200,7 +214,9 @@ fn apply_point(matrix<f32, [4, 4]> m, vector<f32, size 3> point) → vector<f32,
 @ public
 fn affine_inverse(matrix<f32, [4, 4]> m) → matrix<f32, [4, 4]> ∪ none {
     let f32 determinant ← affine_determinant(m)
+
     if determinant.abs() ≤ 0.000001 then return null
+
     let f32 d ← 1.0 / determinant
     let f32 a00 ← matrix_element(m, 0, 0)
     let f32 a01 ← matrix_element(m, 0, 1)
@@ -241,23 +257,29 @@ class TransformPayload {
 
     fn float_count() → int ∪ none {
         if self.values.length() ≢ 32 then return null
+
         return self.values.length()
     }
 
     fn byte_count() → int ∪ none {
         if self.values.length() ≢ 32 then return null
+
         return self.values.length() * 4
     }
 
     fn model_value(int index) → f32 ∪ none {
         if self.values.length() ≢ 32 then return null
+
         if index ≺ 0 or index ≥ 16 then return null
+
         return self.values[index]
     }
 
     fn view_projection_value(int index) → f32 ∪ none {
         if self.values.length() ≢ 32 then return null
+
         if index ≺ 0 or index ≥ 16 then return null
+
         return self.values[index + 16]
     }
 }
@@ -265,15 +287,19 @@ class TransformPayload {
 @ public
 fn transform_payload(matrix<f32, [4, 4]> model, matrix<f32, [4, 4]> view_projection) → TransformPayload {
     mut list<f32> values ← empty
+
     for range 0‥32 let _ {
         values.append(0.0)
     }
+
     for from model at [r, c] let cell {
         values[c * 4 + r] ← cell
     }
+
     for from view_projection at [r, c] let cell {
         values[16 + c * 4 + r] ← cell
     }
+
     return TransformPayload {values = values}
 }
 
@@ -292,7 +318,9 @@ class Quaternion {
 
     fn normalized() → Quaternion {
         let f32 len ← sqrt_f32(((self.x * self.x + self.y * self.y) + self.z * self.z) + self.w * self.w)
+
         if len ≤ 0.000001 then return quaternion(0.0, 0.0, 0.0, 1.0)
+
         return quaternion(self.x / len, self.y / len, self.z / len, self.w / len)
     }
 
@@ -302,12 +330,14 @@ class Quaternion {
         mut f32 bz ← other.z
         mut f32 bw ← other.w
         let f32 alignment ← ((self.x * bx + self.y * by) + self.z * bz) + self.w * bw
+
         if alignment ≺ 0.0 {
             bx ← -bx
             by ← -by
             bz ← -bz
             bw ← -bw
         }
+
         let Quaternion mixed ← quaternion(self.x + (bx - self.x) * ratio, self.y + (by - self.y) * ratio, self.z + (bz - self.z) * ratio, self.w + (bw - self.w) * ratio)
         return mixed.normalized()
     }
@@ -321,8 +351,11 @@ class Color {
 
     fn valid() → bool {
         if self.r ≺ 0.0 or self.r ≻ 1.0 then return false
+
         if self.g ≺ 0.0 or self.g ≻ 1.0 then return false
+
         if self.b ≺ 0.0 or self.b ≻ 1.0 then return false
+
         return true
     }
 
@@ -340,6 +373,7 @@ class Euler {
 
     fn to_quaternion() → Quaternion ∪ none {
         if self.order ≢ "XYZ" then return null
+
         let f32 hx ← self.x * 0.5
         let f32 hy ← self.y * 0.5
         let f32 hz ← self.z * 0.5
@@ -355,9 +389,13 @@ class Euler {
 
     fn compose(ref Euler other) → Quaternion ∪ none {
         let Quaternion ∪ none qa ← self.to_quaternion()
+
         if qa is none then return null
+
         let Quaternion ∪ none qb ← other.to_quaternion()
+
         if qb is none then return null
+
         let Quaternion av ← qa
         let Quaternion bv ← qb
         let Quaternion product ← av.multiply(bv)
@@ -366,7 +404,9 @@ class Euler {
 
     fn lerp(ref Euler other, f32 ratio) → Euler ∪ none {
         if self.order ≢ other.order then return null
+
         if self.order ≢ "XYZ" then return null
+
         return Euler {x = self.x + (other.x - self.x) * ratio, y = self.y + (other.y - self.y) * ratio, z = self.z + (other.z - self.z) * ratio, order = "XYZ"}
     }
 }
@@ -408,12 +448,15 @@ fn matrix_compose(vector<f32, size 3> position, ref Quaternion rotation, vector<
 
 fn reduced_angle(f32 angle) → f32 {
     mut f32 reduced ← angle
+
     while reduced ≻ 3.14159265 {
         reduced ← reduced - 6.2831853
     }
+
     while reduced ≺ -3.14159265 {
         reduced ← reduced + 6.2831853
     }
+
     return reduced
 }
 
@@ -443,11 +486,16 @@ fn radians_from_degrees(f32 degrees) → f32 {
 @ public
 fn matrix_perspective(f32 fov_y_degrees, f32 aspect, f32 near, f32 far) → matrix<f32, [4, 4]> ∪ none {
     if fov_y_degrees ≤ 0.0 or fov_y_degrees ≥ 180.0 then return null
+
     if aspect ≤ 0.0 then return null
+
     if near ≤ 0.0 or far ≤ near then return null
+
     let f32 half_angle ← radians_from_degrees(fov_y_degrees) * 0.5
     let f32 sine ← sin_f32(half_angle)
+
     if sine.abs() ≤ 0.000001 then return null
+
     let f32 focal ← cos_f32(half_angle) / sine
     let f32 depth ← far / (near - far)
     let vector<f32, size 4> c0 ← [focal / aspect, 0.0, 0.0, 0.0] ↦ vector<f32, size 4>
@@ -461,10 +509,14 @@ fn matrix_perspective(f32 fov_y_degrees, f32 aspect, f32 near, f32 far) → matr
 fn matrix_look_at(vector<f32, size 3> eye, vector<f32, size 3> target, vector<f32, size 3> up) → matrix<f32, [4, 4]> ∪ none {
     let vector<f32, size 3> toward ← target.subtracted(eye)
     let vector<f32, size 3> forward ← normalized3(toward)
+
     if length(forward) ≤ 0.000001 then return null
+
     let vector<f32, size 3> crossed ← forward.cross(up)
     let vector<f32, size 3> side ← normalized3(crossed)
+
     if length(side) ≤ 0.000001 then return null
+
     let vector<f32, size 3> camera_up ← side.cross(forward)
     let f32 fx ← forward.dot(basis3(0))
     let f32 fy ← forward.dot(basis3(1))
@@ -513,6 +565,7 @@ fn box_valid(Box<3> box) → bool {
 @ public
 fn box_contains(Box<3> box, vector<f32, size 3> point) → bool {
     if not box_valid(box) then return false
+
     let f32 px ← point.dot(basis3(0))
     let f32 py ← point.dot(basis3(1))
     let f32 pz ← point.dot(basis3(2))
@@ -528,6 +581,7 @@ fn box_contains(Box<3> box, vector<f32, size 3> point) → bool {
 @ public
 fn box_intersects(Box<3> a, Box<3> b) → bool {
     if not box_valid(a) or not box_valid(b) then return false
+
     let f32 amaxx ← a.maxima.dot(basis3(0))
     let f32 amaxy ← a.maxima.dot(basis3(1))
     let f32 amaxz ← a.maxima.dot(basis3(2))
@@ -540,9 +594,13 @@ fn box_intersects(Box<3> a, Box<3> b) → bool {
     let f32 bmaxx ← b.maxima.dot(basis3(0))
     let f32 bmaxy ← b.maxima.dot(basis3(1))
     let f32 bmaxz ← b.maxima.dot(basis3(2))
+
     if amaxx ≺ bminx or aminx ≻ bmaxx then return false
+
     if amaxy ≺ bminy or aminy ≻ bmaxy then return false
+
     if amaxz ≺ bminz or aminz ≻ bmaxz then return false
+
     return true
 }
 
@@ -557,6 +615,7 @@ fn box_inflated(Box<3> box, f32 amount) → Box<3> {
 @ public
 fn box_center(Box<3> box) → vector<f32, size 3> ∪ none {
     if not box_valid(box) then return null
+
     let vector<f32, size 3> sum ← box.minima.added(box.maxima)
     return sum.multiplied(uniform3(0.5))
 }
@@ -564,12 +623,14 @@ fn box_center(Box<3> box) → vector<f32, size 3> ∪ none {
 @ public
 fn box_contains_box(Box<3> box, Box<3> other) → bool {
     if not box_valid(other) then return false
+
     return box_contains(box, other.minima) and box_contains(box, other.maxima)
 }
 
 @ public
 fn box_overlap(Box<3> a, Box<3> b) → vector<f32, size 3> ∪ none {
     if not box_intersects(a, b) then return null
+
     let f32 amaxx ← a.maxima.dot(basis3(0))
     let f32 amaxy ← a.maxima.dot(basis3(1))
     let f32 amaxz ← a.maxima.dot(basis3(2))
@@ -591,7 +652,9 @@ fn box_overlap(Box<3> a, Box<3> b) → vector<f32, size 3> ∪ none {
 @ public
 fn box_overlap_facts(Box<3> a, Box<3> b) → BoxOverlapFacts ∪ none {
     let vector<f32, size 3> ∪ none overlap_result ← box_overlap(a, b)
+
     if overlap_result is none then return null
+
     let vector<f32, size 3> overlap ← overlap_result
     let f32 ox ← overlap.dot(basis3(0))
     let f32 oy ← overlap.dot(basis3(1))
@@ -602,6 +665,7 @@ fn box_overlap_facts(Box<3> a, Box<3> b) → BoxOverlapFacts ∪ none {
 @ public
 fn box_union(Box<3> a, Box<3> b) → Box<3> ∪ none {
     if not box_valid(a) or not box_valid(b) then return null
+
     let f32 minx ← a.minima.dot(basis3(0)) ⤓ b.minima.dot(basis3(0))
     let f32 miny ← a.minima.dot(basis3(1)) ⤓ b.minima.dot(basis3(1))
     let f32 minz ← a.minima.dot(basis3(2)) ⤓ b.minima.dot(basis3(2))
@@ -617,7 +681,9 @@ fn box_union(Box<3> a, Box<3> b) → Box<3> ∪ none {
 @ public
 fn box_from_min_max(vector<f32, size 3> minimum, vector<f32, size 3> maximum) → Box<3> ∪ none {
     let Box<3> bounds ← Box {minima = minimum, maxima = maximum}
+
     if not box_valid(bounds) then return null
+
     return bounds
 }
 
@@ -626,7 +692,9 @@ fn box_from_min_and_size(vector<f32, size 3> minimum, vector<f32, size 3> size_v
     let f32 sx ← size_vector.dot(basis3(0))
     let f32 sy ← size_vector.dot(basis3(1))
     let f32 sz ← size_vector.dot(basis3(2))
+
     if (sx ≤ 0.0 or sy ≤ 0.0) or sz ≤ 0.0 then return null
+
     let vector<f32, size 3> maximum ← minimum.added(size_vector)
     let Box<3> bounds ← Box {minima = minimum, maxima = maximum}
     return bounds
@@ -637,7 +705,9 @@ fn box_from_center_and_size(vector<f32, size 3> center, vector<f32, size 3> size
     let f32 sx ← size_vector.dot(basis3(0))
     let f32 sy ← size_vector.dot(basis3(1))
     let f32 sz ← size_vector.dot(basis3(2))
+
     if (sx ≤ 0.0 or sy ≤ 0.0) or sz ≤ 0.0 then return null
+
     let vector<f32, size 3> half ← size_vector.multiplied(uniform3(0.5))
     let vector<f32, size 3> lo ← center.subtracted(half)
     let vector<f32, size 3> hi ← center.added(half)
@@ -648,6 +718,7 @@ fn box_from_center_and_size(vector<f32, size 3> center, vector<f32, size 3> size
 @ public
 fn box_size(Box<3> box) → vector<f32, size 3> ∪ none {
     if not box_valid(box) then return null
+
     return box.maxima.subtracted(box.minima)
 }
 
@@ -697,36 +768,51 @@ class RayBoxHit {
         let f32 nx ← self.normal.dot(basis3(0))
         let f32 ny ← self.normal.dot(basis3(1))
         let f32 nz ← self.normal.dot(basis3(2))
+
         if nx ≡ -1.0 ∷ f32 then return 1
+
         if nx ≡ 1.0 ∷ f32 then return 2
+
         if ny ≡ -1.0 ∷ f32 then return 3
+
         if ny ≡ 1.0 ∷ f32 then return 4
+
         if nz ≡ -1.0 ∷ f32 then return 5
+
         if nz ≡ 1.0 ∷ f32 then return 6
+
         return null
     }
 
     fn hit_face_offset_x() → int ∪ none {
         let int ∪ none code_result ← self.hit_face_code()
+
         if code_result is none then return null
+
         return face_code_x_offset(code_result)
     }
 
     fn hit_face_offset_y() → int ∪ none {
         let int ∪ none code_result ← self.hit_face_code()
+
         if code_result is none then return null
+
         return face_code_y_offset(code_result)
     }
 
     fn hit_face_offset_z() → int ∪ none {
         let int ∪ none code_result ← self.hit_face_code()
+
         if code_result is none then return null
+
         return face_code_z_offset(code_result)
     }
 
     fn hit_face_facts() → FaceCodeFacts ∪ none {
         let int ∪ none code_result ← self.hit_face_code()
+
         if code_result is none then return null
+
         return face_code_facts(code_result)
     }
 }
@@ -734,8 +820,10 @@ class RayBoxHit {
 fn axis_interval(f32 origin, f32 direction, f32 minimum, f32 maximum) → RayInterval ∪ none {
     if direction.abs() ≤ 0.000001 {
         if origin ≺ minimum or origin ≻ maximum then return null
+
         return RayInterval {minimum = -1000000000.0, maximum = 1000000000.0}
     }
+
     let f32 first ← (minimum - origin) / direction
     let f32 second ← (maximum - origin) / direction
     return RayInterval {minimum = first ⤓ second, maximum = first ⤒ second}
@@ -751,12 +839,19 @@ fn hit_normal(Box<3> bounds, vector<f32, size 3> point) → vector<f32, size 3> 
     let f32 maxx ← bounds.maxima.dot(basis3(0))
     let f32 maxy ← bounds.maxima.dot(basis3(1))
     let f32 maxz ← bounds.maxima.dot(basis3(2))
+
     if (px - minx).abs() ≤ 0.0001 then return [-1.0, 0.0, 0.0] ↦ vector<f32, size 3>
+
     if (px - maxx).abs() ≤ 0.0001 then return [1.0, 0.0, 0.0] ↦ vector<f32, size 3>
+
     if (py - miny).abs() ≤ 0.0001 then return [0.0, -1.0, 0.0] ↦ vector<f32, size 3>
+
     if (py - maxy).abs() ≤ 0.0001 then return [0.0, 1.0, 0.0] ↦ vector<f32, size 3>
+
     if (pz - minz).abs() ≤ 0.0001 then return [0.0, 0.0, -1.0] ↦ vector<f32, size 3>
+
     if (pz - maxz).abs() ≤ 0.0001 then return [0.0, 0.0, 1.0] ↦ vector<f32, size 3>
+
     return [0.0, 0.0, 0.0] ↦ vector<f32, size 3>
 }
 
@@ -772,25 +867,37 @@ class Ray {
 
     fn intersects_box(Box<3> box, f32 max_distance) → f32 ∪ none {
         if not box_valid(box) then return null
+
         if max_distance ≺ 0.0 then return null
+
         let RayInterval ∪ none x_interval ← axis_interval(self.origin.dot(basis3(0)), self.direction.dot(basis3(0)), box.minima.dot(basis3(0)), box.maxima.dot(basis3(0)))
+
         if x_interval is none then return null
+
         let RayInterval ∪ none y_interval ← axis_interval(self.origin.dot(basis3(1)), self.direction.dot(basis3(1)), box.minima.dot(basis3(1)), box.maxima.dot(basis3(1)))
+
         if y_interval is none then return null
+
         let RayInterval ∪ none z_interval ← axis_interval(self.origin.dot(basis3(2)), self.direction.dot(basis3(2)), box.minima.dot(basis3(2)), box.maxima.dot(basis3(2)))
+
         if z_interval is none then return null
+
         let RayInterval x_axis ← x_interval
         let RayInterval y_axis ← y_interval
         let RayInterval z_axis ← z_interval
         let f32 entry ← (((x_axis.minimum ⤒ y_axis.minimum) ⤒ z_axis.minimum) ⤒ 0.0)
         let f32 exit ← (((x_axis.maximum ⤓ y_axis.maximum) ⤓ z_axis.maximum) ⤓ max_distance)
+
         if entry ≻ exit then return null
+
         return entry
     }
 
     fn box_hit(Box<3> box, f32 max_distance) → RayBoxHit ∪ none {
         let f32 ∪ none distance_result ← self.intersects_box(box, max_distance)
+
         if distance_result is none then return null
+
         let f32 distance ← distance_result
         let vector<f32, size 3> point ← self.point_at(distance)
         return RayBoxHit {distance = distance, point = point, normal = hit_normal(box, point)}
@@ -819,84 +926,128 @@ fn face_code_valid(int code) → bool {
 @ public
 fn face_code_axis_code(int code) → int ∪ none {
     if not face_code_valid(code) then return null
+
     if code ≤ 2 then return 1
+
     if code ≤ 4 then return 2
+
     return 3
 }
 
 @ public
 fn face_code_opposite(int code) → int ∪ none {
     if not face_code_valid(code) then return null
+
     if code % 2 ≡ 1 then return code + 1
+
     return code - 1
 }
 
 @ public
 fn face_code_x_offset(int code) → int ∪ none {
     if not face_code_valid(code) then return null
+
     let int negative ← -1
+
     if code ≡ 1 then return negative
+
     if code ≡ 2 then return 1
+
     return 0
 }
 
 @ public
 fn face_code_y_offset(int code) → int ∪ none {
     if not face_code_valid(code) then return null
+
     let int negative ← -1
+
     if code ≡ 3 then return negative
+
     if code ≡ 4 then return 1
+
     return 0
 }
 
 @ public
 fn face_code_z_offset(int code) → int ∪ none {
     if not face_code_valid(code) then return null
+
     let int negative ← -1
+
     if code ≡ 5 then return negative
+
     if code ≡ 6 then return 1
+
     return 0
 }
 
 @ public
 fn face_code_normal(int code) → vector<f32, size 3> ∪ none {
     if code ≡ 1 then return [-1.0, 0.0, 0.0] ↦ vector<f32, size 3>
+
     if code ≡ 2 then return [1.0, 0.0, 0.0] ↦ vector<f32, size 3>
+
     if code ≡ 3 then return [0.0, -1.0, 0.0] ↦ vector<f32, size 3>
+
     if code ≡ 4 then return [0.0, 1.0, 0.0] ↦ vector<f32, size 3>
+
     if code ≡ 5 then return [0.0, 0.0, -1.0] ↦ vector<f32, size 3>
+
     if code ≡ 6 then return [0.0, 0.0, 1.0] ↦ vector<f32, size 3>
+
     return null
 }
 
 @ public
 fn face_code_color(int code) → Color ∪ none {
     if code ≡ 1 then return Color {r = 0.8, g = 0.1, b = 0.1}
+
     if code ≡ 2 then return Color {r = 1.0, g = 0.4, b = 0.4}
+
     if code ≡ 3 then return Color {r = 0.1, g = 0.7, b = 0.1}
+
     if code ≡ 4 then return Color {r = 0.4, g = 1.0, b = 0.4}
+
     if code ≡ 5 then return Color {r = 0.1, g = 0.1, b = 0.8}
+
     if code ≡ 6 then return Color {r = 0.4, g = 0.4, b = 1.0}
+
     return null
 }
 
 @ public
 fn face_code_facts(int code) → FaceCodeFacts ∪ none {
     if not face_code_valid(code) then return null
+
     let int ∪ none axis_result ← face_code_axis_code(code)
+
     if axis_result is none then return null
+
     let int ∪ none opposite_result ← face_code_opposite(code)
+
     if opposite_result is none then return null
+
     let int ∪ none x_offset_result ← face_code_x_offset(code)
+
     if x_offset_result is none then return null
+
     let int ∪ none y_offset_result ← face_code_y_offset(code)
+
     if y_offset_result is none then return null
+
     let int ∪ none z_offset_result ← face_code_z_offset(code)
+
     if z_offset_result is none then return null
+
     let vector<f32, size 3> ∪ none normal_result ← face_code_normal(code)
+
     if normal_result is none then return null
+
     let Color ∪ none color_result ← face_code_color(code)
+
     if color_result is none then return null
+
     return FaceCodeFacts {code = code, axis_code = axis_result, opposite_code = opposite_result, x_offset = x_offset_result, y_offset = y_offset_result, z_offset = z_offset_result, normal = normal_result, color = color_result}
 }
 
@@ -941,6 +1092,7 @@ fn camera_right_from_yaw(f32 yaw_degrees) → vector<f32, size 3> {
 @ public
 fn camera_planar_motion_from_yaw(f32 yaw_degrees, f32 forward_amount, f32 right_amount, f32 speed, f32 delta_seconds) → vector<f32, size 3> {
     if speed ≤ 0.0 or delta_seconds ≤ 0.0 then return [0.0, 0.0, 0.0] ↦ vector<f32, size 3>
+
     let vector<f32, size 3> forward ← camera_planar_forward_from_yaw(yaw_degrees)
     let vector<f32, size 3> right ← camera_right_from_yaw(yaw_degrees)
     let vector<f32, size 3> forward_step ← scale3(forward, forward_amount)

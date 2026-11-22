@@ -36,6 +36,7 @@ main {
     let float huge ← 1e300
     let float zero ← 0.0
     let float nan ← zero / zero
+
     do {
         let u8 a ← big ↦ u8
         print a
@@ -43,6 +44,7 @@ main {
     catch err {
         print "caught direct narrowing"
     }
+
     do {
         let u8 b ← narrow(big)
         print b
@@ -50,6 +52,7 @@ main {
     catch err {
         print "caught propagated narrowing"
     }
+
     do {
         let int c ← huge ↦ int via Trunc
         print c
@@ -57,6 +60,7 @@ main {
     catch err {
         print "caught direct float overflow"
     }
+
     do {
         let int d ← truncate(nan)
         print d
@@ -64,6 +68,7 @@ main {
     catch err {
         print "caught propagated NaN"
     }
+
     do {
         let int e ← truncate(2.5)
         print e

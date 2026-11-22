@@ -19,6 +19,7 @@ main {
     let _ r ← trap {
         same()
     }
+
     match r {
         case returned let value {
             print "returned"

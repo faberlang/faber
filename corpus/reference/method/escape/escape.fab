@@ -50,11 +50,13 @@ main {
     let list<string> probes ← ["\\", ".", "+", "*", "?", "(", ")", "|", "[", "]", "{", "}", "^", "$", "#", "&", "-", "~", "a.b", "x+y*z", "(a|b)", "[a-z]{2}", "^start$", "a\\d", "tab\there", "line\nbreak", "é", "😀", "naïve café 😀", "日本語", "", "plain"]
     mut int tried ← 0
     mut int whole ← 0
+
     for from probes let probe {
         tried ← tried + 1
         let string head ← "^" + probe.escape()
         let regex anchored ← (head + "$") ↦ regex
         let _ hit ← anchored.find(probe)
+
         if hit ≡ null {
             print "miss"
         }
@@ -67,6 +69,7 @@ main {
             }
         }
     }
+
     print whole
     print tried
 }

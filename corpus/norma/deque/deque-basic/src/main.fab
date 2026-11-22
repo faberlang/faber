@@ -29,15 +29,19 @@ main {
     mut deque.Deque<int> g ← deque.empty<int>()
     print g.first()
     print g.pop_front()
+
     # many ops
     for range 0 ‥ 1000 let i {
         g.append(i)
         g.prepend(-i)
     }
+
     print g.length()
+
     for range 0 ‥ 1000 let i {
         let int ∪ none x ← g.pop_front()
     }
+
     print g.length()
     print g.first()
 }

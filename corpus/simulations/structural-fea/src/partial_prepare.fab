@@ -1,33 +1,40 @@
-import from "./element" element
+import from "./element"
 
-import from "./mesh" mesh
+import from "./mesh"
 
 fn positive_node(int axis, int pair) → int {
     let int z ← pair / 2
     let int bit ← pair % 2
+
     if axis ≡ 0 then return 4 * z + 1 + bit
     elif axis ≡ 1 then return 4 * z + 2 + bit
+
     return 4 + pair
 }
 
 fn negative_node(int axis, int pair) → int {
     let int z ← pair / 2
     let int bit ← pair % 2
+
     if axis ≡ 0 then return 4 * z + 3 * bit
     elif axis ≡ 1 then return 4 * z + 1 - bit
+
     return pair
 }
 
 fn append_gradient_point(f64 xi, f64 eta, f64 zeta, int sample, mesh.Mesh model, mut list<f32> values) → void ⇥ string {
     let list<f64> source ← element.shape_gradients(xi, eta, zeta, model.hx, model.hy, model.hz)
+
     for range 0 ‥ 3 let axis {
         for range 0 ‥ 4 let pair {
             let int plus ← positive_node(axis, pair)
             let int minus ← negative_node(axis, pair)
             let f32 gradient ← source[3 * plus + axis] ↦ f32
+
             if not mesh.finite(gradient ↦ f64) or gradient ≡ (0.0 ↦ f32) {
                 throw "FEA018 partial_gradient_f32_unrepresentable"
             }
+
             let int base ← sample * 24
             values[base + 3 * plus + axis] ← gradient
             values[base + 3 * minus + axis] ← -gradient
@@ -55,20 +62,25 @@ fn gradient_tensor(mesh.Mesh model) → tensor<f32, [9, 8, 3]> ⇥ string {
     let f64 gauss ← 1.0 / √ 3.0
     let list<f64> points ← [-gauss, gauss]
     mut list<f32> values ← []
+
     for range 0 ‥ 216 let entry {
         values.append(0.0)
     }
+
     for range 0 ‥ 9 let sample {
         mut f64 xi ← 0.0
         mut f64 eta ← 0.0
         mut f64 zeta ← 0.0
+
         if sample ≢ 8 {
             xi ← points[sample / 4]
             eta ← points[sample / 2 % 2]
             zeta ← points[sample % 2]
         }
+
         append_gradient_point(xi, eta, zeta, sample, model, mut values)
     }
+
     return values ↦ tensor<f32, [9, 8, 3]>
 }
 
@@ -84,15 +96,19 @@ fn material_parameters(mesh.Mesh model) → list<f32> ⇥ string {
     let f32 lambda_modulus ← lambda64 ↦ f32
     let f32 mu ← mu64 ↦ f32
     let f32 det ← det64 ↦ f32
+
     if not mesh.finite(normal ↦ f64) or not mesh.finite(lambda_modulus ↦ f64) or not mesh.finite(mu ↦ f64) or not mesh.finite(det ↦ f64) {
         throw "FEA016 partial_material_f32_nonfinite"
     }
+
     let f64 normal_wide ← normal ↦ f64
     let f64 lambda_wide ← lambda_modulus ↦ f64
     let f64 mu_wide ← mu ↦ f64
     let f64 det_wide ← det ↦ f64
+
     if normal_wide - lambda_wide ≤ 0.0 or normal_wide + 2.0 * lambda_wide ≤ 0.0 or mu_wide ≤ 0.0 or det_wide ≤ 0.0 {
         throw "FEA017 partial_material_f32_not_spd"
     }
+
     return [normal, lambda_modulus, mu, det]
 }

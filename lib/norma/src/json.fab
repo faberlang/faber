@@ -9,9 +9,9 @@
 # No valor navigation surface here — that is codec-agnostic and lives in
 # norma:value.
 
-import from "norma:json/solve" parser
+import from "norma:json/solve" let parser
 
-import from "norma:json/serialize" encoder
+import from "norma:json/serialize" let encoder
 
 # =========================================================================
 # SERIALIZATION

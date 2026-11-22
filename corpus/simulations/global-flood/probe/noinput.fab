@@ -20,11 +20,13 @@ main {
     let size C ← 4
     mut tensor<f64, [size R, size C]> ox ← tensor<f64, [size R, size C]> {}
     mut tensor<f64, [size R, size C]> oy ← tensor<f64, [size R, size C]> {}
+
     do device {
         k(mut ox, mut oy)
     }
     catch err {
         print "probe,fail"
     }
+
     print "probe,§"(ox.flatten()[0] + oy.flatten()[3])
 }

@@ -15,7 +15,7 @@
 # are the only lines that differ from the acceptance program's params. The
 # full 109,185-step profile stays with `corpus/acceptance/a2-flood`.
 
-import from "norma:math" math
+import from "norma:math"
 
 # --- Corpus-size run ---------------------------------------------------------
 
@@ -159,10 +159,12 @@ fn flip_profile() → FlipProfile {
     # Normalize so the rate integrates to the full angle over the duration.
     let int n ← 4000
     mut float integral ← 0.0
+
     for range 0 ‥ n let i {
         let float s ← ((i ↦ float) + 0.5) ÷ (n ↦ float) * duration
         integral ← integral + math.sin(math.PI() * s ÷ duration).power(2.0 * power)
     }
+
     let float k ← angle ÷ (integral * duration ÷ (n ↦ float))
     return FlipProfile { axis_x = axis_x, axis_y = axis_y, axis_z = 0.0, power = power, k = k }
 }

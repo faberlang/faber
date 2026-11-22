@@ -15,25 +15,31 @@ functio สอบผ่าน(numerus mark) → bivalens {
 
 functio นับคะแนน(de lista<numerus> marks) → numerus {
     varia numerus total ← 0
+
     itera de marks sit mark {
         si mark ≺ 0 {
             perge
         }
+
         si mark ≥ 40 {
             total ← total + 1
         }
+
         si total ≥ 3 {
             rumpe
         }
     }
+
     redde total
 }
 
 functio ลดลง(numerus start) → numerus {
     varia numerus current ← start
+
     dum current ≻ 0 {
         current ← current - 1
     }
+
     redde current
 }
 

@@ -24,7 +24,7 @@
 # A channel's send view (`s.send<T>()`) implements `Sink<T>`, so
 # `m ⇜ "ping"` writes through the channel.
 
-import from "norma:fault" fault
+import from "norma:fault"
 
 @ public
 @ radix contract "sinking"

@@ -21,6 +21,7 @@ check_only = true
 # with `while` plus `xs.remove_first()` when a worklist is what is meant.
 main {
     mut list<int> xs ← [1, 2]
+
     for from xs let x {
         let int ∪ none y ← xs.remove_first()
     }

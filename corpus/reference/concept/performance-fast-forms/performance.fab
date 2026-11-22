@@ -21,10 +21,13 @@ kernel double_values(tensor<f32, [16]> source, mut tensor<f32, [16]> output) →
 main {
     mut tensor<f32, [16]> source ← tf32[16] {}
     mut tensor<f32, [16]> output ← tf32[16] {}
+
     for range 0 ‥ 16 let i {
         source[[i]] ← i ↦ f32
     }
+
     double_values(source, mut output)
+
     for range 0 ‥ 16 let i {
         print output[[i]]
     }

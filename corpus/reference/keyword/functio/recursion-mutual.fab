@@ -19,11 +19,13 @@ locale = "en"
 
 fn isEven(int n) → bool {
     if n ≡ 0 then return true
+
     return isOdd(n - 1)
 }
 
 fn isOdd(int n) → bool {
     if n ≡ 0 then return false
+
     return isEven(n - 1)
 }
 
@@ -33,7 +35,9 @@ fn fib(int n) → int {
 
 fn ack(int m, int n) → int {
     if m ≡ 0 then return n + 1
+
     if n ≡ 0 then return ack(m - 1, 1)
+
     return ack(m - 1, ack(m, n - 1))
 }
 

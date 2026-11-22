@@ -24,7 +24,7 @@ locale = "en"
 # See also: tensor, ↦, ⇥, ⊥, fac, cape, Figura, lista-tensor-length-fallible.fab
 # =============================================================================
 
-import from "norma:tensor" tensor
+import from "norma:tensor"
 
 # The shape comes from the store.
 fn caughtStore(list<int> ys) → int {

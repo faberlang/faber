@@ -35,6 +35,7 @@ class Persona {
 
 fn nomina(list<Persona> ps) → string {
     mut string out ← ""
+
     for from ps let p {
         if out ≡ "" {
             out ← p.nomen
@@ -43,6 +44,7 @@ fn nomina(list<Persona> ps) → string {
             out ← out + " " + p.nomen
         }
     }
+
     return out
 }
 

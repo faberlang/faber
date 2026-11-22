@@ -53,6 +53,7 @@ functio conatus(bivalens malum) → numerus {
         si malum {
             iace "casu"
         }
+
         redde 1
     }
     cape err {
@@ -63,6 +64,7 @@ functio conatus(bivalens malum) → numerus {
 incipit {
     nota conatus(falsum)
     nota conatus(verum)
+
     fac omnia {
         nota "planum"
     }

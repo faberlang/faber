@@ -1,4 +1,4 @@
-import from "./error_conversio" conversion
+import from "./error_conversio" let conversion
 
 # Executed package entry: the converted error reaches the destination union.
 main {

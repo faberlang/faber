@@ -18,6 +18,7 @@ stderr_contains = "written_storage_neighbor_read"
 # This intentionally refused thread loop is not independent. A lane reads a neighboring cell of shared storage; read only grid[i] or use an unwritten input.
 incipit {
     varia tensor<numerus, [4]> grid ← vacua
+
     itera ex grid apud [i] filum lane sit value {
         grid[i] ← value
         sit numerus neighbor ← grid[i + 1]

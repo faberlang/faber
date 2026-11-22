@@ -16,9 +16,11 @@ main {
     print ys
     let _ lit ← [7, 8, 9]
     print lit
+
     for from [10, 20, 30] let x {
         print x
     }
+
     mut list<int, size 3> full ← [1, 2, 3]
     print full
     full.append(4)

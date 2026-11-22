@@ -33,6 +33,7 @@ fn f(Color c) → string {
             return "g"
         }
     }
+
     return "z"
 }
 

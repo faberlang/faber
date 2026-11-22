@@ -50,6 +50,7 @@ main {
 
     # The same negative literals work on a local value.
     let int floor ← -3
+
     switch floor {
         case -3 {
             print "basement three"

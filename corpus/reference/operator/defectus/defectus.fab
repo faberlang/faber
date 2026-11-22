@@ -47,6 +47,7 @@ fn half(int n) → int ⇥ string {
     if n % 2 ≢ 0 {
         throw "odd"
     }
+
     return n / 2
 }
 
@@ -70,6 +71,7 @@ fn fatal(int n) → int ⇥ string {
     if n ≡ 0 {
         panic "fatal"
     }
+
     return n
 }
 

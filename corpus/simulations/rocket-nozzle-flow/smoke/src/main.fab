@@ -66,6 +66,7 @@ fn run_smoke() → void ⇥ string {
         center_x[[cell]] ← normalized.geometry.cell_center_over_rt[cell]
         cell_volume[[cell]] ← normalized.geometry.cell_volume_over_rt3[cell]
     }
+
     for range 0 ‥ F let face {
         face_x[[face]] ← normalized.geometry.face_x_over_rt[face]
         face_area[[face]] ← normalized.geometry.face_area_over_rt2[face]
@@ -81,6 +82,7 @@ fn run_smoke() → void ⇥ string {
         normalized.initial_mx_over_rho0_v0,
         normalized.initial_energy_over_p0
     )
+
     for range 0 ‥ N let cell {
         start_density.append(normalized.initial_rho_over_rho0)
         start_momentum_x.append(normalized.initial_mx_over_rho0_v0)
@@ -89,11 +91,13 @@ fn run_smoke() → void ⇥ string {
 
     mut f64 total_volume ← 0.0
     mut f64 source_total_volume ← 0.0
+
     for range 0 ‥ N let cell {
         total_volume ← total_volume + (normalized.geometry.cell_volume_over_rt3[cell] ↦ f64)
         source_total_volume ← source_total_volume
             + normalized.source_geometry.cell_volume[cell] / normalized.scales.volume_m3
     }
+
     let f64 mdot_choked_scale ← source_total_volume / normalized.flow_through_time_over_t0
     let device_step.CaseRunOptions options ← device_step.CaseRunOptions {
         cfl = input_case.numerics.cfl ↦ f32,
@@ -117,6 +121,7 @@ fn run_smoke() → void ⇥ string {
         normalized.scales.mass_storage_kg * normalized.scales.velocity_m_s,
         normalized.scales.energy_J
     )
+
     if not start_stock.valid {
         throw start_stock.issue
     }
@@ -136,11 +141,13 @@ fn run_smoke() → void ⇥ string {
     mut list<f32> end_density ← empty
     mut list<f32> end_momentum_x ← empty
     mut list<f32> end_total_energy ← empty
+
     for range 0 ‥ N let cell {
         end_density.append(density[[cell]])
         end_momentum_x.append(momentum_x[[cell]])
         end_total_energy.append(total_energy[[cell]])
     }
+
     let report.StockTotals end_stock ← report.stock_totals(
         end_density, end_momentum_x, end_total_energy,
         normalized.geometry.cell_volume_over_rt3,
@@ -148,6 +155,7 @@ fn run_smoke() → void ⇥ string {
         normalized.scales.mass_storage_kg * normalized.scales.velocity_m_s,
         normalized.scales.energy_J
     )
+
     if not end_stock.valid {
         throw end_stock.issue
     }
@@ -186,13 +194,16 @@ fn run_smoke() → void ⇥ string {
         start_stock.total_energy_J * 100.0 ↦ int via Floor,
         end_stock.total_energy_J * 100.0 ↦ int via Floor
     )
+
     for from [0, 16, 32, 63] let cell {
         emit_profile_row("start", cell, start_density, start_momentum_x, start_total_energy, normalized, input_case)
         emit_profile_row("end", cell, end_density, end_momentum_x, end_total_energy, normalized, input_case)
     }
+
     if result.issue ≢ "" {
         throw result.issue
     }
+
     return
 }
 
@@ -217,6 +228,7 @@ fn selected_cells(case_data.Case input_case) → int ⇥ string {
             return level.internal_axial_cells
         }
     }
+
     throw "nozzle-smoke.selected_mesh_level_missing"
 }
 

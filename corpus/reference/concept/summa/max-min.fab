@@ -48,7 +48,9 @@ fn min_static(tf32[4] values) → f32 {
 }
 
 fn max_empty() → f32 ∪ none {
-    let f32 ∪ none result ← reduce via max from 0 ‥ 0 let k { return k ↦ f32 }
+    let f32 ∪ none result ← reduce via max from 0 ‥ 0 let k {
+        return k ↦ f32
+    }
     return result
 }
 

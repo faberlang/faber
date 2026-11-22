@@ -18,6 +18,7 @@
 @ private
 fn pad2(int n) → string {
     if n ≺ 10 then return "0§"(n ↦ string)
+
     return n ↦ string
 }
 
@@ -25,9 +26,11 @@ fn pad2(int n) → string {
 @ private
 fn pad4(int n) → string {
     mut string out ↤ n
+
     while out.length() ≺ 4 {
         out ← "0§"(out)
     }
+
     return out
 }
 

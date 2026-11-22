@@ -6,7 +6,7 @@ exit = 70
 stderr_contains = "error: InvalidArgument"
 
 +++ faber
-import from "norma:random" random
+import from "norma:random"
 
 main {
     print random.random_int(5, 1)

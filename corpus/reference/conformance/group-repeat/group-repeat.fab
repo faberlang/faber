@@ -41,13 +41,17 @@ fn groups(string pat, string text, int n) → string {
     do {
         let regex r ← pat ↦ regex
         let _ h ← r.find(text)
+
         if h ≡ null then return "nomatch"
+
         mut string out ← ""
         mut int i ← 0
+
         while i ≤ n {
             out ← out + "|§"(h!.group(i) coalesce "none")
             i ← i + 1
         }
+
         return out
     }
     catch err {

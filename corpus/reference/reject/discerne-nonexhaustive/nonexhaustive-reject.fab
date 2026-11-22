@@ -34,6 +34,7 @@ fn f(Shape s) → int {
         case Circle let r { return r }
         case Rect let w { return w }
     }
+
     return 0
 }
 

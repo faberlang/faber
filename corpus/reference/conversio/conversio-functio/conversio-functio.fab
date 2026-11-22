@@ -55,6 +55,7 @@ fn toGauged(Reading r) → Gauged ⇥ string {
     if r.value ≺ 0 {
         throw "negative reading"
     }
+
     return Gauged { value = r.value }
 }
 

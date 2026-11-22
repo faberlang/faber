@@ -31,13 +31,14 @@ fn first_sum<size N>(tensor<f32, [N]> a, tensor<f32, [N]> b) → f32 ⇥ Fault {
     if a.length() ≡ 0 {
         throw Fault { why = "empty" }
     }
+
     return a[[0]] + b[[0]]
 }
 
 fn outer(int n) → f32 ⇥ Fault {
     let size N ← n
-    let tensor<f32, [N]> a ← tf32[N] {}
-    let tensor<f32, [N]> b ← tf32[N] {}
+    let tensor<f32, [size N]> a ← tf32[size N] {}
+    let tensor<f32, [size N]> b ← tf32[size N] {}
     return first_sum(a, b)
 }
 

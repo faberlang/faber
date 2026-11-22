@@ -5,7 +5,7 @@ locale = "en"
 # Pure-module proof for norma:encoding edges (corpus coverage E20).
 # Output must match under `faber run` and a `faber build` Rust binary.
 
-import from "norma:encoding" encoding
+import from "norma:encoding"
 
 main {
     print encoding.base64(||)

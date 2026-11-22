@@ -6,11 +6,13 @@ fn shape_gradients(f64 xi, f64 eta, f64 zeta, f64 hx, f64 hy, f64 hz) → list<f
     let list<f64> sy ← [-1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0]
     let list<f64> sz ← [-1.0, -1.0, -1.0, -1.0, 1.0, 1.0, 1.0, 1.0]
     mut list<f64> gradient ← empty
+
     for range 0 ‥ 8 let a {
         gradient.append(sx[a] * (1.0 + sy[a] * eta) * (1.0 + sz[a] * zeta) / (4.0 * hx))
         gradient.append(sy[a] * (1.0 + sx[a] * xi) * (1.0 + sz[a] * zeta) / (4.0 * hy))
         gradient.append(sz[a] * (1.0 + sx[a] * xi) * (1.0 + sy[a] * eta) / (4.0 * hz))
     }
+
     return gradient
 }
 
@@ -24,22 +26,28 @@ fn stiffness(f64 hx, f64 hy, f64 hz, f64 young, f64 poisson) → list<f64> {
     let f64 gauss ← 1.0 / √ 3.0
     let list<f64> points ← [-gauss, gauss]
     mut list<f64> matrix ← empty
+
     for range 0 ‥ 576 let entry {
         matrix.append(0.0)
     }
+
     for from points let xi {
         for from points let eta {
             for from points let zeta {
                 let list<f64> gradient ← shape_gradients(xi, eta, zeta, hx, hy, hz)
+
                 for range 0 ‥ 8 let a {
                     for range 0 ‥ 8 let b {
                         let f64 dot ← gradient[3 * a] * gradient[3 * b] + gradient[3 * a + 1] * gradient[3 * b + 1] + gradient[3 * a + 2] * gradient[3 * b + 2]
+
                         for range 0 ‥ 3 let i {
                             for range 0 ‥ 3 let j {
                                 mut f64 value ← lame_lambda * gradient[3 * a + i] * gradient[3 * b + j] + mu * gradient[3 * a + j] * gradient[3 * b + i]
+
                                 if i ≡ j {
                                     value ← value + mu * dot
                                 }
+
                                 let int index ← (3 * a + i) * 24 + 3 * b + j
                                 matrix[index] ← matrix[index] + determinant * value
                             }
@@ -49,6 +57,7 @@ fn stiffness(f64 hx, f64 hy, f64 hz, f64 young, f64 poisson) → list<f64> {
             }
         }
     }
+
     return matrix
 }
 
@@ -63,6 +72,7 @@ fn stress_at(list<f64> local_u, f64 hx, f64 hy, f64 hz, f64 young, f64 poisson, 
     mut f64 gxy ← 0.0
     mut f64 gyz ← 0.0
     mut f64 gxz ← 0.0
+
     for range 0 ‥ 8 let a {
         let f64 dx ← gradient[3 * a]
         let f64 dy ← gradient[3 * a + 1]
@@ -77,6 +87,7 @@ fn stress_at(list<f64> local_u, f64 hx, f64 hy, f64 hz, f64 young, f64 poisson, 
         gyz ← gyz + dz * uy + dy * uz
         gxz ← gxz + dz * ux + dx * uz
     }
+
     let f64 lame_lambda ← young * poisson / ((1.0 + poisson) * (1.0 - 2.0 * poisson))
     let f64 mu ← young / (2.0 * (1.0 + poisson))
     let f64 pressure ← lame_lambda * (exx + eyy + ezz)

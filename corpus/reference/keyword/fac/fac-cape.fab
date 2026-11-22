@@ -50,9 +50,11 @@ main {
 
     # iace on second attempt; cape recovers and prints err.nuntius
     mut int attempts ← 0
+
     do {
         attempts ← attempts + 1
         print "Attempt §"(attempts)
+
         if attempts ≡ 2 {
             throw "Simulated failure"
         }

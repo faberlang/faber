@@ -40,6 +40,7 @@ main {
     let regex word ← wordWire ↦ regex
     print word
     let string brokenWire ← "\\d["
+
     do {
         let regex broken ← brokenWire ↦ regex
         print broken
@@ -49,7 +50,9 @@ main {
             print "rejected: syntax"
         }
     }
+
     let string lookaheadWire ← "a(?=b)"
+
     do {
         let regex lookahead ← lookaheadWire ↦ regex
         print lookahead

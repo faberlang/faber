@@ -15,6 +15,7 @@ class Tab {
 
 fn capped(int n) → int {
     if n ≻ Tab.LIMIT then return Tab.LIMIT
+
     return n
 }
 

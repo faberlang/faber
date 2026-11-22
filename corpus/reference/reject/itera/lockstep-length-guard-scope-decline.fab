@@ -41,6 +41,7 @@ fn mutable_bindings(list<int> xs, list<int> ys) → void ⇥ string {
     mut list<int> a ← copy xs
     mut list<int> b ← copy ys
     require a.length() ≡ b.length() throw "lengths differ"
+
     for from a and b let x and y {
         print x, y
     }
@@ -50,6 +51,7 @@ fn guarded_branch(list<int> xs, list<int> ys, bool gate) → void ⇥ string {
     if gate {
         require xs.length() ≡ ys.length() throw "lengths differ"
     }
+
     for from xs and ys let x and y {
         print x, y
     }

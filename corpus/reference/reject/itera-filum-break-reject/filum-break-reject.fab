@@ -24,11 +24,14 @@ stderr_contains = "SEM010:break_in_thread_body"
 main {
     let tf32[2, 2] src ← [[1.0, 2.0], [3.0, 4.0]] ↦ tf32[2, 2]
     mut tf32[2, 2] dst ← tf32[2, 2] {}
+
     for from src at [i, j] thread lane let v {
         if v ≻ 1.0 {
             break
         }
+
         dst[[i, j]] ← v
     }
+
     print dst
 }

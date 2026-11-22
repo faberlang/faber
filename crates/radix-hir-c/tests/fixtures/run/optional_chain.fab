@@ -12,6 +12,7 @@ class Node {
 
 fn total(Node ∪ none n) → int {
     if n is none then return 0
+
     return n.value + total(n.next)
 }
 

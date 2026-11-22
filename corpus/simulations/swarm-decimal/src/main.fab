@@ -295,36 +295,45 @@ fn below(wrapping<u64> h, int n) → int {
 fn rsqrt(d64 x0) → d64 {
     mut d64 x ← x0
     mut int k ← 0
+
     while x ≥ 1.0 {
         x ← x * QUARTER
         k ← k + 1
     }
+
     while x ≺ QUARTER {
         x ← x * 4.0
         k ← k - 1
     }
+
     mut d64 y ← RS_A - RS_B * x
+
     for range 0 ‥ 3 let r {
         # split in two stores: y * (3.0 - x*y*y) * 0.5 in one expression is scale
         # 40 and passes the 128-bit carrier
         let d64 h ← x * y * y
         y ← y * (3.0 - h) * 0.5
     }
+
     # undo the reduction (a descending range would run backwards: use counters)
     while k ≻ 0 {
         y ← y * 0.5
         k ← k - 1
     }
+
     while k ≺ 0 {
         y ← y * 2.0
         k ← k + 1
     }
+
     return y
 }
 
 fn aim(d64 dx, d64 dy, d64 dz, d64 speed) → V3 {
     let d64 d2 ← dx * dx + dy * dy + dz * dz
+
     if d2 ≤ 0.0 then return V3 { x = 0.0, y = 0.0, z = 0.0 }
+
     let d64 s ← speed * rsqrt(d2)
     let d64 ax ← dx * s
     let d64 ay ← dy * s
@@ -334,6 +343,7 @@ fn aim(d64 dx, d64 dy, d64 dz, d64 speed) → V3 {
 
 fn cap_speed(d64 vx, d64 vy, d64 vz, d64 vmax, d64 vmax2) → V3 {
     if vx * vx + vy * vy + vz * vz ≤ vmax2 then return V3 { x = vx, y = vy, z = vz }
+
     let d64 v2 ← vx * vx + vy * vy + vz * vz
     let d64 f ← vmax * rsqrt(v2)
     let d64 ax ← vx * f
@@ -347,25 +357,32 @@ fn cap_speed(d64 vx, d64 vy, d64 vz, d64 vmax, d64 vmax2) → V3 {
 # cannot take `-p` or a decimal literal operand (GAPS.md G01, G02).
 fn bounce_pos(d64 p, d64 w) → d64 {
     if p ≺ 0.0 then return -p
+
     if p ≻ w then return w + w - p
+
     return p
 }
 
 fn bounce_vel(d64 p, d64 v, d64 w) → d64 {
     if p ≺ 0.0 or p ≻ w then return -v
+
     return v
 }
 
 fn clamp(d64 p, d64 w) → d64 {
     if p ≺ 0.0 then return 0.0
+
     if p ≻ w then return w
+
     return p
 }
 
 # Sign of |a|^2 - |b|^2, compared exactly (no store of either square).
 fn cmp3(d64 ax, d64 ay, d64 az, d64 bx, d64 by, d64 bz) → int {
     if ax * ax + ay * ay + az * az ≺ bx * bx + by * by + bz * bz then return -1
+
     if ax * ax + ay * ay + az * az ≻ bx * bx + by * by + bz * bz then return 1
+
     return 0
 }
 
@@ -384,37 +401,46 @@ fn grid_build(Pop pop) → Grid {
     let int n ← pop.count()
     mut list<int> cell ← empty
     mut list<int> cnt ← empty
+
     for range 0 ‥ NCELL let c {
         cnt.append(0)
     }
+
     for range 0 ‥ n let i {
         let int c ← cell_of(pop.px[i], pop.py[i], pop.pz[i])
         cell.append(c)
         cnt[c] ← cnt[c] + 1
     }
+
     mut list<int> start ← empty
     mut list<int> cur ← empty
     mut int sum ← 0
+
     for range 0 ‥ NCELL let c {
         start.append(sum)
         cur.append(sum)
         sum ← sum + cnt[c]
     }
+
     start.append(sum)
     mut list<int> items ← empty
+
     for range 0 ‥ n let i {
         items.append(0)
     }
+
     for range 0 ‥ n let i {
         let int c ← cell[i]
         items[cur[c]] ← i
         cur[c] ← cur[c] + 1
     }
+
     return Grid { start = start, items = items }
 }
 
 fn lo_cell(d64 p, d64 r) → int {
     if p ≤ r then return 0
+
     return axis_cell(p - r, 1000)
 }
 
@@ -424,16 +450,19 @@ fn near(Grid g, d64 x, d64 y, d64 z, d64 r) → list<int> {
     let int x1 ← axis_cell(x + r, NX)
     let int y1 ← axis_cell(y + r, NY)
     let int z1 ← axis_cell(z + r, NZ)
+
     for range lo_cell(z, r) ‥ z1 + 1 let cz {
         for range lo_cell(y, r) ‥ y1 + 1 let cy {
             for range lo_cell(x, r) ‥ x1 + 1 let cx {
                 let int c ← (cz * NY + cy) * NX + cx
+
                 for range g.start[c] ‥ g.start[c + 1] let s {
                     out.append(g.items[s])
                 }
             }
         }
     }
+
     return out
 }
 
@@ -454,10 +483,12 @@ fn decide_prey(World w, int t, int i, mut Intent it) → void {
     mut d64 bx ← 0.0
     mut d64 by ← 0.0
     mut d64 bz ← 0.0
+
     for from near(w.gq, x, y, z, R_FLEE) let j {
         let d64 dx ← x - qq.px[j]
         let d64 dy ← y - qq.py[j]
         let d64 dz ← z - qq.pz[j]
+
         if dx * dx + dy * dy + dz * dz ≤ R_FLEE2 {
             if bj ≺ 0 {
                 bj ← j
@@ -467,6 +498,7 @@ fn decide_prey(World w, int t, int i, mut Intent it) → void {
             }
             else {
                 let int c ← cmp3(dx, dy, dz, bx, by, bz)
+
                 if c ≺ 0 or c ≡ 0 and qq.ids[j] ≺ qq.ids[bj] {
                     bj ← j
                     bx ← dx
@@ -476,6 +508,7 @@ fn decide_prey(World w, int t, int i, mut Intent it) → void {
             }
         }
     }
+
     if bj ≥ 0 {
         let V3 dv ← aim(bx, by, bz, PREY_FLEE_V)
         it.state[i] ← PreyState.flee ↦ int
@@ -485,16 +518,19 @@ fn decide_prey(World w, int t, int i, mut Intent it) → void {
         it.claim[i] ← -1
         return
     }
+
     # nearest non-depleted food in sense range (hungry only)
     mut int fj ← -1
     mut d64 fx ← 0.0
     mut d64 fy ← 0.0
     mut d64 fz ← 0.0
+
     if pp.en[i] ≺ E_HUNGRY {
         for from near(w.gf, x, y, z, R_FOOD) let j {
             let d64 dx ← ff.px[j] - x
             let d64 dy ← ff.py[j] - y
             let d64 dz ← ff.pz[j] - z
+
             if ff.en[j] ≥ BITE and dx * dx + dy * dy + dz * dz ≤ R_FOOD2 {
                 if fj ≺ 0 {
                     fj ← j
@@ -504,6 +540,7 @@ fn decide_prey(World w, int t, int i, mut Intent it) → void {
                 }
                 else {
                     let int c ← cmp3(dx, dy, dz, fx, fy, fz)
+
                     if c ≺ 0 or c ≡ 0 and ff.ids[j] ≺ ff.ids[fj] {
                         fj ← j
                         fx ← dx
@@ -513,6 +550,7 @@ fn decide_prey(World w, int t, int i, mut Intent it) → void {
                 }
             }
         }
+
         if fj ≥ 0 and fx * fx + fy * fy + fz * fz ≤ R_GRAZE2 {
             it.state[i] ← PreyState.graze ↦ int
             it.dx[i] ← 0.0
@@ -522,6 +560,7 @@ fn decide_prey(World w, int t, int i, mut Intent it) → void {
             return
         }
     }
+
     # neighbours in fixed order: cell, then id
     mut int n ← 0
     mut d64 sx ← 0.0
@@ -533,10 +572,12 @@ fn decide_prey(World w, int t, int i, mut Intent it) → void {
     mut d64 qx ← 0.0
     mut d64 qy ← 0.0
     mut d64 qz ← 0.0
+
     for from near(w.gp, x, y, z, R_FLOCK) let j {
         let d64 dx ← x - pp.px[j]
         let d64 dy ← y - pp.py[j]
         let d64 dz ← z - pp.pz[j]
+
         if j ≢ i and dx * dx + dy * dy + dz * dz ≤ R_FLOCK2 {
             n ← n + 1
             sx ← sx + pp.px[j]
@@ -545,6 +586,7 @@ fn decide_prey(World w, int t, int i, mut Intent it) → void {
             svx ← svx + pp.vx[j]
             svy ← svy + pp.vy[j]
             svz ← svz + pp.vz[j]
+
             if dx * dx + dy * dy + dz * dz ≤ R_SEP2 {
                 qx ← qx + dx
                 qy ← qy + dy
@@ -552,6 +594,7 @@ fn decide_prey(World w, int t, int i, mut Intent it) → void {
             }
         }
     }
+
     if n ≻ 0 {
         let d64 nd ← n ↦ d64
         let d64 mvx ← svx / nd
@@ -577,6 +620,7 @@ fn decide_prey(World w, int t, int i, mut Intent it) → void {
         it.claim[i] ← -1
         return
     }
+
     let int id ← pp.ids[i]
     let d64 wdx ← KEEP * vx + JITTER * unit(rnd(t, id, P_WANDER)) + W_FOOD * fx
     let d64 wdy ← KEEP * vy + JITTER * unit(rnd(t, id, P_WANDER + 1)) + W_FOOD * fy
@@ -600,10 +644,12 @@ fn decide_pred(World w, int t, int i, mut Intent it) → void {
     mut d64 bx ← 0.0
     mut d64 by ← 0.0
     mut d64 bz ← 0.0
+
     for from near(w.gp, x, y, z, R_SENSE) let j {
         let d64 dx ← pp.px[j] - x
         let d64 dy ← pp.py[j] - y
         let d64 dz ← pp.pz[j] - z
+
         if dx * dx + dy * dy + dz * dz ≤ R_SENSE2 {
             if bj ≺ 0 {
                 bj ← j
@@ -613,6 +659,7 @@ fn decide_pred(World w, int t, int i, mut Intent it) → void {
             }
             else {
                 let int c ← cmp3(dx, dy, dz, bx, by, bz)
+
                 if c ≺ 0 or c ≡ 0 and pp.ids[j] ≺ pp.ids[bj] {
                     bj ← j
                     bx ← dx
@@ -622,19 +669,23 @@ fn decide_pred(World w, int t, int i, mut Intent it) → void {
             }
         }
     }
+
     it.claim[i] ← -1
     it.dx[i] ← 0.0
     it.dy[i] ← 0.0
     it.dz[i] ← 0.0
+
     if bj ≥ 0 and bx * bx + by * by + bz * bz ≤ R_CONTACT2 {
         it.state[i] ← PredState.eat ↦ int
         it.claim[i] ← bj
         return
     }
+
     if qq.en[i] ≥ E_SATED {
         it.state[i] ← PredState.rest ↦ int
         return
     }
+
     if bj ≥ 0 {
         let V3 dv ← aim(bx, by, bz, PRED_CHASE_V)
         it.state[i] ← PredState.chase ↦ int
@@ -643,6 +694,7 @@ fn decide_pred(World w, int t, int i, mut Intent it) → void {
         it.dz[i] ← dv.z
         return
     }
+
     let d64 wdx ← KEEP * qq.vx[i] + JITTER * unit(rnd(t, qq.ids[i], P_WANDER))
     let d64 wdy ← KEEP * qq.vy[i] + JITTER * unit(rnd(t, qq.ids[i], P_WANDER + 1))
     let d64 wdz ← KEEP * qq.vz[i] + JITTER * unit(rnd(t, qq.ids[i], P_WANDER + 2))
@@ -655,6 +707,7 @@ fn decide_pred(World w, int t, int i, mut Intent it) → void {
 
 fn intent_new(int n) → Intent {
     mut Intent it ← Intent {}
+
     for range 0 ‥ n let i {
         it.state.append(0)
         it.dx.append(0.0)
@@ -662,6 +715,7 @@ fn intent_new(int n) → Intent {
         it.dz.append(0.0)
         it.claim.append(-1)
     }
+
     return it
 }
 
@@ -718,14 +772,18 @@ fn birth(int t, mut Pop pop, int i, mut Pop born, int cid) → void {
 fn compact(Pop pop, list<int> alive) → Pop {
     mut list<int> pos ← empty
     mut int total ← 0
+
     for from alive let a {
         pos.append(total)
         total ← total + a
     }
+
     mut Pop out ← Pop {}
+
     for range 0 ‥ total let k {
         out.add(0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0)
     }
+
     for range 0 ‥ pop.count() let i {
         if alive[i] ≡ 1 {
             let int d ← pos[i]
@@ -740,6 +798,7 @@ fn compact(Pop pop, list<int> alive) → Pop {
             out.st[d] ← pop.st[i]
         }
     }
+
     return out
 }
 
@@ -747,9 +806,11 @@ fn compact(Pop pop, list<int> alive) → Pop {
 # the number of survivors.
 fn births(int t, mut Pop pop, list<int> alive, d64 repro, int cap, mut int next_id, mut Pop born) → void {
     mut int count ← 0
+
     for from alive let a {
         count ← count + a
     }
+
     for range 0 ‥ pop.count() let i {
         if alive[i] ≡ 1 and pop.en[i] ≥ repro and count ≺ cap {
             count ← count + 1
@@ -779,21 +840,28 @@ fn step(mut World w) → void {
     # 2. sense and decide: each entity writes only its own intent slot
     mut Intent ip ← intent_new(np)
     mut Intent iq ← intent_new(nq)
+
     for range 0 ‥ np let i {
         decide_prey(w, t, i, mut ip)
     }
+
     for range 0 ‥ nq let j {
         decide_pred(w, t, j, mut iq)
     }
+
     # 3. resolve. Predation: a prey goes to the claimant with min (d2, predator id).
     mut list<int> winner ← empty
+
     for range 0 ‥ np let i {
         winner.append(-1)
     }
+
     for range 0 ‥ nq let j {
         let int p ← iq.claim[j]
+
         if p ≥ 0 {
             let int cur ← winner[p]
+
             if cur ≺ 0 {
                 winner[p] ← j
             }
@@ -802,60 +870,77 @@ fn step(mut World w) → void {
                 let d64 py ← w.prey.py[p]
                 let d64 pz ← w.prey.pz[p]
                 let int c ← cmp3(px - w.pred.px[j], py - w.pred.py[j], pz - w.pred.pz[j], px - w.pred.px[cur], py - w.pred.py[cur], pz - w.pred.pz[cur])
+
                 if c ≺ 0 {
                     winner[p] ← j
                 }
             }
         }
     }
+
     mut list<d64> meal ← empty
+
     for range 0 ‥ nq let j {
         meal.append(0.0)
     }
+
     for range 0 ‥ np let i {
         if winner[i] ≥ 0 {
             meal[winner[i]] ← MEAL
         }
     }
+
     # food units go out in prey id order; an eaten prey receives nothing
     # (built by appends: indexing a `copy` of a list does not build on rust, GAPS.md G09)
     mut list<d64> left ← empty
+
     for from w.food.en let amount {
         left.append(amount)
     }
+
     mut list<d64> bite ← empty
+
     for range 0 ‥ np let i {
         bite.append(0.0)
         let int f ← ip.claim[i]
+
         if f ≥ 0 and winner[i] ≺ 0 {
             let d64 b ← left[f] ≺ BITE ✓ left[f] ✗ BITE
             bite[i] ← b
             left[f] ← left[f] - b
         }
     }
+
     # 4. integrate (own slot only), then food regrowth
     for range 0 ‥ np let i {
         w.prey.st[i] ← ip.state[i]
         move(mut w.prey, i, ip.dx[i], ip.dy[i], ip.dz[i], bite[i], FOOD_ENERGY, PREY_COST, PREY_COSTV, PREY_VMAX, PREY_VMAX2)
     }
+
     for range 0 ‥ nq let j {
         w.pred.st[j] ← iq.state[j]
         let d64 cost0 ← iq.state[j] ≡ (PredState.rest ↦ int) ✓ PRED_REST_COST ✗ PRED_COST
         move(mut w.pred, j, iq.dx[j], iq.dy[j], iq.dz[j], meal[j], 1.0, cost0, PRED_COSTV, PRED_VMAX, PRED_VMAX2)
     }
+
     for range 0 ‥ nf let f {
         let d64 grown ← left[f] + FOOD_REGROW
         w.food.en[f] ← grown ≻ FOOD_CAP ✓ FOOD_CAP ✗ grown
     }
+
     # 5. births (parent id order: prey, then predators), deaths, compaction
     mut list<int> alive_p ← empty
+
     for range 0 ‥ np let i {
         alive_p.append(winner[i] ≺ 0 and w.prey.en[i] ≻ 0.0 ✓ 1 ✗ 0)
     }
+
     mut list<int> alive_q ← empty
+
     for range 0 ‥ nq let j {
         alive_q.append(w.pred.en[j] ≻ 0.0 ✓ 1 ✗ 0)
     }
+
     mut int nid ← w.next_id
     mut Pop kids_p ← Pop {}
     mut Pop kids_q ← Pop {}
@@ -873,6 +958,7 @@ fn step(mut World w) → void {
 
 fn world_new() → World {
     mut World w ← World {}
+
     for range 0 ‥ NPREY + NPRED let i {
         let bool is_prey ← i ≺ NPREY
         let int span ← is_prey ✓ PREY_E0_SPAN ✗ PRED_E0_SPAN
@@ -884,6 +970,7 @@ fn world_new() → World {
         let d64 vx ← unit(rnd(0, i, P_INIT + 3)) * 2.0
         let d64 vy ← unit(rnd(0, i, P_INIT + 4)) * 2.0
         let d64 vz ← unit(rnd(0, i, P_INIT + 5)) * 2.0
+
         if is_prey {
             w.prey.add(i, x, y, z, vx, vy, vz, e, 0)
         }
@@ -891,7 +978,9 @@ fn world_new() → World {
             w.pred.add(i, x, y, z, vx, vy, vz, e, 0)
         }
     }
+
     w.next_id ← NPREY + NPRED
+
     for range 0 ‥ NFOOD let k {
         let int i ← w.next_id
         let d64 x ← from_raw(below(rnd(0, i, P_INIT), WX_RAW + 1))
@@ -900,6 +989,7 @@ fn world_new() → World {
         w.food.add(i, x, y, z, 0.0, 0.0, 0.0, FOOD_CAP, 0)
         w.next_id ← i + 1
     }
+
     return w
 }
 
@@ -936,16 +1026,19 @@ fn big_sigma1(wrapping<u32> x) → wrapping<u32> {
 # One 64-byte block of `bytes` starting at `off`, folded into `state` (8 words).
 fn sha_block(list<int> bytes, int off, mut list<wrapping<u32>> state) → void {
     mut list<wrapping<u32>> w ← empty
+
     for range 0 ‥ 16 let i {
         let int j ← off + i * 4
         let int word ← bytes[j] ⇐ 24 ∨ bytes[j + 1] ⇐ 16 ∨ bytes[j + 2] ⇐ 8 ∨ bytes[j + 3]
         w.append(word ↦ wrapping<u32>)
     }
+
     for range 16 ‥ 64 let i {
         let wrapping<u32> s0 ← small_sigma0(w[i - 15])
         let wrapping<u32> s1 ← small_sigma1(w[i - 2])
         w.append(s1 + w[i - 7] + s0 + w[i - 16])
     }
+
     mut wrapping<u32> a ← state[0]
     mut wrapping<u32> b ← state[1]
     mut wrapping<u32> c ← state[2]
@@ -954,6 +1047,7 @@ fn sha_block(list<int> bytes, int off, mut list<wrapping<u32>> state) → void {
     mut wrapping<u32> f ← state[5]
     mut wrapping<u32> g ← state[6]
     mut wrapping<u32> h ← state[7]
+
     for range 0 ‥ 64 let i {
         let wrapping<u32> s1 ← big_sigma1(e)
         let wrapping<u32> choose ← e ∧ f ⊻ ¬ e ∧ g
@@ -970,6 +1064,7 @@ fn sha_block(list<int> bytes, int off, mut list<wrapping<u32>> state) → void {
         b ← a
         a ← t1 + t2
     }
+
     state[0] ← a + state[0]
     state[1] ← b + state[1]
     state[2] ← c + state[2]
@@ -983,11 +1078,13 @@ fn sha_block(list<int> bytes, int off, mut list<wrapping<u32>> state) → void {
 fn hex_word(wrapping<u32> w) → string {
     mut string out ← ""
     mut int shift ← 28
+
     while shift ≥ 0 {
         let int nibble ← (w ⇒ shift ∧ 15) ↦ int
         out ← out + HEX_DIGITS[nibble]
         shift ← shift - 4
     }
+
     return out
 }
 
@@ -995,26 +1092,36 @@ fn hex_word(wrapping<u32> w) → string {
 fn sha256_hex(list<int> data) → string {
     let int bit_len ← data.length() * 8
     mut list<int> padded ← empty
+
     for from data let b {
         padded.append(b)
     }
+
     padded.append(128)
+
     while padded.length() % 64 ≢ 56 {
         padded.append(0)
     }
+
     mut int shift ← 56
+
     while shift ≥ 0 {
         padded.append(bit_len ⇒ shift ∧ 255)
         shift ← shift - 8
     }
+
     mut list<wrapping<u32>> state ← [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
+
     for range 0 ‥ padded.length() / 64 let blk {
         sha_block(padded, blk * 64, mut state)
     }
+
     mut string out ← ""
+
     for from state let word {
         out ← out + hex_word(word)
     }
+
     return out
 }
 
@@ -1024,6 +1131,7 @@ fn put_u8(mut list<int> buf, int v) → void {
 
 fn put_u32(mut list<int> buf, int v) → void {
     mut int r ← v
+
     for range 0 ‥ 4 let k {
         buf.append(r ∧ 255)
         r ← r ⇒ 8
@@ -1034,6 +1142,7 @@ fn put_u32(mut list<int> buf, int v) → void {
 fn put_d64(mut list<int> buf, d64 x) → void {
     let i64 raw ← x * 100000000.0 ↦ i64 via HalfEven
     mut wrapping<u64> r ← raw ↦ wrapping<u64>
+
     for range 0 ‥ 8 let k {
         buf.append((r ↦ wrapping<u8>) ↦ int)
         r ← r ⇒ 8
@@ -1043,6 +1152,7 @@ fn put_d64(mut list<int> buf, d64 x) → void {
 fn put_pop(mut list<int> buf, Pop pop, int kind) → void {
     put_u8(mut buf, kind)
     put_u32(mut buf, pop.count())
+
     for range 0 ‥ pop.count() let i {
         put_u32(mut buf, pop.ids[i])
         put_u8(mut buf, kind)
@@ -1050,11 +1160,13 @@ fn put_pop(mut list<int> buf, Pop pop, int kind) → void {
         put_d64(mut buf, pop.px[i])
         put_d64(mut buf, pop.py[i])
         put_d64(mut buf, pop.pz[i])
+
         if kind ≺ 2 {
             put_d64(mut buf, pop.vx[i])
             put_d64(mut buf, pop.vy[i])
             put_d64(mut buf, pop.vz[i])
         }
+
         put_d64(mut buf, pop.en[i])
     }
 }
@@ -1071,26 +1183,33 @@ fn digest(World w) → string {
 
 fn count_state(Pop pop, int s) → int {
     mut int n ← 0
+
     for from pop.st let v {
         if v ≡ s {
             n ← n + 1
         }
     }
+
     return n
 }
 
 fn summary_row(World w) → string {
     mut d64 food ← 0.0
+
     for from w.food.en let a {
         food ← food + a
     }
+
     mut string row ← "§,§,§,§"(w.tick, w.prey.count(), w.pred.count(), food)
+
     for range 0 ‥ 4 let k {
         row ← row + "," + "§"(count_state(w.prey, k))
     }
+
     for range 0 ‥ 4 let k {
         row ← row + "," + "§"(count_state(w.pred, k))
     }
+
     return row
 }
 
@@ -1098,18 +1217,23 @@ fn pop_rows(Pop pop, string kind, bool mobile, mut list<string> rows) → void {
     for range 0 ‥ pop.count() let i {
         let int s ← pop.st[i]
         mut string name ← "grown"
+
         if kind ≡ "prey" {
             let PreyState ps ← s ↦ PreyState ⊥ PreyState.wander
             name ← ps ↦ string
         }
+
         if kind ≡ "predator" {
             let PredState qs ← s ↦ PredState ⊥ PredState.wander
             name ← qs ↦ string
         }
+
         mut string vel ← ",,,"
+
         if mobile {
             vel ← "§,§,§,"(pop.vx[i], pop.vy[i], pop.vz[i])
         }
+
         rows.append("§,§,§,§,§,§"(pop.ids[i], kind, name, pop.px[i], pop.py[i], pop.pz[i]) + "," + vel + "§"(pop.en[i]))
     }
 }
@@ -1131,37 +1255,51 @@ main {
     mut list<string> snap100 ← empty
     mut list<string> snap500 ← empty
     print "== hashes"
+
     for range 0 ‥ TICKS + 1 let t {
         if t ≻ 0 {
             step(mut w)
         }
+
         print "§ §"(w.tick, digest(w))
+
         if t % 50 ≡ 0 {
             summary.append(summary_row(w))
         }
+
         if t ≡ 0 {
             snap0 ← snapshot(w)
         }
+
         if t ≡ 100 {
             snap100 ← snapshot(w)
         }
+
         if t ≡ 500 {
             snap500 ← snapshot(w)
         }
     }
+
     print "== summary"
+
     for from summary let row {
         print row
     }
+
     print "== snapshot_0"
+
     for from snap0 let row {
         print row
     }
+
     print "== snapshot_100"
+
     for from snap100 let row {
         print row
     }
+
     print "== snapshot_500"
+
     for from snap500 let row {
         print row
     }

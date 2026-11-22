@@ -60,6 +60,7 @@ main {
     # --- Records: object_pattern over lista of genus elements ---
 
     let _ puncta ← [Punctum { x = 1, y = 2 }, Punctum { x = 3, y = 4 }]
+
     for from puncta let {x, y} {
         print x + y
     }
@@ -67,6 +68,7 @@ main {
     # --- Labeled tuples: object_pattern binds by label ---
 
     let list<tuple<gx: int, int>> paria ← [tuple<int, int> [50, 60], tuple<int, int> [70, 80]]
+
     for from paria let {gx} {
         print gx
     }
@@ -74,6 +76,7 @@ main {
     # --- Positional tuples: array_pattern over fixed-width rows ---
 
     let list<tuple<int, int>> ordines ← [tuple<int, int> [10, 20], tuple<int, int> [30, 40]]
+
     for from ordines let [a, b] {
         print a + b
     }
@@ -81,13 +84,13 @@ main {
     # --- Rest patterns: first element plus the remaining lista ---
 
     let _ matricula ← [[1, 2, 3], [4, 5, 6]]
+
     for from matricula let [caput, rest cauda] {
         print caput
         print cauda[1]
     }
 
     # --- Holes: `_` skips a slot ---
-
     for from ordines let [_, secundus] {
         print secundus
     }

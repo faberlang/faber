@@ -17,6 +17,7 @@ main {
             print "usage: faber run --device <reference|cpu|metal> rocket-nozzle-flow -- --mode gas <case.json>"
             process.exit_process(2)
         }
+
         gas_mode ← true
         case_path ← args.get(2) coalesce ""
         cursor ← 3
@@ -25,22 +26,27 @@ main {
             print "usage: faber run --device <reference|cpu|metal> rocket-nozzle-flow -- <case.json> [--segment-steps N] [--resume CHECKPOINT.json]"
             process.exit_process(2)
         }
+
         case_path ← args.get(0) coalesce ""
         cursor ← 1
     }
 
     while cursor ≺ args.length() {
         let string option ← args.get(cursor) coalesce ""
+
         if option ≡ "--segment-steps" {
             if cursor + 1 ≥ args.length() or segment_steps ≢ 0 {
                 print "usage: faber run --device <reference|cpu|metal> rocket-nozzle-flow -- <case.json> [--segment-steps N] [--resume CHECKPOINT.json]"
                 process.exit_process(2)
             }
+
             let int parsed_steps ← (args.get(cursor + 1) coalesce "") ↦ int ⊥ 0
+
             if parsed_steps ≤ 0 {
                 print "rocket-nozzle-flow: invalid --segment-steps"
                 process.exit_process(2)
             }
+
             segment_steps ← parsed_steps
             cursor ← cursor + 2
         } elif option ≡ "--resume" {
@@ -48,11 +54,14 @@ main {
                 print "usage: faber run --device <reference|cpu|metal> rocket-nozzle-flow -- <case.json> [--segment-steps N] [--resume CHECKPOINT.json]"
                 process.exit_process(2)
             }
+
             resume_path ← args.get(cursor + 1) coalesce ""
+
             if resume_path ≡ "" {
                 print "rocket-nozzle-flow: empty --resume path"
                 process.exit_process(2)
             }
+
             cursor ← cursor + 2
         } else {
             print "usage: faber run --device <reference|cpu|metal> rocket-nozzle-flow -- <case.json> [--segment-steps N] [--resume CHECKPOINT.json]"
@@ -66,6 +75,7 @@ main {
     }
 
     mut string case_content ← ""
+
     if resume_path ≢ "" {
         do {
             case_content ← fs.read_file<string>(case_path)
@@ -78,6 +88,7 @@ main {
 
     do {
         let case_data.Case input_case ← case_data.load_case(case_path)
+
         if gas_mode {
             run_gas_case(input_case)
         } else {
@@ -94,6 +105,7 @@ fn run_gas_case(case_data.Case input_case) → void ⇥ string {
     if input_case.initial_condition.velocity_m_s[1] ≢ 0.0 {
         throw "Q1D001 radial_velocity_unsupported"
     }
+
     let f64 density ← input_case.initial_condition.pressure_Pa
         / (input_case.model.Rgas_J_kg_K * input_case.initial_condition.temperature_K)
     let gas.PrimitiveState initial ← gas.PrimitiveState {

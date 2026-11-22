@@ -54,12 +54,14 @@ main {
     print xs.at(far) ⊥ 0
     print s.at(1) ⊥ "?"
     print s.at(far) ⊥ "?"
+
     do {
         print xs.at(far)
     }
     catch err {
         print "list at reported"
     }
+
     do {
         print s.at(far)
     }

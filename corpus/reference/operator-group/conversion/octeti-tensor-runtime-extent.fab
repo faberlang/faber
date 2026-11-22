@@ -60,6 +60,7 @@ main {
     print grid[[0, 0]]
     print grid[[1, 2]]
     print dims
+
     do {
         let tensor<f32, [2, size n]> bad ← short_raw ↦ tensor<f32, [2, size n]> via Le
         print bad[[0, 0]]

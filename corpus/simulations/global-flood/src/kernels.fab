@@ -75,7 +75,7 @@
 # package's device analysis (PKG001 nucleum_fragment_effect, no span); move
 # it into this module as it is written.
 
-import from "./params" params
+import from "./params"
 
 # --- Initial state ------------------------------------------------------------------
 
@@ -95,6 +95,7 @@ kernel init_state<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> bed
 # Wave speed of one cell: |q| / h + sqrt(g h) on wet cells, 0 on dry ones.
 kernel speed_of(f64 g, f64 h_dry, f64 h, f64 qx, f64 qy, f64 qz) → f64 {
     if h ≺ h_dry then return 0.0
+
     return (qx * qx + qy * qy + qz * qz).sqrt() / h + (g * h).sqrt()
 }
 
@@ -108,6 +109,7 @@ kernel speed_of(f64 g, f64 h_dry, f64 h, f64 qx, f64 qy, f64 qz) → f64 {
 kernel cell_rate<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> h, tensor<f64, [R, C]> qx, tensor<f64, [R, C]> qy, tensor<f64, [R, C]> qz, tensor<f64, [R, C]> inv_ds, mut tensor<f64, [R, C]> rate) → void {
     let f64 g ← prm[params.PRM_GRAVITY]
     let f64 h_dry ← prm[params.PRM_H_DRY]
+
     for from h at [i, j] thread lane let hv {
         rate[[i, j]] ← speed_of(g, h_dry, hv, qx[[i, j]], qy[[i, j]], qz[[i, j]]) * inv_ds[[i, j]]
     }
@@ -179,15 +181,20 @@ kernel sin_series(f64 y) → f64 {
 kernel sin64(f64 x) → f64 {
     mut f64 s ← 1.0
     mut f64 a ← x.abs()
+
     if a ≻ KIN_PI {
         a ← a - KIN_PI
         s ← -s
     }
+
     if a ≻ KIN_HALF_PI {
         a ← KIN_PI - a
     }
+
     let f64 r ← sin_series(a)
+
     if x ≺ 0.0 then return -r * s
+
     return r * s
 }
 
@@ -199,14 +206,18 @@ kernel cos64(f64 x) → f64 {
 # theta'(t) = k sin^(2p)(pi s / T) on 0 < s < T (A2 flip_rate, f64).
 kernel flip_rate(f64 start, f64 duration, f64 power, f64 k, f64 t) → f64 {
     let f64 s ← t - start
+
     if s ≤ 0.0 or s ≥ duration then return 0.0
+
     return k * sin64(KIN_PI * s / duration).power(2.0 * power)
 }
 
 # theta''(t), the derivative of flip_rate (A2 flip_accel, f64).
 kernel flip_accel(f64 start, f64 duration, f64 power, f64 k, f64 t) → f64 {
     let f64 s ← t - start
+
     if s ≤ 0.0 or s ≥ duration then return 0.0
+
     let f64 x ← KIN_PI * s / duration
     let f64 p ← 2.0 * power
     return k * p * sin64(x).power(p - 1.0) * cos64(x) * KIN_PI / duration
@@ -221,8 +232,11 @@ kernel spin_axis_part(f64 k, f64 ax, f64 ay, f64 az, f64 vx, f64 vy, f64 vz, f64
     let f64 c ← cos64(-theta)
     let f64 s ← sin64(-theta)
     let f64 d ← ax * vx + ay * vy + az * vz
+
     if k ≡ 0.0 then return vx * c + (ay * vz - az * vy) * s + ax * d * (1.0 - c)
+
     if k ≡ 1.0 then return vy * c + (az * vx - ax * vz) * s + ay * d * (1.0 - c)
+
     return vz * c + (ax * vy - ay * vx) * s + az * d * (1.0 - c)
 }
 
@@ -287,6 +301,7 @@ kernel kinematics(tensor<f64, [32]> prm, mut tensor<f64, [32]> clock) → void {
 # minmod limiter (A2).
 kernel minmod(f64 a, f64 b) → f64 {
     if a * b ≤ 0.0 then return 0.0
+
     return a.abs() ≺ b.abs() ✓ a ✗ b
 }
 
@@ -306,12 +321,15 @@ kernel hll_sl(f64 g, f64 h_l, f64 un_l, f64 h_r, f64 un_r) → f64 {
     let f64 c_l ← (g * h_l).sqrt()
     let f64 c_r ← (g * h_r).sqrt()
     mut f64 s ← (un_l - c_l).minimum(un_r - c_r)
+
     if h_l ≤ 0.0 {
         s ← un_r - 2.0 * c_r
     }
+
     if h_r ≤ 0.0 {
         s ← un_l - c_l
     }
+
     return s
 }
 
@@ -319,12 +337,15 @@ kernel hll_sr(f64 g, f64 h_l, f64 un_l, f64 h_r, f64 un_r) → f64 {
     let f64 c_l ← (g * h_l).sqrt()
     let f64 c_r ← (g * h_r).sqrt()
     mut f64 s ← (un_l + c_l).maximum(un_r + c_r)
+
     if h_l ≤ 0.0 {
         s ← un_r + c_r
     }
+
     if h_r ≤ 0.0 {
         s ← un_l + 2.0 * c_l
     }
+
     return s
 }
 
@@ -333,7 +354,9 @@ kernel hll_sr(f64 g, f64 h_l, f64 un_l, f64 h_r, f64 un_r) → f64 {
 # upwind part, or the middle state).
 kernel hll_w(f64 f_l, f64 f_r, f64 u_l, f64 u_r, f64 s_l, f64 s_r) → f64 {
     if s_l ≥ 0.0 then return f_l
+
     if s_r ≤ 0.0 then return f_r
+
     return (f_l * s_r - f_r * s_l + (u_r - u_l) * (s_l * s_r)) / (s_r - s_l)
 }
 
@@ -352,12 +375,14 @@ kernel flux_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
     let f64 n ← prm[params.PRM_N]
     let f64 p ← prm[params.PRM_P]
     let f64 gg ← prm[params.PRM_G]
+
     for from fm at [i, j] thread lane let old {
         let f64 r ← i ↦ f64
         let f64 cf ← j ↦ f64
         let f64 fblk ← r / p - r / p % 1.0
         let f64 lr ← r - fblk * p - gg
         let f64 lc ← cf - gg
+
         if lr ≥ 0.0 and lr ≺ n and lc ≥ 0.0 and lc ≤ n {
             # The four stencil cells of the row: a = (i, j-2), b = (i, j-1)
             # left, c = (i, j) right, d = (i, j+1).
@@ -413,6 +438,7 @@ kernel flux_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
             mut f64 sux_l ← 0.0
             mut f64 suy_l ← 0.0
             mut f64 suz_l ← 0.0
+
             if ha ≻ h_dry and hb ≻ h_dry and hc ≻ h_dry {
                 sh_l ← mc(hb - ha, hc - hb)
                 se_l ← mc(eb - ea, ec - eb)
@@ -420,11 +446,13 @@ kernel flux_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
                 suy_l ← mc(uby - uay, ucy - uby)
                 suz_l ← mc(ubz - uaz, ucz - ubz)
             }
+
             mut f64 sh_r ← 0.0
             mut f64 se_r ← 0.0
             mut f64 sux_r ← 0.0
             mut f64 suy_r ← 0.0
             mut f64 suz_r ← 0.0
+
             if hb ≻ h_dry and hc ≻ h_dry and hd ≻ h_dry {
                 sh_r ← mc(hc - hb, hd - hc)
                 se_r ← mc(ec - eb, ed - ec)
@@ -432,6 +460,7 @@ kernel flux_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
                 suy_r ← mc(ucy - uby, udy - ucy)
                 suz_r ← mc(ucz - ubz, udz - ucz)
             }
+
             let f64 hl ← hb + 0.5 * sh_l
             let f64 zl ← eb + 0.5 * se_l - hl
             let f64 hr ← hc - 0.5 * sh_r
@@ -457,12 +486,15 @@ kernel flux_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
             # caught 19 such seam faces, worst 816 m).
             mut f64 hls ← (hl + zl - zs).maximum(0.0)
             mut f64 hrs ← (hr + zr - zs).maximum(0.0)
+
             if hb ≺ h_dry {
                 hls ← 0.0
             }
+
             if hc ≺ h_dry {
                 hrs ← 0.0
             }
+
             let f64 unl ← ulx * nvx + uly * nvy + ulz * nvz
             let f64 unr ← urx * nvx + ury * nvy + urz * nvz
             # HLL of (mass, 3-D momentum) along the face normal; the pressure
@@ -471,6 +503,7 @@ kernel flux_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
             mut f64 ffx ← 0.0
             mut f64 ffy ← 0.0
             mut f64 ffz ← 0.0
+
             if hls ≻ 0.0 or hrs ≻ 0.0 {
                 let f64 s_l ← hll_sl(g, hls, unl, hrs, unr)
                 let f64 s_r ← hll_sr(g, hls, unl, hrs, unr)
@@ -483,6 +516,7 @@ kernel flux_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
                 ffy ← hll_w(m_l * uly + px_l * nvy, m_r * ury + px_r * nvy, hls * uly, hrs * ury, s_l, s_r)
                 ffz ← hll_w(m_l * ulz + px_l * nvz, m_r * urz + px_r * nvz, hls * ulz, hrs * urz, s_l, s_r)
             }
+
             let f64 open_len ← om * ln
             let f64 wall_len ← ln - open_len
             fm[[i, j]] ← open_len * m
@@ -513,12 +547,14 @@ kernel flux_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
     let f64 n ← prm[params.PRM_N]
     let f64 p ← prm[params.PRM_P]
     let f64 gg ← prm[params.PRM_G]
+
     for from fm at [i, j] thread lane let old {
         let f64 r ← i ↦ f64
         let f64 cf ← j ↦ f64
         let f64 fblk ← r / p - r / p % 1.0
         let f64 lr ← r - fblk * p - gg
         let f64 lc ← cf - gg
+
         if lc ≥ 0.0 and lc ≺ n and lr ≥ 0.0 and lr ≤ n {
             # The four stencil cells of the column: a = (i-2, j), b = (i-1, j)
             # left, c = (i, j) right, d = (i+1, j).
@@ -570,6 +606,7 @@ kernel flux_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
             mut f64 sux_l ← 0.0
             mut f64 suy_l ← 0.0
             mut f64 suz_l ← 0.0
+
             if ha ≻ h_dry and hb ≻ h_dry and hc ≻ h_dry {
                 sh_l ← mc(hb - ha, hc - hb)
                 se_l ← mc(eb - ea, ec - eb)
@@ -577,11 +614,13 @@ kernel flux_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
                 suy_l ← mc(uby - uay, ucy - uby)
                 suz_l ← mc(ubz - uaz, ucz - ubz)
             }
+
             mut f64 sh_r ← 0.0
             mut f64 se_r ← 0.0
             mut f64 sux_r ← 0.0
             mut f64 suy_r ← 0.0
             mut f64 suz_r ← 0.0
+
             if hb ≻ h_dry and hc ≻ h_dry and hd ≻ h_dry {
                 sh_r ← mc(hc - hb, hd - hc)
                 se_r ← mc(ec - eb, ed - ec)
@@ -589,6 +628,7 @@ kernel flux_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
                 suy_r ← mc(ucy - uby, udy - ucy)
                 suz_r ← mc(ucz - ubz, udz - ucz)
             }
+
             let f64 hl ← hb + 0.5 * sh_l
             let f64 zl ← eb + 0.5 * se_l - hl
             let f64 hr ← hc - 0.5 * sh_r
@@ -613,18 +653,22 @@ kernel flux_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
             # caught 19 such seam faces, worst 816 m).
             mut f64 hls ← (hl + zl - zs).maximum(0.0)
             mut f64 hrs ← (hr + zr - zs).maximum(0.0)
+
             if hb ≺ h_dry {
                 hls ← 0.0
             }
+
             if hc ≺ h_dry {
                 hrs ← 0.0
             }
+
             let f64 unl ← ulx * nvx + uly * nvy + ulz * nvz
             let f64 unr ← urx * nvx + ury * nvy + urz * nvz
             mut f64 m ← 0.0
             mut f64 ffx ← 0.0
             mut f64 ffy ← 0.0
             mut f64 ffz ← 0.0
+
             if hls ≻ 0.0 or hrs ≻ 0.0 {
                 let f64 s_l ← hll_sl(g, hls, unl, hrs, unr)
                 let f64 s_r ← hll_sr(g, hls, unl, hrs, unr)
@@ -637,6 +681,7 @@ kernel flux_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
                 ffy ← hll_w(m_l * uly + px_l * nvy, m_r * ury + px_r * nvy, hls * uly, hrs * ury, s_l, s_r)
                 ffz ← hll_w(m_l * ulz + px_l * nvz, m_r * urz + px_r * nvz, hls * ulz, hrs * urz, s_l, s_r)
             }
+
             let f64 open_len ← om * ln
             let f64 wall_len ← ln - open_len
             fm[[i, j]] ← open_len * m
@@ -673,6 +718,7 @@ kernel flux_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, te
 kernel rhs_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, tensor<f64, [R, C]> bed, tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, tensor<i32, [R, C]> fe_col, tensor<i32, [R, C]> nW_col, tensor<i32, [R, C]> nE_col, tensor<i32, [R, C]> mx_row, tensor<i32, [R, C]> mx_col, tensor<i32, [R, C]> mx_code, tensor<f64, [R, C]> xn_x, tensor<f64, [R, C]> xn_y, tensor<f64, [R, C]> xn_z, tensor<f64, [R, C]> x_len, tensor<f64, [R, C]> x_fm, tensor<f64, [R, C]> x_fqx, tensor<f64, [R, C]> x_fqy, tensor<f64, [R, C]> x_fqz, tensor<f64, [R, C]> x_pl, tensor<f64, [R, C]> x_pr, tensor<f64, [R, C]> y_fm, tensor<f64, [R, C]> y_fqx, tensor<f64, [R, C]> y_fqy, tensor<f64, [R, C]> y_fqz, mut tensor<f64, [R, C]> mass, mut tensor<f64, [R, C]> rx, mut tensor<f64, [R, C]> ry, mut tensor<f64, [R, C]> rz) → void {
     let f64 g ← prm[params.PRM_GRAVITY]
     let f64 h_dry ← prm[params.PRM_H_DRY]
+
     for from mass at [i, j] thread lane let old {
         let i32 sr ← src_row[[i, j]]
         let i32 sc ← src_col[[i, j]]
@@ -681,10 +727,12 @@ kernel rhs_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
         let f64 hE ← cur_h[[sr, nE_col[[i, j]]]]
         mut f64 sx ← 0.0
         mut f64 se ← 0.0
+
         if hW ≻ h_dry and h0 ≻ h_dry and hE ≻ h_dry {
             sx ← mc(h0 - hW, hE - h0)
             se ← mc(h0 + bed[[sr, sc]] - (hW + bed[[sr, nW_col[[i, j]]]]), hE + bed[[sr, nE_col[[i, j]]]] - (h0 + bed[[sr, sc]]))
         }
+
         let f64 hfw ← h0 - 0.5 * sx
         let f64 hfe ← h0 + 0.5 * sx
         # The cell's own surface (eta) face values for the source correction.
@@ -699,8 +747,10 @@ kernel rhs_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
         mut f64 fwx ← x_fqx[[sr, sc]]
         mut f64 fwy ← x_fqy[[sr, sc]]
         mut f64 fwz ← x_fqz[[sr, sc]]
+
         if wcode ≢ 0 {
             let f64 s ← wcode ≥ 3 ✓ -1.0 ✗ 1.0
+
             if wcode ≡ 1 or wcode ≡ 3 {
                 fwm ← 0.5 * (fwm + s * x_fm[[wmr, wmc]])
                 fwx ← 0.5 * (fwx + s * x_fqx[[wmr, wmc]])
@@ -714,6 +764,7 @@ kernel rhs_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
                 fwz ← 0.5 * (fwz + s * y_fqz[[wmr, wmc]])
             }
         }
+
         let f64 pw ← x_pr[[sr, sc]]
         let f64 wnx ← xn_x[[sr, sc]]
         let f64 wny ← xn_y[[sr, sc]]
@@ -728,8 +779,10 @@ kernel rhs_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
         mut f64 fex ← x_fqx[[sr, ec]]
         mut f64 fey ← x_fqy[[sr, ec]]
         mut f64 fez ← x_fqz[[sr, ec]]
+
         if ecode ≢ 0 {
             let f64 s ← ecode ≥ 3 ✓ -1.0 ✗ 1.0
+
             if ecode ≡ 1 or ecode ≡ 3 {
                 fem ← 0.5 * (fem + s * x_fm[[emr, emc]])
                 fex ← 0.5 * (fex + s * x_fqx[[emr, emc]])
@@ -743,6 +796,7 @@ kernel rhs_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
                 fez ← 0.5 * (fez + s * y_fqz[[emr, emc]])
             }
         }
+
         let f64 pe ← x_pl[[sr, ec]]
         let f64 enx ← xn_x[[sr, ec]]
         let f64 eny ← xn_y[[sr, ec]]
@@ -771,6 +825,7 @@ kernel rhs_x<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
 kernel rhs_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, tensor<f64, [R, C]> bed, tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, tensor<i32, [R, C]> fn_row, tensor<i32, [R, C]> nS_row, tensor<i32, [R, C]> nN_row, tensor<i32, [R, C]> my_row, tensor<i32, [R, C]> my_col, tensor<i32, [R, C]> my_code, tensor<f64, [R, C]> yn_x, tensor<f64, [R, C]> yn_y, tensor<f64, [R, C]> yn_z, tensor<f64, [R, C]> y_len, tensor<f64, [R, C]> y_fm, tensor<f64, [R, C]> y_fqx, tensor<f64, [R, C]> y_fqy, tensor<f64, [R, C]> y_fqz, tensor<f64, [R, C]> y_pl, tensor<f64, [R, C]> y_pr, tensor<f64, [R, C]> x_fm, tensor<f64, [R, C]> x_fqx, tensor<f64, [R, C]> x_fqy, tensor<f64, [R, C]> x_fqz, mut tensor<f64, [R, C]> mass, mut tensor<f64, [R, C]> rx, mut tensor<f64, [R, C]> ry, mut tensor<f64, [R, C]> rz) → void {
     let f64 g ← prm[params.PRM_GRAVITY]
     let f64 h_dry ← prm[params.PRM_H_DRY]
+
     for from mass at [i, j] thread lane let old {
         let i32 sr ← src_row[[i, j]]
         let i32 sc ← src_col[[i, j]]
@@ -779,10 +834,12 @@ kernel rhs_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
         let f64 hN ← cur_h[[nN_row[[i, j]], sc]]
         mut f64 sy ← 0.0
         mut f64 se ← 0.0
+
         if hS ≻ h_dry and h0 ≻ h_dry and hN ≻ h_dry {
             sy ← mc(h0 - hS, hN - h0)
             se ← mc(h0 + bed[[sr, sc]] - (hS + bed[[nS_row[[i, j]], sc]]), hN + bed[[nN_row[[i, j]], sc]] - (h0 + bed[[sr, sc]]))
         }
+
         let f64 hfs ← h0 - 0.5 * sy
         let f64 hfn ← h0 + 0.5 * sy
         let f64 ets ← h0 + bed[[sr, sc]] - 0.5 * se
@@ -795,8 +852,10 @@ kernel rhs_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
         mut f64 fsx ← y_fqx[[sr, sc]]
         mut f64 fsy ← y_fqy[[sr, sc]]
         mut f64 fsz ← y_fqz[[sr, sc]]
+
         if scode ≢ 0 {
             let f64 s ← scode ≥ 3 ✓ -1.0 ✗ 1.0
+
             if scode ≡ 1 or scode ≡ 3 {
                 fsm ← 0.5 * (fsm + s * x_fm[[smr, smc]])
                 fsx ← 0.5 * (fsx + s * x_fqx[[smr, smc]])
@@ -810,6 +869,7 @@ kernel rhs_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
                 fsz ← 0.5 * (fsz + s * y_fqz[[smr, smc]])
             }
         }
+
         let f64 ps ← y_pr[[sr, sc]]
         let f64 snx ← yn_x[[sr, sc]]
         let f64 sny ← yn_y[[sr, sc]]
@@ -824,8 +884,10 @@ kernel rhs_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
         mut f64 fnx ← y_fqx[[nr, sc]]
         mut f64 fny ← y_fqy[[nr, sc]]
         mut f64 fnz ← y_fqz[[nr, sc]]
+
         if ncode ≢ 0 {
             let f64 s ← ncode ≥ 3 ✓ -1.0 ✗ 1.0
+
             if ncode ≡ 1 or ncode ≡ 3 {
                 fnm ← 0.5 * (fnm + s * x_fm[[nmr, nmc]])
                 fnx ← 0.5 * (fnx + s * x_fqx[[nmr, nmc]])
@@ -839,6 +901,7 @@ kernel rhs_y<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [R, C]> cur_h, t
                 fnz ← 0.5 * (fnz + s * y_fqz[[nmr, nmc]])
             }
         }
+
         let f64 pn ← y_pl[[nr, sc]]
         let f64 nnx ← yn_x[[nr, sc]]
         let f64 nny ← yn_y[[nr, sc]]
@@ -908,6 +971,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
     let f64 rad ← prm[params.PRM_RADIUS]
     let f64 a0 ← weights[0]
     let f64 a1 ← weights[1]
+
     for from out_h at [i, j] thread lane let old {
         # The plain-read cell: the donor block corner, which the setup sets
         # to the lane's own coordinate for interior and corner lanes.
@@ -915,6 +979,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
         let i32 dc0 ← dr_c0[[i, j]]
         let i32 dr1 ← dr_r1[[i, j]]
         let i32 dc1 ← dr_c1[[i, j]]
+
         if kind[[i, j]] ≡ 2 {
             # Corner ghosts copy their input: the stage's cur, or the base
             # when this call is a Strang rotation of it.
@@ -939,12 +1004,14 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
             mut f64 interp ← 0.0
             mut i32 fr ← dr0
             mut i32 fc ← dc0
+
             if kind[[i, j]] ≡ 1 {
                 let f64 hd00 ← rot ≡ 0.0 ✓ cur_h[[dr0, dc0]] ✗ base_h[[dr0, dc0]]
                 let f64 hd01 ← rot ≡ 0.0 ✓ cur_h[[dr0, dc1]] ✗ base_h[[dr0, dc1]]
                 let f64 hd10 ← rot ≡ 0.0 ✓ cur_h[[dr1, dc0]] ✗ base_h[[dr1, dc0]]
                 let f64 hd11 ← rot ≡ 0.0 ✓ cur_h[[dr1, dc1]] ✗ base_h[[dr1, dc1]]
                 interp ← hd00 ≥ h_dry and hd01 ≥ h_dry and hd10 ≥ h_dry and hd11 ≥ h_dry ✓ 1.0 ✗ 0.0
+
                 if hd00 ≺ h_dry {
                     if hd01 ≥ h_dry {
                         fc ← dc1
@@ -962,6 +1029,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                     }
                 }
             }
+
             if interp ≡ 1.0 {
                 let f64 wx ← wtx[[i, j]]
                 let f64 wy ← wty[[i, j]]
@@ -994,6 +1062,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                 mut f64 dqx ← a0 * base_qx[[dr0, dc0]] + a1 * (cur_qx[[dr0, dc0]] + dt * rrx / ca)
                 mut f64 dqy ← a0 * base_qy[[dr0, dc0]] + a1 * (cur_qy[[dr0, dc0]] + dt * rry / ca)
                 mut f64 dqz ← a0 * base_qz[[dr0, dc0]] + a1 * (cur_qz[[dr0, dc0]] + dt * rrz / ca)
+
                 if stage2 ≡ 1.0 and dhn ≥ h_dry {
                     let f64 vmag ← (dqx * dqx + dqy * dqy + dqz * dqz).sqrt() / dhn
                     let f64 sf ← g * manning * manning * vmag / dhn.power(4.0 ÷ 3.0)
@@ -1002,6 +1071,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                     dqy ← dqy * damp
                     dqz ← dqz * damp
                 }
+
                 if rot ≢ 0.0 and dhn ≥ h_dry {
                     let f64 th ← (om_ex * cx + om_ey * cy + om_ez * cz) * dt
                     let f64 cth ← th.cos()
@@ -1013,18 +1083,22 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                     dqy ← dqy * cth - cry * sth
                     dqz ← dqz * cth - crz * sth
                 }
+
                 let f64 dd0 ← dqx * cx + dqy * cy + dqz * cz
                 dqx ← dqx - dd0 * cx
                 dqy ← dqy - dd0 * cy
                 dqz ← dqz - dd0 * cz
+
                 if dhn ≺ 0.0 {
                     dhn ← 0.0
                 }
+
                 if dhn ≺ h_dry {
                     dqx ← 0.0
                     dqy ← 0.0
                     dqz ← 0.0
                 }
+
                 hn ← hn + w00 * dhn
                 qxn ← qxn + w00 * dqx
                 qyn ← qyn + w00 * dqy
@@ -1046,6 +1120,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                 mut f64 dq1x ← a0 * base_qx[[dr0, dc1]] + a1 * (cur_qx[[dr0, dc1]] + dt * rr1x / cb0)
                 mut f64 dq1y ← a0 * base_qy[[dr0, dc1]] + a1 * (cur_qy[[dr0, dc1]] + dt * rr1y / cb0)
                 mut f64 dq1z ← a0 * base_qz[[dr0, dc1]] + a1 * (cur_qz[[dr0, dc1]] + dt * rr1z / cb0)
+
                 if stage2 ≡ 1.0 and dh1 ≥ h_dry {
                     let f64 vmag ← (dq1x * dq1x + dq1y * dq1y + dq1z * dq1z).sqrt() / dh1
                     let f64 sf ← g * manning * manning * vmag / dh1.power(4.0 ÷ 3.0)
@@ -1054,6 +1129,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                     dq1y ← dq1y * damp
                     dq1z ← dq1z * damp
                 }
+
                 if rot ≢ 0.0 and dh1 ≥ h_dry {
                     let f64 th ← (om_ex * kx1 + om_ey * ky1 + om_ez * kz1) * dt
                     let f64 cth ← th.cos()
@@ -1065,18 +1141,22 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                     dq1y ← dq1y * cth - cry * sth
                     dq1z ← dq1z * cth - crz * sth
                 }
+
                 let f64 dd1 ← dq1x * kx1 + dq1y * ky1 + dq1z * kz1
                 dq1x ← dq1x - dd1 * kx1
                 dq1y ← dq1y - dd1 * ky1
                 dq1z ← dq1z - dd1 * kz1
+
                 if dh1 ≺ 0.0 {
                     dh1 ← 0.0
                 }
+
                 if dh1 ≺ h_dry {
                     dq1x ← 0.0
                     dq1y ← 0.0
                     dq1z ← 0.0
                 }
+
                 hn ← hn + w01 * dh1
                 qxn ← qxn + w01 * dq1x
                 qyn ← qyn + w01 * dq1y
@@ -1098,6 +1178,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                 mut f64 dq2x ← a0 * base_qx[[dr1, dc0]] + a1 * (cur_qx[[dr1, dc0]] + dt * rr2x / cb2)
                 mut f64 dq2y ← a0 * base_qy[[dr1, dc0]] + a1 * (cur_qy[[dr1, dc0]] + dt * rr2y / cb2)
                 mut f64 dq2z ← a0 * base_qz[[dr1, dc0]] + a1 * (cur_qz[[dr1, dc0]] + dt * rr2z / cb2)
+
                 if stage2 ≡ 1.0 and dh2 ≥ h_dry {
                     let f64 vmag ← (dq2x * dq2x + dq2y * dq2y + dq2z * dq2z).sqrt() / dh2
                     let f64 sf ← g * manning * manning * vmag / dh2.power(4.0 ÷ 3.0)
@@ -1106,6 +1187,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                     dq2y ← dq2y * damp
                     dq2z ← dq2z * damp
                 }
+
                 if rot ≢ 0.0 and dh2 ≥ h_dry {
                     let f64 th ← (om_ex * kx2 + om_ey * ky2 + om_ez * kz2) * dt
                     let f64 cth ← th.cos()
@@ -1117,18 +1199,22 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                     dq2y ← dq2y * cth - cry * sth
                     dq2z ← dq2z * cth - crz * sth
                 }
+
                 let f64 dd2 ← dq2x * kx2 + dq2y * ky2 + dq2z * kz2
                 dq2x ← dq2x - dd2 * kx2
                 dq2y ← dq2y - dd2 * ky2
                 dq2z ← dq2z - dd2 * kz2
+
                 if dh2 ≺ 0.0 {
                     dh2 ← 0.0
                 }
+
                 if dh2 ≺ h_dry {
                     dq2x ← 0.0
                     dq2y ← 0.0
                     dq2z ← 0.0
                 }
+
                 hn ← hn + w10 * dh2
                 qxn ← qxn + w10 * dq2x
                 qyn ← qyn + w10 * dq2y
@@ -1150,6 +1236,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                 mut f64 dq3x ← a0 * base_qx[[dr1, dc1]] + a1 * (cur_qx[[dr1, dc1]] + dt * rr3x / cb3)
                 mut f64 dq3y ← a0 * base_qy[[dr1, dc1]] + a1 * (cur_qy[[dr1, dc1]] + dt * rr3y / cb3)
                 mut f64 dq3z ← a0 * base_qz[[dr1, dc1]] + a1 * (cur_qz[[dr1, dc1]] + dt * rr3z / cb3)
+
                 if stage2 ≡ 1.0 and dh3 ≥ h_dry {
                     let f64 vmag ← (dq3x * dq3x + dq3y * dq3y + dq3z * dq3z).sqrt() / dh3
                     let f64 sf ← g * manning * manning * vmag / dh3.power(4.0 ÷ 3.0)
@@ -1158,6 +1245,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                     dq3y ← dq3y * damp
                     dq3z ← dq3z * damp
                 }
+
                 if rot ≢ 0.0 and dh3 ≥ h_dry {
                     let f64 th ← (om_ex * kx3 + om_ey * ky3 + om_ez * kz3) * dt
                     let f64 cth ← th.cos()
@@ -1169,18 +1257,22 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                     dq3y ← dq3y * cth - cry * sth
                     dq3z ← dq3z * cth - crz * sth
                 }
+
                 let f64 dd3 ← dq3x * kx3 + dq3y * ky3 + dq3z * kz3
                 dq3x ← dq3x - dd3 * kx3
                 dq3y ← dq3y - dd3 * ky3
                 dq3z ← dq3z - dd3 * kz3
+
                 if dh3 ≺ 0.0 {
                     dh3 ← 0.0
                 }
+
                 if dh3 ≺ h_dry {
                     dq3x ← 0.0
                     dq3y ← 0.0
                     dq3z ← 0.0
                 }
+
                 hn ← hn + w11 * dh3
                 qxn ← qxn + w11 * dq3x
                 qyn ← qyn + w11 * dq3y
@@ -1209,6 +1301,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                 mut f64 qxn ← a0 * base_qx[[fr, fc]] + a1 * (cur_qx[[fr, fc]] + dt * r_x / cell_area)
                 mut f64 qyn ← a0 * base_qy[[fr, fc]] + a1 * (cur_qy[[fr, fc]] + dt * r_y / cell_area)
                 mut f64 qzn ← a0 * base_qz[[fr, fc]] + a1 * (cur_qz[[fr, fc]] + dt * r_z / cell_area)
+
                 # Second stage: Manning friction (A2 finish).
                 if stage2 ≡ 1.0 and hn ≥ h_dry {
                     let f64 vmag ← (qxn * qxn + qyn * qyn + qzn * qzn).sqrt() / hn
@@ -1218,6 +1311,7 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                     qyn ← qyn * damp
                     qzn ← qzn * damp
                 }
+
                 # Strang rotation mode: the exact half turn of the base state,
                 # half the full Coriolis turn 2 (Omega . n) dt, about the cell
                 # centre (Omega at the step end for rot 2, the step start for
@@ -1233,19 +1327,23 @@ kernel combine<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock, t
                     qyn ← qyn * cth - cry * sth
                     qzn ← qzn * cth - crz * sth
                 }
+
                 # Remove the radial part of q, then clip dry cells.
                 let f64 dd ← qxn * cnx + qyn * cny + qzn * cnz
                 qxn ← qxn - dd * cnx
                 qyn ← qyn - dd * cny
                 qzn ← qzn - dd * cnz
+
                 if hn ≺ 0.0 {
                     hn ← 0.0
                 }
+
                 if hn ≺ h_dry {
                     qxn ← 0.0
                     qyn ← 0.0
                     qzn ← 0.0
                 }
+
                 out_h[[i, j]] ← hn
                 out_qx[[i, j]] ← qxn
                 out_qy[[i, j]] ← qyn
@@ -1299,6 +1397,7 @@ kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock,
     let tensor<i32, [R, C]> scy ← src_col.shift([-1, 0]).edge<clamp>()
     let tensor<f64, [R, C]> bsw ← bed_static.shift([0, -1]).edge<clamp>()
     let tensor<f64, [R, C]> bss ← bed_static.shift([-1, 0]).edge<clamp>()
+
     for from bed at [i, j] thread lane let old {
         let i32 sr ← src_row[[i, j]]
         let i32 sc ← src_col[[i, j]]
@@ -1317,6 +1416,7 @@ kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock,
         mut f64 interp ← 0.0
         mut i32 fr ← dr0
         mut i32 fc ← dc0
+
         if kind[[i, j]] ≡ 1 {
             let i32 dr1 ← dr_r1[[i, j]]
             let i32 dc1 ← dr_c1[[i, j]]
@@ -1325,6 +1425,7 @@ kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock,
             let f64 hd10 ← cur_h[[dr1, dc0]]
             let f64 hd11 ← cur_h[[dr1, dc1]]
             interp ← hd00 ≥ h_dry and hd01 ≥ h_dry and hd10 ≥ h_dry and hd11 ≥ h_dry ✓ 1.0 ✗ 0.0
+
             # the fallback copies the FIRST WET donor (all dry -> the
             # corner), the same branch combine's fills take
             if hd00 ≺ h_dry {
@@ -1344,6 +1445,7 @@ kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock,
                 }
             }
         }
+
         if interp ≡ 1.0 {
             let i32 dr1 ← dr_r1[[i, j]]
             let i32 dc1 ← dr_c1[[i, j]]
@@ -1390,6 +1492,7 @@ kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock,
                 bed[[i, j]] ← bed_static[[i, j]] + dh
             }
         }
+
         # The x-face between the west cell and this one.
         let i32 wr ← srx[[i, j]]
         let i32 wc ← scx[[i, j]]
@@ -1407,13 +1510,17 @@ kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock,
         # below a side's bed (channels) keep their relation.
         mut f64 sxl ← sill_static_x[[i, j]] + 0.5 * (dw + dh)
         let f64 bw_s ← bsw[[i, j]]
+
         if sill_static_x[[i, j]] ≥ bw_s {
             sxl ← sxl.maximum(bw_s + dw)
         }
+
         let f64 bc_s ← bed_static[[i, j]]
+
         if sill_static_x[[i, j]] ≥ bc_s {
             sxl ← sxl.maximum(bc_s + dh)
         }
+
         sill_x[[i, j]] ← sxl
         # The y-face between the south cell and this one.
         let i32 nr ← sry[[i, j]]
@@ -1426,12 +1533,15 @@ kernel potential<size R, size C>(tensor<f64, [32]> prm, tensor<f64, [32]> clock,
         let f64 ds ← c2 * (om2 - sod * sod - (i2 - sid * sid))
         mut f64 syl ← sill_static_y[[i, j]] + 0.5 * (ds + dh)
         let f64 bs_s ← bss[[i, j]]
+
         if sill_static_y[[i, j]] ≥ bs_s {
             syl ← syl.maximum(bs_s + ds)
         }
+
         if sill_static_y[[i, j]] ≥ bc_s {
             syl ← syl.maximum(bc_s + dh)
         }
+
         sill_y[[i, j]] ← syl
     }
 }
@@ -1469,6 +1579,7 @@ kernel centre_angle(f64 ax, f64 ay, f64 az, f64 bx, f64 by, f64 bz) → f64 {
 # 1e-9 relative; 0.0 otherwise or off seams.
 kernel seam_pair_ok<size R, size C>(f64 own_axis, f64 r, f64 c, i32 code, i32 mr, i32 mc, f64 own_len, tensor<i32, [R, C]> mx_row, tensor<i32, [R, C]> mx_col, tensor<i32, [R, C]> mx_code, tensor<i32, [R, C]> my_row, tensor<i32, [R, C]> my_col, tensor<i32, [R, C]> my_code, tensor<f64, [R, C]> x_len, tensor<f64, [R, C]> y_len) → f64 {
     if code ≡ 0 then return 0.0
+
     let f64 k ← code ↦ f64
     let f64 axis ← (k - 1.0) % 2.0
     let f64 opposite ← k ≥ 3.0 ✓ 1.0 ✗ 0.0
@@ -1476,6 +1587,7 @@ kernel seam_pair_ok<size R, size C>(f64 own_axis, f64 r, f64 c, i32 code, i32 mr
     mut f64 back_c ← -1.0
     mut f64 back_k ← 0.0
     mut f64 other_len ← 0.0
+
     if axis ≡ 0.0 {
         back_r ← mx_row[[mr, mc]] ↦ f64
         back_c ← mx_col[[mr, mc]] ↦ f64
@@ -1488,8 +1600,11 @@ kernel seam_pair_ok<size R, size C>(f64 own_axis, f64 r, f64 c, i32 code, i32 mr
         back_k ← my_code[[mr, mc]] ↦ f64
         other_len ← y_len[[mr, mc]]
     }
+
     let f64 want_k ← own_axis + 1.0 + 2.0 * opposite
+
     if back_r ≡ r and back_c ≡ c and back_k ≡ want_k and (own_len - other_len).abs() ≤ 0.000000001 * own_len then return 1.0
+
     return 0.0
 }
 
@@ -1506,6 +1621,7 @@ kernel check_tables<size R, size C>(tensor<f64, [32]> prm, tensor<i32, [R, C]> s
         let f64 p ← prm[params.PRM_P]
         let f64 r ← i ↦ f64
         mut f64 g_ok ← 0.0
+
         if kind[[i, j]] ≡ 1 {
             let i32 sr ← src_row[[i, j]]
             let i32 sc ← src_col[[i, j]]
@@ -1513,10 +1629,12 @@ kernel check_tables<size R, size C>(tensor<f64, [32]> prm, tensor<i32, [R, C]> s
             let f64 srf ← sr ↦ f64
             let f64 src_face ← srf / p - srf / p % 1.0
             let f64 d ← centre_angle(nx[[i, j]], ny[[i, j]], nz[[i, j]], nx[[sr, sc]], ny[[sr, sc]], nz[[sr, sc]])
+
             if kind[[sr, sc]] ≡ 0 and area[[sr, sc]] ≻ 0.0 and src_face ≢ own_face and d ≺ 1.5 * prm[params.PRM_DELTA] {
                 g_ok ← 1.0
             }
         }
+
         ghost_ok[[i, j]] ← g_ok
         let f64 cf ← j ↦ f64
         let f64 m_ok ← seam_pair_ok(0.0, r, cf, mx_code[[i, j]], mx_row[[i, j]], mx_col[[i, j]], x_len[[i, j]], mx_row, mx_col, mx_code, my_row, my_col, my_code, x_len, y_len) + seam_pair_ok(1.0, r, cf, my_code[[i, j]], my_row[[i, j]], my_col[[i, j]], y_len[[i, j]], mx_row, mx_col, mx_code, my_row, my_col, my_code, x_len, y_len)

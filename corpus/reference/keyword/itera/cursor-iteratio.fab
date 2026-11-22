@@ -61,18 +61,22 @@ fn grena_futurum(int n) async_generator → int {
 async_main {
     # Direct consumption of cursor yield stream
     print "Sync cursor iteration:"
+
     for from grena(3) let n {
         print "  numerus: §"(n)
     }
 
     # Collect all results from cursor function
     mut list<int> effecta ← []
+
     for from grena(5) let n {
         effecta.append(n * 2)
     }
+
     print "Sync collected:"
     print effecta
     print "Async cursor iteration:"
+
     for from grena_futurum(3) let n {
         print "  async numerus: §"(n)
     }

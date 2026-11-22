@@ -8,7 +8,7 @@ kernel pick_coord<size C>(tensor<f32, [C]> mask, mut tensor<f32, [1]> out) → v
     let f32 big ← 16777216.0
     out[0] ← reduce via min from mask at [y] thread lane let v {
         return v ≡ one ✓ (y ↦ f32) ✗ big
-    } coalesce -1.0
+    } coalesce (-1.0)
 }
 
 main {

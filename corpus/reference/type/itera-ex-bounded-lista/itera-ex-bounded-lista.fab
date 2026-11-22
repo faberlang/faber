@@ -41,8 +41,10 @@ check_only = true
 
 fn sumBounded(list<int, size 8> xs) → int {
     mut int total ← 0
+
     for from xs let x {
         total ← total + x
     }
+
     return total
 }

@@ -11,7 +11,6 @@ related = ["si", "dum", "clausura", "redde", "tacet", "ergo"]
 locale = "en"
 
 +++ faber
-
 # =============================================================================
 # ergo — Introduces a compact statement consequent.
 # =============================================================================
@@ -42,13 +41,16 @@ locale = "en"
 
 fn classis(int x) → string {
     if x ≺ 0 then return "negativus"
+
     if x ≡ 0 then return "nihil"
+
     return "positivus"
 }
 
 # Optional return: nihil when divisor is zero
 fn divide(int a, int b) → int ∪ none {
     if b ≡ 0 then return null
+
     return a / b
 }
 
@@ -66,6 +68,7 @@ fn inveni(list<int> res, int quaesitum) → int ∪ none {
     for from res let item {
         if item ≡ quaesitum then return item
     }
+
     return null
 }
 
@@ -73,6 +76,7 @@ fn habet(map<string, int> map, string clavis) → bool {
     for ref map let k {
         if k ≡ clavis then return true
     }
+
     return false
 }
 

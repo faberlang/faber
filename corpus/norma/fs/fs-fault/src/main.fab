@@ -39,6 +39,7 @@ main {
 
     # (1) A path that does not exist faults NotFound and reports that path.
     let string missing ← fs.join([run, "missing.txt"])
+
     do {
         let string text ← read_text(missing)
         assert false panic "fs-fault: reading a missing path succeeded: §"(text)
@@ -60,6 +61,7 @@ main {
     let string file ← fs.join([run, "file.txt"])
     fs.write_file(file, "fs-fault")
     let string child ← fs.join([file, "child"])
+
     do {
         let string text ← read_text(child)
         assert false panic "fs-fault: reading below a regular file succeeded: §"(text)

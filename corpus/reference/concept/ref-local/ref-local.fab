@@ -16,9 +16,11 @@ class Cell {
 
 fn pick(ref Cell x, ref Cell y, bool first) → int {
     ref Cell cur ← x
+
     if first ≡ false {
         cur ← y
     }
+
     return cur.value
 }
 

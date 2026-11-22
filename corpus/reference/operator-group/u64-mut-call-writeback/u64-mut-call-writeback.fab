@@ -10,7 +10,7 @@ related = ["u64", "mut", "call"]
 locale = "en"
 
 +++ faber
-fn no_op(mut u64 value) {
+fn no_op(mut u64 value) → void {
     value ← value
 }
 

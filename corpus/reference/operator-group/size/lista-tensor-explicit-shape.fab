@@ -10,7 +10,7 @@ related = ["tensor", "size", "generic", "Figura"]
 locale = "en"
 
 +++ faber
-import from "norma:tensor" tensor
+import from "norma:tensor"
 
 # =============================================================================
 # size — explicit sizes in a generic call.

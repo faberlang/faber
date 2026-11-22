@@ -1,10 +1,10 @@
-import from "./mesh" mesh
+import from "./mesh"
 
-import from "./solve" solve
+import from "./solve"
 
-import from "./element" element
+import from "./element"
 
-import from "./quadrature" quadrature
+import from "./quadrature"
 
 class StressField {
     let list<f64> components
@@ -22,12 +22,16 @@ fn append_stress(list<f64> sigma, mut list<f64> components, mut list<f64> equiva
         if not mesh.finite(value) {
             throw "FEA014 nonfinite_stress"
         }
+
         components.append(value)
     }
+
     let f64 vm ← element.von_mises(sigma)
+
     if not mesh.finite(vm) {
         throw "FEA014 nonfinite_von_mises"
     }
+
     equivalent.append(vm)
     return vm
 }
@@ -37,14 +41,17 @@ fn stresses(mesh.Mesh m, list<f64> u) → StressField ⇥ string {
     mut list<f64> components ← []
     mut list<f64> equivalent ← []
     mut f64 maximum ← 0.0
+
     for range 0 ‥ m.connectivity.length() / 8 let cell {
         let list<f64> local ← solve.local_values(m, cell, u)
         let list<f64> sigma ← element.stress(local, m.hx, m.hy, m.hz, p.young, p.poisson)
         let f64 vm ← append_stress(sigma, mut components, mut equivalent)
+
         if vm ≻ maximum {
             maximum ← vm
         }
     }
+
     return StressField { components = components, equivalent = equivalent, maximum = maximum }
 }
 
@@ -54,30 +61,37 @@ fn gauss_stresses(mesh.Mesh m, list<f64> u) → GaussField ⇥ string {
     mut list<f64> components ← empty
     mut list<f64> equivalent ← empty
     mut f64 maximum ← 0.0
+
     for range 0 ‥ m.connectivity.length() / 8 let cell {
         let list<f64> local ← solve.local_values(m, cell, u)
         let int node ← m.connectivity[8 * cell]
         let list<f64> origin ← [m.coordinates[3 * node], m.coordinates[3 * node + 1], m.coordinates[3 * node + 2]]
+
         for range 0 ‥ 8 let point {
             let list<f64> q ← quadrature.natural(point)
             let list<f64> sigma ← element.stress_at(local, m.hx, m.hy, m.hz, p.young, p.poisson, q[0], q[1], q[2])
             let f64 vm ← append_stress(sigma, mut components, mut equivalent)
+
             if vm ≻ maximum {
                 maximum ← vm
             }
+
             for from quadrature.physical_point(origin, m.hx, m.hy, m.hz, point) let coordinate {
                 if not mesh.finite(coordinate) {
                     throw "FEA014 nonfinite_sample_position"
                 }
+
                 positions.append(coordinate)
             }
         }
     }
+
     return GaussField { positions = positions, stress = StressField { components = components, equivalent = equivalent, maximum = maximum } }
 }
 
 fn reactions(mesh.Mesh m, list<f64> internal) → list<f64> {
     mut list<f64> reaction ← [0.0, 0.0, 0.0]
+
     for range 0 ‥ m.fixed.length() let node {
         if m.fixed[node] {
             for range 0 ‥ 3 let axis {
@@ -85,18 +99,21 @@ fn reactions(mesh.Mesh m, list<f64> internal) → list<f64> {
             }
         }
     }
+
     return reaction
 }
 
 fn tip_mean(mesh.Mesh m, list<f64> u) → f64 {
     mut f64 tip_z ← 0.0
     mut int count ← 0
+
     for range 0 ‥ m.fixed.length() let node {
         if node % (m.problem.nx + 1) ≡ m.problem.nx {
             tip_z ← tip_z + u[3 * node + 2]
             count ← count + 1
         }
     }
+
     return tip_z / (count ↦ f64)
 }
 
@@ -108,6 +125,7 @@ fn write_nodes(mesh.Mesh m, list<f64> u) → void {
 
 fn write_cells(StressField field) → void {
     let list<f64> s ← field.components
+
     for range 0 ‥ field.equivalent.length() let cell {
         print "cell,§,§,§,§,§,§,§,§"(cell, s[6 * cell], s[6 * cell + 1], s[6 * cell + 2], s[6 * cell + 3], s[6 * cell + 4], s[6 * cell + 5], field.equivalent[cell])
     }
@@ -117,6 +135,7 @@ fn write_gauss(GaussField samples) → void {
     let StressField field ← samples.stress
     let list<f64> s ← field.components
     let list<f64> x ← samples.positions
+
     for range 0 ‥ field.equivalent.length() let sample {
         print "gauss,§,§,§,§,§,§,§,§,§,§,§,§"(sample / 8, sample % 8, x[3 * sample], x[3 * sample + 1], x[3 * sample + 2], s[6 * sample], s[6 * sample + 1], s[6 * sample + 2], s[6 * sample + 3], s[6 * sample + 4], s[6 * sample + 5], field.equivalent[sample])
     }
@@ -126,20 +145,24 @@ fn write_gauss(GaussField samples) → void {
 fn write(mesh.Mesh m, list<f64> stiffness, solve.Solution solution) → void ⇥ string {
     let mesh.Problem p ← m.problem
     let list<f64> u ← solution.displacement
+
     for range 0 ‥ u.length() let i {
         if not mesh.finite(u[i]) {
             throw "FEA014 nonfinite_displacement"
         }
     }
+
     let list<f64> internal ← solve.apply(m, stiffness, u)
     let list<f64> reaction ← reactions(m, internal)
     let StressField field ← stresses(m, u)
     let GaussField samples ← gauss_stresses(m, u)
     let f64 compliance ← solve.dot(m.force, u)
     let f64 energy ← 0.5 * solve.dot(u, internal)
+
     if not mesh.finite(compliance) or not mesh.finite(energy) {
         throw "FEA014 nonfinite_energy"
     }
+
     print "meta,§,§,§,§,§,§,§,§,§,§,§"(p.nx, p.ny, p.nz, p.lx, p.ly, p.lz, p.young, p.poisson, p.fx, p.fy, p.fz)
     print "solver,§,§"(solution.iterations, solution.relative_residual)
     write_nodes(m, u)

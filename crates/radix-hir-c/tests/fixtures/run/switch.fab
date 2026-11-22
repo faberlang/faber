@@ -29,6 +29,7 @@ fn greet(string lang) → string {
             return "Chaire"
         }
     }
+
     return "Hello"
 }
 
@@ -36,8 +37,10 @@ main {
     print classify(-1), classify(0), classify(7), classify(99)
     print greet("la"), greet("gr"), greet("en")
     mut int n ← 0
+
     while true {
         n ↑
+
         switch n {
             case 2 {
                 print "two"
@@ -50,5 +53,6 @@ main {
             }
         }
     }
+
     print "done"
 }

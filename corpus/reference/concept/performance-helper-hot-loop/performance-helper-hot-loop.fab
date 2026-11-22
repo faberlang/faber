@@ -16,25 +16,31 @@ fn adjust(int value) → int {
 
 fn sum_with_helper(list<int> values) → int {
     mut int total ← 0
+
     for from values let value {
         total ← total + adjust(value)
     }
+
     return total
 }
 
 fn sum_inlined(list<int> values) → int {
     mut int total ← 0
+
     for from values let value {
         total ← total + (value * 3 + 1)
     }
+
     return total
 }
 
 main args args {
     mut list<int> values ← []
+
     for range 0 ‥ 100000 let i {
         values.append(i)
     }
+
     if args.length() ≻ 0 and args[0] ≡ "helper" {
         print sum_with_helper(values)
     }

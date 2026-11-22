@@ -1,4 +1,4 @@
-importa ex "./nativitas" nativitas
+importa ex "./nativitas"
 
 functio imprime(u64 semen, u64 id) → vacuum ⇥ textus {
     sit lista<f64> q ← nativitas.genera(semen, id)
@@ -9,8 +9,10 @@ functio imprime(u64 semen, u64 id) → vacuum ⇥ textus {
 # repeats, gaps and order are preserved, including the full unsigned range.
 functio probat(lista<textus> args) → vacuum ⇥ textus {
     nota "version,seed,id,x,y,z,vx,vy,vz,x_f32,y_f32,z_f32,vx_f32,vy_f32,vz_f32"
+
     si args.longitudo() ≡ 0 {
         sit lista<u64> ids ← [0, 1, 2, 17, 42, 255, 4096, 4294967303]
+
         itera ex ids sit id {
             imprime(7640891576956012809, id)
         }
@@ -19,7 +21,9 @@ functio probat(lista<textus> args) → vacuum ⇥ textus {
         si args.longitudo() ≺ 2 {
             iace "expected seed and at least one ID"
         }
+
         sit u64 semen ← args[0] ↦ u64
+
         itera ab 1 ‥ args.longitudo() sit i {
             sit u64 id ← args[i] ↦ u64
             imprime(semen, id)

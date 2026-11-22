@@ -1,6 +1,6 @@
-importa ex "./nativitas" nativitas
+importa ex "./nativitas"
 
-importa ex "./fluxus" fluxus
+importa ex "./fluxus"
 
 # Unit scales: x=L0*xhat, t=t0*that, v=(L0/t0)*vhat,
 # B=B0*Bhat; t0=m_alpha/(2e*B0). Thus q*B0*t0/m=1.
@@ -45,15 +45,20 @@ incipit argumenta args {
     varia tensor<f32, [magnitudo N]> errores ← tf32[magnitudo N] {}
     varia tensor<f32, [magnitudo N]> tempora ← tf32[magnitudo N] {}
     nota "config,§,§,§,§,§,§,§,§"(args.particulae, args.craticula, delta_t, args.gradus, campus_t, tempus_unitas, velocitas_unitas, velocitas_si / velocitas_unitas)
+
     itera ab 0 ‥ args.particulae sit i {
         sit lista<f64> ortus ← nativitas.genera(SEMEN, (args.initium + i) ↦ u64)
+
         itera ab 0 ‥ 6 sit k {
             sit f64 valor ← k ≺ 3 ✓ ortus[k] ✗ ortus[k] * scala
             initia[[i, k]] ← valor ↦ f32
         }
+
         nota "launch,§,§,§,§,§,§,§"(args.initium + i, initia[[i, 0]], initia[[i, 1]], initia[[i, 2]], initia[[i, 3]], initia[[i, 4]], initia[[i, 5]])
     }
+
     fluxus.integra(dominium, initia, tabula, args.gradus ↦ i32, delta_t, varia muri, varia gradus_ultimi, varia loca_x, varia loca_y, varia loca_z, varia velocitates_x, varia velocitates_y, varia velocitates_z, varia errores, varia tempora)
+
     itera ab 0 ‥ args.particulae sit i {
         nota "particle,§,§,§,§,§,§,§,§,§,§,§"(args.initium + i, muri[[i]], gradus_ultimi[[i]], tempora[[i]], loca_x[[i]], loca_y[[i]], loca_z[[i]], velocitates_x[[i]], velocitates_y[[i]], velocitates_z[[i]], errores[[i]])
     }

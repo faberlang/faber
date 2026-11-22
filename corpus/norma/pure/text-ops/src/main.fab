@@ -5,7 +5,7 @@ locale = "en"
 # Pure-module proof for norma:text (corpus coverage E20).
 # Output must match under `faber run` and a `faber build` Rust binary.
 
-import from "norma:text" text
+import from "norma:text"
 
 main {
     print text.reverse("abc")

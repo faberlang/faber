@@ -3,9 +3,11 @@
 
 nucleum cella(f32 q) → i32 {
     varia i32 i ← 0
+
     dum i ≺ 31 et ((i + 1) ↦ f32) ≤ q {
         i ← i + 1
     }
+
     redde i.maximus(0).minimus(31)
 }
 
@@ -20,11 +22,15 @@ nucleum interpola(tensor<f32, [33, 33, 3]> tabula, i32 ir, i32 iz, i32 pars, f32
 
 nucleum pars_campi(tensor<f32, [33, 33, 3]> tabula, f32 x, f32 y, f32 z, i32 analyticus, i32 pars) → f32 {
     sit f32 radius ← (x * x + y * y).radix()
+
     si analyticus ≡ 1 {
         si pars ≡ 0 ergo redde -0.25 * radius * z
+
         si pars ≡ 1 ergo redde 3.0 / radius
+
         redde 0.125 * (radius * radius - 9.0) + 0.25 * z * z
     }
+
     sit f32 qr ← ((radius - 2.0) * 16.0).maximus(0.0).minimus(32.0)
     sit f32 qz ← ((z + 1.0) * 16.0).maximus(0.0).minimus(32.0)
     sit i32 ir ← cella(qr)
@@ -58,6 +64,7 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
         sit f32 bx0 ← br0 * x / radius0 - bp0 * y / radius0
         sit f32 by0 ← br0 * y / radius0 + bp0 * x / radius0
         sit f32 bm0 ← (bx0 * bx0 + by0 * by0 + bz0 * bz0).radix()
+
         si bm0 ≻ 0.0 {
             sit f32 h0 ← delta_t * bm0 * 0.5
             sit f32 tangent0 ← h0 / ((1.0 + h0 * h0).radix() + 1.0)
@@ -79,6 +86,7 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
         varia f32 drift_max ← 0.0
         varia i32 gradus ← 0
         varia i32 samples ← 0
+
         dum gradus ≤ summa_graduum {
             sit f32 radius ← (x * x + y * y).radix()
             sit f32 br ← pars_campi(tabula, x, y, z, analyticus, 0)
@@ -88,8 +96,10 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
             sit f32 by ← br * y / radius + bp * x / radius
             varia f32 dx ← vx
             varia f32 dy ← vy
+
             si synchronizatus ≡ 1 {
                 sit f32 bm ← (bx * bx + by * by + bz * bz).radix()
+
                 si bm ≻ 0.0 {
                     sit f32 h ← delta_t * bm * 0.5
                     sit f32 tangent ← h / ((1.0 + h * h).radix() + 1.0)
@@ -104,17 +114,22 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
                     dy ← vy + (az * tx - ax * tz) * ss
                 }
             }
+
             sit f32 value ← momentum(x, y, z, dx, dy, fluxus_signum)
+
             si gradus ≡ 0 {
                 initial ← value
             }
             secus {
                 sit f32 drift ← (value - initial).absolutum()
+
                 si drift ≻ drift_max {
                     drift_max ← drift
                 }
             }
+
             samples ← samples + 1
+
             si gradus ≺ summa_graduum {
                 sit f32 tx ← bx * delta_t * 0.5
                 sit f32 ty ← by * delta_t * 0.5
@@ -135,6 +150,7 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
                 gradus ← 5001
             }
         }
+
         maxima[[p]] ← drift_max
         normalizata[[p]] ← drift_max / chi
         numeri_sample[[p]] ← samples ↦ f32
@@ -144,6 +160,7 @@ nucleum integra<magnitudo N>(tensor<f32, [N]> semina, tensor<f32, [N, 6]> initia
 functio campus(varia tensor<f32, [33, 33, 3]> tabula) → vacuum {
     itera ab 0 ‥ 33 sit i {
         sit f64 r ← 2.0 + (i ↦ f64) / 16.0
+
         itera ab 0 ‥ 33 sit j {
             sit f64 z ← -1.0 + (j ↦ f64) / 16.0
             tabula[[i, j, 0]] ← -0.25 * r * z ↦ f32
@@ -186,10 +203,13 @@ functio experimentum(textus nomen, f32 delta_t, i32 summa_graduum, i32 analyticu
     initia[[3, 3]] ← -0.25
     initia[[3, 4]] ← 0.0
     initia[[3, 5]] ← 0.1
+
     itera ab 0 ‥ 4 sit i {
         semina[[i]] ← i ↦ f32
     }
+
     integra(semina, initia, tabula, delta_t, summa_graduum, analyticus, synchronizatus, fluxus_signum, varia maxima, varia normalizata, varia numeri_sample)
+
     itera ab 0 ‥ 4 sit i {
         nota "metric,§,§,§,§,§,§,§,§"(nomen, delta_t, i, maxima[[i]], normalizata[[i]], numeri_sample[[i]], synchronizatus, fluxus_signum)
     }

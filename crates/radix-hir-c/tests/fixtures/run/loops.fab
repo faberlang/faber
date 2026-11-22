@@ -10,9 +10,11 @@ main {
     mut int best ← 0
     mut int best_start ← 0
     mut int start ← 1
+
     while start ≺ 1000 {
         mut int n ← start
         mut int steps ← 0
+
         while n ≢ 1 {
             if n % 2 ≡ 0 {
                 n ← n / 2
@@ -20,14 +22,18 @@ main {
             else {
                 n ← 3 * n + 1
             }
+
             steps ← steps + 1
         }
+
         if steps ≻ best {
             best ← steps
             best_start ← start
         }
+
         start ← start + 1
     }
+
     print best_start, best
 
     # Floor division and remainder take the divisor's sign.
@@ -40,18 +46,23 @@ main {
     # break and continue act on the innermost loop.
     mut int i ← 0
     mut int total ← 0
+
     while true {
         i ← i + 1
+
         if i ≻ 20 {
             break
         }
+
         if i % 3 ≡ 0 or i % 5 ≡ 0 {
             continue
         }
+
         if i ≥ 2 and not (i ≡ 7) {
             total ← total + i
         }
     }
+
     print total
 
     # An unstored intermediate has no width: 2^63 prints exactly.

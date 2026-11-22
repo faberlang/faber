@@ -4,9 +4,9 @@ locale = "en"
 +++ faber
 # fs leaf probe routes: kind predicates plus byte_length/mode/stat metadata.
 # Predicates on a missing path return false; metadata probes run on a real file.
-import from "norma:fs" fs
+import from "norma:fs"
 
-import from "norma:process" process
+import from "norma:process"
 
 main {
     let string dir ← fs.temp_dir()

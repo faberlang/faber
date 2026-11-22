@@ -46,6 +46,7 @@ fn risky(int n) → int ⇥ string {
     if n ≺ 0 {
         throw "negative input"
     }
+
     return n + 1
 }
 

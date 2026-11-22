@@ -14,11 +14,11 @@
 # reference/golden/summary.csv), `== time` (seconds, not part of the comparison).
 # The kernel is f32 (f64 is a refused kernel value, GAPS.md); the host holds the
 # search state in f64 as the host port does.
-import from "norma:time" time
+import from "norma:time"
 
-import from "./data" data
+import from "./data"
 
-import from "./sweep_kernel" kernel
+import from "./sweep_kernel" let kernel
 
 const float PI = 3.141592653589793
 
@@ -95,10 +95,12 @@ fn tables(mut tensor<f32, [2, 16]> prm, mut tensor<f32, [10, 8]> ph, mut tensor<
     aircraft_row(data.quad(), 0, mut prm)
     aircraft_row(data.octo(), 1, mut prm)
     phase_table(m, mut ph)
+
     for range 0 ‥ 8 let k {
         ocv_soc[[k]] ← data.OCV_SOC[k] ↦ f32
         ocv_volts[[k]] ← data.OCV_VOLTS[k] ↦ f32
     }
+
     env[[0]] ← m.site_alt_m ↦ f32
     env[[1]] ← m.temp_c ↦ f32
     env[[2]] ← m.start_soc ↦ f32
@@ -111,11 +113,13 @@ fn tables(mut tensor<f32, [2, 16]> prm, mut tensor<f32, [10, 8]> ph, mut tensor<
 
 fn fmt(float ∪ none x) → string {
     if x ≡ null then return "none"
+
     return num(x coalesce 0.0)
 }
 
 fn aircraft_name(int a) → string {
     if a ≡ 0 then return "quad"
+
     return "octo"
 }
 
@@ -127,11 +131,13 @@ fn probe(list<int> ac, list<float> pay, list<float> dist, tensor<f32, [2, 16]> p
     mut tensor<f32, [size N]> t_pay ← tf32[size N] {}
     mut tensor<f32, [size N]> t_dist ← tf32[size N] {}
     mut tensor<i32, [size N]> t_ac ← ti32[size N] {}
+
     for range 0 ‥ n let i {
         t_pay[[i]] ← pay[i] ↦ f32
         t_dist[[i]] ← dist[i] ↦ f32
         t_ac[[i]] ← ac[i] ↦ i32 ⊥ 0
     }
+
     mut tensor<i32, [size N]> o_ok ← ti32[size N] {}
     mut tensor<i32, [size N]> o_en ← ti32[size N] {}
     mut tensor<i32, [size N]> o_ef ← ti32[size N] {}
@@ -141,9 +147,11 @@ fn probe(list<int> ac, list<float> pay, list<float> dist, tensor<f32, [2, 16]> p
     mut tensor<f32, [size N]> o_mf ← tf32[size N] {}
     kernel.fly_scenarios(t_pay, t_dist, t_ac, prm, ph, ocv_soc, ocv_volts, env, mut o_ok, mut o_en, mut o_ef, mut o_tk, mut o_cu, mut o_so, mut o_mf)
     mut list<int> flags ← []
+
     for range 0 ‥ n let i {
         flags.append(o_ok[[i]] ↦ int)
     }
+
     return flags
 }
 
@@ -158,6 +166,7 @@ fn bisect(tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> oc
     mut list<float> lo ← []
     mut list<float> hi ← []
     mut list<float> res ← []
+
     for range 0 ‥ 2 let a {
         for from SUMMARY_DISTANCES_M let d {
             t_ac.append(a)
@@ -167,6 +176,7 @@ fn bisect(tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> oc
             hi.append(data.PAYLOAD_CAP_KG)
             res.append(data.PAYLOAD_RES_KG)
         }
+
         for from SUMMARY_PAYLOADS_KG let p {
             t_ac.append(a)
             t_pay.append(false)
@@ -176,11 +186,13 @@ fn bisect(tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> oc
             res.append(data.RANGE_RES_M)
         }
     }
+
     let int n ← t_ac.length()
     # Round 0: the lower bound and the upper bound of every search.
     mut list<int> a0 ← []
     mut list<float> p0 ← []
     mut list<float> d0 ← []
+
     for range 0 ‥ 2 let side {
         for range 0 ‥ n let t {
             let float x ← side ≡ 0 ✓ lo[t] ✗ hi[t]
@@ -189,26 +201,32 @@ fn bisect(tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> oc
             d0.append(t_pay[t] ✓ fixed[t] ✗ x)
         }
     }
+
     let list<int> f0 ← probe(a0, p0, d0, prm, ph, ocv_soc, ocv_volts, env)
     mut bool searching ← true
+
     while searching {
         mut list<float> mids ← []
         mut list<int> pa ← []
         mut list<float> pp ← []
         mut list<float> pd ← []
         mut bool any ← false
+
         for range 0 ‥ n let t {
             let float mid ← 0.5 * (lo[t] + hi[t])
             mids.append(mid)
             pa.append(t_ac[t])
             pp.append(t_pay[t] ✓ mid ✗ fixed[t])
             pd.append(t_pay[t] ✓ fixed[t] ✗ mid)
+
             if hi[t] - lo[t] ≻ res[t] {
                 any ← true
             }
         }
+
         if any {
             let list<int> fl ← probe(pa, pp, pd, prm, ph, ocv_soc, ocv_volts, env)
+
             for range 0 ‥ n let t {
                 if hi[t] - lo[t] ≻ res[t] {
                     if fl[t] ≡ 1 {
@@ -224,7 +242,9 @@ fn bisect(tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> oc
             searching ← false
         }
     }
+
     mut list<float ∪ none> out ← []
+
     for range 0 ‥ n let t {
         if f0[t] ≡ 0 {
             out.append(null)
@@ -233,15 +253,18 @@ fn bisect(tensor<f32, [2, 16]> prm, tensor<f32, [10, 8]> ph, tensor<f32, [8]> oc
             out.append(f0[n + t] ≡ 1 ✓ hi[t] ✗ lo[t])
         }
     }
+
     return out
 }
 
 fn print_summary(list<float ∪ none> answers) → void {
     print "search,aircraft,payload_kg,distance_m,result"
+
     for range 0 ‥ 2 let a {
         for range 0 ‥ 3 let k {
             print "max_payload," + aircraft_name(a) + ",," + num(SUMMARY_DISTANCES_M[k]) + "," + fmt(answers[a * 6 + k])
         }
+
         for range 0 ‥ 3 let k {
             print "max_range," + aircraft_name(a) + "," + num(SUMMARY_PAYLOADS_KG[k]) + ",," + fmt(answers[a * 6 + 3 + k])
         }
@@ -265,21 +288,23 @@ main args args {
         let int breps ← args.reps ≺ 1 ✓ 1 ✗ args.reps
         mut list<float ∪ none> answers ← []
         mut list<string> btimes ← []
+
         for range 0 ‥ breps let r {
             let int t0 ← time.monotonic()
             answers ← bisect(prm, ph, ocv_soc, ocv_volts, env)
             let int t1 ← time.monotonic()
             btimes.append("bisect," + "§"(r) + "," + num(((t1 - t0) ↦ float) / 1.0e9))
         }
+
         print "== summary"
         print_summary(answers)
         print "== time"
+
         for from btimes let line {
             print line
         }
     }
     else {
-
         # The grid: for each aircraft, the payload grid at each distance, then the
         # range grid at each payload (the order of sweep_torch.grid_scenarios).
         let size N ← 972
@@ -288,6 +313,7 @@ main args args {
         mut tensor<i32, [size N]> acx ← ti32[size N] {}
         mut list<int> task ← []
         mut int n ← 0
+
         for range 0 ‥ 2 let a {
             for range 0 ‥ 3 let di {
                 for range 0 ‥ 33 let k {
@@ -298,6 +324,7 @@ main args args {
                     n ← n + 1
                 }
             }
+
             for range 0 ‥ 3 let pi {
                 for range 0 ‥ 129 let k {
                     pay[[n]] ← SUMMARY_PAYLOADS_KG[pi] ↦ f32
@@ -308,6 +335,7 @@ main args args {
                 }
             }
         }
+
         mut tensor<i32, [size N]> o_ok ← ti32[size N] {}
         mut tensor<i32, [size N]> o_en ← ti32[size N] {}
         mut tensor<i32, [size N]> o_ef ← ti32[size N] {}
@@ -317,6 +345,7 @@ main args args {
         mut tensor<f32, [size N]> o_mf ← tf32[size N] {}
         mut list<string> times ← []
         let int reps ← args.reps ≺ 1 ✓ 1 ✗ args.reps
+
         for range 0 ‥ reps let r {
             let int t0 ← time.monotonic()
             kernel.fly_scenarios(pay, dist, acx, prm, ph, ocv_soc, ocv_volts, env, mut o_ok, mut o_en, mut o_ef, mut o_tk, mut o_cu, mut o_so, mut o_mf)
@@ -328,23 +357,29 @@ main args args {
         print "== scenarios"
         print "scenario,aircraft,payload_kg,distance_m,ok,err_nom,err_fail,takeoff_margin,max_current,final_soc,min_margin_fail"
         mut list<float ∪ none> best ← []
+
         for range 0 ‥ 12 let t {
             best.append(null)
         }
+
         for range 0 ‥ N let i {
             print "§,§,§,§,§,§,§,"(i, aircraft_name(acx[[i]] ↦ int), num32(pay[[i]]), num32(dist[[i]]), o_ok[[i]], o_en[[i]], o_ef[[i]]) + num32(o_tk[[i]]) + "," + num32(o_cu[[i]]) + "," + num32(o_so[[i]]) + "," + num32(o_mf[[i]])
+
             if o_ok[[i]] ≡ 1 {
                 let int t ← task[i]
                 let float x ← t % 6 ≺ 3 ✓ (pay[[i]] ↦ float) ✗ (dist[[i]] ↦ float)
                 let float cur ← best[t] coalesce (-1.0)
+
                 if x ≻ cur {
                     best[t] ← x
                 }
             }
         }
+
         print "== summary"
         print_summary(best)
         print "== time"
+
         for from times let line {
             print line
         }

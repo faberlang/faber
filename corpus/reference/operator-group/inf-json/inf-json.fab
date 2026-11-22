@@ -36,7 +36,7 @@ locale = "en"
 # EXPECTED OUTPUT:
 #   inf-json.expected — one result per print.
 
-import from "norma:json" json
+import from "norma:json"
 
 # A field of a parsed object, as a plain valor.
 fn pick(map<string, value> members, string key) → value {
@@ -56,9 +56,11 @@ main {
 
     # 2. A thousand digits survive parse, extraction and stringify.
     mut string digits ← "9"
+
     for range 1 ‥ 1000 let i {
         digits ← digits + "7"
     }
+
     let string payload ← «{"n":§}»(digits)
     let json parsed ← json.parse(payload)
     let value parsed_root ← parsed ↦ value

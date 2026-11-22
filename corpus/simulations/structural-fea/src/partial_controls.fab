@@ -1,17 +1,18 @@
-import from "./device_prepare" prepare
+import from "./device_prepare" let prepare
 
-import from "./element" element
+import from "./element"
 
-import from "./mesh" mesh
+import from "./mesh"
 
-import from "./partial_kernels" partial
+import from "./partial_kernels" let partial
 
-import from "./partial_prepare" partial_prepare
+import from "./partial_prepare"
 
-import from "./solve" solve
+import from "./solve"
 
 fn assert_partial(string label, int index, f64 actual, f64 expected) → void ⇥ string {
     let f64 tolerance ← 1e-5 + 1e-5 * expected.abs()
+
     if (actual - expected).abs() ≻ tolerance {
         throw "partial control §0 mismatch at §1: got §2, expected §3"(label, index, actual, expected)
     }
@@ -37,10 +38,13 @@ fn run_controls() → void ⇥ string {
     mut tensor<f32, [size padded]> actual ← prepare.zero_values(padded) ↦ tensor<f32, [size padded]>
     partial.partial_action(u, gradients, stress, problem.nx, problem.ny, problem.nz, physical ↦ i32, cells, material[3], 0, mut actual)
     mut list<f64> displacement64 ← []
+
     for range 0 ‥ physical let dof {
         displacement64.append(((dof * 7 % 37 - 18) ↦ f64) / 37.0)
     }
+
     let list<f64> expected ← solve.apply(model, stiffness64, displacement64)
+
     for range 0 ‥ physical let dof {
         assert_partial("factored action red-first", dof, actual[dof] ↦ f64, expected[dof])
     }

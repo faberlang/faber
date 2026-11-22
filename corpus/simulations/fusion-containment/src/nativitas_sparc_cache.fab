@@ -1,9 +1,10 @@
-importa ex "norma:fs" charta
+importa ex "norma:fs" sit charta
 
-importa ex "./nativitas_sparc" nativitas_sparc
+importa ex "./nativitas_sparc"
 
 functio appende_u32_le(varia lista<b8> bytes, u32 valor) → vacuum {
     sit u64 wide ← valor ↦ u64
+
     itera ab 0 ‥ 4 sit i {
         bytes.appende(((wide ⇒ 8 * i) % 256 ↦ u8) ↦ b8)
     }
@@ -17,24 +18,30 @@ incipit argumenta args {
     sit textus output_path ← args[3]
     adfirma first_id ≥ 0 et count ≥ 1 et count ≤ 2000000
     varia lista<textus> lines ← vacua
+
     fac {
         lines ← charta.read_lines(contour_path)
     }
     cape err {
         lines ← vacua
     }
+
     adfirma lines.longitudo() ≡ 354
     varia lista<f64> raw_lcfs ← vacua
+
     itera ab 0 ‥ lines.longitudo() sit index {
         raw_lcfs.appende(lines[index] ↦ f64)
     }
+
     sit nativitas_sparc.Regio regio ← nativitas_sparc.praepara(raw_lcfs)
     sit u64 seed ← 7640891576956012809
     varia lista<b8> cache ← vacua
     varia u64 checksum ← 0
+
     itera ab 0 ‥ count sit offset {
         sit numerus global_id ← first_id + offset
         sit lista<f64> birth ← nativitas_sparc.genera(seed, global_id, regio)
+
         itera ab 0 ‥ 6 sit component {
             sit f32 rounded ← birth[component] ↦ f32
             sit u32 word ← (rounded ↦ b32) ↦ u32
@@ -42,8 +49,10 @@ incipit argumenta args {
             checksum ← checksum + (word ↦ u64)
         }
     }
+
     adfirma cache.longitudo() ≡ count * 24
     varia bivalens written ← falsum
+
     fac {
         charta.write_bytes(output_path, cache)
         written ← verum
@@ -51,6 +60,7 @@ incipit argumenta args {
     cape err {
         written ← falsum
     }
+
     adfirma written
     nota "launch-cache-v1,§,§,§,§,§"(seed, first_id, count, cache.longitudo(), checksum)
 }

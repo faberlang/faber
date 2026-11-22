@@ -6,7 +6,7 @@ locale = "en"
 # Collect two items through the contract's `sink`, read them back in order,
 # then mutate the returned list: `to_list` handed out a copy, not the buffer.
 
-import from "norma:sink" sink
+import from "norma:sink"
 
 main {
     let sink.Collector collected ← sink.Collector { received = [] }

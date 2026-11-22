@@ -39,10 +39,13 @@ main {
     stock["apple"] ← 5
     stock["fig"] ← 1
     mut list<string> rows ← empty
+
     for from stock at [name] let count {
         rows.append("§=§"(name, count))
     }
+
     rows.sort()
+
     for from rows let row {
         print row
     }

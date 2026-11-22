@@ -92,6 +92,7 @@ kernel entry(tf32[32] a, mut tensor<f32, [8]> out) → void {
     out[3] ← t_argmax(a) ↦ f32
     out[4] ← t_argmin(a) ↦ f32
     out[5] ← t_count(a) ↦ f32
+
     if t_any(a) and t_all(a) {
         out[6] ← 1.0
     }

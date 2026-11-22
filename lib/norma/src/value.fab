@@ -73,7 +73,9 @@ fn is_instant(value v) → bool {
 @ private
 fn map_lookup(value v, string key) → value {
     if v is none then return null
+
     if v not is map<string, value> then return null
+
     let map<string, value> tab ↤ v ⊥ empty
     let value got ← tab.get(key)
     return got
@@ -89,7 +91,9 @@ fn get(value v, string key) → value {
 @ public
 fn get_index(value v, int index) → value {
     if v is none then return null
+
     if v not is list<value> then return null
+
     let list<value> items ↤ v ⊥ empty
     let value got ← items.get(index)
     return got
@@ -101,10 +105,13 @@ fn get_index(value v, int index) → value {
 fn find(value v, string path) → value {
     let list<string> parts ← path.split(".")
     mut value current ← v
+
     for from parts let pars {
         current ← find_part(current, pars)
+
         if current is none then return null
     }
+
     return current
 }
 
@@ -113,11 +120,13 @@ fn find(value v, string path) → value {
 @ public
 fn find_part(value current, string part) → value {
     if current is none then return null
+
     if current is map<string, value> {
         let map<string, value> tab ↤ current ⊥ empty
         let value got ← tab.get(part)
         return got
     }
+
     if current is list<value> {
         do {
             let int idx ↤ part
@@ -127,6 +136,7 @@ fn find_part(value current, string part) → value {
             return null
         }
     }
+
     return null
 }
 
@@ -138,12 +148,15 @@ fn find_part(value current, string part) → value {
 @ public
 fn require_string(value v, string key) → string ⇥ string {
     let value child ← map_lookup(v, key)
+
     if child is none {
         throw "missing key: §"(key)
     }
+
     if child not is string {
         throw "key not textus: §"(key)
     }
+
     return child ↦ string
 }
 
@@ -154,5 +167,6 @@ fn require_strings(value v, list<string> keys) → void ⇥ string {
     for from keys let key {
         let string _ ← require_string(v, key)
     }
+
     return
 }

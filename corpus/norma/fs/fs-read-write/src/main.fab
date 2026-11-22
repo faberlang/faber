@@ -12,9 +12,9 @@ locale = "en"
 # returning. The byte-write round trip runs last so a pinned byte-route gap on
 # one target cannot hide the rest of the file.
 
-import from "norma:fs" fs
+import from "norma:fs"
 
-import from "norma:process" process
+import from "norma:process"
 
 main {
     let string dir ← fs.temp_dir()

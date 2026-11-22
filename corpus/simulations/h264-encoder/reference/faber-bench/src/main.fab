@@ -15,12 +15,14 @@ main args args {
     if args.length() ≢ 4 {
         panic "usage: h264-encoder-bench width height frames qp"
     }
+
     let int width ← args[0] ↦ int
     let int height ← args[1] ↦ int
     let int frames ← args[2] ↦ int
     let int qp ← args[3] ↦ int
 
     mut list<b8> clip ← empty
+
     for range 0 ‥ frames let frame {
         clipgen.make_frame(mut clip, width, height, frame, 20261030)
     }
@@ -32,15 +34,18 @@ main args args {
     mut int stream_sum ← 0
     mut int stream_weighted ← 0
     mut int index ← 0
+
     for from result.stream let value {
         let int byte ← (value ↦ u8) ↦ int
         stream_sum ← stream_sum + byte
         stream_weighted ← stream_weighted + index * byte
         index ← index + 1
     }
+
     mut int recon_sum ← 0
     mut int recon_weighted ← 0
     index ← 0
+
     for from result.reconstruction let value {
         let int byte ← (value ↦ u8) ↦ int
         recon_sum ← recon_sum + byte

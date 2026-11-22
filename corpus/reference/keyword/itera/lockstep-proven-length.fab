@@ -15,30 +15,38 @@ check_only = false
 +++ faber
 fn kept(list<f64> xs, list<bool> keep) → int ⇥ string {
     require xs.length() ≡ keep.length() throw "lengths differ"
+
     mut int n ← 0
+
     for from xs and keep let x and k {
         if k {
             n ← n + 1
         }
     }
+
     return n
 }
 
 fn guarded_by_reject(list<int> xs, list<int> ys) → int ⇥ string {
     reject xs.length() ≢ ys.length() throw "lengths differ"
+
     mut int total ← 0
+
     for from xs and ys let x and y {
         total ← total + x - y
     }
+
     return total
 }
 
 fn adjacent_pairs(list<int> xs) → int {
     let int n ← xs.length()
     mut int total ← 0
+
     for from xs[0 ‥ n - 1] and xs[1 ‥ n] let left and right {
         total ← total + left + right
     }
+
     return total
 }
 
@@ -49,12 +57,14 @@ main {
     catch err {
         print err
     }
+
     do {
         print guarded_by_reject([1, 4], [1, 2])
     }
     catch err {
         print err
     }
+
     print adjacent_pairs([1, 4, 6])
 }
 

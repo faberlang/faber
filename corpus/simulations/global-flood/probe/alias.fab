@@ -23,12 +23,15 @@ main {
     let size R ← 2
     let size C ← 2
     mut list<f64> al ← []
+
     for range 0 ‥ 4 let q {
         al.append(1.0)
     }
+
     let tensor<f64, [size R, size C]> u ← al ↦ tensor<f64, [size R, size C]>
     mut tensor<f64, [size R, size C]> t ← tensor<f64, [size R, size C]> {}
     mut tensor<f64, [size R, size C]> o ← tensor<f64, [size R, size C]> {}
+
     do device {
         fillit(mut t)
         twice(t, t, u, mut o)
@@ -36,5 +39,6 @@ main {
     catch err {
         print "alias,fail"
     }
+
     print o.flatten()[0]
 }

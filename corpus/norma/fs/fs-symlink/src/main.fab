@@ -3,9 +3,9 @@ locale = "en"
 
 +++ faber
 # fs symlink routes: create_link, read_link, and read_link_async.
-import from "norma:fs" fs
+import from "norma:fs"
 
-import from "norma:process" process
+import from "norma:process"
 
 async_main {
     let string dir ← fs.join([fs.temp_dir(), "norma-fs-symlink-§"(process.pid())])

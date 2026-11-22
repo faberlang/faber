@@ -13,7 +13,9 @@ main {
     mut float acc ← 10.0
     acc.add(5.0)
     mut list<float> xs ← [1.0, 2.0]
+
     xs[bump(0)].add(5.0)
+
     print chained
     print neg
     print acc

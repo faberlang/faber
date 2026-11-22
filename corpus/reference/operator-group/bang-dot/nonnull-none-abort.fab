@@ -38,6 +38,7 @@ class Persona {
 
 fn find(bool present) → Persona ∪ none {
     if present then return Persona { nomen = "Marcus" }
+
     return null
 }
 

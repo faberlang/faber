@@ -8,18 +8,23 @@ locale = "en"
 main {
     let list<string> labels ← ["one", "two", "three"]
     let list<int> values ← [1, 2, 3]
+
     for from labels and values let label and value {
         print label
         print value
     }
+
     let list<int> left ← [10, 20, 30]
     let list<int> right ← [1, 2, 3]
+
     for from left and right let a and b {
         print a - b
     }
+
     let list<int> bases ← [100, 200]
     let list<int> keys ← [1, 2]
     let list<int> payloads ← [10, 20]
+
     for from bases and keys and payloads at [slot] let base and key and payload {
         let int total ← slot + base + key + payload
         print total

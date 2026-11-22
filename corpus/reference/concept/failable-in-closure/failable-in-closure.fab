@@ -38,6 +38,7 @@ fn risky(int n) → int ⇥ string {
     if n ≻ 5 {
         throw "too big"
     }
+
     return n
 }
 
@@ -56,6 +57,7 @@ fn plain(int n) → int ⇥ string {
 fn handled(int n) → int ⇥ string {
     let (int) → int h ← int x → int ∴ do {
         mut int verdict ← -1
+
         do {
             print "in §"(risky(x))
             verdict ← 1
@@ -63,6 +65,7 @@ fn handled(int n) → int ⇥ string {
         catch err {
             verdict ← -1
         }
+
         return verdict
     }
     return h(n)
@@ -72,6 +75,7 @@ fn handled(int n) → int ⇥ string {
 fn handled_free(int n) → int {
     let (int) → int h ← int x → int ∴ do {
         mut int verdict ← -1
+
         do {
             print "in §"(risky(x))
             verdict ← 1
@@ -79,6 +83,7 @@ fn handled_free(int n) → int {
         catch err {
             verdict ← -1
         }
+
         return verdict
     }
     return h(n)
@@ -92,6 +97,7 @@ main {
     catch err {
         print "caught: §"(err)
     }
+
     do {
         print handled(2)
         print handled(9)
@@ -99,6 +105,7 @@ main {
     catch err {
         print "caught: §"(err)
     }
+
     print handled_free(3)
     print handled_free(9)
 }

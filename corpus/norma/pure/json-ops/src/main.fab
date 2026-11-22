@@ -7,15 +7,15 @@ locale = "en"
 # stringify), the solve and serialize modules it delegates to, and each lexer
 # classifier. Output must match under `faber run` and a `faber build` Rust binary.
 
-import from "norma:json" json_codec
+import from "norma:json" let json_codec
 
-import from "norma:json/lexer" lexer
+import from "norma:json/lexer"
 
-import from "norma:json/serialize" encoder
+import from "norma:json/serialize" let encoder
 
-import from "norma:json/solve" parser
+import from "norma:json/solve" let parser
 
-import from "norma:value" value
+import from "norma:value"
 
 main {
     # Lexer classifiers.

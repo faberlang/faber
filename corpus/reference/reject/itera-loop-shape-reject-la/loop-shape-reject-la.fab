@@ -19,6 +19,7 @@ check_only = true
 # store is the unchecked "developer knows best" form.
 incipit {
     varia lista<numerus> xs ← [1, 2, 3]
+
     itera ex xs sit x {
         xs.appende(x)
     }

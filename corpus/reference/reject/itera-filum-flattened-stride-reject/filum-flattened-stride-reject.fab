@@ -21,10 +21,12 @@ stderr_contains = "independence: write_not_own_coordinate"
 main {
     mut tensor<i32, [3]> lanes ← empty
     mut tensor<i32, [12]> scratch ← empty
+
     for from lanes at [k] thread lane let value {
         let i32 pitch ← 2
         let i32 base ← k * pitch
         let i32 hi ← 4
+
         for range 0‥hi let j {
             scratch[[base + j]] ← value
         }

@@ -34,6 +34,7 @@ locale = "en"
 
 fn normal(int code) → vector<f32, size 3> ∪ none {
     if code ≡ 1 then return [-1.0, 0.0, 0.5] ↦ vector<f32, size 3>
+
     return null
 }
 

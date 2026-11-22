@@ -31,25 +31,32 @@ locale = "en"
 
 main {
     let string verbum ← "roma"
+
     for from verbum let c {
         print c ↦ string
     }
+
     mut int vocales ← 0
+
     for from verbum let c {
         if c ≡ 'o' {
             vocales ← vocales + 1
         }
+
         if c ≡ 'a' {
             vocales ← vocales + 1
         }
     }
+
     print vocales
     let string salutatio ← "Grüße👍"
     mut int litterae ← 0
+
     for from salutatio let c {
         print c
         litterae ← litterae + 1
     }
+
     print litterae
 }
 

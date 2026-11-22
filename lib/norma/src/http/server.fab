@@ -22,19 +22,19 @@
 # (pure complete body) or respond_chunk (provider applies the same framing
 # incrementally so in-language memory stays one frame).
 
-import from "norma:http/headers" headers
+import from "norma:http/headers"
 # Alias cannot be `request`: a field type `request.Request` makes that
 # prefix a non-namespace (SEM005/SEM002). Same alias must be used in the
 # facade so PKG001 does not fire.
-import from "norma:http/request" httpreq
+import from "norma:http/request" let httpreq
 
-import from "norma:http/response" response
+import from "norma:http/response"
 
-import from "norma:http/chunked" chunked
+import from "norma:http/chunked"
 
-import from "norma:http/sse" sse
+import from "norma:http/sse"
 
-import from "norma:fault" fault
+import from "norma:fault"
 
 # A bare leaf `call ↦ T` failure crosses as the record (`valor`); this
 # same-file row converts it through the boundary row in `norma:fault`, so
@@ -198,7 +198,9 @@ fn keep_alive(headers.Headers headers) → bool {
 @ public
 fn keep_alive_version(string version, headers.Headers headers) → bool {
     if has_connection_token(headers, "close") then return false
+
     if is_http10(version) then return has_connection_token(headers, "keep-alive")
+
     return true
 }
 
@@ -225,10 +227,13 @@ fn open(Incoming incoming, int status, headers.Headers headers) → Stream ⇥ f
 @ public
 fn open_sse(Incoming incoming) → Stream ⇥ fault.IoFault {
     mut headers.Headers head ← headers.empty()
+
     if head.append("Content-Type", "text/event-stream") {
     }
+
     if head.append("Cache-Control", "no-cache") {
     }
+
     return open(incoming, 200, head)
 }
 
@@ -269,65 +274,85 @@ fn is_http10(string version) → bool {
 
 fn has_connection_token(headers.Headers headers, string want) → bool {
     let string folded ← ascii_lower(want)
+
     for from headers.entries let entry {
         if ascii_lower(entry.name) ≡ "connection" {
             if line_has_token(entry.value, folded) then return true
         }
     }
+
     return false
 }
 
 fn line_has_token(string line, string folded_want) → bool {
     mut int i ← 0
     let int n ← line.length()
+
     while i ≺ n {
         while i ≺ n {
             let string c ← line.slice(i, i + 1) ⊥ ""
+
             if c ≢ " " and c ≢ "\t" and c ≢ "," {
                 break
             }
+
             i ← i + 1
         }
+
         if i ≥ n then return false
+
         mut int j ← i
+
         while j ≺ n {
             let string c ← line.slice(j, j + 1) ⊥ ""
+
             if c ≡ " " or c ≡ "\t" or c ≡ "," {
                 break
             }
+
             j ← j + 1
         }
+
         if ascii_lower(line.slice(i, j) ⊥ "") ≡ folded_want then return true
+
         i ← j
     }
+
     return false
 }
 
 fn headers_carrier(headers.Headers headers) → list<value> {
     mut list<value> out ← []
+
     for from headers.entries let entry {
         mut map<string, value> row ← empty
         row.put("name", entry.name ↦ value)
         row.put("value", entry.value ↦ value)
         out.append(row ↦ value)
     }
+
     return out
 }
 
 fn headers_from_carrier(value raw) → headers.Headers {
     mut headers.Headers out ← headers.empty()
+
     if raw not is list<value> then return out
+
     do {
         let list<value> items ↤ raw
+
         for from items let item {
             if item is map<string, value> {
                 let map<string, value> row ↤ item
                 let string name ↤ row["name"]
                 let string header_value ↤ row["value"]
+
                 if out.append(name, header_value) {
                 }
             }
         }
+
         return out
     }
     catch err {
@@ -339,18 +364,22 @@ fn headers_from_carrier(value raw) → headers.Headers {
 # codegen gap (H6 gate); text bodies still decode. list<b8> stays empty.
 fn body_text(value raw) → string {
     if raw is none then return ""
+
     # Guarded by the `is` test, so the default never applies.
     if raw is string then return raw ↦ string ⊥ ""
+
     return ""
 }
 
 fn ascii_lower(string s) → string {
     mut string out ← ""
     mut int i ← 0
+
     while i ≺ s.length() {
         out ← out + lower_char(s.slice(i, i + 1) ⊥ "")
         i ← i + 1
     }
+
     return out
 }
 
@@ -358,10 +387,13 @@ fn lower_char(string c) → string {
     let string upper ← "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     let string lower ← "abcdefghijklmnopqrstuvwxyz"
     mut int i ← 0
+
     while i ≺ 26 {
         if (upper.slice(i, i + 1) ⊥ "") ≡ c then return lower.slice(i, i + 1) ⊥ ""
+
         i ← i + 1
     }
+
     return c
 }
 

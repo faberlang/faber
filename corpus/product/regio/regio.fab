@@ -9,7 +9,7 @@ category = "package"
 # `module geometry`, so the import binds `geometry`. A file without a
 # `module` declaration keeps today's default: the last path segment.
 
-import from "./planum" geometry
+import from "./planum" let geometry
 
 main {
     print geometry.area(3, 4)

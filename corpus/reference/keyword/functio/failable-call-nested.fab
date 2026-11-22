@@ -42,6 +42,7 @@ fn risky(int n) → int ⇥ string {
     if n ≻ 5 {
         throw "too big"
     }
+
     return n
 }
 

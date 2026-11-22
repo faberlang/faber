@@ -11,7 +11,7 @@ locale = "en"
 # `construct<size [2, 2]>`).
 # Output must match under `faber run` and a `faber build` Rust binary.
 
-import from "norma:tensor" tensor
+import from "norma:tensor"
 
 main {
     let tensor<int, [2, 2]> grid ← [[1, 2], [3, 4]] ↦ tensor<int, [2, 2]>

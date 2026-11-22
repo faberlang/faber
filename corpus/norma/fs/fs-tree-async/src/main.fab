@@ -3,9 +3,9 @@ locale = "en"
 
 +++ faber
 # fs leaf async tree routes: the async twin of every fs-tree route.
-import from "norma:fs" fs
+import from "norma:fs"
 
-import from "norma:process" process
+import from "norma:process"
 
 async_main {
     let string root ← fs.join([fs.temp_dir(), "fs-tree-async-§"(process.pid())])

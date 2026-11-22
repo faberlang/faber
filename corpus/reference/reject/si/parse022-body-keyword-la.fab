@@ -17,5 +17,6 @@ check_only = true
 +++ faber
 incipit {
     sit numerus a ← 1
+
     si a == 1 { nota a }
 }

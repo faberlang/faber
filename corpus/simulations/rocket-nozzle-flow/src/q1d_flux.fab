@@ -32,6 +32,7 @@ kernel flux_component<size F>(tensor<f32, [F]> rho_left, tensor<f32, [F]> moment
         mut f32 state_right ← density_r
         mut f32 physical_flux_left ← momentum_l
         mut f32 physical_flux_right ← momentum_r
+
         if component ≡ 1 {
             state_left ← momentum_l
             state_right ← momentum_r

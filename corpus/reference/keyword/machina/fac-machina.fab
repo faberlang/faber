@@ -49,9 +49,11 @@ nucleum bump(tensor<f32, [4]> dom, varia tensor<f32, [4]> t, i32 step) → vacuu
 incipit {
     varia tensor<f32, [4]> t ← tf32[4] {}
     sit tensor<f32, [4]> z ← tf32[4] {}
+
     fac machina {
         itera ab 0 ‥ 8 sit k {
             bump(z, varia t, k ↦ i32)
+
             si k % 2 ≡ 0 {
                 bump(z, varia t, 1)
             }

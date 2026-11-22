@@ -12,7 +12,7 @@
 # - Line and warning/debug output includes a newline.
 # - Partial output does not include a newline.
 
-import from "norma:fault" fault
+import from "norma:fault"
 
 # Boundary row: the leaf's `{kind, path}` crossing record becomes the
 # declared IoFault; the reporting bodies stay canonical `call` one-liners.
@@ -33,6 +33,7 @@ fn io_fault(value raw) → fault.IoFault {
 @ public
 fn read_bytes(int byte_length) → list<b8> ∪ none {
     if byte_length ≻ 0 and input_ended() then return null
+
     return call 'consolum:hauri' (byte_length) ↦ list<b8>
 }
 
@@ -40,6 +41,7 @@ fn read_bytes(int byte_length) → list<b8> ∪ none {
 @ public
 fn read_bytes_async(int byte_length) → list<b8> ∪ none {
     if byte_length ≻ 0 and input_ended() then return null
+
     return call 'consolum:hauriet' (byte_length) ↦ list<b8>
 }
 
@@ -52,6 +54,7 @@ fn read_bytes_async(int byte_length) → list<b8> ∪ none {
 @ public
 fn read_line() → string ∪ none {
     if input_ended() then return null
+
     return call 'consolum:lege' ↦ string
 }
 
@@ -59,6 +62,7 @@ fn read_line() → string ∪ none {
 @ public
 fn read_line_async() → string ∪ none {
     if input_ended() then return null
+
     return call 'consolum:leget' ↦ string
 }
 

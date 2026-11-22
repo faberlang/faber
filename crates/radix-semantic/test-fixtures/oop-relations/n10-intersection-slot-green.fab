@@ -13,7 +13,6 @@ interface Seekable {
 type Reversible = Readable ∩ Seekable
 
 class Doc implements Readable, Seekable {
-
     fn read() → string {
         return "r"
     }

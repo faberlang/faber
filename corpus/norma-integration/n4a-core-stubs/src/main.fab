@@ -1,14 +1,14 @@
 # N4a: text, encoding, toml, and hmac on both runtimes.
 
-import from "norma:text" text
+import from "norma:text"
 
-import from "norma:encoding" encoding
+import from "norma:encoding"
 
-import from "norma:toml" toml
+import from "norma:toml"
 
-import from "norma:value" value
+import from "norma:value"
 
-import from "norma:crypto" crypto
+import from "norma:crypto"
 
 main {
     let list<string> parts ← text.split_n("a=b=c", "=", 2)

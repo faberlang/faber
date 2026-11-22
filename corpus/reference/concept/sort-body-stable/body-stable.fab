@@ -16,6 +16,7 @@ genus Person {
 
 functio names(lista<Person> ps) → textus {
     varia textus out ← ""
+
     itera ex ps sit p {
         si out ≡ "" {
             out ← p.name
@@ -24,6 +25,7 @@ functio names(lista<Person> ps) → textus {
             out ← out + " " + p.name
         }
     }
+
     redde out
 }
 

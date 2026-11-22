@@ -50,12 +50,14 @@ locale = "en"
 
 fn scale(bool compact, int base) → int {
     let int factor
+
     if compact {
         factor ← 10
     }
     else {
         factor ← 100
     }
+
     return base * factor
 }
 

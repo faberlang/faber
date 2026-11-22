@@ -58,6 +58,7 @@ main {
         print widened_expression
         print widened_assignment
     }
+
     print dynamic_sum
     print inferred
     print explicit

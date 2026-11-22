@@ -4,7 +4,7 @@ locale = "en"
 +++ faber
 # norma:random wrapper routes: seed, random_float and uuid. Only properties
 # that hold for every draw are asserted (range, shape, seeded replay).
-import from "norma:random" random
+import from "norma:random"
 
 main {
     random.seed(11)

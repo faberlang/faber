@@ -13,20 +13,24 @@ locale = "en"
 fn lane_sum(vf32[4] v) → f32 {
     mut f32 total ← 0.0
     mut int j ← 0
+
     while j ≺ 4 {
         total ← total + v[j]
         j ← j + 1
     }
+
     return total
 }
 
 fn scale(vf32[4] v, f32 s) → vf32[4] {
     mut vf32[4] out ← v
     mut int j ← 0
+
     while j ≺ 4 {
         out[j] ← v[j] * s
         j ← j + 1
     }
+
     return out
 }
 

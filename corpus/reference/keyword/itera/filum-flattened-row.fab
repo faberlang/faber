@@ -17,6 +17,7 @@ fn fill_rows(mut tensor<i32, [12]> scratch, tensor<i32, [3]> lanes) → void {
         let i32 base ← k * 4
         let i64 lo ← 1
         let i64 hi ← 4
+
         for range lo ‥ hi let j {
             scratch[[base + j]] ← value
         }

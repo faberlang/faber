@@ -46,6 +46,7 @@ fn divide(int a, int b) → int ⇥ string {
     if b ≡ 0 {
         throw "division by zero"
     }
+
     return a / b
 }
 

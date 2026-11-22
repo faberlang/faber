@@ -39,6 +39,7 @@ locale = "en"
 
 fn saluta(string nomen, string titulus optional) → string {
     if titulus is none then return "Salve, §!"(nomen)
+
     return "Salve, § §!"(titulus, nomen)
 }
 
@@ -51,6 +52,7 @@ fn metire(string fons, ref int altitudo optional) → int {
         # de = shared borrow of fons
         return fons.length()
     }
+
     return altitudo
 }
 

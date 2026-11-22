@@ -45,6 +45,7 @@ main {
     for range 0 ‥ 4 let i {
         print i
     }
+
     for from [10, 20, 30] let x {
         print x * 2
     }

@@ -2,7 +2,7 @@
 # Avoid `norma:http/server` here: it pulls `chunked.encode`, whose Rust
 # emit currently returns `&Vec<u8>` from a `Vec<u8>` function.
 
-import from "norma:http/client" client
+import from "norma:http/client"
 
 main {
     let int handle ↤ call 'http:listen' ([0 ↦ value])

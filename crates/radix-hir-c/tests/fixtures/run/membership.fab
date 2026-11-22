@@ -7,12 +7,15 @@ locale = "en"
 main {
     let string condicio ← "agens"
     let int aetas ← 21
+
     if condicio ∈ ["pendens", "agens", "pausa"] {
         print "condicio valida"
     }
+
     if aetas ∈ [18, 21, 65] {
         print "aetas insignis"
     }
+
     if "absens" ∉ ["pendens", "agens"] {
         print "absens abest"
     }

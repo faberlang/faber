@@ -7,7 +7,7 @@ locale = "en"
 # (ruling Q-NM2) and are deliberately not asserted here.
 # Output must match under `faber run` and a `faber build` Rust binary.
 
-import from "norma:csv" csv
+import from "norma:csv"
 
 main {
     let list<list<string>> rows ← csv.parse("a,b,c\n1,2,3")

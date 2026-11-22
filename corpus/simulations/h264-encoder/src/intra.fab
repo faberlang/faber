@@ -4,11 +4,11 @@
 # This module is deliberately free of the native conversation seam so the
 # runner route can load and execute it.
 
-import from "./bits" bits
+import from "./bits"
 
-import from "./cavlc" cavlc
+import from "./cavlc"
 
-import from "./transform" transform
+import from "./transform"
 
 @ public
 fn append_u8_list(mut list<b8> out, list<b8> values) → void {
@@ -88,49 +88,65 @@ fn put_recon(mut list<b8> recon, int index, int value) → void {
 fn dc_predict(list<b8> recon, int width, int x, int y, int local_x, int local_y) → int {
     let bool have_left ← local_x ≻ 0
     let bool have_top ← local_y ≻ 0
+
     if have_left and have_top {
         mut int left ← 0
         mut int top ← 0
+
         for range 0 ‥ 4 let k {
             left ← left + ((recon[(y + k) * width + x - 1] ↦ u8) ↦ int)
             top ← top + ((recon[(y - 1) * width + x + k] ↦ u8) ↦ int)
         }
+
         return left + top + 4 ⇒ 3
     }
+
     if have_left {
         mut int left ← 0
+
         for range 0 ‥ 4 let k {
             left ← left + ((recon[(y + k) * width + x - 1] ↦ u8) ↦ int)
         }
+
         return left + 2 ⇒ 2
     }
+
     if have_top {
         mut int top ← 0
+
         for range 0 ‥ 4 let k {
             top ← top + ((recon[(y - 1) * width + x + k] ↦ u8) ↦ int)
         }
+
         return top + 2 ⇒ 2
     }
+
     return 128
 }
 
 fn block_n_c(list<int> counts, int bx, int by) → int {
     let bool left ← bx ≻ 0
     let bool top ← by ≻ 0
+
     if left and top then return (counts[by / 4 * 4 + bx / 4 - 1] + counts[(by / 4 - 1) * 4 + bx / 4] + 1) / 2
+
     if left then return counts[by / 4 * 4 + bx / 4 - 1]
+
     if top then return counts[(by / 4 - 1) * 4 + bx / 4]
+
     return 0
 }
 
 fn encode_luma_block(mut bits.Bits out, list<b8> src, mut list<b8> recon, int width, int bx, int by, int qp, mut list<int> counts) → void {
     let int pred ← dc_predict(recon, width, bx, by, bx % 16, by % 16)
     mut list<int> residual ← empty
+
     for range 0 ‥ 4 let y {
         for range 0 ‥ 4 let x {
             residual.append(((src[(by + y) * width + bx + x] ↦ u8) ↦ int) - pred)
         }
     }
+
     let list<int> transformed ← transform.forward4(residual)
     let list<int> quantized ← transform.quantize4(transformed, qp)
     let list<int> scan ← transform.zigzag4(quantized)
@@ -141,6 +157,7 @@ fn encode_luma_block(mut bits.Bits out, list<b8> src, mut list<b8> recon, int wi
     counts[local_y / 4 * 4 + local_x / 4] ← result.total_coeff
     let list<int> dequantized ← transform.dequantize4(quantized, qp)
     let list<int> restored ← transform.inverse4(dequantized)
+
     for range 0 ‥ 4 let y {
         for range 0 ‥ 4 let x {
             put_recon(mut recon, (by + y) * width + bx + x, pred + restored[y * 4 + x])
@@ -156,9 +173,11 @@ fn write_i4_mb(mut bits.Bits out, list<b8> src, mut list<b8> recon, int width, i
     let int u_base ← y_size
     let int v_base ← y_size + c_size
     bits.bits_put_ue(mut out, 0)
+
     for range 0 ‥ 16 let i {
         bits.bits_put_bit(mut out, 1)
     }
+
     bits.bits_put_ue(mut out, 0)
     # Intra CBP 47 = all luma groups plus chroma DC and AC (Table 9-2,
     # intra 4:2:0, codeNum=0).
@@ -167,23 +186,28 @@ fn write_i4_mb(mut bits.Bits out, list<b8> src, mut list<b8> recon, int width, i
     mut list<int> counts ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     let list<int> bx_order ← [0, 4, 0, 4, 8, 12, 8, 12, 0, 4, 0, 4, 8, 12, 8, 12]
     let list<int> by_order ← [0, 0, 4, 4, 0, 0, 4, 4, 8, 8, 12, 12, 8, 8, 12, 12]
+
     for range 0 ‥ 16 let block {
         encode_luma_block(mut out, src, mut recon, width, mb_x * 16 + bx_order[block], mb_y * 16 + by_order[block], qp, mut counts)
     }
+
     # Chroma residual syntax order: both planes' DC blocks, then each plane's
     # four AC blocks (H.264 residual(), 4:2:0). The intra prediction here is
     # the constant 128 plane, so each residual sample is src - 128. One
     # macroblock is one slice, so every chroma AC block's nC is zero.
     mut list<list<int>> dc_by_plane ← empty
     mut list<list<list<int>>> scans_by_plane ← empty
+
     for range 0 ‥ 2 let plane {
         let int base ← plane ≡ 0 ✓ u_base ✗ v_base
         mut list<int> sums ← empty
         mut list<list<int>> scans ← empty
+
         for range 0 ‥ 2 let by {
             for range 0 ‥ 2 let bx {
                 mut list<int> residual ← empty
                 mut int sum ← 0
+
                 for range 0 ‥ 4 let dy {
                     for range 0 ‥ 4 let dx {
                         let int p ← base + (mb_y * 8 + by * 4 + dy) * c_width + mb_x * 8 + bx * 4 + dx
@@ -192,30 +216,37 @@ fn write_i4_mb(mut bits.Bits out, list<b8> src, mut list<b8> recon, int width, i
                         sum ← sum + value
                     }
                 }
+
                 sums.append(sum)
                 let list<int> scan ← transform.zigzag4(transform.quantize4(transform.forward4(residual), transform.chroma_qp(qp)))
                 mut list<int> ac ← empty
+
                 for range 1 ‥ 16 let i {
                     ac.append(scan[i])
                 }
+
                 scans.append(ac)
             }
         }
+
         let list<int> levels ← transform.chroma_dc_quant(sums, qp)
         cavlc.cavlc_write(mut out, levels, -1, 4)
         dc_by_plane.append(transform.chroma_dc_inverse(levels, qp))
         scans_by_plane.append(scans)
     }
+
     for range 0 ‥ 2 let plane {
         let int base ← plane ≡ 0 ✓ u_base ✗ v_base
         let list<int> dc ← dc_by_plane[plane]
         let list<list<int>> scans ← scans_by_plane[plane]
+
         for range 0 ‥ 4 let block {
             let int bx ← block % 2
             let int by ← block / 2
             mut list<int> dequantized ← transform.dequantize4(transform.ac_scatter(scans[block]), transform.chroma_qp(qp))
             dequantized[0] ← dc[block]
             let list<int> pixels ← transform.inverse4(dequantized)
+
             for range 0 ‥ 4 let y {
                 for range 0 ‥ 4 let x {
                     let int p ← base + (mb_y * 8 + by * 4 + y) * c_width + mb_x * 8 + bx * 4 + x
@@ -223,6 +254,7 @@ fn write_i4_mb(mut bits.Bits out, list<b8> src, mut list<b8> recon, int width, i
                 }
             }
         }
+
         # The 2x2 chroma AC array's own neighbours carry the nC context:
         # block 0 has none, block 1 reads block 0 (left), block 2 reads
         # block 0 (top), block 3 averages blocks 1 and 2.
@@ -254,8 +286,10 @@ fn slice(int width, int height, int frame_num, int mb_index, int mb_x, int mb_y,
 @ public
 fn neutral_block() → list<b8> {
     mut list<b8> out ← empty
+
     for range 0 ‥ 384 let i {
         out.append(128)
     }
+
     return out
 }

@@ -49,9 +49,11 @@ main {
     print g(0)
     print g(5)
     print g(50)
+
     if true {
         print "t"
     }
+
     if false {
         print "f"
     }

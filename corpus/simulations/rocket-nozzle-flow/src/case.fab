@@ -1,8 +1,8 @@
 # Public typed representation of canonical rocket nozzle cases.
 
-import from "norma:fs" fs
+import from "norma:fs"
 
-import from "norma:json" codec
+import from "norma:json" let codec
 
 @ public
 class CaseModel {
@@ -145,6 +145,7 @@ fn as_map(value raw, string path) → map<string, value> ⇥ string {
     if raw not is map<string, value> {
         throw "CASE001 wrong_type: " + path + " must be an object"
     }
+
     return raw ↦ map<string, value> ⊥ empty
 }
 
@@ -152,21 +153,25 @@ fn contains_string(list<string> items, string target) → bool {
     for from items let item {
         if item ≡ target then return true
     }
+
     return false
 }
 
 fn check_keys(map<string, value> fields, list<string> allowed, string path) → void ⇥ string {
     let list<string> actual ← fields.keys()
+
     for from actual let key {
         if not contains_string(allowed, key) {
             throw "CASE001 unknown_property: " + path + "." + key
         }
     }
+
     for from allowed let key {
         if not fields.has(key) {
             throw "CASE001 missing_field: " + path + "." + key
         }
     }
+
     return
 }
 
@@ -174,23 +179,29 @@ fn required(map<string, value> fields, string key, string path) → value ⇥ st
     if not fields.has(key) {
         throw "CASE001 missing_field: " + path + "." + key
     }
+
     return fields.get(key)
 }
 
 fn text_field(map<string, value> fields, string key, string path) → string ⇥ string {
     let value raw ← required(fields, key, path)
+
     if raw not is string {
         throw "CASE001 wrong_type: " + path + "." + key + " must be a string"
     }
+
     return raw ↦ string ⊥ ""
 }
 
 fn integer_field(map<string, value> fields, string key, string path) → int ⇥ string {
     let value raw ← required(fields, key, path)
+
     if raw is int then return raw ↦ int ⊥ 0
+
     if raw is inf {
         throw "CASE001 number_out_of_range: " + path + "." + key
     }
+
     throw "CASE001 wrong_type: " + path + "." + key + " must be an integer"
 }
 
@@ -203,21 +214,28 @@ fn finite_float(float number) → bool {
 fn numeric_value(value raw, string path) → float ⇥ string {
     if raw is int {
         let float integer_as_float ← raw ↦ float ⊥ 0.0
+
         if not finite_float(integer_as_float) {
             throw "CASE001 non_finite_number: " + path
         }
+
         return integer_as_float
     }
+
     if raw is float {
         let float number ← raw ↦ float ⊥ 0.0
+
         if not finite_float(number) {
             throw "CASE001 non_finite_number: " + path
         }
+
         return number
     }
+
     if raw is inf {
         throw "CASE001 number_out_of_range: " + path
     }
+
     throw "CASE001 wrong_type: " + path + " must be a number"
 }
 
@@ -229,6 +247,7 @@ fn require_equal(string actual, string expected, string path) → void ⇥ strin
     if actual ≢ expected {
         throw "CASE001 invalid_value: " + path
     }
+
     return
 }
 
@@ -236,6 +255,7 @@ fn require_positive(float number, string issue, string path) → void ⇥ string
     if number ≤ 0.0 {
         throw "CASE001 " + issue + ": " + path
     }
+
     return
 }
 
@@ -245,9 +265,11 @@ fn parse_model(value raw) → CaseModel ⇥ string {
     let string flow_model ← text_field(fields, "flow_model", "model")
     require_equal(flow_model, "axisymmetric_euler_no_swirl", "model.flow_model")
     let float gamma ← number_field(fields, "gamma", "model")
+
     if gamma ≺ 1.1 or gamma ≻ 1.67 {
         throw "CASE001 gamma_out_of_range"
     }
+
     let float gas_constant ← number_field(fields, "Rgas_J_kg_K", "model")
     require_positive(gas_constant, "nonpositive_gas_constant", "model.Rgas_J_kg_K")
     let float p0 ← number_field(fields, "stagnation_pressure_Pa", "model")
@@ -259,9 +281,11 @@ fn parse_model(value raw) → CaseModel ⇥ string {
     let float ta ← number_field(fields, "ambient_temperature_K", "model")
     require_positive(ta, "nonpositive_ambient_temperature", "model.ambient_temperature_K")
     let float pressure_ratio ← pa / p0
+
     if pressure_ratio ≺ 1e-3 or pressure_ratio ≥ 1.0 {
         throw "CASE001 ambient_ratio_out_of_range"
     }
+
     return CaseModel { flow_model = flow_model, gamma = gamma, Rgas_J_kg_K = gas_constant, stagnation_pressure_Pa = p0, stagnation_temperature_K = t0, ambient_pressure_Pa = pa, ambient_temperature_K = ta }
 }
 
@@ -269,17 +293,21 @@ fn parse_contour(value raw) → Contour ⇥ string {
     let map<string, value> fields ← as_map(raw, "contour")
     check_keys(fields, ["family", "interpolation", "nodes", "throat_node_index", "exit_area_ratio"], "contour")
     let string family ← text_field(fields, "family", "contour")
+
     if family ≢ "rounded_cone" and family ≢ "cubic_hermite_bell" {
         throw "CASE001 unsupported_contour_family"
     }
+
     let string interpolation ← text_field(fields, "interpolation", "contour")
     require_equal(interpolation, "cubic_hermite", "contour.interpolation")
     let value raw_nodes ← required(fields, "nodes", "contour")
     let int throat_index ← integer_field(fields, "throat_node_index", "contour")
     let float declared_area_ratio ← number_field(fields, "exit_area_ratio", "contour")
+
     if declared_area_ratio ≺ 1.0 or declared_area_ratio ≻ 20.0 {
         throw "CASE001 exit_area_ratio_out_of_range"
     }
+
     let list<ContourNode> nodes ← parse_contour_nodes(raw_nodes)
     validate_contour_shape(nodes, throat_index, declared_area_ratio)
     return Contour { family = family, interpolation = interpolation, nodes = nodes, throat_node_index = throat_index, exit_area_ratio = declared_area_ratio }
@@ -289,13 +317,17 @@ fn parse_contour_nodes(value raw_nodes) → list<ContourNode> ⇥ string {
     if raw_nodes not is list<value> {
         throw "CASE001 wrong_type: contour.nodes must be an array"
     }
+
     let list<value> node_values ← raw_nodes ↦ list<value> ⊥ empty
+
     if node_values.length() ≺ 3 {
         throw "CASE001 contour_too_few_nodes"
     }
+
     mut list<ContourNode> nodes ← empty
     mut int node_index ← 0
     mut float previous_x ← 0.0
+
     for from node_values let raw_node {
         let map<string, value> node ← as_map(raw_node, "contour.nodes")
         check_keys(node, ["x_m", "radius_m", "dr_dx"], "contour.nodes")
@@ -303,13 +335,16 @@ fn parse_contour_nodes(value raw_nodes) → list<ContourNode> ⇥ string {
         let float radius ← number_field(node, "radius_m", "contour.nodes")
         let float slope ← number_field(node, "dr_dx", "contour.nodes")
         require_positive(radius, "nonpositive_contour_radius", "contour.nodes.radius_m")
+
         if node_index ≻ 0 and x ≤ previous_x {
             throw "CASE001 contour_x_not_strictly_increasing"
         }
+
         nodes.append(ContourNode { x_m = x, radius_m = radius, dr_dx = slope })
         previous_x ← x
         node_index ← node_index + 1
     }
+
     return nodes
 }
 
@@ -317,8 +352,10 @@ fn validate_contour_shape(list<ContourNode> nodes, int throat_index, float decla
     mut float throat_radius ← 0.0
     mut int computed_throat_index ← -1
     mut int throat_count ← 0
+
     for range 0 ‥ nodes.length() let node_index {
         let ContourNode node ← nodes[node_index]
+
         if node_index ≡ 0 or node.radius_m ≺ throat_radius {
             throat_radius ← node.radius_m
             computed_throat_index ← node_index
@@ -328,23 +365,29 @@ fn validate_contour_shape(list<ContourNode> nodes, int throat_index, float decla
             throat_count ← throat_count + 1
         }
     }
+
     if throat_count ≢ 1 or computed_throat_index ≢ throat_index {
         throw "CASE001 throat_index_not_unique_minimum"
     }
+
     if throat_index ≺ 0 or throat_index ≥ nodes.length() {
         throw "CASE001 throat_index_out_of_range"
     }
+
     let int last_index ← nodes.length() - 1
     let ContourNode exit_node ← nodes[last_index]
     let float radius_ratio ← exit_node.radius_m / throat_radius
     let float actual_area_ratio ← radius_ratio * radius_ratio
     mut float area_ratio_error ← actual_area_ratio - declared_area_ratio
+
     if area_ratio_error ≺ 0.0 {
         area_ratio_error ← -area_ratio_error
     }
+
     if area_ratio_error ≻ 1e-12 * declared_area_ratio {
         throw "CASE001 exit_area_ratio_mismatch"
     }
+
     return
 }
 
@@ -352,22 +395,28 @@ fn parse_mesh(value raw, Contour contour) → Mesh ⇥ string {
     let map<string, value> fields ← as_map(raw, "mesh")
     check_keys(fields, ["selected_level", "plume_length_m", "outer_radius_m", "ambient_radial_growth", "levels"], "mesh")
     let string selected_level ← text_field(fields, "selected_level", "mesh")
+
     if selected_level ≢ "coarse" and selected_level ≢ "medium" and selected_level ≢ "fine" {
         throw "CASE001 invalid_mesh_level"
     }
+
     let float plume_length ← number_field(fields, "plume_length_m", "mesh")
     require_positive(plume_length, "nonpositive_plume_length", "mesh.plume_length_m")
     let float outer_radius ← number_field(fields, "outer_radius_m", "mesh")
     require_positive(outer_radius, "nonpositive_outer_radius", "mesh.outer_radius_m")
     let int exit_index ← contour.nodes.length() - 1
     let ContourNode exit_node ← contour.nodes[exit_index]
+
     if outer_radius ≤ exit_node.radius_m {
         throw "CASE001 outer_radius_not_beyond_exit"
     }
+
     let float ambient_growth ← number_field(fields, "ambient_radial_growth", "mesh")
+
     if ambient_growth ≺ 1.0 {
         throw "CASE001 ambient_radial_growth_below_one"
     }
+
     let list<MeshLevel> levels ← parse_mesh_levels(required(fields, "levels", "mesh"))
     return Mesh { selected_level = selected_level, plume_length_m = plume_length, outer_radius_m = outer_radius, ambient_radial_growth = ambient_growth, levels = levels }
 }
@@ -376,14 +425,19 @@ fn parse_mesh_levels(value raw_levels) → list<MeshLevel> ⇥ string {
     if raw_levels not is list<value> {
         throw "CASE001 wrong_type: mesh.levels must be an array"
     }
+
     let list<value> level_values ← raw_levels ↦ list<value> ⊥ empty
+
     if level_values.length() ≢ 3 {
         throw "CASE001 invalid_mesh_levels"
     }
+
     mut list<MeshLevel> levels ← empty
+
     for range 0 ‥ 3 let index {
         levels.append(parse_mesh_level(level_values[index], index))
     }
+
     return levels
 }
 
@@ -394,6 +448,7 @@ fn parse_mesh_level(value raw_level, int index) → MeshLevel ⇥ string {
     mut string expected_id ← "coarse"
     mut int expected_axial ← 64
     mut int expected_radial ← 24
+
     if index ≡ 1 {
         expected_id ← "medium"
         expected_axial ← 128
@@ -404,14 +459,17 @@ fn parse_mesh_level(value raw_level, int index) → MeshLevel ⇥ string {
         expected_axial ← 256
         expected_radial ← 96
     }
+
     require_equal(id, expected_id, "mesh.levels.id")
     let int axial ← integer_field(level, "internal_axial_cells", "mesh.levels")
     let int radial ← integer_field(level, "internal_radial_cells", "mesh.levels")
     let int plume_axial ← integer_field(level, "plume_axial_cells", "mesh.levels")
     let int plume_ambient ← integer_field(level, "plume_ambient_radial_cells", "mesh.levels")
+
     if axial ≢ expected_axial or radial ≢ expected_radial or plume_axial ≢ expected_axial or plume_ambient ≢ expected_radial {
         throw "CASE001 invalid_mesh_level_dimensions: mesh.levels." + id
     }
+
     return MeshLevel { id = id, internal_axial_cells = axial, internal_radial_cells = radial, plume_axial_cells = plume_axial, plume_ambient_radial_cells = plume_ambient }
 }
 
@@ -426,8 +484,10 @@ fn parse_boundary_conditions(value raw) → BoundaryConditions ⇥ string {
     require_equal(chamber, "stagnation_reservoir_characteristic", "boundary_conditions.chamber_inlet")
     let value raw_exit ← required(fields, "nozzle_exit_interface", "boundary_conditions")
     mut string exit_kind ← ""
+
     if raw_exit is string {
         exit_kind ← raw_exit ↦ string ⊥ ""
+
         if exit_kind ≢ "internal_shared_flux" {
             throw "CASE001 nozzle_exit_boundary_encoding_mismatch"
         }
@@ -436,6 +496,7 @@ fn parse_boundary_conditions(value raw) → BoundaryConditions ⇥ string {
         let map<string, value> exit_fields ← as_map(raw_exit, "boundary_conditions.nozzle_exit_interface")
         check_keys(exit_fields, ["kind"], "boundary_conditions.nozzle_exit_interface")
         exit_kind ← text_field(exit_fields, "kind", "boundary_conditions.nozzle_exit_interface")
+
         if exit_kind ≢ "static_pressure_or_supersonic_extrapolation" {
             throw "CASE001 nozzle_exit_boundary_encoding_mismatch"
         }
@@ -443,6 +504,7 @@ fn parse_boundary_conditions(value raw) → BoundaryConditions ⇥ string {
     else {
         throw "CASE001 wrong_type: boundary_conditions.nozzle_exit_interface must use the v1 string or object form"
     }
+
     let string annulus ← text_field(fields, "plume_upstream_annulus", "boundary_conditions")
     require_equal(annulus, "ambient_reservoir_characteristic", "boundary_conditions.plume_upstream_annulus")
     let string far_field ← text_field(fields, "plume_far_field", "boundary_conditions")
@@ -460,13 +522,17 @@ fn parse_initial_condition(value raw) → InitialCondition ⇥ string {
     let float temperature ← number_field(fields, "temperature_K", "initial_condition")
     require_positive(temperature, "nonpositive_initial_temperature", "initial_condition.temperature_K")
     let value raw_velocity ← required(fields, "velocity_m_s", "initial_condition")
+
     if raw_velocity not is list<value> {
         throw "CASE001 wrong_type: initial_condition.velocity_m_s must be an array"
     }
+
     let list<value> velocity_values ← raw_velocity ↦ list<value> ⊥ empty
+
     if velocity_values.length() ≢ 2 {
         throw "CASE001 invalid_velocity_dimension"
     }
+
     let float ux ← numeric_value(velocity_values[0], "initial_condition.velocity_m_s[0]")
     let float ur ← numeric_value(velocity_values[1], "initial_condition.velocity_m_s[1]")
     return InitialCondition { kind = kind, pressure_Pa = pressure, temperature_K = temperature, velocity_m_s = [ux, ur] }
@@ -478,23 +544,31 @@ fn parse_numerics(value raw) → Numerics ⇥ string {
     let string flux ← text_field(fields, "flux", "numerics")
     require_equal(flux, "hlle_einfeldt", "numerics.flux")
     let string reconstruction ← text_field(fields, "reconstruction", "numerics")
+
     if reconstruction ≢ "first_order" and reconstruction ≢ "muscl_monotone" {
         throw "CASE001 unsupported_reconstruction"
     }
+
     let string time_integrator ← text_field(fields, "time_integrator", "numerics")
     require_equal(time_integrator, "ssp_rk2", "numerics.time_integrator")
     let float cfl ← number_field(fields, "cfl", "numerics")
+
     if cfl ≤ 0.0 or cfl ≻ 0.3 {
         throw "CASE001 cfl_out_of_range"
     }
+
     let int retries ← integer_field(fields, "max_retries_per_step", "numerics")
+
     if retries ≺ 0 or retries ≻ 8 {
         throw "CASE001 retry_limit_out_of_range"
     }
+
     let int max_steps ← integer_field(fields, "max_steps", "numerics")
+
     if max_steps ≤ 0 {
         throw "CASE001 nonpositive_max_steps"
     }
+
     return Numerics { flux = flux, reconstruction = reconstruction, time_integrator = time_integrator, cfl = cfl, max_retries_per_step = retries, max_steps = max_steps }
 }
 
@@ -505,9 +579,11 @@ fn parse_steady_criterion(value raw) → SteadyCriterion ⇥ string {
     let float observable_change ← number_field(fields, "observable_relative_change_max", "time_control.steady_criterion")
     let float window ← number_field(fields, "window_flow_through_times", "time_control.steady_criterion")
     let float endpoint_window ← number_field(fields, "endpoint_average_flow_through_times", "time_control.steady_criterion")
+
     if residual ≢ 1e-4 or observable_change ≢ 1e-3 or window ≢ 5.0 or endpoint_window ≢ 0.1 {
         throw "CASE001 steady_threshold_mismatch"
     }
+
     return SteadyCriterion { residual_ratio_max = residual, observable_relative_change_max = observable_change, window_flow_through_times = window, endpoint_average_flow_through_times = endpoint_window }
 }
 
@@ -515,36 +591,47 @@ fn validate_transient_average(value raw) → void ⇥ string {
     let map<string, value> fields ← as_map(raw, "transient_average")
     check_keys(fields, ["start_time_s", "window_s", "sample_interval_s", "consecutive_windows", "relative_mean_change_max", "metrics"], "transient_average")
     let float start ← number_field(fields, "start_time_s", "transient_average")
+
     if start ≺ 0.0 {
         throw "CASE001 negative_transient_average_start"
     }
+
     let float window ← number_field(fields, "window_s", "transient_average")
     require_positive(window, "nonpositive_transient_average_window", "transient_average.window_s")
     let float sample_interval ← number_field(fields, "sample_interval_s", "transient_average")
     require_positive(sample_interval, "nonpositive_transient_sample_interval", "transient_average.sample_interval_s")
     let int consecutive ← integer_field(fields, "consecutive_windows", "transient_average")
+
     if consecutive ≺ 2 {
         throw "CASE001 too_few_transient_windows"
     }
+
     let float tolerance ← number_field(fields, "relative_mean_change_max", "transient_average")
     require_positive(tolerance, "nonpositive_transient_mean_tolerance", "transient_average.relative_mean_change_max")
     let value raw_metrics ← required(fields, "metrics", "transient_average")
+
     if raw_metrics not is list<value> {
         throw "CASE001 wrong_type: transient_average.metrics must be an array"
     }
+
     let list<value> metrics ← raw_metrics ↦ list<value> ⊥ empty
+
     if metrics.length() ≡ 0 {
         throw "CASE001 empty_transient_metrics"
     }
+
     for from metrics let raw_metric {
         if raw_metric not is string {
             throw "CASE001 wrong_type: transient_average.metrics entries must be strings"
         }
+
         let string metric ← raw_metric ↦ string ⊥ ""
+
         if metric ≢ "exit_mass_flow_kg_s" and metric ≢ "exit_thrust_N" {
             throw "CASE001 invalid_transient_metric"
         }
     }
+
     return
 }
 
@@ -552,9 +639,11 @@ fn parse_time_control(value raw, string intended_regime, value raw_transient) �
     let map<string, value> fields ← as_map(raw, "time_control")
     check_keys(fields, ["stop_policy", "max_physical_time_s", "snapshot_interval_s", "diagnostic_interval_s", "steady_criterion"], "time_control")
     let string stop_policy ← text_field(fields, "stop_policy", "time_control")
+
     if stop_policy ≢ "steady_or_horizon" and stop_policy ≢ "horizon_only" {
         throw "CASE001 invalid_stop_policy"
     }
+
     let float horizon ← number_field(fields, "max_physical_time_s", "time_control")
     require_positive(horizon, "nonpositive_time_horizon", "time_control.max_physical_time_s")
     let float snapshot_interval ← number_field(fields, "snapshot_interval_s", "time_control")
@@ -563,28 +652,36 @@ fn parse_time_control(value raw, string intended_regime, value raw_transient) �
     require_positive(diagnostic_interval, "nonpositive_diagnostic_interval", "time_control.diagnostic_interval_s")
     let value raw_steady ← required(fields, "steady_criterion", "time_control")
     mut SteadyCriterion ∪ none steady ← null
+
     if intended_regime ≡ "steady_candidate" {
         require_equal(stop_policy, "steady_or_horizon", "time_control.stop_policy")
+
         if raw_steady is none {
             throw "CASE001 missing_steady_criterion"
         }
+
         steady ← parse_steady_criterion(raw_steady)
+
         if raw_transient not is none {
             throw "CASE001 steady_case_has_transient_average"
         }
     }
     elif intended_regime ≡ "unsteady" {
         require_equal(stop_policy, "horizon_only", "time_control.stop_policy")
+
         if raw_steady not is none {
             throw "CASE001 unsteady_case_has_steady_criterion"
         }
+
         if raw_transient is none {
             throw "CASE001 missing_transient_average"
         }
+
         validate_transient_average(raw_transient)
     }
     elif intended_regime ≡ "time_dependent_only" {
         require_equal(stop_policy, "horizon_only", "time_control.stop_policy")
+
         if raw_steady not is none or raw_transient not is none {
             throw "CASE001 time_dependent_only_has_convergence_policy"
         }
@@ -592,30 +689,39 @@ fn parse_time_control(value raw, string intended_regime, value raw_transient) �
     else {
         throw "CASE001 invalid_intended_regime"
     }
+
     return TimeControl { stop_policy = stop_policy, max_physical_time_s = horizon, snapshot_interval_s = snapshot_interval, diagnostic_interval_s = diagnostic_interval, steady_criterion = steady }
 }
 
 fn parse_case(value document) → Case ⇥ string {
     let map<string, value> fields ← as_map(document, "case")
     let int version ← integer_field(fields, "schema_version", "case")
+
     if version ≢ 1 {
         throw "CASE001 unsupported_schema_version"
     }
+
     check_keys(fields, ["schema", "schema_version", "case_id", "intended_regime", "model", "contour", "mesh", "boundary_conditions", "initial_condition", "numerics", "time_control", "transient_average"], "case")
     let string schema ← text_field(fields, "schema", "case")
     require_equal(schema, "faber.rocket-nozzle-flow.case", "schema")
     let string case_id ← text_field(fields, "case_id", "case")
+
     if case_id.length() ≡ 0 {
         throw "CASE001 empty_case_id"
     }
+
     let string intended_regime ← text_field(fields, "intended_regime", "case")
+
     if intended_regime ≢ "steady_candidate" and intended_regime ≢ "unsteady" and intended_regime ≢ "time_dependent_only" {
         throw "CASE001 invalid_intended_regime"
     }
+
     let value raw_transient ← required(fields, "transient_average", "case")
+
     if raw_transient not is none and raw_transient not is map<string, value> {
         throw "CASE001 wrong_type: transient_average must be an object or null"
     }
+
     let CaseModel model ← parse_model(required(fields, "model", "case"))
     let Contour contour ← parse_contour(required(fields, "contour", "case"))
     let Mesh mesh ← parse_mesh(required(fields, "mesh", "case"), contour)
@@ -623,8 +729,10 @@ fn parse_case(value document) → Case ⇥ string {
     let InitialCondition initial ← parse_initial_condition(required(fields, "initial_condition", "case"))
     let Numerics numerics ← parse_numerics(required(fields, "numerics", "case"))
     let TimeControl time_control ← parse_time_control(required(fields, "time_control", "case"), intended_regime, raw_transient)
+
     if intended_regime ≡ "unsteady" {
         throw "CASE001 unsteady_not_supported"
     }
+
     return Case { schema = schema, schema_version = version, case_id = case_id, intended_regime = intended_regime, model = model, contour = contour, mesh = mesh, boundary_conditions = boundaries, initial_condition = initial, numerics = numerics, time_control = time_control, transient_average_is_null = raw_transient is none }
 }

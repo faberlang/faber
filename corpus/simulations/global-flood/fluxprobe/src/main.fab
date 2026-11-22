@@ -52,12 +52,15 @@ kernel ridge_faces<size R, size C>(tensor<f64, [R, C]> bed, mut tensor<f64, [R, 
         let f64 my ← 0.25 + 0.5 * ((bn[[i, j]] + bed[[i, j]]) / 8000.0) * ((bn[[i, j]] + bed[[i, j]]) / 8000.0)
         mut f64 ox ← mx
         mut f64 oy ← my
+
         if sxl ≥ 0.0 {
             ox ← 0.0
         }
+
         if syl ≥ 0.0 {
             oy ← 0.0
         }
+
         open_x[[i, j]] ← ox
         open_y[[i, j]] ← oy
     }
@@ -162,9 +165,11 @@ main {
     mut tensor<f64, [32]> clock ← tensor<f64, [32]> {}
     mut list<f64> recipe_list ← []
     recipe_list.append(params.AQUA_DEPTH ↦ f64)
+
     for range 1 ‥ 8 let k {
         recipe_list.append(0.0)
     }
+
     let tensor<f64, [8]> recipe ← recipe_list ↦ tensor<f64, [8]>
 
     do device {
@@ -190,15 +195,18 @@ main {
                 terrain.aquaplanet(prm, recipe, mut bed_raw, mut sill_x, mut open_x, mut sill_y, mut open_y)
                 terrain.fill_ghosts(src_row, src_col, bed_raw, mut bed)
             }
+
             if mode ≡ 2 {
                 slope_state(prm, mut h, mut qx, mut qy, mut qz)
             }
             else {
                 kernels.init_state(prm, bed, mut h, mut qx, mut qy, mut qz)
             }
+
             terrain.fill_ghosts(src_row, src_col, h, mut hg)
             kernels.flux_x(prm, clock, hg, qx, qy, qz, bed, sill_x, open_x, xn_x, xn_y, xn_z, x_len, mut xfm, mut xfqx, mut xfqy, mut xfqz, mut xpl, mut xpr)
             kernels.flux_y(prm, clock, hg, qx, qy, qz, bed, sill_y, open_y, yn_x, yn_y, yn_z, y_len, mut yfm, mut yfqx, mut yfqy, mut yfqz, mut ypl, mut ypr)
+
             if mode ≡ 2 {
                 kernels.rhs_x(prm, hg, bed, src_row, src_col, fe_col, nW_col, nE_col, mx_row, mx_col, mx_code, xn_x, xn_y, xn_z, x_len, xfm, xfqx, xfqy, xfqz, xpl, xpr, yfm, yfqx, yfqy, yfqz, mut x_mass, mut x_rx, mut x_ry, mut x_rz)
                 kernels.rhs_y(prm, hg, bed, src_row, src_col, fn_row, nS_row, nN_row, my_row, my_col, my_code, yn_x, yn_y, yn_z, y_len, yfm, yfqx, yfqy, yfqz, ypl, ypr, xfm, xfqx, xfqy, xfqz, mut y_mass, mut y_rx, mut y_ry, mut y_rz)
@@ -208,13 +216,16 @@ main {
             print "fluxprobe,fail,§"(mode)
             process.exit_process(1)
         }
+
         mut string tag ← "slope"
+
         if mode ≡ 0 {
             tag ← "aqua"
         }
         elif mode ≡ 1 {
             tag ← "ridge"
         }
+
         dump(tag, "h", hg.flatten(), 6 * p, p)
         dump(tag, "bed", bed.flatten(), 6 * p, p)
         dump(tag, "sill_x", sill_x.flatten(), 6 * p, p)
@@ -241,6 +252,7 @@ main {
         dump(tag, "yfqz", yfqz.flatten(), 6 * p, p)
         dump(tag, "ypl", ypl.flatten(), 6 * p, p)
         dump(tag, "ypr", ypr.flatten(), 6 * p, p)
+
         if mode ≡ 2 {
             dump(tag, "x_mass", x_mass.flatten(), 6 * p, p)
             dump(tag, "x_rx", x_rx.flatten(), 6 * p, p)

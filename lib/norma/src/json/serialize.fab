@@ -4,9 +4,9 @@
 # exposes the already-validated JSON tree; this module only renders that tree
 # as deterministic compact wire text.
 
-import from "norma:json/lexer" lexer
+import from "norma:json/lexer"
 
-import from "norma:text" text
+import from "norma:text"
 
 @ public
 fn stringify(json document) → string {
@@ -37,13 +37,19 @@ fn as_float(value node) → float {
 
 fn encode(value node) → string {
     if node is none then return "null"
+
     if node is bool {
         if as_bool(node) then return "true"
+
         return "false"
     }
+
     if node is string then return quote(as_text(node))
+
     if node is int then return as_integer(node) ↦ string
+
     if node is float then return as_float(node) ↦ string
+
     # An integer beyond `int` is not `is int` (the carrier law: `is int` holds
     # only when the integer fits i64); the scalar tests above have removed every
     # other scalar, so only such an `inf` converts here.
@@ -53,26 +59,31 @@ fn encode(value node) → string {
     }
     catch err {
     }
+
     do {
         let map<string, value> fields ↤ node
         return encode_object(fields)
     }
     catch err {
     }
+
     do {
         let list<value> items ↤ node
         return encode_array(items)
     }
     catch err {
     }
+
     panic "invalid value in JSON document"
 }
 
 fn encode_array(list<value> items) → string {
     mut list<string> encoded ← empty
+
     for from items let item {
         encoded.append(encode(item))
     }
+
     return text.join(["[", text.join(encoded, ","), "]"], "")
 }
 
@@ -80,18 +91,22 @@ fn encode_object(map<string, value> fields) → string {
     mut list<string> keys ← fields.keys()
     keys.sort()
     mut list<string> members ← empty
+
     for from keys let key {
         members.append(text.join([quote(key), ":", encode(fields[key])], ""))
     }
+
     return text.join(["{", text.join(members, ","), "}"], "")
 }
 
 fn quote(string raw) → string {
     mut list<string> parts ← [«"»]
     mut int index ← 0
+
     while index ≺ raw.length() {
         let string c ← raw.slice(index, index + 1) ⊥ ""
         let string ∪ none escaped ← lexer.escape_char(c)
+
         if escaped not is none {
             parts.append(escaped coalesce "")
         }
@@ -101,8 +116,10 @@ fn quote(string raw) → string {
         else {
             parts.append(c)
         }
+
         index ← index + 1
     }
+
     parts.append(«"»)
     return text.join(parts, "")
 }

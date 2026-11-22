@@ -35,10 +35,12 @@ main {
     let tf32[2, size n] a ← flat ↦ tensor<f32, [2, size n]>
     mut f32 total ← 0.0
     mut int coordinates ← 0
+
     for from a at [i, j] let c {
         total ← total + c
         coordinates ← coordinates + i * 10 + j
     }
+
     print total
     print coordinates
 }

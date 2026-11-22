@@ -10,9 +10,11 @@ const list<int> QUANT = [13107, 8066, 5243, 11916, 7490, 4660, 10082, 6554, 4194
 
 fn zeros(int n) → list<int> {
     mut list<int> out ← empty
+
     for range 0 ‥ n let i {
         out.append(0)
     }
+
     return out
 }
 
@@ -30,6 +32,7 @@ fn forward4(list<int> src) → list<int> {
     assert src.length() ≡ 16
     mut list<int> t ← zeros(16)
     mut list<int> out ← zeros(16)
+
     for range 0 ‥ 4 let r {
         let int i ← r * 4
         let int s0 ← src[i] + src[i + 3]
@@ -41,6 +44,7 @@ fn forward4(list<int> src) → list<int> {
         t[i + 2] ← s0 - s1
         t[i + 3] ← s3 - 2 * s2
     }
+
     for range 0 ‥ 4 let c {
         let int s0 ← t[c] + t[12 + c]
         let int s1 ← t[4 + c] + t[8 + c]
@@ -51,6 +55,7 @@ fn forward4(list<int> src) → list<int> {
         out[8 + c] ← s0 - s1
         out[12 + c] ← s3 - 2 * s2
     }
+
     return out
 }
 
@@ -59,6 +64,7 @@ fn inverse4(list<int> coeff) → list<int> {
     assert coeff.length() ≡ 16
     mut list<int> t ← zeros(16)
     mut list<int> out ← zeros(16)
+
     for range 0 ‥ 4 let r {
         let int i ← r * 4
         let int s0 ← coeff[i] + coeff[i + 2]
@@ -70,6 +76,7 @@ fn inverse4(list<int> coeff) → list<int> {
         t[i + 2] ← s1 - s2
         t[i + 3] ← s0 - s3
     }
+
     for range 0 ‥ 4 let c {
         let int s0 ← t[c] + t[8 + c]
         let int s1 ← t[c] - t[8 + c]
@@ -80,6 +87,7 @@ fn inverse4(list<int> coeff) → list<int> {
         out[8 + c] ← s1 - s2 + 32 ⇒ 6
         out[12 + c] ← s0 - s3 + 32 ⇒ 6
     }
+
     return out
 }
 
@@ -90,6 +98,7 @@ fn quantize4(list<int> coeff, int qp) → list<int> {
     let int shift ← 15 + qp / 6
     let int rounding ← 1 ⇐ shift - 1
     mut list<int> out ← empty
+
     for range 0 ‥ 16 let i {
         let int x ← coeff[i]
         let int magnitude ← x ≺ 0 ✓ 0 - x ✗ x
@@ -97,6 +106,7 @@ fn quantize4(list<int> coeff, int qp) → list<int> {
         let int q ← magnitude * scale + rounding ⇒ shift
         out.append(x ≺ 0 ✓ 0 - q ✗ q)
     }
+
     return out
 }
 
@@ -105,10 +115,12 @@ fn dequantize4(list<int> coeff, int qp) → list<int> {
     assert coeff.length() ≡ 16
     assert qp ≥ 0 and qp ≤ 51
     mut list<int> out ← empty
+
     for range 0 ‥ 16 let i {
         let int scale ← DEQUANT[qp % 6 * 3 + position_class(i)]
         out.append(coeff[i] * scale ⇐ qp / 6)
     }
+
     return out
 }
 
@@ -116,9 +128,11 @@ fn dequantize4(list<int> coeff, int qp) → list<int> {
 fn zigzag4(list<int> block) → list<int> {
     assert block.length() ≡ 16
     mut list<int> out ← empty
+
     for from ZIGZAG4 let i {
         out.append(block[i])
     }
+
     return out
 }
 
@@ -131,9 +145,11 @@ const list<int> CHROMA_QP = [29, 30, 31, 32, 32, 33, 34, 34, 35, 35, 36, 36, 37,
 fn ac_scatter(list<int> ac) → list<int> {
     assert ac.length() ≡ 15
     mut list<int> out ← zeros(16)
+
     for range 0 ‥ 15 let i {
         out[ZIGZAG4[i + 1]] ← ac[i]
     }
+
     return out
 }
 
@@ -161,11 +177,13 @@ fn chroma_dc_quant(list<int> sums, int qp) → list<int> {
     let int rounding ← 1 ⇐ shift - 1
     let list<int> dc ← hadamard2(sums)
     mut list<int> out ← empty
+
     for from dc let value {
         let int magnitude ← value ≺ 0 ✓ 0 - value ✗ value
         let int level ← magnitude * QUANT[q % 6 * 3] + rounding ⇒ shift
         out.append(value ≺ 0 ✓ 0 - level ✗ level)
     }
+
     return out
 }
 
@@ -176,8 +194,10 @@ fn chroma_dc_inverse(list<int> levels, int qp) → list<int> {
     let int q ← chroma_qp(qp)
     let list<int> dc ← hadamard2(levels)
     mut list<int> out ← empty
+
     for from dc let value {
         out.append(value * DEQUANT[q % 6 * 3] ⇐ q / 6 ⇒ 1)
     }
+
     return out
 }

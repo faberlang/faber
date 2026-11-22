@@ -73,6 +73,7 @@ main {
     print "§"(a)
     let list<Color> xs ← [Color.red, Color.blue, Color.green]
     mut int n ← 0
+
     for from xs let c {
         switch c {
             case Color.red {
@@ -86,6 +87,7 @@ main {
             }
         }
     }
+
     print n
     print xs[1] ≡ Color.blue
     print xs.contains(Color.green)

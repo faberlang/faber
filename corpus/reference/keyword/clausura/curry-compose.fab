@@ -56,9 +56,11 @@ main {
     print curry(1)(2)(3)
     let list<(int) → int> fs ← [int x ∴ x + 1, int x ∴ x * 2, int x ∴ x - 3]
     mut int v ← 5
+
     for from fs let f {
         v ← f(v)
     }
+
     print v
     print fs[1](10)
 }

@@ -96,9 +96,11 @@ main {
     xs.append(Sq { s = 3 })
     xs.append(Rect { w = 2, h = 5 })
     mut int t ← 0
+
     for from xs let s {
         t ← t + s.area()
     }
+
     print t
 }
 

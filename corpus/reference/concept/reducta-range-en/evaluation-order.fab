@@ -16,9 +16,11 @@ fn mark(string label, int value) → int {
 
 fn bound(string label, int value, bool fail) → int ⇥ string {
     print label
+
     if fail {
         throw label
     }
+
     return value
 }
 
@@ -39,6 +41,7 @@ main {
     }
 
     print "failed-bounds"
+
     for range 0 ‥ 2 let failure {
         do {
             print reduce via max from bound("start", 0, failure ≡ 0) ‥ bound("end", 2, failure ≡ 1) step 1 let k {

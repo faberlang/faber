@@ -49,9 +49,11 @@ kernel bump(tensor<f32, [4]> dom, mut tensor<f32, [4]> t, i32 step) → void {
 main {
     mut tensor<f32, [4]> t ← tf32[4] {}
     let tensor<f32, [4]> z ← tf32[4] {}
+
     do device {
         for range 0 ‥ 8 let k {
             bump(z, mut t, k ↦ i32)
+
             if k % 2 ≡ 0 {
                 bump(z, mut t, 1)
             }

@@ -53,7 +53,7 @@
 # sends the kernel to the interpreted lane engine (ENGINE002 "kernel body
 # construct statement"), so 3-vectors are passed and returned per component.
 
-import from "./params" params
+import from "./params"
 
 const f64 PI = 3.141592653589793
 
@@ -65,7 +65,9 @@ const f64 HALF_PI = 1.5707963267948966
 
 kernel pick(f64 k, f64 x, f64 y, f64 z) → f64 {
     if k ≡ 0.0 then return x
+
     if k ≡ 1.0 then return y
+
     return z
 }
 
@@ -83,10 +85,12 @@ kernel tan_of(f64 x) → f64 {
 kernel atan(f64 x_in) → f64 {
     mut f64 x ← x_in.abs()
     mut f64 invert ← 0.0
+
     if x ≻ 1.0 {
         x ← 1.0 / x
         invert ← 1.0
     }
+
     let f64 y1 ← x / (1.0 + (1.0 + x * x).sqrt())
     let f64 y ← y1 / (1.0 + (1.0 + y1 * y1).sqrt())
     let f64 t ← y * y
@@ -105,10 +109,13 @@ kernel atan(f64 x_in) → f64 {
     let f64 s1 ← 1.0 / 3.0 - t * s2
     let f64 s0 ← 1.0 - t * s1
     mut f64 r ← 4.0 * y * s0
+
     if invert ≡ 1.0 {
         r ← HALF_PI - r
     }
+
     if x_in ≺ 0.0 then return -r
+
     return r
 }
 
@@ -126,26 +133,37 @@ kernel arc(f64 ax, f64 ay, f64 az, f64 bx, f64 by, f64 bz) → f64 {
 # Component k (0, 1, 2) of the centre axis c_f.
 kernel axis_c(f64 f, f64 k) → f64 {
     if f ≡ 0.0 then return pick(k, 1.0, 0.0, 0.0)
+
     if f ≡ 1.0 then return pick(k, 0.0, 1.0, 0.0)
+
     if f ≡ 2.0 then return pick(k, -1.0, 0.0, 0.0)
+
     if f ≡ 3.0 then return pick(k, 0.0, -1.0, 0.0)
+
     if f ≡ 4.0 then return pick(k, 0.0, 0.0, 1.0)
+
     return pick(k, 0.0, 0.0, -1.0)
 }
 
 # Component k of the column axis a_f.
 kernel axis_a(f64 f, f64 k) → f64 {
     if f ≡ 0.0 then return pick(k, 0.0, 1.0, 0.0)
+
     if f ≡ 1.0 then return pick(k, -1.0, 0.0, 0.0)
+
     if f ≡ 2.0 then return pick(k, 0.0, -1.0, 0.0)
+
     if f ≡ 3.0 then return pick(k, 1.0, 0.0, 0.0)
+
     return pick(k, 0.0, 1.0, 0.0)
 }
 
 # Component k of the row axis b_f.
 kernel axis_b(f64 f, f64 k) → f64 {
     if f ≡ 4.0 then return pick(k, -1.0, 0.0, 0.0)
+
     if f ≡ 5.0 then return pick(k, 1.0, 0.0, 0.0)
+
     return pick(k, 0.0, 0.0, 1.0)
 }
 
@@ -160,15 +178,21 @@ kernel owner(f64 x, f64 y, f64 z) → f64 {
     let f64 ax ← x.abs()
     let f64 ay ← y.abs()
     let f64 az ← z.abs()
+
     if ax ≥ ay and ax ≥ az {
         if x ≻ 0.0 then return 0.0
+
         return 2.0
     }
+
     if ay ≥ az {
         if y ≻ 0.0 then return 1.0
+
         return 3.0
     }
+
     if z ≻ 0.0 then return 4.0
+
     return 5.0
 }
 
@@ -235,6 +259,7 @@ kernel cell_geometry<size R, size C>(tensor<f64, [32]> prm, mut tensor<f64, [R, 
         nx[[i, j]] ← point(f, gx, gy, 0.0)
         ny[[i, j]] ← point(f, gx, gy, 1.0)
         nz[[i, j]] ← point(f, gx, gy, 2.0)
+
         if lr ≥ 0.0 and lr ≺ n and lc ≥ 0.0 and lc ≺ n {
             let f64 rad ← prm[params.PRM_RADIUS]
             let f64 x1 ← tan_of(line_angle(prm, lc))
@@ -267,6 +292,7 @@ kernel face_geometry<size R, size C>(tensor<f64, [32]> prm, mut tensor<f64, [R, 
         let f64 f ← face_of(prm, r)
         let f64 lr ← local_row(prm, r)
         let f64 lc ← local_col(prm, j ↦ f64)
+
         # x-face: alpha = line lc, beta from line lr to lr + 1.
         if lr ≥ 0.0 and lr ≺ n and lc ≥ 0.0 and lc ≤ n {
             let f64 gx ← tan_of(line_angle(prm, lc))
@@ -284,9 +310,11 @@ kernel face_geometry<size R, size C>(tensor<f64, [32]> prm, mut tensor<f64, [R, 
             let f64 cz ← px * qy - py * qx
             let f64 cl ← (cx * cx + cy * cy + cz * cz).sqrt()
             mut f64 s ← 1.0 / cl
+
             if cx * axis_a(f, 0.0) + cy * axis_a(f, 1.0) + cz * axis_a(f, 2.0) ≺ 0.0 {
                 s ← -s
             }
+
             xn_x[[i, j]] ← cx * s
             xn_y[[i, j]] ← cy * s
             xn_z[[i, j]] ← cz * s
@@ -298,6 +326,7 @@ kernel face_geometry<size R, size C>(tensor<f64, [32]> prm, mut tensor<f64, [R, 
             xn_z[[i, j]] ← 0.0
             x_len[[i, j]] ← 0.0
         }
+
         # y-face: beta = line lr, alpha from line lc to lc + 1.
         if lc ≥ 0.0 and lc ≺ n and lr ≥ 0.0 and lr ≤ n {
             let f64 gy ← tan_of(line_angle(prm, lr))
@@ -314,9 +343,11 @@ kernel face_geometry<size R, size C>(tensor<f64, [32]> prm, mut tensor<f64, [R, 
             let f64 cz ← px * qy - py * qx
             let f64 cl ← (cx * cx + cy * cy + cz * cz).sqrt()
             mut f64 s ← 1.0 / cl
+
             if cx * axis_b(f, 0.0) + cy * axis_b(f, 1.0) + cz * axis_b(f, 2.0) ≺ 0.0 {
                 s ← -s
             }
+
             yn_x[[i, j]] ← cx * s
             yn_y[[i, j]] ← cy * s
             yn_z[[i, j]] ← cz * s
@@ -345,6 +376,7 @@ kernel face_geometry<size R, size C>(tensor<f64, [32]> prm, mut tensor<f64, [R, 
 kernel neighbour_tables<size R, size C>(tensor<f64, [32]> prm, tensor<i32, [R, C]> src_row, tensor<i32, [R, C]> src_col, mut tensor<i32, [R, C]> fe_col, mut tensor<i32, [R, C]> fn_row, mut tensor<i32, [R, C]> nW_col, mut tensor<i32, [R, C]> nE_col, mut tensor<i32, [R, C]> nS_row, mut tensor<i32, [R, C]> nN_row) → void {
     let f64 cols ← prm[params.PRM_COLS] - 1.0
     let f64 rows ← prm[params.PRM_ROWS] - 1.0
+
     for from fe_col at [i, j] thread lane let old {
         let f64 sc ← src_col[[i, j]] ↦ f64
         let f64 sr ← src_row[[i, j]] ↦ f64
@@ -380,9 +412,11 @@ kernel ghost_sources<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32, [R, 
         mut f64 sr ← r
         mut f64 sc ← c
         mut f64 k ← 0.0
+
         if row_out + col_out ≡ 2.0 {
             k ← 2.0
         }
+
         if row_out + col_out ≡ 1.0 {
             k ← 1.0
             let f64 gx ← tan_of(line_angle(prm, lc + 0.5))
@@ -397,6 +431,7 @@ kernel ghost_sources<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32, [R, 
             sr ← g * prm[params.PRM_P] + prm[params.PRM_G] + kb
             sc ← prm[params.PRM_G] + ka
         }
+
         src_row[[i, j]] ← sr ↦ i32 via Floor ⊥ 0
         src_col[[i, j]] ← sc ↦ i32 via Floor ⊥ 0
         kind[[i, j]] ← k ↦ i32 via Floor ⊥ 0
@@ -430,6 +465,7 @@ kernel ghost_interp_tables<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32
         mut f64 c0 ← c
         mut f64 wx ← 0.0
         mut f64 wy ← 0.0
+
         if row_out + col_out ≡ 1.0 {
             let f64 gx ← tan_of(line_angle(prm, lc + 0.5))
             let f64 gy ← tan_of(line_angle(prm, lr + 0.5))
@@ -445,14 +481,18 @@ kernel ghost_interp_tables<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32
             # the bracketing pair: the containing cell, or one earlier when
             # the point sits in its lower half
             mut f64 j0 ← ka
+
             if xa ≺ tan_of(line_angle(prm, ka + 0.5)) {
                 j0 ← ka - 1.0
             }
+
             j0 ← j0.maximum(0.0).minimum(n - 2.0)
             mut f64 i0 ← kb
+
             if yb ≺ tan_of(line_angle(prm, kb + 0.5)) {
                 i0 ← kb - 1.0
             }
+
             i0 ← i0.maximum(0.0).minimum(n - 2.0)
             let f64 x0 ← tan_of(line_angle(prm, j0 + 0.5))
             let f64 x1 ← tan_of(line_angle(prm, j0 + 1.5))
@@ -463,6 +503,7 @@ kernel ghost_interp_tables<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32
             r0 ← dg * prm[params.PRM_P] + prm[params.PRM_G] + i0
             c0 ← prm[params.PRM_G] + j0
         }
+
         dr_r0[[i, j]] ← r0 ↦ i32 via Floor ⊥ 0
         dr_c0[[i, j]] ← c0 ↦ i32 via Floor ⊥ 0
         dr_r1[[i, j]] ← (r0 + 1.0) ↦ i32 via Floor ⊥ 0
@@ -489,6 +530,7 @@ kernel mirror_part(tensor<f64, [32]> prm, f64 high, f64 ox, f64 oy, f64 oz, f64 
     mut f64 row ← 0.0
     mut f64 col ← 0.0
     mut f64 other_high ← 0.0
+
     if xa.abs() ≥ yb.abs() {
         axis ← 0.0
         other_high ← xa ≻ 0.0 ✓ 1.0 ✗ 0.0
@@ -501,9 +543,13 @@ kernel mirror_part(tensor<f64, [32]> prm, f64 high, f64 ox, f64 oy, f64 oz, f64 
         row ← g * prm[params.PRM_P] + prm[params.PRM_G] + other_high * n
         col ← prm[params.PRM_G] + cell_index(xa, delta, n)
     }
+
     let f64 opposite ← high ≢ other_high ✓ 0.0 ✗ 1.0
+
     if part ≡ 0.0 then return row
+
     if part ≡ 1.0 then return col
+
     return axis + 1.0 + 2.0 * opposite
 }
 
@@ -519,6 +565,7 @@ kernel seam_mirrors<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32, [R, C
         mut f64 xr ← 0.0
         mut f64 xc ← 0.0
         mut f64 xk ← 0.0
+
         if lr ≥ 0.0 and lr ≺ n and (lc ≡ 0.0 or lc ≡ n) {
             let f64 high ← lc ≡ n ✓ 1.0 ✗ 0.0
             let f64 gx ← high ≡ 1.0 ✓ 1.0 ✗ -1.0
@@ -534,12 +581,14 @@ kernel seam_mirrors<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32, [R, C
             xc ← mirror_part(prm, high, qx, qy, qz, px, py, pz, 1.0)
             xk ← mirror_part(prm, high, qx, qy, qz, px, py, pz, 2.0)
         }
+
         mx_row[[i, j]] ← xr ↦ i32 via Floor ⊥ 0
         mx_col[[i, j]] ← xc ↦ i32 via Floor ⊥ 0
         mx_code[[i, j]] ← xk ↦ i32 via Floor ⊥ 0
         mut f64 yr ← 0.0
         mut f64 yc ← 0.0
         mut f64 yk ← 0.0
+
         if lc ≥ 0.0 and lc ≺ n and (lr ≡ 0.0 or lr ≡ n) {
             let f64 high ← lr ≡ n ✓ 1.0 ✗ 0.0
             let f64 gy ← high ≡ 1.0 ✓ 1.0 ✗ -1.0
@@ -555,6 +604,7 @@ kernel seam_mirrors<size R, size C>(tensor<f64, [32]> prm, mut tensor<i32, [R, C
             yc ← mirror_part(prm, high, qx, qy, qz, px, py, pz, 1.0)
             yk ← mirror_part(prm, high, qx, qy, qz, px, py, pz, 2.0)
         }
+
         my_row[[i, j]] ← yr ↦ i32 via Floor ⊥ 0
         my_col[[i, j]] ← yc ↦ i32 via Floor ⊥ 0
         my_code[[i, j]] ← yk ↦ i32 via Floor ⊥ 0

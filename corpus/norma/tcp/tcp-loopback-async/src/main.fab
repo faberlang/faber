@@ -11,11 +11,11 @@ locale = "en"
 # Kept separate from the sync loopback package so a pinned async failure
 # cannot hide sync coverage.
 
-import from "norma:net" net
+import from "norma:net"
 
-import from "norma:net/listener" listener
+import from "norma:net/listener"
 
-import from "norma:net/connection" connection
+import from "norma:net/connection"
 
 async_main {
     await_const listener.Listener server_listener ← net.listen_async(0)

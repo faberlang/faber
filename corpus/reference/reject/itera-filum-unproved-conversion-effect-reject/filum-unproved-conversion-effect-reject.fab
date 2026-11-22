@@ -19,5 +19,6 @@ stderr_contains = "unproved_conversion_effect"
 incipit {
     varia tensor<numerus, [4]> lanes ← vacua
     varia tensor<numerus, [4]> output ← vacua
+
     itera ex lanes apud [i] filum lane sit value { output[i] ↤ "5" }
 }

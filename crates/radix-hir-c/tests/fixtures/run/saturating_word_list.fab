@@ -10,9 +10,11 @@ main {
     xs.append(10 ↦ saturating<u8>)
     xs[0] ← xs[0] + xs[1] - 128
     xs[1] ← xs[1] - 128
+
     for from xs let x {
         print x
     }
+
     print xs.length()
     print xs.sum()
 }

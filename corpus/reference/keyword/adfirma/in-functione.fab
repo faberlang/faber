@@ -55,9 +55,11 @@ fn aetas(int natus, int nunc) → int {
 # Validate result before returning
 fn absolutum(int n) → int {
     mut int value ← n
+
     if n ≺ 0 {
         value ← -n
     }
+
     assert value ≥ 0 panic "valor non negativus sit"
     return value
 }

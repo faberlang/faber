@@ -2,9 +2,9 @@
 
 # net/listener.fab — TCP listener
 
-import from "norma:fault" fault
+import from "norma:fault"
 
-import from "norma:net/connection" connection
+import from "norma:net/connection"
 
 # Boundary row: a leaf failure crosses as the `{kind, path}` record and this
 # `@ conversion` row turns it into the typed `IoFault` at the `⇥` edge.

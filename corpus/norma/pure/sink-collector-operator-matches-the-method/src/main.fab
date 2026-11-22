@@ -6,7 +6,7 @@ locale = "en"
 # The `⇜` sink operator and the `.sink(...)` method fill separate collectors
 # with the same item, under an aliased namespace.
 
-import from "norma:sink" snk
+import from "norma:sink" let snk
 
 main {
     mut snk.Collector via_operator ← snk.Collector { received = [] }

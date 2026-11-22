@@ -34,11 +34,13 @@ fn require_finite_f64(f64 value, string issue) → void ⇥ string {
 
 fn require_positive_f64(f64 value, string finite_issue, string positive_issue) → void ⇥ string {
     require_finite_f64(value, finite_issue)
+
     require value ≻ 0.0 throw positive_issue
 }
 
 fn require_gamma(f64 gamma) → void ⇥ string {
     require_finite_f64(gamma, "gas.nonfinite_gamma")
+
     require gamma ≻ 1.0 throw "gas.invalid_gamma"
 }
 
@@ -47,7 +49,9 @@ fn require_gamma(f64 gamma) → void ⇥ string {
 fn narrow_device_f32(f64 value) → f32 ⇥ string {
     require_finite_f64(value, "gas.nonfinite_device_input")
     let f32 result ← value ↦ f32
+
     require finite_f32(result) throw "gas.f32_input_out_of_range"
+
     return result
 }
 
@@ -55,14 +59,18 @@ fn narrow_device_f32(f64 value) → f32 ⇥ string {
 fn positive_device_f32(f64 value) → f32 ⇥ string {
     require_positive_f64(value, "gas.nonfinite_device_input", "gas.nonpositive_device_input")
     let f32 result ← narrow_device_f32(value)
+
     require result ≻ 0.0 throw "gas.f32_positive_input_underflow"
+
     return result
 }
 
 @ public
 fn require_device_positive_f32(f32 value, string nonfinite_issue, string nonpositive_issue) → f32 ⇥ string {
     require finite_f32(value) throw nonfinite_issue
+
     require value ≻ 0.0 throw nonpositive_issue
+
     return value
 }
 

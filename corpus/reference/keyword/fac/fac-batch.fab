@@ -14,6 +14,7 @@ fn attempt(bool fail) → int {
         if fail {
             throw "casu"
         }
+
         return 1
     }
     catch err {
@@ -24,6 +25,7 @@ fn attempt(bool fail) → int {
 main {
     print attempt(false)
     print attempt(true)
+
     do batch {
         print "planum"
     }

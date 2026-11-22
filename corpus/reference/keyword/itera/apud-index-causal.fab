@@ -41,6 +41,7 @@ main {
     let vf32[3] a ← [2.0, 3.0, 4.0] ↦ vector<f32, size 3>
     let vf32[3] b ← [5.0, 7.0, 11.0] ↦ vector<f32, size 3>
     let matrix<f32, [3, 3]> m ← a ⊗ b
+
     for from m at [r, c] let cell {
         if r ≤ c {
             print r, c, cell

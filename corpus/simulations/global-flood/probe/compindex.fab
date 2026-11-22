@@ -18,18 +18,22 @@ main {
     let size C ← 4
     mut list<i32> tl ← []
     mut list<f64> al ← []
+
     for range 0 ‥ 16 let q {
         tl.append(q % 4)
         al.append((q ↦ f64) * 0.5)
     }
+
     let tensor<i32, [size R, size C]> t ← tl ↦ tensor<i32, [size R, size C]>
     let tensor<f64, [size R, size C]> a ← al ↦ tensor<f64, [size R, size C]>
     mut tensor<f64, [size R, size C]> o ← tensor<f64, [size R, size C]> {}
+
     do device {
         k(t, a, mut o)
     }
     catch err {
         print "fail"
     }
+
     print o.flatten()[5]
 }

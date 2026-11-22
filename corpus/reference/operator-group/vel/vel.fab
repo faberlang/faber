@@ -61,6 +61,7 @@ test "vel chains to the first non-nihil value" {
 
 fn fortasse(bool adest) → int ∪ none {
     if adest then return 7
+
     return null
 }
 

@@ -1,6 +1,7 @@
 kernel element_row<size D>(tensor<f32, [D]> u, tensor<f32, [24, 24]> stiffness, wrapping<i64> nx_extent, wrapping<i64> ny_extent, wrapping<i64> ex, wrapping<i64> ey, wrapping<i64> ez, wrapping<i64> a, wrapping<i64> axis) → f32 ⇥ string {
     let i64 row ← (3 * a + axis) ↦ i64
     mut f32 total ← 0.0
+
     for range 0 ‥ 8 let b {
         let i64 b64 ← b
         let i64 corner ← b64 % 4
@@ -9,6 +10,7 @@ kernel element_row<size D>(tensor<f32, [D]> u, tensor<f32, [24, 24]> stiffness, 
         let wrapping<i64> bx ← (corner + by_index) % 2 ↦ wrapping<i64>
         let wrapping<i64> bz ← b64 / 4 ↦ wrapping<i64>
         let wrapping<i64> node ← ex + bx + nx_extent * (ey + by + ny_extent * (ez + bz))
+
         for range 0 ‥ 3 let component {
             let i64 component64 ← component
             let wrapping<i64> component_wrapped ← component ↦ wrapping<i64>
@@ -19,12 +21,14 @@ kernel element_row<size D>(tensor<f32, [D]> u, tensor<f32, [24, 24]> stiffness, 
             total ← total + stiffness_value * u_value
         }
     }
+
     return total
 }
 
 kernel jacobi_diagonal(tensor<f32, [24, 24]> stiffness, wrapping<i64> nx, wrapping<i64> ny, wrapping<i64> nz, wrapping<i64> ix, wrapping<i64> iy, wrapping<i64> iz, wrapping<i64> axis) → f32 ⇥ string {
     let wrapping<i64> zero ← 0 ↦ wrapping<i64>
     mut f32 total ← 0.0
+
     for range 0 ‥ 8 let a {
         let i64 a_index ← a
         let i64 corner ← a_index % 4
@@ -35,12 +39,14 @@ kernel jacobi_diagonal(tensor<f32, [24, 24]> stiffness, wrapping<i64> nx, wrappi
         let wrapping<i64> ex ← ix - ox
         let wrapping<i64> ey ← iy - oy
         let wrapping<i64> ez ← iz - oz
+
         if ex ≥ zero and ex ≺ nx and ey ≥ zero and ey ≺ ny and ez ≥ zero and ez ≺ nz {
             let wrapping<i64> a64 ← a ↦ wrapping<i64>
             let i64 row ← (3 * a64 + axis) ↦ i64
             total ← total + stiffness.get([row, row])
         }
     }
+
     return total
 }
 
@@ -55,6 +61,7 @@ kernel matvec<size P>(tensor<f32, [P]> u, tensor<f32, [24, 24]> stiffness, i32 n
         let i64 plane ← nx_extent * ny_extent
         let i64 dof ← d
         let i64 physical64 ← physical_dofs
+
         if dof ≥ physical64 {
             out[d] ← 0.0
         }
@@ -64,11 +71,13 @@ kernel matvec<size P>(tensor<f32, [P]> u, tensor<f32, [24, 24]> stiffness, i32 n
             let i64 ix ← node % nx_extent
             let i64 iy ← node / nx_extent % ny_extent
             let i64 iz ← node / plane
+
             if projected ≡ 1 and ix ≡ 0 {
                 out[d] ← 0.0
             }
             else {
                 mut f32 total ← 0.0
+
                 for range 0 ‥ 8 let a {
                     let i64 corner ← a % 4
                     let i64 oy ← corner / 2
@@ -77,10 +86,12 @@ kernel matvec<size P>(tensor<f32, [P]> u, tensor<f32, [24, 24]> stiffness, i32 n
                     let i64 ex ← ix - ox
                     let i64 ey ← iy - oy
                     let i64 ez ← iz - oz
+
                     if ex ≥ 0 and ex ≺ nx64 and ey ≥ 0 and ey ≺ ny64 and ez ≥ 0 and ez ≺ nz64 {
                         total ← total + element_row<size P>(u, stiffness, nx_extent ↦ wrapping<i64>, ny_extent ↦ wrapping<i64>, ex ↦ wrapping<i64>, ey ↦ wrapping<i64>, ez ↦ wrapping<i64>, a ↦ wrapping<i64>, axis ↦ wrapping<i64>)
                     }
                 }
+
                 out[d] ← total
             }
         }
@@ -100,6 +111,7 @@ kernel initialize<size P>(tensor<f32, [24, 24]> stiffness, i32 nx, i32 ny, i32 n
         let i64 plane ← nx_extent * ny_extent
         let i64 dof ← d
         let i64 physical64 ← physical_dofs
+
         if dof ≥ physical64 {
             diagonal[d] ← 1.0
             rhs[d] ← 0.0
@@ -111,6 +123,7 @@ kernel initialize<size P>(tensor<f32, [24, 24]> stiffness, i32 nx, i32 ny, i32 n
             let i64 ix ← node % nx_extent
             let i64 iy ← node / nx_extent % ny_extent
             let i64 iz ← node / plane
+
             if ix ≡ 0 {
                 diagonal[d] ← 1.0
                 rhs[d] ← 0.0
@@ -119,14 +132,17 @@ kernel initialize<size P>(tensor<f32, [24, 24]> stiffness, i32 nx, i32 ny, i32 n
             else {
                 diagonal[d] ← jacobi_diagonal(stiffness, nx64 ↦ wrapping<i64>, ny64 ↦ wrapping<i64>, nz64 ↦ wrapping<i64>, ix ↦ wrapping<i64>, iy ↦ wrapping<i64>, iz ↦ wrapping<i64>, axis ↦ wrapping<i64>)
                 free[d] ← 1.0
+
                 if ix ≡ nx64 {
                     mut f32 force ← fz
+
                     if axis ≡ 0 {
                         force ← fx
                     }
                     elif axis ≡ 1 {
                         force ← fy
                     }
+
                     let f32 wy ← (iy ≡ 0 or iy ≡ ny64) ✓ 0.5 ✗ 1.0
                     let f32 wz ← (iz ≡ 0 or iz ≡ nz64) ✓ 0.5 ✗ 1.0
                     let i64 face_ny ← safe_ny.maximum(1)
@@ -159,6 +175,7 @@ kernel clear<size D>(tensor<f32, [D]> domain, mut tensor<f32, [D]> out) → void
 @ public
 kernel precondition<size D>(tensor<f32, [D]> residual, tensor<f32, [D]> diagonal, tensor<f32, [D]> free, mut tensor<f32, [D]> out) → void {
     let f32 zero ← 0.0
+
     for from residual at [i] thread lane let value {
         if free[i] ≡ zero {
             out[i] ← 0.0
@@ -172,6 +189,7 @@ kernel precondition<size D>(tensor<f32, [D]> residual, tensor<f32, [D]> diagonal
 @ public
 kernel advance<size D>(tensor<f32, [D]> direction, tensor<f32, [D]> product, tensor<f32, [D]> free, f32 alpha, mut tensor<f32, [D]> u, mut tensor<f32, [D]> residual) → void {
     let f32 zero ← 0.0
+
     for from direction at [i] thread lane let value {
         if free[i] ≢ zero {
             u[i] ← u[i] + alpha * value
@@ -183,6 +201,7 @@ kernel advance<size D>(tensor<f32, [D]> direction, tensor<f32, [D]> product, ten
 @ public
 kernel direction<size D>(tensor<f32, [D]> z, tensor<f32, [D]> free, f32 beta, mut tensor<f32, [D]> p) → void {
     let f32 zero ← 0.0
+
     for from z at [i] thread lane let value {
         if free[i] ≡ zero {
             p[i] ← 0.0

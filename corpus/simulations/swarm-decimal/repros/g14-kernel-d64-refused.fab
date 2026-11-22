@@ -20,8 +20,10 @@ main {
     let list<d64> data ← [1.0, 2.0, 3.5, -0.25]
     let tensor<d64, [4]> x ← data ↦ tensor<d64, [4]>
     mut tensor<d64, [4]> y ← data ↦ tensor<d64, [4]>
+
     do all {
         step(x, mut y)
     }
+
     print y
 }

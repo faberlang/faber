@@ -19,12 +19,15 @@ main {
 
     let map<string, int> lit ← { "x": 10, "y": 20 }
     print lit["x"], lit["y"], lit.length()
+
     if "x" ∈ lit {
         print "in"
     }
+
     if "z" ∉ lit {
         print "out"
     }
+
     mut list<string> ks ← lit ↦ list<string>
     mut list<int> vs ← lit ↦ list<int>
     ks.sort()
@@ -43,11 +46,14 @@ main {
     # iteration: `ex` binds the value, `at [k]` binds the key beside it. The
     # aggregate is order-independent, and the single-key map is a fixed walk.
     mut int acc ← 0
+
     for from lit let v {
         acc ← acc + v
     }
+
     print acc
     let map<string, int> single ← { "only": 7 }
+
     for from single at [key] let value {
         print key, value
     }

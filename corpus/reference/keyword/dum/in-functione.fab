@@ -37,19 +37,23 @@ locale = "en"
 fn factorial(int n) → int {
     mut int value ← 1
     mut int currens ← n
+
     while currens ≻ 1 {
         value ← value * currens
         currens ← currens - 1
     }
+
     return value
 }
 
 # Doubles until vis exceeds n (first power of two strictly greater than n)
 fn potentia(int n) → int {
     mut int vis ← 1
+
     while vis ≤ n {
         vis ← vis * 2
     }
+
     return vis
 }
 

@@ -49,19 +49,24 @@ main {
     # the ex binder receives each value, never the key — collect then sort,
     # since tabula order is unspecified (D19.2)
     mut list<int> valores ← empty
+
     for from puncta let v {
         valores.append(v)
     }
+
     valores.sort()
+
     for from valores let v {
         print v
     }
 
     # order-independent aggregate — the sum is stable whatever the map order
     mut int totum ← 0
+
     for from puncta let v {
         totum ← totum + v
     }
+
     print totum
 }
 

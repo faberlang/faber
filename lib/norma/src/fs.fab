@@ -10,9 +10,9 @@
 # posture word marks the async caller posture. Text, bytes, and lines use
 # distinct public operations.
 
-import from "norma:value" value
+import from "norma:value"
 
-import from "norma:fault" fault
+import from "norma:fault"
 
 # =============================================================================
 # BOUNDARY
@@ -470,6 +470,7 @@ fn temp_dir() → string {
 @ private
 fn join_two(string base, string segment) → string {
     if base.ends_with("/") then return "§§"(base, segment)
+
     return "§/§"(base, segment)
 }
 
@@ -485,16 +486,21 @@ fn glob(string root, string pattern) → list<string> ⇥ string {
     let list<string> segments ← pattern.split("/")
     mut list<string> candidatos ← [root]
     mut int index ← 0
+
     while index ≺ segments.length() {
         let string segment ← segments.get(index) coalesce ""
+
         if segment ≡ "" {
             throw "empty path segment in solum.glob pattern"
         }
+
         mut list<string> proximos ← []
+
         if segment ≡ "*" {
             for from candidatos let base {
                 do {
                     let list<string> entries ← list_dir(base)
+
                     for from entries let entry {
                         proximos.append(join_two(base, entry))
                     }
@@ -507,13 +513,16 @@ fn glob(string root, string pattern) → list<string> ⇥ string {
         else {
             for from candidatos let base {
                 let string path ← join_two(base, segment)
+
                 if exists(path) {
                     proximos.append(path)
                 }
             }
         }
+
         candidatos ← proximos
         index ← index + 1
     }
+
     return candidatos
 }

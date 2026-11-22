@@ -10,11 +10,13 @@ class Box {
 
 fn find(int n) → int ∪ none {
     if n ≻ 0 then return n
+
     return null
 }
 
 fn name(bool known) → string ∪ none {
     if known then return "Marcus"
+
     return null
 }
 
@@ -31,20 +33,26 @@ main {
     print a coalesce 9, b coalesce 9
     print a coalesce expensive()
     print b coalesce expensive()
+
     if a is none {
         print "a none"
     }
+
     if b is none {
         print "b none"
     }
+
     if a not is none {
         print "a some"
     }
+
     print name(true), name(false)
     let string ∪ none who ← name(true)
+
     if who not is none {
         print "hello", who
     }
+
     let bool ∪ none flag ← true
     print flag
     let float ∪ none ratio ← 0.5

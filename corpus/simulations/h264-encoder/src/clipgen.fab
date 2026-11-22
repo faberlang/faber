@@ -34,8 +34,10 @@ fn make_frame(mut list<b8> out, int width, int height, int frame, int seed) → 
             out.append((luma(x, y, frame, width, height, seed) ↦ u8 ⊥ 0) ↦ b8)
         }
     }
+
     let int cw ← width / 2
     let int ch ← height / 2
+
     # Chroma moves more slowly than luma, and has a different phase for each
     # fixture so chroma-plane bugs are visible.
     for range 0 ‥ ch let y {
@@ -44,6 +46,7 @@ fn make_frame(mut list<b8> out, int width, int height, int frame, int seed) → 
             out.append(((128 + mixed % 49 - 24) ↦ u8 ⊥ 0) ↦ b8)
         }
     }
+
     for range 0 ‥ ch let y {
         for range 0 ‥ cw let x {
             let int mixed ← mix((seed + frame * 47 + x * 11 + y * 19) ↦ u32 ⊥ 0) ↦ int ⊥ 0
@@ -55,8 +58,10 @@ fn make_frame(mut list<b8> out, int width, int height, int frame, int seed) → 
 @ public
 fn make_clip(int width, int height, int frames, int seed) → list<b8> {
     mut list<b8> out ← empty
+
     for range 0 ‥ frames let frame {
         make_frame(mut out, width, height, frame, seed)
     }
+
     return out
 }

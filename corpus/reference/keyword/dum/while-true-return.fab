@@ -26,8 +26,10 @@ locale = "en"
 
 fn f() → int {
     mut int i ← 0
+
     while true {
         i ← i + 1
+
         if i ≡ 3 then return i
     }
 }

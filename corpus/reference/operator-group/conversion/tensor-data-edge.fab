@@ -57,8 +57,10 @@ fn leU32(list<b8> buf, int off) → int {
 
 fn powerTwo(int n) → float {
     mut float result ← 1.0
+
     if n ≥ 0 {
         mut int i ← 0
+
         while i ≺ n {
             result ← result * 2.0
             i ← i + 1
@@ -66,11 +68,13 @@ fn powerTwo(int n) → float {
     }
     else {
         mut int i ← n
+
         while i ≺ 0 {
             result ← result / 2.0
             i ← i + 1
         }
     }
+
     return result
 }
 
@@ -80,14 +84,19 @@ fn f32le(list<b8> buf, int off) → f32 {
     let int exp ← (raw ⇒ 23) % 256
     let int frac ← raw % 8388608
     mut float signFactor ← 1.0
+
     if sign ≢ 0 {
         signFactor ← -1.0
     }
+
     let float fracRatio ← (frac ↦ float) / 8388608.0
+
     if exp ≡ 0 {
         if frac ≡ 0 then return signFactor * 0.0 ↦ f32
+
         return signFactor * powerTwo(-126) * fracRatio ↦ f32
     }
+
     let float power ← powerTwo(exp - 127)
     return signFactor * power * (1.0 + fracRatio) ↦ f32
 }
@@ -95,10 +104,12 @@ fn f32le(list<b8> buf, int off) → f32 {
 fn decodeFlat(list<b8> buf, int off, int count) → list<f32> {
     mut list<f32> out ← empty
     mut int i ← 0
+
     while i ≺ count {
         out.append(f32le(buf, off + i * 4))
         i ← i + 1
     }
+
     return out
 }
 
