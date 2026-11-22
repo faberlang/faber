@@ -466,6 +466,9 @@ pub(crate) enum Seq {
     /// A list of unit patterns to text; modes 8 and 16 decode UTF-8 and UTF-16,
     /// mode 1 requires ASCII bytes, and all other modes use UTF-32. A malformed list fails.
     Decode(u32),
+    /// A text narrowed to ascii: the same handle when every byte is ASCII, else a conversion
+    /// failure. The ascii carrier is a text handle, so success is the identity.
+    NarrowAscii,
     /// An unbounded integer encoded in minimal two's-complement bytes.
     InfBytes,
     /// A byte list decoded as an unbounded two's-complement integer.
@@ -1023,6 +1026,9 @@ pub(crate) fn sequence_conversion(
         ) => Some(Seq::BoundText {
             capacity: literal(capacity)?,
         }),
+        (Type::Primitive(Primitive::Textus), Type::Primitive(Primitive::Ascii)) => {
+            Some(Seq::NarrowAscii)
+        }
         (
             Type::Primitive(Primitive::Numerus) | Type::SizedNumeric(Primitive::Numerus, _),
             Type::BoundedAscii { capacity },
@@ -1622,6 +1628,18 @@ impl FunctionLower<'_, '_> {
                 (integer, None, Rep::Inf)
             }
             Seq::Release => (value, None, Rep::Text),
+            Seq::NarrowAscii => {
+                let narrowed = self
+                    .call_runtime(&abi::TEXT_ASCII, &[value])?
+                    .ok_or_else(|| Decline::new("text ascii result"))?;
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let failed = self.builder.ins().icmp(IntCC::Equal, narrowed, zero);
+                (
+                    narrowed,
+                    Some((failed, Failure::Static("textus to ascii conversion failed"))),
+                    Rep::Text,
+                )
+            }
             Seq::BoundText { capacity } => self.sequence_bound_text(value, capacity)?,
             Seq::Pack { capacity } => self.sequence_pack(conversion, value, capacity)?,
             Seq::Copy { capacity } => {

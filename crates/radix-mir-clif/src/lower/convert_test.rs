@@ -563,6 +563,7 @@ fn bounded_text_bytes_and_regrouped_lists_plan_by_type() {
     let mut f = Fixture::new();
     let capacity = f.types.intern_index(radix_types::IndexExpr::Literal(8));
     let text = f.primitive(Primitive::Textus);
+    let ascii = f.primitive(Primitive::Ascii);
     let int = f.primitive(Primitive::Numerus);
     let bounded_text = f.types.bounded_textus(capacity);
     let bounded_ascii = f.types.bounded_ascii(capacity);
@@ -577,7 +578,9 @@ fn bounded_text_bytes_and_regrouped_lists_plan_by_type() {
         plan(&f, int, bounded_ascii),
         Some(Seq::Pack { capacity: 8 })
     );
-    // Text never narrows to ascii by this plan.
+    // Text narrows to ascii through the runtime's byte check; a bounded ascii
+    // target is a bound check instead, so this plan does not take it.
+    assert_eq!(plan(&f, text, ascii), Some(Seq::NarrowAscii));
     assert_eq!(plan(&f, text, bounded_ascii), None);
     let b8 = f.bits(BitsWidth::B8);
     let u16_ = f.sized(Primitive::Numerus, NumericWidth::U16);

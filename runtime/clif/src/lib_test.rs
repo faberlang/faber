@@ -1633,6 +1633,19 @@ fn text_slice_on_multibyte_text_splits_only_at_scalar_boundaries() {
 }
 
 #[test]
+fn text_ascii_keeps_ascii_and_refuses_a_non_ascii_scalar() {
+    let arena = crate::test_arena_ptr();
+    let ascii = text_new(arena, b"checkpoint,cell");
+    let multibyte = text_new(arena, "caf\u{e9}".as_bytes());
+    unsafe {
+        let narrowed = __faber_clif_v1_text_ascii(arena, ascii);
+        assert_eq!(narrowed, ascii);
+        assert!(__faber_clif_v1_text_ascii(arena, multibyte).is_null());
+        assert!(!__faber_clif_v1_text_ascii(arena, text_new(arena, b"")).is_null());
+    }
+}
+
+#[test]
 fn text_len_counts_scalars_and_ascii_bytes_identically() {
     let arena = crate::test_arena_ptr();
     let ascii = text_new(arena, b"checkpoint,cell,density");

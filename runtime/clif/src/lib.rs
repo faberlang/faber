@@ -2301,6 +2301,28 @@ pub unsafe extern "C" fn __faber_clif_v1_text_len(_arena: *const Arena, handle: 
     i64::try_from(count).unwrap_or(i64::MAX)
 }
 
+/// Narrow a text to ASCII: the same handle when every byte is below 0x80,
+/// null otherwise.
+///
+/// Text bytes are UTF-8, so a non-ASCII scalar always contributes a byte at or
+/// above 0x80; the byte test is the whole check. Success returns the source
+/// handle unchanged, because an ASCII-only text is its own ascii form.
+///
+/// # Safety
+///
+/// `handle` addresses a well-formed text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_text_ascii(
+    _arena: *const Arena,
+    handle: *const u8,
+) -> *const u8 {
+    if unsafe { text_bytes(handle) }.is_ascii() {
+        handle
+    } else {
+        std::ptr::null()
+    }
+}
+
 /// Parse a text as a boolean: 1 for the true word, 0 for the false word, -1
 /// for any other text.
 ///

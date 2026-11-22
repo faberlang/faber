@@ -672,6 +672,14 @@ pub const TEXT_LEN: RuntimeSymbol = RuntimeSymbol {
     params: &[Ptr],
     ret: Some(I64),
 };
+/// Narrow a text to ASCII: (text) -> the same handle when every byte is below 0x80, null when
+/// any byte is not. Success is the identity because the ascii carrier is a text handle; a null
+/// result is the conversion failure the caller reports, not an allocation failure.
+pub const TEXT_ASCII: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_text_ascii",
+    params: &[Ptr],
+    ret: Some(Ptr),
+};
 /// Parse a text as a boolean by exact word match against the program's
 /// display words: 1 true word, 0 false word, -1 any other text.
 pub const TEXT_PARSE_BOOL: RuntimeSymbol = RuntimeSymbol {
@@ -2652,6 +2660,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     TEXT_EQ,
     TEXT_CMP,
     TEXT_LEN,
+    TEXT_ASCII,
     TEXT_PARSE_BOOL,
     TEXT_INDEX,
     ABORT_TEXT,
