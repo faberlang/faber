@@ -2188,6 +2188,143 @@ fn take_table(types: &TypeTable) -> TypeTable {
     types.clone()
 }
 
+/// One create followed by many bound fills: create a rank-one tensor, keep the
+/// first bound fill's result live in a slot across seventy further bound fills
+/// (each registering a fresh tensor, past the registry's collect floor of 64
+/// registrations), then read that first result back. Every bound fill registers,
+/// so a collection can run inside one of these calls: the fill call must publish
+/// the function's tensor roots first, or that collection frees the still-live
+/// first result and the closing read traps with `clif tensor handle`.
+fn repeated_bound_fill_program(types: &mut TypeTable) -> (MirProgram, TypeTable) {
+    let float_id = types.primitive(Primitive::Fractus);
+    let integer_id = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(1));
+    let tensor_id = types.intern(Type::Tensor(float_id, extent));
+    let shape_list_id = types.array(integer_id);
+    let tensor = MirType::semantic(tensor_id);
+    let shape_list = MirType::semantic(shape_list_id);
+    let float = MirType::semantic(float_id);
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+
+    let construct = |place: MirPlace, aggregate: MirAggregate| {
+        statement(MirStatementKind::Construct {
+            destination: place,
+            aggregate,
+        })
+    };
+    let call = |destination: Option<MirPlace>,
+                intrinsic: MirIntrinsic,
+                args: Vec<MirOperand>,
+                return_ty: MirType| {
+        statement(MirStatementKind::RuntimeCall {
+            destination,
+            call: MirRuntimeCall {
+                intrinsic,
+                args,
+                return_ty,
+            },
+        })
+    };
+    let plain_local = |id: u32, ty: MirType| MirLocal {
+        id: MirLocalId(id),
+        name: None,
+        ty,
+        mutable: false,
+        span: span(),
+    };
+
+    let mut statements = vec![
+        construct(
+            MirPlace::local(MirLocalId(0)),
+            MirAggregate {
+                kind: MirAggregateKind::Tensor,
+                ty: tensor,
+                fields: MirAggregateFields::Ordered(Vec::new()),
+            },
+        ),
+        construct(
+            MirPlace::local(MirLocalId(3)),
+            MirAggregate {
+                kind: MirAggregateKind::Array,
+                ty: shape_list,
+                fields: MirAggregateFields::Ordered(vec![MirAggregateItem::Operand(
+                    MirOperand::Constant(MirConstant::Int(1)),
+                )]),
+            },
+        ),
+        assign(
+            MirPlace::local(MirLocalId(4)),
+            0,
+            float,
+            MirValueKind::Operand(MirOperand::Constant(MirConstant::Float(3.0))),
+        ),
+        call(
+            Some(MirPlace::local(MirLocalId(0))),
+            MirIntrinsic::Collection(MirCollectionOp::TensorCreate),
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Place(MirPlace::local(MirLocalId(4))),
+                MirOperand::Place(MirPlace::local(MirLocalId(3))),
+            ],
+            tensor,
+        ),
+        call(
+            Some(MirPlace::local(MirLocalId(1))),
+            MirIntrinsic::Collection(MirCollectionOp::TensorFill),
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Place(MirPlace::local(MirLocalId(4))),
+            ],
+            tensor,
+        ),
+    ];
+    // Seventy further bound fills cross the collect floor of 64 registrations
+    // mid-loop, so a collection runs inside one of these calls.
+    for _ in 0..70 {
+        statements.push(call(
+            Some(MirPlace::local(MirLocalId(2))),
+            MirIntrinsic::Collection(MirCollectionOp::TensorFill),
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Place(MirPlace::local(MirLocalId(4))),
+            ],
+            tensor,
+        ));
+    }
+    statements.push(call(
+        Some(MirPlace::local(MirLocalId(5))),
+        MirIntrinsic::Collection(MirCollectionOp::TensorMean),
+        vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+        float,
+    ));
+    statements.push(nota(
+        MirOperand::Place(MirPlace::local(MirLocalId(5))),
+        vacuum,
+    ));
+
+    let incipit = function(
+        1,
+        vec![],
+        vec![
+            plain_local(0, tensor),
+            plain_local(1, tensor),
+            plain_local(2, tensor),
+            plain_local(3, shape_list),
+            plain_local(4, float),
+            plain_local(5, float),
+        ],
+        vec![],
+        vec![block(0, statements, MirTerminatorKind::Return(None))],
+        vacuum,
+    );
+    (
+        MirProgram {
+            functions: vec![incipit],
+        },
+        take_table(types),
+    )
+}
+
 /// The host-tensor route runs the tensor program against the archive's own
 /// registry and arithmetic: 4 elements of 3.0, lifted by the scalar 3.0, sum
 /// to 36 and mean to 9.
@@ -2200,6 +2337,28 @@ fn host_tensor_object_runs_lift_sum_and_mean() {
     assert!(output.status.success(), "tensor program failed: {output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert_eq!(stdout.trim(), "36.0\n9.0", "sum and mean of four 9.0 cells");
+}
+
+/// A bound fill registers a fresh tensor, so its call can trigger the
+/// registry's collection: lowering must publish the function's tensor roots
+/// before the fill call, or a collection inside a later fill frees the
+/// still-live first fill result and the closing mean read traps with
+/// `clif tensor handle`. The mean of the first fill's single 3.0 cell is 3.0.
+#[test]
+fn repeated_bound_fills_keep_the_first_result_live_across_collection() {
+    let mut types = TypeTable::new();
+    let (program, types) = repeated_bound_fill_program(&mut types);
+    let mut interner = Interner::new();
+    let output =
+        build_and_run_emitter("tensor-fill-collect", &program, &types, &mut interner, true);
+    assert!(
+        output.status.success(),
+        "bound fill collection freed a live tensor: {}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(stdout.trim(), "3.0", "mean of the first bound fill result");
 }
 
 /// The route-emitted object imports the tensor ABI and the frame protocol by

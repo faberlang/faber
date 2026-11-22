@@ -2423,6 +2423,7 @@ pub mod device {
         [
             TENSOR_CREATE.name,
             TENSOR_CREATE_LANES.name,
+            TENSOR_FILL.name,
             TENSOR_EMPTY.name,
             TENSOR_FROM_BYTES.name,
             TENSOR_FROM_FLAT.name,
