@@ -4,7 +4,7 @@ term = "mut-tensor-kernel-output"
 kind = "concept"
 category = "kernel"
 canonical = false
-summary = "a mut tensor output parameter of a kernel is rejected by the TypeScript emitter before invalid code can be generated."
+summary = "a kernel writes its result back to the caller through a mut tensor output parameter, which the TypeScript emitter emits rather than refuses."
 +++ text stdout
 2048.0
 
@@ -26,7 +26,7 @@ fn total<size N>(tensor<f32, [N]> src, mut tensor<f32, [1]> out) → void {
 }
 
 main {
-    const size N ← 1024
+    const size N = 1024
     mut tensor<f32, [size N]> a ← tf32[size N] {}
     mut tensor<f32, [size N]> b ← tf32[size N] {}
     for range 0 ‥ 20 let t {
