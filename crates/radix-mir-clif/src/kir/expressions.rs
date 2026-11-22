@@ -710,7 +710,7 @@ impl Lane<'_, '_> {
 
     /// A comparison of a `u64` with another integer type: both are widened to
     /// 128 bits by their own signedness, so the comparison is exact.
-    fn mixed_compare(&mut self, op: CompareOp, a: &Val, b: &Val) -> Value {
+    pub(super) fn mixed_compare(&mut self, op: CompareOp, a: &Val, b: &Val) -> Value {
         let widen = |this: &mut Self, value: &Val| {
             if value.scalar_type().is_some_and(is_u64) {
                 this.b.ins().uextend(types::I128, value.one())

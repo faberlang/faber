@@ -1,14 +1,17 @@
 //! Statements: bindings, control flow, stores and faults.
 
-use super::expressions::Overflow;
 use super::lane::{Cell, Lane, Local};
 use super::values::{Val, is_u64};
 use super::{impossible, internal, not_yet};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{AtomicRmwOp, BlockArg, InstBuilder, MemFlagsData, types};
-use radix_kir::ir::{AtomicOp, Block as KirBlock, Place, Stmt};
+use radix_kir::Size;
+use radix_kir::ir::{
+    AtomicOp, Block as KirBlock, CompareOp, Expr, FaultRecord, Place, Stmt, VarId,
+};
 use radix_kir::printer::PrintError;
 use radix_kir::types::{AccessWidth, ScalarType, Type};
+use radix_kir::{FAULT_FATAL_ARITHMETIC, FAULT_FATAL_BOUNDS};
 
 impl Lane<'_, '_> {
     pub fn block(&mut self, block: &KirBlock) -> Result<(), PrintError> {
@@ -92,45 +95,7 @@ impl Lane<'_, '_> {
                 step,
                 body,
                 ..
-            } => {
-                let from = self.expr(from)?;
-                let to = self.expr(to)?;
-                let step = self.size(step)?;
-                let zero = self.b.ins().iconst(types::I64, 0);
-                let stalled = self.b.ins().icmp(IntCC::Equal, step, zero);
-                self.fatal_if(stalled, self.fatal_arith);
-                let Some(counter_ty) = from.scalar_type() else {
-                    return Err(internal("a loop whose bounds are not scalars"));
-                };
-                let head = self.b.create_block();
-                let enter = self.b.create_block();
-                let exit = self.b.create_block();
-                self.b.append_block_param(head, types::I64);
-                self.b.ins().jump(head, &[BlockArg::Value(from.one())]);
-                self.b.switch_to_block(head);
-                let counter = self.b.block_params(head)[0];
-                let order = if is_u64(counter_ty) {
-                    IntCC::UnsignedLessThan
-                } else {
-                    IntCC::SignedLessThan
-                };
-                let more = self.b.ins().icmp(order, counter, to.one());
-                self.b.ins().brif(more, enter, &[], exit, &[]);
-                self.b.switch_to_block(enter);
-                self.locals
-                    .insert(*var, Local::Value(Val::int(counter_ty, counter)));
-                self.block(body)?;
-                // The step is an unsigned size; the counter stays exact.
-                let next = if is_u64(counter_ty) {
-                    let (sum, carry) = self.b.ins().uadd_overflow(counter, step);
-                    self.fatal_if(carry, self.fatal_arith);
-                    sum
-                } else {
-                    self.checked(Overflow::Add, counter, step)
-                };
-                self.b.ins().jump(head, &[BlockArg::Value(next)]);
-                self.b.switch_to_block(exit);
-            }
+            } => self.for_loop(*var, from, to, step, body)?,
             Stmt::Loop { body } => {
                 let head = self.b.create_block();
                 let exit = self.b.create_block();
@@ -153,31 +118,7 @@ impl Lane<'_, '_> {
                 self.b.ins().jump(self.advance, &[]);
                 self.after_exit();
             }
-            Stmt::Fault(record) => {
-                let fatal = record.code == radix_kir::FAULT_FATAL_BOUNDS
-                    || record.code == radix_kir::FAULT_FATAL_ARITHMETIC;
-                // A fatal class names its reason and its lane in the status; the detail a device
-                // record adds (the offending index) has no word here and is not delivered. A
-                // recoverable site's detail would be lost the same way, so it is refused.
-                if record.detail.is_some() && !fatal {
-                    // target: the CPU status record has no word for a fault detail
-                    return Err(impossible(
-                        "a fault detail value (the CPU status record has no word for it)",
-                    ));
-                }
-                // A fatal class has no recoverable site: it ends the chunk as the same
-                // fatal status an implicit bounds or arithmetic check does.
-                if record.code == radix_kir::FAULT_FATAL_BOUNDS {
-                    self.b.ins().jump(self.fatal_bounds, &[]);
-                } else if record.code == radix_kir::FAULT_FATAL_ARITHMETIC {
-                    self.b.ins().jump(self.fatal_arith, &[]);
-                } else {
-                    let code = self.b.ins().iconst(types::I64, i64::from(record.code));
-                    self.b.def_var(self.detail, code);
-                    self.b.ins().jump(self.recoverable, &[]);
-                }
-                self.after_exit();
-            }
+            Stmt::Fault(record) => self.fault(record)?,
             Stmt::Barrier => return Err(not_yet("barriers")),
             Stmt::Atomic {
                 op,
@@ -200,14 +141,113 @@ impl Lane<'_, '_> {
         Ok(())
     }
 
+    /// `For`: a counted loop over `from..to` in steps of `step`. The counter
+    /// travels in `from`'s carrier; whatever leaves that carrier is decided
+    /// exactly, the way the oracle's saturating index does.
+    fn for_loop(
+        &mut self,
+        var: VarId,
+        from: &Expr,
+        to: &Expr,
+        step: &Size,
+        body: &KirBlock,
+    ) -> Result<(), PrintError> {
+        let from = self.expr(from)?;
+        let to = self.expr(to)?;
+        let step = self.size(step)?;
+        let zero = self.b.ins().iconst(types::I64, 0);
+        let stalled = self.b.ins().icmp(IntCC::Equal, step, zero);
+        self.fatal_if(stalled, self.fatal_arith);
+        let Some(counter_ty) = from.scalar_type() else {
+            return Err(internal("a loop whose bounds are not scalars"));
+        };
+        let head = self.b.create_block();
+        let enter = self.b.create_block();
+        let exit = self.b.create_block();
+        self.b.append_block_param(head, types::I64);
+        self.b.ins().jump(head, &[BlockArg::Value(from.one())]);
+        self.b.switch_to_block(head);
+        let counter = self.b.block_params(head)[0];
+        // Bounds of one signedness compare in the carrier; a `u64` bound
+        // beside a signed one widens both, as a mixed comparison does.
+        let more = if is_u64(counter_ty) == to.scalar_type().is_some_and(is_u64) {
+            let order = if is_u64(counter_ty) {
+                IntCC::UnsignedLessThan
+            } else {
+                IntCC::SignedLessThan
+            };
+            self.b.ins().icmp(order, counter, to.one())
+        } else {
+            self.mixed_compare(CompareOp::Lt, &Val::int(counter_ty, counter), &to)
+        };
+        self.b.ins().brif(more, enter, &[], exit, &[]);
+        self.b.switch_to_block(enter);
+        self.locals
+            .insert(var, Local::Value(Val::int(counter_ty, counter)));
+        self.block(body)?;
+        // The step is an unsigned size; the counter stays exact. An increment
+        // past the counter's top is past every bound, so it ends the loop (the
+        // oracle saturates the index there), never a fatal arithmetic status.
+        // EDGE: a signed counter under a `u64` bound above `i64::MAX` ends where
+        // its carrier does; no completing run observes the indices past the top.
+        let past = if is_u64(counter_ty) {
+            let (_, carry) = self.b.ins().uadd_overflow(counter, step);
+            carry
+        } else {
+            // A signed counter leaves `i64` at the top only, so
+            // `step > i64::MAX - counter` (both read as unsigned patterns) is
+            // the whole 65-bit test.
+            let max = self.b.ins().iconst(types::I64, i64::MAX);
+            let top = self.b.ins().isub(max, counter);
+            self.b.ins().icmp(IntCC::UnsignedGreaterThan, step, top)
+        };
+        let next = self.b.ins().iadd(counter, step);
+        self.b
+            .ins()
+            .brif(past, exit, &[], head, &[BlockArg::Value(next)]);
+        self.b.switch_to_block(exit);
+        Ok(())
+    }
+
+    /// `Fault`: a fatal class ends the chunk as the same fatal status an
+    /// implicit bounds or arithmetic check does; a recoverable site reports
+    /// its code in the detail word of a recoverable status.
+    fn fault(&mut self, record: &FaultRecord) -> Result<(), PrintError> {
+        let fatal = matches!(record.code, FAULT_FATAL_BOUNDS | FAULT_FATAL_ARITHMETIC);
+        // A fatal class names its reason and its lane in the status; the detail a device
+        // record adds (the offending index) has no word here and is not delivered. A
+        // recoverable site's detail would be lost the same way, so it is refused.
+        if record.detail.is_some() && !fatal {
+            // target: the CPU status record has no word for a fault detail
+            return Err(impossible(
+                "a fault detail value (the CPU status record has no word for it)",
+            ));
+        }
+        match record.code {
+            FAULT_FATAL_BOUNDS => {
+                self.b.ins().jump(self.fatal_bounds, &[]);
+            }
+            FAULT_FATAL_ARITHMETIC => {
+                self.b.ins().jump(self.fatal_arith, &[]);
+            }
+            _ => {
+                let code = self.b.ins().iconst(types::I64, i64::from(record.code));
+                self.b.def_var(self.detail, code);
+                self.b.ins().jump(self.recoverable, &[]);
+            }
+        }
+        self.after_exit();
+        Ok(())
+    }
+
     /// Native atomic RMW or compare-exchange on a 32- or 64-bit integer cell.
     fn atomic(
         &mut self,
         op: AtomicOp,
         target: &Place,
-        value: &radix_kir::Expr,
-        expected: Option<&radix_kir::Expr>,
-        result: Option<radix_kir::ir::VarId>,
+        value: &Expr,
+        expected: Option<&Expr>,
+        result: Option<VarId>,
     ) -> Result<(), PrintError> {
         let val = self.expr(value)?;
         let exp = expected.map(|e| self.expr(e)).transpose()?;

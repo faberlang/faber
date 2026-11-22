@@ -130,6 +130,9 @@ mod product_tests;
 #[cfg(test)]
 #[path = "kir/row_test.rs"]
 mod row_tests;
+#[cfg(test)]
+#[path = "kir/statements_test.rs"]
+mod statements_tests;
 
 const PRINTER: &str = "clif";
 
