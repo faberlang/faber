@@ -137,10 +137,21 @@ struct SuiteManifest {
     /// Domain name to its categories; the partition `--domain`/`--category` select by.
     #[serde(default)]
     domains: BTreeMap<String, Vec<String>>,
+    /// Group-level target expectations. Roundtrip may declare a group's inputs not applicable.
+    #[serde(default)]
+    expectations: BTreeMap<String, BTreeMap<String, GroupExpectation>>,
     /// Category of each product package, which has no corpus frontmatter. The
     /// generator reads it; the loader only checks the categories are in the table.
     #[serde(default)]
     product_categories: BTreeMap<String, String>,
+}
+
+/// One group-level expectation; supported only for the roundtrip no-op declaration.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GroupExpectation {
+    outcome: String,
+    reason: Option<String>,
 }
 
 /// One `[targets.<name>]` recipe: how the `external` lane turns a case's
@@ -401,6 +412,7 @@ impl From<TargetOptions> for TargetExpectation {
 #[derive(Clone)]
 struct TargetExpectation {
     outcome: Outcome,
+    group_declared_noop: bool,
     /// Canonical's execution phase, derived by the loader rather than recorded per target.
     phase: Option<String>,
     args: Option<Vec<String>>,
@@ -419,6 +431,7 @@ impl TargetExpectation {
     fn pass() -> Self {
         Self {
             outcome: Outcome::Pass,
+            group_declared_noop: false,
             phase: None,
             args: None,
             device_mode: None,
@@ -1023,8 +1036,18 @@ fn load_suite(root: &Path, target: &str) -> Result<LoadedSuite, SuiteError> {
             format!("suite has no [targets.{target}] recipe"),
         ));
     }
-    let expectations = BTreeMap::new();
     let suite_group = suite.group.as_deref();
+    let expectations = suite.expectations;
+    for (group, targets) in &expectations {
+        for (name, expectation) in targets {
+            if name != "roundtrip" || expectation.outcome != "not-applicable" {
+                return Err(format!(
+                    "suite expectation {group}.{name} may only declare outcome = \"not-applicable\" for roundtrip"
+                )
+                .into());
+            }
+        }
+    }
     let roots = resolve_suite_roots(root, suite.roots)?;
     // `cases_dir` is trusted suite configuration, like `[roots]`: it may traverse
     // upwards (`../../corpus/behavior`) so a suite can serve a case container that
@@ -1312,7 +1335,7 @@ fn load_case(
     cases_root: &Path,
     target: &str,
     roots: &BTreeMap<String, PathBuf>,
-    expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
+    expectations: &BTreeMap<String, BTreeMap<String, GroupExpectation>>,
     overlay: &CaseOverlay,
     suite_group: Option<&str>,
 ) -> Result<Case, SuiteError> {
@@ -1380,12 +1403,12 @@ fn parse_source_case(
     source_path: &Path,
     cases_root: &Path,
     target: &str,
-    expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
+    _expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
 ) -> Result<Case, String> {
     resolve_case(
         source_case_spec(source_path, cases_root)?,
         target,
-        expectations,
+        &BTreeMap::new(),
         None,
     )
 }
@@ -1470,7 +1493,7 @@ fn parse_case(
     cases_root: &Path,
     target: &str,
     roots: &BTreeMap<String, PathBuf>,
-    expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
+    expectations: &BTreeMap<String, BTreeMap<String, GroupExpectation>>,
     suite_group: Option<&str>,
 ) -> Result<Case, String> {
     let mut manifest: CaseManifest =
@@ -1579,8 +1602,8 @@ fn parse_case(
 fn resolve_case(
     spec: CaseSpec,
     target: &str,
-    _expectations: &BTreeMap<String, BTreeMap<String, TargetExpectation>>,
-    _suite_group: Option<&str>,
+    expectations: &BTreeMap<String, BTreeMap<String, GroupExpectation>>,
+    suite_group: Option<&str>,
 ) -> Result<Case, String> {
     let CaseSpec {
         id,
@@ -1588,7 +1611,7 @@ fn resolve_case(
         dir,
         rooted: _,
         single_file,
-        group: _,
+        group,
         category,
         domain,
         args,
@@ -1632,6 +1655,16 @@ fn resolve_case(
         expectation.outcome = Outcome::Rejects;
         expectation.rejects = true;
         expectation.reject_tokens = diagnostics.clone();
+    }
+    let group_name = group.as_deref().or(suite_group);
+    if target == "roundtrip"
+        && let Some(group_expectation) = group_name
+            .and_then(|name| expectations.get(name))
+            .and_then(|targets| targets.get(target))
+    {
+        expectation.outcome = Outcome::NotApplicable;
+        expectation.reason.clone_from(&group_expectation.reason);
+        expectation.group_declared_noop = true;
     }
     if target == "canonical" && !expectation.rejects {
         expectation.phase = Some("run".to_owned());

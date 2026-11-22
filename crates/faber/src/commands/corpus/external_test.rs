@@ -26,6 +26,7 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
         expect: None,
         target: TargetExpectation {
             outcome,
+            group_declared_noop: false,
             phase: phase.map(str::to_owned),
             args: None,
             device_mode: None,
@@ -64,15 +65,14 @@ fn roundtrip_all_not_applicable_cases_are_reported_without_claiming_a_pass() {
 }
 
 #[test]
-fn roundtrip_group_noop_does_not_authorize_selected_individual_not_applicable_pins() {
+fn group_noop_expectations_are_restricted_to_roundtrip() {
     let suite = tempfile::tempdir().expect("suite");
     fs::write(suite.path().join("main.fab"), "main {}\n").expect("case");
-    fs::write(suite.path().join("corpus.toml"), "version = 1\ncases_dir = '.'\n[expectations.product.roundtrip]\noutcome = 'not-applicable'\nreason = 'product input'\n").expect("manifest");
-    let error = load_suite(suite.path(), "roundtrip")
+    fs::write(suite.path().join("corpus.toml"), "version = 1\ncases_dir = '.'\n[expectations.product.interpreter]\noutcome = 'not-applicable'\nreason = 'product input'\n").expect("manifest");
+    let error = load_suite(suite.path(), "go")
         .err()
-        .expect("groups cannot pin applicability");
-    let message = error.message;
-    assert!(message.contains("expectations"), "{message}");
+        .expect("group no-op is roundtrip-specific");
+    assert_eq!(error.status, 78);
 }
 
 #[test]

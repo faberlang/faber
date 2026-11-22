@@ -368,7 +368,17 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
             })
         );
     }
-    let status = summary_status(passed, refused, failed);
+    let group_declared_noop = !cases.is_empty()
+        && cases.iter().all(|case| {
+            case.target.group_declared_noop && matches!(case.target.outcome, Outcome::NotApplicable)
+        });
+    let status = if failed != 0 {
+        "fail"
+    } else if group_declared_noop {
+        "pass"
+    } else {
+        summary_status(passed, refused, failed)
+    };
     println!(
         "{}",
         json!({

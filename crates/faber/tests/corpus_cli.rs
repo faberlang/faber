@@ -1319,9 +1319,40 @@ fn corpus_roundtrip_accepts_a_group_declared_all_inapplicable_product_suite() {
         "group = 'product'\n[expectations.product.roundtrip]\noutcome = 'not-applicable'\nreason = 'product input'\n",
         "[expect]\ncheck_only = true\n",
     );
+    let all_noop = run_corpus(suite.path(), "roundtrip");
+    assert_eq!(all_noop.status.code(), Some(0), "{all_noop:?}");
+    let noop_rows = records(&all_noop.stdout);
+    assert_eq!(noop_rows[0]["status"], "not-applicable");
+    assert_eq!(noop_rows[1]["status"], "pass");
+    assert_eq!(noop_rows[1]["not_applicable"], 1);
+    assert_eq!(noop_rows[1]["passed"], 0);
+
+    let control = suite.path().join("cases/control");
+    fs::create_dir_all(&control).expect("create control case");
+    fs::write(control.join("main.fab"), HELLO).expect("write standalone source");
+    fs::write(
+        control.join("case.toml"),
+        "version = 1\ngroup = 'standalone'\ninput = 'main.fab'\n",
+    )
+    .expect("write control manifest");
+
     let output = run_corpus(suite.path(), "roundtrip");
-    assert_eq!(output.status.code(), Some(78));
-    assert!(corpus_error_message(&output).contains("expectations"));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let rows = records(&output.stdout);
+    let product = rows
+        .iter()
+        .find(|row| row["case"] == "probe")
+        .expect("product-group row");
+    let control = rows
+        .iter()
+        .find(|row| row["case"] == "control")
+        .expect("standalone control row");
+    assert_eq!(product["status"], "not-applicable");
+    assert_eq!(control["status"], "pass");
+    let summary = rows.last().expect("summary");
+    assert_eq!(summary["status"], "pass");
+    assert_eq!(summary["not_applicable"], 1);
+    assert_eq!(summary["passed"], 1);
 }
 
 /// A runner-only suite case with no output assertions, for filter tests.

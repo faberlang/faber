@@ -27,6 +27,7 @@ fn case(args: &[&str]) -> Case {
         expect: None,
         target: TargetExpectation {
             outcome: Outcome::Pass,
+            group_declared_noop: false,
             phase: None,
             args: None,
             device_mode: None,

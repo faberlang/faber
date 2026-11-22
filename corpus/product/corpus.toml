@@ -9,3 +9,7 @@ tensors = ["tensor", "vector"]
 gpu = ["kernel", "device"]
 program = ["package", "cli", "annotation", "testing", "comptime", "integration", "identifier"]
 locales = ["locale"]
+
+[expectations.product.roundtrip]
+outcome = "not-applicable"
+reason = "product package directories are not standalone Faber source files"
