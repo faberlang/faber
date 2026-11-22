@@ -564,3 +564,61 @@ fn stream_section_text_decodes_base64_exactly() {
     let source = format!("{}\n+++ faber\nmain {{}}\n", base64_section("stdout", b"a\n\n"));
     assert_eq!(stream_section_text(&source, SectionStream::Stdout).as_deref(), Some("a\n\n"));
 }
+
+/// The three stream-format corpus fixtures an external highlighter or site must
+/// also recognize; the splitter keeps every payload opaque to Faber lexing.
+#[test]
+fn stream_format_corpus_fixtures_split_with_their_marker_rule() {
+    let json: &str = include_str!("../../../../corpus/reference/case/sections/json-stdout.fab");
+    let split = split_frontmatter(json).expect("json fixture");
+    assert_eq!(
+        split.body,
+        "main {\n    print «{\"label\":\"caf\\\\u00e9\",\"items\":[1,2],\"total\":42.0}»\n}\n"
+    );
+    assert_eq!(split.sections.len(), 1);
+    assert_eq!(split.sections[0].format, SectionFormat::Json);
+    assert_eq!(split.sections[0].stream, SectionStream::Stdout);
+    assert_eq!(
+        split.sections[0].content,
+        "{\"total\": 42, \"items\": [1, 2], \"label\": \"café\"}\n"
+    );
+
+    let jsonl: &str = include_str!("../../../../corpus/reference/case/sections/jsonl-stdout.fab");
+    let split = split_frontmatter(jsonl).expect("jsonl fixture");
+    assert_eq!(
+        split.body,
+        "main {\n    print «{\"ok\":true,\"id\":1}»\n    print «{\"ok\":false,\"id\":2.0}»\n}\n"
+    );
+    assert_eq!(split.sections.len(), 1);
+    assert_eq!(split.sections[0].format, SectionFormat::Jsonl);
+    assert_eq!(split.sections[0].stream, SectionStream::Stdout);
+    assert_eq!(
+        split.sections[0].bytes(),
+        b"{\"id\": 1, \"ok\": true}\n\n{\"id\": 2, \"ok\": false}\n"
+    );
+
+    let base64: &str = include_str!("../../../../corpus/reference/case/sections/base64-streams.fab");
+    let split = split_frontmatter(base64).expect("base64 fixture");
+    assert_eq!(
+        split.body,
+        "main {\n    let _ a ← line\n    let _ b ← line\n    print a\n    print b\n}\n"
+    );
+    let streams: Vec<_> = split
+        .sections
+        .iter()
+        .map(|section| section.stream)
+        .collect();
+    assert_eq!(streams, [SectionStream::Stdin, SectionStream::Stdout]);
+    assert!(
+        split
+            .sections
+            .iter()
+            .all(|section| section.format == SectionFormat::Base64)
+    );
+    assert_eq!(split.sections[0].bytes(), b"one  \ntwo\n");
+    assert_eq!(split.sections[1].bytes(), b"one  \ntwo\n");
+    assert_eq!(
+        stream_section_text(base64, SectionStream::Stdout).as_deref(),
+        Some("one  \ntwo\n")
+    );
+}
