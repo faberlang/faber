@@ -376,6 +376,12 @@ impl Validator<'_, '_> {
                 self.require_numerus_index(index, span, "array index is not numerus");
                 Some(MirType::semantic(inner))
             }
+            // A stepped cursor walk reads the item the runtime cached for this
+            // index; the element type is the cursor's payload.
+            Type::Cursor(inner) => {
+                self.require_numerus_index(index, span, "cursor index is not numerus");
+                Some(MirType::semantic(inner))
+            }
             // Queue/stack iteration reads the array-backed runtime carrier
             // through `Collection(Index)`, while the semantic types remain
             // opaque handles for their method surfaces.

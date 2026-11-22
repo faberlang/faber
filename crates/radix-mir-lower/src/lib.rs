@@ -62,3 +62,6 @@ pub mod fragment_instantiation;
 /// themselves establish that boundary: callers must preserve identity/side-table agreement and
 /// validate their completed or transformed MIR before passing it to an execution consumer.
 pub mod lower;
+
+#[cfg(test)]
+mod generator_frame_runner_test;
