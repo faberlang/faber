@@ -54,7 +54,9 @@ pub fn declares_kernels(lowered: &LoweredMirUnit<'_>) -> bool {
 /// # Errors
 ///
 /// Returns diagnostics for session admission, image construction/compilation, missing
-/// validation interner, timing overflow, or no eligible kernels (`E_DEVICE_NONE_ADMITTED`).
+/// validation interner, timing overflow, or no eligible kernels (`E_DEVICE_NONE_ADMITTED` when
+/// none was offered; an unsupported-kernel refusal with the unavailable exit class when the
+/// offered kernels all refuse).
 /// When some kernels are admitted, omitted or refused kernels remain named dispatcher
 /// refusals if execution later reaches them; successful setup does not admit every call.
 pub fn open_case_dispatcher(

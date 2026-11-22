@@ -489,7 +489,9 @@ pub(crate) fn mir_issue_diag(
 /// # Errors
 /// Returns admission, source preparation/CLI binding, device-image/module compilation, missing
 /// entry/interner, timing-overflow, or runtime diagnostics. Omitted kernels fail by name if called;
-/// an image with no eligible kernels returns `E_DEVICE_NONE_ADMITTED`.
+/// an image whose offered kernels all refuse yields the unsupported-kernel refusal with the
+/// unavailable exit class, whichever stage refuses them; only an image offered no kernel at all
+/// returns `E_DEVICE_NONE_ADMITTED`.
 pub fn run_package_on_device_session<H: radix_mir_values::Host + ?Sized>(
     config: &Config,
     input: &Path,
@@ -1332,9 +1334,11 @@ pub(crate) struct SessionDispatcher {
 /// CPU images are registered in the process-wide lane engine before module-token compilation.
 ///
 /// # Errors
-/// Returns toolchain/image, interner, module-compile, or timing diagnostics. No emittable kernel
-/// yields `E_DEVICE_NONE_ADMITTED`; individual omissions/refusals are kept for named call failures.
-/// Setup can mutate shared CPU image state and does not undo that installation on later failure.
+/// Returns toolchain/image, interner, module-compile, or timing diagnostics. Kernels the device
+/// refused at admission yield the unsupported-kernel refusal with the unavailable exit class, the
+/// same refusal the KIR launch reports; an image offered no kernel at all yields
+/// `E_DEVICE_NONE_ADMITTED`. Omitted kernels fail by name if called. Setup can mutate shared CPU
+/// image state and does not undo that installation on later failure.
 #[cfg(all(feature = "run", feature = "device-runtime"))]
 pub(crate) fn session_dispatcher(
     input: &Path,
@@ -1444,9 +1448,11 @@ manifest) to run these kernels natively on the CPU device"
         };
         // Kernels that were offered and each refused are an unsupported-kernel refusal, named by
         // its reasons. Only an image that was offered nothing, and so has no reason to name, is
-        // reported as no kernel admitted. A GPU's width refusal keeps its own code, which its
-        // `--device cpu` advice belongs to.
-        let code = if omitted.is_empty() || gpu_refused_widths {
+        // reported as no kernel admitted. Both carry the unavailable exit class like the KIR
+        // launch refusal does: whichever stage refuses the package for the device, the status
+        // the refusal exits with is the same. A GPU width refusal keeps its `--device cpu`
+        // advice.
+        let code = if omitted.is_empty() {
             "E_DEVICE_NONE_ADMITTED"
         } else {
             "E_DEVICE_UNSUPPORTED"
@@ -1457,7 +1463,11 @@ manifest) to run these kernels natively on the CPU device"
             format!("no kernel of this package lowers to the device: {detail}"),
         )
         .with_arg("code", code.to_owned())
-        .with_arg("detail", detail.clone());
+        .with_arg("detail", detail.clone())
+        .with_arg(
+            crate::exit_status::CLASS_ARG,
+            crate::exit_status::CLASS_UNAVAILABLE,
+        );
         if gpu_refused_widths {
             diagnostic = diagnostic.with_help(
                 "this package's kernels are refused by the selected GPU device; pass \
