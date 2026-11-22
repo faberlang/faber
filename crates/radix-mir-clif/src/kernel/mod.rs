@@ -1,9 +1,9 @@
 //! Cranelift lane kernels for the CPU device: a chunk executor compiled from
 //! device-form MIR behind the frozen native boundary of `radix-device-cpu`.
 //!
-//! [`compile_lane_kernel`] lowers one admitted lane-grid kernel body (the same
-//! shape-folded `ValidatedMir` function the interpreted CPU engine runs) into a
-//! native entry (with checked native-library bridges for bulk operations): it takes the chunk's
+//! [`compile_lane_kernel`] lowers one admitted lane-grid kernel body (a
+//! shape-folded `ValidatedMir` function) into a native entry (with checked
+//! native-library bridges for bulk operations): it takes the chunk's
 //! lane interval and packed launch arguments, runs the per-lane body with the
 //! interpreter's exact semantics, writes only into each write target's private
 //! scratch, and reports one [`abi`]-shaped status record. Publication,
@@ -28,15 +28,12 @@ mod grouped;
 mod lower;
 mod matmul;
 
+use radix_lexer::{Interner, Symbol};
 use radix_mir::{MirFunctionId, MirLocalId, ValidatedMir};
 use radix_types::TypeTable;
 
 pub use abi::ChunkEntry;
 pub(crate) use lower::{define_error, descriptor_flags, host_isa};
-
-#[cfg(test)]
-#[path = "lower_test.rs"]
-mod lower_tests;
 
 /// Byte codec of one scalar tensor cell or inline scalar parameter, mirroring
 /// the CPU device's `ElementKind` scalar members. Register-vector lanes use
@@ -44,7 +41,7 @@ mod lower_tests;
 /// projections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CellCodec {
-    /// One 0/1 byte.
+    /// Boolean cell: one 0/1 byte at the start of a four-byte cell.
     Bool,
     /// Bfloat16 cell, widened exactly on load.
     Bf16,
@@ -83,7 +80,7 @@ impl CellCodec {
 #[derive(Clone, Copy, Debug)]
 pub struct GenusField {
     /// The field's interned name, as a field projection names it.
-    pub name: radix_lexer::Symbol,
+    pub name: Symbol,
     /// Byte offset of the field in the packed record.
     pub offset: u32,
     /// Cell codec of the field's bytes.
@@ -149,7 +146,7 @@ pub struct LaneKernelRequest<'a> {
     /// Coherent semantic types of the same program.
     pub types: &'a TypeTable,
     /// Interner resolving the program's symbols (recoverable site texts).
-    pub interner: &'a radix_lexer::Interner,
+    pub interner: &'a Interner,
     /// The kernel body function.
     pub function: MirFunctionId,
     /// Parameter wiring in MIR parameter order.
@@ -226,9 +223,9 @@ impl LaneKernelJit {
 
 /// Compile one lane-grid kernel into a native chunk executor.
 ///
-/// Returns `Err(reason)` for any body shape this lowering does not admit; the
-/// caller keeps the interpreted engine for that kernel (a decline is a routing
-/// fact, not a diagnostic).
+/// Returns `Err(reason)` for any body shape this lowering does not admit; a
+/// decline leaves the kernel without a compiled executor, which the run route
+/// refuses (a decline is a routing fact, not a diagnostic).
 ///
 /// # Errors
 ///
@@ -242,6 +239,10 @@ impl LaneKernelJit {
 pub fn compile_lane_kernel(request: &LaneKernelRequest<'_>) -> Result<LaneKernelJit, String> {
     lower::compile(request)
 }
+
+#[cfg(test)]
+#[path = "lower_test.rs"]
+mod lower_tests;
 
 #[cfg(test)]
 #[path = "matmul_test.rs"]
