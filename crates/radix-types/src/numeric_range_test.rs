@@ -33,6 +33,13 @@ fn sixty_four_bit_cap_keeps_the_sign() {
 }
 
 #[test]
+fn mul_corners_select_extremes_across_signs() {
+    assert_eq!(r::mul((2, 3), (4, 5)), (8, 15));
+    assert_eq!(r::mul((-3, 4), (-5, 6)), (-20, 24));
+    assert_eq!(r::mul((-3, -2), (4, 5)), (-15, -8));
+}
+
+#[test]
 fn constants_take_part_by_value() {
     assert_eq!(r::smallest_width(r::add(of(U8), (1, 1))), U16);
     assert_eq!(r::smallest_width(r::add((10, 10), (-100, -100))), I8);
@@ -71,6 +78,8 @@ fn abs_and_power_ranges_are_exact() {
     assert_eq!(r::pow_const((-3, 2), 2), (0, 9));
     assert_eq!(r::pow_const((-4, -2), 2), (4, 16));
     assert_eq!(r::pow_const(of(U8), 0), (1, 1));
+    assert_eq!(r::pow_const((-3, 2), -1), (1, 1));
+    assert_eq!(r::pow_const(of(U8), 1_000), (0, i128::MAX));
     assert_eq!(r::smallest_width(r::pow_const(of(U8), 3)), U32);
     assert_eq!(r::smallest_width(r::pow_unbounded(of(I8))), I64);
     assert_eq!(r::smallest_width(r::pow_unbounded(of(U8))), U64);

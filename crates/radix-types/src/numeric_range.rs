@@ -93,15 +93,15 @@ pub fn sub(a: IntRange, b: IntRange) -> IntRange {
 /// Testing all corners handles either sign without assuming nonnegative operands.
 #[must_use]
 pub fn mul(a: IntRange, b: IntRange) -> IntRange {
-    let corners = [
-        a.0.saturating_mul(b.0),
-        a.0.saturating_mul(b.1),
-        a.1.saturating_mul(b.0),
-        a.1.saturating_mul(b.1),
-    ];
+    let (a0, a1) = a;
+    let (b0, b1) = b;
+    let p00 = a0.saturating_mul(b0);
+    let p01 = a0.saturating_mul(b1);
+    let p10 = a1.saturating_mul(b0);
+    let p11 = a1.saturating_mul(b1);
     (
-        corners.into_iter().min().unwrap_or(0),
-        corners.into_iter().max().unwrap_or(0),
+        p00.min(p01).min(p10).min(p11),
+        p00.max(p01).max(p10).max(p11),
     )
 }
 
@@ -161,7 +161,9 @@ pub fn abs(a: IntRange) -> IntRange {
 pub const MAX_CONST_EXPONENT: i128 = 128;
 
 /// Evaluate a small nonnegative power with bounded work and saturation at each product.
-fn saturating_pow(base: i128, exponent: u32) -> i128 {
+/// `pow_const` clamps the exponent first; a negative count would fold zero times and
+/// return the empty product `1`.
+fn saturating_pow(base: i128, exponent: i128) -> i128 {
     (0..exponent).fold(1_i128, |acc, _| acc.saturating_mul(base))
 }
 
@@ -173,7 +175,7 @@ fn saturating_pow(base: i128, exponent: u32) -> i128 {
 /// interval and include zero when the base interval spans it.
 #[must_use]
 pub fn pow_const(a: IntRange, n: i128) -> IntRange {
-    let n = u32::try_from(n.clamp(0, MAX_CONST_EXPONENT)).unwrap_or(0);
+    let n = n.clamp(0, MAX_CONST_EXPONENT);
     if n == 0 {
         return (1, 1);
     }
