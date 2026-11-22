@@ -53,6 +53,7 @@ const DISCOVERABLE_TARGET_ROWS: [crate::codegen::Target; 23] = [
 /// refine the row for their own compiled features and execution routes. The flags are independent:
 /// `check` does not imply `build`, and an artifact suffix or emitter can exist even when `build`
 /// is false on this reporting surface.
+#[allow(clippy::struct_excessive_bools)] // WHY: check, build, run and package are independent answers.
 pub struct TargetCapabilities {
     /// Whether source checking is advertised; retained even when the target backend is absent.
     /// This is not a promise that all target-specific lowering or legality checks will pass.

@@ -2874,7 +2874,7 @@ pub fn adjust_diagnostic_lines_for_body(diagnostics: &mut [Diagnostic], raw_sour
     let Some(prefix) = raw_source.get(..body_byte_offset as usize) else {
         return;
     };
-    let body_line_offset = prefix.bytes().filter(|byte| *byte == b'\n').count() as u32;
+    let body_line_offset = u32::try_from(prefix.bytes().filter(|byte| *byte == b'\n').count()).unwrap_or(u32::MAX);
     if body_line_offset == 0 {
         return;
     }

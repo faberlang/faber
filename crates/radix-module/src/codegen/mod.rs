@@ -1943,7 +1943,8 @@ pub fn generate_swift_cli(
     #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] types: &TypeTable,
     #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] interner: &Interner,
     #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))] cli_program: &crate::cli::CliProgram,
-    _tensor_edge_policies: &radix_hir::TensorEdgePolicyTable,
+    #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))]
+    tensor_edge_policies: &radix_hir::TensorEdgePolicyTable,
     #[cfg_attr(not(feature = "hir-swift"), allow(unused_variables))]
     display_tokens: &radix_codegen_shared::names::DisplayTokens,
 ) -> Result<crate::SwiftOutput, CodegenError> {
@@ -1956,7 +1957,7 @@ pub fn generate_swift_cli(
         let hir = hir.without_unavailable_declarations(interner);
         let mut generator = swift::SwiftCodegen::new(&hir, types, interner);
         generator.set_display_tokens(display_tokens.clone());
-        generator.set_word_routes(&_tensor_edge_policies.word_routes);
+        generator.set_word_routes(&tensor_edge_policies.word_routes);
         let output = generator.generate_cli(&hir, types, interner, &ir)?;
         Ok(crate::SwiftOutput { code: output.code })
     }

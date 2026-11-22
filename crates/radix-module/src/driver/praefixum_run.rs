@@ -40,6 +40,10 @@ use std::time::Duration;
 /// that has not returned within this time is killed and refused as `praefixum_step_limit`.
 pub(super) const PRAEFIXUM_TIME_BUDGET: Duration = Duration::from_secs(5);
 
+/// Serializes evaluation because the runtime's execution state is process-global.
+/// A poisoned lock only means an earlier evaluation panicked; it guards no state, so recover it.
+static EVALUATION: Mutex<()> = Mutex::new(());
+
 /// Temporary definition identity reserved for the synthetic evaluation function.
 ///
 /// The scratch HIR must not contain another definition with this ID. MIR lookup uses the
@@ -259,9 +263,6 @@ pub fn run_linked_function(
             unsupported(error.message)
         }
     })?;
-    // The runtime's execution state is process-global, so concurrent evaluations queue here.
-    static EVALUATION: Mutex<()> = Mutex::new(());
-    // A poisoned lock only means an earlier evaluation panicked; it guards no state, so recover it.
     let _serial = EVALUATION
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);

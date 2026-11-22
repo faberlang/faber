@@ -201,14 +201,14 @@ pub(super) fn encode(value: &Value, out: &mut Vec<u8>) -> Result<(), String> {
             out.push(6);
             let cells = cells.borrow();
             length(out, cells.len())?;
-            for cell in cells.iter() {
+            for cell in cells.as_slice() {
                 encode(cell, out)?;
             }
         }
         Value::Tuple(cells) => {
             out.push(7);
             length(out, cells.len())?;
-            for cell in cells.iter() {
+            for cell in cells.as_slice() {
                 encode(cell, out)?;
             }
         }
@@ -216,7 +216,8 @@ pub(super) fn encode(value: &Value, out: &mut Vec<u8>) -> Result<(), String> {
             out.push(8);
             let entries = entries.borrow();
             length(out, entries.len())?;
-            for (key, value) in entries.iter() {
+            let entries: &FxHashMap<MapKey, Value> = &entries;
+            for (key, value) in entries {
                 encode(&key.to_value(), out)?;
                 encode(value, out)?;
             }
@@ -226,7 +227,8 @@ pub(super) fn encode(value: &Value, out: &mut Vec<u8>) -> Result<(), String> {
             out.extend_from_slice(&def.0.to_le_bytes());
             let fields = fields.borrow();
             length(out, fields.len())?;
-            for (symbol, value) in fields.iter() {
+            let fields: &FxHashMap<Symbol, Value> = &fields;
+            for (symbol, value) in fields {
                 out.extend_from_slice(&symbol.0.to_le_bytes());
                 encode(value, out)?;
             }

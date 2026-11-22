@@ -18,26 +18,19 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("mir-evm")
 pedantic = { level = "deny", priority = -1 }
 # Operator ruling 2026-10-30: implicit_hasher and must_use_candidate are off workspace-wide.
 must_use_candidate = "allow"
-# (lib + tests + examples + bins).
-# Structural / intentional
 # Operator ruling 2026-11-02: too_many_lines is off workspace-wide, like the two above; its findings are not debt.
 too_many_lines = "allow"
-match_same_arms = "allow"
-struct_excessive_bools = "allow"
-fn_params_excessive_bools = "allow"
-struct_field_names = "allow"
-# Residual pedantic judgment (API shape / noisy style)
-needless_pass_by_value = "allow"
-similar_names = "allow"
-unnecessary_wraps = "allow"
-unused_self = "allow"
-items_after_statements = "allow"
-used_underscore_items = "allow"
 # Operator ruling 2026-10-30: implicit_hasher remains allowed at this scope.
 implicit_hasher = "allow"
+# Not a pedantic lint: the default `too_many_arguments` group fits the driver's
+# explicit-signature style; separate from the pedantic debt this scope cleared.
 too_many_arguments = "allow"
-doc_markdown = "allow"
-missing_panics_doc = "allow"
+
+# The hygiene scan is its own target, so `cargo test --test hygiene` (CI and the
+# per-change proof) runs it by name.
+[[test]]
+name = "hygiene"
+path = "tests/hygiene.rs"
 
 # The full-compile benchmark also times the in-process scripting path
 # (`radix_module::mir::run_source`, the runner lane); a core-only build excludes it.

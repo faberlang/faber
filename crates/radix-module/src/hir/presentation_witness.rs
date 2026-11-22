@@ -172,7 +172,7 @@ fn register_function_sites(
 /// Non-type fields must not shift type-slot keys relative to lowering and wire validation.
 fn register_annotation_sites(
     sites: &mut FxHashMap<radix_hir::HirTypeSite, TypeId>,
-    owner: radix_hir::HirOwnerRef,
+    owner: &radix_hir::HirOwnerRef,
     annotations: &[radix_hir::HirAnnotation],
 ) {
     for (annotation, ann) in annotations.iter().enumerate() {
@@ -181,7 +181,7 @@ fn register_annotation_sites(
             if let radix_hir::HirAnnotationValue::Type(ty) = value.value {
                 register_site(
                     sites,
-                    owner.clone(),
+                    (*owner).clone(),
                     radix_hir::HirTypeSlot::AnnotationField {
                         annotation: u32::try_from(annotation).unwrap_or(u32::MAX),
                         field,
@@ -199,7 +199,7 @@ impl HirVisitor for TypeSiteRegistry {
     /// Children still need descent for local, method, and expression-owned type sites.
     fn visit_item(&mut self, item: &radix_hir::HirItem) {
         let owner = radix_hir::HirOwnerRef::Def(item.def_id);
-        register_annotation_sites(&mut self.sites, owner.clone(), &item.annotations);
+        register_annotation_sites(&mut self.sites, &owner, &item.annotations);
         match &item.kind {
             radix_hir::HirItemKind::Function(function) => {
                 register_function_sites(&mut self.sites, item.def_id, function);
@@ -220,7 +220,7 @@ impl HirVisitor for TypeSiteRegistry {
                     );
                     register_annotation_sites(
                         &mut self.sites,
-                        radix_hir::HirOwnerRef::Def(field.def_id),
+                        &radix_hir::HirOwnerRef::Def(field.def_id),
                         &field.annotations,
                     );
                 }
@@ -283,7 +283,11 @@ impl HirVisitor for TypeSiteRegistry {
     /// Methods own their callable slots independently of the enclosing struct's field slots.
     fn visit_method(&mut self, method: &radix_hir::HirMethod) {
         register_function_sites(&mut self.sites, method.def_id, &method.func);
-        register_annotation_sites(&mut self.sites, radix_hir::HirOwnerRef::Def(method.def_id), &method.annotations);
+        register_annotation_sites(
+            &mut self.sites,
+            &radix_hir::HirOwnerRef::Def(method.def_id),
+            &method.annotations,
+        );
         walk_method(self, method);
     }
 

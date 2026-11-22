@@ -145,6 +145,7 @@ pub struct VerifyCommand {
 /// Product dispatch owns source loading, package/manifest policy, generated
 /// artifacts, and any external tool invocations. This value alone neither
 /// proves target support nor creates the output directory.
+#[allow(clippy::struct_excessive_bools)] // WHY: the flags are independent request switches.
 #[derive(Debug)]
 pub struct BuildCommand {
     /// Compile-time admission policy for device functions.

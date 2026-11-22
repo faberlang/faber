@@ -115,6 +115,7 @@ pub use crate::codegen::HostWorkerCount;
 /// not validate combinations or enable missing Cargo features. An unavailable target is a
 /// later driver failure, not a construction error. Defaults and locale-directory discovery
 /// live in `Default`; this type does not own the session's memo cells.
+#[allow(clippy::struct_excessive_bools)] // WHY: each policy switch is an independent option.
 #[derive(Debug, Clone)]
 pub struct Config {
     /// Output target identity used by qualification and emission policy.

@@ -1,9 +1,10 @@
 //! The radix-module integration tests, built as one test binary.
 //!
-//! Each file beside this one is a module of the single `integration` test
-//! target (`autotests = false` in Cargo.toml), so the crate is linked once for
-//! all of them and their tests run in parallel. Feature and platform gates stay
-//! on each module as its own `#![cfg(...)]`.
+//! Each file beside this one is a module of the `integration` test target
+//! (`autotests = false` in Cargo.toml), so the crate is linked once for all of
+//! them and their tests run in parallel. The `hygiene` scan is the one declared
+//! separately, so it runs under `cargo test --test hygiene`. Feature and
+//! platform gates stay on each module as its own `#![cfg(...)]`.
 
 mod backward_emit_test;
 mod backward_skip_test;
@@ -16,7 +17,6 @@ mod fhir_malformed;
 mod hir_artifact_adversarial;
 mod hir_artifact_round_trip;
 mod hir_trivia;
-mod hygiene;
 mod locale002_explicit_pack;
 mod pipeline_smoke_test;
 mod reduction_swift_nan_test;
