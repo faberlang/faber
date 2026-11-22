@@ -36,7 +36,7 @@ codebase; do not infer their implementation or support from this checkout.
 | Grammar text | here | `grammar/sources/` |
 | Norma standard library | here | `lib/norma/{src,exempla,locale}/`; proof packages `corpus/norma/` |
 | Locale packs | here | `locale/<id>/pack.toml`, `lib/norma/locale/` |
-| Corpus and corpus suites | here | `corpus/<suite>/` (each with its `corpus.toml`), `corpus/known-results.json` |
+| Corpus and corpus suites | here | `corpus/<suite>/` (each with its `corpus.toml`) |
 
 ## Build and run
 
@@ -241,8 +241,8 @@ English fragments of the message and never add a shim.
   (`reference`, `product`, `simulations`, `norma`, `behavior`, `acceptance`).
   Cases are discovered: a `.fab` file or a `faber.toml` package is a case, its
   oracle in its own header and sections. Targets use the harness default
-  recipes. Known per-target failures of the reference, product and simulation
-  cases live in `corpus/known-results.json`, keyed by path under `corpus/`.
+  recipes. No runtime outcomes are committed: a target that cannot express a
+  construct refuses it by name and reports `refused`, separate from failures.
 
 ```bash
 target/debug/faber corpus corpus/reference --target interpreter
@@ -259,17 +259,18 @@ Add an exemplar:
 
 1. Write `corpus/<term>/<name>.fab` with a `+++ text stdout` section for its expected stdout.
 2. Nothing else to register: the reference suite discovers the file, and its
-   stdout section is the oracle. A target that cannot run it yet gets a row in
-   `corpus/known-results.json` (keyed `reference/<term>/<name>.fab`) with its
-   `known_fail_why`.
+   stdout section is the oracle. A target that cannot express the construct
+   refuses it by name (`refused` in the summary); an output or exit mismatch
+   is a failure, never an expected one.
 3. A negative exemplar declares `diagnostics = ["CODE:issue"]` in its header
    (and `[case.expect] check_only = true` when it must not run).
 4. Run the three targets above with `--filter <term>`.
 
 Product cases (`group = "product"`, `input_root = "product"`, `input = "<name>"`)
-are check-only in this suite. The case outcomes are `pass`, `known-fail`,
-`not-applicable` and `rejects`; a failing case is a regression or a stale
-expectation, never something to silence.
+are check-only in this suite. The case outcomes are `pass`, `rejects` and
+`not-applicable`, and a run the target cannot serve reports `refused`; a
+failing case is a regression or a stale expectation, never something to
+silence.
 
 ## Compiler rules
 

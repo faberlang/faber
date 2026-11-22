@@ -14,7 +14,6 @@ or `rg` before relying on it.
 | `corpus/` | the corpus tree: `reference/` (language exempla), `behavior/`, `product/`, `simulations/`, `acceptance/` — see `corpus/README.md` |
 | `corpus/reference/` | single-file language exempla with `+++ text stdout` goldens |
 | `corpus/product/` | package fixtures with `faber.toml` |
-| `corpus/known-results.json` | known per-target results of the reference, product and simulation suites |
 | `runtime/c/`, `runtime/clif/` | the C runtime header and the CLIF host runtime crate |
 | `skills/` | the `faber` and `faberlang` skills |
 
