@@ -1,9 +1,6 @@
 //! Execute the generated entries with poisoned outputs, including cancellation,
 //! empty scans, exclusive/reverse traversal, and intermediate binary32 rounding.
 
-// The oracle intentionally rounds the exact binary64 total at a binary32 cell store.
-#![allow(clippy::cast_possible_truncation)]
-
 use super::abi;
 
 use super::*;
@@ -369,6 +366,10 @@ fn tensor_lift_and_collection_keep_their_distinct_operand_rounding() {
     let input = [1.5, -1.5, 0.0, 3.0];
     let (status, collection) = run(Probe::Product, &input, 4);
     assert_eq!(status[0], abi::STATUS_OK);
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the oracle rounds the exact binary64 product at the binary32 cell store"
+    )]
     let expected = input.map(|value| (f64::from(value) * (1.0 + 2_f64.powi(-24))) as f32);
     assert_eq!(collection, expected);
     let (status, lifted) = run(Probe::Lift, &input, 4);
@@ -397,11 +398,21 @@ fn native_scan_prefixes_are_exact_in_both_directions_and_empty_is_safe() {
             for position in 0..4 {
                 let index = if reverse { 3 - position } else { position };
                 if exclusive {
-                    expected[index] = sum.total().expect("finite sum") as f32;
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        reason = "the oracle rounds the exact binary64 total at the binary32 cell store"
+                    )]
+                    let prefix = sum.total().expect("finite sum") as f32;
+                    expected[index] = prefix;
                 }
                 sum.add(f64::from(input[index])).expect("finite term");
                 if !exclusive {
-                    expected[index] = sum.total().expect("finite sum") as f32;
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        reason = "the oracle rounds the exact binary64 total at the binary32 cell store"
+                    )]
+                    let prefix = sum.total().expect("finite sum") as f32;
+                    expected[index] = prefix;
                 }
             }
             assert_eq!(output, expected, "exclusive={exclusive}, reverse={reverse}");
@@ -442,11 +453,24 @@ fn unary_tensor_exp_keeps_wide_intermediates_and_checks_overflow() {
     let input = [-4.44_f32, 2.0, -1.0, 1.0];
     let (status, unary) = run(Probe::UnaryExp, &input, 4);
     assert_eq!(status[0], abi::STATUS_OK);
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the oracle rounds the exact binary64 total at the binary32 cell store"
+    )]
     let expected = input.map(|value| (f64::from(value).exp() + 1.0) as f32);
     assert_eq!(unary, expected);
     let (status, typed) = run(Probe::TypedExp, &input, 4);
     assert_eq!(status[0], abi::STATUS_OK);
-    let expected = input.map(|value| (f64::from(f64::from(value).exp() as f32) + 1.0) as f32);
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the typed exp stores its intermediate in a binary32 cell"
+    )]
+    let exp32 = |value: f32| f64::from(value).exp() as f32;
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the oracle rounds the exact binary64 sum at the binary32 cell store"
+    )]
+    let expected = input.map(|value| (f64::from(exp32(value)) + 1.0) as f32);
     assert_eq!(typed, expected);
     assert_ne!(unary, typed);
     let (status, output) = run(Probe::UnaryExp, &[1000.0; 4], 4);
