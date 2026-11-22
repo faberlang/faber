@@ -107,7 +107,7 @@ pub(super) fn extract_float_at_width(
         },
         _ => Err(RunnerError::conversion(
             span,
-            "valor to fractus conversion failed",
+            trap_text::conversion_failed("valor", "fractus"),
         )),
     }
 }
@@ -174,7 +174,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             if !self.check_json_document(&value, span)? {
                 return Err(RunnerError::conversion(
                     span,
-                    "json to textus conversion failed",
+                    trap_text::conversion_failed("json", "textus"),
                 ));
             }
             return Ok(Value::Str(self.value_to_json_wire(&value, span)?.into()));
@@ -293,9 +293,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         match value {
             // Canonical `Magnus` values are outside both 64-bit carriers, so none fit a bounded
             // integer width; accepting the host carrier would bypass magnitude checking.
-            Value::Magnus(_) => {
-                self.recover_or_fail(recovery, span, "numerus to numerus conversion out of range")
-            }
+            Value::Magnus(_) => self.recover_or_fail(
+                recovery,
+                span,
+                trap_text::conversion_out_of_range("numerus", "numerus"),
+            ),
             Value::Str(text) => match self.parse_textus_numerus(&text, params) {
                 // Parsing into the wider carrier must not admit text outside the destination
                 // width, but must preserve the unsigned upper half through `u64::MAX`.
@@ -303,11 +305,13 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Ok(_) => self.recover_or_fail(
                     recovery,
                     span,
-                    "textus to numerus conversion out of range",
+                    trap_text::TEXTUS_TO_NUMERUS_CONVERSION_OUT_OF_RANGE,
                 ),
-                Err(_) => {
-                    self.recover_or_fail(recovery, span, "textus to numerus conversion failed")
-                }
+                Err(_) => self.recover_or_fail(
+                    recovery,
+                    span,
+                    trap_text::TEXTUS_TO_NUMERUS_CONVERSION_FAILED,
+                ),
             },
             // Check after rounding: a fraction outside a bound can round into range, while
             // non-finite values must never reach Rust's saturating float-to-integer cast.
@@ -319,7 +323,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     self.recover_or_fail(
                         recovery,
                         span,
-                        "fractus to numerus conversion out of range",
+                        trap_text::conversion_out_of_range("fractus", "numerus"),
                     )
                 }
             }
@@ -331,7 +335,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     return self.recover_or_fail(
                         recovery,
                         span,
-                        "numerus to numerus conversion out of range",
+                        trap_text::conversion_out_of_range("numerus", "numerus"),
                     );
                 }
                 Ok(Value::Int(v))
@@ -344,7 +348,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     self.recover_or_fail(
                         recovery,
                         span,
-                        "numerus to numerus conversion out of range",
+                        trap_text::conversion_out_of_range("numerus", "numerus"),
                     )
                 }
             }
@@ -353,16 +357,18 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 _ => self.recover_or_fail(
                     recovery,
                     span,
-                    "numerus to numerus conversion out of range",
+                    trap_text::conversion_out_of_range("numerus", "numerus"),
                 ),
             },
             Value::Sermo(sermo) => match self.sermo_first_item(&sermo, span) {
                 Ok(value) => {
                     self.convert_to_numerus_from(value, source_ty, params, width, recovery, span)
                 }
-                Err(_) if recovery.is_some() => {
-                    self.recover_or_fail(recovery, span, "sermo to numerus conversion failed")
-                }
+                Err(_) if recovery.is_some() => self.recover_or_fail(
+                    recovery,
+                    span,
+                    trap_text::conversion_failed("sermo", "numerus"),
+                ),
                 Err(error) => Err(error),
             },
             Value::Octeti(bytes) => {
@@ -419,12 +425,16 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         };
         match result {
             Ok(value) => Ok(Value::Int(value)),
-            Err(DecimalTextError::Invalid) => {
-                self.recover_or_fail(recovery, span, "textus to numerus conversion failed")
-            }
-            Err(DecimalTextError::OutOfRange) => {
-                self.recover_or_fail(recovery, span, "textus to numerus conversion out of range")
-            }
+            Err(DecimalTextError::Invalid) => self.recover_or_fail(
+                recovery,
+                span,
+                trap_text::TEXTUS_TO_NUMERUS_CONVERSION_FAILED,
+            ),
+            Err(DecimalTextError::OutOfRange) => self.recover_or_fail(
+                recovery,
+                span,
+                trap_text::TEXTUS_TO_NUMERUS_CONVERSION_OUT_OF_RANGE,
+            ),
         }
     }
 
@@ -447,7 +457,10 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             return crate::decimal::pow10(scale)
                 .and_then(|factor| mode.round_quotient(carrier, factor))
                 .ok_or_else(|| {
-                    RunnerError::conversion(span, "decimal to numerus conversion failed")
+                    RunnerError::conversion(
+                        span,
+                        trap_text::conversion_failed("decimal", "numerus"),
+                    )
                 });
         }
         let raw = match value {
@@ -465,8 +478,9 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         let scale = decimal_scale_factor(source_width).ok_or_else(|| {
             RunnerError::internal(span, "decimal conversion requires decimal width")
         })?;
-        mode.round_quotient(i128::from(raw), scale)
-            .ok_or_else(|| RunnerError::conversion(span, "decimal to numerus conversion failed"))
+        mode.round_quotient(i128::from(raw), scale).ok_or_else(|| {
+            RunnerError::conversion(span, trap_text::conversion_failed("decimal", "numerus"))
+        })
     }
 
     /// Apply optional rounding (half-even by default), then check the destination integer range.
@@ -488,16 +502,22 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             return self.recover_or_fail(
                 recovery,
                 span,
-                "decimal to numerus conversion out of range",
+                trap_text::conversion_out_of_range("decimal", "numerus"),
             );
         }
         if target_width.is_unsigned_int() {
             return u64::try_from(rounded).map(Value::UInt).map_err(|_| {
-                RunnerError::conversion(span, "decimal to numerus conversion out of range")
+                RunnerError::conversion(
+                    span,
+                    trap_text::conversion_out_of_range("decimal", "numerus"),
+                )
             });
         }
         i64::try_from(rounded).map(Value::Int).map_err(|_| {
-            RunnerError::conversion(span, "decimal to numerus conversion out of range")
+            RunnerError::conversion(
+                span,
+                trap_text::conversion_out_of_range("decimal", "numerus"),
+            )
         })
     }
 
@@ -653,7 +673,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             return self.recover_or_fail(
                 recovery,
                 span,
-                "fractus to numerus conversion out of range",
+                trap_text::conversion_out_of_range("fractus", "numerus"),
             );
         }
         // A float source reduces by its exact integer value: narrowing it
@@ -693,7 +713,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             return self.recover_or_fail(
                 recovery,
                 span,
-                "fractus to numerus conversion out of range",
+                trap_text::conversion_out_of_range("fractus", "numerus"),
             );
         }
         let exact = self.policy_word_source_value(value, source_ty, params, span)?;
@@ -736,7 +756,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 match self.convert_to_numerus_from(value, source_ty, params, width, None, span) {
                     Ok(converted) => converted,
                     Err(error) if error.is_conversion_failure() => {
-                        return self.recover_or_fail(recovery, span, &error.message);
+                        return self.recover_or_fail(recovery, span, error.message);
                     }
                     Err(error) => return Err(error),
                 };
@@ -745,7 +765,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 _ => self.recover_or_fail(
                     recovery,
                     span,
-                    "numerus to numerus conversion out of range",
+                    trap_text::conversion_out_of_range("numerus", "numerus"),
                 ),
             };
         }
@@ -759,7 +779,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             return self.recover_or_fail(
                 recovery,
                 span,
-                "fractus to numerus conversion out of range",
+                trap_text::conversion_out_of_range("fractus", "numerus"),
             );
         }
         let exact = self.policy_word_source_value(value, source_ty, params, span)?;
@@ -981,9 +1001,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     Ok(Value::Float(round_float_at_slot(v, width)))
                 }
                 Ok(v) => Ok(Value::Float(v)),
-                Err(_) => {
-                    self.recover_or_fail(recovery, span, "textus to fractus conversion failed")
-                }
+                Err(_) => self.recover_or_fail(
+                    recovery,
+                    span,
+                    trap_text::conversion_failed("textus", "fractus"),
+                ),
             },
             // `int ↦ f32` rounds once, nearest-even, straight from the
             // integer: going through `f64` first would round twice and can
@@ -1106,7 +1128,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 } else if text.as_str() == false_word {
                     Ok(Value::Bool(false))
                 } else {
-                    self.recover_or_fail(recovery, span, "text to bivalens conversion failed")
+                    self.recover_or_fail(
+                        recovery,
+                        span,
+                        trap_text::conversion_failed("text", "bivalens"),
+                    )
                 }
             }
             Value::Int(v) => self.bivalens_from_scalar_truthiness(v != 0, recovery, span),
@@ -1117,9 +1143,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Value::Bool(v) => Ok(Value::Bool(v)),
             Value::Sermo(sermo) => match self.sermo_first_item(&sermo, span) {
                 Ok(value) => self.convert_to_bivalens(value, recovery, span),
-                Err(_) if recovery.is_some() => {
-                    self.recover_or_fail(recovery, span, "sermo to bivalens conversion failed")
-                }
+                Err(_) if recovery.is_some() => self.recover_or_fail(
+                    recovery,
+                    span,
+                    trap_text::conversion_failed("sermo", "bivalens"),
+                ),
                 Err(error) => Err(error),
             },
             other => Err(RunnerError::internal(
@@ -1246,7 +1274,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         if self.check_json_document(&value, span)? {
             self.materialize_json_value(value, span)
         } else {
-            self.recover_or_fail(recovery, span, "valor to json conversion failed")
+            self.recover_or_fail(
+                recovery,
+                span,
+                trap_text::conversion_failed("valor", "json"),
+            )
         }
     }
 
@@ -1561,7 +1593,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         } else {
             Err(RunnerError::conversion(
                 span,
-                "valor to json conversion failed",
+                trap_text::conversion_failed("valor", "json"),
             ))
         }
     }
@@ -1578,7 +1610,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         let mut text = String::new();
         for item in self.sermo_items(&sermo, span)? {
             let Value::Str(part) = item else {
-                return self.recover_or_fail(recovery, span, "sermo to textus conversion failed");
+                return self.recover_or_fail(
+                    recovery,
+                    span,
+                    trap_text::conversion_failed("sermo", "textus"),
+                );
             };
             text.push_str(&part);
         }
@@ -1726,7 +1762,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         match value {
             Value::Str(text) => {
                 if text.chars().count() > capacity {
-                    self.recover_or_fail(recovery, span, "ascii to bounded ascii conversion failed")
+                    self.recover_or_fail(
+                        recovery,
+                        span,
+                        trap_text::conversion_failed("ascii", "bounded ascii"),
+                    )
                 } else {
                     Ok(Value::Str(text))
                 }
@@ -1803,7 +1843,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 if text.is_ascii() {
                     Ok(Value::Str(text))
                 } else {
-                    self.recover_or_fail(recovery, span, "textus to ascii conversion failed")
+                    self.recover_or_fail(
+                        recovery,
+                        span,
+                        trap_text::conversion_failed("textus", "ascii"),
+                    )
                 }
             }
             Value::Octeti(bytes) => {
@@ -1838,7 +1882,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             Value::Regex(program) => Ok(Value::Regex(program)),
             Value::Str(pattern) => match RegexProgram::compile(&pattern) {
                 Ok(program) => Ok(Value::Regex(Rc::new(program))),
-                Err(payload) => self.recover_or_fail(recovery, span, &payload),
+                Err(payload) => self.recover_or_fail(recovery, span, payload),
             },
             other => Err(RunnerError::internal(
                 span,
@@ -1873,7 +1917,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             // String sources parse as RFC3339 wire text; recovery honors `⊥`.
             Value::Str(text) => match Instans::from_rfc3339(&text, precision) {
                 Some(value) => Ok(Value::Instans(value)),
-                None => self.recover_or_fail(recovery, span, "textus to instans conversion failed"),
+                None => self.recover_or_fail(
+                    recovery,
+                    span,
+                    trap_text::TEXTUS_TO_INSTANS_CONVERSION_FAILED,
+                ),
             },
             // Integer sources are interpreted as epoch units at the target precision.
             Value::Int(epoch) => Ok(Value::Instans(Instans::from_epoch_integer(
@@ -1886,7 +1934,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Err(_) => self.recover_or_fail(
                     recovery,
                     span,
-                    "numerus to instans conversion out of range",
+                    trap_text::conversion_out_of_range("numerus", "instans"),
                 ),
             },
             other => Err(RunnerError::internal(
@@ -1915,10 +1963,10 @@ fn decimal_source_width(types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
 fn decimal_text_error(error: DecimalTextError, span: Span) -> RunnerError {
     match error {
         DecimalTextError::Invalid => {
-            RunnerError::conversion(span, "textus to numerus conversion failed")
+            RunnerError::conversion(span, trap_text::TEXTUS_TO_NUMERUS_CONVERSION_FAILED)
         }
         DecimalTextError::OutOfRange => {
-            RunnerError::conversion(span, "textus to numerus conversion out of range")
+            RunnerError::conversion(span, trap_text::TEXTUS_TO_NUMERUS_CONVERSION_OUT_OF_RANGE)
         }
     }
 }

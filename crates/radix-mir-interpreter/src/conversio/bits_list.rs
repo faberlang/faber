@@ -25,6 +25,7 @@ use crate::{Host, Runner, RunnerError};
 use radix_codegen_shared::hints::{self, EndianHint};
 use radix_lexer::{Span, Symbol};
 use radix_mir::MirOperand;
+use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{BitsWidth, NumericWidth, Primitive, Type, TypeId};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -187,7 +188,11 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         // Require whole groups before decoding: otherwise chunks_exact would silently discard
         // a trailing partial element, violating the pattern-preserving conversion contract.
         if bytes.len() % to_bytes != 0 {
-            return Some(self.recover_or_fail(recovery, span, "bits list length mismatch"));
+            return Some(self.recover_or_fail(
+                recovery,
+                span,
+                trap_text::BITS_LIST_LENGTH_MISMATCH,
+            ));
         }
         let mut items = Vec::with_capacity(bytes.len() / to_bytes);
         for chunk in bytes.chunks_exact(to_bytes) {
@@ -296,7 +301,11 @@ impl<H: Host + ?Sized> Runner<'_, H> {
         };
         match decoded {
             Some(text) => Ok(Value::Str(text.into())),
-            None => self.recover_or_fail(recovery, span, "bits list to textus conversion failed"),
+            None => self.recover_or_fail(
+                recovery,
+                span,
+                trap_text::conversion_failed("bits list", "textus"),
+            ),
         }
     }
 

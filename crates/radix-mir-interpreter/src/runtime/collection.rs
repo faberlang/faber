@@ -2,12 +2,12 @@
 //! element-count checks, containment, and set algebra.
 
 use super::{
-    ERR_ACCIPE_INVALID_INDEX, ERR_ELEMENT_COUNT_OVERFLOW, IndexExpr, LIST_INDEX_OUT_OF_BOUNDS,
-    MAP_MISSING_KEY, MirCollectionOp, MirOperand, MirPlaceBase, MirProjection, MirType, Primitive,
-    Rc, RefCell, Runner, RunnerError, Span, TEXT_INDEX_OUT_OF_BOUNDS, TensorValue, Type, TypeId,
-    Value, as_text_str, byte_from_value, index_failure, shape_element, tensor_dim_non_negative,
-    tensor_shape_element_count, text_window_outside, values_equal, window_bounds, window_failure,
-    window_inside, window_step,
+    BYTES_INDEX_TRAP, ERR_ACCIPE_INVALID_INDEX, ERR_ELEMENT_COUNT_OVERFLOW, IndexExpr,
+    LIST_INDEX_OUT_OF_BOUNDS, MAP_MISSING_KEY, MirCollectionOp, MirOperand, MirPlaceBase,
+    MirProjection, MirType, Primitive, Rc, RefCell, Runner, RunnerError, Span,
+    TEXT_INDEX_OUT_OF_BOUNDS, TensorValue, Type, TypeId, Value, as_text_str, byte_from_value,
+    index_failure, shape_element, tensor_dim_non_negative, tensor_shape_element_count,
+    text_window_outside, values_equal, window_bounds, window_failure, window_inside, window_step,
 };
 
 impl<H: crate::Host + ?Sized> Runner<'_, H> {
@@ -223,7 +223,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                         .collect::<Result<Vec<_>, _>>()?;
                     let Some((start, end)) = window_inside(start, end, bytes.len()) else {
                         return Err(window_failure(
-                            RunnerError::internal(span, "list<b8> index out of bounds"),
+                            RunnerError::internal(span, BYTES_INDEX_TRAP),
                             start,
                             end,
                             bytes.len(),
@@ -312,7 +312,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 if let Some((start, end)) = window_bounds(index, span)? {
                     let Some((start, end)) = window_inside(start, end, bytes.len()) else {
                         return Err(window_failure(
-                            RunnerError::internal(span, "list<b8> index out of bounds"),
+                            RunnerError::internal(span, BYTES_INDEX_TRAP),
                             start,
                             end,
                             bytes.len(),
@@ -329,7 +329,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     .map(|byte| Value::Int(i64::from(*byte)))
                     .ok_or_else(|| {
                         index_failure(
-                            RunnerError::internal(span, "list<b8> index out of bounds"),
+                            RunnerError::internal(span, BYTES_INDEX_TRAP),
                             idx,
                             bytes.len(),
                         )

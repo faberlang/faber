@@ -47,6 +47,7 @@
 )]
 
 use super::*;
+use radix_runtime_contract::trap::text as trap_text;
 
 fn resolved_key_type(
     declared: radix_types::TypeId,
@@ -287,12 +288,20 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 .collect::<Result<Vec<_>, _>>();
             return match converted {
                 Ok(items) => Ok(Value::Array(Rc::new(RefCell::new(items)))),
-                Err(_) => self.recover_or_fail(recovery, span, "valor to lista conversion failed"),
+                Err(_) => self.recover_or_fail(
+                    recovery,
+                    span,
+                    trap_text::conversion_failed("valor", "lista"),
+                ),
             };
         }
         match self.convert_to_array_inner(value, source_ty, element, struct_defaults, span) {
             Ok(value) => Ok(value),
-            Err(_) => self.recover_or_fail(recovery, span, "valor to lista conversion failed"),
+            Err(_) => self.recover_or_fail(
+                recovery,
+                span,
+                trap_text::conversion_failed("valor", "lista"),
+            ),
         }
     }
 
@@ -328,21 +337,13 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         let Ok(converted) =
             self.convert_to_array_inner(value, source_ty, element, struct_defaults, span)
         else {
-            return self.recover_or_fail(
-                recovery,
-                span,
-                radix_runtime_contract::trap::text::LIST_TO_BOUNDED_FAILED,
-            );
+            return self.recover_or_fail(recovery, span, trap_text::LIST_TO_BOUNDED_FAILED);
         };
         let fits = matches!(&converted, Value::Array(cell) if cell.borrow().len() <= capacity);
         if fits {
             Ok(converted)
         } else {
-            self.recover_or_fail(
-                recovery,
-                span,
-                radix_runtime_contract::trap::text::LIST_TO_BOUNDED_FAILED,
-            )
+            self.recover_or_fail(recovery, span, trap_text::LIST_TO_BOUNDED_FAILED)
         }
     }
 
@@ -371,7 +372,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         let Ok(converted) =
             self.convert_to_array_inner(value, source_ty, element, struct_defaults, span)
         else {
-            return self.recover_or_fail(recovery, span, "lista to ranged lista conversion failed");
+            return self.recover_or_fail(
+                recovery,
+                span,
+                trap_text::conversion_failed("lista", "ranged lista"),
+            );
         };
         let fits = matches!(&converted, Value::Array(cell) if {
             let length = cell.borrow().len() as u64;
@@ -380,7 +385,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         if fits {
             Ok(converted)
         } else {
-            self.recover_or_fail(recovery, span, "lista to ranged lista conversion failed")
+            self.recover_or_fail(
+                recovery,
+                span,
+                trap_text::conversion_failed("lista", "ranged lista"),
+            )
         }
     }
 
@@ -397,11 +406,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
             self.types.get(element),
             Type::SizedNumeric(Primitive::Numerus, NumericWidth::U8)
         ) {
-            return self.recover_or_fail(
-                recovery,
-                span,
-                "list<b8> to lista conversion requires lista<u8>",
-            );
+            return self.recover_or_fail(recovery, span, trap_text::BYTES_TO_LISTA_REQUIRES_U8);
         }
         Ok(Value::Array(Rc::new(RefCell::new(
             bytes
@@ -494,7 +499,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     ) -> Result<Value, RunnerError> {
         match self.convert_to_map_inner(value, source_ty, key, value_ty, struct_defaults, span) {
             Ok(value) => Ok(value),
-            Err(_) => self.recover_or_fail(recovery, span, "valor to tabula conversion failed"),
+            Err(_) => self.recover_or_fail(
+                recovery,
+                span,
+                trap_text::conversion_failed("valor", "tabula"),
+            ),
         }
     }
 
@@ -748,7 +757,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         *element,
                         struct_defaults,
                         recovery,
-                        "matrix to tensor conversion failed",
+                        &trap_text::conversion_failed("matrix", "tensor"),
                         span,
                     )
                 }
@@ -762,7 +771,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         *element,
                         struct_defaults,
                         recovery,
-                        "vector to tensor conversion failed",
+                        &trap_text::conversion_failed("vector", "tensor"),
                         span,
                     )
                 }
@@ -826,7 +835,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     .and_then(|extent| count.checked_mul(extent))
             });
             if expected != Some(data.len()) {
-                return self.recover_or_fail(recovery, span, "lista to tensor conversion failed");
+                return self.recover_or_fail(
+                    recovery,
+                    span,
+                    trap_text::conversion_failed("lista", "tensor"),
+                );
             }
         }
         let shape = lista_to_tensor_shape(target_ty, self.types, data.len());
@@ -948,11 +961,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     missing_policy,
                 )
             }
-            other => self.recover_or_fail(
-                recovery,
-                span,
-                &format!("unsupported conversio to genus from {other:?} conversion failed"),
-            ),
+            _ => self.recover_or_fail(recovery, span, trap_text::VALOR_TO_GENUS_CONVERSION_FAILED),
         }
     }
 
@@ -1007,7 +1016,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                             return self.recover_or_fail(
                                 recovery,
                                 span,
-                                "valor to genus conversion failed",
+                                trap_text::VALOR_TO_GENUS_CONVERSION_FAILED,
                             );
                         }
                     }
@@ -1023,7 +1032,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                             return self.recover_or_fail(
                                 recovery,
                                 span,
-                                "valor to genus conversion failed",
+                                trap_text::VALOR_TO_GENUS_CONVERSION_FAILED,
                             );
                         }
                     },
@@ -1081,7 +1090,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         Err(_) => {
                             return Err(RunnerError::conversion(
                                 span,
-                                "valor to genus conversion failed",
+                                trap_text::VALOR_TO_GENUS_CONVERSION_FAILED,
                             ));
                         }
                     }
@@ -1096,7 +1105,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                         None => {
                             return Err(RunnerError::conversion(
                                 span,
-                                "valor to genus conversion failed",
+                                trap_text::VALOR_TO_GENUS_CONVERSION_FAILED,
                             ));
                         }
                     },
@@ -1210,14 +1219,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Value::Nil => Ok(Value::Nil),
                 _ => Err(RunnerError::conversion(
                     span,
-                    "valor to nihil conversion failed",
+                    trap_text::conversion_failed("valor", "nihil"),
                 )),
             },
             Type::Primitive(Primitive::Bivalens) => match value {
                 Value::Bool(value) => Ok(Value::Bool(value)),
                 _ => Err(RunnerError::conversion(
                     span,
-                    "valor to bivalens conversion failed",
+                    trap_text::conversion_failed("valor", "bivalens"),
                 )),
             },
             // An unbounded target must accept every integer carrier without truncating it.
@@ -1225,14 +1234,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Value::Int(_) | Value::UInt(_) | Value::Magnus(_) => Ok(value),
                 _ => Err(RunnerError::conversion(
                     span,
-                    "valor to numerus conversion failed",
+                    trap_text::conversion_failed("valor", "numerus"),
                 )),
             },
             Type::Primitive(Primitive::Numerus) => match value {
                 Value::Int(value) => Ok(Value::Int(value)),
                 _ => Err(RunnerError::conversion(
                     span,
-                    "valor to numerus conversion failed",
+                    trap_text::conversion_failed("valor", "numerus"),
                 )),
             },
             // Dynamic extraction still checks bounded magnitude. Carrying an i64 does not
@@ -1243,7 +1252,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 }
                 _ => Err(RunnerError::conversion(
                     span,
-                    "valor to numerus conversion failed",
+                    trap_text::conversion_failed("valor", "numerus"),
                 )),
             },
             // The unsized float rides the f64 carrier; a sized float
@@ -1254,7 +1263,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Value::Int(value) => Ok(Value::Float(value as f64)),
                 _ => Err(RunnerError::conversion(
                     span,
-                    "valor to fractus conversion failed",
+                    trap_text::conversion_failed("valor", "fractus"),
                 )),
             },
             Type::SizedNumeric(Primitive::Fractus, width) => {
@@ -1265,7 +1274,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Value::Instans(value) => Ok(Value::Str(value.to_rfc3339().into())),
                 _ => Err(RunnerError::conversion(
                     span,
-                    "valor to textus conversion failed",
+                    trap_text::conversion_failed("valor", "textus"),
                 )),
             },
             // Authored bytes box as a numeric list; native hosts may supply
@@ -1274,7 +1283,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Value::Octeti(_) | Value::Array(_) => self.convert_to_octeti(value, span),
                 _ => Err(RunnerError::conversion(
                     span,
-                    "valor to list<b8> conversion failed",
+                    trap_text::conversion_failed("valor", "list<b8>"),
                 )),
             },
             Type::Primitive(Primitive::Ascii) => match value {
@@ -1282,7 +1291,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 Value::Str(value) if value.is_ascii() => Ok(Value::Str(value)),
                 _ => Err(RunnerError::conversion(
                     span,
-                    "valor to ascii conversion failed",
+                    trap_text::conversion_failed("valor", "ascii"),
                 )),
             },
             Type::Primitive(Primitive::Valor) => Ok(value),
@@ -1304,7 +1313,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     }
                 };
                 instans.map(Value::Instans).ok_or_else(|| {
-                    RunnerError::conversion(span, "valor to instans conversion failed")
+                    RunnerError::conversion(span, trap_text::VALOR_TO_INSTANS_CONVERSION_FAILED)
                 })
             }
             // Dynamic bits extraction checks magnitude rather than reinterpreting negative
@@ -1316,14 +1325,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                     _ => {
                         return Err(RunnerError::conversion(
                             span,
-                            "valor to bits conversion failed",
+                            trap_text::conversion_failed("valor", "bits"),
                         ));
                     }
                 };
                 if !bits_pattern_fits_width(pattern, *width) {
                     return Err(RunnerError::conversion(
                         span,
-                        "valor to bits conversion failed",
+                        trap_text::conversion_failed("valor", "bits"),
                     ));
                 }
                 Ok(Value::UInt(pattern))
@@ -1341,7 +1350,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 let Value::Array(items) = value else {
                     return Err(RunnerError::conversion(
                         span,
-                        "valor to lista conversion failed",
+                        trap_text::conversion_failed("valor", "lista"),
                     ));
                 };
                 let converted = items
@@ -1364,7 +1373,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 let Value::Map(items) = value else {
                     return Err(RunnerError::conversion(
                         span,
-                        "valor to tabula conversion failed",
+                        trap_text::conversion_failed("valor", "tabula"),
                     ));
                 };
                 let mut out = FxHashMap::default();
@@ -1404,14 +1413,14 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
                 }
                 _ => Err(RunnerError::conversion(
                     span,
-                    "valor to genus conversion failed",
+                    trap_text::VALOR_TO_GENUS_CONVERSION_FAILED,
                 )),
             },
             Type::Tensor(element, _) => {
                 let Value::Array(items) = value else {
                     return Err(RunnerError::conversion(
                         span,
-                        "valor to tensor conversion failed",
+                        trap_text::conversion_failed("valor", "tensor"),
                     ));
                 };
                 let data = items
@@ -1544,7 +1553,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         &mut self,
         recovery: Option<&MirOperand>,
         span: Span,
-        message: &str,
+        message: impl Into<String>,
     ) -> Result<Value, RunnerError> {
         if let Some(recovery) = recovery {
             self.eval_recovery(recovery, span)

@@ -34,6 +34,7 @@ use radix_lexer::{Span, Symbol};
 use radix_mir::list_tensor_conversion::{ListToTensorShape, resolve_list_to_tensor_shape};
 use radix_mir::{MirConversion, MirNamedOperand, MirOperand, MirStructFieldDefaults};
 use radix_runtime_contract::instans::{Instans, InstansPraecisio};
+use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{
     BitsWidth, FloatPolicy, InstansPrecision, NumericWidth, Primitive, Type, TypeId, TypeTable,
 };
@@ -200,7 +201,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 MissingFieldPolicy::Valor,
             ) {
                 Ok(value) => Ok(value),
-                Err(_) => self.recover_or_fail(recovery, span, &dynamic_conversion_error(&target)),
+                Err(_) => self.recover_or_fail(recovery, span, dynamic_conversion_error(&target)),
             };
         }
         // Bit reinterpretation must keep the pattern rather than take a numeric cast.
@@ -482,7 +483,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 ));
             };
             if items.len() != usize::from(rows) {
-                return self.recover_or_fail(recovery, span, "lista to matrix conversion failed");
+                return self.recover_or_fail(
+                    recovery,
+                    span,
+                    trap_text::conversion_failed("lista", "matrix"),
+                );
             }
             let mut flattened = Vec::with_capacity(expected);
             for row in items {
@@ -490,7 +495,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     return self.recover_or_fail(
                         recovery,
                         span,
-                        "lista to matrix conversion failed",
+                        trap_text::conversion_failed("lista", "matrix"),
                     );
                 };
                 let row = row.borrow();
@@ -498,7 +503,7 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                     return self.recover_or_fail(
                         recovery,
                         span,
-                        "lista to matrix conversion failed",
+                        trap_text::conversion_failed("lista", "matrix"),
                     );
                 }
                 flattened.extend(row.iter().cloned());
@@ -506,7 +511,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
             (flattened, *row_ty)
         } else {
             if items.len() != expected {
-                return self.recover_or_fail(recovery, span, "lista to matrix conversion failed");
+                return self.recover_or_fail(
+                    recovery,
+                    span,
+                    trap_text::conversion_failed("lista", "matrix"),
+                );
             }
             (items, source_ty)
         };
@@ -527,7 +536,11 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                 ));
             }
             Err(_) => {
-                return self.recover_or_fail(recovery, span, "lista to matrix conversion failed");
+                return self.recover_or_fail(
+                    recovery,
+                    span,
+                    trap_text::conversion_failed("lista", "matrix"),
+                );
             }
         };
         Ok(Value::Matrix(Rc::new(RefCell::new(MatrixValue {
@@ -752,7 +765,7 @@ fn dynamic_conversion_error(target: &Type) -> String {
         Type::Tensor(_, _) => "tensor",
         _ => "target",
     };
-    format!("valor to {label} conversion failed")
+    trap_text::conversion_failed("valor", label)
 }
 
 /// Translate sized instant precision; unsized instants and other inputs default to seconds.

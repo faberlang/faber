@@ -1,8 +1,8 @@
 //! Conversions, casts, type checks, tensor shape checks and sizes, and `assert`.
 
 use super::{
-    MirConversion, MirConversionFlavor, MirOperand, MirShapeCheck, MirShapeExpr, MirTypeCheckOp,
-    Primitive, Runner, RunnerError, Span, Type, Value, integer_tag_matches,
+    ASSERTION_FAILED, MirConversion, MirConversionFlavor, MirOperand, MirShapeCheck, MirShapeExpr,
+    MirTypeCheckOp, Primitive, Runner, RunnerError, Span, Type, Value, integer_tag_matches,
     recoverable_shape_expression_value,
 };
 
@@ -272,7 +272,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     span,
                 )?
             } else {
-                "assertion failed".to_owned()
+                ASSERTION_FAILED.to_owned()
             };
             self.host.abort(&message);
         }

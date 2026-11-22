@@ -3,8 +3,8 @@
 use super::{
     FxHashMap, LedgerValue, MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind,
     MirOptionOp, MirOptionUnwrapMode, Rc, RefCell, Runner, RunnerError, Span, Symbol, TensorValue,
-    Type, Value, interval_bounds_reversed, interval_step, interval_value, literal_sparse_shape,
-    sparse_zero_value, tensor_element_count, tensor_value_typed,
+    Type, UNWRAP_OF_NIHIL, Value, interval_bounds_reversed, interval_step, interval_value,
+    literal_sparse_shape, sparse_zero_value, tensor_element_count, tensor_value_typed,
 };
 
 impl<H: crate::Host + ?Sized> Runner<'_, H> {
@@ -284,7 +284,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 let value = self.eval_operand(value, span)?;
                 match value {
                     Value::Nil => match mode {
-                        MirOptionUnwrapMode::Assert => self.host.abort("unwrap of nihil"),
+                        MirOptionUnwrapMode::Assert => self.host.abort(UNWRAP_OF_NIHIL),
                         MirOptionUnwrapMode::Assume => {
                             Err(RunnerError::internal(span, "unwrap assume on nihil"))
                         }

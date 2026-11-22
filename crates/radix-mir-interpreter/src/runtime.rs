@@ -96,8 +96,9 @@ use radix_runtime_contract::tensor::{
     tensor_dim_non_negative, tensor_flat_offset, tensor_shape_element_count,
 };
 use radix_runtime_contract::trap::text::{
-    BOUNDED_COLLECTION_PUSH_AT_CAPACITY, INTERVAL_STEP, LIST_INDEX_OUT_OF_BOUNDS, MAP_MISSING_KEY,
-    NUMERUS_OVERFLOW, TEXT_INDEX_OUT_OF_BOUNDS, list_window_outside, text_window_outside,
+    ASSERTION_FAILED, BOUNDED_COLLECTION_PUSH_AT_CAPACITY, BYTES_INDEX_TRAP, INTERVAL_STEP,
+    LIST_INDEX_OUT_OF_BOUNDS, MAP_MISSING_KEY, NUMERUS_OVERFLOW, RANGE_STEP,
+    TEXT_INDEX_OUT_OF_BOUNDS, UNWRAP_OF_NIHIL, list_window_outside, text_window_outside,
     window_inside,
 };
 use radix_types::{
@@ -1512,11 +1513,7 @@ fn window_step(index: &Value, span: Span) -> Result<usize, RunnerError> {
         _ => None,
     };
     positive.ok_or_else(|| {
-        RunnerError::internal_with_issue(
-            span,
-            "range step must be positive",
-            "runner_range_step_not_positive",
-        )
+        RunnerError::internal_with_issue(span, RANGE_STEP, "runner_range_step_not_positive")
     })
 }
 

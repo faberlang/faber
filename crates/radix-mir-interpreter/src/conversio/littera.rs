@@ -14,6 +14,7 @@
 //! Whole-string and bounded-ASCII conversions remain in `scalar.rs`.
 
 use super::{MirOperand, Runner, RunnerError, Span, Symbol, Value};
+use radix_runtime_contract::trap::text as trap_text;
 
 impl<H: super::super::Host + ?Sized> Runner<'_, H> {
     /// Build one Unicode scalar from a character, single-scalar string, or integer digit.
@@ -56,7 +57,7 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         };
         match converted {
             Some(ch) => Ok(Value::Char(ch)),
-            None => self.recover_or_fail(recovery, span, "littera conversion failed"),
+            None => self.recover_or_fail(recovery, span, trap_text::LITTERA_CONVERSION_FAILED),
         }
     }
 
@@ -84,7 +85,11 @@ impl<H: super::super::Host + ?Sized> Runner<'_, H> {
         }
         match ch.to_digit(10) {
             Some(digit) => Ok(Value::Int(i64::from(digit))),
-            None => self.recover_or_fail(recovery, span, "littera to numerus conversion failed"),
+            None => self.recover_or_fail(
+                recovery,
+                span,
+                trap_text::conversion_failed("littera", "numerus"),
+            ),
         }
     }
 

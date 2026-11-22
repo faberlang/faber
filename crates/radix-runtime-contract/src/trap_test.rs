@@ -124,6 +124,22 @@ fn conversion_failure_messages_match_the_runner_contract() {
         super::text::VALOR_TO_GENUS_CONVERSION_FAILED,
         "valor to genus conversion failed"
     );
+    assert_eq!(
+        super::text::LITTERA_CONVERSION_FAILED,
+        "littera conversion failed"
+    );
+    assert_eq!(
+        super::text::SERMO_REPLY_CONVERSION_FAILED,
+        "sermo reply conversion failed"
+    );
+    assert_eq!(
+        super::text::BITS_LIST_LENGTH_MISMATCH,
+        "bits list length mismatch"
+    );
+    assert_eq!(
+        super::text::BYTES_TO_LISTA_REQUIRES_U8,
+        "list<b8> to lista conversion requires lista<u8>"
+    );
     assert_eq!(super::text::INVALID_REGEX_LITERAL, "invalid regex literal");
     assert_eq!(super::text::INTERVAL_STEP, "interval step must be positive");
 }

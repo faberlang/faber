@@ -7,6 +7,7 @@ use handroll::FxHashMap;
 use radix_hir::DefId;
 use radix_lexer::Span;
 use radix_mir_values::MissingFieldPolicy;
+use radix_runtime_contract::trap::text as trap_text;
 use radix_types::Type;
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -452,7 +453,8 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             // message is those two facts joined. The issue identity stays the stable conversion
             // issue: it must not vary with the kind or the path.
             (Some(SermoTerminal::Error(data)), _) => {
-                let mut error = RunnerError::conversion(span, "sermo reply conversion failed");
+                let mut error =
+                    RunnerError::conversion(span, trap_text::SERMO_REPLY_CONVERSION_FAILED);
                 match leaf_error_facts(data) {
                     Some((kind, path)) => {
                         error.message = fault_message(&kind, &path);
@@ -470,7 +472,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             }
             (Some(SermoTerminal::Cancel), _) => Err(RunnerError::conversion(
                 span,
-                "sermo reply conversion failed",
+                trap_text::SERMO_REPLY_CONVERSION_FAILED,
             )),
         }
     }

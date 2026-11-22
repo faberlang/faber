@@ -97,6 +97,12 @@ pub mod text {
     /// A Valor or JSON value cannot provide the required genus fields.
     pub const VALOR_TO_GENUS_CONVERSION_FAILED: &str = "valor to genus conversion failed";
 
+    /// A value cannot be converted to a single `littera` character or digit.
+    pub const LITTERA_CONVERSION_FAILED: &str = "littera conversion failed";
+
+    /// A sermo conversation reply ended in an error or a cancellation.
+    pub const SERMO_REPLY_CONVERSION_FAILED: &str = "sermo reply conversion failed";
+
     /// A regex literal's pattern does not compile; a runtime detail follows.
     pub const INVALID_REGEX_LITERAL: &str = "invalid regex literal";
 
@@ -166,6 +172,9 @@ pub mod text {
     /// A byte list that is not ASCII converted to ascii text.
     pub const BYTES_TO_ASCII_FAILED: &str = "list<b8> to ascii conversion failed";
 
+    /// A `list<b8>` converted to `lista` at an element type other than `u8`.
+    pub const BYTES_TO_LISTA_REQUIRES_U8: &str = "list<b8> to lista conversion requires lista<u8>";
+
     /// A zero divisor in modular-word arithmetic.
     pub const MODULUS_DIVISION_FAILED: &str = "modulus division failed";
 
@@ -185,6 +194,10 @@ pub mod text {
 
     /// A byte list whose length does not fill the tensor it is converted to.
     pub const BYTES_TENSOR_LENGTH_MISMATCH: &str = "list<b8> tensor length mismatch";
+
+    /// A width-changing `lista<bN>` conversion whose byte total is not a whole
+    /// number of target elements.
+    pub const BITS_LIST_LENGTH_MISMATCH: &str = "bits list length mismatch";
 
     /// A scalar lifted into a tensor shape was negative.
     pub const TENSOR_SHAPE_SCALAR_NEGATIVE: &str = "tensor shape scalar is negative";
