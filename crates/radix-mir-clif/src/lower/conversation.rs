@@ -1,8 +1,7 @@
 use super::{
     BitsWidth, Block, Decline, FunctionLower, FxHashSet, InstBuilder, Lowered, MirConversion,
-    MirIntrinsic, MirOperand, MirPlace, MirProgram, MirSermoOp, MirStatementKind, MirType,
-    ModuleState, Primitive, Rep, Type, TypeId, TypeTable, Value, abi, convert, resolve, trap_text,
-    types,
+    MirIntrinsic, MirOperand, MirPlace, MirProgram, MirStatementKind, MirType, ModuleState,
+    Primitive, Rep, Type, TypeId, Value, abi, convert, resolve, trap_text, types,
 };
 
 /// Use `SermoOpen` result types as conversation identities.
@@ -22,53 +21,6 @@ pub(super) fn sermo_handle_types(program: &MirProgram) -> FxHashSet<TypeId> {
     handles
 }
 
-/// Peel aliases and view payloads to the builtin struct definition a directional view carries.
-///
-/// WHY: the type table carries no `meus`/`tuus` identity, so a view is recognized by the
-/// definition its carrier resolves to, the same evidence the MIR validator compares against.
-pub(crate) fn directional_view_def(types: &TypeTable, ty: MirType) -> Option<radix_hir::DefId> {
-    let mut id = ty.semantic_id();
-    while let Type::Alias(_, inner) = types.get(id) {
-        id = *inner;
-    }
-    match types.get(id) {
-        Type::Struct(def) => Some(*def),
-        Type::Applied(base, _) => {
-            let mut base = *base;
-            while let Type::Alias(_, inner) = types.get(base) {
-                base = *inner;
-            }
-            match types.get(base) {
-                Type::Struct(def) => Some(*def),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
-/// The outbound (`meus`) view's struct identity, as this program derives its outbound views.
-///
-/// WHY: MIR lowers `meus.fini` and `tuus.fini` to one `Finish` tag, and only the `ViewMeus`
-/// result tells the halves apart; a program that derives no outbound view cannot finish one.
-pub(crate) fn outbound_view_def(
-    types: &TypeTable,
-    program: &MirProgram,
-) -> Option<radix_hir::DefId> {
-    for function in &program.functions {
-        for block in &function.blocks {
-            for statement in &block.statements {
-                if let MirStatementKind::RuntimeCall { call, .. } = &statement.kind
-                    && matches!(call.intrinsic, MirIntrinsic::Sermo(MirSermoOp::ViewMeus))
-                {
-                    return directional_view_def(types, call.return_ty);
-                }
-            }
-        }
-    }
-    None
-}
-
 impl ModuleState<'_> {
     /// Resolve aliases before testing collected conversation identities.
     pub(super) fn is_sermo_handle(&self, ty: MirType) -> bool {
@@ -77,20 +29,6 @@ impl ModuleState<'_> {
             id = *inner;
         }
         self.sermo_handles.contains(&id)
-    }
-
-    /// Whether a receiver type resolves to this program's outbound view identity.
-    ///
-    /// WHY: `None` (no outbound view anywhere) must not match a receiver that also resolves to
-    /// no definition, so both sides have to resolve before they compare.
-    pub(super) fn is_outbound_view(&self, ty: MirType) -> bool {
-        match (
-            self.outbound_view,
-            directional_view_def(self.input.types, ty),
-        ) {
-            (Some(derived), Some(receiver)) => derived == receiver,
-            (_, _) => false,
-        }
     }
 }
 

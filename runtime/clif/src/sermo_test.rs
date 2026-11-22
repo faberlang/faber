@@ -11,10 +11,10 @@ use super::{
     __faber_clif_v1_sermo_materialize_bytes, __faber_clif_v1_sermo_materialize_i8,
     __faber_clif_v1_sermo_materialize_i64, __faber_clif_v1_sermo_materialize_strs,
     __faber_clif_v1_sermo_materialize_text, __faber_clif_v1_sermo_materialize_valor,
-    __faber_clif_v1_sermo_open, __faber_clif_v1_sermo_send, __faber_clif_v1_sermo_set_opener_bytes,
-    __faber_clif_v1_sermo_set_opener_i64, __faber_clif_v1_sermo_set_opener_nil,
-    __faber_clif_v1_sermo_set_opener_valor, CONVERSATIONS, Conversation, ConversationTable, Opener,
-    Slot, slot,
+    __faber_clif_v1_sermo_open, __faber_clif_v1_sermo_receive, __faber_clif_v1_sermo_send,
+    __faber_clif_v1_sermo_set_opener_bytes, __faber_clif_v1_sermo_set_opener_i64,
+    __faber_clif_v1_sermo_set_opener_nil, __faber_clif_v1_sermo_set_opener_valor, CONVERSATIONS,
+    Conversation, ConversationTable, Opener, Slot, slot,
 };
 use faber_leaf::{Arg, LeafErrorKind, Reply};
 
@@ -206,6 +206,37 @@ fn closing_a_faulted_leaf_conversation_reports_the_fault_message() {
         "a served leaf fault crosses as the same kind/path message"
     );
     assert!(!unsafe { crate::text_bytes(closed) }.is_empty());
+}
+
+#[test]
+fn receive_returns_one_typed_echo_payload_then_none() {
+    let arena = crate::test_arena_ptr();
+    let handle = open("runtime:echo");
+    assert!(handle > 0, "open returned {handle}");
+    let text = crate::text_new(arena, b"salve");
+    let boxed = crate::__faber_clif_v1_opt_some(arena, crate::TAG_TEXT, text as i64);
+    unsafe { super::__faber_clif_v1_sermo_set_opener_valor(arena, handle, boxed) };
+
+    let received = __faber_clif_v1_sermo_receive(arena, handle);
+    let received = unsafe { received.as_ref() }.expect("echo produced one frame");
+    assert_eq!(received.tag, crate::TAG_TEXT);
+    assert_eq!(
+        unsafe { crate::text_str(crate::text_bytes(received.bits as *const u8)) },
+        "salve"
+    );
+    assert!(__faber_clif_v1_sermo_receive(arena, handle).is_null());
+}
+
+#[test]
+fn receive_preserves_a_nil_frame_separately_from_the_terminal() {
+    let arena = crate::test_arena_ptr();
+    let handle = open("runtime:echo");
+    __faber_clif_v1_sermo_set_opener_nil(arena, handle);
+
+    let received = __faber_clif_v1_sermo_receive(arena, handle);
+    let received = unsafe { received.as_ref() }.expect("echo produced a nil content frame");
+    assert_eq!((received.tag, received.bits), (crate::TAG_OPT, 0));
+    assert!(__faber_clif_v1_sermo_receive(arena, handle).is_null());
 }
 
 #[test]

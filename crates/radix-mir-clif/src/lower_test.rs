@@ -1482,10 +1482,125 @@ fn conversation_outbound_family_lowers_through_runtime_entry_points() {
     );
 }
 
-/// The inbound finish reports routing and the producer terminal in the runner, so lowering
-/// it with the outbound rule would answer `done` for an errored or cancelled conversation.
 #[test]
-fn conversation_inbound_finish_declines_by_name() {
+fn conversation_receive_builds_the_resolved_typed_frame() {
+    let mut types = TypeTable::new();
+    let handle = conversation_handle(&mut types);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let text = ty(&types, Primitive::Textus);
+    let number = ty(&types, Primitive::Numerus);
+    let optional_text = MirType::semantic(types.option(text.semantic_id()));
+    let optional_number = MirType::semantic(types.option(number.semantic_id()));
+    let frame_def = radix_hir::DefId(9);
+    let status_def = radix_hir::DefId(7);
+    let mut interner = Interner::new();
+    let type_param = interner.intern("T");
+    let frame_base = types.intern(Type::Struct(frame_def));
+    let frame_param = types.intern(Type::Param(type_param));
+    let frame_type = types.intern(Type::Applied(
+        frame_base,
+        vec![radix_types::AppliedArg::Type(text.semantic_id())],
+    ));
+    let optional_frame = MirType::semantic(types.option(frame_type));
+    let view = directional_view(&mut types, radix_hir::DefId(3));
+    let route = interner.intern("runtime:echo");
+    let fields = [
+        ("data", MirType::semantic(frame_param)),
+        ("call", text),
+        ("parent_id", text),
+        (
+            "status",
+            MirType::semantic(types.intern(Type::Enum(status_def))),
+        ),
+        ("id", optional_text),
+        ("created_ms", optional_number),
+        ("from", optional_text),
+        ("trace", optional_text),
+    ];
+    let order = fields
+        .iter()
+        .map(|(name, _)| interner.intern(name))
+        .collect::<Vec<_>>();
+    let field_types = fields
+        .iter()
+        .map(|(name, ty)| (interner.intern(name), *ty))
+        .collect::<handroll::FxHashMap<_, _>>();
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, handle), local(1, view), local(2, optional_frame)],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::SermoOpen,
+                vec![MirOperand::Constant(MirConstant::String(route))],
+                Some(MirPlace::local(MirLocalId(0))),
+                handle,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::ViewTuus),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                Some(MirPlace::local(MirLocalId(1))),
+                view,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::Receive { frame: frame_def }),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                Some(MirPlace::local(MirLocalId(2))),
+                optional_frame,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let mut structs = StructMeta::default();
+    structs.order.insert(frame_def, order);
+    structs.fields.insert(frame_def, field_types);
+    structs.type_params.insert(frame_def, vec![type_param]);
+    structs.names.insert(frame_def, "frame".to_owned());
+    structs.enum_variants.insert(
+        status_def,
+        vec![
+            radix_hir::DefId(20),
+            radix_hir::DefId(21),
+            radix_hir::DefId(22),
+        ],
+    );
+    structs
+        .names
+        .insert(radix_hir::DefId(21), "status.item".to_owned());
+
+    let object = emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &structs,
+    )
+    .expect("the typed inbound frame lowers");
+    for name in [
+        "__faber_clif_v1_sermo_receive",
+        "__faber_clif_v1_sermo_route",
+        "__faber_clif_v1_sermo_id",
+        "__faber_clif_v1_record_set",
+        "__faber_clif_v1_opt_some",
+    ] {
+        assert!(
+            object
+                .bytes
+                .windows(name.len())
+                .any(|window| window == name.as_bytes()),
+            "the object names {name}"
+        );
+    }
+}
+
+/// The inbound view uses the same finish lowering and terminal representation as the outbound view.
+#[test]
+fn conversation_inbound_finish_lowers_with_the_shared_finish_rule() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
@@ -1524,18 +1639,42 @@ fn conversation_inbound_finish_declines_by_name() {
         is_generator: false,
     });
 
-    let error = emit_program(
+    let mut structs = StructMeta::default();
+    structs.enum_variants.insert(
+        radix_hir::DefId(7),
+        vec![
+            radix_hir::DefId(20),
+            radix_hir::DefId(21),
+            radix_hir::DefId(22),
+            radix_hir::DefId(23),
+            radix_hir::DefId(11),
+            radix_hir::DefId(12),
+            radix_hir::DefId(13),
+        ],
+    );
+    for (variant, name) in [
+        (radix_hir::DefId(11), "status.done"),
+        (radix_hir::DefId(12), "status.error"),
+        (radix_hir::DefId(13), "status.cancel"),
+    ] {
+        structs.names.insert(variant, name.to_owned());
+    }
+    let object = emit_program(
         &program,
         &types,
         &interner,
         Some(MirFunctionId(0)),
         ["true", "false", "none", "tuple"].map(str::to_owned),
-        &StructMeta::default(),
+        &structs,
     )
-    .expect_err("the inbound finish must not lower with the outbound rule");
-
-    assert_eq!(error.shape, "sermo inbound finish");
-    assert_eq!(error.category, "clif-subset");
+    .expect("the inbound finish uses the common finish lowering");
+    let finish_name = b"__faber_clif_v1_sermo_finish";
+    assert!(
+        object
+            .bytes
+            .windows(finish_name.len())
+            .any(|window| window == finish_name)
+    );
 }
 
 /// The 8.1 program plus a materializing conversion out of the handle.

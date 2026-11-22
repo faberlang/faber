@@ -430,6 +430,9 @@ struct Slot {
     /// the close-failed flag and consumed by the close-error export. A resource-ID failure would
     /// record here too, the same mailbox the MIR runner's conversation shares between the two.
     close_error: Option<String>,
+    /// Whether a received frame has already been consumed. This one-shot runtime exposes the
+    /// cached reply as one inbound frame; a later receive observes the terminal.
+    received: bool,
     /// Whether the outbound (`meus`) direction was finished. The runner keeps this flag on the
     /// shared conversation, so every view of one conversation sees it; a flush of a closed send
     /// half is the runner's flush failure.
@@ -445,6 +448,7 @@ impl Slot {
             handler_error: None,
             closed: false,
             close_error: None,
+            received: false,
             meus_closed: false,
         }
     }
@@ -552,6 +556,7 @@ fn reopen(slot: &mut Slot, opener: &[Opener]) {
     slot.conversation = Conversation::open(slot.conversation.route()).with_opener(opener);
     slot.fault = None;
     slot.handler_error = None;
+    slot.received = false;
 }
 
 /// Reopen a slot on explicit leaf arguments (the decoded valor payload).
@@ -560,6 +565,7 @@ fn reopen_arguments(slot: &mut Slot, arguments: Vec<Arg>, echo_list: bool) {
     slot.conversation.echo_list = echo_list;
     slot.fault = None;
     slot.handler_error = None;
+    slot.received = false;
 }
 
 /// The positional leaf arguments a boxed opener payload carries.
@@ -807,6 +813,7 @@ pub extern "C" fn __faber_clif_v1_sermo_set_handler_reply(
     open.conversation.served = Some(Ok(reply));
     open.fault = None;
     open.handler_error = None;
+    open.received = false;
 }
 
 /// Cache a statically executed handler's textual alternate exit.
@@ -834,6 +841,7 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_set_handler_error(
     open.conversation.served = None;
     open.handler_error = Some(message);
     open.fault = None;
+    open.received = false;
 }
 
 /// Reopen conversation `handle` with `nihil` as its only opener value.
@@ -1498,6 +1506,60 @@ pub extern "C" fn __faber_clif_v1_sermo_flush(_arena: *const super::Arena, handl
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     i8::from(slot(&mut table, handle).is_some_and(|open| !open.meus_closed))
+}
+
+/// Receive the next inbound frame payload: (handle) -> a tagged present payload, or null when
+/// the one-shot inbound reply has no further content. A successful reply is exposed once; a
+/// subsequent receive observes the completed inbound side. Faults are recorded on the slot and
+/// answer null, matching the runtime's fail-closed conversation boundary.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_receive(
+    arena: *const super::Arena,
+    handle: i64,
+) -> *mut super::Present {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(open) = slot(&mut table, handle) else {
+        return std::ptr::null_mut();
+    };
+    if open.received {
+        return std::ptr::null_mut();
+    }
+    open.received = true;
+    match record(open, Conversation::reply) {
+        Ok(reply) => reply_element(arena, &reply)
+            .map(|(tag, bits)| arena.put(super::Present { tag, bits }))
+            .unwrap_or(std::ptr::null_mut()),
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+/// The raw route of conversation `handle` as a text handle; an unknown handle answers empty text.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_route(
+    arena: *const super::Arena,
+    handle: i64,
+) -> *const u8 {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let route = slot(&mut table, handle).map_or("", |open| open.conversation.route());
+    super::text_new(arena, route.as_bytes())
+}
+
+/// The run-scoped handle rendered as the conversation's parent id; unknown handles answer empty.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_id(arena: *const super::Arena, handle: i64) -> *const u8 {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let id = if slot(&mut table, handle).is_some() {
+        handle.to_string()
+    } else {
+        String::new()
+    };
+    super::text_new(arena, id.as_bytes())
 }
 
 /// Finish the outbound direction of conversation `handle`: (handle) -> the conversation

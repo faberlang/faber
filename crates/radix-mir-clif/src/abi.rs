@@ -1912,6 +1912,26 @@ pub const SERMO_SEND: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: None,
 };
+/// Receive one inbound reply payload: (handle) -> tagged present payload, or null after the
+/// one-shot reply is exhausted. The caller wraps a present payload in the resolved `frame<T>`;
+/// the runtime preserves its actual value tag. A wrong/unknown handle fails closed as null.
+pub const SERMO_RECEIVE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_receive",
+    params: &[I64],
+    ret: Some(Ptr),
+};
+/// The raw route of a conversation as a text handle; an unknown handle answers empty text.
+pub const SERMO_ROUTE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_route",
+    params: &[I64],
+    ret: Some(Ptr),
+};
+/// The run-scoped conversation handle rendered as a text parent id; unknown answers empty text.
+pub const SERMO_ID: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_id",
+    params: &[I64],
+    ret: Some(Ptr),
+};
 /// Flush pending outbound frames, keeping the conversation open: (handle) -> 1 while the
 /// send half is open, 0 once a finish closed it or the handle is unknown (fail closed).
 /// This runtime holds no outbound buffer, so an open half delivers nothing; the caller
@@ -2928,6 +2948,9 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_DRAIN,
     SERMO_FAILED,
     SERMO_SEND,
+    SERMO_RECEIVE,
+    SERMO_ROUTE,
+    SERMO_ID,
     SERMO_FLUSH,
     SERMO_FINISH,
     SERMO_CLOSE,

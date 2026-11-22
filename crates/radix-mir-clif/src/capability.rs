@@ -154,10 +154,6 @@ pub struct ClifCapability<'a> {
     /// reads it back from the same program-wide table (a handle passed to a
     /// helper keeps that type).
     sermo_handles: FxHashSet<TypeId>,
-    /// The outbound view's struct identity this program derives, or `None` when it derives no
-    /// outbound view. `Finish` covers both directional views in MIR; only the outbound one has a
-    /// lowering here, and this identity is how the walk tells them apart.
-    outbound_view: Option<DefId>,
     /// Declared types of the visited function's storage slots in declaration order, keyed by
     /// place base. Used for receiver checks that classify an operand through the slot it reads.
     slot_tys: Vec<(radix_mir::MirPlaceBase, MirType)>,
@@ -427,7 +423,6 @@ impl<'a> ClifCapability<'a> {
             device,
             interner,
             sermo_handles: FxHashSet::default(),
-            outbound_view: None,
             slot_tys: Vec::new(),
             eager_generators: FxHashSet::default(),
             host_tensors: FxHashSet::default(),
@@ -538,7 +533,6 @@ impl<'a> ClifCapability<'a> {
             })
             .collect();
         self.sermo_handles = sermo_handle_types(program);
-        self.outbound_view = crate::lower::outbound_view_def(self.types, program);
         self.host_tensors = Self::host_tensor_types(self.types, program);
         self.patterns = crate::lower::PatternFacts::of_program(self.types, program);
         self.visit_program(program);
@@ -864,34 +858,6 @@ impl<'a> ClifCapability<'a> {
     fn is_sermo_handle(&self, ty: MirType) -> bool {
         self.sermo_handles
             .contains(&self.resolve_alias(ty.semantic_id()))
-    }
-
-    /// Whether a finish call's receiver resolves to the outbound view this program derives.
-    ///
-    /// The receiver is classified through its declared slot type: places and temps carry one,
-    /// and anything else (or an unknown view identity) is not proven outbound, so it stays a
-    /// gap. Views in filtered-out functions still contribute to the program-wide identity.
-    fn finish_receiver_is_outbound_view(&self, call: &MirRuntimeCall) -> bool {
-        let Some(outbound) = self.outbound_view else {
-            return false;
-        };
-        let slot_ty = match call.args.first() {
-            Some(MirOperand::Place(place)) if place.projections.is_empty() => self
-                .slot_tys
-                .iter()
-                .find(|(base, _)| *base == place.base)
-                .map(|(_, ty)| *ty),
-            Some(MirOperand::Temp(temp)) => self
-                .slot_tys
-                .iter()
-                .find(|(base, _)| *base == radix_mir::MirPlaceBase::Temp(*temp))
-                .map(|(_, ty)| *ty),
-            _ => None,
-        };
-        match slot_ty {
-            Some(ty) => crate::lower::directional_view_def(self.types, ty) == Some(outbound),
-            None => false,
-        }
     }
 
     /// A conversation handle materializing to a CLIF-supported value. The
@@ -1973,26 +1939,13 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
-        // CLIF conversations cross a synchronous, one-shot native-leaf boundary. They can
-        // materialize a complete reply, but cannot suspend and resume a live inbound cursor
-        // one frame at a time; admitting this operation would silently eager-drain the stream.
+        // CLIF's native-leaf route supports one received frame, followed by the inbound terminal.
+        // A resumable cursor would need producer suspension/resumption and remains an explicit gap.
         if matches!(
             &call.intrinsic,
             MirIntrinsic::Sermo(MirSermoOp::Cursor { .. })
         ) {
             self.record(Gap::not_yet("sermo inbound cursor stream".to_owned()));
-            radix_mir::visit::walk_runtime_call(self, call);
-            return;
-        }
-        // MIR lowers `meus.fini` and `tuus.fini` to one `Finish` tag, and the runner's inbound
-        // finish is a different operation: it starts routing, reports the producer terminal
-        // (error or cancel) and finishes the inbound half without closing the send half. Only
-        // the outbound rule lowers here, so a finish admits only when its receiver resolves to
-        // the outbound view; the inbound finish stays a named gap instead of a wrong `done`.
-        if matches!(call.intrinsic, MirIntrinsic::Sermo(MirSermoOp::Finish))
-            && !self.finish_receiver_is_outbound_view(call)
-        {
-            self.record(Gap::not_yet("sermo inbound finish".to_owned()));
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
@@ -2026,6 +1979,7 @@ impl MirVisitor for ClifCapability<'_> {
                             | MirSermoOp::Send
                             | MirSermoOp::Flush
                             | MirSermoOp::Finish
+                            | MirSermoOp::Receive { .. }
                             | MirSermoOp::Close
                             | MirSermoOp::CloseFailed
                             | MirSermoOp::CloseError,

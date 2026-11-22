@@ -1641,19 +1641,20 @@ fn conversation_instant_materialization_is_capable() {
 }
 
 #[test]
-fn conversation_ops_still_name_the_gap_in_storage_order() {
+fn received_frame_is_inside_the_subset() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
     let number = ty(&types, Primitive::Numerus);
-    let frame = MirType::semantic(types.intern(Type::Struct(radix_hir::DefId(9))));
+    let frame_type = types.intern(Type::Struct(radix_hir::DefId(9)));
+    let frame = MirType::semantic(types.option(frame_type));
     let vacuum = ty(&types, Primitive::Vacuum);
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: vec![local(0, handle), local(1, frame)],
         temps: Vec::new(),
         statements: vec![
-            // Admitted calls do not mask the directional operations, and the
-            // gaps keep statement order.
+            // Admitted calls do not mask the unsupported resource-ID operation, and the
+            // remaining gap stays in statement order.
             runtime_call(
                 MirIntrinsic::SermoOpen,
                 vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
@@ -1689,9 +1690,8 @@ fn conversation_ops_still_name_the_gap_in_storage_order() {
 
     let verdict = classify_with_types(&program, &types);
     let gaps = verdict.gaps();
-    assert_eq!(gaps.len(), 2, "two gaps expected: {gaps:?}");
-    assert_eq!(gaps[0].shape(), "runtime call Sermo(Receive");
-    assert_eq!(gaps[1].shape(), "runtime call Sermo(ResourceId)");
+    assert_eq!(gaps.len(), 1, "one gap expected: {gaps:?}");
+    assert_eq!(gaps[0].shape(), "runtime call Sermo(ResourceId)");
     assert_eq!(gaps[0].slug(), SLUG_CLIF_SUBSET);
 }
 
@@ -1801,7 +1801,7 @@ fn the_outbound_send_flush_and_finish_family_is_inside_the_subset() {
 }
 
 #[test]
-fn the_inbound_finish_names_its_gap() {
+fn the_inbound_finish_uses_the_shared_finish_capability() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);
     let vacuum = ty(&types, Primitive::Vacuum);
@@ -1837,10 +1837,11 @@ fn the_inbound_finish_names_its_gap() {
     });
 
     let verdict = classify_with_types(&program, &types);
-    let gaps = verdict.gaps();
-    assert_eq!(gaps.len(), 1, "one gap expected: {gaps:?}");
-    assert_eq!(gaps[0].shape(), "sermo inbound finish");
-    assert_eq!(gaps[0].slug(), SLUG_CLIF_SUBSET);
+    assert!(
+        verdict.is_capable(),
+        "the inbound view uses the shared finish lowering: {:?}",
+        verdict.gaps()
+    );
 }
 
 #[test]

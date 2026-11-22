@@ -1192,14 +1192,14 @@ impl FunctionLower<'_, '_> {
                 }
                 Ok(())
             }
-            // The outbound family shares one handle argument: the send marker crosses no frame
-            // (the runner's `Send` returns unit and never evaluates its payload), flush keeps an
-            // open half open and fails a finished one through the shared closed-half words, and
-            // finish closes the outbound direction and answers the conversation terminal as the
-            // status enum's variant. The runner's inbound finish is a different operation
-            // (start routing, report the producer terminal, finish the inbound half), so a finish
-            // lowers only when its receiver resolves to the outbound view; the inbound finish
-            // stays a named gap until the receive/cursor half arrives.
+            MirIntrinsic::Sermo(MirSermoOp::Receive { frame }) => {
+                let Some(destination) = destination else {
+                    return Err(Decline::new("sermo receive without destination"));
+                };
+                self.runtime_sermo_receive(destination, call, *frame)
+            }
+            // Send is a marker with no payload crossing; flush keeps an open send half open;
+            // Finish maps the shared conversation terminal to the status enum for either view.
             MirIntrinsic::Sermo(MirSermoOp::Send) => {
                 let ([handle, _payload], None) = (call.args.as_slice(), destination) else {
                     return Err(Decline::new("sermo send shape"));
@@ -1233,10 +1233,6 @@ impl FunctionLower<'_, '_> {
                 let (handle, rep) = self.scalar(handle)?;
                 if rep != Rep::Record {
                     return Err(Decline::new("sermo finish receiver"));
-                }
-                let receiver_ty = self.operand_type(&call.args[0])?;
-                if !self.state.is_outbound_view(receiver_ty) {
-                    return Err(Decline::new("sermo inbound finish"));
                 }
                 let terminal = self.call_runtime(&abi::SERMO_FINISH, &[handle])?;
                 let terminal = terminal.ok_or_else(|| Decline::new("sermo finish terminal"))?;
@@ -1537,6 +1533,167 @@ impl FunctionLower<'_, '_> {
                 self.invoke_ad_handler(handler, handle, None)?;
             }
         }
+        Ok(())
+    }
+
+    /// Consume one inbound value and construct its typed frame record; a null payload selects none.
+    fn runtime_sermo_receive(
+        &mut self,
+        destination: &MirPlace,
+        call: &MirRuntimeCall,
+        frame: radix_hir::DefId,
+    ) -> Lowered<()> {
+        let [receiver] = call.args.as_slice() else {
+            return Err(Decline::new("sermo receive arity"));
+        };
+        let (handle, rep) = self.scalar(receiver)?;
+        if rep != Rep::Record {
+            return Err(Decline::new("sermo receive receiver"));
+        }
+        let Type::Option(frame_id) = resolve(self.state.input.types, call.return_ty.semantic_id())
+        else {
+            return Err(Decline::new("sermo receive result is not optional"));
+        };
+        let frame_ty = MirType::semantic(*frame_id);
+        let resolved_frame = match resolve(self.state.input.types, *frame_id) {
+            Type::Struct(def) => *def,
+            Type::Applied(base, _) => match resolve(self.state.input.types, *base) {
+                Type::Struct(def) => *def,
+                _ => return Err(Decline::new("sermo receive frame definition")),
+            },
+            _ => return Err(Decline::new("sermo receive frame type")),
+        };
+        if resolved_frame != frame {
+            return Err(Decline::new("sermo receive frame definition mismatch"));
+        }
+        let received = self
+            .call_runtime(&abi::SERMO_RECEIVE, &[handle])?
+            .ok_or_else(|| Decline::new("sermo receive payload"))?;
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let has_frame = self.builder.ins().icmp(IntCC::NotEqual, received, zero);
+        let (variable, slot_rep) = self.place_slot(destination)?;
+        if slot_rep != Rep::Opt {
+            return Err(Decline::new("sermo receive destination representation"));
+        }
+        let present = self.builder.create_block();
+        let absent = self.builder.create_block();
+        let join = self.builder.create_block();
+        self.builder
+            .ins()
+            .brif(has_frame, present, &[], absent, &[]);
+        self.builder.switch_to_block(absent);
+        self.builder.def_var(variable, zero);
+        self.builder.ins().jump(join, &[]);
+        self.builder.switch_to_block(present);
+        let frame_name = self
+            .state
+            .input
+            .structs
+            .names
+            .get(&frame)
+            .cloned()
+            .unwrap_or_else(|| format!("def{}", frame.0));
+        let frame_name = self.text_literal(frame_name.as_bytes())?;
+        let struct_flag = self.builder.ins().iconst(types::I32, 0);
+        let record = self
+            .call_runtime(&abi::RECORD_NEW, &[frame_name, struct_flag])?
+            .ok_or_else(|| Decline::new("sermo receive record"))?;
+        let order = self
+            .state
+            .input
+            .structs
+            .order
+            .get(&frame)
+            .cloned()
+            .ok_or_else(|| Decline::new("sermo receive frame fields"))?;
+        for (position, field) in order.iter().enumerate() {
+            let field_name = self.state.input.interner.resolve(*field).to_owned();
+            let (_, field_ty) = self.field_slot(frame_ty, *field)?;
+            let (value, field_rep) = match field_name.as_str() {
+                "data" => {
+                    let field_rep = rep_of(self.state.input.types, field_ty)?;
+                    let value = if field_rep == Rep::Opt {
+                        let option_tag = self.builder.ins().iconst(types::I32, abi::TAG_OPT);
+                        let tagged_none = self
+                            .call_runtime(&abi::UNION_HAS_TAG, &[received, option_tag])?
+                            .ok_or_else(|| Decline::new("sermo receive optional tag"))?;
+                        let bits = self
+                            .call_runtime(&abi::OPT_BITS, &[received])?
+                            .ok_or_else(|| Decline::new("sermo receive optional bits"))?;
+                        let zero_bits = self.builder.ins().iconst(types::I64, 0);
+                        let no_payload = self.builder.ins().icmp(IntCC::Equal, bits, zero_bits);
+                        let empty = self.builder.ins().band(tagged_none, no_payload);
+                        self.builder.ins().select(empty, zero_bits, received)
+                    } else {
+                        let bits = self
+                            .call_runtime(&abi::OPT_BITS, &[received])?
+                            .ok_or_else(|| Decline::new("sermo receive data bits"))?;
+                        self.element_value(bits, field_rep)
+                    };
+                    (value, field_rep)
+                }
+                "call" => {
+                    let route = self
+                        .call_runtime(&abi::SERMO_ROUTE, &[handle])?
+                        .ok_or_else(|| Decline::new("sermo receive route"))?;
+                    let field_rep = rep_of(self.state.input.types, field_ty)?;
+                    (self.coerce(route, Rep::Text, field_rep)?, field_rep)
+                }
+                "parent_id" => {
+                    let id = self
+                        .call_runtime(&abi::SERMO_ID, &[handle])?
+                        .ok_or_else(|| Decline::new("sermo receive id"))?;
+                    let field_rep = rep_of(self.state.input.types, field_ty)?;
+                    (self.coerce(id, Rep::Text, field_rep)?, field_rep)
+                }
+                "status" => {
+                    let Type::Enum(status_def) =
+                        resolve(self.state.input.types, field_ty.semantic_id())
+                    else {
+                        return Err(Decline::new("sermo receive status type"));
+                    };
+                    let item = self
+                        .state
+                        .input
+                        .structs
+                        .enum_variants
+                        .get(status_def)
+                        .and_then(|variants| variants.get(1))
+                        .copied()
+                        .ok_or_else(|| Decline::new("sermo receive item status"))?;
+                    let name = self
+                        .state
+                        .input
+                        .structs
+                        .names
+                        .get(&item)
+                        .cloned()
+                        .unwrap_or_else(|| format!("def{}", item.0));
+                    let name = self.text_literal(name.as_bytes())?;
+                    let variant_flag = self.builder.ins().iconst(types::I32, 1);
+                    let status = self
+                        .call_runtime(&abi::RECORD_NEW, &[name, variant_flag])?
+                        .ok_or_else(|| Decline::new("sermo receive status record"))?;
+                    (status, Rep::Record)
+                }
+                _ if rep_of(self.state.input.types, field_ty)? == Rep::Opt => {
+                    (self.builder.ins().iconst(types::I64, 0), Rep::Opt)
+                }
+                _ => return Err(Decline::new("unsupported sermo frame field")),
+            };
+            let position = self.builder.ins().iconst(
+                types::I64,
+                i64::try_from(position).map_err(|_| Decline::new("sermo frame field index"))?,
+            );
+            let field_text = self.text_literal(field_name.as_bytes())?;
+            let tag = self.cell_tag_value(field_rep, field_ty)?;
+            let bits = self.element_bits(value, field_rep);
+            self.call_runtime(&abi::RECORD_SET, &[record, position, field_text, tag, bits])?;
+        }
+        let some = self.wrap_some(record, Rep::Record)?;
+        self.builder.def_var(variable, some);
+        self.builder.ins().jump(join, &[]);
+        self.builder.switch_to_block(join);
         Ok(())
     }
 
