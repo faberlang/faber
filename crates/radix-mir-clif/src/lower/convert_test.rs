@@ -1674,6 +1674,52 @@ fn numeric_dense_tensor_retags_match_the_shared_cell_runner_contract() {
             sparse_float,
             dense_integer
         ));
+        // The sized integer widths retag within their family, in either direction and
+        // against the unbounded primitive; a sized float or decimal element does not.
+        let narrow = types.sized_numeric(Primitive::Numerus, NumericWidth::I16);
+        let wide = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+        let decimal = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
+        let float32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+        let dense_narrow = types.intern(Type::Tensor(narrow, shape));
+        let dense_wide = types.intern(Type::Tensor(wide, shape));
+        let dense_decimal = types.intern(Type::Tensor(decimal, shape));
+        let dense_float32 = types.intern(Type::Tensor(float32, shape));
+        let dense_unbounded = types.intern(Type::Tensor(integer, shape));
+        assert!(super::numeric_tensor_retag(
+            &types,
+            dense_wide,
+            dense_narrow
+        ));
+        assert!(super::numeric_tensor_retag(
+            &types,
+            dense_narrow,
+            dense_wide
+        ));
+        assert!(super::numeric_tensor_retag(
+            &types,
+            dense_narrow,
+            dense_unbounded
+        ));
+        assert!(super::numeric_tensor_retag(
+            &types,
+            dense_unbounded,
+            dense_narrow
+        ));
+        assert!(!super::numeric_tensor_retag(
+            &types,
+            dense_wide,
+            dense_float32
+        ));
+        assert!(!super::numeric_tensor_retag(
+            &types,
+            dense_narrow,
+            dense_decimal
+        ));
+        assert!(!super::numeric_tensor_retag(
+            &types,
+            dense_float32,
+            dense_narrow
+        ));
     }
 }
 

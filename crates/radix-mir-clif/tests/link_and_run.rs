@@ -2949,6 +2949,150 @@ fn host_tensor_object_prints_dense_cells() {
     }
 }
 
+/// An explicit integer tensor narrowing runs end to end on the linked archive:
+/// a flat `tensor<i16, [4]>` scaled by the scalar 2 gives the range-ruled
+/// `tensor<i32, [4]>` product, the explicit `↦ tensor<i16, [4]>` retags it
+/// without a store check, and the printed cells keep every logical value, as
+/// the runner's shared-cell conversion does. (The floor-division quotient that
+/// motivates the retag lowers through the collecting arithmetic entry, which
+/// the JIT bridge serves; its lowering is proven in `lower_test.rs`.)
+#[test]
+fn host_tensor_object_prints_an_explicitly_retagged_integer_product() {
+    let mut types = TypeTable::new();
+    let narrow = types.sized_numeric(Primitive::Numerus, NumericWidth::I16);
+    let wide = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let numerus = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let narrow_tensor_id = types.intern(Type::Tensor(narrow, extent));
+    let wide_tensor_id = types.intern(Type::Tensor(wide, extent));
+    let narrow_tensor = MirType::semantic(narrow_tensor_id);
+    let wide_tensor = MirType::semantic(wide_tensor_id);
+    let data_list = MirType::semantic(types.array(narrow));
+    let shape_list = MirType::semantic(types.array(numerus));
+    let unit = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let place = |id| MirPlace::local(MirLocalId(id));
+    let construct = |id, ty, kind, items| {
+        statement(MirStatementKind::Construct {
+            destination: place(id),
+            aggregate: MirAggregate {
+                kind,
+                ty,
+                fields: MirAggregateFields::Ordered(items),
+            },
+        })
+    };
+    let call = |destination: Option<MirPlace>,
+                intrinsic: MirIntrinsic,
+                args: Vec<MirOperand>,
+                return_ty: MirType| {
+        statement(MirStatementKind::RuntimeCall {
+            destination,
+            call: MirRuntimeCall {
+                intrinsic,
+                args,
+                return_ty,
+            },
+        })
+    };
+    let statements = vec![
+        construct(0, narrow_tensor, MirAggregateKind::Tensor, vec![]),
+        construct(
+            1,
+            data_list,
+            MirAggregateKind::Array,
+            vec![
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(1))),
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(2))),
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(3))),
+                MirAggregateItem::Operand(MirOperand::Constant(MirConstant::Int(4))),
+            ],
+        ),
+        construct(
+            2,
+            shape_list,
+            MirAggregateKind::Array,
+            vec![MirAggregateItem::Operand(MirOperand::Constant(
+                MirConstant::Int(4),
+            ))],
+        ),
+        call(
+            Some(place(0)),
+            MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat),
+            vec![
+                MirOperand::Place(place(0)),
+                MirOperand::Place(place(1)),
+                MirOperand::Place(place(2)),
+            ],
+            narrow_tensor,
+        ),
+        call(
+            Some(place(3)),
+            MirIntrinsic::TensorLift(MirLiftOp::Mul),
+            vec![
+                MirOperand::Place(place(0)),
+                MirOperand::Constant(MirConstant::Int(2)),
+            ],
+            wide_tensor,
+        ),
+        call(
+            Some(place(4)),
+            MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty: wide_tensor,
+                target_ty: narrow_tensor,
+                params: Vec::new(),
+                recovery: None,
+                struct_defaults: Vec::new(),
+            }),
+            vec![MirOperand::Place(place(3))],
+            narrow_tensor,
+        ),
+        nota(MirOperand::Place(place(4)), unit),
+    ];
+    let locals = [
+        narrow_tensor,
+        data_list,
+        shape_list,
+        wide_tensor,
+        narrow_tensor,
+    ]
+    .into_iter()
+    .zip(0..)
+    .map(|(ty, id)| MirLocal {
+        id: MirLocalId(id),
+        name: None,
+        ty,
+        mutable: false,
+        span: span(),
+    })
+    .collect();
+    let program = MirProgram {
+        functions: vec![function(
+            1,
+            vec![],
+            locals,
+            vec![],
+            vec![block(0, statements, MirTerminatorKind::Return(None))],
+            unit,
+        )],
+    };
+    let output = build_and_run_emitter(
+        "tensor-integer-retag",
+        &program,
+        &types,
+        &mut Interner::new(),
+        true,
+    );
+    assert!(output.status.success(), "retag program failed: {output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "[2, 4, 6, 8]\n",
+        "the retagged product keeps every logical cell"
+    );
+    assert!(output.stderr.is_empty(), "retag program: {output:?}");
+}
+
 /// One `i8` tensor matmul program: create a `ti8[1, 3]` receiver and a
 /// `ti8[3, 1]` argument by scalar fill, multiply them, and read the single
 /// finished cell. The MIR mirrors what package lowering emits for a small

@@ -927,6 +927,65 @@ fn host_tensor_route_admits_arithmetic_and_refuses_other_lifts() {
     );
 }
 
+/// The route admits an explicit integer tensor narrowing (`n / 2 ↦ tensor<i16, [4]>`)
+/// as the shared-cell retag the runner defines; without one it stays a named refusal,
+/// like every other host-tensor conversion.
+#[test]
+fn host_tensor_route_admits_explicit_integer_tensor_retags() {
+    let mut types = TypeTable::new();
+    let narrow = types.sized_numeric(Primitive::Numerus, NumericWidth::I16);
+    let wide = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let decimal = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+    let narrow_tensor = MirType::semantic(types.intern(Type::Tensor(narrow, shape)));
+    let wide_tensor = MirType::semantic(types.intern(Type::Tensor(wide, shape)));
+    let decimal_tensor = MirType::semantic(types.intern(Type::Tensor(decimal, shape)));
+    let route = crate::capability::DeviceRoute::default();
+
+    let retag = |source: MirType, target: MirType| {
+        single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, source), local(1, target)],
+            temps: Vec::new(),
+            statements: vec![runtime_call(
+                explicit_conversion(source, target),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                target,
+            )],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: ty(&types, Primitive::Vacuum),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        })
+    };
+
+    let program = retag(wide_tensor, narrow_tensor);
+    let plain = classify_with_types(&program, &types);
+    assert!(
+        !plain.is_capable(),
+        "no route keeps host-tensor conversions refused: {:?}",
+        plain.gaps()
+    );
+    let routed = crate::capability::classify_with_types_and_device(&program, &types, &route);
+    assert!(
+        routed.is_capable(),
+        "route admits the integer retag: {routed:?}"
+    );
+
+    let program = retag(narrow_tensor, decimal_tensor);
+    let routed = crate::capability::classify_with_types_and_device(&program, &types, &route);
+    assert!(
+        routed
+            .gaps()
+            .iter()
+            .any(|gap| gap.shape().contains("Convert")),
+        "the route keeps a decimal retag refused by name: {:?}",
+        routed.gaps()
+    );
+}
+
 #[test]
 fn host_tensor_route_admits_reductions_with_optional_results() {
     let mut types = TypeTable::new();

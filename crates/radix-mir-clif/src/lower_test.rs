@@ -3723,6 +3723,88 @@ fn mixed_width_tensor_arithmetic_joins_before_its_narrowing_store() {
     }
 }
 
+/// An explicit integer tensor narrowing (`n / 2 ↦ tensor<i16, [4]>`, the shape the
+/// `lift-arith` corpus case lowers to) retags the widened quotient handle instead of
+/// checking it: the runner passes the shared cell through unchanged, and the range check
+/// lands only where a sized cell is stored, as in the implicit-store test above.
+#[test]
+fn explicit_integer_tensor_narrowing_retags_without_a_store_check() {
+    let mut types = TypeTable::new();
+    let narrow = types.sized_numeric(Primitive::Numerus, NumericWidth::I16);
+    let wide = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+    let narrow_tensor = MirType::semantic(types.intern(Type::Tensor(narrow, shape)));
+    let wide_tensor = MirType::semantic(types.intern(Type::Tensor(wide, shape)));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![
+            local(0, narrow_tensor),
+            local(1, wide_tensor),
+            local(2, narrow_tensor),
+        ],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::TensorLift(MirLiftOp::Div),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Constant(MirConstant::Int(2)),
+                ],
+                Some(MirPlace::local(MirLocalId(1))),
+                wide_tensor,
+            ),
+            runtime_call(
+                MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty: wide_tensor,
+                    target_ty: narrow_tensor,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                Some(MirPlace::local(MirLocalId(2))),
+                narrow_tensor,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let route = crate::capability::DeviceRoute::default();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: Some(&route),
+    };
+    let bytes = lower_program(&input).expect("explicit integer tensor narrowing lowers");
+    let lift = &crate::abi::device::TENSOR_ARITHMETIC;
+    assert!(
+        bytes
+            .windows(lift.name.len())
+            .any(|window| window == lift.name.as_bytes()),
+        "the quotient still runs through the collecting lift entry"
+    );
+    let store = &crate::abi::device::TENSOR_STORE;
+    assert!(
+        !bytes
+            .windows(store.name.len())
+            .any(|window| window == store.name.as_bytes()),
+        "the retag adds no store check"
+    );
+}
+
 /// Lower one runtime-call statement over declared locals on a device route, returning the
 /// emitted object bytes. Tensor lifts are device-bridge operations, so the fixture always
 /// carries a route.

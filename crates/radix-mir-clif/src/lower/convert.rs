@@ -790,19 +790,33 @@ pub(crate) fn tensor_identity_conversion(
 /// Numeric dense tensor retags preserve the existing cell, matching the runner's eager-sequence
 /// conversion. This is not an elementwise cast: declared element types select later operations.
 /// Keep this separate from the same-carrier dense/sparse representation plan.
+///
+/// The unbounded numeric primitives retag against each other, and the integer family (the
+/// unbounded `numerus` plus every sized integer width) retags within itself. WHY: the widened
+/// integer carrier holds every element exactly, so the declared width only selects later
+/// operations and its range check lands at a sized store (`tensor_integer_store`), the same
+/// widen-at-operation, check-at-store rule the lift arms use. A sized float or decimal element
+/// is never a retag: a float target converts elementwise through the float bridge and a decimal
+/// cell is its scaled mantissa, so those pairs keep their own rows (or their named refusal).
 pub(crate) fn numeric_tensor_retag(table: &TypeTable, source: TypeId, target: TypeId) -> bool {
     let (Type::Tensor(from, _), Type::Tensor(to, _)) =
         (resolve(table, source), resolve(table, target))
     else {
         return false;
     };
-    matches!(
-        resolve(table, *from),
-        Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-    ) && matches!(
-        resolve(table, *to),
-        Type::Primitive(Primitive::Numerus | Primitive::Fractus)
-    )
+    let unbounded = |element: &Type| {
+        matches!(
+            element,
+            Type::Primitive(Primitive::Numerus | Primitive::Fractus)
+        )
+    };
+    let integer = |element: &Type| match element {
+        Type::Primitive(Primitive::Numerus) => true,
+        Type::SizedNumeric(Primitive::Numerus, width) => width.integer_range().is_some(),
+        _ => false,
+    };
+    let (from, to) = (resolve(table, *from), resolve(table, *to));
+    (unbounded(from) && unbounded(to)) || (integer(from) && integer(to))
 }
 
 /// The element of a tensor read as a list of the same element: `tensor<E, dims> ↦ list<E>`.
