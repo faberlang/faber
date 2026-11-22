@@ -10265,6 +10265,49 @@ main {}
     );
 }
 
+/// The emit command carries no argument vector, so its lowering plans the CLI
+/// surface check-only: a required `@ operand` receives its typed stand-in
+/// instead of refusing `package_mir_cli_surface_unsupported` before any kernel
+/// text prints. The kernels' Metal is the run's: the operand feeds host loop
+/// counts, never the kernel bodies.
+#[cfg(feature = "mir-metal")]
+#[test]
+fn emit_metal_text_package_cli_operand_entry_emits_kernel_msl() {
+    let (entry, _dir) = metal_kernel_package(
+        "emit-metal-cli-operand",
+        "+++\nlocale = \"en\"\n+++\n@ kernel
+@ public
+fn k_scale(tensor<f32, [4]> a, mut tensor<f32, [4]> t) → void {
+    for from a at [i] thread lane let x {
+        t[[i]] ← x + x
+    }
+}
+
+@ cli { name = \"emit-metal-cli-operand\" }
+@ operand { type = int, binding = n }
+main args args {
+    let int n ← args.n
+    mut tensor<f32, [4]> t ← tf32[4] {}
+    let tensor<f32, [4]> a ← tf32[4] {}
+    do device {
+        for range 0 ‥ n let step {
+            k_scale(a, mut t)
+        }
+    }
+    catch err {
+        print \"failed\"
+    }
+}
+",
+    );
+    let (config, _) = config_with_locale(Target::MirMetal, &entry, None, None).expect("config");
+    let code = compile_package_metal_text(&config, &entry).expect("metal-text emit");
+    assert!(
+        code.contains("kernel void"),
+        "expected the CLI operand entry's MSL kernels, got:\n{code}"
+    );
+}
+
 /// The `clif` package build emits a native object through the package-MIR
 /// object emitter. A leafless package is inside the CLIF capability subset, so
 /// the object must arrive with bytes and no diagnostics.

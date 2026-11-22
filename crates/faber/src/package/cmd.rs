@@ -2201,7 +2201,9 @@ pub fn compile_clif_package_input(input: &Path) -> CompileResult {
 ///
 /// Requires an absolute `input_path` and a `config` selecting `Target::MirMetal` with the desired
 /// reader locale and analysis policy. Uses interpreted package linking so imported concrete device
-/// instances join the merged program. The source is the KIR Metal library for the package's device
+/// instances join the merged program, with check-only CLI planning: emit has no argument vector,
+/// and only the kernels' Metal is printed, so a required `@ operand` receives its typed stand-in
+/// instead of rejecting the surface. The source is the KIR Metal library for the package's device
 /// kernels, printed by the same printer a Metal session compiles; it is not the retired
 /// MIR-to-Metal emitter's text. Kernels are lowered through the recipes KIR launches, so a kernel
 /// KIR does not take, or one the Metal requirement rows refuse, is named rather than silently
@@ -2236,12 +2238,12 @@ pub fn compile_package_metal_text(
     }
     #[cfg(feature = "run")]
     {
-        radix::program::mir::with_interpreted_lowered_package_mir(
-            config,
-            input_path,
-            &super::mir::faber_mir_seams(),
-            |lowered| metal_text_kir_source(lowered, input_path),
-        )?
+        // Check-mode planning: the emit command carries no runtime arguments, and the printed
+        // artifact is kernels-only, so a required CLI operand stands in typed rather than refusing
+        // a host surface this target never emits.
+        super::mir::with_check_lowered_package_mir(config, input_path, |lowered| {
+            metal_text_kir_source(lowered, input_path)
+        })?
     }
 }
 
