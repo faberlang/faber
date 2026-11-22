@@ -3,7 +3,7 @@ locale = "en"
 
 [case.expect]
 exit = 70
-stderr_contains = "numerus overflow"
+stderr_contains = "error: numerus overflow"
 
 +++ faber
 import from "norma:math" math

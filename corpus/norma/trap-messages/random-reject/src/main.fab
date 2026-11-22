@@ -3,7 +3,7 @@ locale = "en"
 
 [case.expect]
 exit = 70
-stderr_contains = "InvalidArgument"
+stderr_contains = "error: InvalidArgument"
 
 +++ faber
 import from "norma:random" random
