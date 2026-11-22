@@ -224,6 +224,31 @@ impl TypeChecker<'_> {
         }
     }
 
+    /// Checks a record copy-with-changes source against the constructed record type.
+    ///
+    /// Records are structural, so the source must resolve to exactly the target
+    /// field set and field types. A source of another record type, a genus, or a
+    /// scalar emits `construction_source_type_mismatch` rather than supplying
+    /// missing labels.
+    pub(super) fn check_record_construction_source(
+        &mut self,
+        source: &mut HirExpression,
+        target: TypeId,
+    ) {
+        let source_ty = self.check_expr_with_expected(source, Some(target));
+        let resolved = self.resolve_inferred_type(source_ty);
+        if matches!(self.types.get(resolved), Type::Record(_))
+            && self.types.equals(resolved, target)
+        {
+            return;
+        }
+        self.error_issue(
+            SemanticErrorKind::TypeMismatch,
+            ISSUE_CONSTRUCTION_SOURCE_TYPE_MISMATCH,
+            source.span,
+        );
+    }
+
     /// Checks closure parameters and body, returning an interned function type.
     ///
     /// Parameter definitions, annotation types, and body must belong to this checker. `ret`

@@ -1,0 +1,58 @@
++++ toml
+term = "ratio"
+kind = "keyword"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "ratio_type", "hole_type", "qualified_type", "type_arguments", "type_argument", "labeled_type_argument", "typed_constructor", "construction_source", "field_list", "field_init", "field_key", "object_destruct", "object_pattern", "pattern_property", "call_expr", "member_suffix", "additive_expr", "expression", "literal", "nota_stmt"]
+category = "type"
+canonical = false
+summary = "Copy with changes on a labelled record: named labels override, omitted labels come from the source, and the source stays unchanged."
+syntax = "record<label: T, …> { label = value } from <source>"
+related = ["ratio", "genus", "ex"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# ratio — Copy with changes on a labelled record
+# =============================================================================
+#
+# What this teaches:
+#   • `record<…> { label = value } from source` builds a new record: the named
+#     labels override and every omitted label comes from the same record type.
+#   • The source is read, never changed: the new record is separate.
+#   • A bare `{ label = value } from source` takes its type from the
+#     destination binding.
+#   • Record fields stay read-only after construction.
+#
+# Common mistakes:
+#   • A source of a different record type — it must have the destination labels.
+#   • Assigning a record field (`r.loss ← 1.0`) — record fields are read-only.
+#
+# See also: ratio, genus, ex
+# =============================================================================
+
+# GRAMMAR:
+#   typed_constructor :← type_annotation '{' field_list? '}' construction_source?
+#   construction_source :← 'from' postfixExpr
+#
+# EXPECTED OUTPUT:
+#   9.0, 4, 1.0, 4, 2.0, 4
+
+main {
+    let record<loss: f32, steps: int> ctx ← record<loss: f32, steps: int> { loss = 1.0, steps = 4 }
+    let record<loss: f32, steps: int> r ← record<loss: f32, steps: int> { loss = 9.0 } from ctx
+    print r.loss
+    print r.steps
+    print ctx.loss
+    print ctx.steps
+
+    let record<loss: f32, steps: int> bare ← { loss = 2.0 } from ctx
+    print bare.loss
+    print bare.steps
+}
+
++++ text stdout
+9.0
+4
+1.0
+4
+2.0
+4

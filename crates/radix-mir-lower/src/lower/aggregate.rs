@@ -692,9 +692,9 @@ impl FunctionBuilder<'_> {
     }
 
     /// Labelled record literal entries, in written order (the runner renders a
-    /// record in that order). Records have no default-filling path here;
-    /// spreads, computed keys, and missing values are rejected. Analysis must
-    /// establish unique labels and completeness against `field_tys`.
+    /// record in that order). A spread entry is the copy-with-changes source;
+    /// computed keys and missing values are rejected. Analysis must establish
+    /// unique labels, completeness, and source identity against `field_tys`.
     /// Numeric literal entries take their field's sized carrier when present
     /// in that map, exactly as tuple elements do.
     fn lower_record_object_fields(
@@ -703,27 +703,76 @@ impl FunctionBuilder<'_> {
         field_tys: &FxHashMap<Symbol, TypeId>,
         span: Span,
     ) -> Option<Vec<MirNamedOperand>> {
-        let mut fields = Vec::with_capacity(entries.len());
+        let mut explicit = Vec::with_capacity(entries.len());
+        let mut source = None;
         for entry in entries {
-            let name = match &entry.key {
-                HirObjectKey::Ident(name) | HirObjectKey::String(name) => *name,
-                HirObjectKey::Computed(expr) | HirObjectKey::Spread(expr) => {
+            match &entry.key {
+                HirObjectKey::Ident(name) | HirObjectKey::String(name) => {
+                    let value = self.required_object_value(entry, span, "record")?;
+                    explicit.push((*name, value));
+                }
+                HirObjectKey::Computed(expr) => {
                     self.errors.push(MirError::not_yet(
                         expr.span,
-                        "computed or spread record keys before aggregate MIR lowering",
+                        "computed record keys before aggregate MIR lowering",
                     ));
                     return None;
                 }
-            };
-            let value = self.required_object_value(entry, span, "record")?;
+                HirObjectKey::Spread(expr) => {
+                    source = Some(expr);
+                }
+            }
+        }
+        match source {
+            Some(source) => self.lower_record_update_fields(field_tys, &explicit, source),
+            None => self.lower_record_explicit_fields(field_tys, &explicit),
+        }
+    }
+
+    /// Lower the named entries of a record literal at their field carriers.
+    fn lower_record_explicit_fields(
+        &mut self,
+        field_tys: &FxHashMap<Symbol, TypeId>,
+        explicit: &[(Symbol, &HirExpression)],
+    ) -> Option<Vec<MirNamedOperand>> {
+        let mut fields = Vec::with_capacity(explicit.len());
+        for (name, value) in explicit {
             let lowered = self.lower_expr_value(value)?;
-            let lowered = match field_tys.get(&name).copied() {
+            let lowered = match field_tys.get(name).copied() {
                 Some(field_ty) if is_numeric_literal(value) && self.takes_sized_member_type(field_ty) => {
                     self.assign_temp(MirValueKind::Operand(lowered), MirType::semantic(field_ty), value.span)
                 }
                 _ => lowered,
             };
-            fields.push(MirNamedOperand { name, value: lowered });
+            fields.push(MirNamedOperand { name: *name, value: lowered });
+        }
+        Some(fields)
+    }
+
+    /// Lower record copy-with-changes (`record { … } ex source`).
+    ///
+    /// Explicit entries evaluate first, then the source is lowered to a
+    /// projectable place. Every omitted label projects directly from that place,
+    /// so unchanged collection and tensor fields share the source storage rather
+    /// than passing through `Duplicate` as genus copy-with-changes does.
+    fn lower_record_update_fields(
+        &mut self,
+        field_tys: &FxHashMap<Symbol, TypeId>,
+        explicit: &[(Symbol, &HirExpression)],
+        source: &HirExpression,
+    ) -> Option<Vec<MirNamedOperand>> {
+        let supplied: FxHashSet<_> = explicit.iter().map(|(name, _)| *name).collect();
+        let mut fields = self.lower_record_explicit_fields(field_tys, explicit)?;
+        let base = self.lower_projectable_place(source)?;
+        let mut names: Vec<_> = field_tys.keys().copied().collect();
+        names.sort_by_key(|name| name.0);
+        for name in names {
+            if supplied.contains(&name) {
+                continue;
+            }
+            let mut place = base.clone();
+            place.projections.push(MirProjection::Field(name));
+            fields.push(MirNamedOperand { name, value: MirOperand::Place(place) });
         }
         Some(fields)
     }

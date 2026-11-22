@@ -1737,20 +1737,33 @@ impl super::FaberCodegen<'_> {
                     } else {
                         writer.write(&rendered_target);
                     }
-                    if entries.is_empty() {
+                    // A copy-with-changes source is stored as a `Spread` entry,
+                    // but source grammar places it after the braces as `from source`.
+                    let (sources, fields): (Vec<_>, Vec<_>) = entries
+                        .iter()
+                        .partition(|field| matches!(field.key, HirObjectKey::Spread(_)));
+                    if fields.is_empty() {
                         writer.write(" {}");
                     } else {
                         // Construction entries are source-ordered HIR, unlike the canonical
                         // label order used to render the record type itself. Preserve that order
                         // for re-emission and round trips, whether or not a type-form witness exists.
                         writer.write(" { ");
-                        for (idx, field) in entries.iter().enumerate() {
+                        for (idx, field) in fields.iter().enumerate() {
                             if idx > 0 {
                                 writer.write(", ");
                             }
                             self.write_genus_field(field, names, surface, writer);
                         }
                         writer.write(" }");
+                    }
+                    for source in sources {
+                        if let HirObjectKey::Spread(expr) = &source.key {
+                            writer.write(" ");
+                            writer.write(surface.keyword(TokenKind::Ex));
+                            writer.write(" ");
+                            self.write_expr_prec(expr, 12, names, surface, writer);
+                        }
                     }
                     return;
                 }

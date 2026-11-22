@@ -412,7 +412,7 @@ construction literal (`Genus { field = value }`).
   count). Satisfaction stays nominal (D1.3): a witness must declare the bound
   itself.
 
-- **Copy with changes (D15.1-D15.3, D6).** `Genus { field = value, … } ex source` builds a new value: the braced fields override, and every other field copies shallowly from `source` (a collection field is shared with the source, not deep-cloned; private fields copy across too). `ex` must start on the closing `}`'s line — a line-leading `ex` is instead the extraction statement (`ex p sit x, y`). Exactly one source is legal (`construction_source_repeated` on a second same-line `ex`); the source must be the same genus type as the constructor. `sparge` was removed from construction literals (D15.4); it stays for lists and calls.
+- **Copy with changes (D15.1-D15.3, D6).** `Genus { field = value, … } ex source` builds a new value: the braced fields override, and every other field is copied independently of `source` (a collection or nested value is duplicated, not shared; private fields copy across too). `ex` must start on the closing `}`'s line — a line-leading `ex` is instead the extraction statement (`ex p sit x, y`). Exactly one source is legal (`construction_source_repeated` on a second same-line `ex`); the source must be the same genus type as the constructor. A labelled record takes the same suffix (`record<label: T, …> { field = value } ex source`, or a bare `{ field = value } ex source` at a destination record type): the source must be the same record type, every omitted label is taken from it, and unchanged tensor and collection fields are **shared** with the source rather than duplicated (record fields are read-only, so the sharing is not observable). `sparge` was removed from construction literals (D15.4); it stays for lists and calls.
 
 ### Kernel declarations
 
@@ -2111,7 +2111,7 @@ Use `↦ valor` for explicit widening to the broad dynamic carrier. Genus/varian
 construction `Type { field = expr }` uses the Faber `=` grammar unchanged.
 Construction literals do not spread: `sparge` is not a field initializer
 (`Genus { sparge other }` is rejected). `sparge` stays for list literals and
-call arguments. Copy-with-changes is planned as `Genus { … } ex source`.
+call arguments. Copy-with-changes uses `Genus { … } ex source`, and labelled records take the same source suffix.
 
 - Ratio construction uses `ratioType '{' fieldInit (',' fieldInit)* '}'` through `typedConstructor`; every field initializer is named, and the resulting fields remain accessible only by label.
 

@@ -4406,7 +4406,7 @@ impl TypeChecker<'_> {
                     .unwrap_or(target_resolved),
             ),
             Type::Record(fields) => {
-                self.check_record_fields(&fields, entries, span);
+                self.check_record_fields(&fields, entries, target_resolved, span);
                 Some(target_resolved)
             }
             _ => None,
@@ -4416,14 +4416,18 @@ impl TypeChecker<'_> {
     /// Exact field-set construction for `Type::Record` (ratio and CLI records).
     ///
     /// Unknown init fields reuse `unknown_record_field`; missing labels raise
-    /// `ratio_field_missing`; each initializer typechecks against its slot.
+    /// `ratio_field_missing`; each initializer typechecks against its slot. A
+    /// spread entry is the copy-with-changes source: it must carry the same
+    /// record type and supplies every omitted label.
     fn check_record_fields(
         &mut self,
         fields: &FxHashMap<Symbol, TypeId>,
         entries: &mut [HirObjectField],
+        target: TypeId,
         span: radix_lexer::Span,
     ) {
         let mut supplied = FxHashSet::default();
+        let mut has_source = false;
         for field in entries.iter_mut() {
             match &mut field.key {
                 HirObjectKey::Ident(name) | HirObjectKey::String(name) => {
@@ -4450,7 +4454,7 @@ impl TypeChecker<'_> {
                         ISSUE_FIELD_INITIALIZER_TYPE_MISMATCH,
                     );
                 }
-                HirObjectKey::Computed(expr) | HirObjectKey::Spread(expr) => {
+                HirObjectKey::Computed(expr) => {
                     self.check_expr(expr);
                     self.error_issue(
                         SemanticErrorKind::VariableUndefined,
@@ -4458,7 +4462,16 @@ impl TypeChecker<'_> {
                         expr.span,
                     );
                 }
+                HirObjectKey::Spread(expr) => {
+                    has_source = true;
+                    self.check_record_construction_source(expr, target);
+                }
             }
+        }
+        // A source is responsible for omitted labels; its own mismatch
+        // diagnostic suffices even when it cannot actually satisfy them.
+        if has_source {
+            return;
         }
         for name in fields.keys() {
             if !supplied.contains(name) {

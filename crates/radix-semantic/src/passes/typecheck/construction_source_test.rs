@@ -97,3 +97,44 @@ fn missing_required_field_without_source_is_still_rejected() {
         "missing_required_struct_field",
     );
 }
+
+const RECORD_TYPES: &str = "\
+incipit {
+    sit ratio<a: numerus, b: f64> r ← ratio<a: numerus, b: f64> { a = 1, b = 2.0 }
+";
+
+fn with_record_type(body: &str) -> String {
+    format!("{RECORD_TYPES}{body}\n}}")
+}
+
+#[test]
+fn record_override_with_source_omits_other_labels() {
+    test_support::assert_accepts_la(&with_record_type(
+        "    sit ratio<a: numerus, b: f64> q ← ratio<a: numerus, b: f64> { a = 9 } ex r\n    nota q.b",
+    ));
+}
+
+#[test]
+fn bare_record_override_takes_the_destination_type_with_a_source() {
+    test_support::assert_accepts_la(&with_record_type(
+        "    sit ratio<a: numerus, b: f64> q ← { a = 9 } ex r\n    nota q.b",
+    ));
+}
+
+#[test]
+fn record_source_of_another_record_type_is_rejected() {
+    test_support::assert_rejects_with_issue_la(
+        &with_record_type(
+            "    sit ratio<x: numerus> other ← ratio<x: numerus> { x = 3 }\n    sit ratio<a: numerus, b: f64> q ← ratio<a: numerus, b: f64> { a = 9 } ex other",
+        ),
+        "construction_source_type_mismatch",
+    );
+}
+
+#[test]
+fn record_field_store_stays_refused() {
+    test_support::assert_rejects_with_issue_la(
+        &with_record_type("    r.a ← 5"),
+        "assignment_to_fixum_field",
+    );
+}

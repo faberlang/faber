@@ -19,8 +19,8 @@ locale = "en"
 #     fields override, every other field is copied from `source`.
 #   • The change comes first and the source last; there is exactly one source.
 #   • A `let` field can be set here, because this is a construction literal.
-#   • The copy is shallow: a list field is shared with the source. Use the
-#     `copy` marker on the value when you need an independent list.
+#   • The copy duplicates omitted fields: a list or nested value is independent
+#     of the source. A labelled record copy instead shares unchanged collections.
 #
 # Common mistakes:
 #   • Copying from a different genus — the source must be the type being built.
