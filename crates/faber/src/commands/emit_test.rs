@@ -470,7 +470,7 @@ fn merge_library_target_bindings_on_no_roots_is_empty() {
 
 /// The emit lane's locale base with no discoverable workspace root: the
 /// installed-binary condition, where only the embedded packs remain.
-fn installed_locale_base() -> radix::driver::Config {
+fn installed_locale_base() -> radix::module::driver::Config {
     let mut base = emit::emit_locale_base();
     base.locale_root = None;
     base
@@ -518,7 +518,7 @@ fn emit_wgsl_route_honours_frontmatter_locale_without_pack_root() {
     let command = emit_command(&entry, Target::MirWgsl);
     let pack = code_pack(&command);
     let resolve = |_roots: &std::collections::BTreeSet<std::path::PathBuf>| {
-        radix::driver::TargetBindings::default()
+        radix::module::driver::TargetBindings::default()
     };
 
     let result = radix::services::compile_cli_input_with_library_bindings(

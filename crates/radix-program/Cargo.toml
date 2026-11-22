@@ -36,6 +36,9 @@ radix-mir = { path = "../radix-mir", optional = true }
 radix-mir-lower = { path = "../radix-mir-lower", optional = true }
 radix-mir-interpreter = { path = "../radix-mir-interpreter", optional = true }
 radix-mir-clif = { path = "../radix-mir-clif", optional = true }
+# Phase D: package analysis names semantic-owned import identities at their
+# owning leaf crate instead of through `radix_module::driver`.
+radix-semantic = { path = "../radix-semantic" }
 # RP5: the moved package-MIR linker works with the shared semantic TypeId
 # surface directly (mirroring faber's own direct radix-types dependency).
 radix-types = { path = "../radix-types" }

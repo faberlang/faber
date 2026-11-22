@@ -236,8 +236,6 @@ pub use radix_module::codegen;
 /// Diagnostic transport, phase conversion, catalog lookup, and rendering from
 /// [`radix_module::diagnostics`]. Rendering policy remains a caller choice.
 pub use radix_module::diagnostics;
-/// Phase sequencing and explicit module analysis/compile requests from [`radix_module::driver`].
-pub use radix_module::driver;
 /// Source-structured nodes, presentation, lowering, traversal, and feature-selected artifacts
 /// from [`radix_module::hir`]. A HIR value alone does not certify successful typechecking.
 pub use radix_module::hir;
@@ -246,10 +244,6 @@ pub use radix_module::hir;
 pub use radix_module::lexer;
 /// Reader/message locale packs and their loading APIs from [`radix_module::locale`].
 pub use radix_module::locale;
-/// Execution-shaped IR, validation, lowering, and selected consumers from `radix_module::mir`;
-/// identical to `module::mir` and available only with `mir-core`.
-#[cfg(feature = "mir-core")]
-pub use radix_module::mir;
 /// Root conveniences for the compiler, result/output, session policy, target identity, and
 /// diagnostic type/catalog lookup owned by [`radix_module`]. These are the same items exposed
 /// through [`module`], not a second compilation path or distinct set of type identities.

@@ -1455,6 +1455,7 @@ dependencies = [
  "radix-mir-interpreter",
  "radix-mir-lower",
  "radix-module",
+ "radix-semantic",
  "radix-types",
  "serde",
  "serde_json",

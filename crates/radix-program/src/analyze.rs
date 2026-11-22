@@ -1435,7 +1435,7 @@ fn package_import_identities_for_file(
     files_by_path: &BTreeMap<PathBuf, &PackageFile>,
     library_resolver: &LibraryResolver,
     analyzed_interfaces: &BTreeMap<PathBuf, radix_module::file_interface::FileInterface>,
-) -> radix_module::driver::PackageImportIdentities {
+) -> radix_semantic::PackageImportIdentities {
     let product = crate::artifact_plan::package_id_from_spec(spec).name;
     let mut imports = BTreeMap::new();
     let mut device_interfaces = BTreeMap::new();
@@ -1463,7 +1463,7 @@ fn package_import_identities_for_file(
         }
         imports.insert(binding, target_file.module_segments.clone());
     }
-    radix_module::driver::PackageImportIdentities {
+    radix_semantic::PackageImportIdentities {
         product,
         module_segments: file.module_segments.clone(),
         imports,

@@ -407,7 +407,7 @@ fn link_package_lowered_functions<R>(
         &cli_plan,
         config.no_fuse,
         config.kernel_lowering,
-        config.device_mode == radix_module::driver::DeviceMode::Eligible,
+        config.device_mode == radix_types::DeviceMode::Eligible,
     )?;
     lowered = canonicalize_direct_definition_callees(lowered, &anchor_path)?;
     validate_program(lowered.validated.program(), lowered.validated.validation()).map_err(
@@ -638,7 +638,7 @@ fn prepare_package_mir<R>(
         &cli_plan,
         config.no_fuse,
         config.kernel_lowering,
-        config.device_mode == radix_module::driver::DeviceMode::Eligible,
+        config.device_mode == radix_types::DeviceMode::Eligible,
     )?;
     // Specialization can leave definition-based call edges. Boundary-ABI consumers need direct
     // function edges where the target is unique; canonicalize before validating the final shape,

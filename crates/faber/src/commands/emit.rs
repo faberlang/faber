@@ -276,10 +276,10 @@ pub(super) fn library_package_roots(
 /// Returns all binding-load diagnostics instead of installing a partial merged map. For non-WGSL
 /// targets this performs no binding reads and returns the configuration unchanged.
 pub(super) fn config_with_library_bindings(
-    config: radix::driver::Config,
+    config: radix::module::driver::Config,
     target: Target,
     package: &radix::program::analyze::AnalyzedProgram,
-) -> Result<radix::driver::Config, Vec<radix::module::diagnostics::Diagnostic>> {
+) -> Result<radix::module::driver::Config, Vec<radix::module::diagnostics::Diagnostic>> {
     if target != Target::MirWgsl {
         return Ok(config);
     }
@@ -299,7 +299,7 @@ pub(super) fn config_with_library_bindings(
 fn compile_wgsl_with_library_bindings(
     command: &EmitCommand,
     code_pack: Option<&radix::module::locale::LocalePack>,
-    locale_base: &radix::driver::Config,
+    locale_base: &radix::module::driver::Config,
 ) -> radix::CompileResult {
     let target_spelling = command.target.to_string();
     // The service callback can return bindings but not load failures. Keep failures out-of-band
@@ -356,8 +356,8 @@ fn compile_regular_single_file_emit(
 /// default root discovery. A development checkout can use its workspace locale root; an installed
 /// binary without that root can still resolve frontmatter via the loader. Compiler input services
 /// copy the locale root/loader from this base, not its target or other configuration.
-pub(super) fn emit_locale_base() -> radix::driver::Config {
-    radix::driver::Config::default()
+pub(super) fn emit_locale_base() -> radix::module::driver::Config {
+    radix::module::driver::Config::default()
         .with_locale_pack_loader(faber_cli::package::embedded_locale_pack_loader())
 }
 
@@ -748,8 +748,9 @@ pub(super) fn emit_through_package_analysis(
     let name = input.display().to_string();
     // Move the whole analyzed carrier: its HIR, interner, type arena, and semantic side tables
     // must remain from the same analysis run when compile_analyzed performs target qualification.
-    let session = radix::driver::Session::new(config);
-    let mut result = radix::driver::compile_analyzed(&session, &name, &source, node.analysis);
+    let session = radix::module::driver::Session::new(config);
+    let mut result =
+        radix::module::driver::compile_analyzed(&session, &name, &source, node.analysis);
     result.diagnostics.extend(package.diagnostics);
     result
 }
@@ -764,8 +765,8 @@ pub(super) fn emit_through_package_analysis(
 pub(super) fn package_analysis_config(
     retry: PackageAnalysisRetry<'_>,
     code_pack: Option<&radix::module::locale::LocalePack>,
-) -> radix::driver::Config {
-    let config = radix::driver::Config::default()
+) -> radix::module::driver::Config {
+    let config = radix::module::driver::Config::default()
         .with_target(retry.target)
         .with_output_mode(retry.output_mode)
         .with_locale_pack_loader(faber_cli::package::embedded_locale_pack_loader())
