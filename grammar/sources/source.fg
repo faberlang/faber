@@ -608,7 +608,7 @@ kind = "consumer-extra"
 glyph = "!"
 codepoint = "U+0021"
 unicode_name = "EXCLAMATION MARK"
-source = "tree-sitter-faber/grammar.js:526"
+source = "tree-sitter-faber/grammar.js:712"
 status = "consumer-only"
 note = "tree-sitter-faber lists bare !; EBNF claims ! only as part of !., ![, and !( in nonNullSuffix."
 
@@ -617,78 +617,15 @@ kind = "consumer-extra"
 glyph = "⊜"
 codepoint = "U+229C"
 unicode_name = "SQUARED DOT OPERATOR"
-source = "tree-sitter-faber/grammar.js:562"
+source = "tree-sitter-faber/grammar.js:768"
 status = "consumer-only"
 note = "tree-sitter-faber lists ⊜, but no EBNF production or corpus language example claims it."
-
-[[findings]]
-kind = "consumer-missing"
-glyph = "·"
-codepoint = "U+00B7"
-unicode_name = "MIDDLE DOT"
-source = "tree-sitter-faber/grammar.js:521-566"
-status = "registry-only"
-note = "EBNF and corpus claim the tensor inner-product glyph; tree-sitter's operator choice does not list it."
-
-[[findings]]
-kind = "consumer-missing"
-glyph = "×"
-codepoint = "U+00D7"
-unicode_name = "MULTIPLICATION SIGN"
-source = "tree-sitter-faber/grammar.js:521-566"
-status = "registry-only"
-note = "EBNF and corpus claim the tensor cross-product glyph; tree-sitter's operator choice does not list it."
-
-[[findings]]
-kind = "consumer-missing"
-glyph = "∇"
-codepoint = "U+2207"
-unicode_name = "NABLA"
-source = "tree-sitter-faber/grammar.js:521-566"
-status = "registry-only"
-note = "EBNF claims postfix gradient selection; tree-sitter's operator choice does not list it."
-
-[[findings]]
-kind = "consumer-missing"
-glyph = "≺"
-codepoint = "U+227A"
-unicode_name = "PRECEDES"
-source = "tree-sitter-faber/grammar.js:521-566"
-status = "registry-only"
-note = "EBNF claims canonical less-than ordering; tree-sitter's operator choice does not list it."
-
-[[findings]]
-kind = "consumer-missing"
-glyph = "≻"
-codepoint = "U+227B"
-unicode_name = "SUCCEEDS"
-source = "tree-sitter-faber/grammar.js:521-566"
-status = "registry-only"
-note = "EBNF claims canonical greater-than ordering; tree-sitter's operator choice does not list it."
-
-[[findings]]
-kind = "consumer-missing"
-glyph = "⊗"
-codepoint = "U+2297"
-unicode_name = "CIRCLED TIMES"
-source = "tree-sitter-faber/grammar.js:521-566"
-status = "registry-only"
-note = "EBNF and corpus claim the tensor outer-product glyph; tree-sitter's operator choice does not list it."
-
-[[findings]]
-kind = "consumer-missing"
-glyph = "⊙"
-codepoint = "U+2299"
-unicode_name = "CIRCLED DOT OPERATOR"
-source = "tree-sitter-faber/grammar.js:521-566"
-status = "registry-only"
-note = "EBNF and corpus claim the tensor Hadamard glyph; tree-sitter's operator choice does not list it."
 
 [reconciliation]
 explain_consumer = "radix/corpus/**/*.fab via faber explain"
 explain_symbolic_gaps = []
 tree_sitter_extra = ["!", "⊜"]
-tree_sitter_missing = ["·", "×", "∇", "≺", "≻", "⊗", "⊙", "⊥"]
+tree_sitter_missing = []
 @keywords
 ## Keyword Reference
 #
