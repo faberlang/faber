@@ -280,6 +280,11 @@ pub enum CollectionOpContract {
 /// Each variant binds a numeric type ID to logical elements and stored bytes per block.
 /// These are storage facts, not a declaration that every target implements the corresponding
 /// kernel. Callers must validate logical dimensions and actual buffer bounds separately.
+///
+/// This set is scheduled for removal with the packed quantized/grouped/SSM recipes (no
+/// compression format stays in the compiler; each recipe leaves once a measured Gradus
+/// replacement runs within the campaign bound). Until that removal the set is frozen:
+/// no new layout variant and no new GGML type id is added.
 #[allow(non_camel_case_types)] // GGUF type names are the layout authority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackedStorageLayout {
@@ -309,6 +314,7 @@ impl PackedStorageLayout {
     /// Return the GGML numeric type ID for this storage layout.
     ///
     /// The inverse is `from_ggml_type_id`; this is an external format tag, not a Rust enum ordinal.
+    /// The id set is frozen pending removal with the packed recipes; see the enum doc.
     #[must_use]
     pub const fn ggml_type_id(self) -> u32 {
         match self {

@@ -1978,6 +1978,45 @@ fn quantized_matmul_contract_rejects_unknown_layout() {
     );
 }
 
+#[test]
+fn packed_storage_layout_set_is_frozen_pending_removal() {
+    // The packed layout set carries compression formats that leave the
+    // compiler once measured Gradus replacements run within the campaign
+    // bound. Until that removal the set is frozen: no new layout variant and
+    // no new GGML type id. Pin every variant with its external id and a
+    // sample of refused ids so an addition fails here instead of slipping in.
+    let admitted: [(PackedStorageLayout, u32); 9] = [
+        (PackedStorageLayout::F32, 0),
+        (PackedStorageLayout::F16, 1),
+        (PackedStorageLayout::Q5_0, 6),
+        (PackedStorageLayout::Q8_0, 8),
+        (PackedStorageLayout::Q4_K, 12),
+        (PackedStorageLayout::Q5_K, 13),
+        (PackedStorageLayout::Q6_K, 14),
+        (PackedStorageLayout::Bf16, 30),
+        (PackedStorageLayout::MXFP4, 39),
+    ];
+    for (layout, id) in admitted {
+        assert_eq!(
+            layout.ggml_type_id(),
+            id,
+            "{layout:?} must keep its GGML type id {id}"
+        );
+        assert_eq!(
+            PackedStorageLayout::from_ggml_type_id(id),
+            Some(layout),
+            "id {id} must round-trip to {layout:?}"
+        );
+    }
+    for id in [2u32, 3, 4, 5, 7, 9, 10, 11, 15, 29, 31, 38, 40] {
+        assert_eq!(
+            PackedStorageLayout::from_ggml_type_id(id),
+            None,
+            "GGML type id {id} must stay unadmitted"
+        );
+    }
+}
+
 fn rank3_ty(types: &mut TypeTable, dims: [u64; 3]) -> MirType {
     let f32_id = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
     let dim_ids = dims

@@ -586,9 +586,19 @@ pub enum MirCollectionOp {
     /// weight plus a trailing GGML type-id const (`[left, right,
     /// layout_id]`). In-kernel block dequant; f32 accumulate. No
     /// whole-model F32 expansion.
+    ///
+    /// Scheduled for removal with its trailing GGML type-id: no compression
+    /// format stays in the compiler, and the packed recipe leaves once a
+    /// measured Gradus replacement runs within the campaign bound. No new
+    /// packed layout, recipe or type id is admitted until then.
     TensorQuantizedMatMul,
     /// Grouped/segmented packed GEMM over rank-3 expert slices. Trailing
     /// GGML type-id const (`[left, right, layout_id]`).
+    ///
+    /// Scheduled for removal with its trailing GGML type-id: no compression
+    /// format stays in the compiler, and the packed recipe leaves once a
+    /// measured Gradus replacement runs within the campaign bound. No new
+    /// packed layout, recipe or type id is admitted until then.
     TensorGroupedMatMul,
     /// Internal head-batched attention primitive. This is compiler-owned,
     /// not a source intrinsic: the target-neutral contract resolves explicit
@@ -598,9 +608,19 @@ pub enum MirCollectionOp {
     TensorBatchedAttention,
     /// Hybrid SSM conv1d. Trailing GGML type-id const (`[input, kernel,
     /// layout_id]`).
+    ///
+    /// Scheduled for removal with its trailing GGML type-id: no compression
+    /// format stays in the compiler, and the packed recipe leaves once a
+    /// measured Gradus replacement runs within the campaign bound. No new
+    /// packed layout, recipe or type id is admitted until then.
     TensorSsmConv1d,
     /// Hybrid SSM linear-recurrence scan / state update. Trailing GGML
     /// type-id const (`[input, layout_id]`).
+    ///
+    /// Scheduled for removal with its trailing GGML type-id: no compression
+    /// format stays in the compiler, and the packed recipe leaves once a
+    /// measured Gradus replacement runs within the campaign bound. No new
+    /// packed layout, recipe or type id is admitted until then.
     TensorSsmScan,
     /// Elementwise quotient of two tensors or a tensor and a scalar
     /// (`divisa`), the scalar broadcasting.
