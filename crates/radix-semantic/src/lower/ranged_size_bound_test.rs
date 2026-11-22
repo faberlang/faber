@@ -95,6 +95,26 @@ fn module_static_size_shadowed_by_a_local_or_generic_stays_refused() {
 }
 
 #[test]
+fn bound_not_constant_help_names_the_static_size_form_in_every_pack() {
+    let diagnostic = radix_diagnostics::Diagnostic::error("SEM008")
+        .with_code("SEM008")
+        .with_arg("issue", "ranged_policy_bound_not_constant");
+    for locale in ["en", "la", "th-TH", "hi", "vi", "ar", "zh-Hant", "zh-Hans"] {
+        let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale))
+            .expect("installed locale pack");
+        let rendered = pack
+            .render_diagnostic_text(&diagnostic)
+            .expect("diagnostic template")
+            .expect("SEM008 row");
+        let help = rendered.help.expect("help text");
+        assert!(
+            help.contains("const size N = 8"),
+            "locale {locale} should name the static size form: {help}"
+        );
+    }
+}
+
+#[test]
 fn alias_body_size_end_is_still_refused() {
     // An alias body lowers in the resolve pass, which has no static-size
     // snapshot, so only a type written at its use site admits a size end today.

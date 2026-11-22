@@ -1309,8 +1309,8 @@ message = "範圍需要儲存策略詞；單獨的寬度標記不能帶範圍"
 help = "先寫策略詞，例如 saturating<u32, 0 ‥ 8>、trapping<i32, -2 ‥ 3> 或 wrapping<u32, 0 ‥ 8>"
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
-message = "範圍端點必須是整數字面量或 ∞"
-help = "兩個端點都寫成整數字面量，例如 0 ‥ 8；具名端點或 size 端點尚未支援"
+message = "範圍端點必須是整數字面量、∞ 或模組範圍的靜態 size"
+help = "寫出整數、無限符號（-∞ 僅限低端），或模組範圍的靜態 size，例如 const size N = 8；執行期值目前不能作為範圍端點"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "帶範圍的儲存策略接受一個寬度，然後是一個範圍"

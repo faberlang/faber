@@ -1,0 +1,55 @@
++++ toml
+term = "ranged static size end"
+explains = ["trapping<W, 0 ‥ ROWS>", "wrapping<W, 0 ‥ ROWS>", "saturating<W, 0 ‥ ROWS>"]
+kind = "operator-group"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "nota_stmt", "additive_expr"]
+category = "arithmetic"
+canonical = false
+summary = "A module-scope static size ends a ranged policy's range; an affine size term writes an interior."
+syntax = "trapping<i32, 0 ‥ ROWS>"
+related = ["trapping<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>", "saturating<W, lo ‥ hi>", "const size"]
+locale = "en"
+
++++ faber
+# =============================================================================
+# A static size ends a ranged policy's range
+# =============================================================================
+#
+# What this teaches:
+#   • `const size ROWS = 8` at module scope is a static size; naming it as an end
+#     binds the range to that snapshot, so `trapping<i32, 0 ‥ ROWS>` is `0 ‥ 8`.
+#   • An affine size term writes an interior: `1 ‥ ROWS - 1` is `1 ‥ 7`.
+#   • Every policy takes the form, and its ordinary store rule applies to the
+#     resolved range: trapping checks, wrapping wraps, saturating clamps.
+#
+# A run-time value cannot end a range yet: bind a `let size` witness or name an
+# `int` and the checker refuses it as `ranged_policy_bound_not_constant`.
+# =============================================================================
+
+const size ROWS = 8
+
+main {
+    # trapping: 3 is inside 0‥8, and 4 is inside 1‥7.
+    let trapping<i32, 0 ‥ ROWS> row ← 3
+    let trapping<i32, 1 ‥ ROWS - 1> interior ← 4
+    print row
+    print interior
+    # wrapping: 11 wraps around a ring of eight, and around 1‥7 offset by 1.
+    let wrapping<u32, 0 ‥ ROWS> ring ← 11
+    let wrapping<u32, 1 ‥ ROWS - 1> band ← 11
+    print ring
+    print band
+    # saturating: 20 clamps at 7, and at the top of 1‥7.
+    let saturating<u32, 0 ‥ ROWS> capped ← 20
+    let saturating<u32, 1 ‥ ROWS - 1> clamped ← 20
+    print capped
+    print clamped
+}
+
++++ text stdout
+3
+4
+3
+5
+7
+6
