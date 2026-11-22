@@ -52,9 +52,9 @@ mod wasm_text;
 #[cfg(feature = "mir-wgsl")]
 mod wgsl_text;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 #[path = "test_support.rs"]
-/// Compile-probe and raw MIR/ABI fixture builders; available only for tests or `test-support`.
+/// Compile-probe and raw MIR/ABI fixture builders for this crate's own tests.
 pub mod test_support;
 
 #[cfg(test)]
