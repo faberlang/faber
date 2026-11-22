@@ -553,7 +553,7 @@ array_pattern_element ::= '?' | 'ที่เหลือ'? name_slot
 # [271] nota_stmt
 nota_stmt ::= ('บันทึก' | 'ดู' | 'เตือน' | 'เขียน') expression (',' expression)*
 # [272] entry_header
-entry_header ::= ('อาร์กิวเมนต์' IDENTIFIER)? ('ทางออก' expression)?
+entry_header ::= ('อาร์กิวเมนต์' IDENTIFIER)? 'อะซิงก์'? ('ทางออก' expression)?
 # [273] incipit_stmt
 incipit_stmt ::= 'เริ่ม' entry_header block_stmt
 # [274] incipiet_stmt
@@ -567,7 +567,7 @@ proba_stmt ::= 'ทดสอบ' STRING proba_modifier* block_stmt
 # [278] proba_modifier
 proba_modifier ::= 'คาดหวัง_ล้มเหลว' | 'ละเว้น' STRING | 'ค้าง' STRING | 'เฉพาะ' | 'แท็ก' STRING | 'เวลา' NATURAL | 'วัด' | 'ทำซ้ำ' NATURAL | 'เปราะบาง' NATURAL | 'เฉพาะใน' STRING
 # [279] praepara_block
-praepara_block ::= ('เตรียม' | 'จะเตรียม' | 'หลังเตรียม' | 'จะหลังเตรียม') 'ทั้งหมด'? block_stmt
+praepara_block ::= ('เตรียม' | 'จะเตรียม' | 'หลังเตรียม' | 'จะหลังเตรียม') 'ทั้งหมด'? 'อะซิงก์'? block_stmt
 # [280] fac_stmt
 fac_stmt ::= 'ทำ' fac_modifier? block_stmt cape_clause? ('ขณะ' expression)?
 # [281] fac_modifier
@@ -1564,7 +1564,7 @@ construction literal (`Genus { field = value }`).
   count). Satisfaction stays nominal (D1.3): a witness must declare the bound
   itself.
 
-- **Copy with changes (D15.1-D15.3, D6).** `Genus { field = value, … } ออก source` builds a new value: the braced fields override, and every other field copies shallowly from `source` (a collection field is shared with the source, not deep-cloned; private fields copy across too). `ออก` must start on the closing `}`'s line — a line-leading `ออก` is instead the extraction statement (`ออก p กำหนด x, y`). Exactly one source is legal (`construction_source_repeated` on a second same-line `ออก`); the source must be the same genus type as the constructor. `กระจาย` was removed from construction literals (D15.4); it stays for lists and calls.
+- **Copy with changes (D15.1-D15.3, D6).** `Genus { field = value, … } ออก source` builds a new value: the braced fields override, and every other field is copied independently of `source` (a collection or nested value is duplicated, not shared; private fields copy across too). `ออก` must start on the closing `}`'s line — a line-leading `ออก` is instead the extraction statement (`ออก p กำหนด x, y`). Exactly one source is legal (`construction_source_repeated` on a second same-line `ออก`); the source must be the same genus type as the constructor. A labelled record takes the same suffix (`record<label: T, …> { field = value } ออก source`, or a bare `{ field = value } ออก source` at a destination record type): the source must be the same record type, every omitted label is taken from it, and unchanged tensor and collection fields are **shared** with the source rather than duplicated (record fields are read-only, so the sharing is not observable). `กระจาย` was removed from construction literals (D15.4); it stays for lists and calls.
 
 ### Kernel declarations
 
@@ -3263,7 +3263,7 @@ Use `↦ valor` for explicit widening to the broad dynamic carrier. Genus/varian
 construction `Type { field = expr }` uses the Faber `=` grammar unchanged.
 Construction literals do not spread: `กระจาย` is not a field initializer
 (`Genus { กระจาย other }` is rejected). `กระจาย` stays for list literals and
-call arguments. Copy-with-changes is planned as `Genus { … } ออก source`.
+call arguments. Copy-with-changes uses `Genus { … } ออก source`, and labelled records take the same source suffix.
 
 - Ratio construction uses `ratioType '{' fieldInit (',' fieldInit)* '}'` through `typedConstructor`; every field initializer is named, and the resulting fields remain accessible only by label.
 
@@ -3382,9 +3382,16 @@ delimited literals is **not** a comment.
 ## Entry Points
 
 
-- `เริ่ม` = sync entry, `เริ่มอะซิงก์` = async entry.
-- `อาร์กิวเมนต์` binds parsed command-line arguments; `ทางออก` supplies the process exit expression. Their order is fixed by `entryHeader`.
+- `เริ่ม` = sync entry, `เริ่มอะซิงก์` = async entry; the header may instead write `อะซิงก์`
+  after the argument clause, so `เริ่ม อาร์กิวเมนต์ args อะซิงก์ { }` is an async entry.
+- `อาร์กิวเมนต์` binds parsed command-line arguments; `อะซิงก์` marks the entry asynchronous;
+  `ทางออก` supplies the process exit expression. Their order is fixed by `entryHeader`:
+  arguments, then async, then exit. An entry refuses `สตรีม` by name: it completes once
+  rather than streaming.
 - Raw entry arguments never include the program name, on every target: `args[0]` is the first argument the program was given.
+
+Suite hooks order `ทั้งหมด` before `อะซิงก์` (`เตรียม ทั้งหมด อะซิงก์ { }`), and a hook refuses
+`สตรีม` by name for the same reason: it completes once rather than streaming.
 
 ---
 

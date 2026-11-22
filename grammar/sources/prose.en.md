@@ -2230,9 +2230,16 @@ delimited literals is **not** a comment.
 ## Entry Points
 
 
-- `incipit` = sync entry, `incipiet` = async entry.
-- `argumenta` binds parsed command-line arguments; `exitus` supplies the process exit expression. Their order is fixed by `entryHeader`.
+- `incipit` = sync entry, `incipiet` = async entry; the header may instead write `fiet`
+  after the argument clause, so `incipit argumenta args fiet { }` is an async entry.
+- `argumenta` binds parsed command-line arguments; `fiet` marks the entry asynchronous;
+  `exitus` supplies the process exit expression. Their order is fixed by `entryHeader`:
+  arguments, then async, then exit. An entry refuses `fiunt` by name: it completes once
+  rather than streaming.
 - Raw entry arguments never include the program name, on every target: `args[0]` is the first argument the program was given.
+
+Suite hooks order `omnia` before `fiet` (`praepara omnia fiet { }`), and a hook refuses
+`fiunt` by name for the same reason: it completes once rather than streaming.
 
 ---
 

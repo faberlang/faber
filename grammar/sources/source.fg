@@ -1739,7 +1739,7 @@ array_pattern_element := '?' | 'ceteri'? name_slot
 
 nota_stmt := ('nota' | 'vide' | 'mone' | 'scribe') expression (',' expression)*
 
-entry_header  := ('argumenta' IDENTIFIER)? ('exitus' expression)?
+entry_header  := ('argumenta' IDENTIFIER)? 'fiet'? ('exitus' expression)?
 incipit_stmt  := 'incipit' entry_header block_stmt
 incipiet_stmt := 'incipiet' entry_header block_stmt
 
@@ -1749,7 +1749,7 @@ proba_stmt     := 'proba' STRING proba_modifier* block_stmt
 proba_modifier := 'erratur' | 'omitte' STRING | 'futurum' STRING | 'solum' | 'tag' STRING
               | 'temporis' NATURAL | 'metior' | 'repete' NATURAL | 'fragilis' NATURAL
               | 'solum_in' STRING
-praepara_block := ('praepara' | 'praeparabit' | 'postpara' | 'postparabit') 'omnia'? block_stmt
+praepara_block := ('praepara' | 'praeparabit' | 'postpara' | 'postparabit') 'omnia'? 'fiet'? block_stmt
 
 fac_stmt := 'fac' fac_modifier? block_stmt cape_clause? ('dum' expression)?
 fac_modifier := 'omnia' | 'gregatim' | 'machina' | 'idonea'

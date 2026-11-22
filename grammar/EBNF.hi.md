@@ -553,7 +553,7 @@ array_pattern_element ::= '?' | 'बाकी'? name_slot
 # [271] nota_stmt
 nota_stmt ::= ('दिखाओ' | 'देखो' | 'चेताओ' | 'लिखो') expression (',' expression)*
 # [272] entry_header
-entry_header ::= ('तर्क' IDENTIFIER)? ('निर्गम' expression)?
+entry_header ::= ('तर्क' IDENTIFIER)? 'async'? ('निर्गम' expression)?
 # [273] incipit_stmt
 incipit_stmt ::= 'आरंभ' entry_header block_stmt
 # [274] incipiet_stmt
@@ -567,7 +567,7 @@ proba_stmt ::= 'परीक्षण' STRING proba_modifier* block_stmt
 # [278] proba_modifier
 proba_modifier ::= 'अपेक्षित_विफलता' | 'छोड़ो' STRING | 'लंबित' STRING | 'केवल' | 'टैग' STRING | 'समय' NATURAL | 'मापो' | 'पुनरावृत्ति' NATURAL | 'नाज़ुक' NATURAL | 'केवलमें' STRING
 # [279] praepara_block
-praepara_block ::= ('पूर्वतैयार' | 'पूर्वतैयारasync' | 'पश्चतैयार' | 'पश्चतैयारasync') 'सभी'? block_stmt
+praepara_block ::= ('पूर्वतैयार' | 'पूर्वतैयारasync' | 'पश्चतैयार' | 'पश्चतैयारasync') 'सभी'? 'async'? block_stmt
 # [280] fac_stmt
 fac_stmt ::= 'करो' fac_modifier? block_stmt cape_clause? ('जबतक' expression)?
 # [281] fac_modifier
@@ -1564,7 +1564,7 @@ construction literal (`Genus { field = value }`).
   count). Satisfaction stays nominal (D1.3): a witness must declare the bound
   itself.
 
-- **Copy with changes (D15.1-D15.3, D6).** `Genus { field = value, … } सेवन source` builds a new value: the braced fields override, and every other field copies shallowly from `source` (a collection field is shared with the source, not deep-cloned; private fields copy across too). `सेवन` must start on the closing `}`'s line — a line-leading `सेवन` is instead the extraction statement (`सेवन p बैठा x, y`). Exactly one source is legal (`construction_source_repeated` on a second same-line `सेवन`); the source must be the same genus type as the constructor. `फैलाओ` was removed from construction literals (D15.4); it stays for lists and calls.
+- **Copy with changes (D15.1-D15.3, D6).** `Genus { field = value, … } सेवन source` builds a new value: the braced fields override, and every other field is copied independently of `source` (a collection or nested value is duplicated, not shared; private fields copy across too). `सेवन` must start on the closing `}`'s line — a line-leading `सेवन` is instead the extraction statement (`सेवन p बैठा x, y`). Exactly one source is legal (`construction_source_repeated` on a second same-line `सेवन`); the source must be the same genus type as the constructor. A labelled record takes the same suffix (`record<label: T, …> { field = value } सेवन source`, or a bare `{ field = value } सेवन source` at a destination record type): the source must be the same record type, every omitted label is taken from it, and unchanged tensor and collection fields are **shared** with the source rather than duplicated (record fields are read-only, so the sharing is not observable). `फैलाओ` was removed from construction literals (D15.4); it stays for lists and calls.
 
 ### Kernel declarations
 
@@ -3263,7 +3263,7 @@ Use `↦ valor` for explicit widening to the broad dynamic carrier. Genus/varian
 construction `Type { field = expr }` uses the Faber `=` grammar unchanged.
 Construction literals do not spread: `फैलाओ` is not a field initializer
 (`Genus { फैलाओ other }` is rejected). `फैलाओ` stays for list literals and
-call arguments. Copy-with-changes is planned as `Genus { … } सेवन source`.
+call arguments. Copy-with-changes uses `Genus { … } सेवन source`, and labelled records take the same source suffix.
 
 - Ratio construction uses `ratioType '{' fieldInit (',' fieldInit)* '}'` through `typedConstructor`; every field initializer is named, and the resulting fields remain accessible only by label.
 
@@ -3382,9 +3382,16 @@ delimited literals is **not** a comment.
 ## Entry Points
 
 
-- `आरंभ` = sync entry, `आरंभasync` = async entry.
-- `तर्क` binds parsed command-line arguments; `निर्गम` supplies the process exit expression. Their order is fixed by `entryHeader`.
+- `आरंभ` = sync entry, `आरंभasync` = async entry; the header may instead write `async`
+  after the argument clause, so `आरंभ तर्क args async { }` is an async entry.
+- `तर्क` binds parsed command-line arguments; `async` marks the entry asynchronous;
+  `निर्गम` supplies the process exit expression. Their order is fixed by `entryHeader`:
+  arguments, then async, then exit. An entry refuses `जनक` by name: it completes once
+  rather than streaming.
 - Raw entry arguments never include the program name, on every target: `args[0]` is the first argument the program was given.
+
+Suite hooks order `सभी` before `async` (`पूर्वतैयार सभी async { }`), and a hook refuses
+`जनक` by name for the same reason: it completes once rather than streaming.
 
 ---
 

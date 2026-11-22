@@ -1163,15 +1163,18 @@ impl Parser {
     /// Grammar (canonical spellings):
     ///
     /// ```text
-    /// incipit-stmt := (`incipit`|`incipiet`) [`argumenta` ident] [`exitus` expr] block
+    /// incipit-stmt := (`incipit`|`incipiet`) [`argumenta` ident] [`fiet`] [`exitus` expr] block
     /// ```
     ///
-    /// `incipit` records a synchronous entry; `incipiet` records an asynchronous one.
-    /// `args` and `exitus` are `None` when their clauses are absent, and the body must be
-    /// braced, not `ergo`. Missing clause payloads or the body fail; this helper does not
-    /// enforce top-level placement, uniqueness, or the type of the exit expression.
+    /// `incipit` records a synchronous entry; `incipiet` records an asynchronous one. The
+    /// header order is arguments, then async, then exit: `fiet` after `argumenta` and before
+    /// `exitus` marks the entry asynchronous. A `fiunt` generator posture is refused by name,
+    /// because an entry completes once rather than streaming. `args` and `exitus` are `None`
+    /// when their clauses are absent, and the body must be braced, not `ergo`. Missing clause
+    /// payloads or the body fail; this helper does not enforce top-level placement,
+    /// uniqueness, or the type of the exit expression.
     pub(super) fn parse_incipit_stmt(&mut self) -> Result<StmtKind, ParseError> {
-        let is_async = if self.eat_keyword_ident(TokenKind::Incipit) {
+        let keyword_async = if self.eat_keyword_ident(TokenKind::Incipit) {
             false
         } else if self.eat_keyword_ident(TokenKind::Incipiet) {
             true
@@ -1189,6 +1192,25 @@ impl Parser {
             None
         };
 
+        let posture_async = if self.eat_keyword_ident(TokenKind::Fiet) {
+            if self.at_generator_posture() {
+                return Err(Self::generator_posture_refused(
+                    ParseErrorKind::StatementInvalid,
+                    "entry_generator_refused",
+                    self.current_span(),
+                ));
+            }
+            true
+        } else if self.at_generator_posture() {
+            return Err(Self::generator_posture_refused(
+                ParseErrorKind::StatementInvalid,
+                "entry_generator_refused",
+                self.current_span(),
+            ));
+        } else {
+            false
+        };
+
         let exitus = if self.eat_keyword_ident(TokenKind::Exitus) {
             Some(Box::new(self.parse_expression()?))
         } else {
@@ -1198,7 +1220,7 @@ impl Parser {
         let body = IfBody::Block(self.parse_block()?);
 
         Ok(StmtKind::Incipit(IncipitStmt {
-            is_async,
+            is_async: keyword_async || posture_async,
             body,
             args,
             exitus,

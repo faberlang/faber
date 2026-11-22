@@ -14,10 +14,13 @@
 # 2026-11-22: +2 each for the PKG001.invalid_mir_runtime_generic_shape_has_no_
 # stable_formal_carrier_witness row (MIR-lowering refusal, message + help);
 # en/la carry it, translated packs keep the compact identity until translated.
+# 2026-11-22: +6 each for the PARSE010 callable-posture order and hook-generator rows
+# and the PARSE020 entry-generator row (message + help each); en/la carry them,
+# translated packs defer the translation.
 [budget]
-ar = 749
-hi = 750
-"th-TH" = 750
-vi = 751
-"zh-Hans" = 756
-"zh-Hant" = 758
+ar = 755
+hi = 756
+"th-TH" = 756
+vi = 757
+"zh-Hans" = 762
+"zh-Hant" = 764

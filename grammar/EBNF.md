@@ -553,7 +553,7 @@ array_pattern_element ::= '?' | 'ceteri'? name_slot
 # [271] nota_stmt
 nota_stmt ::= ('nota' | 'vide' | 'mone' | 'scribe') expression (',' expression)*
 # [272] entry_header
-entry_header ::= ('argumenta' IDENTIFIER)? ('exitus' expression)?
+entry_header ::= ('argumenta' IDENTIFIER)? 'fiet'? ('exitus' expression)?
 # [273] incipit_stmt
 incipit_stmt ::= 'incipit' entry_header block_stmt
 # [274] incipiet_stmt
@@ -567,7 +567,7 @@ proba_stmt ::= 'proba' STRING proba_modifier* block_stmt
 # [278] proba_modifier
 proba_modifier ::= 'erratur' | 'omitte' STRING | 'futurum' STRING | 'solum' | 'tag' STRING | 'temporis' NATURAL | 'metior' | 'repete' NATURAL | 'fragilis' NATURAL | 'solum_in' STRING
 # [279] praepara_block
-praepara_block ::= ('praepara' | 'praeparabit' | 'postpara' | 'postparabit') 'omnia'? block_stmt
+praepara_block ::= ('praepara' | 'praeparabit' | 'postpara' | 'postparabit') 'omnia'? 'fiet'? block_stmt
 # [280] fac_stmt
 fac_stmt ::= 'fac' fac_modifier? block_stmt cape_clause? ('dum' expression)?
 # [281] fac_modifier
@@ -3382,9 +3382,16 @@ delimited literals is **not** a comment.
 ## Entry Points
 
 
-- `incipit` = sync entry, `incipiet` = async entry.
-- `argumenta` binds parsed command-line arguments; `exitus` supplies the process exit expression. Their order is fixed by `entryHeader`.
+- `incipit` = sync entry, `incipiet` = async entry; the header may instead write `fiet`
+  after the argument clause, so `incipit argumenta args fiet { }` is an async entry.
+- `argumenta` binds parsed command-line arguments; `fiet` marks the entry asynchronous;
+  `exitus` supplies the process exit expression. Their order is fixed by `entryHeader`:
+  arguments, then async, then exit. An entry refuses `fiunt` by name: it completes once
+  rather than streaming.
 - Raw entry arguments never include the program name, on every target: `args[0]` is the first argument the program was given.
+
+Suite hooks order `omnia` before `fiet` (`praepara omnia fiet { }`), and a hook refuses
+`fiunt` by name for the same reason: it completes once rather than streaming.
 
 ---
 

@@ -930,6 +930,10 @@ help = "check declaration keywords and required parts"
 message = "callable posture is async then stream; `generator` cannot come before `async`"
 help = "write `async generator`, or `async` alone"
 
+[diagnostics.PARSE010.issues.hook_generator_refused]
+message = "a test hook accepts {fiet}, not {fiunt}"
+help = "write `{praepara} {fiet}` or `{postpara} {fiet}`; order `{omnia}` before `{fiet}`"
+
 [diagnostics.PARSE010.issues.declaration_not_top_level]
 message = "declarations are top-level; {functio} and type declarations cannot appear inside a block"
 help = "move the declaration to the top level; use a closure for local behavior or a top-level function for recursion"
@@ -1194,6 +1198,10 @@ help = "use a valid statement form"
 [diagnostics.PARSE020.issues.ad_expression_only]
 message = "ad is only valid in expression position"
 help = "use {replacement}"
+
+[diagnostics.PARSE020.issues.entry_generator_refused]
+message = "an entry point accepts {fiet}, not {fiunt}"
+help = "write `{incipit}`, `{incipit} {fiet}`, or `{incipit} {argumenta} <ident> {fiet}`"
 
 [diagnostics.PARSE020.issues.fac_cape_after_dum]
 message = "'{cape}' must come before '{dum}' in a '{fac}' loop"

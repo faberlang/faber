@@ -1880,6 +1880,43 @@ probandum "suite" tag "parser" {
 }
 
 #[test]
+fn parses_async_hook_posture_after_all() {
+    let result = parse_ok_la(
+        r#"
+probandum "suite" {
+    praepara omnia fiet {}
+    postpara fiet {}
+    proba "case" {}
+}
+"#,
+    );
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Probandum(test) = &program.statements[0].kind else {
+        panic!("expected probandum declaration");
+    };
+    assert_eq!(test.body.setup.len(), 2);
+    assert!(matches!(test.body.setup[0].kind, PraeparaKind::Praeparabit));
+    assert!(test.body.setup[0].all);
+    assert!(matches!(test.body.setup[1].kind, PraeparaKind::Postparabit));
+}
+
+#[test]
+fn refuses_generator_hook_posture_by_name() {
+    assert_parse_error_issue_la(
+        "probandum \"suite\" { praepara fiunt {} }",
+        "hook_generator_refused",
+    );
+    assert_parse_error_issue_la(
+        "probandum \"suite\" { postpara fiet fiunt {} }",
+        "hook_generator_refused",
+    );
+    assert_parse_error_issue_la(
+        "probandum \"suite\" { praepara fient {} }",
+        "hook_generator_refused",
+    );
+}
+
+#[test]
 fn parses_structural_equals_fields_and_typed_construction() {
     let result = parse_ok_la(
         r#"
@@ -3926,6 +3963,29 @@ ex source varia nomen ut name, ceteri reliqua
         ),
         "reliqua"
     );
+}
+
+#[test]
+fn parses_entry_async_between_arguments_and_exit() {
+    let result = parse_ok_la("incipit argumenta args fiet exitus 1 {}");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Incipit(main_stmt) = &program.statements[0].kind else {
+        panic!("expected incipit statement");
+    };
+    assert!(main_stmt.is_async);
+    assert!(main_stmt.args.is_some());
+    assert!(main_stmt.exitus.is_some());
+}
+
+#[test]
+fn refuses_generator_entry_posture_by_name() {
+    assert_parse_error_issue_la("incipit fiunt {}", "entry_generator_refused");
+    assert_parse_error_issue_la("incipit argumenta args fiunt {}", "entry_generator_refused");
+    assert_parse_error_issue_la(
+        "incipit argumenta args fiet fiunt {}",
+        "entry_generator_refused",
+    );
+    assert_parse_error_issue_la("incipit fient {}", "entry_generator_refused");
 }
 
 #[test]

@@ -553,7 +553,7 @@ array_pattern_element ::= '?' | 'còn_lại'? name_slot
 # [271] nota_stmt
 nota_stmt ::= ('ghi_chú' | 'xem' | 'cảnh_báo' | 'viết') expression (',' expression)*
 # [272] entry_header
-entry_header ::= ('đối_số' IDENTIFIER)? ('thoát' expression)?
+entry_header ::= ('đối_số' IDENTIFIER)? 'async'? ('thoát' expression)?
 # [273] incipit_stmt
 incipit_stmt ::= 'bắt_đầu' entry_header block_stmt
 # [274] incipiet_stmt
@@ -567,7 +567,7 @@ proba_stmt ::= 'kiểm_thử' STRING proba_modifier* block_stmt
 # [278] proba_modifier
 proba_modifier ::= 'mong_đợi_thất_bại' | 'bỏ_qua' STRING | 'việc_cần_làm' STRING | 'chỉ' | 'nhãn' STRING | 'thời_gian' NATURAL | 'đo_lường' | 'lặp_lại' NATURAL | 'mong_manh' NATURAL | 'chỉ_trong' STRING
 # [279] praepara_block
-praepara_block ::= ('chuẩn_bị' | 'sẽ_chuẩn_bị' | 'sau_chuẩn_bị' | 'sẽ_sau_chuẩn_bị') 'tất_cả'? block_stmt
+praepara_block ::= ('chuẩn_bị' | 'sẽ_chuẩn_bị' | 'sau_chuẩn_bị' | 'sẽ_sau_chuẩn_bị') 'tất_cả'? 'async'? block_stmt
 # [280] fac_stmt
 fac_stmt ::= 'làm' fac_modifier? block_stmt cape_clause? ('trong_khi' expression)?
 # [281] fac_modifier
@@ -1564,7 +1564,7 @@ construction literal (`Genus { field = value }`).
   count). Satisfaction stays nominal (D1.3): a witness must declare the bound
   itself.
 
-- **Copy with changes (D15.1-D15.3, D6).** `Genus { field = value, … } từ source` builds a new value: the braced fields override, and every other field copies shallowly from `source` (a collection field is shared with the source, not deep-cloned; private fields copy across too). `từ` must start on the closing `}`'s line — a line-leading `từ` is instead the extraction statement (`từ p đặt x, y`). Exactly one source is legal (`construction_source_repeated` on a second same-line `từ`); the source must be the same genus type as the constructor. `rải` was removed from construction literals (D15.4); it stays for lists and calls.
+- **Copy with changes (D15.1-D15.3, D6).** `Genus { field = value, … } từ source` builds a new value: the braced fields override, and every other field is copied independently of `source` (a collection or nested value is duplicated, not shared; private fields copy across too). `từ` must start on the closing `}`'s line — a line-leading `từ` is instead the extraction statement (`từ p đặt x, y`). Exactly one source is legal (`construction_source_repeated` on a second same-line `từ`); the source must be the same genus type as the constructor. A labelled record takes the same suffix (`record<label: T, …> { field = value } từ source`, or a bare `{ field = value } từ source` at a destination record type): the source must be the same record type, every omitted label is taken from it, and unchanged tensor and collection fields are **shared** with the source rather than duplicated (record fields are read-only, so the sharing is not observable). `rải` was removed from construction literals (D15.4); it stays for lists and calls.
 
 ### Kernel declarations
 
@@ -3263,7 +3263,7 @@ Use `↦ valor` for explicit widening to the broad dynamic carrier. Genus/varian
 construction `Type { field = expr }` uses the Faber `=` grammar unchanged.
 Construction literals do not spread: `rải` is not a field initializer
 (`Genus { rải other }` is rejected). `rải` stays for list literals and
-call arguments. Copy-with-changes is planned as `Genus { … } từ source`.
+call arguments. Copy-with-changes uses `Genus { … } từ source`, and labelled records take the same source suffix.
 
 - Ratio construction uses `ratioType '{' fieldInit (',' fieldInit)* '}'` through `typedConstructor`; every field initializer is named, and the resulting fields remain accessible only by label.
 
@@ -3382,9 +3382,16 @@ delimited literals is **not** a comment.
 ## Entry Points
 
 
-- `bắt_đầu` = sync entry, `bắt_đầu_bất_đồng_bộ` = async entry.
-- `đối_số` binds parsed command-line arguments; `thoát` supplies the process exit expression. Their order is fixed by `entryHeader`.
+- `bắt_đầu` = sync entry, `bắt_đầu_bất_đồng_bộ` = async entry; the header may instead write `async`
+  after the argument clause, so `bắt_đầu đối_số args async { }` is an async entry.
+- `đối_số` binds parsed command-line arguments; `async` marks the entry asynchronous;
+  `thoát` supplies the process exit expression. Their order is fixed by `entryHeader`:
+  arguments, then async, then exit. An entry refuses `sinh` by name: it completes once
+  rather than streaming.
 - Raw entry arguments never include the program name, on every target: `args[0]` is the first argument the program was given.
+
+Suite hooks order `tất_cả` before `async` (`chuẩn_bị tất_cả async { }`), and a hook refuses
+`sinh` by name for the same reason: it completes once rather than streaming.
 
 ---
 

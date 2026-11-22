@@ -553,7 +553,7 @@ array_pattern_element ::= '?' | '其余'? name_slot
 # [271] nota_stmt
 nota_stmt ::= ('显示' | '查看' | '警告' | '写入') expression (',' expression)*
 # [272] entry_header
-entry_header ::= ('参数' IDENTIFIER)? ('退出' expression)?
+entry_header ::= ('参数' IDENTIFIER)? '异步'? ('退出' expression)?
 # [273] incipit_stmt
 incipit_stmt ::= '入口' entry_header block_stmt
 # [274] incipiet_stmt
@@ -567,7 +567,7 @@ proba_stmt ::= '测试' STRING proba_modifier* block_stmt
 # [278] proba_modifier
 proba_modifier ::= '预期失败' | '跳过' STRING | '预期' STRING | '仅' | '标签' STRING | '时限' NATURAL | '计量' | '重复' NATURAL | '易碎' NATURAL | '仅于' STRING
 # [279] praepara_block
-praepara_block ::= ('备置' | '异步备置' | '收尾' | '异步收尾') '全部'? block_stmt
+praepara_block ::= ('备置' | '异步备置' | '收尾' | '异步收尾') '全部'? '异步'? block_stmt
 # [280] fac_stmt
 fac_stmt ::= '执行' fac_modifier? block_stmt cape_clause? ('当' expression)?
 # [281] fac_modifier
@@ -1564,7 +1564,7 @@ construction literal (`Genus { field = value }`).
   count). Satisfaction stays nominal (D1.3): a witness must declare the bound
   itself.
 
-- **Copy with changes (D15.1-D15.3, D6).** `Genus { field = value, … } 取自 source` builds a new value: the braced fields override, and every other field copies shallowly from `source` (a collection field is shared with the source, not deep-cloned; private fields copy across too). `取自` must start on the closing `}`'s line — a line-leading `取自` is instead the extraction statement (`取自 p 设 x, y`). Exactly one source is legal (`construction_source_repeated` on a second same-line `取自`); the source must be the same genus type as the constructor. `展开` was removed from construction literals (D15.4); it stays for lists and calls.
+- **Copy with changes (D15.1-D15.3, D6).** `Genus { field = value, … } 取自 source` builds a new value: the braced fields override, and every other field is copied independently of `source` (a collection or nested value is duplicated, not shared; private fields copy across too). `取自` must start on the closing `}`'s line — a line-leading `取自` is instead the extraction statement (`取自 p 设 x, y`). Exactly one source is legal (`construction_source_repeated` on a second same-line `取自`); the source must be the same genus type as the constructor. A labelled record takes the same suffix (`record<label: T, …> { field = value } 取自 source`, or a bare `{ field = value } 取自 source` at a destination record type): the source must be the same record type, every omitted label is taken from it, and unchanged tensor and collection fields are **shared** with the source rather than duplicated (record fields are read-only, so the sharing is not observable). `展开` was removed from construction literals (D15.4); it stays for lists and calls.
 
 ### Kernel declarations
 
@@ -3263,7 +3263,7 @@ Use `↦ valor` for explicit widening to the broad dynamic carrier. Genus/varian
 construction `Type { field = expr }` uses the Faber `=` grammar unchanged.
 Construction literals do not spread: `展开` is not a field initializer
 (`Genus { 展开 other }` is rejected). `展开` stays for list literals and
-call arguments. Copy-with-changes is planned as `Genus { … } 取自 source`.
+call arguments. Copy-with-changes uses `Genus { … } 取自 source`, and labelled records take the same source suffix.
 
 - Ratio construction uses `ratioType '{' fieldInit (',' fieldInit)* '}'` through `typedConstructor`; every field initializer is named, and the resulting fields remain accessible only by label.
 
@@ -3382,9 +3382,16 @@ delimited literals is **not** a comment.
 ## Entry Points
 
 
-- `入口` = sync entry, `异步入口` = async entry.
-- `参数` binds parsed command-line arguments; `退出` supplies the process exit expression. Their order is fixed by `entryHeader`.
+- `入口` = sync entry, `异步入口` = async entry; the header may instead write `异步`
+  after the argument clause, so `入口 参数 args 异步 { }` is an async entry.
+- `参数` binds parsed command-line arguments; `异步` marks the entry asynchronous;
+  `退出` supplies the process exit expression. Their order is fixed by `entryHeader`:
+  arguments, then async, then exit. An entry refuses `流` by name: it completes once
+  rather than streaming.
 - Raw entry arguments never include the program name, on every target: `args[0]` is the first argument the program was given.
+
+Suite hooks order `全部` before `异步` (`备置 全部 异步 { }`), and a hook refuses
+`流` by name for the same reason: it completes once rather than streaming.
 
 ---
 

@@ -3204,11 +3204,15 @@ impl Parser {
     /// ```text
     /// probandum := `probandum` string proba-modifier* '{' probandum-body '}'
     /// probandum-body := (setup | proba | nested-probandum)*
+    /// setup := (`praepara`|`praeparabit`|`postpara`|`postparabit`) `omnia`? `fiet`? block
     /// ```
     ///
     /// Suite names are interned strings. Setup hooks, tests, and nested suites are stored in
     /// separate vectors rather than a single interleaved member sequence. Suite/member syntax
     /// errors propagate; ordinary test and hook blocks use the block parser's local recovery.
+    /// A hook header orders `omnia` before `fiet`; `fiunt` is refused by name because a hook
+    /// completes once rather than streaming. The authored `fiet` marker records the same
+    /// asynchronous hook kind as the legacy single-word `praeparabit`/`postparabit`.
     fn parse_probandum_decl(&mut self) -> Result<StmtKind, ParseError> {
         let start = self.current_span();
         self.expect_keyword_ident(TokenKind::Probandum)?;
@@ -3249,7 +3253,7 @@ impl Parser {
                 || self.check_keyword_ident(TokenKind::Postparabit)
             {
                 let start = self.current_span();
-                let kind = if self.eat_keyword_ident(TokenKind::Praepara) {
+                let mut kind = if self.eat_keyword_ident(TokenKind::Praepara) {
                     PraeparaKind::Praepara
                 } else if self.eat_keyword_ident(TokenKind::Praeparabit) {
                     PraeparaKind::Praeparabit
@@ -3265,6 +3269,31 @@ impl Parser {
                     ));
                 };
                 let all = self.eat_keyword_ident(TokenKind::Omnia);
+                let posture_async = if self.eat_keyword_ident(TokenKind::Fiet) {
+                    if self.at_generator_posture() {
+                        return Err(Self::generator_posture_refused(
+                            ParseErrorKind::DeclarationInvalid,
+                            "hook_generator_refused",
+                            self.current_span(),
+                        ));
+                    }
+                    true
+                } else if self.at_generator_posture() {
+                    return Err(Self::generator_posture_refused(
+                        ParseErrorKind::DeclarationInvalid,
+                        "hook_generator_refused",
+                        self.current_span(),
+                    ));
+                } else {
+                    false
+                };
+                if posture_async {
+                    kind = match kind {
+                        PraeparaKind::Praepara => PraeparaKind::Praeparabit,
+                        PraeparaKind::Postpara => PraeparaKind::Postparabit,
+                        other => other,
+                    };
+                }
                 let body = self.parse_block()?;
                 let span = start.merge(self.previous_span());
                 setup.push(PraeparaBlock {

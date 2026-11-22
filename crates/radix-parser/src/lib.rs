@@ -1111,6 +1111,24 @@ impl Parser {
         self.current_keyword_ident() == Some(identity)
     }
 
+    /// Whether the current word is a generator posture, in either spelling.
+    ///
+    /// Entry points and suite hooks complete once, so they refuse both the
+    /// composed generator word (`fiunt`) and the legacy single-word async
+    /// generator (`fient`). The caller supplies the named refusal issue.
+    fn at_generator_posture(&self) -> bool {
+        self.check_keyword_ident(TokenKind::Fiunt) || self.check_keyword_ident(TokenKind::Fient)
+    }
+
+    /// Build a named refusal for a generator posture in a non-streaming slot.
+    fn generator_posture_refused(
+        kind: ParseErrorKind,
+        issue: &'static str,
+        span: Span,
+    ) -> ParseError {
+        ParseError::structured(kind, span).with_arg("issue", issue)
+    }
+
     /// Check whether the current word is a keyword claimed for the given owner.
     ///
     /// Owner queries (param mode, declaration introducer, predicate operator,

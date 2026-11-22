@@ -680,6 +680,10 @@ help = "check declaration keywords and required parts"
 message = "habitus callabilis est prius asynchronus deinde fluens; `fiunt` ante `fiet` non venit"
 help = "scribe `fiet fiunt`, aut solum `fiet`"
 
+[diagnostics.PARSE010.issues.hook_generator_refused]
+message = "uncus probationis {fiet} accipit, non {fiunt}"
+help = "scribe `{praepara} {fiet}` aut `{postpara} {fiet}`; `{omnia}` ante `{fiet}` pone"
+
 [diagnostics.PARSE010.issues.declaration_not_top_level]
 message = "declarations are top-level; {functio} and type declarations cannot appear inside a block"
 help = "use a closure, or a top-level function for recursion"
@@ -944,6 +948,10 @@ help = "use a valid statement form"
 [diagnostics.PARSE020.issues.ad_expression_only]
 message = "ad is only valid in expression position"
 help = "use {replacement}"
+
+[diagnostics.PARSE020.issues.entry_generator_refused]
+message = "punctum introitus {fiet} accipit, non {fiunt}"
+help = "scribe `{incipit}`, `{incipit} {fiet}`, aut `{incipit} {argumenta} <ident> {fiet}`"
 
 [diagnostics.PARSE020.issues.fac_cape_after_dum]
 message = "'{cape}' must come before '{dum}' in a '{fac}' loop"
