@@ -2430,14 +2430,11 @@ fn judge_reject_tokens(case: &Case, output: &Output) -> Option<(&'static str, Op
     )
 }
 
-/// Judge a reject oracle against diagnostics already summarized by an in-process compiler path.
-fn judge_reject_diagnostics(
-    case: &Case,
+pub(super) fn judge_reject_diagnostic_tokens(
+    tokens: &[String],
     succeeded: bool,
     diagnostics: &str,
-    stderr: &str,
 ) -> Option<(&'static str, Option<String>)> {
-    let tokens = &case.target.reject_tokens;
     if tokens.is_empty() {
         return None;
     }
@@ -2461,10 +2458,23 @@ fn judge_reject_diagnostics(
             )),
         ));
     }
-    if let Some(fragment) = case
-        .expect
-        .as_ref()
-        .and_then(|expected| expected.stderr_contains.as_deref())
+    Some(("refused", Some(tokens.join(", "))))
+}
+
+/// Judge a reject oracle against diagnostics already summarized by an in-process compiler path.
+fn judge_reject_diagnostics(
+    case: &Case,
+    succeeded: bool,
+    diagnostics: &str,
+    stderr: &str,
+) -> Option<(&'static str, Option<String>)> {
+    let judged =
+        judge_reject_diagnostic_tokens(&case.target.reject_tokens, succeeded, diagnostics)?;
+    if judged.0 == "refused"
+        && let Some(fragment) = case
+            .expect
+            .as_ref()
+            .and_then(|expected| expected.stderr_contains.as_deref())
         && !stderr.contains(fragment)
     {
         return Some((
@@ -2472,7 +2482,7 @@ fn judge_reject_diagnostics(
             Some(format!("reject stderr fragment missing: {fragment}")),
         ));
     }
-    Some(("refused", Some(tokens.join(", "))))
+    Some(judged)
 }
 
 /// Recognize declared target/engine capability diagnostics, never a runtime divergence.

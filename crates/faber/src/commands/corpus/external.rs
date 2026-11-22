@@ -336,10 +336,9 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
                     }
                 },
             };
-            let (status, reason) = if let Some(judged) = super::judge_reject_diagnostics(
-                case,
+            let (status, reason) = if let Some(judged) = super::judge_reject_diagnostic_tokens(
+                &case.target.reject_tokens,
                 failure.is_none(),
-                failure.as_deref().unwrap_or_default(),
                 failure.as_deref().unwrap_or_default(),
             ) {
                 judged

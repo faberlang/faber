@@ -738,7 +738,10 @@ fn corpus_canonical_reports_a_rejection_as_its_own_outcome() {
 #[cfg(feature = "hir-faber")]
 #[test]
 fn corpus_roundtrip_reports_a_rejection_as_its_own_outcome() {
-    let suite = probe_suite("", "[expect]\ncheck_only = true\n");
+    let suite = probe_suite(
+        "",
+        "[expect]\ncheck_only = true\nstderr_contains = 'runtime-only output'\n",
+    );
     let source =
         format!("+++ toml\ndiagnostics = [\"SEM002:unknown_type\"]\n+++ faber\n{REJECTED}");
     fs::write(suite.path().join("cases/probe/main.fab"), source)
