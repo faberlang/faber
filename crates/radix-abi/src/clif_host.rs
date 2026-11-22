@@ -58,6 +58,9 @@ impl ClifRuntimeTable {
     }
 }
 
+/// One `(key tag, key bits, value tag, value bits)` entry of a map cell.
+pub type MapCellEntry = (i32, i64, i32, i64);
+
 /// The linked runtime's own entry points for one in-process evaluation.
 ///
 /// A symbol table resolves the image's imports; these are the calls the compiler makes itself.
@@ -74,7 +77,7 @@ pub struct ClifHostOps {
     /// The `(tag, bits)` elements of a list or tuple cell, in order.
     pub list_cells: unsafe fn(*const std::ffi::c_void) -> Vec<(i32, i64)>,
     /// The `(key tag, key bits, value tag, value bits)` entries of a map cell.
-    pub map_cells: unsafe fn(*const std::ffi::c_void) -> Vec<(i32, i64, i32, i64)>,
+    pub map_cells: unsafe fn(*const std::ffi::c_void) -> Vec<MapCellEntry>,
     /// The `(name, tag, bits)` fields of a record cell, in declaration order.
     pub record_cells: unsafe fn(*const std::ffi::c_void) -> Vec<(String, i32, i64)>,
 }

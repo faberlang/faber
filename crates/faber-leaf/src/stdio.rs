@@ -491,11 +491,11 @@ fn tty_key(args: &[Arg]) -> Result<Reply, LeafError> {
             }
             return Err(LeafError::from_io(ROUTE, "", &error));
         }
-        return if count == 0 {
+        if count == 0 {
             Ok(Reply::Nil)
         } else {
             Ok(Reply::Str(char::from(byte).to_string()))
-        };
+        }
     }
     #[cfg(not(unix))]
     Ok(Reply::Nil)
