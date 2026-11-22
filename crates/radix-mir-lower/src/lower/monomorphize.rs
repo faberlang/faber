@@ -1349,9 +1349,9 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                             carrier_sources.push(RuntimeCarrierSource::Parameter(parameter));
                             concrete_index = formal;
                         } else if !contains_runtime
-                            && let IndexExpr::Literal(value) = self.types().get_index(concrete_index)
+                            && let Some(value) = literal_size_product(self.types(), concrete_index)
                         {
-                            carrier_sources.push(RuntimeCarrierSource::Literal(*value));
+                            carrier_sources.push(RuntimeCarrierSource::Literal(value));
                         }
                     }
                     if !explicitly_supplied
@@ -2950,6 +2950,23 @@ fn find_literal_index(types: &TypeTable, value: u64) -> Option<IndexId> {
         let id = IndexId(index as u32);
         matches!(types.get_index(id), IndexExpr::Literal(found) if *found == value).then_some(id)
     })
+}
+
+/// Total element count of a concrete size or whole-shape term. A scalar
+/// literal is its own extent; a tuple multiplies its literal axes, matching
+/// the product a hidden scalar carrier stands for at run time. Any
+/// parameter, runtime extent, or arithmetic term returns `None`.
+pub(super) fn literal_size_product(types: &TypeTable, index: IndexId) -> Option<u64> {
+    match types.get_index(index) {
+        IndexExpr::Literal(value) => Some(*value),
+        IndexExpr::Tuple(dims) => dims
+            .iter()
+            .try_fold(1u64, |product, dim| match types.get_index(*dim) {
+                IndexExpr::Literal(value) => product.checked_mul(*value),
+                _ => None,
+            }),
+        _ => None,
+    }
 }
 
 /// Find the first interned tuple whose dimensions exactly match literal extents.

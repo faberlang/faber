@@ -6019,3 +6019,85 @@ functio k(in tensor<f32, [4]> out, de tensor<f32, [4]> src) → vacuum {
         errors.iter().map(|error| &error.issue).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn generic_size_carrier_uses_an_annotated_whole_shape() {
+    let source = r#"
+functio fac<T, magnitudo Figura>(T x) → tensor<T, Figura> {
+    redde vacua
+}
+
+incipit {
+    sit tensor<numerus, [2, 2]> u ← fac(5)
+    nota u.longitudo()
+}
+"#;
+    let unit = analyze(source);
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("a size inferred from the store annotation lowers");
+    validate_program(lowered.validated.program(), lowered.validated.validation())
+        .expect("the bound-from-annotation call validates");
+
+    assert_eq!(lowered.monomorphizations.len(), 1);
+    let call_args = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| match &statement.kind {
+            MirStatementKind::Call { args, .. } if args.len() == 2 => Some(args.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        call_args,
+        [vec![
+            MirOperand::Constant(MirConstant::Int(5)),
+            MirOperand::Constant(MirConstant::Int(4))
+        ]],
+        "the hidden size formal receives the annotated shape's element count"
+    );
+}
+
+#[test]
+fn generic_size_carrier_multiplies_an_explicit_whole_shape() {
+    let source = r#"
+functio make<T, magnitudo Figura>(T x) → tensor<T, Figura> {
+    redde vacua
+}
+
+incipit {
+    sit tensor<numerus, [2, 2]> u ← make<numerus, magnitudo [2, 2]>(5)
+    nota u.longitudo()
+}
+"#;
+    let unit = analyze(source);
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("an explicit multi-axis size lowers");
+    validate_program(lowered.validated.program(), lowered.validated.validation())
+        .expect("the explicit multi-axis call validates");
+
+    assert_eq!(lowered.monomorphizations.len(), 1);
+    let call_args = lowered
+        .validated
+        .program()
+        .functions
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .flat_map(|block| &block.statements)
+        .filter_map(|statement| match &statement.kind {
+            MirStatementKind::Call { args, .. } if args.len() == 2 => Some(args.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        call_args,
+        [vec![
+            MirOperand::Constant(MirConstant::Int(5)),
+            MirOperand::Constant(MirConstant::Int(4))
+        ]],
+        "the hidden size formal receives the explicit shape's element count"
+    );
+}

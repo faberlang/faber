@@ -1039,7 +1039,7 @@ impl PackageInstantiate<'_> {
         }
         let key =
             self.key_from_bindings(call.source, &params, &type_bindings, &shape_bindings, &parent_shapes, call.span)?;
-        let carriers = self.explicit_shape_carrier_operands(call, &params, &template)?;
+        let carriers = self.shape_carrier_operands(call, &params, &template, &shape_bindings)?;
         let target = self.ensure_instance(&template, &key, &type_bindings, call.span)?;
         Some((target, carriers))
     }
@@ -1202,14 +1202,16 @@ impl PackageInstantiate<'_> {
         ExplicitShapeWitness::MissingReported
     }
 
-    /// Resolve the explicit runtime values for hidden scalar shape formals. These operands are
-    /// appended only for synthetic carriers; authored scalar parameters already travel in the
+    /// Resolve the runtime values for hidden scalar shape formals. An explicit size argument
+    /// supplies its own operand; an inferred whole-shape binding contributes the total element
+    /// count its scalar formal stands for. Authored scalar parameters already travel in the
     /// source-level argument list and tensor-axis witnesses need no extra operand.
-    fn explicit_shape_carrier_operands(
+    fn shape_carrier_operands(
         &mut self,
         call: &PendingCall,
         params: &[MirGenericParam],
         template: &MirFunction,
+        shape_bindings: &MirShapeBindings,
     ) -> Option<Vec<MirOperand>> {
         let size_args = call
             .type_args
@@ -1217,15 +1219,12 @@ impl PackageInstantiate<'_> {
             .copied()
             .filter(|argument| self.explicit_arg_is_size(*argument))
             .collect::<Vec<_>>();
-        if size_args.is_empty() {
-            return Some(Vec::new());
-        }
         let shape_params = params
             .iter()
             .filter(|param| param.is_shape)
             .collect::<Vec<_>>();
         let mut carriers = Vec::new();
-        for (param, argument) in shape_params.into_iter().zip(size_args) {
+        for (index, param) in shape_params.into_iter().enumerate() {
             let Some(witness) = param.runtime_witness else {
                 continue;
             };
@@ -1241,29 +1240,44 @@ impl PackageInstantiate<'_> {
             if !is_hidden_formal {
                 continue;
             }
-            let carrier = match self.explicit_size_of(argument)? {
-                radix_types::ExplicitSize::Natural(value) => {
+            let carrier = match size_args.get(index) {
+                Some(argument) => match self.explicit_size_of(*argument)? {
+                    radix_types::ExplicitSize::Natural(value) => {
+                        MirOperand::Constant(radix_mir::MirConstant::Int(i64::try_from(value).ok()?))
+                    }
+                    radix_types::ExplicitSize::Shape(dimensions) => MirOperand::Constant(radix_mir::MirConstant::Int(
+                        i64::try_from(
+                            dimensions
+                                .iter()
+                                .try_fold(1u64, |product, dim| product.checked_mul(*dim))?,
+                        )
+                        .ok()?,
+                    )),
+                    radix_types::ExplicitSize::Name(name) => {
+                        let symbol = self.interner.lookup(name)?;
+                        let local = call
+                            .caller_params
+                            .iter()
+                            .find(|candidate| candidate.name == Some(symbol))
+                            .map(|candidate| candidate.local)
+                            .or_else(|| {
+                                call.caller_locals
+                                    .iter()
+                                    .find(|candidate| candidate.name == Some(symbol))
+                                    .map(|candidate| candidate.id)
+                            })?;
+                        MirOperand::Place(MirPlace::local(local))
+                    }
+                },
+                None => {
+                    let Some(bound) = shape_bindings.get(&param.name).copied() else {
+                        continue;
+                    };
+                    let Some(value) = super::monomorphize::literal_size_product(self.types, bound) else {
+                        continue;
+                    };
                     MirOperand::Constant(radix_mir::MirConstant::Int(i64::try_from(value).ok()?))
                 }
-                radix_types::ExplicitSize::Shape(dimensions) if dimensions.len() == 1 => {
-                    MirOperand::Constant(radix_mir::MirConstant::Int(i64::try_from(dimensions[0]).ok()?))
-                }
-                radix_types::ExplicitSize::Name(name) => {
-                    let symbol = self.interner.lookup(name)?;
-                    let local = call
-                        .caller_params
-                        .iter()
-                        .find(|candidate| candidate.name == Some(symbol))
-                        .map(|candidate| candidate.local)
-                        .or_else(|| {
-                            call.caller_locals
-                                .iter()
-                                .find(|candidate| candidate.name == Some(symbol))
-                                .map(|candidate| candidate.id)
-                        })?;
-                    MirOperand::Place(MirPlace::local(local))
-                }
-                radix_types::ExplicitSize::Shape(_) => return None,
             };
             carriers.push((*parameter, carrier));
         }
