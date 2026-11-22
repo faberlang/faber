@@ -17,9 +17,12 @@ fan-out of tool calls, a hand-rolled `subprocess`. Where a rule depends on the
 harness, the rule says what to check, not what to type.
 
 Two other skills carry the facts that are not method. Tool facts (cloning,
-worker environment, slot capacity, reconcile) belong to the tool's own skill;
-repository facts (which crate owns a test, which failures are already there)
-belong to that repository's skill or docs. Do not restate either here — link.
+worker environment, slot capacity, reconcile) belong to the tool's own skill
+(the Vivi pool's clone, worker-environment and slot rules live in the `vivi`
+skill, not here); repository facts (which crate owns a test, which failures are
+already there) belong to that repository's skill or docs. Do not restate either
+here — link. When a tool is retired, drop its facts instead of freezing them
+here: this skill keeps the method, and the tool skill keeps what is true today.
 
 ## First: is the job parallel?
 
