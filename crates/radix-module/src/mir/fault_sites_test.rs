@@ -473,7 +473,7 @@ fn a_sequential_tensor_iteration_proves_its_coordinate_binder() {
 @ kernel
 @ public
 fn scale(tensor<f32, [8]> src, mut tensor<f32, [8]> dst) → void {{
-    for from src at [k] let _ {{
+    for from src at [k] {{
         {body}
     }}
 }}

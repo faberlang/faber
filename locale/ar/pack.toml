@@ -416,6 +416,10 @@ help = "اكتب تعبير العنصر بعد `⇜`"
 message = "تسمية عنصر الصف `{label}` مستخدمة أكثر من مرة"
 help = "أعطِ كل عنصر تسمية مختلفة، أو احذف التسميات"
 
+[diagnostics.PARSE001.issues.underscore_name_refused]
+message = "`_` لا يصلح اسمًا لربط"
+help = "اكتب اسمًا؛ يبقى `_` ثقب النوع وعلامة البدل في الأنماط"
+
 [diagnostics.PARSE001.issues.implements_slot_requires_name]
 message = "يجب أن يسمّي فتحة implements عقدًا؛ `_` ليس إعلان مطابقة"
 help = "اكتب اسم العقد في جملة implements"

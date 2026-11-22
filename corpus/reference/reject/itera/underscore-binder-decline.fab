@@ -1,0 +1,21 @@
++++ toml
+term = "itera"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "itera_stmt", "itera_clause", "itera_binding", "range_expr", "range_tail", "expression", "literal", "nota_stmt"]
+category = "loop"
+canonical = false
+summary = "A lone `_` is not a binder; a range loop can omit the binder instead."
+syntax = "for range <a>‥<b> let _ — rejected; write for range <a>‥<b>"
+related = ["ex", "itera", "sit"]
+locale = "en"
+diagnostics = ["PARSE001:underscore_name_refused"]
+
+[case.expect]
+check_only = true
+
++++ faber
+fn underscoreBinder() → void {
+    for range 0‥3 let _ {
+        print 1
+    }
+}

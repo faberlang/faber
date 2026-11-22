@@ -171,7 +171,7 @@ fn guard(f32 v) → f32 ⇥ string {
 @ kernel
 @ public
 fn scale(tensor<f32, [8]> src, mut tensor<f32, [8]> dst) → void ⇥ string {
-    for from src at [k] let _ {
+    for from src at [k] {
         dst[k] ← guard(src[k])
     }
 }

@@ -416,6 +416,10 @@ help = "在 `⇜` 之後寫項目運算式"
 message = "元組元素標籤 `{label}` 被使用了多次"
 help = "為每個元素取不同的標籤，或去掉標籤"
 
+[diagnostics.PARSE001.issues.underscore_name_refused]
+message = "`_` 不能作為繫結名"
+help = "寫一個名字；`_` 只能作為型別洞與模式萬用字元"
+
 [diagnostics.PARSE001.issues.implements_slot_requires_name]
 message = "implements 槽位必須命名一個契約；`_` 不是一致性宣告"
 help = "在 implements 子句中寫契約名"

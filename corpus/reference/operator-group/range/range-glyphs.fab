@@ -39,7 +39,7 @@ locale = "en"
 main {
     mut int exclusivus ← 0
 
-    for range 0 ‥ 5 let _ {
+    for range 0 ‥ 5 {
         exclusivus ↑
     }
 
@@ -47,7 +47,7 @@ main {
     print exclusivus
     mut int inclusivus ← 0
 
-    for range 0 … 5 let _ {
+    for range 0 … 5 {
         inclusivus ↑
     }
 

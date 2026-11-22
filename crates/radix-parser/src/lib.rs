@@ -1917,17 +1917,27 @@ impl Parser {
 
     // IDENTIFIER PARSING
 
-    /// Consume an identifier, underscore, or dedicated `Tag` token as a name.
+    /// GRAMMAR: `name_slot := IDENTIFIER | '?'` — `_` is not a name; it stays the
+    /// type hole, the shape hole, and the pattern wildcard, which all parse in
+    /// their own positions and never reach the name consumers.
+    fn underscore_name_error(span: Span) -> ParseError {
+        ParseError::structured(ParseErrorKind::Expected, span)
+            .with_arg("issue", "underscore_name_refused")
+    }
+
+    /// Consume an identifier or dedicated `Tag` token as a name.
     ///
     /// Identifier tokens keep their authored symbol and span, even when that spelling could
     /// claim a contextual keyword elsewhere. This helper does not apply a keyword-owner gate;
     /// stricter name slots use `parse_contextual_ident`. A dedicated `Tag` is interned as `tag`.
-    /// Other token kinds are consumed and return `expected_identifier`.
+    /// A lone `_` is consumed and refused: it is a hole, not a name. Other token kinds are
+    /// consumed and return `expected_identifier`.
     fn parse_ident(&mut self) -> Result<Ident, ParseError> {
         let token = self.advance();
         let span = token.span;
         match token.kind {
-            TokenKind::Ident(sym) | TokenKind::Underscore(sym) => Ok(Ident { name: sym, span }),
+            TokenKind::Ident(sym) => Ok(Ident { name: sym, span }),
+            TokenKind::Underscore(_) => Err(Self::underscore_name_error(span)),
             TokenKind::Tag => Ok(self.keyword_ident("tag", span)),
             _ => Err(Self::expected_issue_error("expected_identifier", span)),
         }
@@ -1946,7 +1956,8 @@ impl Parser {
     /// Consume a declaration name, using the caller's missing-name category on failure.
     ///
     /// Unlike `parse_contextual_ident`, this accepts `Ident` tokens directly; only dedicated
-    /// keyword token kinds need the declaration-name owner exemption.
+    /// keyword token kinds need the declaration-name owner exemption. A lone `_` is a hole,
+    /// not a declaration name, and is refused.
     fn parse_decl_name_after_keyword(
         &mut self,
         missing_kind: ParseErrorKind,
@@ -1954,7 +1965,8 @@ impl Parser {
         let token = self.advance();
         let span = token.span;
         match &token.kind {
-            TokenKind::Ident(sym) | TokenKind::Underscore(sym) => Ok(Ident { name: *sym, span }),
+            TokenKind::Ident(sym) => Ok(Ident { name: *sym, span }),
+            TokenKind::Underscore(_) => Err(Self::underscore_name_error(span)),
             TokenKind::Tag => Ok(self.keyword_ident("tag", span)),
             kind => {
                 if let Some(text) = keyword_allowed_as_ident(KeywordOwner::DeclarationName, kind) {
@@ -1985,7 +1997,7 @@ impl Parser {
     ///
     /// Keyword spellings lex as `Ident`. The owner gate decides whether that
     /// spelling may occupy this name slot; allowed names keep their surface
-    /// spelling.
+    /// spelling. A lone `_` is a hole, not a name, and is refused.
     fn parse_contextual_ident(&mut self, owner: KeywordOwner) -> Result<Ident, ParseError> {
         if let Some(kind) = self.current_keyword_ident()
             && keyword_allowed_as_ident(owner, &kind).is_none()
@@ -1998,7 +2010,8 @@ impl Parser {
         let token = self.advance();
         let span = token.span;
         match &token.kind {
-            TokenKind::Ident(sym) | TokenKind::Underscore(sym) => Ok(Ident { name: *sym, span }),
+            TokenKind::Ident(sym) => Ok(Ident { name: *sym, span }),
+            TokenKind::Underscore(_) => Err(Self::underscore_name_error(span)),
             TokenKind::Tag if owner == KeywordOwner::DeclarationName => {
                 Ok(self.keyword_ident("tag", span))
             }
@@ -2353,3 +2366,7 @@ mod range_argument_test;
 #[cfg(test)]
 #[path = "conversio_binary_operator_test.rs"]
 mod conversio_binary_operator_test;
+
+#[cfg(test)]
+#[path = "underscore_name_test.rs"]
+mod underscore_name_test;

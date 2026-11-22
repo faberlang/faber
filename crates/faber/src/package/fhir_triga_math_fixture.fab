@@ -63,7 +63,7 @@ fn sqrt_f32(f32 value) → f32 {
 
     mut f32 estimate ← value
 
-    for range 0‥12 let _ {
+    for range 0‥12 {
         estimate ← (estimate + value / estimate) * 0.5
     }
 
@@ -288,7 +288,7 @@ class TransformPayload {
 fn transform_payload(matrix<f32, [4, 4]> model, matrix<f32, [4, 4]> view_projection) → TransformPayload {
     mut list<f32> values ← empty
 
-    for range 0‥32 let _ {
+    for range 0‥32 {
         values.append(0.0)
     }
 

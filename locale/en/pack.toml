@@ -702,6 +702,10 @@ help = "Write the item expression after `{operator}`."
 message = "tuple element label `{label}` is used more than once"
 help = "give each element a distinct label, or drop the labels"
 
+[diagnostics.PARSE001.issues.underscore_name_refused]
+message = "`_` cannot name a binding"
+help = "write a name; `_` remains the type hole and the pattern wildcard"
+
 [diagnostics.PARSE001.issues.implements_slot_requires_name]
 message = "an implements slot must name a contract; `_` is not a conformance declaration"
 help = "write the contract name in the implements clause"

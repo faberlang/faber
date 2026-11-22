@@ -212,15 +212,12 @@ fn bare_comma_source_has_its_own_refusal() {
 }
 
 #[test]
-fn parses_underscore_binder_as_identifier() {
-    let result = parse_ok_la("itera ex 0‥3 sit _ { tacet }");
-    let StmtKind::Itera(stmt) = &result.program.as_ref().unwrap().statements[0].kind else {
-        panic!("expected itera");
-    };
-    let BindingPattern::Ident(binding) = &stmt.bindings[0][0] else {
-        panic!("underscore binder must remain an identifier");
-    };
-    assert_eq!(result.interner.resolve(binding.name), "_");
+fn refuses_underscore_binder_in_itera_head() {
+    assert_parse_error_matches_la(
+        "itera ex 0‥3 sit _ { tacet }",
+        ParseExpectation::Args(&[("issue", "underscore_name_refused")]),
+    );
+    assert_en_issue("for range 0‥3 let _ { }", "underscore_name_refused");
 }
 
 #[test]

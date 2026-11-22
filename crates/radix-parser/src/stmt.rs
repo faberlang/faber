@@ -374,14 +374,15 @@ impl Parser {
         }))
     }
 
-    /// In itera heads a top-level `_` is the historical unused-name binder,
-    /// not a destructuring wildcard. Wildcards remain valid inside patterns.
+    /// In itera heads a top-level `_` is not a binder: the head may omit the
+    /// binder entirely (`PARSE001 underscore_name_refused`). Wildcards remain
+    /// valid inside array and object binder patterns.
     fn parse_itera_binding(&mut self) -> Result<BindingPattern, ParseError> {
-        if matches!(self.peek().kind, TokenKind::Underscore(_)) {
-            Ok(BindingPattern::Ident(self.parse_ident()?))
-        } else {
-            self.parse_binding_pattern()
+        if let TokenKind::Underscore(_) = self.peek().kind {
+            let span = self.advance().span;
+            return Err(Self::underscore_name_error(span));
         }
+        self.parse_binding_pattern()
     }
 
     /// Parse one source with `and` held for the enclosing clause. Parentheses

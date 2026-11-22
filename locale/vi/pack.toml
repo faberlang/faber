@@ -444,6 +444,10 @@ help = "viết biểu thức mục sau `⇜`"
 message = "nhãn phần tử tuple `{label}` được dùng nhiều hơn một lần"
 help = "đặt nhãn khác nhau cho mỗi phần tử, hoặc bỏ nhãn"
 
+[diagnostics.PARSE001.issues.underscore_name_refused]
+message = "`_` không thể là tên của một liên kết"
+help = "viết một tên; `_` vẫn chỉ là lỗ kiểu và ký tự đại diện của mẫu"
+
 [diagnostics.PARSE001.issues.implements_slot_requires_name]
 message = "ô implements phải nêu tên một hợp đồng; `_` không phải là khai báo tuân thủ"
 help = "viết tên hợp đồng trong mệnh đề implements"

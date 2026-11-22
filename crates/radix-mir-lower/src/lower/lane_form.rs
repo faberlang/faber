@@ -628,7 +628,7 @@ fn defines(statement: &MirStatement, base: &MirPlaceBase) -> bool {
 /// A lane loop that is exactly a matrix product written per output:
 ///
 /// ```text
-/// for from Y at [a, b] thread lane let _ {
+/// for from Y at [a, b] thread lane {
 ///     Y[[a, b]] ← reduce via sum from 0 ‥ K let k { return X[[a, k]] * W[[k, b]] }
 /// }
 /// ```

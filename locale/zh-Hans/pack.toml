@@ -416,6 +416,10 @@ help = "在 `⇜` 之后写条目表达式"
 message = "元组元素标签 `{label}` 被使用了多次"
 help = "为每个元素取不同的标签，或去掉标签"
 
+[diagnostics.PARSE001.issues.underscore_name_refused]
+message = "`_` 不能作为绑定名"
+help = "写一个名字；`_` 只能作为类型洞和模式通配符"
+
 [diagnostics.PARSE001.issues.implements_slot_requires_name]
 message = "implements 槽位必须命名一个契约；`_` 不是一致性声明"
 help = "在 implements 子句中写契约名"

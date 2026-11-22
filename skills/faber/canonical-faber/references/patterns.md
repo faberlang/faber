@@ -921,7 +921,7 @@ The mirror direction is equally binding: when the left side carries the type, th
 
 Scope: bindings whose other side is explicit. Public signatures — parameters, returns, fields — state their types; `?` can replace a parameter name but never supplies or infers its type.
 
-**The holes name different slots.** `_` remains a type/shape hole (`let _ x ← expr`, `_ { … }`, `tf32[_]`, `ascii<_>`, `_ /pattern/`) and the catch-all pattern in `case _`. `?` occupies a positional name slot and creates no binding: `let int ? ← expr`, `fn f(int ?) { … }`, `let [head, ?] ← pair`, or `for range 0 ‥ n ? { … }`. It cannot be read, may repeat in one scope, and raises no unused warning. `_` as a loop binder or array-pattern element is retired; `let` may be omitted from any `for` head.
+**The holes name different slots.** `_` remains a type/shape hole (`let _ x ← expr`, `_ { … }`, `tf32[_]`, `ascii<_>`, `_ /pattern/`) and the wildcard inside patterns (`let [a, _] ← pair`, the catch-all in `case _`). `?` occupies a positional name slot and creates no binding: `let int ? ← expr`, `fn f(int ?) { … }`, `let [head, ?] ← pair`, or `for range 0 ‥ n ? { … }`. It cannot be read, may repeat in one scope, and raises no unused warning. `_` never names a binding: any name slot that receives it — a loop binder, a parameter, a `catch` binding — is `PARSE001 underscore_name_refused`, and the loop binder is simply omitted instead (`let` may be omitted from any `for` head).
 
 ```text
 let int ? ← value

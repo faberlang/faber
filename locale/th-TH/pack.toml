@@ -416,6 +416,10 @@ help = "เขียนนิพจน์รายการหลัง `⇜`"
 message = "ป้ายกำกับสมาชิกทูเพิล `{label}` ถูกใช้มากกว่าหนึ่งครั้ง"
 help = "ตั้งป้ายกำกับที่แตกต่างกันให้แต่ละสมาชิก หรือลบป้ายกำกับออก"
 
+[diagnostics.PARSE001.issues.underscore_name_refused]
+message = "`_` ใช้เป็นชื่อการผูกไม่ได้"
+help = "เขียนชื่อ; `_` เป็นเพียงช่องชนิดและไวลด์การ์ดของแพตเทิร์น"
+
 [diagnostics.PARSE001.issues.implements_slot_requires_name]
 message = "ช่อง implements ต้องระบุชื่อสัญญา; `_` ไม่ใช่การประกาศความสอดคล้อง"
 help = "เขียนชื่อสัญญาในประโยค implements"
