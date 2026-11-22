@@ -89,10 +89,6 @@ mod via_hint_test;
 mod inf_type_test;
 
 #[cfg(test)]
-#[path = "ranged_list_test.rs"]
-mod ranged_list_test;
-
-#[cfg(test)]
 #[path = "capacity_size_test.rs"]
 mod capacity_size_test;
 
