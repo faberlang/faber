@@ -54,15 +54,15 @@ fn records(output: &Output) -> Vec<serde_json::Value> {
 }
 
 #[test]
-#[ignore = "requires racket on PATH; executes the 19 sexp runtime trap oracles"]
+#[ignore = "requires racket on PATH; executes the 18 sexp runtime trap oracles"]
 fn corpus_sexp_runtime_traps_reach_run_oracles() {
     let cases: Vec<_> = TRAPS.lines().collect();
     let expected: BTreeSet<_> = cases
         .iter()
         .map(|case| case.strip_prefix("reference/").expect("reference case"))
         .collect();
-    assert_eq!(cases.len(), 19);
-    assert_eq!(expected.len(), 19, "trap case ids must be unique");
+    assert_eq!(cases.len(), 18);
+    assert_eq!(expected.len(), 18, "trap case ids must be unique");
     let suite = trap_suite(&cases, None);
     let output = run(&suite.path().join("reference"));
     assert!(
@@ -73,7 +73,7 @@ fn corpus_sexp_runtime_traps_reach_run_oracles() {
     );
     let rows = records(&output);
     let case_rows: Vec<_> = rows.iter().filter(|row| row["type"] == "case").collect();
-    assert_eq!(case_rows.len(), 19);
+    assert_eq!(case_rows.len(), 18);
     let observed: BTreeSet<_> = case_rows
         .iter()
         .map(|row| row["case"].as_str().expect("case id"))
@@ -91,8 +91,8 @@ fn corpus_sexp_runtime_traps_reach_run_oracles() {
     }
     let summary = rows.last().expect("corpus summary");
     assert_eq!(summary["type"], "summary");
-    assert_eq!(summary["cases"], 19);
-    assert_eq!(summary["passed"], 19);
+    assert_eq!(summary["cases"], 18);
+    assert_eq!(summary["passed"], 18);
     assert_eq!(summary["not_applicable"], 0);
     assert_eq!(summary["refused"], 0);
     assert_eq!(summary["failed"], 0);

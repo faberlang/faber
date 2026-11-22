@@ -1,7 +1,7 @@
 +++ toml
 term = "store rule"
 kind = "operator-group"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "assignment", "place", "vel_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "additive_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
+grammar = ["fab_file", "faber_test_section", "statement", "statement_core", "block_stmt", "proba_stmt", "proba_modifier", "binding_decl", "sit_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "array_literal", "vel_expr", "call_expr", "call_suffix", "argument_list", "argument", "member_suffix", "additive_expr", "multiplicative_expr", "expression", "literal", "nota_stmt"]
 category = "tensor"
 canonical = false
 summary = "The store half of the range rule: a widened tensor intermediate that does not fit the declared element aborts at the store."
@@ -10,10 +10,7 @@ related = ["tensor", "store-rule-midexpr", "lift-arith"]
 locale = "en"
 no_expected = "traps-by-design"
 
-[case.expect]
-check_only = true
-
-+++ faber
++++ faber test
 # =============================================================================
 # store rule — Q-X3 (operator ruling 2026-10-15, need): the store half.
 #
@@ -24,13 +21,16 @@ check_only = true
 #
 # This is the negative twin of `store-rule-midexpr.fab`: same rule, opposite
 # observable — there the intermediate fits after the `/ 2`, here it does not fit
-# at all. Nothing is printed; a wrapping regression would print [−56, 2] and is
-# caught by the unexpected-pass ratchet.
+# at all.
+#
+# A failed implicit store is a trap, not an error on the `⇥` channel, so no
+# handler in the body can catch it: the test expects its body to fail. A
+# wrapping regression would print [−56, 2] and complete cleanly, and
+# `expect_failure` reports a body that completes as a failed test.
 # =============================================================================
 
-main {
-    let list<i8> flat_a ← [100, 1]
-    let ti8[2] a ← flat_a ↦ tensor<i8, [2]>
+test "a declaration store of 200 into an i8 tensor element aborts" expect_failure {
+    let ti8[2] a ← [100, 1] ↦ tensor<i8, [2]>
     let ti8[2] s ← a + a
     print s.flatten()
 }

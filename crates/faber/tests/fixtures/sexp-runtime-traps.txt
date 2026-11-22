@@ -14,6 +14,5 @@ reference/method/sum/sum-widths-trap.fab
 reference/type/sparsa/sparsa-edge.fab
 reference/type/tabula/loop-store-adds-key-trap.fab
 reference/existing-home/tabula/reads-map.fab
-reference/operator-group/store-rule/store-overflow-trap.fab
 reference/type/textus/index-death-negative.fab
 reference/type/textus/index-death-oob.fab
