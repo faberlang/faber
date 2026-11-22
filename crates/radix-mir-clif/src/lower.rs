@@ -722,6 +722,8 @@ struct FunctionLower<'f, 'a> {
     blocks: FxHashMap<MirBlockId, Block>,
     /// Physical frontend variables; cells/environments may override semantic carriers.
     slots: FxHashMap<Slot, (Variable, Rep)>,
+    /// Indices of variables declared for unit slots; they carry no value and are never defined.
+    unit_variables: handroll::FxHashSet<u32>,
     /// Semantic slot types for projection and conversion decisions.
     slot_tys: FxHashMap<Slot, MirType>,
     ret_rep: Rep,
@@ -862,6 +864,7 @@ fn lower_function(state: &mut ModuleState<'_>, function: &MirFunction) -> Lowere
             state,
             blocks: FxHashMap::default(),
             slots: FxHashMap::default(),
+            unit_variables: handroll::FxHashSet::default(),
             slot_tys: FxHashMap::default(),
             ret_rep,
             return_rounding,

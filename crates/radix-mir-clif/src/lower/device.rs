@@ -151,7 +151,14 @@ impl FunctionLower<'_, '_> {
 
     /// Define a whole slot and update its aggregate root on assignment.
     /// Tensor slots retain their existing collecting-call publication policy.
+    ///
+    /// A unit slot has no physical value: its declared variable only keeps slot lookup total,
+    /// and reads already return none for it. A never-typed destination can still receive a
+    /// concrete cell, so defining that variable would give Cranelift a type mismatch.
     pub(super) fn define_slot(&mut self, variable: Variable, value: Value) {
+        if self.unit_variables.contains(&variable.as_u32()) {
+            return;
+        }
         self.builder.def_var(variable, value);
         if let Some(roots) = &self.roots
             && let Some(word) = self.tuple_slots.iter().position(|root| *root == variable)

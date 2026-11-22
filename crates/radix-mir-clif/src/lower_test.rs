@@ -346,6 +346,55 @@ fn mutable_u64_parameter_with_large_unsigned_assignment_declines_cleanly() {
     assert_eq!(error.category, "clif-subset");
 }
 
+/// A never-typed storage slot has no physical value. A projection from a tuple element of
+/// that type yields the runtime cell but a unit representation, so assigning it must drop the
+/// store rather than define the slot's dummy unit variable with the cell's `i64` carrier, which
+/// handed Cranelift a variable/value type mismatch and panicked inside `cranelift-frontend`.
+#[test]
+fn never_typed_destination_keeps_its_unit_slot_undefined() {
+    let mut types = TypeTable::new();
+    let never = ty(&types, Primitive::Numquam);
+    let tuple = MirType::semantic(types.intern(Type::Tuple(vec![never.semantic_id()])));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, tuple), local(1, never)],
+        temps: Vec::new(),
+        statements: vec![MirStatement {
+            kind: MirStatementKind::Assign {
+                place: MirPlace::local(MirLocalId(1)),
+                value: MirValue {
+                    id: MirValueId(0),
+                    kind: MirValueKind::Operand(MirOperand::Place(MirPlace {
+                        base: MirPlaceBase::Local(MirLocalId(0)),
+                        projections: vec![MirProjection::Index(MirOperand::Constant(
+                            MirConstant::Int(0),
+                        ))],
+                    })),
+                    ty: never,
+                    span: sample_span(),
+                },
+            },
+            span: sample_span(),
+        }],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let object = emit_program(
+        &program,
+        &types,
+        &Interner::new(),
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("a never-typed assignment lowers without defining its unit slot");
+    assert!(!object.bytes.is_empty());
+}
+
 #[test]
 fn plain_wrapping_u64_product_keeps_the_exact_wide_multiply_path() {
     let mut types = TypeTable::new();

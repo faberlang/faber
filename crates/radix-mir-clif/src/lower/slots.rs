@@ -105,6 +105,7 @@ impl FunctionLower<'_, '_> {
         } else {
             let variable = self.builder.declare_var(types::I8);
             self.slots.insert(slot, (variable, Rep::Unit));
+            self.unit_variables.insert(variable.as_u32());
         }
     }
 
