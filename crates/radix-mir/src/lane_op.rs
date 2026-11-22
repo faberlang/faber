@@ -213,6 +213,7 @@ pub fn lane_conversion(
         target_ty: target,
         params: Vec::new(),
         recovery: None,
+        recovery_block: None,
         struct_defaults: Vec::new(),
     }
 }

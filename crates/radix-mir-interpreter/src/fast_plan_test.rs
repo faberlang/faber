@@ -160,6 +160,7 @@ fn runtime_conversion_to_trapping_f64_checks_non_finite_values_in_the_statement_
             target_ty: MirType::semantic(trapping_f64),
             params: vec![],
             recovery: None,
+            recovery_block: None,
             struct_defaults: vec![],
         }),
         args: vec![MirOperand::Temp(MirTempId(0))],

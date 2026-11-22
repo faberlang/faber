@@ -1020,6 +1020,7 @@ impl FunctionLower<'_, '_> {
                 target_ty,
                 params: Vec::new(),
                 recovery: None,
+                recovery_block: None,
                 struct_defaults: Vec::new(),
             };
             self.matrix_convert(place, &conversion, argument)?;

@@ -1096,6 +1096,7 @@ fn host_tensor_open_data_conversion_is_capable_without_a_device_route() {
                         target_ty: valor,
                         params: Vec::new(),
                         recovery: None,
+                        recovery_block: None,
                         struct_defaults: Vec::new(),
                     }),
                     args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
@@ -1597,6 +1598,7 @@ fn explicit_conversion(source_ty: MirType, target_ty: MirType) -> MirIntrinsic {
         target_ty,
         params: Vec::new(),
         recovery: None,
+        recovery_block: None,
         struct_defaults: Vec::new(),
     })
 }

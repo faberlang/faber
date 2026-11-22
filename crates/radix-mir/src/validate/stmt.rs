@@ -11,19 +11,19 @@
 //! `value`, `type_checks`, `aggregate`, and `intrinsic` supply expression, place,
 //! type, and operation-specific checks. This file owns their ordering, including
 //! the adjacency requirement for tensor shape checks. CFG validation requires
-//! `bb0`, checks disconnected successor targets with a conversion-recovery
-//! exception, and requires an exit path from every entry-reachable block. It does
-//! not prove that execution terminates on every path. Errors remain in memory for
+//! `bb0`, checks disconnected successor targets, including conversion-failure edges, and
+//! requires an exit path from every entry-reachable block. It does not prove that
+//! execution terminates on every path. Errors remain in memory for
 //! the public entry points in `validator`; there are no file or process effects.
 
 use super::{
     DuplicateFunctionFinder, FunctionScope, FunctionShape, GenericTypeBindings, Validator,
 };
 use crate::generic::MirShapeBindings;
-use crate::visit::terminator_successors;
+use crate::visit::{block_successors, terminator_successors};
 use crate::{
-    MirBlock, MirBlockId, MirCallee, MirFunction, MirFunctionId, MirIntrinsic, MirOperand,
-    MirPlaceBase, MirStatement, MirStatementKind, MirTerminator, MirTerminatorKind,
+    MirBlock, MirBlockId, MirCallee, MirFunction, MirFunctionId, MirIntrinsic, MirStatement,
+    MirStatementKind, MirTerminator, MirTerminatorKind,
 };
 use handroll::{FxHashMap, FxHashSet};
 use radix_types::{IndexExpr, Primitive, Type};
@@ -201,6 +201,11 @@ impl Validator<'_, '_> {
                 }
             }
             MirStatementKind::RuntimeCall { destination, call } => {
+                if let MirIntrinsic::Convert(conversion) = &call.intrinsic
+                    && let Some(target) = conversion.recovery_block
+                {
+                    self.require_block(scope, target, stmt.span);
+                }
                 self.validate_runtime_call(scope, destination.as_ref(), call, stmt.span);
             }
             MirStatementKind::Construct {
@@ -447,8 +452,7 @@ impl Validator<'_, '_> {
 
     /// Check entry existence, disconnected successor targets, and exit reachability.
     /// Per-block validation has already diagnosed missing successor IDs. Isolated
-    /// unreferenced blocks and recognized detached conversion-recovery regions
-    /// are allowed. Reverse reachability proves that some path reaches `Return`,
+    /// unreferenced blocks and conversion recovery blocks reached by explicit failure edges are allowed. Reverse reachability proves that some path reaches `Return`,
     /// `ReturnError`, or `Unreachable`, not that every possible path does so.
     pub(crate) fn validate_cfg(&mut self, function: &MirFunction, scope: &FunctionScope<'_, '_>) {
         let entry = MirBlockId(0);
@@ -464,13 +468,11 @@ impl Validator<'_, '_> {
             function.blocks.iter().map(|b| (b.id, b)).collect();
 
         // Unreferenced blocks can arise when lowering seals an unused join as
-        // Unreachable. Do not diagnose those isolated blocks merely for existing;
-        // this check targets disconnected regions with explicit incoming edges.
+        // Unreachable. Only diagnose blocks reached by an explicit normal or
+        // conversion-failure edge but not reachable from entry.
         let mut successor_targets = FxHashSet::default();
         for block in &function.blocks {
-            for succ in terminator_successors(&block.terminator.kind) {
-                successor_targets.insert(succ);
-            }
+            successor_targets.extend(block_successors(block));
         }
 
         let mut reachable = FxHashSet::default();
@@ -478,7 +480,7 @@ impl Validator<'_, '_> {
         reachable.insert(entry);
         while let Some(current) = stack.pop() {
             if let Some(block) = block_map.get(&current) {
-                for succ in terminator_successors(&block.terminator.kind) {
+                for succ in block_successors(block) {
                     if reachable.insert(succ) {
                         stack.push(succ);
                     }
@@ -486,52 +488,15 @@ impl Validator<'_, '_> {
             }
         }
 
-        // A conversion recovery may be represented by an intentionally
-        // detached CFG region. Its recovery operand names the temp assigned at
-        // the region tail; that tail jumps back to the reachable success flow.
-        // Permit only detached predecessors that flow into such an anchored
-        // tail, not arbitrary orphan CFG components.
-        let mut recovery_temps = FxHashSet::default();
-        for block in &function.blocks {
-            for statement in &block.statements {
-                let MirStatementKind::RuntimeCall { call, .. } = &statement.kind else {
-                    continue;
-                };
-                let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
-                    continue;
-                };
-                match conversion.recovery.as_ref() {
-                    Some(MirOperand::Temp(temp)) => {
-                        recovery_temps.insert(*temp);
-                    }
-                    Some(MirOperand::Place(place)) => {
-                        if let MirPlaceBase::Temp(temp) = place.base {
-                            recovery_temps.insert(temp);
-                        }
-                    }
-                    Some(MirOperand::Value(_) | MirOperand::Constant(_)) | None => {}
-                }
-            }
-        }
-
         let mut predecessors: FxHashMap<MirBlockId, Vec<MirBlockId>> = FxHashMap::default();
         for block in &function.blocks {
-            for succ in terminator_successors(&block.terminator.kind) {
+            for succ in block_successors(block) {
                 predecessors.entry(succ).or_default().push(block.id);
             }
         }
 
-        let recovery_region =
-            conversion_recovery_region(function, &recovery_temps, &reachable, &predecessors);
-
         for block in &function.blocks {
-            // Only flag blocks that are referenced as successor targets but are
-            // not reachable from entry, except the detached predecessors of an
-            // explicit conversion-recovery tail.
-            if successor_targets.contains(&block.id)
-                && !reachable.contains(&block.id)
-                && !recovery_region.contains(&block.id)
-            {
+            if successor_targets.contains(&block.id) && !reachable.contains(&block.id) {
                 self.error(
                     block.span,
                     format!("block bb{} is not reachable from entry", block.id.0),
@@ -558,56 +523,6 @@ impl Validator<'_, '_> {
             }
         }
     }
-}
-
-/// Find detached blocks allowed by the conversion-recovery convention.
-/// Seed a tail that assigns a recovery temp (or reads it as an operand) and has
-/// an edge into reachable flow; then include its unreachable predecessors.
-/// This recognizes storage/CFG shape, not the dynamic selection of a fallback.
-fn conversion_recovery_region(
-    function: &MirFunction,
-    recovery_temps: &FxHashSet<crate::MirTempId>,
-    reachable: &FxHashSet<MirBlockId>,
-    predecessors: &FxHashMap<MirBlockId, Vec<MirBlockId>>,
-) -> FxHashSet<MirBlockId> {
-    let mut recovery_region = FxHashSet::default();
-    let mut recovery_stack = Vec::new();
-    for block in &function.blocks {
-        // The region tail either stores the recovery temp itself or, when
-        // the fallback has its own branches, copies the finished recovery
-        // value into the conversion destination.
-        let stores_recovery = block
-            .statements
-            .iter()
-            .any(|statement| match &statement.kind {
-                MirStatementKind::Assign { place, value } => {
-                    matches!(&place.base, MirPlaceBase::Temp(temp) if recovery_temps.contains(temp))
-                        || matches!(
-                            &value.kind,
-                            crate::MirValueKind::Operand(MirOperand::Temp(temp))
-                                if recovery_temps.contains(temp)
-                        )
-                }
-                _ => false,
-            });
-        let joins_reachable = terminator_successors(&block.terminator.kind)
-            .into_iter()
-            .any(|successor| reachable.contains(&successor));
-        if stores_recovery && !reachable.contains(&block.id) && joins_reachable {
-            recovery_region.insert(block.id);
-            recovery_stack.push(block.id);
-        }
-    }
-    while let Some(current) = recovery_stack.pop() {
-        if let Some(preds) = predecessors.get(&current) {
-            for pred in preds {
-                if !reachable.contains(pred) && recovery_region.insert(*pred) {
-                    recovery_stack.push(*pred);
-                }
-            }
-        }
-    }
-    recovery_region
 }
 
 /// Return all blocks with some path to a normal exit, alternate exit, or trap.

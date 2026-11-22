@@ -1282,6 +1282,7 @@ impl FunctionBuilder<'_> {
                 target_ty: array_ty,
                 params: Vec::new(),
                 recovery: None,
+                recovery_block: None,
                 struct_defaults: Vec::new(),
             }),
             vec![MirOperand::Place(collection)],

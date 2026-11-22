@@ -186,6 +186,9 @@ impl FunctionBuilder<'_> {
                 recovery: lowered_recovery
                     .as_ref()
                     .map(|(operand, _)| operand.clone()),
+                recovery_block: lowered_recovery
+                    .as_ref()
+                    .and_then(|(_, region)| region.map(|(entry, _)| entry)),
                 struct_defaults,
             }),
             std::iter::once(source)
@@ -204,13 +207,13 @@ impl FunctionBuilder<'_> {
     /// A missing conversion frontier records an error rather than wiring a sealed block.
     pub(super) fn wire_conversio_recovery_tail(
         &mut self,
-        lowered_recovery: Option<&(MirOperand, Option<MirBlockId>)>,
+        lowered_recovery: Option<&(MirOperand, Option<(MirBlockId, MirBlockId)>)>,
         conversion_block: Option<MirBlockId>,
         result: &MirOperand,
         ty: MirType,
         span: Span,
     ) {
-        if let Some((recovery_value, Some(tail_block))) = lowered_recovery {
+        if let Some((recovery_value, Some((_, tail_block)))) = lowered_recovery {
             let Some(conversion_block) = conversion_block else {
                 self.errors
                     .push(MirError::unsupported(span, "conversio recovery after a sealed MIR block"));
@@ -249,6 +252,7 @@ impl FunctionBuilder<'_> {
                 target_ty: slot_ty,
                 params: Vec::new(),
                 recovery: None,
+                recovery_block: None,
                 struct_defaults: Vec::new(),
             }),
             vec![source],
@@ -369,7 +373,7 @@ impl FunctionBuilder<'_> {
         &mut self,
         recovery: &HirExpression,
         span: Span,
-    ) -> Option<(MirOperand, Option<MirBlockId>)> {
+    ) -> Option<(MirOperand, Option<(MirBlockId, MirBlockId)>)> {
         if !recovery_contains_call(recovery) {
             return Some((self.lower_expr_value(recovery)?, None));
         }
@@ -378,8 +382,8 @@ impl FunctionBuilder<'_> {
                 .push(MirError::unsupported(span, "conversio recovery after a sealed MIR block"));
             return None;
         };
-        let recovery_block = self.fresh_block(span);
-        self.switch_to(recovery_block);
+        let recovery_entry = self.fresh_block(span);
+        self.switch_to(recovery_entry);
         let operand = self.lower_expr_value(recovery)?;
         let Some(tail_block) = self.current else {
             self.errors
@@ -387,15 +391,13 @@ impl FunctionBuilder<'_> {
             return None;
         };
         self.switch_to(main_block);
-        Some((operand, Some(tail_block)))
+        Some((operand, Some((recovery_entry, tail_block))))
     }
 
     /// Connect normal and recovery tails to one join, copying the fallback into a temp destination.
     ///
-    /// No explicit failure CFG edge is added: `MirConversion::recovery` names the operand whose
-    /// detached region consumers must evaluate on failure. The runner locates this region by its
-    /// temp definitions (`eval_recovery` in `radix-mir-interpreter/src/lib.rs`). A non-temp destination
-    /// receives no fallback assignment; callers normally obtain a temp from `runtime_call_value`.
+    /// The conversion carries its entry as the explicit failure CFG successor; this routine wires
+    /// both successful conversion flow and the recovery tail to the same join.
     pub(super) fn wire_conversio_recovery_block(
         &mut self,
         conversion_block: MirBlockId,
@@ -730,6 +732,7 @@ impl FunctionBuilder<'_> {
                 target_ty: MirType::semantic(target),
                 params: params.to_vec(),
                 recovery: None,
+                recovery_block: None,
                 struct_defaults: nested_defaults,
             }),
             nested_args[..param_tys.len()].to_vec(),

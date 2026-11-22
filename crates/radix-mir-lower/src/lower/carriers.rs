@@ -182,6 +182,7 @@ impl Carrying {
                         target_ty: ty,
                         params: Vec::new(),
                         recovery: None,
+                        recovery_block: None,
                         struct_defaults: Vec::new(),
                     }),
                     args: vec![value],

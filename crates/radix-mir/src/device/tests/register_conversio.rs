@@ -61,6 +61,7 @@ fn runtime_conversio_is_named_in_kernel_policy_rejection() {
                             target_ty: tensor,
                             params: Vec::new(),
                             recovery: None,
+                            recovery_block: None,
                             struct_defaults: Vec::new(),
                         }),
                         args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],

@@ -334,9 +334,11 @@ struct Frame {
     /// `true` while this frame runs a `@ cursor` generator whose `cede` parks
     /// the frame and hands the item to `Runner::yielded` rather than awaiting.
     is_generator: bool,
-    /// Handled blocks open in this frame, innermost last (`fac … cape`,
-    /// `fac omnia … cape`). Maintained by the device-block markers; empty for
-    /// programs that never enter a handled-block marker.
+    /// Explicit failure successor for the conversion currently being evaluated; nested calls save
+    /// and restore this block so recovery dispatch never infers a region from temp definitions.
+    recovery_block: Option<MirBlockId>,
+    /// Handled blocks open in this frame, innermost last (`fac … cape`, `fac omnia … cape`);
+    /// empty for programs that never enter a handled-block marker.
     blocks: Vec<OpenBlock>,
 }
 
@@ -3006,10 +3008,9 @@ impl<H: Host + ?Sized> Runner<'_, H> {
     }
 
     /// Evaluate a conversion fallback only after failure, preserving its effects and sequencing.
-    /// A non-temp or already-initialized temp is an ordinary operand. Otherwise, lowering must
-    /// have supplied an off-main-flow region whose tail writes that temp. Execute its statements
-    /// through the normal executor, follow `Goto`/`Branch`, and stop at a `Goto` into main flow or
-    /// another terminator kind before reading the temp. Missing regions/values are errors.
+    /// A non-temp or already-initialized temp is an ordinary operand. Otherwise the active
+    /// conversion supplies the explicit failure successor. Execute that block through the normal
+    /// executor and stop at the first edge into ordinary flow before reading the temp.
     /// This region walker does not call `consume_step`; nested calls still use the main loop.
     fn eval_recovery(&mut self, recovery: &MirOperand, span: Span) -> Result<Value, RunnerError> {
         let MirOperand::Temp(destination) = recovery else {
@@ -3022,6 +3023,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             ));
         };
         let function_id = frame.function;
+        let recovery_block = frame.recovery_block;
         if frame
             .temps
             .get(destination.0 as usize)
@@ -3030,14 +3032,14 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             // A temp the main flow already computed is a pure recovery operand.
             return self.eval_operand(recovery, span);
         }
-        let function = self.function_by_id(function_id, span)?;
-        let main_reachable = reachable_block_ids(function);
-        let Some(entry) = recovery_region_entry(function, *destination, &main_reachable) else {
+        let Some(entry) = recovery_block else {
             return Err(RunnerError::internal(
                 span,
-                "conversion recovery region missing",
+                "conversion recovery block missing",
             ));
         };
+        let function = self.function_by_id(function_id, span)?;
+        let main_reachable = reachable_block_ids(function);
         let mut current = entry;
         loop {
             let block = self.block_snapshot(function_id, current)?;
@@ -3287,74 +3289,6 @@ fn index_value_reading_functions(program: &MirProgram) -> FxHashSet<MirFunctionI
     };
     radix_mir::visit::walk_program(&mut visitor, program);
     visitor.readers
-}
-
-/// Whether a statement writes `temp` through a plain temp place.
-fn writes_temp(statement: &radix_mir::MirStatement, temp: MirTempId) -> bool {
-    let (MirStatementKind::Assign { place, .. }
-    | MirStatementKind::RuntimeCall {
-        destination: Some(place),
-        ..
-    }
-    | MirStatementKind::Call {
-        destination: Some(place),
-        ..
-    }
-    | MirStatementKind::Construct {
-        destination: place, ..
-    }) = &statement.kind
-    else {
-        return false;
-    };
-    matches!(&place.base, MirPlaceBase::Temp(id) if *id == temp) && place.projections.is_empty()
-}
-
-/// The entry block of a conversion's recovery region. The region tail is the
-/// block outside the main-reachable set that writes the conversion's
-/// destination temp; the entry is that region's root — the member of the
-/// non-main-reachable set with no predecessor inside it. Returns `None` when no region block
-/// writes the destination. If the backward search finds no predecessor-free root, the tail is
-/// retained; uniqueness and reducibility of recovery regions are not checked here.
-fn recovery_region_entry(
-    function: &MirFunction,
-    destination: MirTempId,
-    main_reachable: &FxHashSet<MirBlockId>,
-) -> Option<MirBlockId> {
-    let region_blocks: Vec<&MirBlock> = function
-        .blocks
-        .iter()
-        .filter(|block| !main_reachable.contains(&block.id))
-        .collect();
-    let tail = region_blocks.iter().copied().find(|block| {
-        block
-            .statements
-            .iter()
-            .any(|statement| writes_temp(statement, destination))
-    })?;
-    let has_region_predecessor = |id: MirBlockId| {
-        region_blocks
-            .iter()
-            .any(|block| terminator_successors(&block.terminator.kind).contains(&id))
-    };
-    // Backward walk over region-internal predecessors to the root.
-    let mut frontier = vec![tail.id];
-    let mut seen = FxHashSet::default();
-    let mut entry = tail.id;
-    while let Some(id) = frontier.pop() {
-        if !seen.insert(id) {
-            continue;
-        }
-        if !has_region_predecessor(id) {
-            entry = id;
-            break;
-        }
-        for block in &region_blocks {
-            if terminator_successors(&block.terminator.kind).contains(&id) {
-                frontier.push(block.id);
-            }
-        }
-    }
-    Some(entry)
 }
 
 /// Collect syntactic CFG reachability from block zero, excluding detached recovery regions.

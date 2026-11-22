@@ -2225,7 +2225,9 @@ pub enum MirDiagnosticKind {
 /// Conversion intrinsic payload.
 ///
 /// `params` preserve source hints for runtime conversion policy; `recovery`
-/// captures explicit inline recovery behavior as a normal MIR operand.
+/// captures explicit inline recovery behavior as a normal MIR operand, and
+/// `recovery_block` is its explicit failure CFG successor when the operand is
+/// produced by deferred MIR statements.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MirConversion {
     /// `Some` for an implicit checked store: the slot's policy applies at
@@ -2244,6 +2246,10 @@ pub struct MirConversion {
     pub params: Vec<Symbol>,
     /// Explicit fallback operand for conversion failure; `None` supplies no inline recovery.
     pub recovery: Option<MirOperand>,
+    /// Entry block for deferred fallback evaluation; this is an exceptional CFG edge from the
+    /// containing conversion statement. Pure/eager fallbacks have no block.
+    #[serde(default)]
+    pub recovery_block: Option<MirBlockId>,
     /// Per-definition field defaults for structured extraction; empty supplies no defaults.
     pub struct_defaults: Vec<MirStructFieldDefaults>,
 }

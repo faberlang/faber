@@ -44,6 +44,7 @@ fn run_text_to_decimal(text: &str, width: NumericWidth) -> Result<Value, RunnerE
         target_ty: MirType::semantic(target_ty),
         params: vec![],
         recovery: None,
+        recovery_block: None,
         struct_defaults: vec![],
     };
     runner.eval_runtime_convert(

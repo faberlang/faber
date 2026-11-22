@@ -115,6 +115,7 @@ fn trapping_float_conversion_program(input: f64) -> (MirProgram, TypeTable, Inte
                     target_ty,
                     params: Vec::new(),
                     recovery: Some(recovery),
+                    recovery_block: None,
                     struct_defaults: Vec::new(),
                 }),
                 args,
@@ -867,6 +868,7 @@ fn explicit_inf_to_text_runs_the_exact_runtime_conversion_on_jit() {
                                 target_ty: text,
                                 params: Vec::new(),
                                 recovery: None,
+                                recovery_block: None,
                                 struct_defaults: Vec::new(),
                             }),
                             args: vec![MirOperand::Constant(MirConstant::Magnus(
@@ -1042,6 +1044,7 @@ fn ascii_pack_negative_source_selects_recovery_by_the_sources_sign() {
                                     recovery: Some(MirOperand::Constant(MirConstant::String(
                                         recovered,
                                     ))),
+                                    recovery_block: None,
                                     struct_defaults: Vec::new(),
                                 }),
                                 args: vec![MirOperand::Constant(value)],
@@ -1238,6 +1241,7 @@ fn inf_stores_round_floats_and_decimals_by_their_clause_on_jit() {
                     target_ty: inf,
                     params: vec![clause],
                     recovery: Some(MirOperand::Constant(MirConstant::Int(99))),
+                    recovery_block: None,
                     struct_defaults: Vec::new(),
                 }),
                 args: vec![operand],
@@ -1264,6 +1268,7 @@ fn inf_stores_round_floats_and_decimals_by_their_clause_on_jit() {
                     target_ty: decimal,
                     params: Vec::new(),
                     recovery: None,
+                    recovery_block: None,
                     struct_defaults: Vec::new(),
                 }),
                 args: vec![MirOperand::Constant(MirConstant::Int(-250_000_000))],
@@ -1464,6 +1469,7 @@ fn text_bivalens_lowers_to_the_word_parse_row() {
                                 // The `⊥` default keeps the raise path out of the
                                 // object; that path names the text length for its trap.
                                 recovery: Some(MirOperand::Constant(MirConstant::Bool(false))),
+                                recovery_block: None,
                                 struct_defaults: Vec::new(),
                             }),
                             args: vec![MirOperand::Constant(MirConstant::String(word))],
@@ -1602,6 +1608,7 @@ fn integer_tensor_store_rejects_explicit_float_and_policy_changing_conversions()
         target_ty: MirType::semantic(table.intern(Type::Tensor(narrow, shape))),
         params: Vec::new(),
         recovery: None,
+        recovery_block: None,
         struct_defaults: Vec::new(),
     };
     assert_eq!(

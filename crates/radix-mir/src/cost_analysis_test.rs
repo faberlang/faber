@@ -20,6 +20,7 @@ fn conversion(flavor: MirConversionFlavor, source: MirType, target: MirType) -> 
         target_ty: target,
         params: Vec::new(),
         recovery: None,
+        recovery_block: None,
         struct_defaults: Vec::new(),
     }
 }
@@ -140,6 +141,7 @@ fn genus_record_extraction_is_c1() {
         target_ty: genus,
         params: Vec::new(),
         recovery: None,
+        recovery_block: None,
         struct_defaults: vec![MirStructFieldDefaults {
             def_id: DefId(1),
             fields: Vec::new(),

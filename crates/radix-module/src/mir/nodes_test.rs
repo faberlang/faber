@@ -460,6 +460,7 @@ fn dump_program_renders_structured_runtime_intrinsics() {
                                     target_ty: number,
                                     params: Vec::new(),
                                     recovery: Some(MirOperand::Constant(MirConstant::Int(0))),
+                                    recovery_block: None,
                                     struct_defaults: Vec::new(),
                                 }),
                                 args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],

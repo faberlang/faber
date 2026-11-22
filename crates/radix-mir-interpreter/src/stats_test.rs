@@ -223,6 +223,7 @@ fn direct_conversion_runtime_call_counts_success_and_recovery() {
         target_ty: MirType::semantic(numerus),
         params: vec![],
         recovery,
+        recovery_block: None,
         struct_defaults: vec![],
     };
     let mut program = MirProgram::new();

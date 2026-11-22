@@ -21,6 +21,23 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
         args: &[MirOperand],
         span: Span,
     ) -> Result<Value, RunnerError> {
+        let previous = self
+            .frames
+            .last_mut()
+            .map(|frame| std::mem::replace(&mut frame.recovery_block, conversion.recovery_block));
+        let result = self.eval_convert_inner(conversion, args, span);
+        if let (Some(previous), Some(frame)) = (previous, self.frames.last_mut()) {
+            frame.recovery_block = previous;
+        }
+        result
+    }
+
+    fn eval_convert_inner(
+        &mut self,
+        conversion: &MirConversion,
+        args: &[MirOperand],
+        span: Span,
+    ) -> Result<Value, RunnerError> {
         let (source, shape) = match args {
             [source] => (source, None),
             // A second operand supplies runtime tensor extents.

@@ -88,6 +88,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             resume_at: 0,
             resumed: false,
             is_generator: false,
+            recovery_block: None,
             blocks: Vec::new(),
         }
     }

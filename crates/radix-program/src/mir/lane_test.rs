@@ -51,6 +51,7 @@ fn package_mir_rewrites_runtime_conversion_types_with_imported_types() {
                     target_ty: MirType::semantic(TypeId(2)),
                     params: Vec::new(),
                     recovery: None,
+                    recovery_block: None,
                     struct_defaults: Vec::new(),
                 }),
                 args: vec![MirOperand::Constant(MirConstant::Int(1))],

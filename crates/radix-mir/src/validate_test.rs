@@ -1616,7 +1616,7 @@ fn rejects_orphan_block_not_reachable_from_entry() {
 }
 
 #[test]
-fn accepts_detached_conversion_recovery_region() {
+fn accepts_explicit_conversion_recovery_cfg_edge() {
     let types = TypeTable::new();
     let int_ty = MirType::semantic(types.primitive(Primitive::Numerus));
     let program = MirProgram {
@@ -1652,6 +1652,7 @@ fn accepts_detached_conversion_recovery_region() {
                                     target_ty: int_ty,
                                     params: vec![],
                                     recovery: Some(MirOperand::Temp(crate::MirTempId(1))),
+                                    recovery_block: Some(MirBlockId(1)),
                                     struct_defaults: vec![],
                                 }),
                                 args: vec![MirOperand::Constant(MirConstant::Int(42))],
@@ -1709,10 +1710,33 @@ fn accepts_detached_conversion_recovery_region() {
         }],
     };
 
+    assert_eq!(
+        crate::visit::block_successors(&program.functions[0].blocks[0]),
+        vec![MirBlockId(1), MirBlockId(2)],
+        "the conversion failure successor is an explicit block edge"
+    );
     let errors = validate(&program, &types);
     assert!(
         errors.is_empty(),
-        "expected valid recovery region, got: {errors:?}"
+        "expected valid recovery CFG edge, got: {errors:?}"
+    );
+
+    let mut invalid = program;
+    let MirStatementKind::RuntimeCall { call, .. } =
+        &mut invalid.functions[0].blocks[0].statements[0].kind
+    else {
+        unreachable!();
+    };
+    let MirIntrinsic::Convert(conversion) = &mut call.intrinsic else {
+        unreachable!();
+    };
+    conversion.recovery_block = Some(MirBlockId(99));
+    let errors = validate(&invalid, &types);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("block bb99 does not exist")),
+        "a missing failure successor must be rejected, got: {errors:?}"
     );
 }
 
@@ -1766,6 +1790,7 @@ fn list_to_tensor_convert_program(recovery: Option<MirOperand>) -> (TypeTable, M
                                 target_ty: tensor_ty,
                                 params: vec![],
                                 recovery,
+                                recovery_block: None,
                                 struct_defaults: vec![],
                             }),
                             args: vec![MirOperand::Temp(crate::MirTempId(1))],

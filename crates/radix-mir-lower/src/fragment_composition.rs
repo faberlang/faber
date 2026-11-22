@@ -1955,13 +1955,14 @@ impl Alpha {
         filum
     }
 
-    /// Conversion policy/types stay global, but recovery and default-field operands are local uses.
+    /// Conversion recovery operands and defaults are local uses; the failure edge is block-local too.
     fn conversion(&mut self, conversion: &MirConversion, ids: &mut IdGen) -> MirConversion {
         let mut conversion = conversion.clone();
         conversion.recovery = conversion
             .recovery
             .as_ref()
             .map(|operand| self.operand(operand, ids));
+        conversion.recovery_block = conversion.recovery_block.map(|block| self.block(block));
         conversion.struct_defaults = conversion
             .struct_defaults
             .iter()

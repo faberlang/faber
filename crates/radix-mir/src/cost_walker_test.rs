@@ -57,6 +57,7 @@ fn conversion(flavor: MirConversionFlavor, source: MirType, target: MirType) -> 
         target_ty: target,
         params: Vec::new(),
         recovery: None,
+        recovery_block: None,
         struct_defaults: Vec::new(),
     }
 }

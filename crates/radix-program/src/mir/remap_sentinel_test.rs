@@ -278,6 +278,7 @@ fn sentinel_program(sym: &dyn Fn(usize) -> Symbol) -> MirProgram {
                         target_ty: ty,
                         params: vec![sym(31)],
                         recovery: Some(operand(string(32))),
+                        recovery_block: None,
                         struct_defaults: vec![MirStructFieldDefaults {
                             def_id: DefId(30),
                             fields: vec![MirNamedOperand {

@@ -623,6 +623,7 @@ impl FunctionBuilder<'_> {
                     target_ty: textus,
                     params: Vec::new(),
                     recovery: None,
+                    recovery_block: None,
                     struct_defaults: Vec::new(),
                 }),
                 vec![lowered_receiver],

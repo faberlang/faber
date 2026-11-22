@@ -646,6 +646,7 @@ impl FunctionBuilder<'_> {
             target_ty: MirType::semantic(target),
             params: Vec::new(),
             recovery: None,
+            recovery_block: None,
             struct_defaults: Vec::new(),
         })
     }

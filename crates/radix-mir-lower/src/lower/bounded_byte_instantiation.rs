@@ -163,6 +163,7 @@ impl ByteReads<'_> {
                         target_ty,
                         params: Vec::new(),
                         recovery: None,
+                        recovery_block: None,
                         struct_defaults: Vec::new(),
                     }),
                     args: vec![source],

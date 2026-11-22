@@ -114,6 +114,7 @@ fn convert(
             target_ty: MirType::semantic(target),
             params: vec![param],
             recovery: None,
+            recovery_block: None,
             struct_defaults: vec![],
         },
         value,

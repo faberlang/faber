@@ -951,11 +951,33 @@ pub fn try_walk_option_chain_link<V: FallibleMirVisitor>(
     }
 }
 
+/// Copy the explicit CFG successors of one block, including conversion failure edges.
+///
+/// Runtime conversion statements with `recovery_block` contribute exceptional successors before
+/// the block terminator's ordinary successors. This is the canonical block-level CFG view used by
+/// validation and graph analyses; execution still selects a conversion failure edge only when the
+/// conversion fails.
+#[must_use]
+pub fn block_successors(block: &MirBlock) -> Vec<MirBlockId> {
+    let mut successors = Vec::new();
+    for statement in &block.statements {
+        if let MirStatementKind::RuntimeCall { call, .. } = &statement.kind
+            && let MirIntrinsic::Convert(conversion) = &call.intrinsic
+            && let Some(target) = conversion.recovery_block
+        {
+            successors.push(target);
+        }
+    }
+    successors.extend(terminator_successors(&block.terminator.kind));
+    successors
+}
+
 /// Copy a terminator's explicit CFG successor IDs into a new vector.
 ///
 /// `Goto` contributes its target; `TryCall` contributes success then error; a branch
 /// contributes its true target then its false target; a switch contributes cases in vector
-/// order then default.
+/// order then default. Conversion failure successors live on their statement and are included
+/// by [`block_successors`].
 /// Even a switch without cases has its default successor. Returns (including alternate
 /// error and thread returns) and `Unreachable` produce an empty vector.
 ///
