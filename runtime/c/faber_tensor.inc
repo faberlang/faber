@@ -1,0 +1,341 @@
+#define FABER_TENSOR_INLINE static inline __attribute__((unused))
+#define FABER_TENSOR(NAME, ELEM)                                                       \
+    typedef struct faber_tensor_##NAME##_storage {                                    \
+        size_t references;                                                            \
+        size_t rank;                                                                  \
+        size_t length; /* product(shape), with rank zero equal to one */               \
+        size_t data_length;                                                           \
+        int64_t *shape;                                                               \
+        ELEM *data;                                                                   \
+    } faber_tensor_##NAME##_storage;                                                  \
+    typedef struct faber_tensor_##NAME {                                              \
+        faber_tensor_##NAME##_storage *storage;                                       \
+    } faber_tensor_##NAME;                                                            \
+    FABER_TENSOR_INLINE size_t faber_tensor_##NAME##_shape_count(                     \
+        int64_t rank, const int64_t *shape) {                                         \
+        size_t count = 1;                                                             \
+        int64_t axis;                                                                 \
+        if (rank < 0 || (rank > 0 && shape == NULL) ||                               \
+            (uintmax_t)rank > (uintmax_t)SIZE_MAX / sizeof(int64_t)) {                \
+            faber_trap("tensor crea invalid shape");                                 \
+        }                                                                             \
+        for (axis = 0; axis < rank; axis++) {                                         \
+            uint64_t dimension;                                                       \
+            if (shape[axis] < 0) {                                                    \
+                faber_trap("tensor shape dimension must be non-negative");           \
+            }                                                                         \
+            dimension = (uint64_t)shape[axis];                                       \
+            if ((uint64_t)(size_t)dimension != dimension ||                          \
+                (dimension != 0 && count > SIZE_MAX / (size_t)dimension)) {           \
+                faber_trap("tensor element count overflow");                         \
+            }                                                                         \
+            count *= (size_t)dimension;                                               \
+        }                                                                             \
+        if (count > (size_t)INT64_MAX) {                                              \
+            faber_trap("tensor element count overflow");                             \
+        }                                                                             \
+        return count;                                                                 \
+    }                                                                                 \
+    FABER_TENSOR_INLINE faber_tensor_##NAME##_storage *                              \
+    faber_tensor_##NAME##_storage_new(int64_t data_length, const ELEM *data,          \
+        int64_t rank, const int64_t *shape, bool allow_empty) {                       \
+        size_t count = faber_tensor_##NAME##_shape_count(rank, shape);                \
+        size_t shape_bytes = (size_t)rank * sizeof(int64_t);                          \
+        size_t data_bytes;                                                            \
+        bool zero_fill = allow_empty && data_length == 0 && data == NULL;              \
+        faber_tensor_##NAME##_storage *storage;                                      \
+        if (zero_fill) {                                                              \
+            data_length = (int64_t)count;                                             \
+        }                                                                             \
+        if (data_length < 0 || (uint64_t)data_length != (uint64_t)count) {             \
+            faber_trap("tensor structa element count does not match shape");          \
+        }                                                                             \
+        if (data_length > 0 && data == NULL && !zero_fill) {                          \
+            faber_trap("tensor structa element count does not match shape");          \
+        }                                                                             \
+        if ((uintmax_t)data_length > (uintmax_t)SIZE_MAX / sizeof(ELEM)) {             \
+            faber_trap("tensor element count overflow");                             \
+        }                                                                             \
+        storage = malloc(sizeof *storage);                                            \
+        if (storage == NULL) {                                                        \
+            faber_trap("out of memory");                                              \
+        }                                                                             \
+        storage->references = 1;                                                      \
+        storage->rank = (size_t)rank;                                                 \
+        storage->length = count;                                                      \
+        storage->data_length = (size_t)data_length;                                   \
+        storage->shape = shape_bytes == 0 ? NULL : malloc(shape_bytes);               \
+        storage->data = NULL;                                                         \
+        if (shape_bytes != 0 && storage->shape == NULL) {                             \
+            free(storage);                                                            \
+            faber_trap("out of memory");                                              \
+        }                                                                             \
+        if (shape_bytes != 0) {                                                       \
+            memcpy(storage->shape, shape, shape_bytes);                               \
+        }                                                                             \
+        data_bytes = (size_t)data_length * sizeof(ELEM);                              \
+        if (data_bytes != 0) {                                                        \
+            if (zero_fill) {                                                          \
+                storage->data = calloc(data_bytes, 1);                                \
+            } else {                                                                  \
+                storage->data = malloc(data_bytes);                                   \
+            }                                                                         \
+            if (storage->data == NULL) {                                              \
+                free(storage->shape);                                                \
+                free(storage);                                                       \
+                faber_trap("out of memory");                                          \
+            }                                                                         \
+            if (!zero_fill) {                                                         \
+                memcpy(storage->data, data, data_bytes);                              \
+            }                                                                         \
+        }                                                                             \
+        return storage;                                                               \
+    }                                                                                 \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_empty_shape(         \
+        int64_t rank, const int64_t *shape) {                                         \
+        faber_tensor_##NAME result;                                                   \
+        result.storage = faber_tensor_##NAME##_storage_new(                           \
+            0, NULL, rank, shape, true);                                              \
+        return result;                                                                \
+    }                                                                                 \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_filled_shape(        \
+        int64_t rank, const int64_t *shape, ELEM value) {                            \
+        size_t count = faber_tensor_##NAME##_shape_count(rank, shape);                \
+        size_t index;                                                                 \
+        ELEM *data = NULL;                                                            \
+        faber_tensor_##NAME result;                                                   \
+        if (count > SIZE_MAX / sizeof(ELEM)) {                                       \
+            faber_trap("tensor element count overflow");                             \
+        }                                                                             \
+        if (count != 0) {                                                             \
+            data = malloc(count * sizeof(ELEM));                                     \
+            if (data == NULL) {                                                       \
+                faber_trap("out of memory");                                          \
+            }                                                                         \
+            for (index = 0; index < count; index++) {                                \
+                data[index] = value;                                                  \
+            }                                                                         \
+        }                                                                             \
+        result.storage = faber_tensor_##NAME##_storage_new(                           \
+            (int64_t)count, data, rank, shape, false);                                \
+        free(data);                                                                   \
+        return result;                                                                \
+    }                                                                                 \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_empty(void) {        \
+        return faber_tensor_##NAME##_empty_shape(0, NULL);                            \
+    }                                                                                 \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_from(                \
+        int64_t data_length, const ELEM *data, int64_t rank, const int64_t *shape) {   \
+        faber_tensor_##NAME result;                                                   \
+        result.storage = faber_tensor_##NAME##_storage_new(                           \
+            data_length, data, rank, shape, false);                                   \
+        return result;                                                                \
+    }                                                                                 \
+    FABER_TENSOR_INLINE int64_t faber_tensor_##NAME##_length(                         \
+        faber_tensor_##NAME tensor) {                                                 \
+        return tensor.storage == NULL ? 0 : (int64_t)tensor.storage->length;           \
+    }                                                                                 \
+    FABER_TENSOR_INLINE int64_t faber_tensor_##NAME##_rank(                           \
+        faber_tensor_##NAME tensor) {                                                 \
+        return tensor.storage == NULL ? 0 : (int64_t)tensor.storage->rank;             \
+    }                                                                                 \
+    FABER_TENSOR_INLINE const int64_t *faber_tensor_##NAME##_shape(                   \
+        faber_tensor_##NAME tensor) {                                                 \
+        return tensor.storage == NULL ? NULL : tensor.storage->shape;                  \
+    }                                                                                 \
+    FABER_TENSOR_INLINE const ELEM *faber_tensor_##NAME##_data(                       \
+        faber_tensor_##NAME tensor) {                                                 \
+        return tensor.storage == NULL ? NULL : tensor.storage->data;                  \
+    }                                                                                 \
+    FABER_TENSOR_INLINE bool faber_tensor_##NAME##_offset(                            \
+        faber_tensor_##NAME tensor, int64_t rank, const int64_t *indices,              \
+        size_t *result) {                                                             \
+        size_t offset = 0;                                                            \
+        int64_t axis;                                                                 \
+        if (tensor.storage == NULL || rank < 0 ||                                    \
+            (size_t)rank != tensor.storage->rank ||                                   \
+            (rank > 0 && indices == NULL)) {                                         \
+            return false;                                                             \
+        }                                                                             \
+        for (axis = 0; axis < rank; axis++) {                                         \
+            int64_t dimension = tensor.storage->shape[axis];                         \
+            if (indices[axis] < 0 || indices[axis] >= dimension) {                    \
+                return false;                                                         \
+            }                                                                         \
+            offset = offset * (size_t)dimension + (size_t)indices[axis];              \
+        }                                                                             \
+        *result = offset;                                                             \
+        return true;                                                                  \
+    }                                                                                 \
+    FABER_TENSOR_INLINE ELEM faber_tensor_##NAME##_at(                                \
+        faber_tensor_##NAME tensor, int64_t rank, const int64_t *indices) {            \
+        size_t offset;                                                                \
+        if (!faber_tensor_##NAME##_offset(tensor, rank, indices, &offset) ||          \
+            offset >= tensor.storage->data_length) {                                  \
+            faber_trap("tensor accipe invalid index");                               \
+        }                                                                             \
+        return tensor.storage->data[offset];                                          \
+    }                                                                                 \
+    FABER_TENSOR_INLINE void faber_tensor_##NAME##_set(                              \
+        faber_tensor_##NAME tensor, int64_t rank, const int64_t *indices, ELEM value) {\
+        size_t offset;                                                                \
+        if (!faber_tensor_##NAME##_offset(tensor, rank, indices, &offset) ||          \
+            offset >= tensor.storage->data_length) {                                  \
+            faber_trap("tensor ponde invalid index");                                \
+        }                                                                             \
+        tensor.storage->data[offset] = value;                                         \
+    }                                                                                 \
+    FABER_TENSOR_INLINE ELEM faber_tensor_##NAME##_flat_at(                          \
+        faber_tensor_##NAME tensor, int64_t index) {                                 \
+        if (tensor.storage == NULL || index < 0 ||                                   \
+            (uint64_t)index >= (uint64_t)tensor.storage->data_length) {               \
+            faber_trap("tensor accipe invalid index");                               \
+        }                                                                             \
+        return tensor.storage->data[index];                                           \
+    }                                                                                 \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_retain(              \
+        faber_tensor_##NAME tensor) {                                                 \
+        if (tensor.storage != NULL) {                                                \
+            if (tensor.storage->references == SIZE_MAX) {                            \
+                faber_trap("tensor reference count overflow");                       \
+            }                                                                         \
+            tensor.storage->references++;                                            \
+        }                                                                             \
+        return tensor;                                                                \
+    }                                                                                 \
+    FABER_TENSOR_INLINE void faber_tensor_##NAME##_release(                           \
+        faber_tensor_##NAME *tensor) {                                                \
+        if (tensor != NULL && tensor->storage != NULL) {                             \
+            faber_tensor_##NAME##_storage *storage = tensor->storage;                 \
+            tensor->storage = NULL;                                                  \
+            if (--storage->references == 0) {                                        \
+                free(storage->data);                                                  \
+                free(storage->shape);                                                 \
+                free(storage);                                                       \
+            }                                                                         \
+        }                                                                             \
+    }
+
+/* Float tensor arithmetic, instantiated per float family after FABER_TENSOR.
+ * Every operation returns a fresh tensor; the operands are untouched unless
+ * `release` names a temporary the caller will never read again (bit 0 the
+ * left operand, bit 1 the right), which the operation then frees. Element
+ * math is plain IEEE: no per-element trap, an overflow is infinity. Shapes
+ * must match exactly (the sum, difference and Hadamard forms) or be 2-D with
+ * a shared inner extent (the matrix product); a mismatch traps. */
+#define FABER_TENSOR_RELEASE(NAME, LEFT, RIGHT, RELEASE)                              \
+    do {                                                                              \
+        if (((RELEASE) & 1u) != 0) {                                                  \
+            faber_tensor_##NAME##_release(&(LEFT));                                   \
+        }                                                                             \
+        if (((RELEASE) & 2u) != 0) {                                                  \
+            faber_tensor_##NAME##_release(&(RIGHT));                                  \
+        }                                                                             \
+    } while (0)
+
+#define FABER_TENSOR_ZIP(NAME, ELEM, OP, EXPR)                                        \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_##OP(               \
+        faber_tensor_##NAME left, faber_tensor_##NAME right, unsigned release) {      \
+        faber_tensor_##NAME result;                                                   \
+        size_t at;                                                                    \
+        if (left.storage->rank != right.storage->rank ||                              \
+            (left.storage->rank != 0 &&                                               \
+             memcmp(left.storage->shape, right.storage->shape,                        \
+                    left.storage->rank * sizeof(int64_t)) != 0)) {                    \
+            faber_trap("tensor operands have different shapes");                      \
+        }                                                                             \
+        result = faber_tensor_##NAME##_empty_shape(                                   \
+            (int64_t)left.storage->rank, left.storage->shape);                        \
+        for (at = 0; at < left.storage->length; at++) {                               \
+            ELEM a = left.storage->data[at];                                          \
+            ELEM b = right.storage->data[at];                                         \
+            result.storage->data[at] = (EXPR);                                        \
+        }                                                                             \
+        FABER_TENSOR_RELEASE(NAME, left, right, release);                             \
+        return result;                                                                \
+    }
+
+#define FABER_TENSOR_LIFT(NAME, ELEM, OP, EXPR)                                       \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_lift_##OP(          \
+        faber_tensor_##NAME tensor, ELEM scalar, unsigned release) {                  \
+        faber_tensor_##NAME result = faber_tensor_##NAME##_empty_shape(               \
+            (int64_t)tensor.storage->rank, tensor.storage->shape);                    \
+        size_t at;                                                                    \
+        for (at = 0; at < tensor.storage->length; at++) {                             \
+            ELEM a = tensor.storage->data[at];                                        \
+            ELEM b = scalar;                                                          \
+            result.storage->data[at] = (EXPR);                                        \
+        }                                                                             \
+        if ((release & 1u) != 0) {                                                    \
+            faber_tensor_##NAME##_release(&tensor);                                   \
+        }                                                                             \
+        return result;                                                                \
+    }
+
+#define FABER_TENSOR_ARITH(NAME, ELEM)                                                \
+    FABER_TENSOR_ZIP(NAME, ELEM, add, a + b)                                          \
+    FABER_TENSOR_ZIP(NAME, ELEM, sub, a - b)                                          \
+    FABER_TENSOR_ZIP(NAME, ELEM, mul, a * b)                                          \
+    FABER_TENSOR_ZIP(NAME, ELEM, div, a / b)                                          \
+    FABER_TENSOR_LIFT(NAME, ELEM, add, a + b)                                         \
+    FABER_TENSOR_LIFT(NAME, ELEM, sub, a - b)                                         \
+    FABER_TENSOR_LIFT(NAME, ELEM, rsub, b - a)                                        \
+    FABER_TENSOR_LIFT(NAME, ELEM, mul, a * b)                                         \
+    FABER_TENSOR_LIFT(NAME, ELEM, div, a / b)                                         \
+    FABER_TENSOR_LIFT(NAME, ELEM, rdiv, b / a)                                        \
+    /* Bounded output-column tiles keep row reads contiguous; dots accumulate in \
+     * f64 and round once to ELEM. */ \
+    FABER_TENSOR_INLINE faber_tensor_##NAME faber_tensor_##NAME##_matmul( \
+        faber_tensor_##NAME left, faber_tensor_##NAME right, unsigned release) { \
+        faber_tensor_##NAME result; \
+        int64_t shape[2]; \
+        size_t rows, inner, columns, i, j, k, start, width; \
+        if (left.storage->rank != 2 || right.storage->rank != 2 || \
+            left.storage->shape[1] != right.storage->shape[0]) { \
+            faber_trap("tensor matrix product shapes do not agree"); \
+        } \
+        rows = (size_t)left.storage->shape[0]; \
+        inner = (size_t)left.storage->shape[1]; \
+        columns = (size_t)right.storage->shape[1]; \
+        shape[0] = left.storage->shape[0]; \
+        shape[1] = right.storage->shape[1]; \
+        result = faber_tensor_##NAME##_empty_shape(2, shape); \
+        for (i = 0; i < rows; i++) { \
+            ELEM *out = result.storage->data + i * columns; \
+            for (start = 0; start < columns;) { \
+                double accum[32] = {0.0}; \
+                width = columns - start; \
+                if (width > 32) { \
+                    width = 32; \
+                } \
+                for (k = 0; k < inner; k++) { \
+                    ELEM a = left.storage->data[i * inner + k]; \
+                    const ELEM *row = right.storage->data + k * columns + start; \
+                    for (j = 0; j < width; j++) { \
+                        accum[j] += (double)a * (double)row[j]; \
+                    } \
+                } \
+                for (j = 0; j < width; j++) { \
+                    out[start + j] = (ELEM)accum[j]; \
+                } \
+                start += width; \
+            } \
+        } \
+        FABER_TENSOR_RELEASE(NAME, left, right, release); \
+        return result; \
+    }
+
+/* The exact sum of every element, rounded once, as the list sum does. */
+#define FABER_TENSOR_SUM(NAME)                                                        \
+    FABER_TENSOR_INLINE double faber_tensor_##NAME##_sum(                             \
+        faber_tensor_##NAME tensor, unsigned release) {                               \
+        faber_f64_sum sum = {0};                                                      \
+        size_t at;                                                                    \
+        for (at = 0; at < tensor.storage->length; at++) {                             \
+            faber_f64_sum_add(&sum, (double)tensor.storage->data[at]);                \
+        }                                                                             \
+        if ((release & 1u) != 0) {                                                    \
+            faber_tensor_##NAME##_release(&tensor);                                   \
+        }                                                                             \
+        return faber_f64_sum_total(&sum);                                             \
+    }

@@ -116,14 +116,19 @@ fn fault_codes_every_iofault_variant_has_a_code() {
 #[test]
 fn c_runtime_carries_every_registered_fault_code() {
     let header = include_str!("../../../runtime/c/faber.h");
+    let faults = include_str!("../../../runtime/c/faber_faults.inc");
+    assert!(
+        header.contains("#include \"faber_faults.inc\""),
+        "runtime/c/faber.h does not include the fault-code table"
+    );
     for entry in FAULT_CODES {
         let row = format!(
             "{{\"{}\", \"{}\", \"{}\"}}",
             entry.family, entry.variant, entry.code
         );
         assert!(
-            header.contains(&row),
-            "runtime/c/faber.h lacks the registry row {row}"
+            faults.contains(&row),
+            "runtime/c/faber_faults.inc lacks the registry row {row}"
         );
     }
 }
