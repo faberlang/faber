@@ -58,8 +58,9 @@ fons/nanus-go/nanus-go
 # the workspace keeps all hand-written Rust under crates/ or stdlib/.
 /*.rs
 
-# Claude Code local artifacts
-.claude/
+# Claude Code: local state stays out of git; the shared skills (links to skills/) are tracked.
+.claude/*
+!.claude/skills/
 
 # Project-local Vivi mailspace (agent bus; do not commit)
 .vivi/
