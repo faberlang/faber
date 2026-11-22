@@ -56,12 +56,17 @@ These holes occupy different slots and never substitute for each other.
   `_ /pattern/`, and `_` remains the catch-all match pattern in `case _`.
 - `?` is the name hole: it occupies a positional name slot and binds nothing.
   Examples are `let int ? ← expr`, a parameter `fn f(int ?) { … }`, an array
-  pattern `let [first, ?] ← pair`, and a loop binder `for from xs ? { … }`.
+  pattern `let [first, ?] ← pair`, a variant payload binder `case Rect let ?, h { … }`, and a
+  loop binder `for from xs ? { … }`.
   It cannot be read, may repeat in one scope, and raises no unused-name warning.
 - In particular, `let _ x ← expr` infers `x`'s type; it does not discard the
   name. Conversely, `let int ? ← expr` discards the value but does not infer
-  its type. `_` is retired as a loop binder and as an array-pattern element;
-  use `?` in those name slots. `let` may be omitted from every `for` head; the
+  its type. `_` is retired as a loop binder, as a lone typed binding (`let int _ ← e`) and as an
+  array-pattern element (`PARSE001 underscore_name_refused` / `PARSE010 underscore_name_slot_retired`);
+  use `?` in those name slots. `mut ?`, `const ?` and `ref ?` are refused by name
+  (`PARSE010 name_hole_writable_refused`): `?` binds nothing, so there is nothing to write. The
+  retired type suffix `T?` is `nullable_type_suffix_retired` (write `T ∪ none`); `int ?` with a
+  space in a name slot is the name hole, not that suffix. `let` may be omitted from every `for` head; the
   entire binder series may also be omitted to discard all loop values, as in
   `for from xs { … }`. A written binder series covers the complete head.
 

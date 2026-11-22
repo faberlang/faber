@@ -348,7 +348,10 @@ impl Parser {
                 _ => None,
             })
         {
-            return Err(Self::expected_issue_error("expected_identifier", span));
+            return Err(Self::name_hole_writable_error(
+                span,
+                &self.keyword_surface("varia"),
+            ));
         }
 
         for clause in &clauses {

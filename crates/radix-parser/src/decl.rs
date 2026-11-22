@@ -498,11 +498,11 @@ impl Parser {
         keyword: String,
         allow_compile_time: bool,
     ) -> Result<StmtKind, ParseError> {
-        let (mut ty, binding) = self.parse_typed_binding(keyword)?;
+        let (mut ty, binding) = self.parse_typed_binding(keyword.clone())?;
         if (mutability == AstMutability::Mutable || allow_compile_time)
             && let BindingPattern::NameHole(span) = &binding
         {
-            return Err(Self::expected_issue_error("expected_identifier", *span));
+            return Err(Self::name_hole_writable_error(*span, &keyword));
         }
 
         let mut compile_time = false;
@@ -1121,11 +1121,14 @@ impl Parser {
 
     /// Parse a declaration or loop binding target at the current token.
     ///
-    /// Returns a lone contextual binding name, `_` wildcard, array pattern, or object pattern;
+    /// Returns a lone contextual binding name, `?` name hole, array pattern, or object pattern;
     /// an empty array/object is preserved as an empty pattern. Array elements may nest arrays,
     /// while object fields retain optional aliases. A rest name, when present, is final and has
-    /// no following comma. This is distinct from the match-pattern grammar in `pattern.rs`.
-    /// Only the lone-name path calls `note_value_binding` for legacy-null disambiguation.
+    /// no following comma. `_` is refused as a lone binding or an array-pattern element: it
+    /// fills a type slot, never a name slot (operator ruling 2026-11-02); `?` takes its place.
+    /// This is distinct from the match-pattern grammar in `pattern.rs`, where `case _` stays
+    /// the catch-all. Only the lone-name path calls `note_value_binding`
+    /// for legacy-null disambiguation.
     ///
     /// # Errors
     ///
@@ -1148,7 +1151,7 @@ impl Parser {
         if let TokenKind::Underscore(_) = self.peek().kind {
             let span = self.peek().span;
             self.advance();
-            return Ok(BindingPattern::Wildcard(span));
+            return Err(Self::underscore_name_slot_error(span));
         }
 
         let ident = self.parse_contextual_ident(KeywordOwner::BindingTarget)?;
@@ -1181,7 +1184,7 @@ impl Parser {
             } else if let TokenKind::Underscore(_) = self.peek().kind {
                 let span = self.peek().span;
                 self.advance();
-                BindingPattern::Wildcard(span)
+                return Err(Self::underscore_name_slot_error(span));
             } else if let TokenKind::LBracket = self.peek().kind {
                 // A nested pattern nests one `array_binding_pattern` level and
                 // never re-enters the expression grammar, so the depth budget is
@@ -1250,6 +1253,22 @@ impl Parser {
             is_rest: rest,
             span,
         })
+    }
+
+    /// `PARSE010 name_hole_writable_refused`: `?` binds nothing, so a writable
+    /// (`mut`) or compile-time (`const`) binding has nothing to write or fold.
+    pub(super) fn name_hole_writable_error(span: Span, keyword: &str) -> ParseError {
+        ParseError::structured(ParseErrorKind::DeclarationInvalid, span)
+            .with_arg("issue", "name_hole_writable_refused")
+            .with_arg("keyword", keyword)
+    }
+
+    /// `PARSE010 underscore_name_slot_retired`: `_` is the type hole and never
+    /// stands in for a name (operator ruling 2026-11-02). A positional name
+    /// slot that binds nothing takes `?` instead.
+    fn underscore_name_slot_error(span: Span) -> ParseError {
+        ParseError::structured(ParseErrorKind::DeclarationInvalid, span)
+            .with_arg("issue", "underscore_name_slot_retired")
     }
 
     /// Diagnose a comma after a rest element: the rest element is always last,

@@ -100,7 +100,7 @@ fn array_rest_binds_the_tail() {
 #[test]
 fn rest_after_holes_skips_every_authored_position() {
     let unit = test_support::analyze_ok_la(
-        "incipit {\n    sit _ xs ← [1, 2, 3, 4]\n    sit [_, b, ceteri r] ← xs\n    nota b\n    nota r\n}\n",
+        "incipit {\n    sit _ xs ← [1, 2, 3, 4]\n    sit [?, b, ceteri r] ← xs\n    nota b\n    nota r\n}\n",
     );
     let locals = entry_locals(&unit);
     let r = local(&unit, &locals, "r");

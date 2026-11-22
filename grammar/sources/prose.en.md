@@ -204,13 +204,14 @@ use a top-level function.
 2026-11-02). Neither is a substitute for the other. `_` remains the type hole
 in `let _ x ← e`, `_ { … }`, `tf32[_]`, `ascii<_>`, and `_ /regex/`; in a
 `case _` pattern it remains the match-anything wildcard. `?` is accepted in every positional name slot: a `let` binding, a function or
-closure parameter, an array-pattern element, or a loop binder. A name hole binds nothing, cannot be read, may
+closure parameter, an array-pattern element, a variant-payload binder, or a loop binder. A name hole binds nothing, cannot be read, may
 repeat in one scope, and raises no unused-binding warning. The explicit
 mutability/access/constant forms do not turn `?` into a name: `mut ?`, `ref ?`,
 and `const ?` are refused by name. A `let` marker may be omitted from any
 `for` head; a mutable (`mut`) loop binder still spells its modifier. The old
-`let _` loop binder and `_` array-pattern element are retired: omit a discarded
-loop binder, and write `[?, medius, ?]` for discarded array elements.
+`let _` loop binder, the lone `let int _ ← e` binding and the `_` array-pattern
+element are retired: omit a discarded loop binder, write `let int ? ← e`, and
+write `[?, medius, ?]` for discarded array elements.
 
 ### Variables
 

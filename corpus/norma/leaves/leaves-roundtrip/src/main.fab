@@ -6,13 +6,13 @@ locale = "en"
 # Go; Go leaf tests pin OS bytes, UUID shape, process faults and exit status.
 
 main {
-    let void _ ← call 'tempus:dormiet' (0) ↦ void
+    let void ? ← call 'tempus:dormiet' (0) ↦ void
     let int before ← call 'tempus:monotonicum' ↦ int
     let int after ← call 'tempus:monotonicum' ↦ int
     assert after ≥ before
-    let void _ ← call 'aleator:semina' (7) ↦ void
+    let void ? ← call 'aleator:semina' (7) ↦ void
     let int first ← call 'aleator:sortire' ([1, 9]) ↦ int
-    let void _ ← call 'aleator:semina' (7) ↦ void
+    let void ? ← call 'aleator:semina' (7) ↦ void
     let int second ← call 'aleator:sortire' ([1, 9]) ↦ int
     assert first ≡ second
     let string id ← call 'aleator:uuid' ↦ string

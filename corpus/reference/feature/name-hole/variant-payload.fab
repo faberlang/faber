@@ -1,0 +1,60 @@
++++ toml
+term = "name-hole"
+kind = "feature"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "discretio_decl", "variant", "variant_fields", "type_annotation", "owned_type", "base_type", "qualified_type", "discerne_stmt", "discriminants", "casu_variant_clause", "patterns", "pattern", "pattern_binding", "sit_decl", "name_slot", "finge_expr", "field_list", "field_init", "field_key", "cast_expr", "incipit_stmt", "expression", "multiplicative_expr", "literal", "nota_stmt"]
+category = "binding"
+canonical = false
+summary = "A variant payload binder list takes ? in any position: the slot matches, binds nothing, may repeat, and cannot be read."
+syntax = "case V let a, ? { … } | case V let ?, ? { … }"
+related = ["let", "discerne", "casu"]
+locale = "en"
+
++++ faber
+# A variant case binder list is positional, so `?` fills any slot of it.
+
+union Shape {
+    Circle {
+        int r
+    },
+    Rect {
+        int w
+        int h
+    }
+}
+
+main {
+    let Shape a ← variant Rect { w = 3, h = 4 } ∷ Shape
+    let Shape b ← variant Circle { r = 5 } ∷ Shape
+
+    match a {
+        case Circle let ? {
+            print 0
+        }
+        case Rect let ?, h {
+            print h
+        }
+    }
+
+    match a {
+        case Circle let r {
+            print r
+        }
+        case Rect let w, ? {
+            print w
+        }
+    }
+
+    match b {
+        case Circle let ? {
+            print "circle"
+        }
+        case Rect let ?, ? {
+            print "rect"
+        }
+    }
+}
+
++++ text stdout
+4
+3
+circle

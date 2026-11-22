@@ -1,0 +1,21 @@
++++ toml
+term = "name-hole"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "binding_decl", "varia_decl", "name_slot", "type_annotation", "owned_type", "base_type", "expression", "assignment", "primary", "literal"]
+category = "binding"
+canonical = false
+summary = "`?` binds nothing, so a `mut` binding of it is refused: there is nothing to write."
+syntax = "mut int ? ← 3 — rejected; write let int ? ← 3"
+related = ["let", "mut"]
+locale = "en"
+diagnostics = ["PARSE010:name_hole_writable_refused"]
+
+[case.expect]
+check_only = true
+
++++ faber
+# A name hole has no name to write, fix at compile time, or reference.
+
+main {
+    mut int ? ← 3
+}

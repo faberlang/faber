@@ -1286,7 +1286,7 @@ fn resolve_pattern(
             // optional value binding enters the arm scope; the type name and
             // its width/shape arguments are not locals and therefore must not
             // be shadowed into one.
-            resolve_pattern_bind(resolver, bind.as_ref(), errors);
+            resolve_pattern_bind(resolver, interner, bind.as_ref(), errors);
         }
         Pattern::Ident(ident, bind) => {
             // A bare arm name is a member of the matched set, never a
@@ -1319,7 +1319,7 @@ fn resolve_pattern(
                     }
                 }
             }
-            resolve_pattern_bind(resolver, bind.as_ref(), errors);
+            resolve_pattern_bind(resolver, interner, bind.as_ref(), errors);
         }
         Pattern::Or(alternatives) => {
             let Some((first, rest)) = alternatives.split_first() else {
@@ -1385,7 +1385,7 @@ fn resolve_pattern(
                 [last] => resolve_variant_ident(resolver, last, errors),
                 [] => {}
             }
-            resolve_pattern_bind(resolver, path.bind.as_ref(), errors);
+            resolve_pattern_bind(resolver, interner, path.bind.as_ref(), errors);
         }
     }
 }
@@ -1472,6 +1472,7 @@ fn report_non_variant_suffix(
 /// when present. Payload field existence and shape are not checked here.
 fn resolve_pattern_bind(
     resolver: &mut Resolver,
+    interner: &Interner,
     bind: Option<&PatternBind>,
     errors: &mut Vec<SemanticError>,
 ) {
@@ -1493,6 +1494,10 @@ fn resolve_pattern_bind(
             } => {
                 for binding in bindings {
                     let name = binding.alias.as_ref().unwrap_or(&binding.name);
+                    // A `?` payload slot binds nothing and may repeat.
+                    if interner.resolve(name.name) == "?" {
+                        continue;
+                    }
                     define_symbol(
                         resolver,
                         name.name,

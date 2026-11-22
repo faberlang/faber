@@ -218,6 +218,10 @@ fn refuses_underscore_binder_in_itera_head() {
         ParseExpectation::Args(&[("issue", "underscore_name_refused")]),
     );
     assert_en_issue("for range 0‥3 let _ { }", "underscore_name_refused");
+    assert_en_issue(
+        "for from xs and ys let x and _ { }",
+        "underscore_name_refused",
+    );
 }
 
 #[test]

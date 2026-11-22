@@ -22,7 +22,7 @@ main {
     mut bool caught ← false
 
     do {
-        let string _ ← exit_faulted()
+        let string ? ← exit_faulted()
     }
     catch err {
         caught ← true

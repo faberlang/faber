@@ -1,10 +1,12 @@
-//! Parser tests for `_` in name slots: it is the type hole and the pattern
-//! wildcard, never a binding name.
+//! Parser tests for `_` in name slots: it is the type hole and the match
+//! catch-all, never a binding name.
 //!
 //! Contract: every ordinary name slot (`PARSE` `underscore_name_refused`)
 //! refuses a lone `_` — loop binders, parameters, declaration names, `catch`
-//! bindings, and rest bindings. The type hole `let _ x ← e`, the wildcard
-//! local `let int _ ← e`, and `_` inside array patterns keep parsing. Tests
+//! bindings, and rest bindings. The type hole `let _ x ← e` keeps parsing;
+//! `_` as a lone local binding or an array-pattern element is refused
+//! (`underscore_name_slot_retired`) and `?` takes its place (operator ruling
+//! 2026-11-02). Tests
 //! identify diagnostics by issue and args, never by message text.
 
 use crate::test_support::{ParseExpectation, assert_parse_error_matches_la, parse_ok_la};
@@ -113,15 +115,23 @@ fn underscore_is_refused_in_a_rest_binding() {
 }
 
 #[test]
-fn typed_wildcard_local_still_parses() {
-    let result = crate::test_support::parse_program_la("sit numerus _ ← 3");
+fn underscore_is_refused_as_a_typed_local_name() {
+    assert_parse_error_matches_la(
+        "sit numerus _ ← 3",
+        ParseExpectation::Issue("underscore_name_slot_retired"),
+    );
+}
+
+#[test]
+fn name_hole_is_the_typed_local_discard() {
+    let result = crate::test_support::parse_program_la("sit numerus ? ← 3");
     assert!(result.success(), "{:?}", result.errors);
     let StmtKind::Var(decl) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected a local");
     };
     assert!(
-        matches!(decl.binding, BindingPattern::Wildcard(_)),
-        "a lone _ in a local binding is a wildcard, got {:?}",
+        matches!(decl.binding, BindingPattern::NameHole(_)),
+        "a lone ? in a local binding is a name hole, got {:?}",
         decl.binding
     );
 }
@@ -147,8 +157,16 @@ fn type_hole_local_still_parses() {
 }
 
 #[test]
-fn pattern_wildcards_still_parse() {
-    let result = crate::test_support::parse_program_la("sit [a, _] ← [1, 2]");
+fn underscore_is_refused_as_an_array_pattern_element() {
+    assert_parse_error_matches_la(
+        "sit [a, _] ← [1, 2]",
+        ParseExpectation::Issue("underscore_name_slot_retired"),
+    );
+}
+
+#[test]
+fn name_hole_is_the_array_pattern_discard() {
+    let result = crate::test_support::parse_program_la("sit [a, ?] ← [1, 2]");
     assert!(result.success(), "{:?}", result.errors);
     let StmtKind::Var(decl) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected a local");
@@ -157,8 +175,8 @@ fn pattern_wildcards_still_parse() {
         panic!("expected an array pattern, got {:?}", decl.binding);
     };
     assert!(
-        matches!(elements[1], BindingPattern::Wildcard(_)),
-        "the inner _ stays a pattern wildcard, got {:?}",
+        matches!(elements[1], BindingPattern::NameHole(_)),
+        "the inner ? is a name hole, got {:?}",
         elements[1]
     );
 }

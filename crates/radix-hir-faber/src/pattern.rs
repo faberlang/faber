@@ -197,6 +197,11 @@ impl super::FaberCodegen<'_> {
             if idx > 0 {
                 writer.write(", ");
             }
+            if matches!(pattern, HirPattern::Wildcard) {
+                // A payload slot that binds nothing is the name hole, never `_`.
+                writer.write("?");
+                continue;
+            }
             self.write_pattern(pattern, names, surface, writer);
         }
     }

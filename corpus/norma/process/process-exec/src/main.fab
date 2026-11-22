@@ -10,8 +10,8 @@ main {
     assert output ≡ "proof-ok"
     let string second ← call 'processus:exsequetur' ("printf proof-ok") ↦ string
     assert second ≡ "proof-ok"
-    let void _ ← call 'processus:captura' (["sh", "-c", "printf out; echo err-bytes 1>&2; exit 7"]) ↦ void
-    let void _ ← call 'processus:captura' (["printf", "proof-ok"]) ↦ void
+    let void ? ← call 'processus:captura' (["sh", "-c", "printf out; echo err-bytes 1>&2; exit 7"]) ↦ void
+    let void ? ← call 'processus:captura' (["printf", "proof-ok"]) ↦ void
     print "process-exec-ok"
 }
 

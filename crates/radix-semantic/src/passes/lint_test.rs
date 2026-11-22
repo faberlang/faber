@@ -79,6 +79,25 @@ fn positional_name_holes_are_not_bindings_or_unused_warnings() {
 }
 
 #[test]
+fn variant_payload_name_holes_bind_nothing_and_may_repeat() {
+    let result = analyze_source_la(
+        "discretio Forma {\nRectum {\nnumerus w\nnumerus h\n},\nPunctum\n}\nfunctio main() → vacuum {\nsit Forma f ← finge Rectum { w = 3, h = 4 } ∷ Forma\ndiscerne f {\ncasu Rectum sit ?, h { nota h }\ncasu Punctum { tacet }\n}\ndiscerne f {\ncasu Rectum sit ?, ? { tacet }\ncasu Punctum { tacet }\n}\n}\n",
+    );
+    assert!(
+        result.success(),
+        "payload name holes should analyze: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        result.diagnostics.iter().all(|diagnostic| {
+            !(diagnostic.kind == SemanticErrorKind::Warning(WarningKind::UnusedVariable))
+        }),
+        "payload name holes must not warn as unused: {:?}",
+        result.diagnostics
+    );
+}
+
+#[test]
 fn warns_on_unused_local() {
     let program = HirModule {
         items: Vec::new(),

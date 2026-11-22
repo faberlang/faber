@@ -184,13 +184,13 @@ functio loopum(lista<lista<numerus>> rows) → vacuum {
             "array underscore",
             r"
 functio bind(lista<numerus> row) → vacuum {
-    sit [_, value] ← row
+    sit [?, value] ← row
     tacet
 }
 ",
             r"
 functio loopum(lista<lista<numerus>> rows) → vacuum {
-    itera ex rows sit [_, value] {
+    itera ex rows sit [?, value] {
         tacet
     }
 }

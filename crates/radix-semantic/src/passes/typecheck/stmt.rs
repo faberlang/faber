@@ -855,7 +855,7 @@ impl TypeChecker<'_> {
         }
     }
 
-    /// Check an await-spelled discard binding (`figendum T _ ← future`).
+    /// Check an await-spelled discard binding (`figendum T ? ← future`).
     ///
     /// The declaration keeps no local, so its initializer is an expression
     /// statement. Check the future as an ordinary expression, take its success

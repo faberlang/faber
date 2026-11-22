@@ -7,7 +7,7 @@ locale = "en"
 import from "norma:console"
 
 async_main {
-    await_const void _ ← console.write_bytes_async(|62 79 74 65 73 2d 61 73 79 6e 63 0a|)
+    await_const void ? ← console.write_bytes_async(|62 79 74 65 73 2d 61 73 79 6e 63 0a|)
     console.write_line("stdio-bytes-async-ok")
 }
 

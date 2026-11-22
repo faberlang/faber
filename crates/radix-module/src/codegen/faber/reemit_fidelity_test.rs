@@ -1258,12 +1258,12 @@ fn authored_match_wildcard_arm_stays_case() {
 
 #[test]
 fn discard_binding_round_trips() {
-    // la fixture: `sit T _ ← expr` is a discard binding, not a bare effect
+    // la fixture: `sit T ? ← expr` is a discard binding, not a bare effect
     // call; the arrow count must survive (gradus generation.fab elision).
-    let la = assert_idempotent("functio vacua() → numerus {\n    sit numerus _ ← 6 * 7\n    redde 1\n}\n");
-    assert!(la.contains("sit numerus _ ← 6 * 7"), "la discard binding must survive:\n{la}");
+    let la = assert_idempotent("functio vacua() → numerus {\n    sit numerus ? ← 6 * 7\n    redde 1\n}\n");
+    assert!(la.contains("sit numerus ? ← 6 * 7"), "la discard binding must survive:\n{la}");
 
-    // en fixture: `let T _ ← expr` keeps the authored declaration form.
+    // en fixture: `let T ? ← expr` keeps the authored declaration form.
     let pack_path = crate::locale::workspace_locale_pack_path("en");
     let pack = crate::locale::LocalePack::from_toml_path(&pack_path).expect("installed en pack loads");
     let session = Session::new(Config::default().with_latin_locale().with_locale_pack(pack));
@@ -1275,7 +1275,7 @@ fn discard_binding_round_trips() {
             .as_ref()
             .expect("emission locale pack"),
         "discard-en.fab",
-        "fn probe() → int {\n    let int _ ← 6 * 7\n    return 1\n}\n",
+        "fn probe() → int {\n    let int ? ← 6 * 7\n    return 1\n}\n",
     );
     assert!(
         result.success(),
@@ -1287,7 +1287,7 @@ fn discard_binding_round_trips() {
             .collect::<Vec<_>>()
     );
     let code = result.output.expect("emit").code;
-    assert!(code.contains("let int _ ← 6 * 7"), "en discard binding must survive:\n{code}");
+    assert!(code.contains("let int ? ← 6 * 7"), "en discard binding must survive:\n{code}");
 }
 
 #[test]
@@ -1341,9 +1341,9 @@ fn enum_enum_round_trips_discriminants() {
 
 #[test]
 fn array_destructuring_reemits_as_pattern() {
-    let source = "incipit {\n    sit _ xs ← [1, 2, 3, 4]\n    sit [a, _, ceteri r] ← xs\n    varia [c, d] ← [5, 6]\n    nota a\n    nota r\n    nota c + d\n}\n";
+    let source = "incipit {\n    sit _ xs ← [1, 2, 3, 4]\n    sit [a, ?, ceteri r] ← xs\n    varia [c, d] ← [5, 6]\n    nota a\n    nota r\n    nota c + d\n}\n";
     let emitted = assert_idempotent(source);
-    assert!(emitted.contains("sit [a, _, ceteri r] ← xs\n"), "{emitted}");
+    assert!(emitted.contains("sit [a, ?, ceteri r] ← xs\n"), "{emitted}");
     assert!(emitted.contains("varia [c, d] ← [5, 6]\n"), "{emitted}");
     assert!(!emitted.contains("__destructura"), "{emitted}");
 }

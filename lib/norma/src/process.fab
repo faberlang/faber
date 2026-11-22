@@ -213,6 +213,6 @@ fn argv() → list<string> {
 # Exit process with code (never returns)
 @ public
 fn exit_process(int code) → never {
-    let void _ ← call 'processus:exi' (code) ↦ void
+    let void ? ← call 'processus:exi' (code) ↦ void
     panic "process exit returned unexpectedly"
 }

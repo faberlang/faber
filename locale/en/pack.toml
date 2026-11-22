@@ -706,7 +706,7 @@ help = "give each element a distinct label, or drop the labels"
 
 [diagnostics.PARSE001.issues.underscore_name_refused]
 message = "`_` cannot name a binding"
-help = "write a name; `_` remains the type hole and the pattern wildcard"
+help = "write a name, or `?` for a slot that binds nothing (omit a loop binder to discard it); `_` remains the type hole and the match catch-all"
 
 [diagnostics.PARSE001.issues.implements_slot_requires_name]
 message = "an implements slot must name a contract; `_` is not a conformance declaration"
@@ -988,6 +988,14 @@ help = "add a type before `{name}` (`_` infers it); use `{sit}` or `{varia}` wit
 [diagnostics.PARSE010.issues.binder_fixum_retired]
 message = "a `{keyword}` binder was retired"
 help = "binders take `{sit}` (a fixed name) or `{varia}` (a writable name); `{fixum}` states a compile-time fact and goes with `=`"
+
+[diagnostics.PARSE010.issues.underscore_name_slot_retired]
+message = "`_` fills a type slot; this is a name slot"
+help = "write `?` to leave the name slot empty, or name the binding; `_` is the type hole (`let _ x ← e`)"
+
+[diagnostics.PARSE010.issues.name_hole_writable_refused]
+message = "`{keyword}` cannot bind `?`; `?` binds nothing"
+help = "`?` has no name to write or fix; drop `{keyword}`, or name the binding"
 
 [diagnostics.PARSE010.issues.ref_binder_refused]
 message = "`{keyword}` cannot introduce a binder"

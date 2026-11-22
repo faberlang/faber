@@ -11,7 +11,7 @@ import from "./error_conversio" let conversion
 
 test "declared arm carries the original source error" {
     do {
-        let string _ ← conversion.inspect_after()
+        let string ? ← conversion.inspect_after()
         assert false
     }
     catch err {

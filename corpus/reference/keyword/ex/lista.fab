@@ -31,7 +31,7 @@ locale = "en"
 # sit [a, b, c] ← lista
 # varia [x, y, z] ← lista
 # sit [caput, ceteri cauda] ← lista
-# sit [_, medius, _] ← lista
+# sit [?, medius, ?] ← lista
 #
 # GRAMMAR:
 #   destructStmt :← ('sit' | 'varia') '[' patternList ']' '←' expr
@@ -79,10 +79,10 @@ main {
     print caput
     print cauda
 
-    # --- Skip elements with underscore ---
+    # --- Skip elements with the name hole ? ---
 
     let _ triplex ← [10, 20, 30]
-    let [_, medius, _] ← triplex
+    let [?, medius, ?] ← triplex
     print medius
 
     # --- Nested listas ---

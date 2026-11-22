@@ -697,7 +697,7 @@ fn mutable_loop_pattern_locals_inherit_binding_mutability() {
     let looping = test_support::analyze_ok(
         r"
 functio loopum(lista<lista<numerus>> pairs) → vacuum {
-    itera ex pairs varia [_, head, ceteri tail] {
+    itera ex pairs varia [?, head, ceteri tail] {
         tacet
     }
 }

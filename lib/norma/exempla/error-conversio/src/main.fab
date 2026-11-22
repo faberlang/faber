@@ -3,7 +3,7 @@ import from "./error_conversio" let conversion
 # Executed package entry: the converted error reaches the destination union.
 main {
     do {
-        let string _ ← conversion.inspect_after()
+        let string ? ← conversion.inspect_after()
         assert false
     }
     catch err {

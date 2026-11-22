@@ -17,10 +17,12 @@
 # 2026-11-22: +6 each for the PARSE010 callable-posture order and hook-generator rows
 # and the PARSE020 entry-generator row (message + help each); en/la carry them,
 # translated packs defer the translation.
+# 2026-11-22: +2 each for the PARSE010 underscore_name_slot_retired and
+# name_hole_writable_refused rows (message + help); en/la carry them, translated packs budget the absent translation.
 [budget]
-ar = 755
-hi = 756
-"th-TH" = 756
-vi = 757
-"zh-Hans" = 762
-"zh-Hant" = 764
+ar = 759
+hi = 760
+"th-TH" = 760
+vi = 761
+"zh-Hans" = 766
+"zh-Hant" = 768

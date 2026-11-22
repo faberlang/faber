@@ -3339,7 +3339,7 @@ pub struct HirPresentation {
     pub axis_sugar: Vec<HirAxisSugar>,
 
     /// Initializer-expression ids of wildcard-bound declarations
-    /// (`sit T _ ← expr`), which lower to bare expression statements.
+    /// (`sit T ? ← expr`), which lower to bare expression statements.
     /// Emission restores the authored discard binding for exactly these.
     pub discard_binding_stmts: Vec<HirDiscardBinding>,
 
@@ -3739,7 +3739,7 @@ pub struct HirOrdoEnum {
     pub members: Vec<HirOrdoMember>,
 }
 
-/// Authored facts for one wildcard-bound declaration (`sit T _ ← expr`).
+/// Authored facts for one name-hole-bound declaration (`sit T ? ← expr`).
 ///
 /// Keyed by the initializer expression id; the lowered statement keeps no
 /// `HirLocal`, so these facts ride the presentation sidecar.

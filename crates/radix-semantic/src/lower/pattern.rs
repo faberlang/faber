@@ -246,9 +246,14 @@ fn lower_type_pattern(
                 lowerer.error("type_pattern_binding_arity");
             }
             let name = field.alias.as_ref().unwrap_or(&field.name);
-            let def_id = lowerer.next_def_id();
-            lowerer.bind_local(name.name, def_id);
-            Some((def_id, name.name))
+            if lowerer.interner.resolve(name.name) == "?" {
+                // A `?` slot tests the type and binds nothing.
+                None
+            } else {
+                let def_id = lowerer.next_def_id();
+                lowerer.bind_local(name.name, def_id);
+                Some((def_id, name.name))
+            }
         }
     };
     HirPattern::TypeTest {
@@ -511,7 +516,7 @@ fn lower_path_pattern(lowerer: &mut Lowerer, path: &PathPattern) -> HirPattern {
 
 /// Allocate fresh local bindings for a variant payload list.
 ///
-/// A plain field name binds directly and enters scope. An aliased field
+/// A `?` slot is a wildcard and binds nothing. A plain field name binds directly and enters scope. An aliased field
 /// (`label: alias`) lowers as an alias pattern around a binding for the field
 /// label; only the alias enters scope there, so the label itself is not
 /// addressable in the arm body.
@@ -522,7 +527,10 @@ fn lower_pattern_bindings(
     bindings
         .iter()
         .map(|binding| {
-            if let Some(alias) = &binding.alias {
+            if lowerer.interner.resolve(binding.name.name) == "?" {
+                // A `?` payload slot matches anything and binds nothing.
+                HirPattern::Wildcard
+            } else if let Some(alias) = &binding.alias {
                 let label_def = lowerer.next_def_id();
                 lower_alias_pattern(
                     lowerer,

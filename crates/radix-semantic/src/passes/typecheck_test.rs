@@ -72,15 +72,15 @@ fn failable_name_hole_initializer_still_requires_a_handler() {
 fn awaited_name_hole_checks_the_payload_against_its_annotation() {
     test_support::assert_accepts(
         "functio fetch() fiet → vacuum { }\n\
-         functio caller() fiet → vacuum { figendum vacuum _ ← fetch() }",
+         functio caller() fiet → vacuum { figendum vacuum ? ← fetch() }",
     );
     test_support::assert_accepts(
         "functio fetch() fiet → textus { redde \"data\" }\n\
-         functio caller() fiet → vacuum { figendum textus _ ← fetch() }",
+         functio caller() fiet → vacuum { figendum textus ? ← fetch() }",
     );
     test_support::assert_rejects_with_issue(
         "functio fetch() fiet → textus { redde \"data\" }\n\
-         functio caller() fiet → vacuum { figendum numerus _ ← fetch() }",
+         functio caller() fiet → vacuum { figendum numerus ? ← fetch() }",
         "initializer_annotation_mismatch",
     );
 }

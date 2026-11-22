@@ -1112,8 +1112,8 @@ impl Lowerer<'_> {
                     Some(expr) => self.lower_expr(expr),
                     None => error_expr(self, *span),
                 };
-                // Surface fidelity: a wildcard-bound declaration is a discard
-                // binding (`sit T _ ← expr`), not a bare effect call. The
+                // Surface fidelity: a name-hole-bound declaration is a discard
+                // binding (`sit T ? ← expr`), not a bare effect call. The
                 // lowered statement keeps no `HirLocal`, so the authored
                 // declaration facts ride the presentation sidecar keyed by
                 // the initializer expression id.

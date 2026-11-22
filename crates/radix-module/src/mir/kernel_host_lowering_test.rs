@@ -240,7 +240,7 @@ fn host_kernel_lowering_keeps_an_unused_coordinate() {
 @ public
 fn k(tf32[4] values) → void {
     for from values at [unused] thread lane let value {
-        let f32 _ ← value * 2.0
+        let f32 ? ← value * 2.0
     }
 }
 main {

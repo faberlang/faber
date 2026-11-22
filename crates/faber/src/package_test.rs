@@ -10965,7 +10965,7 @@ import from "./helper" helper
 @ cli "tool"
 @ operand rest string ignored
 main args args exit 0 {
-  let string _ ← helper.identity("x")
+  let string ? ← helper.identity("x")
 }
 "#,
     )
@@ -11046,7 +11046,7 @@ import from "./b" b
 @ cli "tool"
 @ operand rest string ignored
 main args args exit 0 {
-  let string _ ← a.identity("x")
+  let string ? ← a.identity("x")
   let string __ ← b.identity("y")
 }
 "#,
@@ -11097,7 +11097,7 @@ import from "./helper" helper
 @ cli "tool"
 @ operand rest string ignored
 main args args exit 0 {{
-  let string _ ← helper.{func_name}("x")
+  let string ? ← helper.{func_name}("x")
 }}
 "#
         ),
@@ -11143,7 +11143,7 @@ import from "./b" b
 @ cli "tool"
 @ operand rest string ignored
 main args args exit 0 {
-  let string _ ← a.identity("x")
+  let string ? ← a.identity("x")
   let string __ ← b.identity("y")
 }
 "#,
@@ -11279,7 +11279,7 @@ import from "./b" b
 @ cli "tool"
 @ operand rest string ignored
 main args args exit 0 {
-  let string _ ← a.identity("x")
+  let string ? ← a.identity("x")
   let string __ ← b.identity("y")
 }
 "#,
@@ -13206,7 +13206,7 @@ main {
     print loss
     let f32 upstream ← 1.0
     let _ grads ← gradient.loss_backward(x, w, gradient.nil(), upstream)
-    let [_, gw] ← grads
+    let [?, gw] ← grads
     print gw
 }
 "#,
@@ -13404,7 +13404,7 @@ main {
     print loss
     let f32 upstream ← 1.0
     let _ grads ← gradient.loss_backward(x, w, gradient.nil(), upstream)
-    let [_, gw] ← grads
+    let [?, gw] ← grads
     print gw
 }
 "#,

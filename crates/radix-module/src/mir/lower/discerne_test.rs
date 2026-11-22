@@ -1415,7 +1415,7 @@ functio linear(lista<numerus> x, lista<numerus> w, lista<numerus> b) → numerus
     si k ≢ (fw.accipe(0) vel 1) {
         iace finge Incompatibilis { causa = "inner dimensions mismatch" }
     }
-    sit bivalens _ ← typo_par_tres(x, w, b)
+    sit bivalens ? ← typo_par_tres(x, w, b)
     sit lista<numerus> fb ← b
     si fb.longitudo() ≡ 1 {
         si (fb.accipe(0) vel 1) ≢ n {

@@ -165,7 +165,7 @@ fn require_string(value v, string key) → string ⇥ string {
 @ public
 fn require_strings(value v, list<string> keys) → void ⇥ string {
     for from keys let key {
-        let string _ ← require_string(v, key)
+        let string ? ← require_string(v, key)
     }
 
     return

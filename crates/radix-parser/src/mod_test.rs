@@ -79,6 +79,20 @@ fn name_holes_parse_in_each_positional_binding_slot_without_binding_a_name() {
 }
 
 #[test]
+fn underscore_is_refused_in_array_pattern_elements_by_name() {
+    for source in [
+        "sit [_, medius, _] ← [1, 2, 3]\n",
+        "sit [[_, a], b] ← [[1, 2], 3]\n",
+        "itera ex xs sit [?, _, ?] { tacet }\n",
+    ] {
+        assert_parse_error_matches_la(
+            source,
+            ParseExpectation::Issue("underscore_name_slot_retired"),
+        );
+    }
+}
+
+#[test]
 fn parses_capta_trap_expression() {
     // UT: `capta { ... }` parses in expression position; the block body is an
     // ordinary statement block whose trailing expression is the success value.
@@ -2460,7 +2474,7 @@ fn parses_itera_pattern_binder_all_modes() {
 
 #[test]
 fn parses_itera_pattern_binder_element_forms() {
-    let result = parse_ok_la("itera ex xs varia [_, secundus, ceteri cauda] { nota secundum }");
+    let result = parse_ok_la("itera ex xs varia [?, secundus, ceteri cauda] { nota secundum }");
     let program = result
         .program
         .as_ref()
@@ -2476,7 +2490,7 @@ fn parses_itera_pattern_binder_element_forms() {
         panic!("expected array binding pattern binder");
     };
     assert_eq!(elements.len(), 2);
-    assert!(matches!(elements[0], BindingPattern::Wildcard(_)));
+    assert!(matches!(elements[0], BindingPattern::NameHole(_)));
     assert!(matches!(elements[1], BindingPattern::Ident(_)));
     assert!(is_rest.is_some());
 }

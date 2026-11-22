@@ -8,10 +8,10 @@ locale = "en"
 
 main {
     let int pid ← call 'processus:identitas' ↦ int
-    let void _ ← call 'processus:argumenta' ↦ void
-    let void _ ← call 'processus:lege' ("PATH") ↦ void
-    let void _ ← call 'processus:sedes' ↦ void
-    let void _ ← call 'processus:muta' (".") ↦ void
+    let void ? ← call 'processus:argumenta' ↦ void
+    let void ? ← call 'processus:lege' ("PATH") ↦ void
+    let void ? ← call 'processus:sedes' ↦ void
+    let void ? ← call 'processus:muta' (".") ↦ void
     assert pid ≻ 0
     print "process-env-ok"
 }

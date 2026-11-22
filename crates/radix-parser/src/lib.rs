@@ -2372,5 +2372,9 @@ mod range_argument_test;
 mod conversio_binary_operator_test;
 
 #[cfg(test)]
+#[path = "name_hole_test.rs"]
+mod name_hole_test;
+
+#[cfg(test)]
 #[path = "underscore_name_test.rs"]
 mod underscore_name_test;

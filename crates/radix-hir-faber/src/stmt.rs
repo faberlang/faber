@@ -774,7 +774,7 @@ impl super::FaberCodegen<'_> {
                 elements
                     .iter()
                     .map(|element| {
-                        element.map_or_else(|| "_".to_owned(), |name| self.symbol_to_string(name))
+                        element.map_or_else(|| "?".to_owned(), |name| self.symbol_to_string(name))
                     })
                     .collect::<Vec<_>>(),
                 rest,
@@ -825,7 +825,7 @@ impl super::FaberCodegen<'_> {
                 self.write_local_stmt(local, names, surface, writer);
             }
             HirStatementKind::Expr(expr) => {
-                // Authored discard binding (`sit T _ ← expr`): lowering drops
+                // Authored discard binding (`sit T ? ← expr`): lowering drops
                 // the declaration, so the presentation facts restore it.
                 if let Some(discard) = self.discard_bindings.get(&expr.id) {
                     let keyword = match (discard.is_await, discard.mutable) {
@@ -846,7 +846,7 @@ impl super::FaberCodegen<'_> {
                         writer.write(&rendered);
                         writer.write(" ");
                     }
-                    writer.write("_ ← ");
+                    writer.write("? ← ");
                     self.write_expr(expr, names, surface, writer);
                     writer.newline();
                     return;

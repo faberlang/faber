@@ -19,7 +19,7 @@
 
 use super::{ParseError, ParseErrorKind, Parser};
 use radix_lexer::TokenKind;
-use radix_syntax::{ExField, Literal, PathPattern, Pattern, PatternBind};
+use radix_syntax::{ExField, Ident, Literal, PathPattern, Pattern, PatternBind};
 
 // PATTERN PARSING
 
@@ -221,9 +221,25 @@ impl Parser {
     fn parse_pattern_bind_list(&mut self) -> Result<Vec<ExField>, ParseError> {
         let mut bindings = Vec::new();
         loop {
-            let name = self.parse_ident()?;
+            // `?` is the positional name hole: this slot matches and binds nothing.
+            let name = if self.check(&TokenKind::Question) {
+                let span = self.advance().span;
+                Ident {
+                    name: self.interner.intern("?"),
+                    span,
+                }
+            } else {
+                self.parse_ident()?
+            };
             let alias = if self.eat_keyword_ident(TokenKind::Ut) {
-                Some(self.parse_ident()?)
+                let alias = self.parse_ident()?;
+                if self.interner.resolve(name.name) == "?" {
+                    self.errors.push(Self::expected_issue_error(
+                        "expected_identifier",
+                        alias.span,
+                    ));
+                }
+                Some(alias)
             } else {
                 None
             };

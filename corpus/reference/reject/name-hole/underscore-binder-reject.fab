@@ -1,0 +1,28 @@
++++ toml
+term = "name-hole"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "itera_stmt", "itera_binding", "itera_clause", "binding_decl", "sit_decl", "array_destruct", "array_pattern", "array_pattern_element", "name_slot", "type_annotation", "owned_type", "base_type", "expression", "literal", "assignment", "primary", "array_literal"]
+category = "binding"
+canonical = false
+summary = "`_` never fills a name slot: a discard writes `?`, and a loop binder that discards is omitted whole."
+syntax = "for range 0 ‥ 3 let _ { } | let [_, medius, ?] ← triplex"
+related = ["let", "for", "ex"]
+locale = "en"
+diagnostics = ["PARSE001:underscore_name_refused", "PARSE010:underscore_name_slot_retired"]
+
+[case.expect]
+check_only = true
+
++++ faber
+# `_` is the type hole (`let _ x ← e`); a name slot that binds nothing takes
+# `?` (operator ruling 2026-11-02). A loop binder that discards its value is
+# omitted whole: `for range 0 ‥ 3 { … }`.
+
+main {
+    for range 0 ‥ 3 let _ {
+        print "never"
+    }
+    let _ triplex ← [10, 20, 30]
+    let [_, medius, ?] ← triplex
+    print medius
+}

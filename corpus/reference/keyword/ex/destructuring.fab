@@ -23,7 +23,7 @@ locale = "en"
 #     slots positionally.
 #   • Rest patterns — `for from matricula let [caput, rest cauda]` captures
 #     the remaining lista.
-#   • Holes — `for from ordines let [_, secundus]` skips a slot with `_`.
+#   • Holes — `for from ordines let [?, secundus]` skips a slot with `?`.
 #
 # Common mistakes:
 #   • Binding more pattern slots than the tuple element has — the loop binder
@@ -90,8 +90,8 @@ main {
         print cauda[1]
     }
 
-    # --- Holes: `_` skips a slot ---
-    for from ordines let [_, secundus] {
+    # --- Holes: `?` skips a slot ---
+    for from ordines let [?, secundus] {
         print secundus
     }
 }
