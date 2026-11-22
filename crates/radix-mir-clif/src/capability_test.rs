@@ -1754,16 +1754,20 @@ fn conversation_scalar_and_open_data_materializations_are_capable() {
 }
 
 #[test]
-fn mut_union_parameter_names_the_box_writeback_gap_through_aliases() {
+fn mut_union_parameter_is_capable_through_aliases() {
     let mut types = TypeTable::new();
     let number = types.primitive(Primitive::Numerus);
     let text = types.primitive(Primitive::Textus);
     let union = types.intern(Type::Union(vec![number, text]));
     let alias = types.intern(Type::Alias(radix_hir::DefId(51), union));
     for ty in [union, alias] {
-        let mut parameter = param(0, MirType::semantic(ty));
-        assert!(!crate::capability::is_mut_union(&types, &parameter));
-        parameter.mode = MirParamMode::MutRef;
+        let parameter = MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: MirType::semantic(ty),
+            mode: MirParamMode::MutRef,
+            span: Span::default(),
+        };
         let program = single_function(FunctionShape {
             params: vec![parameter],
             locals: Vec::new(),
@@ -1776,7 +1780,11 @@ fn mut_union_parameter_names_the_box_writeback_gap_through_aliases() {
             is_generator: false,
         });
         let verdict = classify_with_types(&program, &types);
-        assert_eq!(verdict.gaps()[0].shape(), "mutable union parameter");
+        assert!(
+            verdict.gaps().is_empty(),
+            "a `mut` union parameter crosses by address like any other mutable parameter: {:?}",
+            verdict.gaps()
+        );
     }
 }
 

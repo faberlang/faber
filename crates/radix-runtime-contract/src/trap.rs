@@ -126,6 +126,11 @@ pub mod text {
     /// A successful non-null assertion was made on `nihil`.
     pub const UNWRAP_OF_NIHIL: &str = "unwrap of nihil";
 
+    /// A `mut` union parameter returned holding a different member than the concrete
+    /// argument place passed in.
+    pub const MUT_UNION_MEMBER_CHANGED: &str =
+        "mutable union parameter changed its concrete member";
+
     /// A failed assertion without a custom message.
     pub const ASSERTION_FAILED: &str = "assertion failed";
 

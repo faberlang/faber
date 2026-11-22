@@ -36,9 +36,9 @@ use radix_mir::{
     MirAggregate, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp, MirConstant,
     MirConversion, MirDeviceBlockOp, MirFunction, MirFunctionId, MirFunctionSignature,
     MirIntrinsic, MirLiftOp, MirLocal, MirOperand, MirOptionChainLink, MirOptionOp, MirParam,
-    MirParamMode, MirPlace, MirProgram, MirProjection, MirProvider, MirProviderKind,
-    MirRuntimeCall, MirSermoOp, MirStatementKind, MirTemp, MirTerminator, MirTerminatorKind,
-    MirType, MirUnOp, MirValue, MirValueKind, ValidatedMir,
+    MirPlace, MirProgram, MirProjection, MirProvider, MirProviderKind, MirRuntimeCall, MirSermoOp,
+    MirStatementKind, MirTemp, MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue,
+    MirValueKind, ValidatedMir,
 };
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{BitsWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
@@ -373,27 +373,6 @@ pub fn reachable_from(
         work.extend(collector.found);
     }
     seen
-}
-
-/// A mutable union needs an addressable box with concrete-place writeback;
-/// treating the caller's concrete record handle as that box can dereference
-/// arbitrary memory. Aliases and explicit reference wrappers keep this gap.
-/// Returns false for every mode except `MutRef`, even when its type names a union.
-/// `param.ty` must belong to `types`, and alias/reference chains must terminate.
-/// Both classification and lowering's signature construction use this predicate so a
-/// fixture entry that bypasses classification still refuses the unsafe calling shape.
-pub(crate) fn is_mut_union(types: &TypeTable, param: &MirParam) -> bool {
-    if param.mode != MirParamMode::MutRef {
-        return false;
-    }
-    let mut ty = param.ty.semantic_id();
-    loop {
-        match types.get(ty) {
-            Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
-            Type::Union(_) => return true,
-            _ => return false,
-        }
-    }
 }
 
 impl<'a> ClifCapability<'a> {
@@ -781,8 +760,7 @@ impl<'a> ClifCapability<'a> {
 
     /// Mutable references are admitted here only for the listed shared-handle containers.
     /// Other pointee kinds need a representation this type-level check does not provide.
-    /// This immediate-pointee test does not peel aliases; it is narrower than `is_mut_union`,
-    /// which intentionally detects unions through both aliases and references.
+    /// This immediate-pointee test does not peel aliases.
     fn mutable_reference_gap(&self, inner: TypeId) -> Option<Gap> {
         if matches!(
             self.types.get(inner),
@@ -1535,9 +1513,6 @@ impl MirVisitor for ClifCapability<'_> {
                 self.check_type(error_ty);
             }
             for param in &function.params {
-                if is_mut_union(self.types, param) {
-                    self.record(Gap::not_yet("mutable union parameter".to_owned()));
-                }
                 self.check_type(param.ty);
             }
             return;
@@ -1561,9 +1536,6 @@ impl MirVisitor for ClifCapability<'_> {
 
     /// Check access-mode ABI hazards separately from whether the value has a carrier.
     fn visit_param(&mut self, param: &MirParam) {
-        if is_mut_union(self.types, param) {
-            self.record(Gap::not_yet("mutable union parameter".to_owned()));
-        }
         self.check_type(param.ty);
     }
 

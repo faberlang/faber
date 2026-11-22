@@ -95,20 +95,12 @@ fn assert_refused(source: &Path, shape: &str) {
 #[cfg(feature = "interpreter")]
 #[test]
 fn corpus_lowering_gaps_refuse_by_name_instead_of_running_differently() {
-    for (case, shape, status, stdout) in [
-        (
-            "annotation/ad/handler-throw-catch",
-            "call handler conversation",
-            0,
-            "caught bad 4\n",
-        ),
-        (
-            "operator-group/cup/mut-param",
-            "mutable union parameter",
-            0,
-            "3\n20\n3\n",
-        ),
-    ] {
+    for (case, shape, status, stdout) in [(
+        "annotation/ad/handler-throw-catch",
+        "call handler conversation",
+        0,
+        "caught bad 4\n",
+    )] {
         let source = root()
             .join("corpus")
             .join("reference")
@@ -312,17 +304,17 @@ fn small_optional_parameter_omissions_match_the_runner() {
 }
 
 #[test]
-fn small_unsupported_programs_decline_before_even_the_first_print() {
+fn a_small_mut_union_parameter_program_runs_natively() {
     let dir = tempfile::tempdir().expect("scratch");
-    for (name, source, shape) in [(
-        "mut_union",
+    let path = dir.path().join("mut_union.fab");
+    fs::write(
+        &path,
         "class Circ { mut int r = 1 }\nclass Sq { mut int s = 10 }\ntype Figura = Circ ∪ Sq\nfn bump(mut Figura u) → void {}\nmain {\n    print \"before\"\n    mut Circ c ← Circ {}\n    bump(mut c)\n}\n",
-        "mutable union parameter",
-    )] {
-        let path = dir.path().join(format!("{name}.fab"));
-        fs::write(&path, source).expect("fixture");
-        assert_refused(&path, shape);
-    }
+    )
+    .expect("fixture");
+    let jit = run(&path, "clif-jit");
+    assert_eq!(jit.status.code(), Some(0), "{jit:?}");
+    assert_eq!(jit.stdout, b"before\n");
 }
 
 #[test]

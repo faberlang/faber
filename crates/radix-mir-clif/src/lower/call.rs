@@ -2,12 +2,12 @@
 
 use super::{
     AbiParam, Decline, FuncId, FunctionLower, InstBuilder, IntCC, Linkage, Lowered, MemFlagsData,
-    MirBlockId, MirCallee, MirCollectionOp, MirConstant, MirFunction, MirFunctionId, MirIntrinsic,
-    MirLiftOp, MirLocalId, MirOperand, MirParamMode, MirPlace, MirPlaceBase, MirProviderKind,
-    MirRuntimeCall, MirSermoOp, MirStatementKind, MirTerminatorKind, MirType, Module, ModuleState,
-    NumericWidth, Primitive, Rep, SemanticMutability, Signature, Slot, StackSlot, StackSlotData,
-    StackSlotKind, TryCallInfo, TryTarget, Type, TypeTable, Value, abi, cranelift_error,
-    param_value_type, rep_of, resolve, trap_text, types,
+    MemberTest, MirBlockId, MirCallee, MirCollectionOp, MirConstant, MirFunction, MirFunctionId,
+    MirIntrinsic, MirLiftOp, MirLocalId, MirOperand, MirParamMode, MirPlace, MirPlaceBase,
+    MirProviderKind, MirRuntimeCall, MirSermoOp, MirStatementKind, MirTerminatorKind, MirType,
+    Module, ModuleState, NumericWidth, Primitive, Rep, SemanticMutability, Signature, Slot,
+    StackSlot, StackSlotData, StackSlotKind, TryCallInfo, TryTarget, Type, TypeTable, Value, abi,
+    cranelift_error, member_tests, param_value_type, rep_of, resolve, trap_text, types,
 };
 
 #[derive(Clone, Copy)]
@@ -63,6 +63,34 @@ fn rebinds_local(function: &MirFunction, id: MirLocalId) -> bool {
     })
 }
 
+/// Whether a function hands the whole local to another call, whose own copy-back then
+/// stores into it. Reads, member projections and in-place handle mutations keep the
+/// held member; a closure captures a parameter only as a copied value, so captures
+/// stay outside this predicate too.
+fn forwards_whole_local(function: &MirFunction, id: MirLocalId) -> bool {
+    let whole = |operand: &MirOperand| {
+        matches!(
+            operand,
+            MirOperand::Place(place)
+                if place.projections.is_empty()
+                    && matches!(place.base, MirPlaceBase::Local(found) if found == id)
+        )
+    };
+    function.blocks.iter().any(|block| {
+        block
+            .statements
+            .iter()
+            .any(|statement| match &statement.kind {
+                MirStatementKind::Call { args, .. } => args.iter().any(&whole),
+                _ => false,
+            })
+            || match &block.terminator.kind {
+                MirTerminatorKind::TryCall { args, .. } => args.iter().any(&whole),
+                _ => false,
+            }
+    })
+}
+
 impl ModuleState<'_> {
     /// Optional metadata overrides the declared parameter type.
     pub(super) fn param_type(
@@ -91,9 +119,6 @@ impl ModuleState<'_> {
             signature.params.push(AbiParam::new(types::I64));
         }
         for (index, param) in function.params.iter().enumerate() {
-            if crate::capability::is_mut_union(self.input.types, param) {
-                return Err(Decline::not_yet("mutable union parameter"));
-            }
             // An optional parameter crosses as its box (the override type); a by-address slot
             // would need the caller's place to hold a box too, which no caller provides.
             if self
@@ -1681,8 +1706,8 @@ impl FunctionLower<'_, '_> {
             .collect()
     }
 
-    /// Address arguments use eight-byte cells. Append coercions; return cell/index/carrier triples
-    /// for writable place/temp arguments.
+    /// Address arguments use eight-byte cells. Append coercions; return cell/index/carrier
+    /// triples for writable place/temp arguments.
     pub(super) fn call_arguments(
         &mut self,
         by_address: &[bool],
@@ -1690,7 +1715,7 @@ impl FunctionLower<'_, '_> {
         param_reps: &[Rep],
         callee: Option<MirFunctionId>,
         values: &mut Vec<Value>,
-    ) -> Lowered<Vec<(StackSlot, usize, Rep)>> {
+    ) -> Lowered<Vec<(StackSlot, usize, Rep, CopyOut)>> {
         let mut returns = Vec::new();
         for (position, arg) in args.iter().enumerate() {
             let u64_parameter = callee
@@ -1753,7 +1778,8 @@ impl FunctionLower<'_, '_> {
                     .store(MemFlagsData::new(), value, address, 0);
                 values.push(address);
                 if writes_back {
-                    returns.push((slot, position, rep));
+                    let plan = self.copy_out_plan(callee, position, arg)?;
+                    returns.push((slot, position, rep, plan));
                 }
             } else {
                 values.push(value);
@@ -1766,9 +1792,9 @@ impl FunctionLower<'_, '_> {
     pub(super) fn read_back_arguments(
         &mut self,
         args: &[MirOperand],
-        returns: &[(StackSlot, usize, Rep)],
+        returns: &[(StackSlot, usize, Rep, CopyOut)],
     ) -> Lowered<()> {
-        for (slot, position, rep) in returns {
+        for (slot, position, rep, plan) in returns {
             let cl = rep
                 .cl_type()
                 .ok_or_else(|| Decline::new("unit parameter"))?;
@@ -1779,23 +1805,29 @@ impl FunctionLower<'_, '_> {
             let unsigned_u64 = *rep == Rep::Int && self.u64_sized_operand(&args[*position]);
             match &args[*position] {
                 MirOperand::Place(place) if place.projections.is_empty() => {
-                    let (variable, _) = self.place_slot(place)?;
+                    let (variable, slot_rep) = self.place_slot(place)?;
+                    let (value, rep) = self.union_writeback(value, *rep, slot_rep, plan)?;
                     let wide = self.wide_slots.contains(&Self::base_slot(place));
                     let value = if wide && unsigned_u64 {
                         self.builder.ins().uextend(types::I128, value)
                     } else {
-                        self.fit_int(value, wide && *rep == Rep::Int)?
+                        self.fit_int(value, wide && rep == Rep::Int)?
                     };
                     self.define_slot(variable, value);
                 }
-                MirOperand::Place(place) => self.write_projected(place, value, *rep)?,
+                MirOperand::Place(place) => {
+                    let cell_rep = rep_of(self.state.input.types, self.place_type(place)?)?;
+                    let (value, rep) = self.union_writeback(value, *rep, cell_rep, plan)?;
+                    self.write_projected(place, value, rep)?
+                }
                 MirOperand::Temp(id) => {
-                    let (variable, _) = self.slot(Slot::Temp(*id))?;
+                    let (variable, slot_rep) = self.slot(Slot::Temp(*id))?;
+                    let (value, rep) = self.union_writeback(value, *rep, slot_rep, plan)?;
                     let wide = self.wide_slots.contains(&Slot::Temp(*id));
                     let value = if wide && unsigned_u64 {
                         self.builder.ins().uextend(types::I128, value)
                     } else {
-                        self.fit_int(value, wide && *rep == Rep::Int)?
+                        self.fit_int(value, wide && rep == Rep::Int)?
                     };
                     self.define_slot(variable, value);
                 }
@@ -1804,4 +1836,169 @@ impl FunctionLower<'_, '_> {
         }
         Ok(())
     }
+
+    /// Unbox a `mut` union parameter's copy-out cell into the argument's own carrier.
+    ///
+    /// WHY: the callee crosses a union parameter as a tagged box (tag and payload) over the
+    /// caller's address, while the caller's place or temporary keeps the concrete member
+    /// carrier it passed; the write-back therefore unboxes the payload, mirroring the
+    /// proven-union narrowing an `assign` performs. An argument whose own carrier is the
+    /// box (a union-typed place) keeps it, and every other parameter crosses in the
+    /// argument's representation already.
+    /// EDGE: the box is never none here — a union with a none member declines as a member
+    /// before any call is lowered — and a concrete member argument proves its member or
+    /// traps, so the payload is never reinterpreted as a carrier of another member.
+    fn union_writeback(
+        &mut self,
+        value: Value,
+        param_rep: Rep,
+        cell_rep: Rep,
+        plan: &CopyOut,
+    ) -> Lowered<(Value, Rep)> {
+        if param_rep != Rep::Opt || cell_rep == Rep::Opt {
+            return Ok((value, param_rep));
+        }
+        match plan {
+            CopyOut::Direct => Ok((value, param_rep)),
+            CopyOut::Member(tests) => {
+                let mut holds: Option<Value> = None;
+                for test in tests {
+                    let hit = match test {
+                        MemberTest::Tag(tag) => {
+                            let tag = self.builder.ins().iconst(types::I32, *tag);
+                            self.call_runtime(&abi::UNION_HAS_TAG, &[value, tag])?
+                        }
+                        MemberTest::Struct(def) => {
+                            let name = self
+                                .state
+                                .input
+                                .structs
+                                .names
+                                .get(def)
+                                .ok_or_else(|| Decline::new("union member without a name"))?
+                                .clone();
+                            let name = self.text_literal(name.as_bytes())?;
+                            self.call_runtime(&abi::UNION_IS_STRUCT, &[value, name])?
+                        }
+                        // The plan builder classifies these members as unprovable.
+                        MemberTest::Never | MemberTest::Nil => {
+                            return Err(Decline::new("union member without a runtime test"));
+                        }
+                    }
+                    .ok_or_else(|| Decline::new("union member test result"))?;
+                    holds = Some(match holds {
+                        Some(seen) => self.builder.ins().bor(seen, hit),
+                        None => hit,
+                    });
+                }
+                let holds =
+                    holds.ok_or_else(|| Decline::new("union member without a runtime test"))?;
+                let none = self.builder.ins().iconst(types::I8, 0);
+                let changed = self.builder.ins().icmp(IntCC::Equal, holds, none);
+                self.trap_if(changed, trap_text::MUT_UNION_MEMBER_CHANGED)?;
+                self.unbox_union_payload(value, cell_rep)
+            }
+            CopyOut::Unchecked => self.unbox_union_payload(value, cell_rep),
+        }
+    }
+
+    /// Payload bits of a proven box in the caller's concrete carrier representation.
+    fn unbox_union_payload(&mut self, value: Value, cell_rep: Rep) -> Lowered<(Value, Rep)> {
+        let bits = self
+            .call_runtime(&abi::OPT_BITS, &[value])?
+            .ok_or_else(|| Decline::new("narrowing result"))?;
+        Ok((self.element_value(bits, cell_rep), cell_rep))
+    }
+
+    /// Plan how one by-address argument's cell returns to the caller's carrier.
+    ///
+    /// WHY: only a `mut` union parameter crosses in a representation the caller's place
+    /// does not share — the callee owns a tagged box while a concrete argument place
+    /// keeps its member carrier — so only that parameter narrows on copy-out. Every
+    /// other by-address parameter (an optional, an unknown, a handle) stores its cell
+    /// back unchanged, exactly as before this planning existed.
+    /// EDGE: a union-typed argument keeps the box, so its plan stays `Direct`. A concrete
+    /// member argument whose member no runtime test can prove keeps the wider old
+    /// behavior only for a callee that cannot exchange the member; a callee that can
+    /// refuses here rather than reinterpret another member as the argument's carrier.
+    fn copy_out_plan(
+        &self,
+        callee: Option<MirFunctionId>,
+        position: usize,
+        arg: &MirOperand,
+    ) -> Lowered<CopyOut> {
+        let Some(id) = callee else {
+            return Ok(CopyOut::Direct);
+        };
+        let Some(function) = self
+            .state
+            .input
+            .program
+            .functions
+            .iter()
+            .find(|function| function.id == id)
+        else {
+            return Ok(CopyOut::Direct);
+        };
+        let Some(param) = function.params.get(position) else {
+            return Ok(CopyOut::Direct);
+        };
+        let mut param_id = self.state.param_type(id, position, param.ty).semantic_id();
+        let union = loop {
+            match self.state.input.types.get(param_id) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) => param_id = *inner,
+                Type::Union(_) => break true,
+                _ => break false,
+            }
+        };
+        let arg_ty = self.operand_type(arg)?;
+        if !union || rep_of(self.state.input.types, arg_ty)? == Rep::Opt {
+            return Ok(CopyOut::Direct);
+        }
+        // The tests the argument's own static type admits; a boxed variant record never
+        // matches `UNION_IS_STRUCT`, and no payload tag distinguishes a tensor, so those
+        // members cannot be proven at runtime.
+        let tests = member_tests(self.state.input.types, arg_ty.semantic_id()).filter(|tests| {
+            tests.iter().all(|test| match test {
+                MemberTest::Tag(_) => true,
+                MemberTest::Struct(def) => !self
+                    .state
+                    .input
+                    .structs
+                    .enum_variants
+                    .values()
+                    .any(|variants| variants.contains(def)),
+                MemberTest::Never | MemberTest::Nil => false,
+            })
+        });
+        match tests {
+            Some(tests) => Ok(CopyOut::Member(tests)),
+            None => {
+                if rebinds_local(function, param.local)
+                    || forwards_whole_local(function, param.local)
+                {
+                    return Err(Decline::not_yet(
+                        "mutable union member without a runtime test",
+                    ));
+                }
+                Ok(CopyOut::Unchecked)
+            }
+        }
+    }
+}
+
+/// The copy-out one by-address argument's cell needs when the call returns.
+#[derive(Clone)]
+pub(super) enum CopyOut {
+    /// The cell crosses in the argument's own representation, or the argument keeps the
+    /// box: store the returned value unchanged.
+    Direct,
+    /// A `mut` union parameter over a concrete member argument: unbox the payload after
+    /// proving the box still holds that member, trapping on a different member rather
+    /// than reinterpreting its payload as the argument's carrier.
+    Member(Vec<MemberTest>),
+    /// A `mut` union parameter over a concrete member argument no runtime test can
+    /// prove: unbox unchecked. The plan builder refused every callee that could have
+    /// exchanged the member, so the box still holds the argument's own member.
+    Unchecked,
 }

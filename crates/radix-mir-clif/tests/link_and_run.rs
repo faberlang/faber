@@ -14,7 +14,9 @@ use std::time::{Duration, Instant, SystemTime};
 use radix_hir::DefId;
 use radix_lexer::{Interner, Span};
 use radix_mir::*;
-use radix_runtime_contract::trap::text::{LIST_INDEX_OUT_OF_BOUNDS, NEGATIVE_INDEX};
+use radix_runtime_contract::trap::text::{
+    LIST_INDEX_OUT_OF_BOUNDS, MUT_UNION_MEMBER_CHANGED, NEGATIVE_INDEX,
+};
 use radix_types::{
     FuncSig, InstansPrecision, NumericWidth, ParamType, Primitive, SemanticParamMode, Type,
     TypeTable,
@@ -1124,6 +1126,350 @@ fn boxed_collection_record_round_trips_as_the_same_record() {
         String::from_utf8_lossy(&run.stdout),
         "3628800\n1.5\ntrue\n2\n",
         "unboxing the same nominal record must preserve its collection field"
+    );
+}
+
+/// A `mut` union parameter crosses as a pointer to the caller's union slot (a
+/// tagged box): a concrete caller place unboxes its own member carrier on the
+/// copy-out after proving the box still holds that member, and a different
+/// member written through the parameter is what a union-typed caller place
+/// observes afterwards.
+#[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
+fn mutable_union_parameter_writes_reach_the_caller() {
+    let mut types = TypeTable::new();
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let bivalens = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let circ_def = DefId(1);
+    let sq_def = DefId(2);
+    let circ = MirType::semantic(types.intern(Type::Struct(circ_def)));
+    let sq = MirType::semantic(types.intern(Type::Struct(sq_def)));
+    let figura =
+        MirType::semantic(types.intern(Type::Union(vec![circ.semantic_id(), sq.semantic_id()])));
+    let mut interner = Interner::new();
+    let r = interner.intern("r");
+    let s = interner.intern("s");
+
+    let construct_member =
+        |def: DefId, field: radix_lexer::Symbol, value: i64, destination: MirPlace| {
+            statement(MirStatementKind::Construct {
+                destination,
+                aggregate: MirAggregate {
+                    kind: MirAggregateKind::Struct(def),
+                    ty: if def == circ_def { circ } else { sq },
+                    fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                        name: field,
+                        value: MirOperand::Constant(MirConstant::Int(value)),
+                    }]),
+                },
+            })
+        };
+    // Each callee whole-writes its parameter local: `restat` another record of
+    // the member the concrete caller passed, `swap` the other member entirely.
+    let write_parameter_local = || {
+        assign(
+            MirPlace::local(MirLocalId(0)),
+            0,
+            figura,
+            MirValueKind::Operand(MirOperand::Place(MirPlace::temp(MirTempId(0)))),
+        )
+    };
+    let restat = function(
+        0,
+        vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: figura,
+            mode: MirParamMode::MutRef,
+            span: span(),
+        }],
+        vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: figura,
+            mutable: true,
+            span: span(),
+        }],
+        vec![temp(0, circ)],
+        vec![block(
+            0,
+            vec![
+                construct_member(circ_def, r, 7, MirPlace::temp(MirTempId(0))),
+                write_parameter_local(),
+            ],
+            MirTerminatorKind::Return(None),
+        )],
+        vacuum,
+    );
+    let swap = function(
+        2,
+        vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: figura,
+            mode: MirParamMode::MutRef,
+            span: span(),
+        }],
+        vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: figura,
+            mutable: true,
+            span: span(),
+        }],
+        vec![temp(0, sq)],
+        vec![block(
+            0,
+            vec![
+                construct_member(sq_def, s, 5, MirPlace::temp(MirTempId(0))),
+                write_parameter_local(),
+            ],
+            MirTerminatorKind::Return(None),
+        )],
+        vacuum,
+    );
+
+    let mut circ_r = MirPlace::local(MirLocalId(0));
+    circ_r.projections.push(MirProjection::Field(r));
+    let incipit = function(
+        1,
+        vec![],
+        vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: circ,
+                mutable: true,
+                span: span(),
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: figura,
+                mutable: true,
+                span: span(),
+            },
+        ],
+        vec![temp(0, circ), temp(1, number), temp(2, bivalens)],
+        vec![block(
+            0,
+            vec![
+                construct_member(circ_def, r, 1, MirPlace::local(MirLocalId(0))),
+                assign(
+                    MirPlace::local(MirLocalId(1)),
+                    3,
+                    figura,
+                    MirValueKind::Operand(MirOperand::Place(MirPlace::local(MirLocalId(0)))),
+                ),
+                statement(MirStatementKind::Call {
+                    destination: None,
+                    callee: MirCallee::Function(MirFunctionId(0)),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                }),
+                assign(
+                    MirPlace::temp(MirTempId(1)),
+                    4,
+                    number,
+                    MirValueKind::Operand(MirOperand::Place(circ_r)),
+                ),
+                nota(MirOperand::Temp(MirTempId(1)), vacuum),
+                statement(MirStatementKind::Call {
+                    destination: None,
+                    callee: MirCallee::Function(MirFunctionId(2)),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                }),
+                statement(MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(2))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::TypeCheck(MirTypeCheckOp {
+                            positive: true,
+                            ty: sq,
+                        }),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                        return_ty: bivalens,
+                    },
+                }),
+                nota(MirOperand::Temp(MirTempId(2)), vacuum),
+            ],
+            MirTerminatorKind::Return(None),
+        )],
+        vacuum,
+    );
+
+    let program = MirProgram {
+        functions: vec![restat, swap, incipit],
+    };
+    let mut structs = radix_mir_clif::StructMeta::default();
+    structs.order.insert(circ_def, vec![r]);
+    structs
+        .fields
+        .insert(circ_def, [(r, number)].into_iter().collect());
+    structs.names.insert(circ_def, "Circ".to_owned());
+    structs.order.insert(sq_def, vec![s]);
+    structs
+        .fields
+        .insert(sq_def, [(s, number)].into_iter().collect());
+    structs.names.insert(sq_def, "Sq".to_owned());
+
+    let run = build_and_run_with_structs(
+        "mutable-union-parameter",
+        &program,
+        &types,
+        &mut interner,
+        false,
+        &structs,
+    );
+    assert!(
+        run.status.success(),
+        "exit {:?}: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "7\ntrue\n",
+        "the concrete place keeps its member carrier and the union place adopts the swapped member"
+    );
+}
+
+/// A `mut` union parameter that returns another member than the concrete argument
+/// passed in traps on the copy-out rather than reinterpreting the payload: `swap`
+/// receives the concrete `Circ` place, whole-writes `Sq` through the parameter, and
+/// the program fails with the member-change trap instead of printing past the call.
+#[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
+fn mutable_union_parameter_member_change_traps_on_the_concrete_argument() {
+    let mut types = TypeTable::new();
+    let number = MirType::semantic(types.primitive(Primitive::Numerus));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let circ_def = DefId(1);
+    let sq_def = DefId(2);
+    let circ = MirType::semantic(types.intern(Type::Struct(circ_def)));
+    let sq = MirType::semantic(types.intern(Type::Struct(sq_def)));
+    let figura =
+        MirType::semantic(types.intern(Type::Union(vec![circ.semantic_id(), sq.semantic_id()])));
+    let mut interner = Interner::new();
+    let r = interner.intern("r");
+    let s = interner.intern("s");
+    let swap = function(
+        0,
+        vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: figura,
+            mode: MirParamMode::MutRef,
+            span: span(),
+        }],
+        vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: figura,
+            mutable: true,
+            span: span(),
+        }],
+        vec![temp(0, sq)],
+        vec![block(
+            0,
+            vec![
+                statement(MirStatementKind::Construct {
+                    destination: MirPlace::temp(MirTempId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Struct(sq_def),
+                        ty: sq,
+                        fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                            name: s,
+                            value: MirOperand::Constant(MirConstant::Int(5)),
+                        }]),
+                    },
+                }),
+                assign(
+                    MirPlace::local(MirLocalId(0)),
+                    0,
+                    figura,
+                    MirValueKind::Operand(MirOperand::Place(MirPlace::temp(MirTempId(0)))),
+                ),
+            ],
+            MirTerminatorKind::Return(None),
+        )],
+        vacuum,
+    );
+    let incipit = function(
+        1,
+        vec![],
+        vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: circ,
+            mutable: true,
+            span: span(),
+        }],
+        vec![],
+        vec![block(
+            0,
+            vec![
+                nota(MirOperand::Constant(MirConstant::Int(1)), vacuum),
+                statement(MirStatementKind::Construct {
+                    destination: MirPlace::local(MirLocalId(0)),
+                    aggregate: MirAggregate {
+                        kind: MirAggregateKind::Struct(circ_def),
+                        ty: circ,
+                        fields: MirAggregateFields::Named(vec![MirNamedOperand {
+                            name: r,
+                            value: MirOperand::Constant(MirConstant::Int(1)),
+                        }]),
+                    },
+                }),
+                statement(MirStatementKind::Call {
+                    destination: None,
+                    callee: MirCallee::Function(MirFunctionId(0)),
+                    args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                }),
+                nota(MirOperand::Constant(MirConstant::Int(2)), vacuum),
+            ],
+            MirTerminatorKind::Return(None),
+        )],
+        vacuum,
+    );
+
+    let program = MirProgram {
+        functions: vec![swap, incipit],
+    };
+    let mut structs = radix_mir_clif::StructMeta::default();
+    structs.order.insert(circ_def, vec![r]);
+    structs
+        .fields
+        .insert(circ_def, [(r, number)].into_iter().collect());
+    structs.names.insert(circ_def, "Circ".to_owned());
+    structs.order.insert(sq_def, vec![s]);
+    structs
+        .fields
+        .insert(sq_def, [(s, number)].into_iter().collect());
+    structs.names.insert(sq_def, "Sq".to_owned());
+
+    let run = build_and_run_with_structs(
+        "mut-union-member-change",
+        &program,
+        &types,
+        &mut interner,
+        false,
+        &structs,
+    );
+    assert_eq!(
+        run.status.code(),
+        Some(70),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains(MUT_UNION_MEMBER_CHANGED),
+        "stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "1\n",
+        "the copy-out traps before anything past the call prints"
     );
 }
 
