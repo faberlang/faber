@@ -1,0 +1,422 @@
+//! `conversio_route` lowering pins: the emitted CFG of the three `ordo` rows
+//! and the failure routing of `fail_with_textus`.
+//!
+//! Hand-built HIR drives `lower_conversio_route` on an isolated builder, the
+//! same style as `path_test.rs` and `control_test.rs`: a literal source for
+//! `numerus ↦ Ordo`, a unit-variant path source for `Ordo ↦ …` (the context
+//! maps `LoweringContextMaps` fills for an analyzed indexed enum), and route
+//! members exactly as `ordo_route_members` produces them, duplicate
+//! discriminants already suppressed to `value: None`.
+//!
+//! The pins assert identity, never prose: the ordered equality chain probes
+//! one block per carried discriminant and writes one shared result temp, the
+//! recovery constructs only on the miss edge, and a miss without `⊥` routes
+//! the pre-interned no-member payload through the declared error channel, the
+//! innermost handler, the innermost trap, or a runtime panic — never silently.
+//! End-to-end behavior belongs to the `conversio/ordo-conversio` and
+//! `conversio/conversio-functio` corpus exempla.
+
+use super::*;
+use radix_hir::{HirExpression, HirExpressionKind, HirId, HirLiteral};
+
+/// A fresh builder with an open entry block and unit-variant path metadata for
+/// every `(variant, ordo)` pair: `variant_parents` plus empty `variant_fields`
+/// is what makes a fieldless variant path lower to a construct.
+fn route_builder<'a>(types: &'a TypeTable, unit_variants: &[(DefId, DefId)]) -> FunctionBuilder<'a> {
+    let mut builder = FunctionBuilder::new(types);
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+    builder.context.variant_parents = Arc::new(FxHashMap::from_iter(unit_variants.iter().copied()));
+    builder.context.variant_fields = Arc::new(FxHashMap::from_iter(
+        unit_variants
+            .iter()
+            .map(|&(variant, _)| (variant, Vec::new())),
+    ));
+    builder
+}
+
+/// A typed expression shell: the route reader consults only `ty` and `span`.
+fn typed_shell(id: HirId, ty: TypeId, kind: HirExpressionKind) -> HirExpression {
+    HirExpression { id, kind, ty: Some(ty), span: Span::default() }
+}
+
+fn route_member(variant: DefId, name: Symbol, value: Option<i64>) -> HirOrdoRouteMember {
+    HirOrdoRouteMember { variant, name, value }
+}
+
+/// Blocks whose terminator branches on one chain probe.
+fn branch_count(builder: &FunctionBuilder<'_>) -> usize {
+    builder
+        .blocks
+        .iter()
+        .filter(|block| {
+            matches!(
+                block.terminator.as_ref().map(|terminator| &terminator.kind),
+                Some(MirTerminatorKind::Branch { .. })
+            )
+        })
+        .count()
+}
+
+/// Operand writes that landed in `place`, in block allocation order.
+fn assigned_operands(builder: &FunctionBuilder<'_>, place: &MirPlace) -> Vec<MirOperand> {
+    builder
+        .blocks
+        .iter()
+        .flat_map(|block| block.statements.iter())
+        .filter_map(|statement| match &statement.kind {
+            MirStatementKind::Assign { place: target, value } if target == place => match &value.kind {
+                MirValueKind::Operand(operand) => Some(operand.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// How many fieldless `EnumVariant(variant)` constructions were emitted.
+fn unit_variant_constructs(builder: &FunctionBuilder<'_>, variant: DefId) -> usize {
+    builder
+        .blocks
+        .iter()
+        .flat_map(|block| block.statements.iter())
+        .filter(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::Construct { aggregate, .. }
+                    if matches!(&aggregate.kind, MirAggregateKind::EnumVariant(v) if *v == variant)
+                        && matches!(&aggregate.fields, MirAggregateFields::Ordered(fields) if fields.is_empty())
+            )
+        })
+        .count()
+}
+
+/// Whether some block ends in the given terminator kind (matched by closure).
+fn has_terminator(builder: &FunctionBuilder<'_>, matches_kind: impl Fn(&MirTerminatorKind) -> bool) -> bool {
+    builder.blocks.iter().any(|block| {
+        block
+            .terminator
+            .as_ref()
+            .is_some_and(|terminator| matches_kind(&terminator.kind))
+    })
+}
+
+const ORDO: DefId = DefId(50);
+const FIRST: DefId = DefId(51);
+const SUPPRESSED: DefId = DefId(52);
+const LAST: DefId = DefId(53);
+const RECOVERY_VARIANT: DefId = DefId(54);
+const NAME_FIRST: Symbol = Symbol(61);
+const NAME_LAST: Symbol = Symbol(62);
+
+/// `numerus ↦ Ordo ⊥ recovery`: one probe per carried discriminant, the
+/// suppressed duplicate emits nothing, every surviving edge writes the same
+/// result temp, and the recovery constructs only on the miss edge.
+#[test]
+fn int_to_enum_skips_suppressed_duplicates_and_joins_through_one_result_temp() {
+    let mut types = TypeTable::new();
+    let enum_ty = types.intern(Type::Enum(ORDO));
+    let int_ty = types.primitive(Primitive::Numerus);
+    let mut builder = route_builder(&types, &[(FIRST, ORDO), (LAST, ORDO), (RECOVERY_VARIANT, ORDO)]);
+    let source = typed_shell(HirId(1), int_ty, HirExpressionKind::Literal(HirLiteral::Int(3)));
+    let route = HirConversioRoute::Ordo {
+        row: HirOrdoRow::FromNumerus,
+        members: vec![
+            route_member(FIRST, NAME_FIRST, Some(0)),
+            route_member(SUPPRESSED, Symbol(63), None),
+            route_member(LAST, NAME_LAST, Some(5)),
+        ],
+    };
+    let recovery = typed_shell(HirId(2), enum_ty, HirExpressionKind::Path(RECOVERY_VARIANT));
+
+    let result = builder.lower_conversio_route(
+        &source,
+        &route,
+        Some(&recovery),
+        &typed_shell(HirId(3), enum_ty, HirExpressionKind::Literal(HirLiteral::Int(0))),
+    );
+
+    assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
+    let Some(MirOperand::Place(result_place)) = result else {
+        panic!("the route must return its shared result place");
+    };
+    assert_eq!(branch_count(&builder), 2, "a duplicate suppressed to value None emits no probe");
+    assert_eq!(unit_variant_constructs(&builder, SUPPRESSED), 0);
+    assert_eq!(
+        unit_variant_constructs(&builder, RECOVERY_VARIANT),
+        1,
+        "the recovery evaluates only on the miss edge"
+    );
+    assert_eq!(
+        assigned_operands(&builder, &result_place).len(),
+        3,
+        "two member edges plus the recovery write one temp"
+    );
+    assert!(builder.current_is_open(), "a reaching edge leaves the join selected");
+}
+
+/// `numerus ↦ Ordo` without `⊥` in a body with a declared error channel: the
+/// miss returns the pre-interned no-member payload through that channel.
+#[test]
+fn int_to_enum_miss_routes_the_payload_through_the_declared_error_channel() {
+    let mut types = TypeTable::new();
+    let enum_ty = types.intern(Type::Enum(ORDO));
+    let int_ty = types.primitive(Primitive::Numerus);
+    let text_ty = types.primitive(Primitive::Textus);
+    let mut builder = route_builder(&types, &[]);
+    builder.error_ty = Some(MirType::semantic(text_ty));
+    let source = typed_shell(HirId(1), int_ty, HirExpressionKind::Literal(HirLiteral::Int(9)));
+    let route = HirConversioRoute::Ordo {
+        row: HirOrdoRow::FromNumerus,
+        members: vec![route_member(FIRST, NAME_FIRST, Some(0))],
+    };
+
+    let result = builder.lower_conversio_route(
+        &source,
+        &route,
+        None,
+        &typed_shell(HirId(2), enum_ty, HirExpressionKind::Literal(HirLiteral::Int(0))),
+    );
+
+    assert!(result.is_some(), "the matching edge still yields the result temp");
+    assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
+    let payload = MirOperand::Constant(MirConstant::String(builder.context.diagnostic_ordo_no_member));
+    assert!(
+        has_terminator(
+            &builder,
+            |kind| matches!(kind, MirTerminatorKind::ReturnError(operand) if *operand == payload)
+        ),
+        "the miss must return the no-member payload through the declared channel"
+    );
+    assert!(builder.current_is_open());
+}
+
+/// A miss with neither `⊥`, a channel, a handler, nor a trap: the miss edge
+/// panics at runtime with the payload and seals itself unreachable.
+#[test]
+fn int_to_enum_miss_without_recovery_or_channel_emits_a_runtime_panic() {
+    let mut types = TypeTable::new();
+    let enum_ty = types.intern(Type::Enum(ORDO));
+    let int_ty = types.primitive(Primitive::Numerus);
+    let mut builder = route_builder(&types, &[]);
+    let source = typed_shell(HirId(1), int_ty, HirExpressionKind::Literal(HirLiteral::Int(9)));
+    let route = HirConversioRoute::Ordo {
+        row: HirOrdoRow::FromNumerus,
+        members: vec![route_member(FIRST, NAME_FIRST, Some(0))],
+    };
+
+    builder.lower_conversio_route(
+        &source,
+        &route,
+        None,
+        &typed_shell(HirId(2), enum_ty, HirExpressionKind::Literal(HirLiteral::Int(0))),
+    );
+
+    assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
+    let payload = MirOperand::Constant(MirConstant::String(builder.context.diagnostic_ordo_no_member));
+    let panics_and_seals = builder.blocks.iter().any(|block| {
+        let panics = block.statements.iter().any(|statement| {
+            matches!(
+                &statement.kind,
+                MirStatementKind::RuntimeCall { call: MirRuntimeCall { intrinsic: MirIntrinsic::Panic, args, .. }, .. }
+                    if args == &[payload.clone()]
+            )
+        });
+        let seals = matches!(
+            block.terminator.as_ref().map(|terminator| &terminator.kind),
+            Some(MirTerminatorKind::Unreachable)
+        );
+        panics && seals
+    });
+    assert!(panics_and_seals, "the miss must panic with the payload and end unreachable");
+}
+
+/// A miss inside an active handler: the payload is stored into the handler's
+/// error place and control jumps to its error block.
+#[test]
+fn int_to_enum_miss_inside_a_handler_stores_the_payload_and_jumps_to_the_error_block() {
+    let mut types = TypeTable::new();
+    let enum_ty = types.intern(Type::Enum(ORDO));
+    let int_ty = types.primitive(Primitive::Numerus);
+    let text_ty = types.primitive(Primitive::Textus);
+    let mut builder = route_builder(&types, &[]);
+    let error_place = MirPlace::temp(builder.push_temp(MirType::semantic(text_ty), Span::default()));
+    let error_block = builder.fresh_block(Span::default());
+    builder.capture_depth += 1;
+    builder.handlers.push(HandlerContext {
+        error_place: error_place.clone(),
+        error_ty: MirType::semantic(text_ty),
+        error_block,
+        resource_locals: Vec::new(),
+        resource_temps: Vec::new(),
+        depth: builder.capture_depth,
+    });
+    let source = typed_shell(HirId(1), int_ty, HirExpressionKind::Literal(HirLiteral::Int(9)));
+    let route = HirConversioRoute::Ordo {
+        row: HirOrdoRow::FromNumerus,
+        members: vec![route_member(FIRST, NAME_FIRST, Some(0))],
+    };
+
+    builder.lower_conversio_route(
+        &source,
+        &route,
+        None,
+        &typed_shell(HirId(2), enum_ty, HirExpressionKind::Literal(HirLiteral::Int(0))),
+    );
+
+    assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
+    let payload = MirOperand::Constant(MirConstant::String(builder.context.diagnostic_ordo_no_member));
+    assert_eq!(assigned_operands(&builder, &error_place), vec![payload]);
+    assert!(has_terminator(
+        &builder,
+        |kind| matches!(kind, MirTerminatorKind::Goto(target) if *target == error_block)
+    ));
+}
+
+/// `fail_with_textus` at a raw-error trap boundary: the payload is stored
+/// unwrapped into the trap destination, the edge joins the trap's join block,
+/// and the boundary learns that an error path exists.
+#[test]
+fn text_failure_routes_to_the_innermost_trap_and_stores_the_raw_payload() {
+    let types = TypeTable::new();
+    let text_ty = types.primitive(Primitive::Textus);
+    let mut builder = route_builder(&types, &[]);
+    let destination = MirPlace::temp(builder.push_temp(MirType::semantic(text_ty), Span::default()));
+    let join_block = builder.fresh_block(Span::default());
+    builder.capture_depth += 1;
+    builder.traps.push(TrapContext {
+        destination: destination.clone(),
+        join_block,
+        error_paths: false,
+        depth: builder.capture_depth,
+        carrier: TrapCarrier::RawError,
+        resource_depth: builder.resource_scopes.len(),
+    });
+    let payload = MirOperand::Constant(MirConstant::String(Symbol(77)));
+
+    builder.fail_with_textus(payload.clone(), Span::default());
+
+    assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
+    assert_eq!(assigned_operands(&builder, &destination), vec![payload]);
+    assert!(has_terminator(
+        &builder,
+        |kind| matches!(kind, MirTerminatorKind::Goto(target) if *target == join_block)
+    ));
+    assert!(builder.current.is_none(), "routing the failure seals the emission frontier");
+    assert!(
+        builder.traps.last().is_some_and(|trap| trap.error_paths),
+        "the boundary must record that an error edge joined it"
+    );
+}
+
+/// `Ordo ↦ textus`: every member (string-valued ones included, their
+/// discriminants absent) is probed by a fieldless variant construction and the
+/// member names are written into the shared result temp.
+#[test]
+fn enum_to_string_probes_unit_variants_and_writes_member_names() {
+    let mut types = TypeTable::new();
+    let enum_ty = types.intern(Type::Enum(ORDO));
+    let text_ty = types.primitive(Primitive::Textus);
+    let mut builder = route_builder(&types, &[(FIRST, ORDO), (LAST, ORDO)]);
+    let source = typed_shell(HirId(1), enum_ty, HirExpressionKind::Path(FIRST));
+    let route = HirConversioRoute::Ordo {
+        row: HirOrdoRow::ToTextus,
+        members: vec![
+            route_member(FIRST, NAME_FIRST, None),
+            route_member(LAST, NAME_LAST, None),
+        ],
+    };
+
+    let result = builder.lower_conversio_route(
+        &source,
+        &route,
+        None,
+        &typed_shell(HirId(2), text_ty, HirExpressionKind::Literal(HirLiteral::Int(0))),
+    );
+
+    assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
+    assert_eq!(branch_count(&builder), 2, "every member is probed, discriminant or not");
+    // One construct for the source path plus one probe per member.
+    assert_eq!(unit_variant_constructs(&builder, FIRST), 2);
+    assert_eq!(unit_variant_constructs(&builder, LAST), 1);
+    let Some(MirOperand::Place(result_place)) = result else {
+        panic!("the route must return its shared result place");
+    };
+    assert_eq!(
+        assigned_operands(&builder, &result_place),
+        vec![
+            MirOperand::Constant(MirConstant::String(NAME_FIRST)),
+            MirOperand::Constant(MirConstant::String(NAME_LAST)),
+        ]
+    );
+    assert!(builder.current_is_open());
+}
+
+/// `Ordo ↦ numerus`: the declared discriminants are written in declaration
+/// order and the analyzed-table miss edge is unreachable, not failing.
+#[test]
+fn enum_to_int_writes_each_declared_discriminant() {
+    let mut types = TypeTable::new();
+    let enum_ty = types.intern(Type::Enum(ORDO));
+    let int_ty = types.primitive(Primitive::Numerus);
+    let mut builder = route_builder(&types, &[(FIRST, ORDO), (LAST, ORDO)]);
+    let source = typed_shell(HirId(1), enum_ty, HirExpressionKind::Path(FIRST));
+    let route = HirConversioRoute::Ordo {
+        row: HirOrdoRow::ToNumerus,
+        members: vec![
+            route_member(FIRST, NAME_FIRST, Some(2)),
+            route_member(LAST, NAME_LAST, Some(-3)),
+        ],
+    };
+
+    let result = builder.lower_conversio_route(
+        &source,
+        &route,
+        None,
+        &typed_shell(HirId(2), int_ty, HirExpressionKind::Literal(HirLiteral::Int(0))),
+    );
+
+    assert!(builder.errors.is_empty(), "unexpected lowering errors: {:?}", builder.errors);
+    assert_eq!(branch_count(&builder), 2);
+    let Some(MirOperand::Place(result_place)) = result else {
+        panic!("the route must return its shared result place");
+    };
+    assert_eq!(
+        assigned_operands(&builder, &result_place),
+        vec![
+            MirOperand::Constant(MirConstant::Int(2)),
+            MirOperand::Constant(MirConstant::Int(-3))
+        ]
+    );
+    assert!(
+        has_terminator(&builder, |kind| matches!(kind, MirTerminatorKind::Unreachable)),
+        "a miss on an infallible row ends unreachable"
+    );
+    assert!(builder.current_is_open());
+}
+
+/// `Ordo ↦ numerus` trusts the analyzed table: a member without a
+/// discriminant stops lowering silently, by contract, without a diagnostic.
+#[test]
+fn enum_to_int_with_a_missing_discriminant_stops_lowering_without_a_diagnostic() {
+    let mut types = TypeTable::new();
+    let enum_ty = types.intern(Type::Enum(ORDO));
+    let int_ty = types.primitive(Primitive::Numerus);
+    let mut builder = route_builder(&types, &[(FIRST, ORDO)]);
+    let source = typed_shell(HirId(1), enum_ty, HirExpressionKind::Path(FIRST));
+    let route =
+        HirConversioRoute::Ordo { row: HirOrdoRow::ToNumerus, members: vec![route_member(FIRST, NAME_FIRST, None)] };
+
+    let result = builder.lower_conversio_route(
+        &source,
+        &route,
+        None,
+        &typed_shell(HirId(2), int_ty, HirExpressionKind::Literal(HirLiteral::Int(0))),
+    );
+
+    assert!(result.is_none(), "a malformed table stops lowering");
+    assert!(
+        builder.errors.is_empty(),
+        "the trust in the analyzed table is silent by contract"
+    );
+}

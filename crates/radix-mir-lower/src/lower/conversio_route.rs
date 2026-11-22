@@ -274,3 +274,7 @@ impl FunctionBuilder<'_> {
         self.terminate_current(MirTerminatorKind::Unreachable, span);
     }
 }
+
+#[cfg(test)]
+#[path = "conversio_route_test.rs"]
+mod conversio_route_tests;
