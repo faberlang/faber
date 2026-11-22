@@ -1591,6 +1591,7 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
             device::TENSOR_ARITHMETIC.name,
             tensor_arithmetic as *const u8,
         ),
+        (device::TENSOR_SELECT.name, tensor_select as *const u8),
         (device::TENSOR_MATMUL.name, tensor_matmul as *const u8),
         (device::TENSOR_MAP.name, tensor_map as *const u8),
         (device::TENSOR_METHOD.name, tensor_method as *const u8),
@@ -1718,10 +1719,14 @@ fn kind_from_code(arena: &Arena, code: i64) -> DenseKind {
     }
 }
 
-/// BF16 and text use the runner's boxed carrier, not a fictitious dense kind.
-/// BF16's packed device bytes are encoded by the existing element transport at binding time.
+/// BF16, text and optional cells use the runner's boxed carrier, not a fictitious dense
+/// kind. BF16's packed device bytes are encoded by the existing element transport at
+/// binding time; an optional element's absent cell is the runner's none value.
 fn tensor_kind_from_code(arena: &Arena, code: i64) -> Option<DenseKind> {
-    if matches!(code, device::TENSOR_KIND_BF16 | device::TENSOR_KIND_TEXT) {
+    if matches!(
+        code,
+        device::TENSOR_KIND_BF16 | device::TENSOR_KIND_TEXT | device::TENSOR_KIND_OPT
+    ) {
         None
     } else {
         Some(kind_from_code(arena, code))
@@ -1822,6 +1827,15 @@ fn cell_value(arena: &Arena, state: &BridgeState, tag: i32, bits: i64) -> Value 
         }
         t if t == abi::TAG_TENSOR as i32 => Value::Tensor(lookup_tensor(arena, state, bits)),
         t if t == abi::TAG_UNIT as i32 => Value::Unit,
+        // An optional cell is the none optional (null bits) or a present box around
+        // its inner carrier cell, the same decode the runtime's own display walks.
+        t if t == abi::TAG_OPT as i32 => {
+            // SAFETY: a `TAG_OPT` payload is null or a live present box from the runtime.
+            match unsafe { faber_rt_clif::optional_cell(bits as *const faber_rt_clif::Present) } {
+                None => Value::Nil,
+                Some((tag, bits)) => cell_value(arena, state, tag, bits),
+            }
+        }
         // A register vector is a list of lane cells, each its own carrier.
         t if t == abi::TAG_LIST as i32 => {
             // SAFETY: the stored vector's lane list is live for the call.
@@ -2944,6 +2958,14 @@ fn value_as_float(arena: &Arena, value: &Value) -> f64 {
     }
 }
 
+/// One runner value as its boolean form; mask logic traps on any other cell.
+fn value_as_bool(arena: &Arena, value: &Value) -> bool {
+    match value {
+        Value::Bool(flag) => *flag,
+        _ => trap(arena, "tensor logic element type mismatch"),
+    }
+}
+
 /// One operand's exact integer series.
 fn lift_ints(arena: &Arena, operand: &LiftOperand, count: usize) -> Vec<i128> {
     match operand {
@@ -3485,7 +3507,7 @@ unsafe extern "C" fn tensor_arithmetic(
     let arena = unsafe { &*arena };
     let kind_code = kind;
     let kind = kind_from_code(arena, kind_code);
-    if !matches!(op, 3..=16) {
+    if !matches!(op, 3..=20) {
         trap(arena, "device bridge tensor lift operator");
     }
     if matches!(op, 9 | 10) && !matches!(kind, DenseKind::F32 | DenseKind::F64) {
@@ -3493,7 +3515,7 @@ unsafe extern "C" fn tensor_arithmetic(
     }
     with_bridge(arena, move |state| {
         let left = lift_operand(arena, state, left_tag, left_bits);
-        let right = if matches!(op, 5 | 9 | 10) {
+        let right = if matches!(op, 5 | 9 | 10 | 17) {
             LiftOperand::Scalar(Value::Int(0))
         } else {
             lift_operand(arena, state, right_tag, right_bits)
@@ -3530,31 +3552,49 @@ unsafe extern "C" fn tensor_arithmetic(
                 trap(arena, "tensor lift has no tensor operand")
             }
         };
-        if matches!(op, 11..=16) {
+        if matches!(op, 11..=20) {
             let left_values = lift_values(&left, count);
             let right_values = lift_values(&right, count);
-            let ordering = match op {
-                13 => Some(radix_mir::MirBinOp::Lt),
-                14 => Some(radix_mir::MirBinOp::Gt),
-                15 => Some(radix_mir::MirBinOp::LtEq),
-                16 => Some(radix_mir::MirBinOp::GtEq),
-                _ => None,
-            };
             let data = (0..count)
-                .map(|index| match ordering {
-                    // The interpreter's own ordered comparison, so NaN, signed and unsigned
-                    // mixes and bit patterns order exactly as there.
-                    Some(order) => radix_mir_values::value::compare_values(
-                        left_values[index].clone(),
-                        right_values[index].clone(),
-                        order,
-                        Span::default(),
-                    )
-                    .unwrap_or_else(|error| trap(arena, &error.message)),
-                    None => {
+                .map(|index| match op {
+                    11 | 12 => {
                         let equal = left_values[index] == right_values[index];
                         Value::Bool(if op == 11 { equal } else { !equal })
                     }
+                    // The interpreter's own ordered comparison, so NaN, signed and unsigned
+                    // mixes and bit patterns order exactly as there.
+                    13 | 14 | 15 | 16 => radix_mir_values::value::compare_values(
+                        left_values[index].clone(),
+                        right_values[index].clone(),
+                        match op {
+                            13 => radix_mir::MirBinOp::Lt,
+                            14 => radix_mir::MirBinOp::Gt,
+                            15 => radix_mir::MirBinOp::LtEq,
+                            _ => radix_mir::MirBinOp::GtEq,
+                        },
+                        Span::default(),
+                    )
+                    .unwrap_or_else(|error| trap(arena, &error.message)),
+                    17 => Value::Bool(!value_as_bool(arena, &left_values[index])),
+                    18 => Value::Bool(
+                        value_as_bool(arena, &left_values[index])
+                            && value_as_bool(arena, &right_values[index]),
+                    ),
+                    19 => Value::Bool(
+                        value_as_bool(arena, &left_values[index])
+                            || value_as_bool(arena, &right_values[index]),
+                    ),
+                    // Coalescing fills each `none` cell of the left tensor with the right
+                    // carrier, the interpreter's per-element `vel` verdict: only the none
+                    // value is absent, every present carrier crosses unchanged.
+                    20 => {
+                        if matches!(left_values[index], Value::Nil) {
+                            right_values[index].clone()
+                        } else {
+                            left_values[index].clone()
+                        }
+                    }
+                    _ => trap(arena, "device bridge tensor lift operator"),
                 })
                 .collect();
             collect_if_due(arena, state, &extra);
@@ -3637,6 +3677,60 @@ unsafe extern "C" fn tensor_arithmetic(
     })
 }
 
+/// Select tensor lanes by a boolean mask: (mask tag, mask bits, then tag, then bits,
+/// else tag, else bits, result element kind) -> handle.
+///
+/// The mask is a `TAG_TENSOR` cell of boolean cells; each branch is a tensor of the
+/// mask's shape or a broadcast scalar. Every lane of both branches is read before the
+/// verdict chooses the stored cell, mirroring the eager interpreter lift: neither side
+/// is skipped, and the result keeps the mask's shape under the declared element kind.
+///
+/// # Safety
+///
+/// The arena pointer is the run's live root arena; tensor tags name registry tensors.
+unsafe extern "C" fn tensor_select(
+    arena: *const Arena,
+    mask_tag: i32,
+    mask_bits: i64,
+    then_tag: i32,
+    then_bits: i64,
+    else_tag: i32,
+    else_bits: i64,
+    kind: i64,
+) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let kind = kind_from_code(arena, kind);
+    with_bridge(arena, move |state| {
+        let mask = lift_operand(arena, state, mask_tag, mask_bits);
+        let then_operand = lift_operand(arena, state, then_tag, then_bits);
+        let else_operand = lift_operand(arena, state, else_tag, else_bits);
+        let LiftOperand::Tensor {
+            shape,
+            values: mask_values,
+        } = &mask
+        else {
+            trap(arena, "device bridge tensor select mask");
+        };
+        let count = mask_values.len();
+        let mut extra = vec![mask_bits];
+        let then_values = select_branch(arena, &then_operand, shape, count, then_bits, &mut extra);
+        let else_values = select_branch(arena, &else_operand, shape, count, else_bits, &mut extra);
+        let data = (0..count)
+            .map(|index| {
+                if value_as_bool(arena, &mask_values[index]) {
+                    then_values[index].clone()
+                } else {
+                    else_values[index].clone()
+                }
+            })
+            .collect();
+        collect_if_due(arena, state, &extra);
+        let tensor = lift_result_tensor(arena, data, kind, shape.clone());
+        tensor_handle(state, &tensor)
+    })
+}
+
 /// IEEE extrema propagate NaN and choose +0 for maximum and -0 for minimum.
 fn tensor_float_extremum(a: f64, b: f64, maximum: bool) -> f64 {
     if a.is_nan() || b.is_nan() {
@@ -3658,6 +3752,38 @@ fn lift_values(operand: &LiftOperand, count: usize) -> Vec<Value> {
     match operand {
         LiftOperand::Scalar(value) => vec![value.clone(); count],
         LiftOperand::Tensor { values, .. } => values.clone(),
+    }
+}
+
+/// One select branch's lane cells: a tensor branch must share the mask's shape and
+/// backing length, and a scalar branch broadcasts. A tensor branch's handle joins the
+/// collect list, because only the call in progress names it.
+fn select_branch(
+    arena: &Arena,
+    operand: &LiftOperand,
+    shape: &[i64],
+    count: usize,
+    bits: i64,
+    extra: &mut Vec<i64>,
+) -> Vec<Value> {
+    match operand {
+        LiftOperand::Tensor {
+            shape: branch_shape,
+            values,
+        } => {
+            if branch_shape != shape {
+                trap(
+                    arena,
+                    &format!("tensor select shapes {branch_shape:?} and {shape:?} differ"),
+                );
+            }
+            if values.len() != count {
+                trap(arena, "tensor select backing-length mismatch");
+            }
+            extra.push(bits);
+            values.clone()
+        }
+        LiftOperand::Scalar(value) => vec![value.clone(); count],
     }
 }
 

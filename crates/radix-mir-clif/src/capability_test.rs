@@ -741,9 +741,10 @@ fn host_tensor_route_admits_construction_element_access_and_sum() {
     );
 }
 
-/// The route admits the elementwise add, subtract, multiply lift and the matrix
-/// product; without one, both stay named subset refusals the object route can
-/// quote. The unsupported lift operators stay refused even with a route.
+/// The route admits the elementwise arithmetic, comparison, mask-logic, matrix
+/// product and coalesce lifts; without one, each stays a named subset refusal the
+/// object route can quote. Coalescing rides optional-element tensors over a dense
+/// inner carrier, and an optional element over a non-dense inner stays refused.
 #[test]
 fn host_tensor_route_admits_arithmetic_and_refuses_other_lifts() {
     let mut types = TypeTable::new();
@@ -783,6 +784,15 @@ fn host_tensor_route_admits_arithmetic_and_refuses_other_lifts() {
         MirLiftOp::TrueDiv,
         MirLiftOp::Max,
         MirLiftOp::Min,
+        MirLiftOp::Eq,
+        MirLiftOp::NotEq,
+        MirLiftOp::Lt,
+        MirLiftOp::Gt,
+        MirLiftOp::LtEq,
+        MirLiftOp::GtEq,
+        MirLiftOp::Not,
+        MirLiftOp::And,
+        MirLiftOp::Or,
     ] {
         let program = lift(op);
         let plain = classify_with_types(&program, &types);
@@ -798,14 +808,82 @@ fn host_tensor_route_admits_arithmetic_and_refuses_other_lifts() {
         assert!(routed.is_capable(), "route admits {op:?}: {routed:?}");
     }
 
-    let program = lift(MirLiftOp::Not);
+    // WHY: coalescing needs optional-element tensors; its own admission (and the plain
+    // route's refusal of every lift) is proven by the dedicated optional-element test below.
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let optional_integer = types.intern(Type::Option(integer));
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let holey = MirType::semantic(types.intern(Type::Tensor(optional_integer, extent)));
+    let whole = MirType::semantic(types.intern(Type::Tensor(integer, extent)));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, holey), local(1, whole)],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                    MirOperand::Place(MirPlace::local(MirLocalId(1))),
+                ],
+                holey,
+            ),
+            runtime_call(
+                MirIntrinsic::TensorLift(MirLiftOp::Coalesce),
+                vec![
+                    MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                    MirOperand::Constant(MirConstant::Int(0)),
+                ],
+                whole,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let plain = classify_with_types(&program, &types);
+    assert!(
+        plain
+            .gaps()
+            .iter()
+            .any(|gap| gap.shape().contains("TensorLift")),
+        "no route refuses the coalesce lift by name: {:?}",
+        plain.gaps()
+    );
+    let routed = crate::capability::classify_with_types_and_device(&program, &types, &route);
+    assert!(
+        routed.is_capable(),
+        "route admits an optional-element tensor and its coalesce: {routed:?}"
+    );
+
+    // An optional element over a non-dense inner carrier still has no bridge storage,
+    // so the route keeps that tensor family refused by name.
+    let mut types = TypeTable::new();
+    let optional_text = types.intern(Type::Option(types.primitive(Primitive::Textus)));
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let textual = MirType::semantic(types.intern(Type::Tensor(optional_text, extent)));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, textual)],
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
     let routed = crate::capability::classify_with_types_and_device(&program, &types, &route);
     assert!(
         routed
             .gaps()
             .iter()
-            .any(|gap| gap.shape().contains("TensorLift")),
-        "the route keeps unsupported lift operators refused: {:?}",
+            .any(|gap| gap.shape().contains("device value (tensor)")),
+        "the route keeps a non-dense optional element refused: {:?}",
         routed.gaps()
     );
 

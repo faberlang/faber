@@ -2018,6 +2018,10 @@ pub mod device {
     pub const TENSOR_KIND_I16: i64 = 11;
     /// Unsigned 16-bit element with widened i64 host backing and checked final cell stores.
     pub const TENSOR_KIND_U16: i64 = 12;
+    /// Boxed optional cells (`T ∪ none` over a dense inner carrier); not a typed dense
+    /// backing. An absent element crosses as the none optional, a present one as its
+    /// inner carrier cell.
+    pub const TENSOR_KIND_OPT: i64 = 13;
 
     /// Create one tensor of the given element kind, filled from one tagged cell:
     /// (fill tag, fill bits, shape list handle of `TAG_INT` cells, element kind) -> handle.
@@ -2452,10 +2456,24 @@ pub mod device {
     /// Embedder-only extended arithmetic uses a separate entry so admitted add/subtract/multiply loops
     /// remain unchanged. Codes: 3 floor divide, 4 floor remainder, 5 negate,
     /// 6 true divide, 7 maximum, 8 minimum, 9 square root, 10 cube root,
-    /// 11 element equality, 12 element inequality; cells follow the lift ABI above.
+    /// 11 element equality, 12 element inequality, 13–16 the ordered comparisons,
+    /// 17 mask negation, 18 mask conjunction, 19 mask disjunction, 20 elementwise
+    /// coalesce (a `none` cell of the left tensor takes the right carrier); cells follow
+    /// the lift ABI above, 11–19 store under the boolean dense kind, and 20 stores under
+    /// the declared result element kind.
     pub const TENSOR_ARITHMETIC: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_arithmetic",
         params: &[I64, I32, I64, I32, I64, I64],
+        ret: Some(I64),
+    };
+    /// Select tensor lanes by a boolean mask: (mask tag, mask bits, then tag, then bits,
+    /// else tag, else bits, result element kind) -> handle. The mask is a `TAG_TENSOR`
+    /// cell of boolean cells; each branch is a tensor of the mask's shape or a broadcast
+    /// scalar cell, and both branches are read at every lane before the verdict picks
+    /// the stored cell. Embedder-only, like the arithmetic entry beside it.
+    pub const TENSOR_SELECT: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_select",
+        params: &[I32, I64, I32, I64, I32, I64, I64],
         ret: Some(I64),
     };
     /// Multiply a rank-two tensor by a rank-two tensor or a vector in the interpreter's
@@ -2497,6 +2515,7 @@ pub mod device {
             TENSOR_FROM_FLAT_LANES.name,
             TENSOR_LIFT.name,
             TENSOR_ARITHMETIC.name,
+            TENSOR_SELECT.name,
             TENSOR_MATMUL.name,
             TENSOR_MAP.name,
             TENSOR_METHOD.name,

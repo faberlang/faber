@@ -3544,6 +3544,243 @@ fn mixed_width_tensor_arithmetic_joins_before_its_narrowing_store() {
     }
 }
 
+/// Lower one runtime-call statement over declared locals on a device route, returning the
+/// emitted object bytes. Tensor lifts are device-bridge operations, so the fixture always
+/// carries a route.
+fn lower_device_statement(
+    types: &TypeTable,
+    locals: Vec<MirLocal>,
+    statement: MirStatement,
+) -> Vec<u8> {
+    let vacuum = ty(types, Primitive::Vacuum);
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals,
+        temps: Vec::new(),
+        statements: vec![statement],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let interner = Interner::new();
+    let route = crate::capability::DeviceRoute::default();
+    let input = ProgramInput {
+        structs: &StructMeta::default(),
+        program: &program,
+        types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: Some(&route),
+    };
+    lower_program(&input).expect("device tensor statement lowers")
+}
+
+/// Comparison lifts yield a boolean mask of the operands' shape: every equality and
+/// ordered code crosses through the extended arithmetic bridge under the boolean kind.
+#[test]
+fn tensor_comparison_lifts_store_a_boolean_mask() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Fractus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+    let floats = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+    let flags =
+        MirType::semantic(types.intern(Type::Tensor(types.primitive(Primitive::Bivalens), shape)));
+    for op in [
+        MirLiftOp::Eq,
+        MirLiftOp::NotEq,
+        MirLiftOp::Lt,
+        MirLiftOp::Gt,
+        MirLiftOp::LtEq,
+        MirLiftOp::GtEq,
+    ] {
+        let statement = runtime_call(
+            MirIntrinsic::TensorLift(op),
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Place(MirPlace::local(MirLocalId(1))),
+            ],
+            Some(MirPlace::local(MirLocalId(2))),
+            flags,
+        );
+        let bytes = lower_device_statement(
+            &types,
+            vec![local(0, floats), local(1, floats), local(2, flags)],
+            statement,
+        );
+        let symbol = &crate::abi::device::TENSOR_ARITHMETIC;
+        assert!(names(&bytes, symbol.name), "{} stores a mask", symbol.name);
+        assert!(crate::abi::device::collects_tensors(symbol));
+    }
+}
+
+/// Mask logic combines boolean masks through the same extended bridge: `non` is unary,
+/// and `et`/`aut` pair a mask tensor with a second mask or a boolean scalar broadcast.
+#[test]
+fn tensor_logic_lifts_combine_boolean_masks() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Bivalens);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+    let flags = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+    for (op, args) in [
+        (
+            MirLiftOp::Not,
+            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+        ),
+        (
+            MirLiftOp::And,
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Constant(MirConstant::Bool(true)),
+            ],
+        ),
+        (
+            MirLiftOp::Or,
+            vec![
+                MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                MirOperand::Place(MirPlace::local(MirLocalId(1))),
+            ],
+        ),
+    ] {
+        let statement = runtime_call(
+            MirIntrinsic::TensorLift(op),
+            args,
+            Some(MirPlace::local(MirLocalId(2))),
+            flags,
+        );
+        let bytes = lower_device_statement(
+            &types,
+            vec![local(0, flags), local(1, flags), local(2, flags)],
+            statement,
+        );
+        let symbol = &crate::abi::device::TENSOR_ARITHMETIC;
+        assert!(names(&bytes, symbol.name), "{} combines masks", symbol.name);
+    }
+}
+
+/// A mask select crosses one dedicated bridge entry: the mask carries its handle, each
+/// branch a tensor of the same shape or a broadcast scalar cell, and the entry collects
+/// tensors so operand roots are published before the call.
+#[test]
+fn tensor_select_picks_lanes_through_the_mask_bridge() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let flag = types.primitive(Primitive::Bivalens);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+    let mask = MirType::semantic(types.intern(Type::Tensor(flag, shape)));
+    let floats = MirType::semantic(types.intern(Type::Tensor(float, shape)));
+    let locals = || {
+        vec![
+            local(0, mask),
+            local(1, floats),
+            local(2, floats),
+            local(3, floats),
+        ]
+    };
+    let tensor_branches = runtime_call(
+        MirIntrinsic::TensorLift(MirLiftOp::Select),
+        vec![
+            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            MirOperand::Place(MirPlace::local(MirLocalId(1))),
+            MirOperand::Place(MirPlace::local(MirLocalId(2))),
+        ],
+        Some(MirPlace::local(MirLocalId(3))),
+        floats,
+    );
+    let bytes = lower_device_statement(&types, locals(), tensor_branches);
+    let symbol = &crate::abi::device::TENSOR_SELECT;
+    assert!(names(&bytes, symbol.name), "{} picks lanes", symbol.name);
+    assert!(crate::abi::device::collects_tensors(symbol));
+    let scalar_branches = runtime_call(
+        MirIntrinsic::TensorLift(MirLiftOp::Select),
+        vec![
+            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            MirOperand::Constant(MirConstant::Float(1.0)),
+            MirOperand::Constant(MirConstant::Float(0.0)),
+        ],
+        Some(MirPlace::local(MirLocalId(3))),
+        floats,
+    );
+    let bytes = lower_device_statement(&types, locals(), scalar_branches);
+    assert!(
+        names(&bytes, symbol.name),
+        "{} broadcasts scalars",
+        symbol.name
+    );
+}
+
+/// Coalescing crosses the same extended arithmetic entry as the mask codes: the left
+/// cell is a tensor of optional elements (a handle like any other tensor), the right a
+/// broadcast scalar of the inner carrier, and the result stores under the declared
+/// inner element kind.
+#[test]
+fn tensor_coalesce_lift_fills_none_cells_through_the_arithmetic_bridge() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let optional_integer = types.intern(Type::Option(integer));
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let holey = MirType::semantic(types.intern(Type::Tensor(optional_integer, extent)));
+    let whole = MirType::semantic(types.intern(Type::Tensor(integer, extent)));
+    let statement = runtime_call(
+        MirIntrinsic::TensorLift(MirLiftOp::Coalesce),
+        vec![
+            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            MirOperand::Constant(MirConstant::Int(0)),
+        ],
+        Some(MirPlace::local(MirLocalId(1))),
+        whole,
+    );
+    let bytes = lower_device_statement(&types, vec![local(0, holey), local(1, whole)], statement);
+    let symbol = &crate::abi::device::TENSOR_ARITHMETIC;
+    assert!(
+        names(&bytes, symbol.name),
+        "{} fills none cells",
+        symbol.name
+    );
+    assert!(crate::abi::device::collects_tensors(symbol));
+}
+
+/// A flat list of optional cells fills a tensor under the optional bridge kind: the
+/// scalar from-flat symbol carries the list handle, so each optional cell crosses for
+/// the bridge to decode, and the lanes symbol must not join.
+#[test]
+fn optional_tensor_from_flat_crosses_the_scalar_bridge_symbol() {
+    let mut types = TypeTable::new();
+    let integer = types.primitive(Primitive::Numerus);
+    let optional_integer = types.intern(Type::Option(integer));
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let holey = MirType::semantic(types.intern(Type::Tensor(optional_integer, extent)));
+    let flat = MirType::semantic(types.intern(Type::Array(optional_integer)));
+    let statement = runtime_call(
+        MirIntrinsic::Collection(MirCollectionOp::TensorFromFlat),
+        vec![
+            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+        ],
+        Some(MirPlace::local(MirLocalId(1))),
+        holey,
+    );
+    let bytes = lower_device_statement(&types, vec![local(0, flat), local(1, holey)], statement);
+    let symbol = &crate::abi::device::TENSOR_FROM_FLAT;
+    assert!(
+        names(&bytes, symbol.name),
+        "{} carries the cells",
+        symbol.name
+    );
+    let lanes = &crate::abi::device::TENSOR_FROM_FLAT_LANES;
+    assert!(
+        !names(&bytes, lanes.name),
+        "optional cells are not register lanes"
+    );
+}
+
 #[test]
 fn optional_chain_calls_a_direct_method_only_on_the_present_path() {
     let mut types = TypeTable::new();

@@ -1302,8 +1302,15 @@ impl FunctionLower<'_, '_> {
                 | MirLiftOp::Lt
                 | MirLiftOp::Gt
                 | MirLiftOp::LtEq
-                | MirLiftOp::GtEq),
+                | MirLiftOp::GtEq
+                | MirLiftOp::Not
+                | MirLiftOp::And
+                | MirLiftOp::Or
+                | MirLiftOp::Coalesce),
             ) => self.tensor_lift(destination, *op, call, &call.args),
+            MirIntrinsic::TensorLift(MirLiftOp::Select) => {
+                self.tensor_select(destination, call, &call.args)
+            }
             MirIntrinsic::TensorShapeCheck(check) => self.tensor_shape_check(check, &call.args),
             MirIntrinsic::TensorShapeSize(expression) => {
                 self.tensor_shape_size(destination, expression, &call.args)

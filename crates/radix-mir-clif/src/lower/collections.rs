@@ -3,8 +3,8 @@ use super::{
     MirAggregateFields, MirAggregateItem, MirAggregateKind, MirCollectionOp, MirLiftOp,
     MirMathFunction, MirNamedOperand, MirOperand, MirPlace, MirProjection, MirRuntimeCall,
     MirShapeCheck, MirType, Module, NumericWidth, Primitive, Rep, RuntimeSymbol, Type, TypeId,
-    TypeTable, Value, abi, convert, dense_vector_lanes, lift, rep_of, resolve, tensor_kind_code,
-    trap_text, types,
+    TypeTable, Value, abi, convert, dense_vector_lanes, lift, optional_tensor_kind_code, rep_of,
+    resolve, tensor_kind_code, trap_text, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -2274,6 +2274,18 @@ impl FunctionLower<'_, '_> {
         }
     }
 
+    /// The bridge kind a flat list's cells fill a tensor under. An optional element
+    /// (`T ∪ none` over a dense inner carrier) crosses as boxed cells under the
+    /// optional kind — each list cell is an optional cell the bridge decodes to its
+    /// inner carrier or the none value — while every other element keeps the dense
+    /// kind `flat_kind` admits.
+    pub(super) fn from_flat_kind(&self, element: TypeId) -> Lowered<i64> {
+        match optional_tensor_kind_code(self.state.input.types, element) {
+            Some(kind) => Ok(kind),
+            None => self.flat_kind(element, "tensor from flat"),
+        }
+    }
+
     /// Whether a tensor element is the stored decimal `d64`.
     pub(super) fn element_is_decimal(table: &TypeTable, element: TypeId) -> bool {
         matches!(
@@ -2934,8 +2946,12 @@ impl FunctionLower<'_, '_> {
                 // A vector element of dense scalar lanes crosses as a list of lane lists; the
                 // exact-count contract matches the scalar symbol, including the recoverable
                 // count mismatch. A padded fill cannot carry a vector cell, so that form
-                // declines by name.
-                if tensor_kind_code(self.state.input.types, *element).is_none() {
+                // declines by name. An optional element takes the scalar symbol under the
+                // optional kind, so it is not a lane candidate.
+                let optional_kind = optional_tensor_kind_code(self.state.input.types, *element);
+                if tensor_kind_code(self.state.input.types, *element).is_none()
+                    && optional_kind.is_none()
+                {
                     let (lane_kind, lanes) =
                         dense_vector_lanes(self.state.input.types, *element)
                             .ok_or_else(|| Decline::not_yet("tensor from flat element"))?;
@@ -2966,7 +2982,9 @@ impl FunctionLower<'_, '_> {
                 }
                 // A `d64` list element is a decimal handle; the bridge applies the store policy
                 // and stores the raw carrier, so the tensor kind is the carrier's `i64`.
-                let kind = if Self::element_is_decimal(self.state.input.types, *element) {
+                let kind = if let Some(kind) = optional_kind {
+                    kind
+                } else if Self::element_is_decimal(self.state.input.types, *element) {
                     tensor_kind_code(self.state.input.types, *element)
                         .ok_or_else(|| Decline::not_yet("decimal tensor from flat element"))?
                 } else {
@@ -3308,7 +3326,7 @@ impl FunctionLower<'_, '_> {
             return Err(Decline::new("tensor math without destination"));
         };
         let kind = self.tensor_result_kind(call)?;
-        let (tag, bits) = self.tensor_lift_cell(operand)?;
+        let (tag, bits) = self.tensor_lift_cell(operand, false)?;
         let zero_tag = self.builder.ins().iconst(types::I32, 0);
         let zero_bits = self.builder.ins().iconst(types::I64, 0);
         let op = self.builder.ins().iconst(types::I64, op);
@@ -3356,13 +3374,16 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<()> {
         let (left, right) = match args {
             [left, right] => (left, right),
-            [operand] if op == MirLiftOp::Neg => (operand, operand),
+            [operand] if matches!(op, MirLiftOp::Neg | MirLiftOp::Not) => (operand, operand),
             _ => return Err(Decline::new("tensor lift arity")),
         };
         let Some(destination) = destination else {
             return Err(Decline::new("tensor lift without destination"));
         };
         let kind = self.tensor_result_kind(call)?;
+        // WHY: mask logic is the one lift family whose scalar peers are boolean, so
+        // its cells admit the boolean carrier beside the numeric ones.
+        let logic = matches!(op, MirLiftOp::Not | MirLiftOp::And | MirLiftOp::Or);
         let op = match op {
             MirLiftOp::Add => 0,
             MirLiftOp::Sub => 1,
@@ -3379,6 +3400,10 @@ impl FunctionLower<'_, '_> {
             MirLiftOp::Gt => 14,
             MirLiftOp::LtEq => 15,
             MirLiftOp::GtEq => 16,
+            MirLiftOp::Not => 17,
+            MirLiftOp::And => 18,
+            MirLiftOp::Or => 19,
+            MirLiftOp::Coalesce => 20,
             _ => return Err(Decline::not_yet("tensor lift operator")),
         };
         // Only legacy arithmetic methods preserve unrounded intermediates.
@@ -3401,8 +3426,8 @@ impl FunctionLower<'_, '_> {
         };
         let op = self.builder.ins().iconst(types::I64, op);
         let kind = self.builder.ins().iconst(types::I64, kind);
-        let (left_tag, left_bits) = self.tensor_lift_cell(left)?;
-        let (right_tag, right_bits) = self.tensor_lift_cell(right)?;
+        let (left_tag, left_bits) = self.tensor_lift_cell(left, logic)?;
+        let (right_tag, right_bits) = self.tensor_lift_cell(right, logic)?;
         let handle = self.call_runtime(
             symbol,
             &[op, left_tag, left_bits, right_tag, right_bits, kind],
@@ -3411,12 +3436,53 @@ impl FunctionLower<'_, '_> {
         self.define_result(destination, Some(handle), Rep::Tensor)
     }
 
+    /// Select tensor lanes by a boolean mask through the tensor ABI: the mask is a
+    /// tensor handle, each branch a tensor of the mask's shape or a broadcast scalar
+    /// cell, and both branches cross before the runtime reads every lane, so neither
+    /// side is skipped. The result keeps the mask's shape under the call's element kind.
+    pub(super) fn tensor_select(
+        &mut self,
+        destination: Option<&MirPlace>,
+        call: &MirRuntimeCall,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let [mask, then_value, else_value] = args else {
+            return Err(Decline::new("tensor select arity"));
+        };
+        let Some(destination) = destination else {
+            return Err(Decline::new("tensor select without destination"));
+        };
+        let kind = self.tensor_result_kind(call)?;
+        let (mask_value, mask_rep) = self.scalar(mask)?;
+        if mask_rep != Rep::Tensor {
+            return Err(Decline::new("tensor select mask"));
+        }
+        let mask_tag = self
+            .builder
+            .ins()
+            .iconst(types::I32, Self::element_tag(mask_rep)?);
+        let mask_bits = self.element_bits_unpinned(mask_value, mask_rep);
+        let (then_tag, then_bits) = self.tensor_lift_cell(then_value, true)?;
+        let (else_tag, else_bits) = self.tensor_lift_cell(else_value, true)?;
+        let kind = self.builder.ins().iconst(types::I64, kind);
+        let handle = self.call_runtime(
+            &abi::device::TENSOR_SELECT,
+            &[
+                mask_tag, mask_bits, then_tag, then_bits, else_tag, else_bits, kind,
+            ],
+        )?;
+        let handle = handle.ok_or_else(|| Decline::new("tensor select result"))?;
+        self.define_result(destination, Some(handle), Rep::Tensor)
+    }
+
     /// One lift operand's tagged cell: a tensor carries its handle, a numeric
-    /// scalar its carrier; anything else declines by name.
-    fn tensor_lift_cell(&mut self, operand: &MirOperand) -> Lowered<(Value, Value)> {
+    /// scalar its carrier; anything else declines by name. Mask logic also
+    /// admits the boolean scalar carrier, its only non-numeric peer.
+    fn tensor_lift_cell(&mut self, operand: &MirOperand, logic: bool) -> Lowered<(Value, Value)> {
         let (value, rep) = self.scalar(operand)?;
         match rep {
             Rep::Tensor | Rep::Int | Rep::Float => {}
+            Rep::Bool if logic => {}
             _ => return Err(Decline::not_yet("tensor lift operand")),
         }
         let tag = self

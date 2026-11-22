@@ -390,7 +390,8 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         // carrier as the runner; atomic values keep falling through.
         Type::Tensor(element, _)
             if tensor_kind_code(table, *element).is_some()
-                || dense_vector_lanes(table, *element).is_some() =>
+                || dense_vector_lanes(table, *element).is_some()
+                || optional_tensor_kind_code(table, *element).is_some() =>
         {
             Ok(Rep::Tensor)
         }
@@ -441,6 +442,19 @@ pub(crate) fn tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64
             Some(abi::device::TENSOR_KIND_BF16)
         }
         _ => dense_kind_code(table, element),
+    }
+}
+
+/// Bridge storage code for an optional tensor element (`T ∪ none` whose inner carrier
+/// is dense): boxed cells under the optional kind. An absent element crosses as the
+/// none optional and a present one as its inner carrier, so cell-exchange sites that
+/// cannot encode an optional keep refusing by name.
+pub(crate) fn optional_tensor_kind_code(table: &TypeTable, element: TypeId) -> Option<i64> {
+    match resolve(table, element) {
+        Type::Option(inner) if dense_kind_code(table, *inner).is_some() => {
+            Some(abi::device::TENSOR_KIND_OPT)
+        }
+        _ => None,
     }
 }
 

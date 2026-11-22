@@ -695,7 +695,8 @@ impl<'a> ClifCapability<'a> {
             // stencil state tensor crosses the bridge; its host element reads still decline.
             Type::Tensor(element, _) if self.device.is_some() => {
                 (crate::lower::tensor_kind_code(self.types, *element).is_none()
-                    && crate::lower::dense_vector_lanes(self.types, *element).is_none())
+                    && crate::lower::dense_vector_lanes(self.types, *element).is_none()
+                    && crate::lower::optional_tensor_kind_code(self.types, *element).is_none())
                 .then(|| Gap::Policy("device value (tensor)".to_owned()))
             }
             Type::Tensor(..) => Some(Gap::Policy(
@@ -1872,8 +1873,19 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirLiftOp::Gt
                         | MirLiftOp::LtEq
                         | MirLiftOp::GtEq
+                        | MirLiftOp::Not
+                        | MirLiftOp::And
+                        | MirLiftOp::Or
+                        | MirLiftOp::Coalesce
                 )
-            ) || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
+            ) || (matches!(
+                &call.intrinsic,
+                MirIntrinsic::TensorLift(MirLiftOp::Select)
+            ) && matches!(
+                self.types
+                    .get(self.resolve_alias(call.return_ty.semantic_id())),
+                Type::Tensor(..)
+            )) || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
             if conversion.store.is_none()
                 && crate::lower::tensor_representation_conversion(
                     self.types,

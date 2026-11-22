@@ -543,6 +543,189 @@ fn extended_tensor_arithmetic_rounds_f32_results_before_tensor_storage() {
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
 }
 
+/// Mask comparisons, mask logic and lane select follow the interpreter's verdicts through
+/// the bridge: a comparison stores one boolean cell per element, `non`/`et`/`aut` combine
+/// those cells without skipping either side, and a select reads both branches before the
+/// mask picks each stored cell, with a broadcast scalar branch beside a tensor branch.
+#[test]
+fn tensor_mask_logic_and_select_follow_the_interpreter_verdicts() {
+    /// One registered tensor's flattened cells as raw bits, in row-major order.
+    ///
+    /// # Safety
+    ///
+    /// The handle names a registered tensor of a live run, and the fresh flat list stays
+    /// live for the enclosing entry.
+    unsafe fn cells(arena: &Arena, handle: i64, tag: i32) -> Vec<i64> {
+        // SAFETY: the handle names a registered tensor, and the fresh flat list stays live
+        // for the enclosing entry.
+        unsafe {
+            let flat = tensor_flatten(arena, handle, tag);
+            list_cells(arena, flat)
+                .into_iter()
+                .map(|(_, bits)| bits)
+                .collect()
+        }
+    }
+
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-mask-logic-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let float_bits = |value: f64| i64::from_ne_bytes(value.to_bits().to_ne_bytes());
+        // SAFETY: every handle names a tensor of this run's registry, and each fresh flat
+        // list is consumed before another is created.
+        let status = unsafe {
+            let flat = faber_rt_clif::__faber_clif_v1_list_new(arena);
+            let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+            for value in [1.0_f64, 3.0] {
+                push_cell(arena, flat, abi::TAG_FLOAT as i32, float_bits(value));
+            }
+            push_cell(arena, shape, abi::TAG_INT as i32, 2);
+            let source = tensor_from_flat(arena, flat, shape, device::DENSE_KIND_F32, 0, 0, 0);
+            // `source ≻ 2.0` gives [false, true]; `non`, `et` and `aut` recombine it.
+            let greater = tensor_arithmetic(
+                arena,
+                14,
+                abi::TAG_TENSOR as i32,
+                source,
+                abi::TAG_FLOAT as i32,
+                float_bits(2.0),
+                device::DENSE_KIND_BOOL,
+            );
+            let negated = tensor_arithmetic(
+                arena,
+                17,
+                abi::TAG_TENSOR as i32,
+                greater,
+                0,
+                0,
+                device::DENSE_KIND_BOOL,
+            );
+            let conjoined = tensor_arithmetic(
+                arena,
+                18,
+                abi::TAG_TENSOR as i32,
+                greater,
+                abi::TAG_BOOL as i32,
+                1,
+                device::DENSE_KIND_BOOL,
+            );
+            let disjoined = tensor_arithmetic(
+                arena,
+                19,
+                abi::TAG_TENSOR as i32,
+                greater,
+                abi::TAG_TENSOR as i32,
+                negated,
+                device::DENSE_KIND_BOOL,
+            );
+            // The mask picks between the tensor's own lanes and a broadcast scalar.
+            let picked = tensor_select(
+                arena,
+                abi::TAG_TENSOR as i32,
+                greater,
+                abi::TAG_TENSOR as i32,
+                source,
+                abi::TAG_FLOAT as i32,
+                float_bits(0.5),
+                device::DENSE_KIND_F32,
+            );
+            let flags = |handle: i64| {
+                cells(arena, handle, abi::TAG_BOOL as i32)
+                    .into_iter()
+                    .map(|bits| bits != 0)
+                    .collect::<Vec<_>>()
+            };
+            let lanes = cells(arena, picked, abi::TAG_FLOAT as i32)
+                .into_iter()
+                .map(|bits| f64::from_bits(bits as u64))
+                .collect::<Vec<_>>();
+            i32::from(
+                flags(greater) != [false, true]
+                    || flags(negated) != [true, false]
+                    || flags(conjoined) != [false, true]
+                    || flags(disjoined) != [true, true]
+                    || lanes != [0.5, 3.0],
+            )
+        };
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        status
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
+/// Optional-element tensors cross the bridge as boxed cells under the optional kind: a
+/// flat list of optional cells fills a `T ∪ none` tensor (a none cell is null bits, a
+/// present one a boxed carrier), and the coalesce lift fills each none cell with the
+/// fallback carrier, storing the present carriers under the declared inner kind.
+#[test]
+fn optional_tensor_cells_coalesce_through_the_bridge() {
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live arena to this entry.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("optional-tensor-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        // SAFETY: fresh arena-owned lists stay live for the enclosing entry, and the
+        // optional boxes the from-flat call reads are arena-owned with it.
+        let status = unsafe {
+            let flat = faber_rt_clif::__faber_clif_v1_list_new(arena);
+            let shape = faber_rt_clif::__faber_clif_v1_list_new(arena);
+            // `[1, null, 3, null]` as optional cells: present cells box their carrier.
+            for cell in [Some(1_i64), None, Some(3), None] {
+                let bits = match cell {
+                    Some(value) => {
+                        faber_rt_clif::__faber_clif_v1_opt_some(arena, abi::TAG_INT as i32, value)
+                            as i64
+                    }
+                    None => 0,
+                };
+                push_cell(arena, flat, abi::TAG_OPT as i32, bits);
+            }
+            push_cell(arena, shape, abi::TAG_INT as i32, 4);
+            assert_eq!(tensor_kind_from_code(arena, device::TENSOR_KIND_OPT), None);
+            let holes = tensor_from_flat(arena, flat, shape, device::TENSOR_KIND_OPT, 0, 0, 0);
+            // `holes coalesce each 0` gives `[1, 0, 3, 0]` under the integer kind.
+            let zeroed = tensor_arithmetic(
+                arena,
+                20,
+                abi::TAG_TENSOR as i32,
+                holes,
+                abi::TAG_INT as i32,
+                0,
+                device::DENSE_KIND_I64,
+            );
+            let flattened = tensor_flatten(arena, zeroed, abi::TAG_INT as i32);
+            let actual = list_cells(arena, flattened);
+            let expected = [1_i64, 0, 3, 0];
+            i32::from(
+                actual.len() != expected.len()
+                    || actual
+                        .iter()
+                        .zip(expected)
+                        .any(|(&(tag, bits), value)| tag != abi::TAG_INT as i32 || bits != value),
+            )
+        };
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        status
+    }
+    // SAFETY: entry obeys the runtime C ABI and retains no arena pointers.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
+
 #[test]
 fn floating_result_cells_round_only_f32_and_keep_ieee_values() {
     unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
