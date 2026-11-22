@@ -20,6 +20,97 @@ use radix_hir::HirId;
 const BINDER: DefId = DefId(31);
 const ITEM: Symbol = Symbol(7);
 
+#[test]
+fn inbound_sermo_cursor_pulls_in_the_loop_condition_and_break_skips_the_next_pull() {
+    let mut types = TypeTable::new();
+    let tuus_def = DefId(41);
+    let frame_def = DefId(42);
+    let tuus_ty = types.intern(Type::Struct(tuus_def));
+    let frame_ty = types.intern(Type::Struct(frame_def));
+    let cursor_ty = types.intern(Type::Cursor(frame_ty));
+    let vacuum = types.primitive(Primitive::Vacuum);
+    types.option(frame_ty);
+    let mut interner = Interner::new();
+    let cursor_name = interner.intern("cursor");
+    let receiver_def = DefId(43);
+    let binding = DefId(44);
+    let item_name = Symbol(8);
+    let receiver_name = Symbol(9);
+
+    let mut builder = FunctionBuilder::new(&types);
+    builder.context = FunctionBuilderContext {
+        interner: Some(&interner),
+        tuus_def: Some(tuus_def),
+        scrinium_def: Some(frame_def),
+        ..FunctionBuilderContext::empty()
+    };
+    builder.add_param(receiver_def, receiver_name, tuus_ty, HirParamMode::Owned, Span::default());
+    let entry = builder.fresh_block(Span::default());
+    builder.switch_to(entry);
+
+    let receiver = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Path(receiver_def),
+        ty: Some(tuus_ty),
+        span: Span::default(),
+    };
+    let cursor = HirExpression {
+        id: HirId(2),
+        kind: HirExpressionKind::MethodCall(Box::new(receiver), cursor_name, Vec::new(), Vec::new(), None),
+        ty: Some(cursor_ty),
+        span: Span::default(),
+    };
+    let body = HirBlock::simple(
+        vec![HirStatement { id: HirId(3), kind: HirStatementKind::Rumpe, span: Span::default() }],
+        None,
+        Span::default(),
+    );
+    let expression =
+        HirExpression { id: HirId(4), kind: HirExpressionKind::Vacua, ty: Some(vacuum), span: Span::default() };
+    builder
+        .lower_itera_expr(HirIteraMode::Ex, &[], binding, item_name, false, &cursor, &body, &expression)
+        .expect("the inbound cursor walk lowers");
+    assert!(builder.errors.is_empty(), "lowering errors: {:?}", builder.errors);
+
+    let pulls = builder
+        .blocks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, block)| {
+            block
+                .statements
+                .iter()
+                .any(|statement| {
+                    matches!(
+                        &statement.kind,
+                        MirStatementKind::RuntimeCall { call, .. }
+                            if matches!(call.intrinsic, MirIntrinsic::Sermo(radix_mir::MirSermoOp::Receive { .. }))
+                    )
+                })
+                .then_some(index)
+        })
+        .collect::<Vec<_>>();
+    let [condition] = pulls.as_slice() else {
+        panic!("the loop condition contains its one receive call: {pulls:?}");
+    };
+    let MirTerminatorKind::Branch { then_block: body, else_block: after, .. } = &builder.blocks[*condition]
+        .terminator
+        .as_ref()
+        .expect("receive condition terminates")
+        .kind
+    else {
+        panic!("the receive condition branches on frame presence");
+    };
+    assert_eq!(
+        builder.blocks[body.0 as usize]
+            .terminator
+            .as_ref()
+            .map(|term| &term.kind),
+        Some(&MirTerminatorKind::Goto(*after)),
+        "the break leaves the body without reaching the next receive"
+    );
+}
+
 fn int_literal(magnitude: u64, ty: TypeId, id: HirId) -> HirExpression {
     HirExpression {
         id,

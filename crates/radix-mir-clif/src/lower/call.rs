@@ -1192,6 +1192,12 @@ impl FunctionLower<'_, '_> {
                 }
                 Ok(())
             }
+            MirIntrinsic::Sermo(MirSermoOp::Cursor { .. }) => {
+                let Some(destination) = destination else {
+                    return Err(Decline::new("sermo cursor without destination"));
+                };
+                self.runtime_sermo_cursor(destination, call)
+            }
             MirIntrinsic::Sermo(MirSermoOp::Receive { frame }) => {
                 let Some(destination) = destination else {
                     return Err(Decline::new("sermo receive without destination"));
@@ -1533,6 +1539,28 @@ impl FunctionLower<'_, '_> {
                 self.invoke_ad_handler(handler, handle, None)?;
             }
         }
+        Ok(())
+    }
+
+    /// Keep the live directional handle as the physical cursor carrier. Inbound iteration
+    /// lowers each receive in its loop condition rather than materializing this cursor.
+    fn runtime_sermo_cursor(
+        &mut self,
+        destination: &MirPlace,
+        call: &MirRuntimeCall,
+    ) -> Lowered<()> {
+        let [receiver] = call.args.as_slice() else {
+            return Err(Decline::new("sermo cursor arity"));
+        };
+        let (handle, rep) = self.scalar(receiver)?;
+        if rep != Rep::Record {
+            return Err(Decline::new("sermo cursor receiver"));
+        }
+        let (variable, cursor_rep) = self.place_slot(destination)?;
+        if cursor_rep != Rep::List {
+            return Err(Decline::new("sermo cursor destination representation"));
+        }
+        self.define_slot(variable, handle);
         Ok(())
     }
 

@@ -37,8 +37,8 @@ use radix_mir::{
     MirConversion, MirDeviceBlockOp, MirFunction, MirFunctionId, MirFunctionSignature,
     MirIntrinsic, MirLiftOp, MirLocal, MirOperand, MirOptionChainLink, MirOptionOp, MirParam,
     MirPlace, MirProgram, MirProjection, MirProvider, MirProviderKind, MirRuntimeCall, MirSermoOp,
-    MirStatementKind, MirTemp, MirTerminator, MirTerminatorKind, MirType, MirUnOp, MirValue,
-    MirValueKind, ValidatedMir,
+    MirStatement, MirStatementKind, MirTemp, MirTerminator, MirTerminatorKind, MirType, MirUnOp,
+    MirValue, MirValueKind, ValidatedMir,
 };
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{BitsWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
@@ -175,6 +175,32 @@ pub struct ClifCapability<'a> {
     /// Direct register-matrix slots in the current function. Keep scalar/tensor slots out
     /// of this index so unrelated runtime calls never scan the function's entire slot table.
     matrix_places: Vec<radix_mir::MirPlaceBase>,
+    /// Result temps of inbound sermo cursors whose values are never read. The MIR loop-lowering
+    /// fast path consumes the receiver directly in repeated Receive calls, leaving this marker
+    /// temp unused; every cursor result that escapes that shape must remain a named gap.
+    unused_sermo_cursor_temps: FxHashSet<radix_mir::MirTempId>,
+}
+
+/// Collect temporary slots read as operands, excluding statement destinations. A cursor result
+/// temp read by any operation is not the private marker consumed by the inbound-frame loop path.
+#[derive(Default)]
+struct TempOperandUses(FxHashSet<radix_mir::MirTempId>);
+
+impl MirVisitor for TempOperandUses {
+    fn visit_operand(&mut self, operand: &MirOperand) {
+        match operand {
+            MirOperand::Temp(temp) => {
+                self.0.insert(*temp);
+            }
+            MirOperand::Place(place) => {
+                if let radix_mir::MirPlaceBase::Temp(temp) = &place.base {
+                    self.0.insert(*temp);
+                }
+            }
+            MirOperand::Value(_) | MirOperand::Constant(_) => {}
+        }
+        radix_mir::visit::walk_operand(self, operand);
+    }
 }
 
 /// The semantic types conversations are opened as, across the whole program.
@@ -431,6 +457,7 @@ impl<'a> ClifCapability<'a> {
             bit_pattern_ok: true,
             patterns: crate::lower::PatternFacts::default(),
             matrix_places: Vec::new(),
+            unused_sermo_cursor_temps: FxHashSet::default(),
         }
     }
 
@@ -1495,6 +1522,35 @@ impl MirVisitor for ClifCapability<'_> {
             })
             .map(|(base, _)| base.clone())
             .collect();
+        let mut cursor_uses = TempOperandUses::default();
+        for block in &function.blocks {
+            cursor_uses.visit_block(block);
+        }
+        self.unused_sermo_cursor_temps = function
+            .blocks
+            .iter()
+            .flat_map(|block| &block.statements)
+            .filter_map(|statement| {
+                let MirStatementKind::RuntimeCall {
+                    destination: Some(destination),
+                    call,
+                } = &statement.kind
+                else {
+                    return None;
+                };
+                if !matches!(
+                    call.intrinsic,
+                    MirIntrinsic::Sermo(MirSermoOp::Cursor { .. })
+                ) || !destination.projections.is_empty()
+                {
+                    return None;
+                }
+                let radix_mir::MirPlaceBase::Temp(temp) = destination.base else {
+                    return None;
+                };
+                (!cursor_uses.0.contains(&temp)).then_some(temp)
+            })
+            .collect();
         self.bit_pattern_ok =
             crate::lower::bit_pattern_admitted(self.types, function, &self.patterns);
         if let Some(reachable) = &self.reachable
@@ -1540,6 +1596,28 @@ impl MirVisitor for ClifCapability<'_> {
             self.check_type(error_ty);
         }
         radix_mir::visit::walk_function(self, function);
+    }
+
+    /// A sermo cursor's handle-backed `List` carrier is valid only for the direct inbound-loop
+    /// lowering, where the cursor-result temp is deliberately unused and each condition pulls a
+    /// frame from the original receiver. Any observable result would otherwise reach list code.
+    fn visit_stmt(&mut self, statement: &MirStatement) {
+        if let MirStatementKind::RuntimeCall { destination, call } = &statement.kind
+            && matches!(
+                call.intrinsic,
+                MirIntrinsic::Sermo(MirSermoOp::Cursor { .. })
+            )
+        {
+            let direct_pull = destination.as_ref().is_some_and(|place| {
+                place.projections.is_empty()
+                    && matches!(place.base, radix_mir::MirPlaceBase::Temp(temp)
+                        if self.unused_sermo_cursor_temps.contains(&temp))
+            });
+            if !direct_pull {
+                self.record(Gap::not_yet("sermo inbound cursor stream".to_owned()));
+            }
+        }
+        radix_mir::visit::walk_stmt(self, statement);
     }
 
     /// Check access-mode ABI hazards separately from whether the value has a carrier.
@@ -1939,16 +2017,6 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
-        // CLIF's native-leaf route supports one received frame, followed by the inbound terminal.
-        // A resumable cursor would need producer suspension/resumption and remains an explicit gap.
-        if matches!(
-            &call.intrinsic,
-            MirIntrinsic::Sermo(MirSermoOp::Cursor { .. })
-        ) {
-            self.record(Gap::not_yet("sermo inbound cursor stream".to_owned()));
-            radix_mir::visit::walk_runtime_call(self, call);
-            return;
-        }
         // Conversation-to-value conversion is materialization, not ordinary scalar display.
         // The conversion predicate recognizes only reply shapes with a lowering path; other
         // operations can pass this family-level gate and still be refused by the emitter.
@@ -1980,6 +2048,7 @@ impl MirVisitor for ClifCapability<'_> {
                             | MirSermoOp::Flush
                             | MirSermoOp::Finish
                             | MirSermoOp::Receive { .. }
+                            | MirSermoOp::Cursor { .. }
                             | MirSermoOp::Close
                             | MirSermoOp::CloseFailed
                             | MirSermoOp::CloseError,

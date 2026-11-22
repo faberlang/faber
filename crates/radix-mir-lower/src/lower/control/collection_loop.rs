@@ -71,6 +71,137 @@ impl FunctionBuilder<'_> {
         frame.is_some() && frame == self.context.scrinium_def
     }
 
+    /// Recognize a direct inbound sermo cursor over the builtin content frame and retain its live
+    /// receive handle. Other cursor producers keep their ordinary collection path.
+    fn inbound_frame_cursor(
+        &self,
+        collection: &MirOperand,
+        kind: &CollectionIteraKind,
+    ) -> Option<(DefId, TypeId, MirOperand)> {
+        let (CollectionIteraKind::Cursor(element), MirOperand::Temp(temp), Some(current)) =
+            (kind, collection, self.current)
+        else {
+            return None;
+        };
+        let frame = match self.normalized_type(*element) {
+            Type::Struct(definition) => *definition,
+            Type::Applied(base, _) => match self.normalized_type(*base) {
+                Type::Struct(definition) => *definition,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        if self.context.scrinium_def != Some(frame) {
+            return None;
+        }
+        let Some(statement) = self.block(current).statements.last() else {
+            return None;
+        };
+        let MirStatementKind::RuntimeCall {
+            destination: Some(destination),
+            call:
+                MirRuntimeCall {
+                    intrinsic: MirIntrinsic::Sermo(radix_mir::MirSermoOp::Cursor { frame: cursor_frame }),
+                    args,
+                    ..
+                },
+        } = &statement.kind
+        else {
+            return None;
+        };
+        let [handle] = args.as_slice() else {
+            return None;
+        };
+        (*destination == MirPlace::temp(*temp) && *cursor_frame == frame).then(|| (frame, *element, handle.clone()))
+    }
+
+    /// Lower a live inbound frame cursor as one receive call at the loop condition. Keeping the
+    /// pull in the back-edge block makes both a `break` and interleaved producer work observable.
+    fn lower_inbound_frame_cursor_itera(
+        &mut self,
+        iter: &ArrayIteraLowering<'_>,
+        frame: DefId,
+        element: TypeId,
+        handle: MirOperand,
+    ) -> Option<()> {
+        let span = iter.span;
+        let option = self.types.find_equal(&Type::Option(element))?;
+        let option_ty = MirType::semantic(option);
+        let frame_ty = MirType::semantic(element);
+        let integer = MirType::semantic(self.types.primitive(Primitive::Numerus));
+        let boolean = MirType::semantic(self.types.primitive(Primitive::Bivalens));
+        let index = if iter.coordinates.is_empty() {
+            None
+        } else {
+            let index = self.next_local_id();
+            self.locals
+                .push(MirLocalDecl { id: index, name: None, ty: integer, mutable: true, span });
+            self.assign(MirPlace::local(index), MirOperand::Constant(MirConstant::Int(0)), integer, span);
+            Some(index)
+        };
+
+        let binding = self.next_local_id();
+        self.locals
+            .push(MirLocalDecl { id: binding, name: Some(iter.name), ty: frame_ty, mutable: true, span });
+        self.bindings
+            .insert(iter.binding, LocalBinding { local: binding, ty: frame_ty });
+        if let (Some(index), [(coordinate, _)]) = (index, iter.coordinates) {
+            self.bindings
+                .insert(*coordinate, LocalBinding { local: index, ty: integer });
+        }
+
+        let condition_id = self.fresh_block(span);
+        let body_id = self.fresh_block(iter.body.span);
+        let increment_id = self.fresh_block(span);
+        let after_id = self.fresh_block(span);
+        self.terminate_current(MirTerminatorKind::Goto(condition_id), span);
+
+        self.switch_to(condition_id);
+        let received = self.runtime_call_value(
+            MirIntrinsic::Sermo(radix_mir::MirSermoOp::Receive { frame }),
+            vec![handle],
+            option_ty,
+            span,
+        );
+        let present = self.assign_temp(MirValueKind::Option(MirOptionOp::IsNotNil(received.clone())), boolean, span);
+        self.terminate_current(
+            MirTerminatorKind::Branch { condition: present, then_block: body_id, else_block: after_id },
+            span,
+        );
+
+        self.switch_to(body_id);
+        let item = self.assign_temp(
+            MirValueKind::Option(MirOptionOp::Unwrap { value: received, mode: MirOptionUnwrapMode::Assume }),
+            frame_ty,
+            span,
+        );
+        self.assign(MirPlace::local(binding), item, frame_ty, span);
+        self.breakables.push(BreakableContext {
+            perge_target: Some(increment_id),
+            rumpe_target: after_id,
+            rumpe_used: false,
+            resource_depth: self.resource_scopes.len(),
+        });
+        self.visit_block(iter.body);
+        self.breakables.pop();
+        self.terminate_open_current(MirTerminatorKind::Goto(increment_id), span);
+
+        self.switch_to(increment_id);
+        if let Some(index) = index {
+            let next = self.binary_temp(
+                MirBinOp::Add,
+                MirOperand::Place(MirPlace::local(index)),
+                MirOperand::Constant(MirConstant::Int(1)),
+                integer,
+                span,
+            );
+            self.assign(MirPlace::local(index), next, integer, span);
+        }
+        self.terminate_current(MirTerminatorKind::Goto(condition_id), span);
+        self.switch_to(after_id);
+        Some(())
+    }
+
     /// Select a collection walk from its analyzed type, mode, and coordinate count.
     ///
     /// Peels reference markers recursively. Arrays support value/index walks; bounded
@@ -361,6 +492,12 @@ impl FunctionBuilder<'_> {
                 None => self.lower_expr_value(iter.iter)?,
             },
         };
+        let inbound_frame = self.inbound_frame_cursor(&collection, &collection_kind);
+        if let Some((frame, element, handle)) = inbound_frame
+            && iter.coordinates.len() <= 1
+        {
+            return self.lower_inbound_frame_cursor_itera(iter, frame, element, handle);
+        }
         let stepped_callee = self.mark_stepped_cursor_stream(&collection, &collection_kind, iter.mode);
         let stepped = stepped_callee.is_some();
         let (collection, collection_ty) = match &collection_kind {

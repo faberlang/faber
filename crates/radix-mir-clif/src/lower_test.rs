@@ -1483,6 +1483,249 @@ fn conversation_outbound_family_lowers_through_runtime_entry_points() {
 }
 
 #[test]
+fn echo_cursor_break_pulls_only_the_first_available_frame() {
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[repr(C)]
+    struct StubPresent {
+        tag: i32,
+        bits: i64,
+    }
+
+    static ECHO_PRESENT: StubPresent = StubPresent { tag: 0, bits: 0 };
+    static ECHO_OPENED: AtomicBool = AtomicBool::new(false);
+    static RECEIVE_CALLS: AtomicUsize = AtomicUsize::new(0);
+    static BODY_SENDS: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn boundary(_: *const c_void) {}
+    unsafe extern "C" fn set_tokens(
+        _: *const c_void,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+        _: *const u8,
+        _: i64,
+    ) {
+    }
+    unsafe extern "C" fn open_echo(_: *const c_void, route: *const u8, length: i64) -> i64 {
+        let route = usize::try_from(length)
+            .ok()
+            .map(|length| unsafe { std::slice::from_raw_parts(route, length) });
+        ECHO_OPENED.store(route == Some(b"runtime:echo"), Ordering::Relaxed);
+        17
+    }
+    unsafe extern "C" fn receive_echo(_: *const c_void, handle: i64) -> *mut c_void {
+        if handle != 17 {
+            return std::ptr::null_mut();
+        }
+        let call = RECEIVE_CALLS.fetch_add(1, Ordering::Relaxed);
+        if call < 2 {
+            (&raw const ECHO_PRESENT).cast_mut().cast()
+        } else {
+            std::ptr::null_mut()
+        }
+    }
+    unsafe extern "C" fn record_new(_: *const c_void, _: *const u8, _: i32) -> *mut c_void {
+        (&raw const ECHO_PRESENT).cast_mut().cast()
+    }
+    unsafe extern "C" fn opt_some(_: *const c_void, _: i32, _: i64) -> *mut c_void {
+        (&raw const ECHO_PRESENT).cast_mut().cast()
+    }
+    unsafe extern "C" fn send_echo(_: *const c_void, handle: i64) {
+        if handle == 17 {
+            BODY_SENDS.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    unsafe extern "C" fn trap(_: *const c_void, _: *const u8, _: i64) {}
+
+    ECHO_OPENED.store(false, Ordering::Relaxed);
+    RECEIVE_CALLS.store(0, Ordering::Relaxed);
+    BODY_SENDS.store(0, Ordering::Relaxed);
+
+    let mut types = TypeTable::new();
+    let handle = conversation_handle(&mut types);
+    let tuus = directional_view(&mut types, radix_hir::DefId(3));
+    let meus = directional_view(&mut types, radix_hir::DefId(2));
+    let frame_def = radix_hir::DefId(9);
+    let frame = MirType::semantic(types.intern(Type::Struct(frame_def)));
+    let cursor = MirType::semantic(types.intern(Type::Cursor(frame.semantic_id())));
+    let option_frame = MirType::semantic(types.option(frame.semantic_id()));
+    let boolean = ty(&types, Primitive::Bivalens);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let mut interner = Interner::new();
+    let route = interner.intern("runtime:echo");
+    let locals = vec![
+        local(0, handle),
+        local(1, tuus),
+        local(2, meus),
+        local(3, cursor),
+        local(4, option_frame),
+    ];
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals,
+            temps: vec![MirTemp {
+                id: MirTempId(0),
+                ty: boolean,
+                span: sample_span(),
+            }],
+            blocks: vec![
+                MirBlock {
+                    id: MirBlockId(0),
+                    statements: vec![
+                        runtime_call(
+                            MirIntrinsic::SermoOpen,
+                            vec![MirOperand::Constant(MirConstant::String(route))],
+                            Some(MirPlace::local(MirLocalId(0))),
+                            handle,
+                        ),
+                        runtime_call(
+                            MirIntrinsic::Sermo(MirSermoOp::ViewTuus),
+                            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                            Some(MirPlace::local(MirLocalId(1))),
+                            tuus,
+                        ),
+                        runtime_call(
+                            MirIntrinsic::Sermo(MirSermoOp::ViewMeus),
+                            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                            Some(MirPlace::local(MirLocalId(2))),
+                            meus,
+                        ),
+                        runtime_call(
+                            MirIntrinsic::Sermo(MirSermoOp::Cursor { frame: frame_def }),
+                            vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                            Some(MirPlace::local(MirLocalId(3))),
+                            cursor,
+                        ),
+                    ],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Goto(MirBlockId(1)),
+                        span: sample_span(),
+                    },
+                    span: sample_span(),
+                },
+                MirBlock {
+                    id: MirBlockId(1),
+                    statements: vec![
+                        runtime_call(
+                            MirIntrinsic::Sermo(MirSermoOp::Receive { frame: frame_def }),
+                            vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                            Some(MirPlace::local(MirLocalId(4))),
+                            option_frame,
+                        ),
+                        MirStatement {
+                            kind: MirStatementKind::Assign {
+                                place: MirPlace::temp(MirTempId(0)),
+                                value: MirValue {
+                                    id: MirValueId(0),
+                                    kind: MirValueKind::Option(MirOptionOp::IsNotNil(
+                                        MirOperand::Place(MirPlace::local(MirLocalId(4))),
+                                    )),
+                                    ty: boolean,
+                                    span: sample_span(),
+                                },
+                            },
+                            span: sample_span(),
+                        },
+                    ],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Branch {
+                            condition: MirOperand::Temp(MirTempId(0)),
+                            then_block: MirBlockId(2),
+                            else_block: MirBlockId(3),
+                        },
+                        span: sample_span(),
+                    },
+                    span: sample_span(),
+                },
+                MirBlock {
+                    id: MirBlockId(2),
+                    statements: vec![runtime_call(
+                        MirIntrinsic::Sermo(MirSermoOp::Send),
+                        vec![
+                            MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                            MirOperand::Constant(MirConstant::Unit),
+                        ],
+                        None,
+                        vacuum,
+                    )],
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Goto(MirBlockId(3)),
+                        span: sample_span(),
+                    },
+                    span: sample_span(),
+                },
+                MirBlock {
+                    id: MirBlockId(3),
+                    statements: Vec::new(),
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(None),
+                        span: sample_span(),
+                    },
+                    span: sample_span(),
+                },
+            ],
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: None,
+            span: sample_span(),
+        }],
+    };
+    let mut structs = StructMeta::default();
+    structs.names.insert(frame_def, "frame".to_owned());
+    structs.order.insert(frame_def, Vec::new());
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(0)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let runtime = [
+        (crate::abi::SET_DISPLAY_TOKENS.name, set_tokens as *const u8),
+        (crate::abi::CALL_ENTER.name, boundary as *const u8),
+        (crate::abi::CALL_LEAVE.name, boundary as *const u8),
+        (crate::abi::SERMO_OPEN.name, open_echo as *const u8),
+        (crate::abi::SERMO_RECEIVE.name, receive_echo as *const u8),
+        (crate::abi::SERMO_SEND.name, send_echo as *const u8),
+        (crate::abi::RECORD_NEW.name, record_new as *const u8),
+        (crate::abi::OPT_SOME.name, opt_some as *const u8),
+        (crate::abi::TRAP.name, trap as *const u8),
+    ];
+    let jit = crate::lower::lower_program_jit(&input, &runtime).expect("echo cursor MIR lowers");
+    // SAFETY: every runtime entry used here is a local stub with the declared ABI, and it only
+    // observes atomics or the live MIR image during this invocation.
+    assert_eq!(unsafe { (jit.incipit())(std::ptr::null()) }, 0);
+    assert!(
+        ECHO_OPENED.load(Ordering::Relaxed),
+        "the conversation route is runtime:echo"
+    );
+    assert_eq!(
+        BODY_SENDS.load(Ordering::Relaxed),
+        1,
+        "the first received frame enters the loop body"
+    );
+    assert_eq!(
+        RECEIVE_CALLS.load(Ordering::Relaxed),
+        1,
+        "break leaves before the next pull, although another echo frame is available"
+    );
+}
+
+#[test]
 fn conversation_receive_builds_the_resolved_typed_frame() {
     let mut types = TypeTable::new();
     let handle = conversation_handle(&mut types);

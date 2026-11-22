@@ -1295,21 +1295,28 @@ fn bit_operation_names_gap() {
 }
 
 #[test]
-fn sermo_inbound_cursor_names_the_live_streaming_gap() {
-    let types = TypeTable::new();
+fn sermo_inbound_cursor_is_capable_when_its_marker_result_is_unused() {
+    let mut types = TypeTable::new();
+    let element = ty(&types, Primitive::Numerus);
+    let cursor = MirType::semantic(types.intern(Type::Cursor(element.semantic_id())));
+    let destination = MirPlace::temp(MirTempId(0));
     let program = single_function(FunctionShape {
         params: Vec::new(),
         locals: Vec::new(),
-        temps: Vec::new(),
+        temps: vec![MirTemp {
+            id: MirTempId(0),
+            ty: cursor,
+            span: sample_span(),
+        }],
         statements: vec![MirStatement {
             kind: MirStatementKind::RuntimeCall {
-                destination: None,
+                destination: Some(destination),
                 call: MirRuntimeCall {
                     intrinsic: MirIntrinsic::Sermo(MirSermoOp::Cursor {
                         frame: radix_hir::DefId(1),
                     }),
                     args: Vec::new(),
-                    return_ty: ty(&types, Primitive::Vacuum),
+                    return_ty: cursor,
                 },
             },
             span: sample_span(),
@@ -1322,8 +1329,86 @@ fn sermo_inbound_cursor_names_the_live_streaming_gap() {
     });
 
     let verdict = classify_with_types(&program, &types);
-    assert_eq!(verdict.gaps().len(), 1);
-    assert_eq!(verdict.gaps()[0].shape(), "sermo inbound cursor stream");
+    assert!(
+        verdict.is_capable(),
+        "the inbound loop pulls from the receiver and leaves its cursor marker unused: {verdict:?}"
+    );
+}
+
+#[test]
+fn sermo_inbound_cursor_bound_then_iterated_is_refused() {
+    let mut types = TypeTable::new();
+    let element = ty(&types, Primitive::Numerus);
+    let cursor = MirType::semantic(types.intern(Type::Cursor(element.semantic_id())));
+    let array = MirType::semantic(types.intern(Type::Array(element.semantic_id())));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, cursor)],
+        temps: vec![
+            MirTemp {
+                id: MirTempId(0),
+                ty: cursor,
+                span: sample_span(),
+            },
+            MirTemp {
+                id: MirTempId(1),
+                ty: array,
+                span: sample_span(),
+            },
+        ],
+        statements: vec![
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(0))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Sermo(MirSermoOp::Cursor {
+                            frame: radix_hir::DefId(1),
+                        }),
+                        args: Vec::new(),
+                        return_ty: cursor,
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::Assign {
+                    place: MirPlace::local(MirLocalId(0)),
+                    value: MirValue {
+                        id: MirValueId(0),
+                        kind: MirValueKind::Operand(MirOperand::Temp(MirTempId(0))),
+                        ty: cursor,
+                        span: sample_span(),
+                    },
+                },
+                span: sample_span(),
+            },
+            MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::temp(MirTempId(1))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Sermo(MirSermoOp::DrainCursor),
+                        args: vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+                        return_ty: array,
+                    },
+                },
+                span: sample_span(),
+            },
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    assert!(
+        verdict
+            .gaps()
+            .iter()
+            .any(|gap| gap.shape() == "sermo inbound cursor stream"),
+        "a bound cursor would reach the eager list drain and must remain refused: {verdict:?}"
+    );
 }
 
 fn cursor_stream_gaps(stepped: bool) -> Vec<String> {
