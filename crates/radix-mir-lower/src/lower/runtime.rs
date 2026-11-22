@@ -45,6 +45,16 @@ mod shape;
 mod tensor_conversion;
 mod text_methods;
 
+/// What hoisting a method-call receiver ahead of its callback produced.
+enum ReceiverHoist {
+    /// The receiver can be evaluated where it is written: the callback is inline, or the receiver
+    /// has no effect.
+    InPlace,
+    /// The receiver was lowered into a fresh local, whose path stands in for it. The caller removes
+    /// the binding when the call is lowered.
+    Hoisted { receiver: HirExpression, def: DefId },
+}
+
 /// Whether a shape relation belongs to the return expression identified by `expression`.
 ///
 /// The number is the analyzed `HirId.0`, not a MIR value ID. Both relation indices must belong
@@ -319,16 +329,16 @@ impl FunctionBuilder<'_> {
 
     /// Evaluate a computed receiver into a fresh local ahead of a non-inline callback.
     ///
-    /// Returns `Ok(None)` (as `Some(None)`) when the order cannot differ: the callback is an inline
+    /// Yields [`ReceiverHoist::InPlace`] when the order cannot differ: the callback is an inline
     /// closure, or the receiver has no effect. Otherwise the receiver is lowered now and a path to
     /// the new local stands in for it; the caller removes that binding when the call is lowered.
     fn hoist_receiver_before_callback(
         &mut self,
         receiver: &HirExpression,
         callback: &HirExpression,
-    ) -> Option<Option<(HirExpression, DefId)>> {
+    ) -> Option<ReceiverHoist> {
         if matches!(callback.kind, HirExpressionKind::Clausura(..)) || receiver.is_effect_free_operand() {
-            return Some(None);
+            return Some(ReceiverHoist::InPlace);
         }
         let ty = self.expr_ty(receiver)?;
         let value = self.lower_expr_value(receiver)?;
@@ -340,7 +350,7 @@ impl FunctionBuilder<'_> {
         self.bindings.insert(def, LocalBinding { local, ty });
         let mut bound = receiver.clone();
         bound.kind = HirExpressionKind::Path(def);
-        Some(Some((bound, def)))
+        Some(ReceiverHoist::Hoisted { receiver: bound, def })
     }
 
     /// Try semantic method targets before spelling-based intrinsics and collection fallback.
@@ -530,7 +540,10 @@ impl FunctionBuilder<'_> {
                 // A callback that is not written inline is built by evaluating an expression, and
                 // source order runs the receiver before that expression.
                 let hoisted = self.hoist_receiver_before_callback(receiver, closure)?;
-                let receiver = hoisted.as_ref().map_or(receiver, |bound| &bound.0);
+                let receiver = match &hoisted {
+                    ReceiverHoist::InPlace => receiver,
+                    ReceiverHoist::Hoisted { receiver, .. } => receiver,
+                };
                 let result = match entry.mir_kind {
                     radix_intrinsics::IntrinsicMirKind::HigherOrderAll => self.lower_omnia(receiver, closure, expr),
                     radix_intrinsics::IntrinsicMirKind::HigherOrderAny => self.lower_quilibet(receiver, closure, expr),
@@ -552,7 +565,7 @@ impl FunctionBuilder<'_> {
                     }
                     _ => None,
                 };
-                if let Some((_, def)) = hoisted {
+                if let ReceiverHoist::Hoisted { def, .. } = hoisted {
                     self.bindings.remove(&def);
                 }
                 return result;
