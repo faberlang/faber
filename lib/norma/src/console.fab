@@ -189,8 +189,33 @@ fn stdout_is_tty() → bool {
     return call 'consolum:loquitur' ↦ bool
 }
 
-# Does stderr admonish an interactive user?
 @ public
 fn stderr_is_tty() → bool {
     return call 'consolum:admonet' ↦ bool
+}
+
+# =========================================================================
+# TTY Control
+# =========================================================================
+# `tty_raw` is a no-op when stdin is not a terminal; when enabled, the leaf
+# retains the prior terminal mode and restores it on disable and normal exit.
+# `tty_key` never waits: it returns one pending key or `none`. With non-tty
+# stdin it always returns `none`.
+@ public
+fn tty_size() → list<int> {
+    let value raw ← call 'consolum:metire' ↦ value
+    return raw ↦ list<int> ⊥ []
+}
+
+@ public
+fn tty_raw(bool on) → void ⇥ fault.IoFault {
+    return call 'consolum:raw' (on) ↦ void
+}
+
+@ public
+fn tty_key() → string ∪ none {
+    let value raw ← call 'consolum:key' ↦ value
+    if raw is none then return null
+
+    return raw ↦ string ⊥ ""
 }

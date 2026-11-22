@@ -1,4 +1,5 @@
-//! Blocking console effects for `consolum:*`, using the process standard streams directly.
+//! Blocking console stream effects and tty probes/controls for `consolum:*`, using the process
+//! standard streams directly.
 //!
 //! Positional `Arg` values select bounded byte reads, UTF-8 line reads, writes, or terminal probes;
 //! handlers return [`Reply`] values or classified [`LeafError`] failures. There are no console
@@ -31,7 +32,7 @@ use std::io::{self, BufRead, IsTerminal, Read, Write};
 /// is not a limit on total input across successive calls.
 pub const MAX_STDIN_READ_BYTES: i64 = 1024 * 1024;
 
-/// Route names this leaf serves. Must match the `serve` match arms below.
+/// The 20 exact route names this leaf serves. Must match the `serve` match arms below.
 pub(crate) const ROUTES: &[&str] = &[
     "consolum:hauri",
     "consolum:hauriet",
@@ -51,6 +52,8 @@ pub(crate) const ROUTES: &[&str] = &[
     "consolum:admonet",
     "consolum:desinit",
     "consolum:metire",
+    "consolum:raw",
+    "consolum:key",
 ];
 
 /// Whether `route` is an exact, case-sensitive registered console name; runs no handler.
@@ -72,9 +75,15 @@ pub fn is_route(route: &str) -> bool {
 /// add exactly one LF without platform newline translation. Successful writes return `Reply::Unit`.
 ///
 /// No-argument predicates `audit`, `loquitur`, and `admonet` test stdin, stdout, and stderr for
-/// terminal status. `desinit` blocks until stdin has data or ends, consuming nothing. `metire`
-/// returns `[columns, rows]` for stdout, or `[0, 0]` when unavailable. Byte-count and text routes
-/// read their first slot and ignore trailing arguments; no-argument routes require exact arity.
+/// terminal status. `desinit` blocks until stdin has data or ends, consuming nothing; `metire` reports
+/// stdout size; `raw` and `key` are non-blocking terminal controls. `metire` returns `[columns, rows]`
+/// for stdout or `[0, 0]` when it is not a terminal. `raw` toggles stdin raw mode, restoring the
+/// mode captured before the first enable when disabled or at normal process exit. Non-terminal
+/// stdin makes `raw` a successful no-op and `key` immediately returns null; a tty key probe reads
+/// at most the bytes already available and never waits.
+///
+/// Async aliases elsewhere in this leaf run the same blocking handlers; these tty operations are
+/// synchronous and do not wait for input.
 ///
 /// Async aliases (`hauriet`, `leget`, `scribet`, `dicet`, `monet`, `videbit`) run the same blocking
 /// handlers and report the canonical route in errors. No read deadline is imposed here.
@@ -105,6 +114,8 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
         "consolum:admonet" => stderr_is_tty(args),
         "consolum:desinit" => stdin_ended(args),
         "consolum:metire" => tty_size(args),
+        "consolum:raw" => tty_raw(args),
+        "consolum:key" => tty_key(args),
         _ => return None,
     };
     Some(result)
@@ -144,6 +155,22 @@ fn expect_int(
             format!("{name} must be numerus"),
         )),
         None => Err(LeafError::invalid_argument(
+            route,
+            format!("missing {name}"),
+        )),
+    }
+}
+
+/// Require one boolean argument and no trailing arguments.
+fn expect_bool(route: &'static str, args: &[Arg], name: &str) -> Result<bool, LeafError> {
+    match args {
+        [Arg::Bool(value)] => Ok(*value),
+        [Arg::Bool(_), ..] => Err(LeafError::invalid_argument(route, "unexpected arguments")),
+        [_, ..] => Err(LeafError::invalid_argument(
+            route,
+            format!("{name} must be bool"),
+        )),
+        [] => Err(LeafError::invalid_argument(
             route,
             format!("missing {name}"),
         )),
@@ -363,4 +390,113 @@ fn terminal_size() -> (i64, i64) {
 #[cfg(not(unix))]
 fn terminal_size() -> (i64, i64) {
     (0, 0)
+}
+
+#[cfg(unix)]
+static RAW_TTY_MODE: std::sync::Mutex<Option<libc::termios>> = std::sync::Mutex::new(None);
+#[cfg(unix)]
+static RAW_EXIT_HOOK: std::sync::Once = std::sync::Once::new();
+
+/// Toggle raw mode on stdin, retaining the original mode until it is restored.
+fn tty_raw(args: &[Arg]) -> Result<Reply, LeafError> {
+    const ROUTE: &str = "consolum:raw";
+    let on = expect_bool(ROUTE, args, "on")?;
+    #[cfg(unix)]
+    if io::stdin().is_terminal() {
+        set_tty_raw(on).map_err(|err| LeafError::from_io(ROUTE, "", &err))?;
+    }
+    Ok(Reply::Unit)
+}
+
+/// Enter raw mode once; disabling restores the saved pre-raw settings.
+#[cfg(unix)]
+fn set_tty_raw(on: bool) -> io::Result<()> {
+    let mut saved = RAW_TTY_MODE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if on {
+        if saved.is_some() {
+            return Ok(());
+        }
+        let mut storage = std::mem::MaybeUninit::<libc::termios>::uninit();
+        // SAFETY: fd 0 is a terminal (checked by caller); storage is writable termios space.
+        if unsafe { libc::tcgetattr(0, storage.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: tcgetattr initialized storage on success.
+        let original = unsafe { storage.assume_init() };
+        let mut raw = original;
+        // SAFETY: cfmakeraw mutates only the supplied initialized termios value.
+        unsafe { libc::cfmakeraw(&mut raw) };
+        // SAFETY: raw is a valid initialized termios structure for fd 0.
+        if unsafe { libc::tcsetattr(0, libc::TCSANOW, &raw) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        *saved = Some(original);
+        RAW_EXIT_HOOK.call_once(|| {
+            // SAFETY: callback has C ABI and reads only process-global saved terminal state.
+            unsafe { libc::atexit(restore_tty_raw_at_exit) };
+        });
+        Ok(())
+    } else if let Some(original) = saved.as_ref() {
+        // SAFETY: original is the exact initialized terminal mode captured from fd 0.
+        if unsafe { libc::tcsetattr(0, libc::TCSANOW, original) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        *saved = None;
+        Ok(())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+extern "C" fn restore_tty_raw_at_exit() {
+    let Ok(mut saved) = RAW_TTY_MODE.lock() else {
+        return;
+    };
+    if let Some(original) = saved.take() {
+        // SAFETY: original was read from fd 0; best-effort restoration during process exit.
+        unsafe { libc::tcsetattr(0, libc::TCSANOW, &original) };
+    }
+}
+
+/// Read one key only if bytes are already pending on terminal stdin; pipes return no key.
+fn tty_key(args: &[Arg]) -> Result<Reply, LeafError> {
+    const ROUTE: &str = "consolum:key";
+    empty_ok(ROUTE, args)?;
+    #[cfg(unix)]
+    {
+        if !io::stdin().is_terminal() {
+            return Ok(Reply::Nil);
+        }
+        let mut descriptor = libc::pollfd {
+            fd: 0,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: descriptor points to one initialized pollfd; timeout 0 never waits.
+        if unsafe { libc::poll(&mut descriptor, 1, 0) } <= 0
+            || descriptor.revents & libc::POLLIN == 0
+        {
+            return Ok(Reply::Nil);
+        }
+        let mut byte = 0_u8;
+        // SAFETY: byte is writable and poll reported stdin readable.
+        let count = unsafe { libc::read(0, (&raw mut byte).cast(), 1) };
+        if count < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::WouldBlock {
+                return Ok(Reply::Nil);
+            }
+            return Err(LeafError::from_io(ROUTE, "", &error));
+        }
+        return if count == 0 {
+            Ok(Reply::Nil)
+        } else {
+            Ok(Reply::Str(char::from(byte).to_string()))
+        };
+    }
+    #[cfg(not(unix))]
+    Ok(Reply::Nil)
 }

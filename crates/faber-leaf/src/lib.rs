@@ -40,7 +40,8 @@ pub mod machine;
 /// Child processes, environment reads, working directory, and program argv for `processus:*`.
 /// Process exit belongs to the host adapter rather than this module's route dispatcher.
 pub mod process;
-/// Console byte/text I/O and terminal/EOF probes for `consolum:*`, not the `print` statement.
+/// Console byte/text I/O, terminal size/raw/key controls, and terminal/EOF probes for
+/// `consolum:*`, not the `print` statement.
 pub mod stdio;
 /// Blocking TCP/TLS listeners and streams for `caelum:*`.
 pub mod tcp;

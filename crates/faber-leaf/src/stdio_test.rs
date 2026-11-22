@@ -1,4 +1,5 @@
 use super::{Arg, Reply, input_ended, is_route, read_line_from, serve};
+use std::io::IsTerminal;
 
 #[test]
 fn route_list_matches_serve() {
@@ -114,6 +115,49 @@ fn read_line_from_strips_crlf_and_reads_unterminated_last_line() {
 fn desinit_rejects_arguments() {
     let error = serve("consolum:desinit", &[Arg::Int(1)])
         .expect("route")
+        .expect_err("arity");
+    assert_eq!(error.kind(), crate::LeafErrorKind::InvalidArgument);
+}
+
+#[test]
+fn tty_raw_and_key_are_safe_without_terminal_stdin() {
+    if std::io::stdin().is_terminal() {
+        return;
+    }
+    assert_eq!(
+        serve("consolum:raw", &[Arg::Bool(true)])
+            .expect("raw route")
+            .expect("no-op"),
+        Reply::Unit
+    );
+    assert_eq!(
+        serve("consolum:raw", &[Arg::Bool(false)])
+            .expect("raw route")
+            .expect("no-op"),
+        Reply::Unit
+    );
+    assert_eq!(
+        serve("consolum:key", &[])
+            .expect("key route")
+            .expect("nonblocking"),
+        Reply::Nil
+    );
+}
+
+#[test]
+fn tty_raw_and_key_validate_arguments() {
+    for args in [
+        &[][..],
+        &[Arg::Str("yes".into())][..],
+        &[Arg::Bool(true), Arg::Bool(false)][..],
+    ] {
+        let error = serve("consolum:raw", args)
+            .expect("raw route")
+            .expect_err("arguments");
+        assert_eq!(error.kind(), crate::LeafErrorKind::InvalidArgument);
+    }
+    let error = serve("consolum:key", &[Arg::Int(0)])
+        .expect("key route")
         .expect_err("arity");
     assert_eq!(error.kind(), crate::LeafErrorKind::InvalidArgument);
 }
