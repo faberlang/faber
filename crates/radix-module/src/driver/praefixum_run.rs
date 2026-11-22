@@ -216,6 +216,21 @@ fn lower_and_run(unit: &AnalyzedModule, span: Span) -> Result<Value, SemanticErr
     run_linked_function(&lowered.validated, function_id, span)
 }
 
+/// Register this crate's own test runtime before the first in-process evaluation.
+///
+/// The crate links the runtime for the JIT route, but its unit tests register the table the way a
+/// product binary does, so they exercise the installed-table route rather than the direct
+/// fallback. Non-test builds are a no-op.
+#[cfg(test)]
+fn install_test_runtime() {
+    if crate::installed_clif_runtime().is_none() {
+        crate::install_clif_runtime(crate::ClifRuntimeTable::new(faber_rt_clif::runtime_symbols()));
+    }
+}
+
+#[cfg(not(test))]
+const fn install_test_runtime() {}
+
 /// Run the lowered function `function_id` of `validated` on the Cranelift JIT and decode its
 /// result as a MIR value. This is the shared execution tail of local and package-linked
 /// evaluation.
@@ -255,8 +270,10 @@ pub fn run_linked_function(
         return Err(unsupported("no lowered body".to_owned()));
     };
     let result_ty = function.return_ty;
-    // A process that links a CLIF runtime registers its table at startup; this crate has no
-    // `runtime/*` edge for its own tests, so the direct binding remains the fallback there.
+    // A process that links a CLIF runtime registers its table at startup; this crate reaches the
+    // runtime directly for its own tests, so the direct binding remains the fallback in any
+    // process that has not registered one (a test harness, `radix`, corpus-matrix).
+    install_test_runtime();
     let runtime = match crate::installed_clif_runtime() {
         Some(table) => table.symbols(),
         None => faber_rt_clif::runtime_symbols(),
