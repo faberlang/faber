@@ -53,8 +53,11 @@ GENERATED_BY = "scripta/emit-compat-json.py"
 # Environment: a captured `compat_measure` stdout replaces the cargo run.
 MEASURE_LOG_ENV = "COMPAT_MEASURE_LOG"
 
+# The example declares `required-features`; the façade's default build does not
+# include them, so the command names them explicitly.
 MEASURE_CMD = [
-    "cargo", "run", "-q", "-p", "radix", "--example", "compat_measure", "--",
+    "cargo", "run", "-q", "-p", "radix", "--example", "compat_measure",
+    "--features", "interpreter,mir-coverage", "--",
 ]
 
 VERDICTS = {"capable", "gap", "n/a", "no-hir"}
