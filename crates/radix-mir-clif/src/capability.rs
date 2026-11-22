@@ -500,6 +500,8 @@ impl<'a> ClifCapability<'a> {
                             )
                             || crate::lower::tensor_float_conversion(types, source, target)
                                 .is_some()
+                            || crate::lower::tensor_integer_conversion(types, source, target)
+                                .is_some()
                             || (matches!(types.get(source_type), Type::Tensor(..))
                                 && matches!(
                                     types.get(target_type),
@@ -1983,9 +1985,13 @@ impl MirVisitor for ClifCapability<'_> {
                     .is_some())
                 || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                     if conversion.store.is_none() && conversion.params.is_empty()
-                        && crate::lower::tensor_float_conversion(
+                        && (crate::lower::tensor_float_conversion(
                             self.types, conversion.source_ty.semantic_id(),
-                            conversion.target_ty.semantic_id()).is_some())
+                            conversion.target_ty.semantic_id()).is_some()
+                            || (conversion.recovery.is_none()
+                                && crate::lower::tensor_integer_conversion(
+                                    self.types, conversion.source_ty.semantic_id(),
+                                    conversion.target_ty.semantic_id()).is_some())))
                 || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)
                     if crate::lower::tensor_integer_store(self.types, conversion).is_some())
                 || matches!(&call.intrinsic, MirIntrinsic::Convert(conversion)

@@ -2203,8 +2203,10 @@ pub mod device {
     /// Apply a unary tensor operation with an explicit output backing kind:
     /// (handle, operation code, dense kind) -> handle. Codes 0..18 are the
     /// catalogued tensor math functions (0..=17); 100..101 are relu and gelu,
-    /// 102 converts numeric cells to the requested floating kind, and 103 is the
-    /// checked tensor Exp MIR unary operation (unrounded, unlike TensorMath(Exp)).
+    /// 102 converts numeric cells to the requested floating kind, 103 is the
+    /// checked tensor Exp MIR unary operation (unrounded, unlike TensorMath(Exp)),
+    /// and 104 converts numeric cells elementwise to a trapping fixed-width integer
+    /// kind (using the store kind codes so narrow signed widths check their range).
     pub const TENSOR_MAP: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_map",
         params: &[I64, I64, I64],
@@ -2987,6 +2989,7 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_SHAPE_CHECK,
     device::TENSOR_SHAPE_SIZE,
     device::TENSOR_LIFT,
+    device::TENSOR_MAP,
     device::TENSOR_MATMUL,
     device::FRAME_ENTER,
     device::FRAME_LEAVE,

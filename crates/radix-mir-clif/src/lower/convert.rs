@@ -748,7 +748,7 @@ pub(crate) fn tensor_representation_conversion(
 }
 
 /// Numeric promotion of same-shape tensor cells to a floating element. Integer targets
-/// need rounding/recovery and are deliberately not admitted by this infallible bridge.
+/// need rounding/recovery and are handled by [`tensor_integer_conversion`].
 pub(crate) fn tensor_float_conversion(
     table: &TypeTable,
     source: TypeId,
@@ -767,6 +767,40 @@ pub(crate) fn tensor_float_conversion(
             Num::Int(_) | Num::Float(_) | Num::PolicyFloat(..),
             Num::Float(NumericWidth::F32 | NumericWidth::F64),
         ) => super::tensor_kind_code(table, *to),
+        _ => None,
+    }
+}
+
+/// Explicit element-width conversion of same-shape numeric tensor cells to a trapping
+/// fixed-width integer element (widening, float-to-int truncation, or checked narrowing).
+/// Returns the target element's store kind code so narrow signed widths (`i8`, `i16`, `u16`)
+/// keep their declared range check instead of collapsing onto `i64`.
+pub(crate) fn tensor_integer_conversion(
+    table: &TypeTable,
+    source: TypeId,
+    target: TypeId,
+) -> Option<i64> {
+    let (Type::Tensor(from, from_shape), Type::Tensor(to, to_shape)) =
+        (resolve(table, source), resolve(table, target))
+    else {
+        return None;
+    };
+    if !table.index_equals(*from_shape, *to_shape) {
+        return None;
+    }
+    match (num_of(table, *from)?, num_of(table, *to)?) {
+        (Num::Int(from_int), Num::Int(to_int))
+            if !from_int.ranged && !to_int.ranged && to_int.policy == IntPolicy::Trap =>
+        {
+            tensor_store_kind_code(table, *to)
+        }
+        (
+            Num::Float(NumericWidth::F32 | NumericWidth::F64)
+            | Num::PolicyFloat(_, NumericWidth::F32 | NumericWidth::F64),
+            Num::Int(to_int),
+        ) if !to_int.ranged && to_int.policy == IntPolicy::Trap => {
+            tensor_store_kind_code(table, *to)
+        }
         _ => None,
     }
 }

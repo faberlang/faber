@@ -316,3 +316,67 @@ fn eager_tensor_lifts_match_reference_corpus() {
         }
     }
 }
+
+#[test]
+fn explicit_numeric_tensor_conversions_widen_convert_float_int_and_trap_on_narrowing_overflow() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let ok_path = dir.path().join("tensor-convert-ok.fab");
+    fs::write(
+        &ok_path,
+        r#"main {
+    let list<i32> raw ← [-3 ↦ i32, 0 ↦ i32, 42 ↦ i32]
+    let tensor<i32, [3]> a ← raw ↦ tensor<i32, [3]>
+    let tensor<i64, [3]> wide ← a ↦ tensor<i64, [3]>
+    let tensor<float, [3]> floats ← a ↦ tensor<float, [3]>
+    let tensor<i32, [3]> back ← floats ↦ tensor<i32, [3]>
+    let tensor<i8, [3]> narrow ← wide ↦ tensor<i8, [3]>
+    print wide.flatten()
+    print floats.flatten()
+    print back.flatten()
+    print narrow.flatten()
+}
+"#,
+    )
+    .expect("write tensor-convert-ok");
+    let ok = faber()
+        .args(["run", "--target", "clif-jit", "--device", "cpu"])
+        .arg(&ok_path)
+        .output()
+        .expect("run tensor-convert-ok");
+    assert!(
+        ok.status.success(),
+        "clif-jit failed: {}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    assert_eq!(
+        ok.stdout,
+        b"[-3, 0, 42]\n[-3.0, 0.0, 42.0]\n[-3, 0, 42]\n[-3, 0, 42]\n"
+    );
+
+    let fail_path = dir.path().join("tensor-convert-narrow-fail.fab");
+    fs::write(
+        &fail_path,
+        r#"main {
+    let list<i64> raw ← [10, 300]
+    let tensor<i64, [2]> wide ← raw ↦ tensor<i64, [2]>
+    let tensor<i8, [2]> narrow ← wide ↦ tensor<i8, [2]>
+    print narrow.flatten()
+}
+"#,
+    )
+    .expect("write tensor-convert-narrow-fail");
+    let fail = faber()
+        .args(["run", "--target", "clif-jit", "--device", "cpu"])
+        .arg(&fail_path)
+        .output()
+        .expect("run tensor-convert-narrow-fail");
+    assert!(
+        !fail.status.success(),
+        "narrowing 300 into tensor<i8, [2]> must fail"
+    );
+    assert!(
+        String::from_utf8_lossy(&fail.stderr).contains("out of range"),
+        "expected out-of-range trap: {}",
+        String::from_utf8_lossy(&fail.stderr)
+    );
+}

@@ -5080,3 +5080,43 @@ fn matrix_fixture_boundary_refuses_bad_cell_counts_and_out_of_shape_cells() {
         assert!(format!("{error:?}").contains(wanted));
     }
 }
+
+#[test]
+fn explicit_numeric_tensor_conversions_lower_through_tensor_map() {
+    let mut types = TypeTable::new();
+    let i8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I8);
+    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let i64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let f64_ty = types.primitive(Primitive::Fractus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+
+    let ti8 = MirType::semantic(types.intern(Type::Tensor(i8_ty, shape)));
+    let ti32 = MirType::semantic(types.intern(Type::Tensor(i32_ty, shape)));
+    let ti64 = MirType::semantic(types.intern(Type::Tensor(i64_ty, shape)));
+    let tf64 = MirType::semantic(types.intern(Type::Tensor(f64_ty, shape)));
+
+    // Widening (i32 -> i64), float/int (i32 -> f64, f64 -> i32), checked narrowing (i64 -> i8).
+    for (source, target) in [(ti32, ti64), (ti32, tf64), (tf64, ti32), (ti64, ti8)] {
+        let statement = runtime_call(
+            MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty: source,
+                target_ty: target,
+                params: Vec::new(),
+                recovery: None,
+                struct_defaults: Vec::new(),
+            }),
+            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+            Some(MirPlace::local(MirLocalId(1))),
+            target,
+        );
+        let bytes =
+            lower_device_statement(&types, vec![local(0, source), local(1, target)], statement);
+        assert!(
+            names(&bytes, crate::abi::device::TENSOR_MAP.name),
+            "explicit numeric tensor conversion must lower through TENSOR_MAP"
+        );
+    }
+}

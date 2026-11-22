@@ -11,6 +11,26 @@ use super::{
     tensor_integer_store, trap_text, types, u64_to_trapping_int, wrapping_u64_to_u64,
 };
 
+/// Unbounded `numerus <-> fractus` tensor retags keep the shared handle contract.
+fn unbounded_numeric_tensor_retag(
+    table: &radix_types::TypeTable,
+    source: radix_types::TypeId,
+    target: radix_types::TypeId,
+) -> bool {
+    let (Type::Tensor(from, _), Type::Tensor(to, _)) =
+        (resolve(table, source), resolve(table, target))
+    else {
+        return false;
+    };
+    matches!(
+        resolve(table, *from),
+        Type::Primitive(Primitive::Numerus | Primitive::Fractus)
+    ) && matches!(
+        resolve(table, *to),
+        Type::Primitive(Primitive::Numerus | Primitive::Fractus)
+    )
+}
+
 impl FunctionLower<'_, '_> {
     /// Dispatch materialization/explicit conversion/store policy; only drains may omit
     /// destinations.
@@ -54,11 +74,56 @@ impl FunctionLower<'_, '_> {
                 self.state.input.types,
                 conversion.source_ty.semantic_id(),
                 conversion.target_ty.semantic_id(),
-            ) || super::numeric_tensor_retag(
+            ) || unbounded_numeric_tensor_retag(
                 self.state.input.types,
                 conversion.source_ty.semantic_id(),
                 conversion.target_ty.semantic_id(),
             ))
+        {
+            let (handle, rep) = self.scalar(argument)?;
+            if rep != Rep::Tensor {
+                return Err(Decline::new("tensor identity source"));
+            }
+            return self.finish_collection(destination, (Some(handle), rep));
+        }
+        if conversion.store.is_none()
+            && conversion.params.is_empty()
+            && shape.is_none()
+            && let Some(kind) = super::tensor_float_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let (handle, _) = self.scalar(argument)?;
+            let operation = self.builder.ins().iconst(types::I64, 102);
+            let kind = self.builder.ins().iconst(types::I64, kind);
+            let result = self.call_runtime(&abi::device::TENSOR_MAP, &[handle, operation, kind])?;
+            return self.finish_collection(destination, (result, Rep::Tensor));
+        }
+        if conversion.store.is_none()
+            && conversion.params.is_empty()
+            && conversion.recovery.is_none()
+            && shape.is_none()
+            && let Some(kind) = super::tensor_integer_conversion(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
+        {
+            let (handle, _) = self.scalar(argument)?;
+            let operation = self.builder.ins().iconst(types::I64, 104);
+            let kind = self.builder.ins().iconst(types::I64, kind);
+            let result = self.call_runtime(&abi::device::TENSOR_MAP, &[handle, operation, kind])?;
+            return self.finish_collection(destination, (result, Rep::Tensor));
+        }
+        if conversion.store.is_none()
+            && shape.is_none()
+            && super::numeric_tensor_retag(
+                self.state.input.types,
+                conversion.source_ty.semantic_id(),
+                conversion.target_ty.semantic_id(),
+            )
         {
             let (handle, rep) = self.scalar(argument)?;
             if rep != Rep::Tensor {
@@ -117,21 +182,6 @@ impl FunctionLower<'_, '_> {
                 return Err(Decline::new("tensor representation source"));
             }
             return self.finish_collection(destination, (Some(handle), rep));
-        }
-        if conversion.store.is_none()
-            && conversion.params.is_empty()
-            && shape.is_none()
-            && let Some(kind) = super::tensor_float_conversion(
-                self.state.input.types,
-                conversion.source_ty.semantic_id(),
-                conversion.target_ty.semantic_id(),
-            )
-        {
-            let (handle, _) = self.scalar(argument)?;
-            let operation = self.builder.ins().iconst(types::I64, 102);
-            let kind = self.builder.ins().iconst(types::I64, kind);
-            let result = self.call_runtime(&abi::device::TENSOR_MAP, &[handle, operation, kind])?;
-            return self.finish_collection(destination, (result, Rep::Tensor));
         }
         if shape.is_some() {
             return Err(Decline::new("conversion shape operand"));

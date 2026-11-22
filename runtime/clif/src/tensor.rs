@@ -2200,6 +2200,156 @@ pub unsafe extern "C" fn __faber_clif_v1_frame_leave(arena: *const Arena, base: 
     unsafe { host(arena) }.roots.leave(base);
 }
 
+/// Apply a numeric elementwise tensor conversion (`op == 102` for float targets,
+/// `op == 104` for trapping fixed-width integer targets) on the AOT object route.
+#[unsafe(no_mangle)]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "explicit integer-to-float tensor conversion follows IEEE binary64 widening"
+)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_map(
+    arena: *const Arena,
+    handle: i64,
+    op: i64,
+    code: i64,
+) -> i64 {
+    let converted = {
+        // SAFETY: live arena; the handle names a registry tensor.
+        let source = unsafe { host(arena) }.get(handle);
+        let alloc = *source.cells.allocator();
+        let len = source.cells.len();
+        let shape = clone_copy(&source.shape);
+        match op {
+            102 => {
+                let target_kind = match code {
+                    0 => DenseKind::F32,
+                    1 => DenseKind::F64,
+                    _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
+                };
+                let cells = from_fn(alloc, len, |offset| {
+                    let raw = source.load_cell(offset);
+                    let float = match source.kind {
+                        DenseKind::F32 | DenseKind::F64 => f64::from_bits(raw as u64),
+                        DenseKind::U64 => (raw as u64) as f64,
+                        DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => {
+                            raw as f64
+                        }
+                        DenseKind::Bool => {
+                            exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
+                        }
+                    };
+                    match target_kind {
+                        DenseKind::F32 => u64::from((float as f32).to_bits()),
+                        DenseKind::F64 => float.to_bits(),
+                        _ => unreachable!(),
+                    }
+                });
+                Tensor {
+                    kind: target_kind,
+                    shape,
+                    cells,
+                    lanes: None,
+                }
+            }
+            104 => {
+                let (target_kind, low, high, is_u64): (DenseKind, i128, i128, bool) = match code {
+                    10 => (
+                        DenseKind::I64,
+                        i128::from(i8::MIN),
+                        i128::from(i8::MAX),
+                        false,
+                    ),
+                    11 => (
+                        DenseKind::I64,
+                        i128::from(i16::MIN),
+                        i128::from(i16::MAX),
+                        false,
+                    ),
+                    12 => (DenseKind::I64, 0, i128::from(u16::MAX), false),
+                    2 => (
+                        DenseKind::I32,
+                        i128::from(i32::MIN),
+                        i128::from(i32::MAX),
+                        false,
+                    ),
+                    3 => (
+                        DenseKind::I64,
+                        i128::from(i64::MIN),
+                        i128::from(i64::MAX),
+                        false,
+                    ),
+                    4 => (DenseKind::U8, 0, i128::from(u8::MAX), false),
+                    5 => (DenseKind::U32, 0, i128::from(u32::MAX), false),
+                    6 => (DenseKind::U64, 0, i128::from(u64::MAX), true),
+                    _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
+                };
+                let cells = from_fn(alloc, len, |offset| {
+                    let raw = source.load_cell(offset);
+                    let (exact, source_kind) = match source.kind {
+                        DenseKind::F32 | DenseKind::F64 => {
+                            let rounded = f64::from_bits(raw as u64).trunc();
+                            if !rounded.is_finite() {
+                                exit_trap(
+                                    &trap_text::conversion_out_of_range("fractus", "numerus"),
+                                    TrapKind::ProgramLogic,
+                                );
+                            }
+                            let exact = if is_u64 {
+                                if !(0.0..18_446_744_073_709_551_616.0).contains(&rounded) {
+                                    exit_trap(
+                                        &trap_text::conversion_out_of_range("fractus", "numerus"),
+                                        TrapKind::ProgramLogic,
+                                    );
+                                }
+                                i128::from(rounded as u64)
+                            } else {
+                                if !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0)
+                                    .contains(&rounded)
+                                {
+                                    exit_trap(
+                                        &trap_text::conversion_out_of_range("fractus", "numerus"),
+                                        TrapKind::ProgramLogic,
+                                    );
+                                }
+                                i128::from(rounded as i64)
+                            };
+                            (exact, "fractus")
+                        }
+                        DenseKind::U64 => (i128::from(raw as u64), "numerus"),
+                        DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => {
+                            (i128::from(raw), "numerus")
+                        }
+                        DenseKind::Bool => {
+                            exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
+                        }
+                    };
+                    if !(low..=high).contains(&exact) {
+                        exit_trap(
+                            &trap_text::conversion_out_of_range(source_kind, "numerus"),
+                            TrapKind::ProgramLogic,
+                        );
+                    }
+                    match target_kind {
+                        DenseKind::I32 => u64::from((exact as i32) as u32),
+                        DenseKind::I64 => (exact as i64) as u64,
+                        DenseKind::U8 | DenseKind::U32 | DenseKind::U64 => exact as u64,
+                        _ => unreachable!(),
+                    }
+                });
+                Tensor {
+                    kind: target_kind,
+                    shape,
+                    cells,
+                    lanes: None,
+                }
+            }
+            _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
+        }
+    };
+    // SAFETY: live arena; the source handle stays rooted across collection.
+    unsafe { register(arena, converted, &[handle]) }
+}
+
 /// Keep a tensor for the rest of the run: its handle was stored in an aggregate.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn __faber_clif_v1_tensor_pin(arena: *const Arena, handle: i64) {

@@ -1969,3 +1969,74 @@ fn register_to_tensor_planning_requires_matching_elements_and_literal_extents() 
         tensor
     ));
 }
+
+#[test]
+fn tensor_integer_conversions_admit_widening_float_to_int_and_checked_narrowing() {
+    use radix_types::IndexExpr;
+
+    let mut types = TypeTable::new();
+    let i8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I8);
+    let i32_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I32);
+    let i64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I64);
+    let u8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
+    let u16_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::U16);
+    let f32_ty = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let f64_ty = types.primitive(Primitive::Fractus);
+    let d64_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::D64);
+    let wrap_i32 = types.intern(Type::ModularWord(NumericWidth::I32));
+    let bool_ty = types.primitive(Primitive::Bivalens);
+
+    let two = types.intern_index(IndexExpr::Literal(2));
+    let three = types.intern_index(IndexExpr::Literal(3));
+    let shape2 = types.intern_index(IndexExpr::Tuple(vec![two]));
+    let shape3 = types.intern_index(IndexExpr::Tuple(vec![three]));
+
+    let ti8 = types.intern(Type::Tensor(i8_ty, shape2));
+    let ti32 = types.intern(Type::Tensor(i32_ty, shape2));
+    let ti64 = types.intern(Type::Tensor(i64_ty, shape2));
+    let tu8 = types.intern(Type::Tensor(u8_ty, shape2));
+    let tu16 = types.intern(Type::Tensor(u16_ty, shape2));
+    let tf32 = types.intern(Type::Tensor(f32_ty, shape2));
+    let tf64 = types.intern(Type::Tensor(f64_ty, shape2));
+    let td64 = types.intern(Type::Tensor(d64_ty, shape2));
+    let twrap = types.intern(Type::Tensor(wrap_i32, shape2));
+    let tbool = types.intern(Type::Tensor(bool_ty, shape2));
+    let ti32_other = types.intern(Type::Tensor(i32_ty, shape3));
+
+    assert_eq!(
+        super::tensor_integer_conversion(&types, ti32, ti64),
+        Some(crate::abi::device::DENSE_KIND_I64),
+        "widening integer conversion lowers to target integer kind"
+    );
+    assert_eq!(
+        super::tensor_integer_conversion(&types, tu8, tu16),
+        Some(crate::abi::device::TENSOR_KIND_U16),
+        "unsigned widening keeps narrow store kind"
+    );
+    assert_eq!(
+        super::tensor_integer_conversion(&types, tf64, ti32),
+        Some(crate::abi::device::DENSE_KIND_I32),
+        "f64 -> i32 lowers through integer tensor conversion"
+    );
+    assert_eq!(
+        super::tensor_integer_conversion(&types, tf32, ti32),
+        Some(crate::abi::device::DENSE_KIND_I32),
+        "f32 -> i32 lowers through integer tensor conversion"
+    );
+    assert_eq!(
+        super::tensor_integer_conversion(&types, ti64, ti8),
+        Some(crate::abi::device::TENSOR_KIND_I8),
+        "narrowing to i8 preserves the narrow store kind code for range checks"
+    );
+    assert_eq!(
+        super::tensor_integer_conversion(&types, tu16, tu8),
+        Some(crate::abi::device::DENSE_KIND_U8),
+    );
+    assert_eq!(
+        super::tensor_integer_conversion(&types, ti32, ti32_other),
+        None
+    );
+    assert_eq!(super::tensor_integer_conversion(&types, ti32, twrap), None);
+    assert_eq!(super::tensor_integer_conversion(&types, td64, ti32), None);
+    assert_eq!(super::tensor_integer_conversion(&types, tbool, ti32), None);
+}

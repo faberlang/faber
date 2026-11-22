@@ -3112,6 +3112,9 @@ fn lift_result_value(arena: &Arena, kind: i64, float: Option<f64>, int: Option<i
 unsafe extern "C" fn tensor_map(arena: *const Arena, handle: i64, op: i64, kind: i64) -> i64 {
     // SAFETY: the run's root arena pointer, live for the whole call.
     let arena = unsafe { &*arena };
+    if op == 104 {
+        return tensor_convert_integer(arena, handle, kind);
+    }
     let output_kind = tensor_kind_from_code(arena, kind);
     with_bridge(arena, move |state| {
         collect_if_due(arena, state, &[handle]);
@@ -3199,6 +3202,108 @@ unsafe extern "C" fn tensor_map(arena: *const Arena, handle: i64, op: i64, kind:
             })
             .collect::<Vec<_>>();
         match tensor_value_kind(mapped, output_kind, shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor unary result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
+/// Explicit elementwise numeric conversion to a trapping fixed-width integer tensor.
+/// Widening, float-to-int truncation, and checked narrowing follow the scalar rules:
+/// non-finite floats and out-of-range cells trap rather than wrapping or saturating.
+fn tensor_convert_integer(arena: &Arena, handle: i64, code: i64) -> i64 {
+    use radix_types::NumericWidth;
+    let width = match code {
+        device::TENSOR_KIND_I8 => NumericWidth::I8,
+        device::TENSOR_KIND_I16 => NumericWidth::I16,
+        device::TENSOR_KIND_U16 => NumericWidth::U16,
+        device::DENSE_KIND_I32 => NumericWidth::I32,
+        device::DENSE_KIND_I64 => NumericWidth::I64,
+        device::DENSE_KIND_U8 => NumericWidth::U8,
+        device::DENSE_KIND_U32 => NumericWidth::U32,
+        device::DENSE_KIND_U64 => NumericWidth::U64,
+        _ => trap(arena, "integer tensor conversion kind"),
+    };
+    let (low, high) = width
+        .integer_range()
+        .unwrap_or_else(|| trap(arena, "integer tensor conversion kind"));
+    let output_kind = kind_from_code(arena, code);
+    with_bridge(arena, move |state| {
+        collect_if_due(arena, state, &[handle]);
+        let source = lookup_tensor(arena, state, handle);
+        let (shape, values) = {
+            let source = source.borrow();
+            let values = source
+                .logical_values()
+                .unwrap_or_else(|| trap(arena, "tensor unary layout is invalid"));
+            (source.shape.clone(), values)
+        };
+        let converted = values
+            .into_iter()
+            .map(|value| {
+                let (exact, source_kind) = match value {
+                    Value::Int(v) => (i128::from(v), "numerus"),
+                    Value::UInt(v) => (i128::from(v), "numerus"),
+                    Value::Float(v) => {
+                        let rounded = v.trunc();
+                        if !rounded.is_finite() {
+                            trap(
+                                arena,
+                                &radix_runtime_contract::trap::text::conversion_out_of_range(
+                                    "fractus", "numerus",
+                                ),
+                            );
+                        }
+                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                        let exact = if width == NumericWidth::U64 {
+                            if !(0.0..18_446_744_073_709_551_616.0).contains(&rounded) {
+                                trap(
+                                    arena,
+                                    &radix_runtime_contract::trap::text::conversion_out_of_range(
+                                        "fractus", "numerus",
+                                    ),
+                                );
+                            }
+                            i128::from(rounded as u64)
+                        } else {
+                            if !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0)
+                                .contains(&rounded)
+                            {
+                                trap(
+                                    arena,
+                                    &radix_runtime_contract::trap::text::conversion_out_of_range(
+                                        "fractus", "numerus",
+                                    ),
+                                );
+                            }
+                            i128::from(rounded as i64)
+                        };
+                        (exact, "fractus")
+                    }
+                    _ => trap(arena, "tensor unary element type mismatch"),
+                };
+                if !(low..=high).contains(&exact) {
+                    trap(
+                        arena,
+                        &radix_runtime_contract::trap::text::conversion_out_of_range(
+                            source_kind,
+                            "numerus",
+                        ),
+                    );
+                }
+                if width == NumericWidth::U64 {
+                    Value::UInt(u64::try_from(exact).unwrap_or_else(|_| {
+                        trap(arena, "integer tensor conversion unsigned carrier")
+                    }))
+                } else {
+                    Value::Int(i64::try_from(exact).unwrap_or_else(|_| {
+                        trap(arena, "integer tensor conversion signed carrier")
+                    }))
+                }
+            })
+            .collect::<Vec<_>>();
+        match tensor_value_kind(converted, Some(output_kind), shape, Span::default()) {
             Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
             Ok(_) => trap(arena, "tensor unary result carrier"),
             Err(error) => trap(arena, &error.message),
