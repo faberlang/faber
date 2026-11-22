@@ -1895,6 +1895,29 @@ pub const SERMO_FAILED: RuntimeSymbol = RuntimeSymbol {
     params: &[I64],
     ret: Some(I8),
 };
+/// Close a conversation explicitly: (handle) -> 1 when this call closed it, 0 for an earlier
+/// close or an unknown handle. A repeated close still clears the close mailbox; the first close
+/// retains the error the conversation ended with for [`SERMO_CLOSE_FAILED`] and
+/// [`SERMO_CLOSE_ERROR`]. Closing does not serve an unserved conversation.
+pub const SERMO_CLOSE: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_close",
+    params: &[I64],
+    ret: Some(I8),
+};
+/// Whether the shared close/resource error mailbox holds an unconsumed message:
+/// (handle) -> 1 or 0, without clearing it. An unknown handle owns no mailbox and answers 0.
+pub const SERMO_CLOSE_FAILED: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_close_failed",
+    params: &[I64],
+    ret: Some(I8),
+};
+/// Take the shared close/resource error message as a text handle, clearing the mailbox:
+/// (handle) -> text. No message or an unknown handle answers an allocated empty text.
+pub const SERMO_CLOSE_ERROR: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_sermo_close_error",
+    params: &[I64],
+    ret: Some(Ptr),
+};
 /// The recorded fault kind as raw bytes: (handle, length-out pointer) -> non-null pointer.
 /// A null output pointer suppresses the length write; otherwise it must address a writable,
 /// aligned `i64`. No recorded fault or an unknown handle reports zero bytes. This is not
@@ -2811,6 +2834,9 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_FAULT_MESSAGE,
     SERMO_DRAIN,
     SERMO_FAILED,
+    SERMO_CLOSE,
+    SERMO_CLOSE_FAILED,
+    SERMO_CLOSE_ERROR,
     SERMO_FAULT_KIND,
     SERMO_FAULT_PATH,
     // The host-tensor surface the runtime archive exports for the object

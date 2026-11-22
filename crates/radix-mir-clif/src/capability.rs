@@ -1984,7 +1984,10 @@ impl MirVisitor for ClifCapability<'_> {
                         MirSermoOp::ViewMeus
                             | MirSermoOp::ViewTuus
                             | MirSermoOp::DrainCursor
-                            | MirSermoOp::ReleaseStorage,
+                            | MirSermoOp::ReleaseStorage
+                            | MirSermoOp::Close
+                            | MirSermoOp::CloseFailed
+                            | MirSermoOp::CloseError,
                     )
             )
             || matches!(&call.intrinsic, MirIntrinsic::Collection(op) if Self::supported_collection(*op))

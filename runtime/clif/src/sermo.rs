@@ -149,6 +149,18 @@ impl Fault {
             path: route.to_owned(),
         }
     }
+
+    /// The two crossing facts as one message: `<kind> <path>`, the kind alone when the path is
+    /// empty. The same join the MIR runner's `error_text` applies to a leaf-failure terminal, so
+    /// `close()` reports a faulted conversation as the runner does.
+    #[must_use]
+    fn message(&self) -> String {
+        if self.path.is_empty() {
+            self.kind.variant_name().to_owned()
+        } else {
+            format!("{} {}", self.kind.variant_name(), self.path)
+        }
+    }
 }
 
 /// One conversation over a leaf route.
@@ -410,6 +422,41 @@ struct Slot {
     fault: Option<Fault>,
     /// Exact alternate-exit text from a statically dispatched Faber handler.
     handler_error: Option<String>,
+    /// Whether an explicit close already ended this conversation. A closed slot keeps its cached
+    /// reply for the handle that outlives the conversation, exactly as a completed conversation
+    /// stays readable as its result.
+    closed: bool,
+    /// The shared close/resource error mailbox: the error the conversation ended with, kept for
+    /// the close-failed flag and consumed by the close-error export. A resource-ID failure would
+    /// record here too, the same mailbox the MIR runner's conversation shares between the two.
+    close_error: Option<String>,
+}
+
+impl Slot {
+    /// A fresh open slot: nothing served, nothing failed, nothing closed.
+    fn new(conversation: Conversation) -> Self {
+        Self {
+            conversation,
+            fault: None,
+            handler_error: None,
+            closed: false,
+            close_error: None,
+        }
+    }
+
+    /// The error the conversation ended with, as `close()` reports it: a Faber handler's exact
+    /// alternate-exit text, or a served leaf fault joined as its message. A conversation that
+    /// never served, or served successfully, ended without an error, so a wrong-shape
+    /// materialization fault (a successful serve the caller could not read) is not one.
+    fn ending_error(&self) -> Option<String> {
+        if let Some(message) = &self.handler_error {
+            return Some(message.clone());
+        }
+        match self.conversation.served.as_ref() {
+            Some(Err(fault)) => Some(fault.message()),
+            _ => None,
+        }
+    }
 }
 
 /// The process-global conversation table. Handles combine a run generation
@@ -696,11 +743,7 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_open(
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let slot = arena.put_drop(Slot {
-        conversation: Conversation::open(route),
-        fault: None,
-        handler_error: None,
-    });
+    let slot = arena.put_drop(Slot::new(Conversation::open(route)));
     table.register(slot)
 }
 
@@ -728,11 +771,7 @@ pub unsafe extern "C" fn __faber_clif_v1_sermo_open_handler(
     let mut table = CONVERSATIONS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let slot = arena.put_drop(Slot {
-        conversation: Conversation::open(route),
-        fault: None,
-        handler_error: None,
-    });
+    let slot = arena.put_drop(Slot::new(Conversation::open(route)));
     table.register(slot)
 }
 
@@ -1335,15 +1374,9 @@ pub extern "C" fn __faber_clif_v1_sermo_fault_message(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let message = slot(&mut table, handle)
         .and_then(|open| {
-            open.handler_error.clone().or_else(|| {
-                open.fault.clone().map(|fault| {
-                    if fault.path().is_empty() {
-                        fault.kind_name().to_owned()
-                    } else {
-                        format!("{} {}", fault.kind_name(), fault.path())
-                    }
-                })
-            })
+            open.handler_error
+                .clone()
+                .or_else(|| open.fault.as_ref().map(Fault::message))
         })
         .unwrap_or_default();
     super::text_new(arena, message.as_bytes())
@@ -1381,6 +1414,63 @@ pub extern "C" fn __faber_clif_v1_sermo_failed(_arena: *const super::Arena, hand
         Some(open) if open.fault.is_none() && open.handler_error.is_none() => 0,
         _ => 1,
     }
+}
+
+/// Close conversation `handle` explicitly: 1 when this call closed it, 0 for an earlier close
+/// or an unknown handle. Mirrors the MIR runner's `sermo_close`: a repeated close still clears
+/// the close mailbox, and the first close retains the error the conversation ended with for the
+/// close-failed and close-error exports. Closing neither serves nor drops the cached reply — an
+/// unserved conversation is cancelled without being started, as the runner cancels a live
+/// handler instead of running it to completion.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_close(_arena: *const super::Arena, handle: i64) -> i8 {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(open) = slot(&mut table, handle) else {
+        return 0;
+    };
+    open.close_error = None;
+    if open.closed {
+        return 0;
+    }
+    open.closed = true;
+    if let Some(message) = open.ending_error() {
+        open.close_error = Some(message);
+    }
+    1
+}
+
+/// Whether the close/resource mailbox of conversation `handle` holds an unconsumed message;
+/// the test does not clear it. An unknown handle owns no mailbox of its own and answers 0,
+/// unlike the fail-closed [`__faber_clif_v1_sermo_failed`], because the close family reports
+/// this handle's mailbox rather than a reply state.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_close_failed(
+    _arena: *const super::Arena,
+    handle: i64,
+) -> i8 {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    i8::from(slot(&mut table, handle).is_some_and(|open| open.close_error.is_some()))
+}
+
+/// Take the close/resource mailbox of conversation `handle` as its message text, clearing the
+/// mailbox. No message, or an unknown handle, answers an allocated empty text; empty text alone
+/// cannot distinguish an absent message from a stored empty one, so read the failed flag first.
+#[unsafe(no_mangle)]
+pub extern "C" fn __faber_clif_v1_sermo_close_error(
+    arena: *const super::Arena,
+    handle: i64,
+) -> *const u8 {
+    let mut table = CONVERSATIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let message = slot(&mut table, handle)
+        .and_then(|open| open.close_error.take())
+        .unwrap_or_default();
+    super::text_new(arena, message.as_bytes())
 }
 
 /// Fault bytes as a raw (pointer, length) pair.

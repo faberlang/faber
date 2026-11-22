@@ -3,15 +3,17 @@
 //! C handle table's `open` export.
 
 use super::{
-    __faber_clif_v1_sermo_drain, __faber_clif_v1_sermo_failed, __faber_clif_v1_sermo_fault_kind,
-    __faber_clif_v1_sermo_fault_message, __faber_clif_v1_sermo_fault_path,
-    __faber_clif_v1_sermo_fault_record, __faber_clif_v1_sermo_materialize_bytes,
-    __faber_clif_v1_sermo_materialize_i8, __faber_clif_v1_sermo_materialize_i64,
-    __faber_clif_v1_sermo_materialize_strs, __faber_clif_v1_sermo_materialize_text,
-    __faber_clif_v1_sermo_materialize_valor, __faber_clif_v1_sermo_open,
-    __faber_clif_v1_sermo_set_opener_bytes, __faber_clif_v1_sermo_set_opener_i64,
-    __faber_clif_v1_sermo_set_opener_nil, __faber_clif_v1_sermo_set_opener_valor, CONVERSATIONS,
-    Conversation, ConversationTable, Opener, Slot, slot,
+    __faber_clif_v1_sermo_close, __faber_clif_v1_sermo_close_error,
+    __faber_clif_v1_sermo_close_failed, __faber_clif_v1_sermo_drain, __faber_clif_v1_sermo_failed,
+    __faber_clif_v1_sermo_fault_kind, __faber_clif_v1_sermo_fault_message,
+    __faber_clif_v1_sermo_fault_path, __faber_clif_v1_sermo_fault_record,
+    __faber_clif_v1_sermo_materialize_bytes, __faber_clif_v1_sermo_materialize_i8,
+    __faber_clif_v1_sermo_materialize_i64, __faber_clif_v1_sermo_materialize_strs,
+    __faber_clif_v1_sermo_materialize_text, __faber_clif_v1_sermo_materialize_valor,
+    __faber_clif_v1_sermo_open, __faber_clif_v1_sermo_set_opener_bytes,
+    __faber_clif_v1_sermo_set_opener_i64, __faber_clif_v1_sermo_set_opener_nil,
+    __faber_clif_v1_sermo_set_opener_valor, CONVERSATIONS, Conversation, ConversationTable, Opener,
+    Slot, slot,
 };
 use faber_leaf::{Arg, LeafErrorKind, Reply};
 
@@ -45,11 +47,7 @@ unsafe fn raw_field(
 fn sermo_handles_are_run_scoped() {
     let mut table = ConversationTable::new();
     let first_arena = crate::Arena::new();
-    let first_slot = first_arena.put_drop(Slot {
-        conversation: Conversation::open("tempus:nunc"),
-        fault: None,
-        handler_error: None,
-    });
+    let first_slot = first_arena.put_drop(Slot::new(Conversation::open("tempus:nunc")));
     let stale_handle = table.register(first_slot);
     assert!(stale_handle > 0);
 
@@ -59,11 +57,7 @@ fn sermo_handles_are_run_scoped() {
     drop(first_arena);
 
     let second_arena = crate::Arena::new();
-    let second_slot = second_arena.put_drop(Slot {
-        conversation: Conversation::open("tempus:monotonicum"),
-        fault: None,
-        handler_error: None,
-    });
+    let second_slot = second_arena.put_drop(Slot::new(Conversation::open("tempus:monotonicum")));
     let current_handle = table.register(second_slot);
     assert!(current_handle > 0);
     assert_ne!(stale_handle, current_handle);
@@ -112,6 +106,105 @@ fn static_faber_handler_reply_and_error_are_cached_as_conversation_outcomes() {
         unsafe { crate::text_str(crate::text_bytes(message)) },
         "bad 4"
     );
+}
+
+#[test]
+fn closing_a_finished_conversation_is_verum_once_and_reports_no_error() {
+    let arena = crate::test_arena_ptr();
+    let handle = open("runtime:echo");
+    assert!(handle > 0, "open returned {handle}");
+    __faber_clif_v1_sermo_set_opener_i64(arena, handle, 5);
+    assert_eq!(__faber_clif_v1_sermo_materialize_i64(arena, handle, 0), 5);
+
+    assert_eq!(__faber_clif_v1_sermo_close_failed(arena, handle), 0);
+    assert_eq!(__faber_clif_v1_sermo_close(arena, handle), 1);
+    assert_eq!(__faber_clif_v1_sermo_close_failed(arena, handle), 0);
+    assert_eq!(
+        unsafe {
+            crate::text_str(crate::text_bytes(__faber_clif_v1_sermo_close_error(
+                arena, handle,
+            )))
+        },
+        ""
+    );
+    // A second close closed nothing.
+    assert_eq!(__faber_clif_v1_sermo_close(arena, handle), 0);
+}
+
+#[test]
+fn closing_a_failed_conversation_keeps_and_releases_its_error() {
+    let arena = crate::test_arena_ptr();
+    let route = b"fixture:clif-close";
+    let handle = unsafe {
+        super::__faber_clif_v1_sermo_open_handler(
+            arena,
+            route.as_ptr(),
+            i64::try_from(route.len()).unwrap(),
+        )
+    };
+    assert!(handle > 0);
+    let failure = crate::text_new(arena, b"defecit 7");
+    unsafe { super::__faber_clif_v1_sermo_set_handler_error(arena, handle, failure) };
+    // The failed read recovers; the ending error stays for the close mailbox.
+    assert_eq!(__faber_clif_v1_sermo_materialize_i64(arena, handle, 0), 0);
+
+    assert_eq!(__faber_clif_v1_sermo_close(arena, handle), 1);
+    assert_eq!(__faber_clif_v1_sermo_close_failed(arena, handle), 1);
+    assert_eq!(
+        unsafe {
+            crate::text_str(crate::text_bytes(__faber_clif_v1_sermo_close_error(
+                arena, handle,
+            )))
+        },
+        "defecit 7"
+    );
+    // Taking the message consumed the mailbox; a repeated close clears it again either way.
+    assert_eq!(__faber_clif_v1_sermo_close_failed(arena, handle), 0);
+    assert_eq!(__faber_clif_v1_sermo_close(arena, handle), 0);
+}
+
+#[test]
+fn a_repeated_close_clears_an_unconsumed_close_mailbox() {
+    let arena = crate::test_arena_ptr();
+    let route = b"fixture:clif-repeat";
+    let handle = unsafe {
+        super::__faber_clif_v1_sermo_open_handler(
+            arena,
+            route.as_ptr(),
+            i64::try_from(route.len()).unwrap(),
+        )
+    };
+    assert!(handle > 0);
+    let failure = crate::text_new(arena, b"defecit 9");
+    unsafe { super::__faber_clif_v1_sermo_set_handler_error(arena, handle, failure) };
+
+    assert_eq!(__faber_clif_v1_sermo_close(arena, handle), 1);
+    assert_eq!(__faber_clif_v1_sermo_close_failed(arena, handle), 1);
+    // The repeat answered falsum but still cleared the mailbox the first close set.
+    assert_eq!(__faber_clif_v1_sermo_close(arena, handle), 0);
+    assert_eq!(__faber_clif_v1_sermo_close_failed(arena, handle), 0);
+}
+
+#[test]
+fn closing_a_faulted_leaf_conversation_reports_the_fault_message() {
+    const ROUTE: &str = "tempus:dormiet";
+    let arena = crate::test_arena_ptr();
+
+    let handle = open(ROUTE);
+    assert!(handle > 0, "open returned {handle}");
+    __faber_clif_v1_sermo_set_opener_i64(arena, handle, -1);
+    assert_eq!(__faber_clif_v1_sermo_materialize_i64(arena, handle, 0), 0);
+
+    assert_eq!(__faber_clif_v1_sermo_close(arena, handle), 1);
+    assert_eq!(__faber_clif_v1_sermo_close_failed(arena, handle), 1);
+    let fault = __faber_clif_v1_sermo_fault_message(arena, handle);
+    let closed = __faber_clif_v1_sermo_close_error(arena, handle);
+    assert_eq!(
+        unsafe { crate::text_str(crate::text_bytes(closed)) },
+        unsafe { crate::text_str(crate::text_bytes(fault)) },
+        "a served leaf fault crosses as the same kind/path message"
+    );
+    assert!(!unsafe { crate::text_bytes(closed) }.is_empty());
 }
 
 #[test]

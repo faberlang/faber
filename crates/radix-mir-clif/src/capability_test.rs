@@ -1520,7 +1520,11 @@ fn conversation_ops_still_name_the_gap_in_storage_order() {
                 number,
             ),
             runtime_call(MirIntrinsic::Sermo(MirSermoOp::Send), Vec::new(), vacuum),
-            runtime_call(MirIntrinsic::Sermo(MirSermoOp::Close), Vec::new(), bivalens),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::Finish),
+                Vec::new(),
+                bivalens,
+            ),
         ],
         terminator: MirTerminatorKind::Return(None),
         return_ty: vacuum,
@@ -1533,8 +1537,57 @@ fn conversation_ops_still_name_the_gap_in_storage_order() {
     let gaps = verdict.gaps();
     assert_eq!(gaps.len(), 2, "two gaps expected: {gaps:?}");
     assert_eq!(gaps[0].shape(), "runtime call Sermo(Send)");
-    assert_eq!(gaps[1].shape(), "runtime call Sermo(Close)");
+    assert_eq!(gaps[1].shape(), "runtime call Sermo(Finish)");
     assert_eq!(gaps[0].slug(), SLUG_CLIF_SUBSET);
+}
+
+#[test]
+fn the_close_family_is_inside_the_subset() {
+    let mut types = TypeTable::new();
+    let handle = conversation_handle(&mut types);
+    let bivalens = ty(&types, Primitive::Bivalens);
+    let text = ty(&types, Primitive::Textus);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let receiver = MirOperand::Place(MirPlace::local(MirLocalId(0)));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, handle), local(1, bivalens), local(2, text)],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::SermoOpen,
+                vec![MirOperand::Constant(MirConstant::String(Symbol(21)))],
+                handle,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::Close),
+                vec![receiver.clone()],
+                bivalens,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::CloseFailed),
+                vec![receiver.clone()],
+                bivalens,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::CloseError),
+                vec![receiver],
+                text,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let verdict = classify_with_types(&program, &types);
+    assert!(
+        verdict.gaps().is_empty(),
+        "open, close, close-failed and close-error are inside the CLIF subset: {:?}",
+        verdict.gaps()
+    );
 }
 
 #[test]

@@ -1289,6 +1289,76 @@ fn conversation_lower_open_and_set_opener_emit_runtime_calls() {
     }
 }
 
+#[test]
+fn conversation_close_family_lowers_through_runtime_entry_points() {
+    let mut types = TypeTable::new();
+    let handle = conversation_handle(&mut types);
+    let bivalens = ty(&types, Primitive::Bivalens);
+    let text = ty(&types, Primitive::Textus);
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let mut interner = Interner::new();
+    let route = interner.intern("tempus:monotonicum");
+    let receiver = MirOperand::Place(MirPlace::local(MirLocalId(0)));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, handle), local(1, bivalens), local(2, text)],
+        temps: Vec::new(),
+        statements: vec![
+            runtime_call(
+                MirIntrinsic::SermoOpen,
+                vec![MirOperand::Constant(MirConstant::String(route))],
+                Some(MirPlace::local(MirLocalId(0))),
+                handle,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::Close),
+                vec![receiver.clone()],
+                Some(MirPlace::local(MirLocalId(1))),
+                bivalens,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::CloseFailed),
+                vec![receiver.clone()],
+                Some(MirPlace::local(MirLocalId(1))),
+                bivalens,
+            ),
+            runtime_call(
+                MirIntrinsic::Sermo(MirSermoOp::CloseError),
+                vec![receiver],
+                Some(MirPlace::local(MirLocalId(2))),
+                text,
+            ),
+        ],
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+
+    let object = emit_program(
+        &program,
+        &types,
+        &interner,
+        Some(MirFunctionId(0)),
+        ["true", "false", "none", "tuple"].map(str::to_owned),
+        &StructMeta::default(),
+    )
+    .expect("the conversation close family lowers");
+
+    for name in [
+        "__faber_clif_v1_sermo_close",
+        "__faber_clif_v1_sermo_close_failed",
+        "__faber_clif_v1_sermo_close_error",
+    ] {
+        let named = object
+            .bytes
+            .windows(name.len())
+            .any(|window| window == name.as_bytes());
+        assert!(named, "the object names {name}");
+    }
+}
+
 /// The 8.1 program plus a materializing conversion out of the handle.
 fn open_then_convert(target: Primitive) -> (MirProgram, TypeTable, Interner) {
     let mut types = TypeTable::new();

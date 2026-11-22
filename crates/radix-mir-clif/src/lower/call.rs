@@ -1167,6 +1167,42 @@ impl FunctionLower<'_, '_> {
                 }
                 Ok(())
             }
+            // The close family shares one handle argument and one mailbox: the runtime keeps the
+            // error the conversation ended with, the flag reads it without clearing and the error
+            // accessor takes it (mirroring the runner's `close` recovery sequence).
+            MirIntrinsic::Sermo(MirSermoOp::Close) => {
+                let ([handle], Some(destination)) = (call.args.as_slice(), destination) else {
+                    return Err(Decline::new("sermo close shape"));
+                };
+                let (handle, rep) = self.scalar(handle)?;
+                if rep != Rep::Record {
+                    return Err(Decline::new("sermo close receiver"));
+                }
+                let closed = self.call_runtime(&abi::SERMO_CLOSE, &[handle])?;
+                self.define_result(destination, closed, Rep::Bool)
+            }
+            MirIntrinsic::Sermo(MirSermoOp::CloseFailed) => {
+                let ([handle], Some(destination)) = (call.args.as_slice(), destination) else {
+                    return Err(Decline::new("sermo close-failed shape"));
+                };
+                let (handle, rep) = self.scalar(handle)?;
+                if rep != Rep::Record {
+                    return Err(Decline::new("sermo close-failed receiver"));
+                }
+                let failed = self.call_runtime(&abi::SERMO_CLOSE_FAILED, &[handle])?;
+                self.define_result(destination, failed, Rep::Bool)
+            }
+            MirIntrinsic::Sermo(MirSermoOp::CloseError) => {
+                let ([handle], Some(destination)) = (call.args.as_slice(), destination) else {
+                    return Err(Decline::new("sermo close-error shape"));
+                };
+                let (handle, rep) = self.scalar(handle)?;
+                if rep != Rep::Record {
+                    return Err(Decline::new("sermo close-error receiver"));
+                }
+                let message = self.call_runtime(&abi::SERMO_CLOSE_ERROR, &[handle])?;
+                self.define_result(destination, message, Rep::Text)
+            }
             MirIntrinsic::SermoOpen => self.runtime_sermo_open(destination, call),
             MirIntrinsic::SermoSetOpener => self.runtime_sermo_set_opener(call),
             MirIntrinsic::Collection(
