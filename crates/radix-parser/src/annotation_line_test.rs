@@ -15,10 +15,10 @@ use radix_syntax::{AnnotationKind, StmtKind};
 #[test]
 fn rejects_same_line_bare_annotation_before_functio() {
     assert_parse_error_matches_la(
-        "@ futura functio f() → vacuum { }",
+        "@ memento functio f() → vacuum { }",
         ParseExpectation::Args(&[
             ("issue", "unexpected_annotation_token"),
-            ("context", "@ futura"),
+            ("context", "@ memento"),
         ]),
     );
 }
@@ -47,7 +47,7 @@ fn rejects_same_line_conversion_marker_before_functio() {
 
 #[test]
 fn accepts_two_line_annotation_before_declaration() {
-    let result = parse_ok_la("@ futura\nfunctio f() → vacuum { }");
+    let result = parse_ok_la("@ memento\nfunctio f() → vacuum { }");
     let program = result.program.as_ref().expect("program");
     assert!(matches!(&program.statements[0].kind, StmtKind::Func(_)));
     assert!(matches!(
@@ -97,10 +97,10 @@ fn empty_braced_and_bare_annotations_have_same_parsed_meaning() {
         }
     }
 
-    let bare = annotation_meaning("@ futura\nfunctio f() → vacuum { }");
+    let bare = annotation_meaning("@ memento\nfunctio f() → vacuum { }");
     for braced_source in [
-        "@ futura {}\nfunctio f() → vacuum { }",
-        "@ futura { }\nfunctio f() → vacuum { }",
+        "@ memento {}\nfunctio f() → vacuum { }",
+        "@ memento { }\nfunctio f() → vacuum { }",
     ] {
         assert_eq!(annotation_meaning(braced_source), bare);
     }
@@ -108,5 +108,5 @@ fn empty_braced_and_bare_annotations_have_same_parsed_meaning() {
 
 #[test]
 fn braced_annotation_is_exempt_from_the_line_law() {
-    let _ = parse_ok_la("@ futura { } functio f() → vacuum { }");
+    let _ = parse_ok_la("@ memento { } functio f() → vacuum { }");
 }

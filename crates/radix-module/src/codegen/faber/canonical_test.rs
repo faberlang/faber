@@ -1429,9 +1429,8 @@ fn emits_regex_literals_with_flags() {
 }
 
 #[test]
-fn emits_braced_unit_marker_from_hir_annotation() {
+fn emits_async_posture_word_from_hir() {
     let mut interner = Interner::new();
-    let futura = interner.intern("futura");
     let work = interner.intern("work");
 
     let types = TypeTable::new();
@@ -1454,8 +1453,8 @@ fn emits_braced_unit_marker_from_hir_annotation() {
             span: span(),
             ..Default::default()
         }),
-        posture: radix_syntax::CallablePosture::SyncFinite,
-        is_async: false,
+        posture: radix_syntax::CallablePosture::AsyncFinite,
+        is_async: true,
         is_generator: false,
         is_kernel: false,
         nucleum_fragment: false,
@@ -1466,14 +1465,7 @@ fn emits_braced_unit_marker_from_hir_annotation() {
 
     let program = HirModule {
         items: vec![HirItem {
-            annotations: vec![HirAnnotation {
-                family: futura,
-                fields: Vec::new(),
-                raw_args: Vec::new(),
-                contract_id: None,
-                brace_authored: true,
-                span: span(),
-            }],
+            annotations: Vec::new(),
             id: crate::hir::HirId(0),
             def_id: DefId(USER_DEF_ID_BASE),
             kind: HirItemKind::Function(Box::new(function)),
@@ -1487,13 +1479,10 @@ fn emits_braced_unit_marker_from_hir_annotation() {
 
     let code = generate_faber(&program, &types, &interner);
     assert!(
-        code.contains("@ futura\nfunctio"),
-        "canonical emit must use the bare unit marker, got:\n{code}"
+        code.contains("functio work() fiet"),
+        "canonical emit must write async posture as a word, got:\n{code}"
     );
-    assert!(
-        !code.contains("@ futura { }"),
-        "empty annotation braces canonicalize to the bare marker:\n{code}"
-    );
+    assert!(!code.contains("@ futura"), "retired annotation must not emit:\n{code}");
 }
 
 #[test]
@@ -1604,18 +1593,17 @@ fn localized_emit_consults_locale_pack_surface() {
 }
 
 #[test]
-fn canonical_emit_preserves_legacy_posture_annotation_without_duplicate_word() {
+fn canonical_emit_uses_posture_word_instead_of_retired_annotation() {
     let pack = crate::locale::latin_locale_pack();
     let session = crate::driver::Session::new(crate::driver::Config::default().with_locale_pack(pack.clone()));
-    let result =
-        crate::driver::reemit_faber(&session, &pack, "legacy-posture.fab", "@ futura\nfunctio f() → vacuum { }\n");
+    let result = crate::driver::reemit_faber(&session, &pack, "async-posture.fab", "functio f() fiet → vacuum { }\n");
 
     assert!(result.success(), "{:?}", result.diagnostics);
     let output = result.output.expect("emit should produce output").code;
-    assert!(output.contains("@ futura"), "legacy posture annotation must remain:\n{output}");
+    assert!(output.contains("functio f() fiet"), "async posture word must remain:\n{output}");
     assert!(
-        !output.contains("fiet →"),
-        "legacy annotation-only source must not gain duplicate posture word:\n{output}"
+        !output.contains("@ futura"),
+        "retired posture annotation must not emit:\n{output}"
     );
 }
 
@@ -1627,13 +1615,17 @@ fn localized_emit_uses_llm_contextual_morphology_surface() {
     let config = crate::driver::Config::default().with_locale_pack(pack);
     let session = crate::driver::Session::new(config);
     let source = r"
+@ public
 fn fetch() async → int { return 1 }
-fn forward() async → int { return_await fetch() }
-fn stream() async_generator → int {
-  await_const _ value ← fetch()
+@ public
+fn forward() async → int { return 1 }
+@ public
+fn stream() async generator → int {
+  let int value ↢ fetch()
   await fetch()
   yield value
 }
+main async { }
 ";
     let result = crate::driver::reemit_faber(
         &session,
@@ -1653,19 +1645,27 @@ fn stream() async_generator → int {
         "async posture must localize:\n{output}"
     );
     assert!(
-        output.contains("fn stream() async_generator → int"),
+        output.contains("fn stream() async generator → int"),
         "async stream posture must localize:\n{output}"
     );
     assert!(
-        output.contains("return_await fetch()"),
-        "reddet must localize without an extra return:\n{output}"
+        output.contains("fn forward() async → int"),
+        "async function must keep the canonical posture word:\n{output}"
     );
     assert!(
-        output.contains("await_const _ value ← fetch()"),
-        "figendum must localize and preserve the authored hole:\n{output}"
+        output.contains("return 1"),
+        "active return form must remain available:\n{output}"
+    );
+    assert!(
+        output.contains("let int value ↢ fetch()"),
+        "await-directed binding must preserve its type and name:\n{output}"
     );
     assert!(output.contains("await fetch()"), "tacebit must localize:\n{output}");
     assert!(output.contains("yield value"), "cede yield must localize:\n{output}");
+    assert!(
+        output.contains("main async {"),
+        "async entry must use the two-word English surface:\n{output}"
+    );
 }
 
 #[test]

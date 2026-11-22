@@ -53,10 +53,9 @@ fn compiler_analysis_handles_annotations_multiline_signatures_and_next_line_bodi
     let root = test_package(
         "analyzed-layout",
         r"@ public
-@ future
 fn delegata(
     string value
-) → string
+) async → string
 
 @ public
 fn localis(
@@ -150,7 +149,7 @@ path = "rust/shim.rs"
 fn rust_probe_rejects_a_sync_symbol_for_an_async_contract() {
     let root = test_package(
         "wrong-async-signature",
-        "@ public\n@ future\nfn delegata(string value) → string\n",
+        "@ public\nfn delegata(string value) async → string\n",
         r#"[functions."fixture:api.delegata"]
 symbol = "crate::shim::delegata"
 

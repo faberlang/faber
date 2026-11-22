@@ -692,8 +692,7 @@ fn effects_posture_consumes_failable_async_and_alternate_exit_facts() {
 functio cadit() → vacuum ⇥ textus {
     iace "nope"
 }
-@ futura
-functio laborat() → numerus {
+functio laborat() fiet → numerus {
     redde 1
 }
 functio stabilis() → numerus {

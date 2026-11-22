@@ -842,14 +842,14 @@ fn package_mir_norma_fs_read_file_string_body_converts_to_text() {
 
 const NORMA_TIME_AWAITED_SLEEP_ASYNC_MAIN: &str = r#"import from "norma:time" tempus
 
-async_main {
+main async {
     tempus.sleep(0)
     await tempus.sleep_async(0)
     assert true
 }
 "#;
 
-/// The awaited `tempus.sleep_async(0)` call in a package `async_main` must link
+/// The awaited `tempus.sleep_async(0)` call in a package `main async` must link
 /// and validate. Before c75db9ed-11.1 the linked program failed MIR validation
 /// with issue `mir_validation_destination_type_mismatch`: the call to the
 /// `@ future sleep_async` callee carried a `promissum<void>` destination
@@ -896,14 +896,14 @@ kind = "bin"
 
 const NORMA_FS_AWAITED_READ_FILE_ASYNC_MAIN: &str = r#"import from "norma:fs" charta
 
-async_main {
-    await_const string body ← charta.read_file_async<string>("probe.txt")
+main async {
+    let string body ↢ charta.read_file_async<string>("probe.txt")
     assert body ≡ "v"
 }
 "#;
 
 /// The awaited `charta.read_file_async<string>("probe.txt")` call in a
-/// package `async_main` must link and validate, with the destination carrying
+/// package `main async` must link and validate, with the destination carrying
 /// the instantiated payload `string` against the linked template's `T := string`.
 /// Before c75db9ed-11.1 the linked program failed MIR validation with issue
 /// `mir_validation_destination_type_mismatch`: the generic linked future call's

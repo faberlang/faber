@@ -85,16 +85,11 @@ scribe = "write"
 vide = "debug"
 # Entry and async
 argumenta = "args"
-incipiet = "async_main"
 incipit = "main"
 ad = "call"
 # Morphology-driven async/stream surface
 fiet = "async"
 fiunt = "generator"
-fient = "async_generator"
-figendum = "await_const"
-variandum = "await_var"
-reddet = "return_await"
 tacebit = "await"
 # Imports and modules
 de = "ref"
@@ -906,7 +901,7 @@ help = "write a concrete type for the binding, e.g. 'let int x ↤ value'"
 
 [diagnostics.PARSE002.issues.conversio_assign_await_unsupported]
 message = "'↤' is not supported on awaited bindings"
-help = "keep '←' for '{figendum}'/'{variandum}' awaited bindings"
+help = "keep `←` for ordinary bindings; awaited bindings use `let` / `mut` with `↢`"
 
 [diagnostics.PARSE002.issues.allocator_surface_removed]
 message = "'{keyword}' was removed; allocation is not a language surface"
@@ -935,6 +930,34 @@ help = "check declaration keywords and required parts"
 [diagnostics.PARSE010.issues.callable_posture_order_reversed]
 message = "callable posture is async then stream; `generator` cannot come before `async`"
 help = "write `async generator`, or `async` alone"
+
+[diagnostics.PARSE010.issues.async_generator_retired]
+message = "the glued async posture `{keyword}` was retired"
+help = "write `async generator` as two posture words"
+
+[diagnostics.PARSE010.issues.async_main_retired]
+message = "the glued async entrypoint `{keyword}` was retired"
+help = "write `main async { … }`"
+
+[diagnostics.PARSE010.issues.await_const_retired]
+message = "the glued awaited-binding word `{keyword}` was retired"
+help = "write `let T name ↢ promise`"
+
+[diagnostics.PARSE010.issues.await_var_retired]
+message = "the glued awaited-binding word `{keyword}` was retired"
+help = "write `mut T name ↢ promise`"
+
+[diagnostics.PARSE010.issues.return_await_retired]
+message = "the glued await-return word `{keyword}` was retired"
+help = "use the active return form in an async body"
+
+[diagnostics.PARSE010.issues.future_annotation_retired]
+message = "the async posture annotation `{keyword}` was retired"
+help = "write `async` after the function parameters"
+
+[diagnostics.PARSE010.issues.cursor_annotation_retired]
+message = "the generator posture annotation `{keyword}` was retired"
+help = "write `generator` after the function parameters"
 
 [diagnostics.PARSE010.issues.hook_generator_refused]
 message = "a test hook accepts {fiet}, not {fiunt}"
@@ -4166,7 +4189,7 @@ message = "{valor} to cursor conversion crosses the eager/lazy boundary; materia
 help = "Convert `{valor}` to `{lista}`, then convert the list to an iterator"
 
 [diagnostics.SEM016.issues.valor_to_promissum_boundary]
-message = "{valor} to promissum conversion crosses the async/sync boundary; {valor} is synchronous — wrap the producer in `@ futura`"
+message = "{valor} to promissum conversion crosses the async/sync boundary; {valor} is synchronous — declare the producer async or use `.tum()` for async wrapping"
 help = "Make the producer an `{fiet}` function and use its returned promise"
 
 [diagnostics.SEM016.issues.promissum_to_valor_boundary]
@@ -4278,7 +4301,7 @@ message = "a string does not convert to a list; the element type does not say wh
 help = "encode with `↦ {lista}<b8>`, `↦ {lista}<b16>` or `↦ {lista}<b32>` to choose UTF-8, UTF-16 or UTF-32; build a list of characters if that is what you need"
 
 [diagnostics.SEM016.issues.promissum_target_boundary]
-message = "conversion to promissum crosses the async/sync boundary; use `@ futura` or `.tum()` for async wrapping"
+message = "conversion to promissum crosses the async/sync boundary; declare the producer async or use `.tum()` for async wrapping"
 help = "make the function `{fiet}` and return the value; its result is wrapped as `{promissum}<T>`"
 
 [diagnostics.SEM016.issues.promissum_source_boundary]
@@ -5799,11 +5822,11 @@ help = "keep the term pure: write only locals the body declares, and call only h
 
 [diagnostics.SEM010.issues.await_bind_requires_async_context]
 message = "await binding outside an async context"
-help = "Put `{figendum}` or `{variandum}` in a `{fiet}` or `{fient}` function, or a `{incipiet}` entry point"
+help = "Use `let` / `mut` with `↢` in an `async` or `async generator` function, or in `main async`"
 
 [diagnostics.SEM010.issues.await_bind_requires_promissum]
 message = "await binding source is not a promise"
-help = "Use `{figendum}` or `{variandum}` with a promise value"
+help = "Use `let` / `mut` with `↢` for a promise value"
 
 [diagnostics.SEM010.issues.await_failable_alternate_type_mismatch]
 message = "failable await alternate has the wrong type"
@@ -5815,7 +5838,7 @@ help = "Handle the failure with `{cape}`, or let it propagate through a matching
 
 [diagnostics.SEM010.issues.cede_requires_generator]
 message = "cede is only valid in a generator"
-help = "Use `{cede}` only in a `{fiunt}` or `{fient}` function"
+help = "Use `{cede}` only in a `generator` or `async generator` function"
 
 [diagnostics.SEM010.issues.cede_requires_promissum]
 message = "cede operand is not a promise"
@@ -5823,11 +5846,11 @@ help = "cede an awaitable promise value"
 
 [diagnostics.SEM010.issues.reddet_requires_async_function]
 message = "reddet requires an async function"
-help = "Use `{reddet}` in a `{fiet}` function to await a promise and return its value"
+help = "Use the async return form in a `{fiet}` function to await a promise and return its value"
 
 [diagnostics.SEM010.issues.tacebit_requires_async_context]
 message = "tacebit requires an async context"
-help = "Use `{tacebit}` in a `{fiet}` or `{fient}` function, or a `{incipiet}` entry point"
+help = "Use `{tacebit}` in an `async` or `async generator` function, or in `main async`"
 
 [diagnostics.SEM010.issues.intervallum_value_step_unsupported]
 message = "value step is not supported for this range"
@@ -6007,7 +6030,7 @@ help = "Close the parenthesized size expression with `)`, as in `{magnitudo} (n 
 
 [diagnostics.PARSE001.issues.awaited_binding_assignment]
 message = "expected '←' after the awaited binding"
-help = "After a `{figendum}` or `{variandum}` binding, use `←` before the future expression."
+help = "write a `let` or `mut` declaration with `↢` for an awaited binding"
 
 [diagnostics.PARSE001.issues.array_binding_pattern_start]
 message = "expected '[' to start the array binding pattern"
@@ -6366,8 +6389,8 @@ message = "expected a '{scribe}' keyword"
 help = "write '{scribe}', '{vide}', '{mone}' or '{nota}'"
 
 [diagnostics.PARSE001.issues.expected_incipit_keyword]
-message = "expected '{incipit}' or '{incipiet}'"
-help = "start the entry point with '{incipit}' or '{incipiet}'"
+message = "expected `main`"
+help = "start the entry point with `main`; write `main async` for an async entry"
 
 [diagnostics.PARSE001.issues.enum_member_value_number]
 message = "expected a number after '='"

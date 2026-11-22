@@ -261,7 +261,7 @@ fn functio_missing_close_paren_expected() {
 
 #[test]
 fn futura_annotation_precedes_functio_declaration_on_next_line() {
-    let result = parse_ok_la("@ futura\nfunctio f() → vacuum { }");
+    let result = parse_ok_la("@ memento\nfunctio f() → vacuum { }");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
 
@@ -271,9 +271,9 @@ fn futura_annotation_precedes_functio_declaration_on_next_line() {
     assert_eq!(program.statements[0].annotations.len(), 1);
 
     let AnnotationKind::Statement(stmt) = &program.statements[0].annotations[0].kind else {
-        panic!("expected statement annotation for @ futura");
+        panic!("expected statement annotation for @ memento");
     };
-    assert_eq!(symbol_name(&result, stmt.name.name), "futura");
+    assert_eq!(symbol_name(&result, stmt.name.name), "memento");
     assert!(
         stmt.args.is_empty(),
         "functio must not be consumed as annotation arg: {:?}",
@@ -318,7 +318,7 @@ fn publica_annotation_rejects_same_line_type_alias() {
 fn parses_braced_futura_cli_and_optio_annotations() {
     let result = parse_ok_la(
         r#"
-@ futura { }
+@ memento { }
 @ cli { nomen = "smoke" }
 @ optio {
     binding = verbose,
@@ -336,9 +336,9 @@ functio f() → vacuum { }
     assert_eq!(program.statements[0].annotations.len(), 3);
 
     let AnnotationKind::Braced(futura) = &program.statements[0].annotations[0].kind else {
-        panic!("expected braced @ futura");
+        panic!("expected braced @ memento");
     };
-    assert_eq!(symbol_name(&result, futura.name.name), "futura");
+    assert_eq!(symbol_name(&result, futura.name.name), "memento");
     assert!(futura.fields.is_empty());
 
     let AnnotationKind::Braced(cli) = &program.statements[0].annotations[1].kind else {
@@ -386,7 +386,7 @@ fn parses_interna_annotation_on_class_member() {
 #[test]
 fn stacked_braced_annotations_on_one_line_before_functio() {
     let result = parse_ok_la(
-        "@ futura { } @ optio { binding = verbose, brevis = \"v\" } functio f() → vacuum { }",
+        "@ memento { } @ optio { binding = verbose, brevis = \"v\" } functio f() → vacuum { }",
     );
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
@@ -404,14 +404,14 @@ fn stacked_braced_annotations_on_one_line_before_functio() {
 
 #[test]
 fn parses_compact_braced_futura_before_functio_without_whitespace() {
-    let result = parse_ok_la("@futura{}functio f() → vacuum { }");
+    let result = parse_ok_la("@memento{}functio f() → vacuum { }");
     let program = result.program.as_ref().expect("program");
     assert_eq!(program.statements.len(), 1);
     assert_eq!(program.statements[0].annotations.len(), 1);
     let AnnotationKind::Braced(futura) = &program.statements[0].annotations[0].kind else {
         panic!("expected braced futura");
     };
-    assert_eq!(symbol_name(&result, futura.name.name), "futura");
+    assert_eq!(symbol_name(&result, futura.name.name), "memento");
     assert!(matches!(program.statements[0].kind, StmtKind::Func(_)));
 }
 
@@ -1099,7 +1099,7 @@ fn recovery_preserves_annotated_following_statements() {
     let result = parse_program_la(
         r"
 fixum = 1
-@ futura
+@ memento
 functio vale() {}
 ",
     );
@@ -1360,7 +1360,7 @@ fn parses_object_destructuring() {
 #[test]
 fn parses_functio_with_all_modifiers() {
     let result = parse_ok_la(
-        "@ futura\nfunctio mitte<T>(de textus nomen sponte ut alias vel \"anon\", own numerus item, ceteri T reliqua) errata Error exitus 7 immutata iacit optiones Opts → textus {}",
+        "@ memento\nfunctio mitte<T>(de textus nomen sponte ut alias vel \"anon\", own numerus item, ceteri T reliqua) errata Error exitus 7 immutata iacit optiones Opts → textus {}",
     );
     let program = result
         .program
@@ -1813,7 +1813,7 @@ fn parses_generic_genus_with_implements_and_members() {
     let result = parse_ok_la(
         r#"
 genus Animal<T> implet Canens, Currens {
-    @ futura
+    @ memento
     functio canta(textus vox) → vacuum {}
     fixum textus nomen = "leo"
 }

@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "function"
 canonical = true
 summary = "Declares the asynchronous program entry point."
-syntax = "incipiet <block>"
+syntax = "main async { … }"
 related = ["incipit", "figendum", "tacebit"]
 locale = "en"
 
@@ -26,18 +26,18 @@ locale = "en"
 # See also: incipit, figendum, tacebit
 # =============================================================================
 
-# incipiet — async program entry point
+# main async — async program entry point
 #
-# incipiet { <body> }
+# main async { <body> }
 #
 # GRAMMAR:
-#   asyncEntry :← 'incipiet' block
+#   asyncEntry :← 'incipit' 'fiet' block
 #
 # EXPECTED OUTPUT:
 #   none — Rust async runtime whitelist (compile-only in harness)
 #
 # BACKEND:
-#   Pairs with `fiet` and awaited bindings; contrast with incipit
+#   Pairs with `fiet` and await-directed bindings; contrast with incipit
 #   (synchronous entry).
 
 # Helper async finite function
@@ -51,13 +51,13 @@ fn metire(string datum) async → int {
 }
 
 # Futura entry point
-async_main {
+main async {
     print "incipiet initium"
 
     # Await fiet functions with figendum
-    await_const string datum ← accipe()
+    let string datum ↢ accipe()
     print "acceptum: §"(datum)
-    await_const int longitudo ← metire(datum)
+    let int longitudo ↢ metire(datum)
     print "longitudo: §"(longitudo)
     print "opus perfectum"
 }

@@ -5341,7 +5341,7 @@ fn compile_package_resolves_builtin_norma_fs_ad_wrapped_imports() {
         r#"
 import from "norma:fs" fs as terra
 
-async_main {
+main async {
   let _ exists ← terra.exists(".")
   let _ parent ← terra.parent("a/b")
   await terra.write_bytes_async("fundet.bin", |41 42 43|)
@@ -5432,7 +5432,7 @@ fn compile_package_resolves_builtin_norma_time_ad_wrapped_imports() {
         r#"
 import from "norma:time" time
 
-async_main {
+main async {
   let _ now ← time.now()
   let _ mono ← time.monotonic()
   let _ active ← time.active()
@@ -5644,8 +5644,8 @@ entry = "main.fab"
         r#"
 import from "norma:http" http
 
-async_main {
-    await_const _ responsum ← http.get("http://127.0.0.1:9/test")
+main async {
+    let _ responsum ↢ http.get("http://127.0.0.1:9/test")
     print responsum.status
     let _ caput ← responsum.header("x-faber-test")
     if caput ≡ null { print "header:missing" } else { print "header:present" }
@@ -6090,8 +6090,8 @@ fn aliased_norma_import_preserves_provider_identity_in_analysis() {
 import from "norma:http" http as rete
 import from "norma:http/response" response
 
-async_main {
-  await_const _ responsum ← rete.get("http://127.0.0.1:9")
+main async {
+  let _ responsum ↢ rete.get("http://127.0.0.1:9")
 }
 "#,
     )
@@ -6166,8 +6166,8 @@ fn aliased_norma_http_import_lowers_by_provider_identity() {
         r#"
 import from "norma:http" http as rete
 
-async_main {
-  await_const _ responsum ← rete.get("http://127.0.0.1:9")
+main async {
+  let _ responsum ↢ rete.get("http://127.0.0.1:9")
 }
 "#,
     )
@@ -9244,7 +9244,7 @@ entry = "main.fab"
     .expect("manifest");
     fs::write(
         pkg.join("src/main.fab"),
-        r#"async_main { let string body ← call 'runtime:echo' ("ok") ↦ string print body }"#,
+        r#"main async { let string body ← call 'runtime:echo' ("ok") ↦ string print body }"#,
     )
     .expect("entry");
 
@@ -9303,7 +9303,7 @@ entry = "main.fab"
     .expect("manifest");
     fs::write(
         pkg.join("src/main.fab"),
-        r#"async_main { let string body ← call 'runtime:echo' ("ok") ↦ string print body }"#,
+        r#"main async { let string body ← call 'runtime:echo' ("ok") ↦ string print body }"#,
     )
     .expect("entry");
 

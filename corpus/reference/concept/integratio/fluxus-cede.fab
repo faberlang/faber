@@ -54,8 +54,8 @@ fn paria(int finis) generator → int {
     }
 }
 
-async_main {
-    await_const _ nomen ← accipe()
+main async {
+    let _ nomen ↢ accipe()
     print "salve §"(nomen)
 
     for from paria(8) let n {

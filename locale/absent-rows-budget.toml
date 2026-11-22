@@ -19,10 +19,13 @@
 # translated packs defer the translation.
 # 2026-11-22: +2 each for the PARSE010 underscore_name_slot_retired and
 # name_hole_writable_refused rows (message + help); en/la carry them, translated packs budget the absent translation.
+# 2026-11-22: +16 each after the async-surface retirement added seven PARSE010
+# issue message/help pairs and filled the English expected-entry diagnostic wording.
+# 2026-11-22: -2 each after the translated packs gained the rows main translated since the merge base.
 [budget]
-ar = 759
-hi = 760
-"th-TH" = 760
-vi = 761
-"zh-Hans" = 766
-"zh-Hant" = 768
+ar = 773
+hi = 774
+"th-TH" = 774
+vi = 775
+"zh-Hans" = 780
+"zh-Hant" = 782

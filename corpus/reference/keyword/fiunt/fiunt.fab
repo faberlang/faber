@@ -24,7 +24,7 @@ locale = "la"
 #   • Yield with statement-initial `cede value` inside the body.
 #
 # Common mistakes:
-#   • Using `@ cursor` only when teaching preferred morphology — prefer `fiunt`.
+#   • Use the `generator` posture word instead of the retired `@ cursor` annotation.
 #
 # See also: cursor, cede, fient
 # =============================================================================

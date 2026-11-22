@@ -1222,6 +1222,13 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
+        if posture == CallablePosture::AsyncStream && surface.uses_composed_async_surface() {
+            writer.write(" ");
+            writer.write(surface.contextual_keyword("fiet"));
+            writer.write(" ");
+            writer.write(surface.contextual_keyword("fiunt"));
+            return;
+        }
         let keyword = match posture {
             CallablePosture::SyncFinite => return,
             CallablePosture::AsyncFinite => "fiet",

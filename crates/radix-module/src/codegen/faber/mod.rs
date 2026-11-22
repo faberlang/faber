@@ -127,6 +127,11 @@ impl LeafKeywordSurface for LocaleKeywordBridge<'_> {
         locale::KeywordSurface::contextual_keyword(&self.0, latin_key)
     }
 
+    /// English composes the async stream and entry surfaces from `async` plus the base word.
+    fn uses_composed_async_surface(&self) -> bool {
+        self.keyword(TokenKind::Incipit) == "main"
+    }
+
     /// Retain the chosen locale view's sugar posture instead of inferring it from HIR.
     fn preserve_template_application_sugar(&self) -> bool {
         locale::KeywordSurface::preserve_template_application_sugar(&self.0)

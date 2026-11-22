@@ -1034,15 +1034,13 @@ functio stream() fiunt → numerus {
     cede 1
 }
 
-@ futura
 @ publica
-functio annotated_later() → numerus {
+functio annotated_later() fiet → numerus {
     redde 2
 }
 
-@ cursor
 @ publica
-functio annotated_stream() → numerus {
+functio annotated_stream() fiunt → numerus {
     cede 2
 }
 "#,
@@ -1132,9 +1130,8 @@ locale = "la"
         r#"+++
 locale = "la"
 +++
-@ futura
 @ publica
-functio sleep() → vacuum {
+functio sleep() fiet → vacuum {
 }
 "#,
     )
@@ -1194,9 +1191,8 @@ locale = "la"
         r#"+++
 locale = "la"
 +++
-@ futura
 @ publica
-functio sleep() → vacuum ⇥ textus {
+functio sleep() fiet → vacuum ⇥ textus {
     iace "bad"
 }
 "#,
@@ -2170,8 +2166,8 @@ locale = "en"
 
 import from "norma:fs" charta
 
-async_main {
-    await_const string body ← charta.read_file_async<string>("x.txt")
+main async {
+    let string body ↢ charta.read_file_async<string>("x.txt")
     print body
 }
 "#,

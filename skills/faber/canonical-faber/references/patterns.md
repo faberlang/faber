@@ -36,7 +36,7 @@ Entry shape: `id` heading, bold one-line claim, one metadata line
 | nullable-union | canon-violation | nullability is `T ∪ none`, never an invented suffix |
 | banned-cum | canon-violation | `cum` is a banned keyword |
 | flat-norma-imports | canon-violation | `norma:*` imports are flat; `norma:hal/*` is retired |
-| legacy-annotations | non-preferred | no `@ future` / `@ cursor` in new code (they still compile; style, not a gate) |
+| legacy-annotations | canon-violation | posture annotations `@ future` / `@ cursor` (la `@ futura` / `@ cursor`) are rejected with `PARSE010 future_annotation_retired` / `cursor_annotation_retired`; write `async` / `generator` after the parameters |
 | externa-subsidia-library-source | canon-violation | `@ externa` / `@ subsidia` are rejected (SEM018); library source uses native Faber, `ad` templates, or explicit `panic` deferral |
 | legacy-scena-target | canon-violation | new MIR package work uses `fmir-*`, not `scena` |
 | anonymous-object-literal | non-preferred | construction states its destination: `Type { field = expr }`, `_ { … }` or bare `{ field = expr }` for a typed cell; quoted-key `{ "k": v }` is JSON, not a record |
@@ -165,9 +165,9 @@ import from "norma:fs"
 
 ## legacy-annotations
 
-**Do not add `@ future` / `@ cursor` annotations (la `@ futura`) in new code.**
+**Do not use `@ future` / `@ cursor` annotations (la `@ futura` / `@ cursor`): they are compiler errors, not style findings.** Write the callable posture after the parameter list: `async` / `generator` (or `async generator`).
 
-canon-violation · Evidence: `../../references/idioms.md` General Style avoid-list. Scope: new code; existing legacy uses are migration candidates, not instant findings. The en pack spells the annotation `@ future`; the la spelling `@ futura` in an en file is `PARSE018 wrong_locale_annotation` (locales never mix). Both spellings still compile today (`corpus/reference/annotation/futura/futura.fab` uses `@ future { }`), so the rule is style, not a compiler gate: report a hit as a style migration, never a compile error.
+canon-violation · Evidence: `grammar/EBNF.md` legacy async surface; the parser reports `PARSE010 future_annotation_retired` or `cursor_annotation_retired`. Scope: every occurrence; there is no accepted compatibility form.
 
 ## externa-subsidia-library-source
 

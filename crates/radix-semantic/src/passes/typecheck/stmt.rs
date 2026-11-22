@@ -937,7 +937,7 @@ impl TypeChecker<'_> {
             // call; checking it against a fixed type would lose the trap's inferred union.
             ErrorSink::Trap(var) => self.trap_sink_type(var),
         }) else {
-            // An unhandled failure directly in `main {}` / `async_main {}`
+            // An unhandled failure directly in `main {}` / `main async {}`
             // panics — the same main-frame exemption `reject_failable_call`
             // applies to a bare failable call. Helpers and closures clear the
             // frame and stay errors.

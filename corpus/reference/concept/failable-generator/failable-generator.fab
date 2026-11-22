@@ -19,7 +19,7 @@ locale = "en"
 #     function: `fn gen(int n) generator → int ⇥ string`. The `⇥` channel
 #     belongs to the generator, not to the values it yields.
 #   • Both generator postures carry the channel the same way. `generator`
-#     and `async_generator` differ in how they are driven, not in how a
+#     and `async generator` differ in how they are driven, not in how a
 #     failure leaves.
 #   • A failing `yield` leaves the `do { } catch e { }` around the
 #     `for from gen(…) let x { … }` loop. The loop's handler runs; iteration
@@ -49,7 +49,7 @@ fn gen(int n) generator → int ⇥ string {
     }
 }
 
-fn agen(int n) async_generator → int ⇥ string {
+fn agen(int n) async generator → int ⇥ string {
     for range 0 ‥ n let i {
         if i ≡ 2 {
             throw "two"
@@ -59,7 +59,7 @@ fn agen(int n) async_generator → int ⇥ string {
     }
 }
 
-async_main {
+main async {
     do {
         for from gen(5) let x {
             print x

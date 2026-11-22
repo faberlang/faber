@@ -1106,10 +1106,13 @@ fn unstable_availability_projects_through_en_pack() {
 fn bare_annotation_markers_stay_bare() {
     // Empty annotation braces canonicalize to the bare marker. Both the bare
     // and empty-braced source forms re-emit as the same stable text.
-    let bare = assert_idempotent("@ futura\nfunctio f() → vacuum { }\n");
-    assert!(!bare.contains("@ futura { }"), "bare marker must stay bare:\n{bare}");
-    let braced = assert_idempotent("@ futura { }\nfunctio f() → vacuum { }\n");
-    assert!(!braced.contains("@ futura { }"), "empty braces canonicalize to bare:\n{braced}");
+    let bare = assert_idempotent("@ publica\nfunctio f() → vacuum { }\n");
+    assert!(!bare.contains("@ publica { }"), "bare marker must stay bare:\n{bare}");
+    let braced = assert_idempotent("@ publica { }\nfunctio f() → vacuum { }\n");
+    assert!(
+        !braced.contains("@ publica { }"),
+        "empty braces canonicalize to bare:\n{braced}"
+    );
     let kernel = assert_idempotent("@ nucleum\n@ publica\nfunctio k() → vacuum { }\n");
     assert!(kernel.contains("@ nucleum\n"), "bare nucleum marker must stay bare:\n{kernel}");
 }

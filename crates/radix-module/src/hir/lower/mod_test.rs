@@ -922,11 +922,9 @@ fn lowers_interface_method_posture() {
 }
 
 #[test]
-fn lowers_interface_legacy_annotations_to_posture() {
+fn lowers_interface_posture_words_to_async_stream() {
     let source = r"implendum Streamer {
-  @ futura
-  @ cursor
-  functio next() → numerus
+  functio next() fiet fiunt → numerus
 }";
 
     let (lowered, _, _) = lower_source(source);
@@ -939,107 +937,26 @@ fn lowers_interface_legacy_annotations_to_posture() {
 }
 
 #[test]
-fn mismatched_interface_annotation_and_posture_spellings_reject() {
-    assert_lower_rejects_issue(
-        r"implendum Streamer {
-  @ cursor
-  functio next() fiet → numerus
-}",
-        "callable_posture_conflict",
+fn reversed_interface_posture_words_are_a_named_parse_error() {
+    let source = r"implendum Streamer {
+  functio next() fiunt fiet → numerus
+}";
+    let parsed = crate::parser::parse(crate::lexer::lex(source));
+    assert!(
+        parsed.errors.iter().any(|error| {
+            error
+                .args
+                .iter()
+                .any(|arg| arg.name == "issue" && arg.value == "callable_posture_order_reversed")
+        }),
+        "expected the posture-order diagnostic: {:?}",
+        parsed.errors
     );
 }
 
 #[test]
-fn lowers_future_into_hir_annotation_and_async_flag() {
+fn lowers_async_posture_into_hir_without_legacy_annotation() {
     let source = r"
-@ futura
-functio f() → vacuum { redde }
-";
-    let (lowered, interner, _) = lower_source(source);
-    let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
-        panic!("expected function item");
-    };
-    assert_eq!(func.posture, crate::syntax::CallablePosture::AsyncFinite);
-    assert!(func.is_async);
-    assert!(!func.is_generator);
-    assert_eq!(lowered.hir.items[0].annotations.len(), 1);
-    assert_eq!(interner.resolve(lowered.hir.items[0].annotations[0].family), "futura");
-    assert!(lowered.hir.items[0].annotations[0].fields.is_empty());
-}
-
-#[test]
-fn lowers_cursor_annotation_to_sync_stream_posture() {
-    let source = r"
-@ cursor
-functio f() → numerus { cede 1 }
-";
-    let (lowered, interner, _) = lower_source(source);
-    let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
-        panic!("expected function item");
-    };
-    assert_eq!(func.posture, crate::syntax::CallablePosture::SyncStream);
-    assert!(!func.is_async);
-    assert!(func.is_generator);
-    assert_eq!(lowered.hir.items[0].annotations.len(), 1);
-    assert_eq!(interner.resolve(lowered.hir.items[0].annotations[0].family), "cursor");
-}
-
-#[test]
-fn lowers_future_cursor_annotations_to_async_stream_posture() {
-    let source = r"
-@ futura
-@ cursor
-functio f() → numerus { cede 1 }
-";
-    let (lowered, _, _) = lower_source(source);
-    let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
-        panic!("expected function item");
-    };
-    assert_eq!(func.posture, crate::syntax::CallablePosture::AsyncStream);
-    assert!(func.is_async);
-    assert!(func.is_generator);
-}
-
-#[test]
-fn lowers_async_posture_to_async_finite() {
-    let source = "functio f() fiet → vacuum { redde }";
-    let (lowered, _, _) = lower_source(source);
-    let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
-        panic!("expected function item");
-    };
-    assert_eq!(func.posture, crate::syntax::CallablePosture::AsyncFinite);
-    assert!(func.is_async);
-    assert!(!func.is_generator);
-}
-
-#[test]
-fn lowers_generator_posture_to_sync_stream() {
-    let source = "functio f() fiunt → numerus { cede 1 }";
-    let (lowered, _, _) = lower_source(source);
-    let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
-        panic!("expected function item");
-    };
-    assert_eq!(func.posture, crate::syntax::CallablePosture::SyncStream);
-    assert!(func.is_generator);
-    assert!(!func.is_async);
-}
-
-#[test]
-fn lowers_async_generator_posture_to_async_stream() {
-    let source = "functio f() fient → numerus { cede 1 }";
-    let (lowered, _, _) = lower_source(source);
-    let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
-        panic!("expected function item");
-    };
-    assert_eq!(func.posture, crate::syntax::CallablePosture::AsyncStream);
-    assert!(func.is_async);
-    assert!(func.is_generator);
-}
-
-#[test]
-fn matching_annotation_and_posture_spellings_are_accepted() {
-    let source = r"
-@ futura
 functio f() fiet → vacuum { redde }
 ";
     let (lowered, _, _) = lower_source(source);
@@ -1049,17 +966,37 @@ functio f() fiet → vacuum { redde }
     assert_eq!(func.posture, crate::syntax::CallablePosture::AsyncFinite);
     assert!(func.is_async);
     assert!(!func.is_generator);
+    assert!(lowered.hir.items[0].annotations.is_empty());
 }
 
 #[test]
-fn mismatched_annotation_and_posture_spellings_reject() {
-    assert_lower_rejects_issue(
-        r"
-@ futura
+fn lowers_generator_posture_to_sync_stream() {
+    let source = r"
 functio f() fiunt → numerus { cede 1 }
-",
-        "callable_posture_conflict",
-    );
+";
+    let (lowered, _, _) = lower_source(source);
+    let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
+        panic!("expected function item");
+    };
+    assert_eq!(func.posture, crate::syntax::CallablePosture::SyncStream);
+    assert!(!func.is_async);
+    assert!(func.is_generator);
+    assert!(lowered.hir.items[0].annotations.is_empty());
+}
+
+#[test]
+fn lowers_async_generator_posture_to_async_stream() {
+    let source = r"
+functio f() fiet fiunt → numerus { cede 1 }
+";
+    let (lowered, _, _) = lower_source(source);
+    let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
+        panic!("expected function item");
+    };
+    assert_eq!(func.posture, crate::syntax::CallablePosture::AsyncStream);
+    assert!(func.is_async);
+    assert!(func.is_generator);
+    assert!(lowered.hir.items[0].annotations.is_empty());
 }
 
 #[test]
@@ -1082,24 +1019,14 @@ functio stream() fiunt → numerus {
 
 fn assert_morphology_hir_identities(lowered: &crate::hir::LoweredProgram) {
     let items = &lowered.hir.items;
-    assert_eq!(items.len(), 3);
+    assert_eq!(items.len(), 2);
 
     let HirItemKind::Function(fetch) = &items[0].kind else {
         panic!("expected fetch function");
     };
     assert_eq!(fetch.posture, crate::syntax::CallablePosture::AsyncFinite);
 
-    let HirItemKind::Function(forward) = &items[1].kind else {
-        panic!("expected forward function");
-    };
-    assert_eq!(forward.posture, crate::syntax::CallablePosture::AsyncFinite);
-    let forward_body = forward.body.as_ref().expect("forward body");
-    let HirStatementKind::Redde(Some(forward_expr)) = &forward_body.statements[0].kind else {
-        panic!("expected reddet return statement");
-    };
-    assert!(matches!(forward_expr.kind, HirExpressionKind::ReturnAwait(_)));
-
-    let HirItemKind::Function(stream) = &items[2].kind else {
+    let HirItemKind::Function(stream) = &items[1].kind else {
         panic!("expected stream function");
     };
     assert_eq!(stream.posture, crate::syntax::CallablePosture::AsyncStream);
@@ -1122,18 +1049,16 @@ fn assert_morphology_hir_identities(lowered: &crate::hir::LoweredProgram) {
 fn llm_morphology_source_lowers_to_latin_hir_identities() {
     let latin = r"
 functio fetch() fiet → numerus { redde 1 }
-functio forward() fiet → numerus { reddet fetch() }
 functio stream() fient → numerus {
-  figendum _ value ← fetch()
+  figendum numerus value ← fetch()
   tacebit fetch()
   cede value
 }
 ";
     let llm = r"
 fn fetch() async → int { return 1 }
-fn forward() async → int { return_await fetch() }
-fn stream() async_generator → int {
-  await_const _ value ← fetch()
+fn stream() async generator → int {
+  let int value ↢ fetch()
   await fetch()
   yield value
 }
@@ -1241,21 +1166,18 @@ functio main() → vacuum { redde }
 }
 
 #[test]
-fn lowers_braced_future_into_hir_annotation_and_async_flag() {
+fn async_posture_does_not_add_a_legacy_hir_annotation() {
     let source = r"
-@ futura { }
-functio f() → vacuum { redde }
+functio f() fiet → vacuum { redde }
 ";
-    let (lowered, interner, _) = lower_source(source);
+    let (lowered, _, _) = lower_source(source);
     let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
         panic!("expected function item");
     };
     assert_eq!(func.posture, crate::syntax::CallablePosture::AsyncFinite);
     assert!(func.is_async);
     assert!(!func.is_generator);
-    assert_eq!(lowered.hir.items[0].annotations.len(), 1);
-    assert_eq!(interner.resolve(lowered.hir.items[0].annotations[0].family), "futura");
-    assert!(lowered.hir.items[0].annotations[0].fields.is_empty());
+    assert!(lowered.hir.items[0].annotations.is_empty());
 }
 
 #[test]
@@ -1643,22 +1565,21 @@ fn add_one(float x) → float {
 }
 
 #[test]
-fn llm_pack_future_annotation_lowers_to_latin_family() {
+fn llm_pack_async_posture_lowers_without_annotation() {
     let pack_path = crate::locale::workspace_locale_pack_path("en");
     let pack = crate::locale::LocalePack::from_toml_path(&pack_path).expect("installed en pack should load");
 
     let source = r"
-@ future
-fn fetch() → int { return 1 }
+fn fetch() async → int { return 1 }
 ";
-    let (lowered, interner, _) = lower_source_with_locale_pack(source, &pack);
+    let (lowered, _, _) = lower_source_with_locale_pack(source, &pack);
     assert_eq!(lowered.hir.items.len(), 1);
 
-    let HirItemKind::Function(future_fn) = &lowered.hir.items[0].kind else {
-        panic!("expected future function");
+    let HirItemKind::Function(async_fn) = &lowered.hir.items[0].kind else {
+        panic!("expected function item");
     };
-    assert!(future_fn.is_async, "expected is_async from @ future → futura");
-    assert_eq!(interner.resolve(lowered.hir.items[0].annotations[0].family), "futura");
+    assert!(async_fn.is_async, "expected async posture");
+    assert!(lowered.hir.items[0].annotations.is_empty());
 }
 
 #[test]

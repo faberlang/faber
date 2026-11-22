@@ -25,7 +25,7 @@ fn refused(fault.IoFault f) → bool {
     }
 }
 
-async_main {
+main async {
     # listen / accept / respond: the raw-frame server path.
     let int handle ← http.listen([0 ↦ value])
     let int port ↤ call 'http:port' (handle)
@@ -114,20 +114,20 @@ async_main {
     let string dead ← "http://127.0.0.1:§/"(dead_port)
     mut int refusals ← 0
 
-    do { await_const response.Response r1 ← http.get(dead) } catch err { if refused(err) { refusals ← refusals + 1 } }
+    do { let response.Response r1 ↢ http.get(dead) } catch err { if refused(err) { refusals ← refusals + 1 } }
 
-    do { await_const response.Response r2 ← http.post(dead, "b") } catch err { if refused(err) { refusals ← refusals + 1 } }
+    do { let response.Response r2 ↢ http.post(dead, "b") } catch err { if refused(err) { refusals ← refusals + 1 } }
 
-    do { await_const response.Response r3 ← http.put(dead, "b") } catch err { if refused(err) { refusals ← refusals + 1 } }
+    do { let response.Response r3 ↢ http.put(dead, "b") } catch err { if refused(err) { refusals ← refusals + 1 } }
 
-    do { await_const response.Response r4 ← http.delete(dead) } catch err { if refused(err) { refusals ← refusals + 1 } }
+    do { let response.Response r4 ↢ http.delete(dead) } catch err { if refused(err) { refusals ← refusals + 1 } }
 
-    do { await_const response.Response r5 ← http.patch(dead, "b") } catch err { if refused(err) { refusals ← refusals + 1 } }
+    do { let response.Response r5 ↢ http.patch(dead, "b") } catch err { if refused(err) { refusals ← refusals + 1 } }
 
     mut map<string, string> pairs ← {}
     pairs.put("x-verb", "pairs")
 
-    do { await_const response.Response r6 ← http.send_request("OPTIONS", dead, pairs, "") } catch err { if refused(err) { refusals ← refusals + 1 } }
+    do { let response.Response r6 ↢ http.send_request("OPTIONS", dead, pairs, "") } catch err { if refused(err) { refusals ← refusals + 1 } }
 
     do { http.open_request("GET", dead, none, "") } catch err { if refused(err) { refusals ← refusals + 1 } }
 

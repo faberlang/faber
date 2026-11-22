@@ -1640,7 +1640,7 @@ with `nucleum_lane_removed`. The sugar accepts a fragment or tier modifier;
 `ส่วนย่อย` is the only braced field. `@ radix เลน` is a different annotation
 and is unaffected.
 
-Braced annotation records (`@ futura { }`, `@ optio { binding = verbose, ... }`)
+Braced annotation records (`@ optio { binding = verbose, ... }`)
 are canonical and compression-safe. Unbraced annotations are line-sensitive,
 non-compression-safe sugar that consumes through `NEWLINE`; the newline is part
 of this sugar grammar, not a general Faber statement separator. A compressor may
@@ -1701,8 +1701,7 @@ wire operation such as `json.pange(value ↦ json)`.
 - `@ imperium "NAME"` marks a function as a CLI command entry point
 - `@ optio NAME ...` defines a CLI option; use `ชนิดนามแฝง bivalens` for boolean flags
 - `@ operandus [ที่เหลือ] TYPE NAME ...` defines a CLI positional argument
-- `@ futura` marks a function as async (legacy — prefer `อะซิงก์` posture word)
-- `@ cursor` marks a function as generator (legacy — prefer `สตรีม` posture word)
+- `@ futura` and `@ cursor` are retired posture annotations (`PARSE010 future_annotation_retired` / `cursor_annotation_retired`); write `อะซิงก์` / `สตรีม` after the function parameters.
 - Callable posture words are recognized in the signature slot after modifiers and
   before `→`/`⇥`/body: `อะซิงก์` (async), `สตรีม` (generator), or both in that order
   (`อะซิงก์ สตรีม`, async generator); bare means synchronous finite, and the reverse

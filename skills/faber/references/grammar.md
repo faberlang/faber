@@ -61,7 +61,7 @@ Major statement families include:
 - imports: `import`; file name: `module` (below)
 - flow and control: `if`, `while`, `for`, `switch`, `match`, `guard`, `do`/`catch`
 - imperative forms: `return`, `break`, `continue`, `throw`, `panic`, `assert`, `write`, `warn`, `debug`, `print` (la `redde`, `rumpe`, `perge`, `iace`, `mori`, `adfirma`, `scribe`, `mone`, `vide`, `nota`)
-- entry and test forms: `main`, `async_main`, `test`, `describe` (la `incipit`, `incipiet`, `proba`, `probandum`)
+- entry and test forms: `main`, `main async`, `test`, `describe` (la `incipit`, `incipiet`, `proba`, `probandum`)
 - inferred locals: `let`
 
 ## File Header and Sections
@@ -158,8 +158,8 @@ main {
 ```
 
 `let _ name` with no initializer is the inferred deferred form (assign it exactly once before reading it); `let name` without a type slot is `PARSE010 binding_type_slot_required`. `let`/`mut T x ↢ future` and
-`let x ↢ future` are the await-directed initializers (same as `await_const T x ← future`, la `figendum`; `↢` is not an
-expression operator and cannot target an existing place).
+`let x ↢ future` are the await-directed initializers (`↢` is not an
+expression operator and cannot target an existing place). The glued spellings `await_const` and `await_var` are retired (`PARSE010 await_const_retired` / `await_var_retired`).
 
 Functions:
 
@@ -228,7 +228,7 @@ main {
 ```
 
 Rejected: `mut _ x ↤ …` (no concrete destination type), `let x ↤ …` (`PARSE002 conversio_assign_requires_concrete_type`), and
-`await_const`/`await_var` (la `figendum`/`variandum`) with `↤` (awaited bindings keep `←`).
+`let`/`mut` declarations with `↤` (`PARSE002 conversio_assign_await_unsupported`; awaited bindings use `↢`).
 
 ## Numeric Model
 
@@ -489,7 +489,7 @@ Banned:
 - `catch` — structured local handler on `do` and other named forms, not arbitrary bare blocks
 - `pass` (la `tacet`) — no-op
 - `main { ... }` (la `incipit`) — entry block
-- `main args args { ... }` — CLI entry with bound args; `async_main` (la `incipiet`) is the async entry; `exit expr` (la `exitus`) supplies the exit code
+- `main args args { ... }` — CLI entry with bound args; `main async { ... }` (la `incipit fiet`, legacy `incipiet`) is the async entry, with the posture after `args` and before `exit`; `async_main` is `PARSE010 async_main_retired`; `exit expr` (la `exitus`) supplies the exit code
 
 Membership is the glyph pair `∈` (member) / `∉` (not member), in the comparison tier, with no ASCII spelling. One operator covers
 collections (`x ∈ list`, `x ∈ set`, map keys) and ranges (`x ∈ 0 … 10`, `x ∈ a ‥ b`); `∉` is a first-class negation. There is no
@@ -573,16 +573,17 @@ examples live in the kernel sections of `references/idioms.md`.
 
 ## Async and Streams
 
-Prefer posture keywords over the old annotations:
+Prefer posture keywords over posture annotations:
 
 - `async` (la `fiet`) — async finite
 - `generator` (la `fiunt`) — sync stream; a call returns `iterator<T>` (collect with `gen() ↦ list<T>`; `let list<T> xs ← gen()` is a type error)
-- `async_generator` (la `fient`) — async stream
-- `await_const` / `await_var` (la `figendum` / `variandum`) — await-bind
-- `return_await` / `await` (la `reddet` / `tacebit`) — await-return / await-discard
-- `yield` (la `cede`) — yield (`generator` / `async_generator` only)
+- `async generator` (la `fient`) — async stream
+- `let T x ↢ future` / `mut T x ↢ future` — await-bind; `await_const` / `await_var` are `PARSE010 await_const_retired` / `await_var_retired`
+- `return_await` is `PARSE010 return_await_retired`; `await` (la `tacebit`) awaits and discards
+- `yield` (la `cede`) — yield (`generator` / `async generator` only)
+- `main async { … }` — async entrypoint; `async_main` is `PARSE010 async_main_retired`
 
-`@ future` (la `@ futura`) and `@ cursor` still parse as legacy annotations. Do not emit them in new code.
+The posture annotations `@ future` / `@ cursor` (la `@ futura` / `@ cursor`) are rejected with `PARSE010 future_annotation_retired` / `cursor_annotation_retired`; put posture words after the parameters.
 
 ## Literals and Construction
 

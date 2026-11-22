@@ -22,7 +22,7 @@ locale = "en"
 #     modules
 #
 # Common mistakes:
-#   • using an ad expression outside the AIR lane or confusing the async route syntax — `solum.read_file_async<T>` must be awaited from `incipiet`
+#   • using an ad expression outside the AIR lane or confusing the async route syntax — `solum.read_file_async<T>` must be awaited from `main async`
 #
 # See also: ad, solum, futura, sermo
 # =============================================================================
@@ -30,17 +30,17 @@ locale = "en"
 # Async `ad` materialization through a standard-library proof pair.
 #
 # `solum.read_file_async<T>` is the async-posture twin of `solum.read_file<T>`. Norma currently
-# declares the wrapper with compatibility `@ futura`; callers consume it through
+# declares the wrapper with an `async` posture; callers consume it through
 # the explicit morphology forms such as `figendum`.
 
 import from "norma:fs" let charta
 
 import from "norma:process"
 
-async_main {
+main async {
     let string textPath ← "§/faber-async-fs-leget-§.txt"(charta.temp_dir(), process.pid())
     charta.write_file(textPath, "async fs\n")
-    await_const string body ← charta.read_file_async<string>(textPath)
+    let string body ↢ charta.read_file_async<string>(textPath)
     assert body ≡ "async fs\n"
 }
 

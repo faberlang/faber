@@ -117,6 +117,10 @@ impl Parser {
         // annotation form's marker rides.
         let mut head_annotation: Option<Annotation> = None;
 
+        if let Some(error) = self.retired_async_statement_issue_at_head() {
+            return Err(error);
+        }
+
         if matches!(self.peek().kind, TokenKind::Ident(_))
             && let Some(error) = self.wrong_locale_statement_keyword_error()
         {
@@ -249,6 +253,33 @@ impl Parser {
             leading_trivia,
             trailing_comment,
         })
+    }
+
+    /// Return a PARSE010 diagnostic for an English glued async word at statement head.
+    ///
+    /// These words were contextual statement introducers, not globally reserved names.
+    fn retired_async_statement_issue_at_head(&self) -> Option<ParseError> {
+        if !self.wrong_locale_keyword_hints {
+            return None;
+        }
+        // These words were contextual statement introducers, not globally reserved names.
+        // A call such as `return_await()` is ordinary identifier use, not retired syntax.
+        if self.peek_at(1).kind == TokenKind::LParen {
+            return None;
+        }
+        let keyword = self.current_word();
+        let issue = match keyword.as_str() {
+            "await_const" => "await_const_retired",
+            "await_var" => "await_var_retired",
+            "return_await" => "return_await_retired",
+            "async_main" => "async_main_retired",
+            _ => return None,
+        };
+        Some(
+            ParseError::structured(ParseErrorKind::DeclarationInvalid, self.current_span())
+                .with_arg("issue", issue)
+                .with_arg("keyword", keyword),
+        )
     }
 
     /// Build a locale-sealing diagnostic when a foreign keyword occupies statement-head syntax.
@@ -1570,9 +1601,16 @@ impl Parser {
     /// Bare signatures remain synchronous finite. The morphology words are
     /// contextual identifiers, so they are consumed only in this signature slot.
     /// Posture composes as async then stream (`fiet fiunt`, en `async generator`);
-    /// the reverse order is refused by name. The legacy single-word async stream
-    /// (`fient`, en `async_generator`) stays until its retirement.
+    /// the reverse order is refused by name. The English glued alias for `fient` is retired.
     fn parse_callable_posture(&mut self) -> Result<CallablePosture, ParseError> {
+        if self.wrong_locale_keyword_hints && self.current_word() == "async_generator" {
+            return Err(ParseError::structured(
+                ParseErrorKind::DeclarationInvalid,
+                self.current_span(),
+            )
+            .with_arg("issue", "async_generator_retired")
+            .with_arg("keyword", "async_generator"));
+        }
         if self.eat_identifier_text("fiet") {
             if self.eat_identifier_text("fiunt") {
                 Ok(CallablePosture::AsyncStream)
@@ -2761,6 +2799,12 @@ impl Parser {
                 )
             } else if Self::is_import_binding_name(&self.peek().kind)
                 && !self.at_following_import_decl()
+                // An entry keyword opens the following statement; `main async` and `main args x`
+                // must not read `main` as the binding because a posture or clause word follows.
+                && !matches!(
+                    self.keyword_ident_at(0),
+                    Some(TokenKind::Incipit | TokenKind::Incipiet)
+                )
                 && (explicit_visibility || !self.import_binding_continues_expression())
                 && (explicit_visibility || !matches!(self.peek().kind, TokenKind::Tag))
             {
@@ -3633,6 +3677,22 @@ impl Parser {
             None => Some(self.interner.resolve(name.name)),
         }
         .and_then(|latin| lookup_keyword_spec(latin).and_then(|spec| spec.token_kind.clone()));
+
+        if matches!(
+            annotation_identity.as_ref(),
+            Some(TokenKind::Futura | TokenKind::Cursor)
+        ) {
+            let (key, issue) = if matches!(annotation_identity.as_ref(), Some(TokenKind::Futura)) {
+                ("futura", "future_annotation_retired")
+            } else {
+                ("cursor", "cursor_annotation_retired")
+            };
+            return Err(
+                ParseError::structured(ParseErrorKind::DeclarationInvalid, name.span)
+                    .with_arg("issue", issue)
+                    .with_arg("keyword", self.keyword_surface(key)),
+            );
+        }
 
         // Nucleum is structured in both sugar and braced forms so the fragment
         // modifier is typed data, not an untyped argument or a raw braced field.

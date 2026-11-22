@@ -52,13 +52,13 @@ fn grena(int n) generator → int {
 }
 
 # Multi-value async stream function that yields values via cede
-fn grena_futurum(int n) async_generator → int {
+fn grena_futurum(int n) async generator → int {
     for range 0 ‥ n let i {
         yield i
     }
 }
 
-async_main {
+main async {
     # Direct consumption of cursor yield stream
     print "Sync cursor iteration:"
 

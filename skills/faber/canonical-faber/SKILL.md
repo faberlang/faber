@@ -96,8 +96,9 @@ finding. The live tree always wins over this library.
    (`binder_fixum_retired`), `int<W>`/`float<W>` wrappers (la
    `numerus<W>`/`fractus<W>`; `PARSE040 numeric_wrapper_retired`), `?:` ternary
    (`PARSE030`), `⇥ value` recovery (`PARSE030 recovery_uses_exit_arrow`), `∴`
-   as a statement joint (`PARSE026`), `T ∪ null` (`PARSE040`), `T?`, and `norma:hal/*` (`PKG001`). `@ future` (la `@ futura`) still
-   compiles: report it as a style migration, never a compile error. Violations of
+   as a statement joint (`PARSE026`), `T ∪ null` (`PARSE040`), `T?`, and `norma:hal/*` (`PKG001`). Posture annotations
+   `@ future` / `@ cursor` (la `@ futura` / `@ cursor`) are compiler errors:
+   `PARSE010 future_annotation_retired` / `cursor_annotation_retired`. Violations of
    the parent skill's hard rules that still compile (banned or invented forms)
    stay in scope.
 3. **Mechanical pass.** Walk every entry in `references/patterns.md` against
@@ -132,7 +133,7 @@ finding. The live tree always wins over this library.
 (la `discerne`) vs `switch` (la `elige`), `enum` (la `ordo`) vs `union` (la
 `discretio`), `ref` / `mut` / `from` (la `de` / `in` / `ex`), `let` / `mut` /
 `ref` / `const` (la `sit` / `varia` / `de` / `fixum`), and `async` /
-`generator` / `async_generator` (la `fiet` / `fiunt` / `fient`). When a review finds the wrong member of a pair in
+`generator` / `async generator` (la `fiet` / `fiunt` / `fient`). When a review finds the wrong member of a pair in
 use, add the concrete code pair to the library rather than restating
 the tone list here. Two pairs the compiler now enforces or hints at:
 

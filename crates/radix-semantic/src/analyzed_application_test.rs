@@ -100,8 +100,7 @@ incipit { }
 #[test]
 fn analyzed_application_records_async_flag() {
     let source = r"
-@ futura
-functio work() → numerus {
+functio work() fiet → numerus {
   redde 1
 }
 incipit { }
@@ -119,8 +118,7 @@ incipit { }
 #[test]
 fn synchronous_cursor_yield_does_not_record_async_flag() {
     let source = r"
-@ cursor
-functio numbers() → numerus {
+functio numbers() fiunt → numerus {
   cede 1
 }
 incipit { }

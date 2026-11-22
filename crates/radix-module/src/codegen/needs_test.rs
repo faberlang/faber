@@ -217,8 +217,7 @@ fn rust_needs_faber_runtime_for_an_entry_that_runs_under_block_on() {
     // `block_on` lives in `faber::r#gen`: an entry that awaits calls it.
     let (hir, types) = analyze_hir(
         r#"
-@ futura
-functio fetchData() → textus {
+functio fetchData() fiet → textus {
   redde "data"
 }
 

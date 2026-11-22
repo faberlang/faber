@@ -43,12 +43,11 @@ const STATS_FIXTURE: &str = r#"
 "#;
 
 /// Named-consumer fixture (en package surface): a hot loop function, one
-/// runtime textus→int convert-assign, and a `@ cursor` generator call, so the
+/// runtime textus→int convert-assign, and a generator call, so the
 /// metered artifact carries discovery targets for every row family the meter
 /// emits on the CPU route.
 const CONSUMER_FIXTURE: &str = r#"
-@ cursor { }
-fn digits() → int {
+fn digits() generator → int {
     yield 7
 }
 

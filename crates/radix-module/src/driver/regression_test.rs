@@ -1005,8 +1005,7 @@ fn context_free_empty_requires_declared_type() {
 #[test]
 fn cursor_iteration_accumulator_from_empty_array_no_longer_reports_inference_error() {
     let session = test_session_la(Target::HirRust);
-    let source = r"@ cursor
-functio rangeSync(numerus n) → numerus {
+    let source = r"functio rangeSync(numerus n) fiunt → numerus {
   itera ab 0‥n sit i {
     cede i
   }

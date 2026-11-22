@@ -18,7 +18,7 @@ locale = "en"
 #
 # What this teaches:
 #   • Async return type — `promissum<T>` is the return-type wrapper for `fiet`
-#     functions and compatibility `@ futura` functions.
+#     functions with an `async` posture.
 #   • Failable async return type — `promissum<T ⇥ E>` preserves both the
 #     resolved value and delayed alternate channel.
 #

@@ -18,7 +18,7 @@ locale = "en"
 # What this teaches:
 #   • Timer proof pair — `expectet` (sync) and `dormiet` (async) use the same
 #     `tempus:dormiet` route; caller posture selects the materializer
-#   • Async entry — `incipiet { … }` is the async program entry point
+#   • Async entry — `main async { … }` is the async program entry point
 #
 # Common mistakes:
 #   • confusing ad route syntax — `tacebit` awaits and discards async completion
@@ -29,12 +29,12 @@ locale = "en"
 # Timer proof pair for async `ad` materialization.
 #
 # `expectet` is the synchronous wrapper and `dormiet` is the async wrapper.
-# Norma currently declares the async wrapper with compatibility `@ futura`; this
+# Norma currently declares the async wrapper with an `async` posture; this
 # example consumes it through `tacebit`.
 
 import from "norma:time" let tempus
 
-async_main {
+main async {
     tempus.sleep(0)
     await tempus.sleep_async(0)
     assert true

@@ -621,7 +621,10 @@ impl FaberCodegen<'_> {
             || entry.expr.is_some()
             || !hir.entry_annotations.is_empty();
         if explicit_entry {
-            writer.write(if hir.entry_is_async {
+            // Composed surfaces (English) spell the async entry as the base word with the
+            // async posture after the arguments; morphology surfaces keep `incipiet`.
+            let composed_async = hir.entry_is_async && surface.uses_composed_async_surface();
+            writer.write(if hir.entry_is_async && !composed_async {
                 surface.keyword(TokenKind::Incipiet)
             } else {
                 surface.keyword(TokenKind::Incipit)
@@ -631,6 +634,10 @@ impl FaberCodegen<'_> {
                 writer.write(surface.keyword(TokenKind::Argumenta));
                 writer.write(" ");
                 writer.write(&self.symbol_to_string(args));
+            }
+            if composed_async {
+                writer.write(" ");
+                writer.write(surface.contextual_keyword("fiet"));
             }
             // The entry block's tail expression is the authored `exitus`
             // value (lowering stores it there). It re-emits in the header,

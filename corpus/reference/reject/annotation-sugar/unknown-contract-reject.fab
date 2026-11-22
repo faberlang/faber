@@ -20,7 +20,7 @@ check_only = true
 #
 # What this teaches:
 #   • A braced annotation family is either compiler-owned (`@ cli`, `@ optio`,
-#     `@ futura`, …) or a genus marked `@ annotatio`
+#     `@ nondum`, …) or a genus marked `@ annotatio`
 #   • Any other name is not resolved as a contract, so the application fails
 #
 # Common mistakes:

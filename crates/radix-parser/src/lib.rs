@@ -2180,6 +2180,10 @@ mod construction_source_test;
 mod tests;
 
 #[cfg(test)]
+#[path = "async_surface_retired_test.rs"]
+mod async_surface_retired_test;
+
+#[cfg(test)]
 #[path = "size_extent_test.rs"]
 mod size_extent_test;
 

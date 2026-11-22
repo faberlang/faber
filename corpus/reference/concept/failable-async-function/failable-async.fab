@@ -5,7 +5,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "error"
 canonical = false
 summary = "An async function can declare its own ⇥ channel; failures leave at the await and can propagate through another async ⇥ function."
-syntax = "fn <name>(<params>) async → <type> ⇥ <error-type> <block>  |  await_const <type> <name> ← <async-call>"
+syntax = "fn <name>(<params>) async → <type> ⇥ <error-type> <block>  |  let <type> <name> ↢ <async-call>"
 related = ["functio", "⇥", "fiet", "figendum", "fac", "cape", "iace"]
 locale = "en"
 
@@ -33,13 +33,13 @@ fn compute(int n) async → int ⇥ string {
 }
 
 fn relay(int n) async → int ⇥ string {
-    await_const int v ← compute(n)
+    let int v ↢ compute(n)
     return v + 1
 }
 
-async_main {
+main async {
     do {
-        await_const int v ← compute(2)
+        let int v ↢ compute(2)
         print v
     }
     catch e {
@@ -47,7 +47,7 @@ async_main {
     }
 
     do {
-        await_const int v ← compute(5)
+        let int v ↢ compute(5)
         print v
     }
     catch e {
@@ -55,7 +55,7 @@ async_main {
     }
 
     do {
-        await_const int v ← relay(2)
+        let int v ↢ relay(2)
         print v
     }
     catch e {
@@ -63,7 +63,7 @@ async_main {
     }
 
     do {
-        await_const int v ← relay(5)
+        let int v ↢ relay(5)
         print v
     }
     catch e {

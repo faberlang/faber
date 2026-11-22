@@ -37,7 +37,7 @@ Prefer:
 - parameters take no `let`/`mut`/`const`: `own` and `copy` parameters are writable by the callee, `mut` writes the caller's value, unmarked and `ref` are read-only; `own` takes only a whole local binding or a fresh value (`eat(own make())`), and `a` is dead after `eat(own a)` (`SEM050 use_after_own`); to give away a field write `dup(copy b.xs)` instead
 - distinct holes for distinct slots: `_` fills a type/shape slot (`let _ value ← expr`, `tf32[_]`), while `?` fills a positional name slot and binds nothing (`let int ? ← expr`, a parameter `int ?`, an array pattern element, or a loop binder). The name hole cannot be read, may repeat in one scope, and raises no unused warning. `_` remains the catch-all `case _`, but is retired as a loop binder and array-pattern element. `let` may be omitted from every `for` head; the entire binder series may also be omitted (`for from xs { … }`) to discard all loop values. A written binder series covers the complete head
 - a comment on its own line: `#` must be the first non-whitespace token, and `code # note` is `LEX007 inline_hash_after_code`
-- `async` / `generator` / `async_generator` (la `fiet` / `fiunt` / `fient`) for new async and stream code
+- `async` / `generator` / `async generator` (la `fiet` / `fiunt` / `fient`) for new async and stream code
 - the long type spellings (`list<f32>`, `tensor<f32, [2, 2]>`) in general code; the width sugar (`lf32`, `tf32[2, 2]`, bare `f32`) belongs in numeric and tensor code. Match the surrounding file
 - capacity facts with `size`: `list<T, size N>`, `queue<T, size N>`, `stack<T, size N>`, `string<size N>`, `ascii<size N>`, `vector<f32, size 4>` (bare counts there are retired `SEM008`; bracketed shapes, `vf32[4]` and `_` holes are unchanged; explicit generic call sizes too: `mk<int, size 4>(xs)`). `list<T, size N>` is at most N elements; `size lo ‥ hi` is a half-open length range (`size lo … hi` includes `hi`); growth past the maximum or removal below the minimum reports on `⇥`, and a minimum of one or more makes `first()` / `last()` non-optional. A short list literal takes its destination's capacity (also in class fields); an over-long literal is refused. Sized and ranged lists keep their size contract across import and export
 - **Size values:** `size` is the exact naturals (including zero), unlike possibly-negative `int`. A type-usable run-time size is an initialized write-once witness, `let size N ← n` (la `sit magnitudo N ← n`), usable in tensor dimensions. Deferred `let size`, `mut size` and `ref size` are not witnesses. Static sizes are `const size N = 64` (la `fixum magnitudo N = 64`); a run-time `const size N ← n` is `PARSE010 runtime_const_retired`. The checked store rejects a negative lift; a bare value name is never an implicit lift. Reading a size as an ordinary value safely widens to read-only `int` (`N + 1`). See `corpus/reference/concept/size-law/size-law.fab`.
@@ -57,7 +57,7 @@ Avoid:
 - the retired wrapped numerics `int<i32>` / `float<f32>` (la `numerus<i32>` / `fractus<f32>`; `PARSE040 numeric_wrapper_retired`); write `i32`, `f32`
 - `static` (la `generis`) anywhere: a module-level `static` is `PARSE010 static_decl_retired` and a class member `static` is `static_member_retired`; a type-level constant is a class member `const T X = e`
 - the retired binding words: en `var` (now `mut`, `PARSE010 var_retired`) and `const size N ← e` (la `fixum magnitudo N ← e`) is retired with `PARSE010 runtime_const_retired`; the type-usable run-time form is `let size N ← e` (la `sit magnitudo N ← e`).
-- `@ future` / `@ cursor` (la `@ futura`) in new code
+- `@ future` / `@ cursor` (la `@ futura` / `@ cursor`) as posture annotations; they are rejected with named `PARSE010` diagnostics
 - anonymous `{ key = expr }` objects — use JSON `{ "key": constant }` or `Type { field = expr }`
 
 ## CLI Application Style
@@ -322,7 +322,7 @@ Preserve visible distinctions:
 - `switch` versus `match` (la `elige` / `discerne`): `match` matches a closed set only (variants of a `union`/`enum`, or members of a union), and a pattern outside it is `SEM010 discerne_pattern_not_in_closed_set` (`case u32` over an `int`, `case list<int, size 4>` over a `list<int>`); an open scrutinee uses `switch`, and an integer's width or a length is asked with `is` or `.length()` in an `if`
 - `ref` versus `mut` versus `from` (la `de` / `in` / `ex`)
 - `T ∪ none` (la `T ∪ nihil`) versus `optional` (la `sponte`) slots
-- `async` / `generator` / `async_generator` (la `fiet` / `fiunt` / `fient`) versus ordinary functions
+- `async` / `generator` / `async generator` (la `fiet` / `fiunt` / `fient`) versus ordinary functions
 - JSON `{ "key": constant }` versus `Type { field = expr }`
 
 Do not flatten these into generic “type”, “class”, or “match” language without naming the actual Faber construct.

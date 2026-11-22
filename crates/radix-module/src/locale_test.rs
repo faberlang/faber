@@ -71,14 +71,22 @@ fn pack_key_set<'a>(keys: impl Iterator<Item = &'a String>) -> BTreeSet<String> 
 
 /// Registry spellings that a sealed reader surface intentionally omits.
 ///
-/// The lexer registry keeps `conversion` as a keyword identity alias for
-/// tooling, and the D23.2 null split moves `nihil` out of the keyword block
-/// into the type block; the sealed English and Latin reader surfaces declare
-/// neither as a keyword. Completeness compares each installed pack with the
-/// scaffold after applying these settled per-locale exceptions; no pack row is
-/// synthesized here.
-pub(super) const SEALED_KEYWORD_ROW_OMISSIONS: &[(&str, &str)] =
-    &[("en", "conversion"), ("la", "conversion"), ("la", "nihil")];
+/// The lexer registry keeps `conversion` as a keyword identity alias for tooling, and the
+/// D23.2 null split moves `nihil` out of the keyword block into the type block. The English pack
+/// omits `incipiet`, `fient`, `figendum`, `variandum`, and `reddet`: async posture/entry and
+/// await-binding syntax now use the current English forms rather than those glued one-word
+/// aliases. Completeness compares each installed pack with the scaffold after applying these
+/// settled per-locale exceptions; no pack row is synthesized here.
+pub(super) const SEALED_KEYWORD_ROW_OMISSIONS: &[(&str, &str)] = &[
+    ("en", "conversion"),
+    ("la", "conversion"),
+    ("la", "nihil"),
+    ("en", "incipiet"),
+    ("en", "fient"),
+    ("en", "figendum"),
+    ("en", "variandum"),
+    ("en", "reddet"),
+];
 
 /// Installed packs own the batch modifier spelling as part of the sealed keyword surface.
 pub(super) fn is_allowed_keyword_row_omission(pack_id: &str, section: &str, key: &str) -> bool {
@@ -1691,14 +1699,16 @@ fn llm_pack_resolves_morphology_keyword_latin_keys() {
     assert_eq!(pack.keyword_latin_key("async"), Some("fiet"));
     // fiunt = "generator"
     assert_eq!(pack.keyword_latin_key("generator"), Some("fiunt"));
-    // fient = "async_generator"
-    assert_eq!(pack.keyword_latin_key("async_generator"), Some("fient"));
-    // figendum = "await_const"
-    assert_eq!(pack.keyword_latin_key("await_const"), Some("figendum"));
-    // variandum = "await_var"
-    assert_eq!(pack.keyword_latin_key("await_var"), Some("variandum"));
-    // reddet = "return_await"
-    assert_eq!(pack.keyword_latin_key("return_await"), Some("reddet"));
+    // Glued English async aliases are deliberately absent from the reader pack.
+    for retired in [
+        "async_generator",
+        "async_main",
+        "await_const",
+        "await_var",
+        "return_await",
+    ] {
+        assert_eq!(pack.keyword_latin_key(retired), None, "{retired} is retired");
+    }
 }
 
 #[test]

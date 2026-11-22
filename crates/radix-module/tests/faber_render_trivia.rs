@@ -96,7 +96,7 @@ genus Persona {
 }
 
 # before annotation
-@ futura { }
+@ publica { }
 functio f() → vacuum {
     # explicit tacet
     tacet
@@ -210,7 +210,7 @@ fn faber_render_comments_render_at_structural_positions() {
     let comment = code
         .find("# before annotation")
         .expect("annotation comment must render");
-    let annotation = code.find("@ futura").expect("annotation must render");
+    let annotation = code.find("@ publica").expect("annotation must render");
     let function = code
         .find("functio f")
         .expect("annotated function must render");
@@ -219,7 +219,7 @@ fn faber_render_comments_render_at_structural_positions() {
         "annotation-preceding comment must precede the annotation sequence and function:\n{code}"
     );
     assert!(
-        code.contains("# before annotation\n@ futura\nfunctio f"),
+        code.contains("# before annotation\n@ publica\nfunctio f"),
         "annotation-preceding comment must render before the annotation:\n{code}"
     );
 }

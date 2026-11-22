@@ -686,6 +686,34 @@ help = "check declaration keywords and required parts"
 message = "habitus callabilis est prius asynchronus deinde fluens; `fiunt` ante `fiet` non venit"
 help = "scribe `fiet fiunt`, aut solum `fiet`"
 
+[diagnostics.PARSE010.issues.async_generator_retired]
+message = "vox asynchronus conglutinata `{keyword}` remota est"
+help = "scribe `fiet fiunt` duobus verbis habitus"
+
+[diagnostics.PARSE010.issues.async_main_retired]
+message = "vox conglutinata `{keyword}` ad punctum introitus asynchronum remota est"
+help = "utere forma activa introitus asynchroni, non hoc vocabulo vetere"
+
+[diagnostics.PARSE010.issues.await_const_retired]
+message = "vox conglutinata `{keyword}` ligaminis exspectati remota est"
+help = "scribe `sit T nomen ↢ promissum`"
+
+[diagnostics.PARSE010.issues.await_var_retired]
+message = "vox conglutinata `{keyword}` ligaminis mutabilis exspectati remota est"
+help = "scribe `varia T nomen ↢ promissum`"
+
+[diagnostics.PARSE010.issues.return_await_retired]
+message = "vox conglutinata `{keyword}` reditus exspectati remota est"
+help = "in corpore asynchrono forma activa reditus utenda est"
+
+[diagnostics.PARSE010.issues.future_annotation_retired]
+message = "annotatio habitus asynchroni `{keyword}` remota est"
+help = "scribe `fiet` post parametros functionis"
+
+[diagnostics.PARSE010.issues.cursor_annotation_retired]
+message = "annotatio habitus generatoris `{keyword}` remota est"
+help = "scribe `fiunt` post parametros functionis"
+
 [diagnostics.PARSE010.issues.hook_generator_refused]
 message = "uncus probationis {fiet} accipit, non {fiunt}"
 help = "scribe `{praepara} {fiet}` aut `{postpara} {fiet}`; `{omnia}` ante `{fiet}` pone"
@@ -3787,7 +3815,7 @@ message = "{valor} to cursor conversion crosses the eager/lazy boundary; materia
 help = "materialize the cursor through {lista} before crossing the boundary"
 
 [diagnostics.SEM016.issues.valor_to_promissum_boundary]
-message = "{valor} to promissum conversion crosses the async/sync boundary; {valor} is synchronous — wrap the producer in `@ futura`"
+message = "{valor} ad promissum conversio fines asynchroni/synchroni transit; {valor} est synchronum — producerem `fiet` declara aut `.tum()` ad asynchronum involvendum utere"
 help = "resolve or wrap the async value explicitly"
 
 [diagnostics.SEM016.issues.promissum_to_valor_boundary]
@@ -3899,7 +3927,7 @@ message = "a textus does not convert to a lista; the element type does not say w
 help = "encode with ↦ lista<b8> (or lista<b16>/lista<b32>) and work from the octets, or build the lista of characters explicitly"
 
 [diagnostics.SEM016.issues.promissum_target_boundary]
-message = "conversion to promissum crosses the async/sync boundary; use `@ futura` or `.tum()` for async wrapping"
+message = "conversio ad promissum fines asynchroni/synchroni transit; producerem `fiet` declara aut `.tum()` ad asynchronum involvendum utere"
 help = "resolve or wrap the async value explicitly"
 
 [diagnostics.SEM016.issues.promissum_source_boundary]

@@ -729,7 +729,7 @@ note = "K7 semantic reject; nucleum_host_effect / nucleum_host_call / nucleum_ho
 [[cells]]
 id = "ann.braced"
 family = "annotations"
-cell = "braced @ name { fields } (radix-lane, futura, nondum, verte)"
+cell = "braced @ name { fields } (radix-lane, nondum, verte)"
 status = "direct"
 exemplum = "reference/annotation/radix-lane/radix-lane-braced.fab"
 expected = true
