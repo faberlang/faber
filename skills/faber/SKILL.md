@@ -158,6 +158,72 @@ main {
 - `do eligible { … }` (la `fac idonea`) is the contextual eligibility modifier. Its syntax and HIR markers are implemented; runtime integration is in progress. The contract grants permission during execution of the body and synchronous callees, restores surrounding permission on exit, and captures no permission when creating a closure. It keeps regular `do` fault timing. A trailing `while` condition uses surrounding permission; only each loop body enters the authored permission. Each `do` accepts at most one modifier (`all`, `device`, or `eligible`); compose through nested blocks, never combined or repeated words. `corpus/reference/keyword/idonea/eligible.fab` teaches the language/control surface and does not prove GPU placement.
 - Performance: before writing a hot loop, read `references/performance.md`. Prefer source forms that expose bounds, output size, and independent lanes; the current host index-check behavior and device/kernel tradeoffs are stated there.
 
+### Stencil neighbor views
+
+In a lane kernel, express stencil neighbors as shifted edge-policy views, bind
+those views before the lane loop, and read each view at the lane's own
+coordinate inside the loop. For periodic fields use `shift(offset).edge<wrap>()`;
+for clamped boundaries use `edge<clamp>()`. This makes the constant stencil
+offsets and boundary rule explicit without building full neighbor planes. Do not call `.materialize()` on shifted tensors just to read neighbors. Call it
+only when the algorithm needs an independent copy (for example, a snapshot
+that must be kept separate from its source); an explicit copy is real work,
+not syntax for a view.
+
+The chemical-diffusion diffusion kernel is the compact periodic example. This
+is the neighbor-read-fused form from
+[`corpus/simulations/chemical-diffusion/src/kernels.fab`](../../corpus/simulations/chemical-diffusion/src/kernels.fab): reaction remains its own stage, while the four neighbors of each species are views read at `[row, col]` in the lane that writes the outputs.
+
+```fab
+@ public
+kernel diffuse<size R, size C>(tensor<f32, [R, C]> center_u, tensor<f32, [R, C]> center_v, mut tensor<f32, [R, C]> next_u, mut tensor<f32, [R, C]> next_v, i32 case_id, f32 dt) → void {
+    let tensor<f32, [R, C]> up_u ← center_u.shift([1, 0]).edge<wrap>()
+    let tensor<f32, [R, C]> down_u ← center_u.shift([-1, 0]).edge<wrap>()
+    let tensor<f32, [R, C]> left_u ← center_u.shift([0, 1]).edge<wrap>()
+    let tensor<f32, [R, C]> right_u ← center_u.shift([0, -1]).edge<wrap>()
+    let tensor<f32, [R, C]> up_v ← center_v.shift([1, 0]).edge<wrap>()
+    let tensor<f32, [R, C]> down_v ← center_v.shift([-1, 0]).edge<wrap>()
+    let tensor<f32, [R, C]> left_v ← center_v.shift([0, 1]).edge<wrap>()
+    let tensor<f32, [R, C]> right_v ← center_v.shift([0, -1]).edge<wrap>()
+    for from center_u at [row, col] thread lane let u {
+        let f32 v ← center_v[[row, col]]
+        if case_id ≡ 3 {
+            next_u[[row, col]] ← u
+            next_v[[row, col]] ← v
+        }
+        else {
+            let f32 lap_u ← up_u[[row, col]] + down_u[[row, col]] + left_u[[row, col]] + right_u[[row, col]] - 4.0 * u
+            let f32 lap_v ← up_v[[row, col]] + down_v[[row, col]] + left_v[[row, col]] + right_v[[row, col]] - 4.0 * v
+            next_u[[row, col]] ← u + dt * 0.16 * lap_u
+            next_v[[row, col]] ← v + dt * 0.08 * lap_v
+        }
+    }
+}
+```
+
+For a non-periodic stencil, clamped views can supply safe initial neighbor
+values while explicit boundary guards on the lane coordinate replace them with
+computed ghosts. In a2-flood's `line_x`, the views are bound before the lane
+work and read at `[i, j]`; the `j` guards select the open-edge characteristic
+ghost rather than materializing a halo:
+
+```fab
+let tensor<vector<f32, size 4>, [H, W]> s_w2 ← src.shift([0, -2]).edge<clamp>()
+let tensor<vector<f32, size 4>, [H, W]> s_w1 ← src.shift([0, -1]).edge<clamp>()
+mut vector<f32, size 4> m2 ← s_w2[[i, j]]
+mut vector<f32, size 4> m1 ← s_w1[[i, j]]
+if j ≺ 2 {
+    let vector<f32, size 4> inner ← j ≡ 0 ✓ s_e1[[i, j]] ✗ c
+    let f32 el_i ← j ≡ 0 ✓ z_e1[[i, j]] ✗ elev[[i, j]]
+    let u8 kd_i ← j ≡ 0 ✓ k_e1[[i, j]] ✗ kinds[[i, j]]
+    m2 ← open_ghost(p, geo, clock, m2, inner, z_w2[[i, j]], k_w2[[i, j]], el_i, kd_i, 0, i, vec2(-1.0, 0.0), (2 - j) ↦ f32)
+}
+if j ≡ 0 {
+    m1 ← open_ghost(p, geo, clock, m1, s_e1[[i, j]], z_w1[[i, j]], k_w1[[i, j]], z_e1[[i, j]], k_e1[[i, j]], 0, i, vec2(-1.0, 0.0), 1.0)
+}
+```
+
+See [`corpus/acceptance/a2-flood/src/kernels.fab`](../../corpus/acceptance/a2-flood/src/kernels.fab) for the complete kernel. Its edge guard is part of the numerical boundary condition; `clamp` alone is not a substitute for that ghost calculation.
+
 - Reduction and search: `reduce via first from xs let x { return x ≻ 2.0 }` picks the first matching tensor or matrix element in row-major order (always optional; the predicate runs for every element; the old `primus_quem` / `ubi` form is gone). A list has `xs.find(pred)` (stops at the first match; `none` or the element, never nested) and `xs.extend(ys)` (appends in place; the receiver must be an unbounded `mut list<T>`).
 
 ```fab
