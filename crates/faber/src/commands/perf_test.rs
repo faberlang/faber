@@ -41,6 +41,8 @@ fn cli_parses_perf_options() {
         "2",
         "--json",
         "perf.jsonl",
+        "--on",
+        "runpod",
     ])
     .expect("perf command arguments");
     let Some(crate::cli::Command::Perf(args)) = cli.command else {
@@ -51,6 +53,17 @@ fn cli_parses_perf_options() {
     assert_eq!(args.variant.as_deref(), Some("scalar"));
     assert_eq!(args.reps, Some(2));
     assert_eq!(args.json, Some(std::path::PathBuf::from("perf.jsonl")));
+    assert_eq!(args.on, Some(crate::cli::PerfRemote::Runpod));
+}
+
+#[test]
+fn cli_parses_droplet_remote_perf() {
+    let cli = crate::cli::Cli::try_parse_from(["faber", "perf", "performance", "--on", "droplet"])
+        .expect("remote perf arguments");
+    let Some(crate::cli::Command::Perf(args)) = cli.command else {
+        panic!("expected perf arguments");
+    };
+    assert_eq!(args.on, Some(crate::cli::PerfRemote::Droplet));
 }
 
 #[test]

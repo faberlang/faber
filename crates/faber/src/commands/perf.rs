@@ -243,6 +243,9 @@ pub(super) fn cmd_perf(args: &PerfArgs) {
 }
 
 fn run_perf(args: &PerfArgs) -> Result<(), String> {
+    if let Some(provider) = args.on {
+        return run_remote_perf(args, provider);
+    }
     let root = std::env::current_dir().map_err(|error| error.to_string())?;
     let manifests = discover_manifests(&args.directory)?;
     if manifests.is_empty() {
@@ -324,6 +327,50 @@ fn run_perf(args: &PerfArgs) -> Result<(), String> {
         return Err("one or more output checks failed".to_owned());
     }
     Ok(())
+}
+
+fn run_remote_perf(args: &PerfArgs, provider: crate::cli::PerfRemote) -> Result<(), String> {
+    let root = std::env::current_dir().map_err(|error| error.to_string())?;
+    let helper = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripta/perf_remote.py");
+    let mut command = Command::new("python3");
+    command
+        .arg(helper)
+        .arg("--provider")
+        .arg(match provider {
+            crate::cli::PerfRemote::Runpod => "runpod",
+            crate::cli::PerfRemote::Droplet => "droplet",
+        })
+        .arg("--directory")
+        .arg(&args.directory)
+        .arg("--size")
+        .arg(&args.size)
+        .current_dir(&root);
+    if let Some(variant) = &args.variant {
+        command.arg("--variant").arg(variant);
+    }
+    if let Some(reps) = args.reps {
+        command.arg("--reps").arg(reps.to_string());
+    }
+    if let Some(json) = &args.json {
+        command.arg("--json").arg(json);
+    }
+    let output = command
+        .output()
+        .map_err(|error| format!("cannot start remote performance harness: {error}"))?;
+    if !output.stdout.is_empty() {
+        print!("{}", String::from_utf8_lossy(&output.stdout));
+    }
+    if !output.stderr.is_empty() {
+        eprint!("{}", String::from_utf8_lossy(&output.stderr));
+    }
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "remote performance harness failed ({})",
+            output.status
+        ))
+    }
 }
 
 fn discover_manifests(path: &Path) -> Result<Vec<PathBuf>, String> {

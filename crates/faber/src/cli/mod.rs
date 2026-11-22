@@ -783,6 +783,16 @@ pub struct PerfArgs {
     /// Write one JSON object per variant to this file
     #[arg(long, value_name = "FILE")]
     pub json: Option<PathBuf>,
+
+    /// Run on rented hardware and tear it down when the comparison finishes
+    #[arg(long, value_enum)]
+    pub on: Option<PerfRemote>,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PerfRemote {
+    Runpod,
+    Droplet,
 }
 
 /// Corpus verification request; target names and case selection are interpreted by the harness.
