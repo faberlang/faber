@@ -3924,6 +3924,34 @@ fn tensor_logic_lifts_combine_boolean_masks() {
     }
 }
 
+/// Unary minus over u8 lanes keeps the operand's u8 element at the result store: the
+/// negation crosses to the widening arithmetic bridge, whose runtime negates each lane in
+/// the exact domain and checks the finished cell at the declared width, and is never an
+/// inline negation at the lane width. This is the lowering half of the corpus case
+/// `unary-minus-on-u8-lanes-traps-at-the-store`, whose trap wording the JIT bridge owns.
+#[test]
+fn unary_minus_over_u8_lanes_crosses_to_the_widening_arithmetic_bridge() {
+    let mut types = TypeTable::new();
+    let element = types.sized_numeric(Primitive::Numerus, NumericWidth::U8);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(3));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+    let lanes = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+    let statement = runtime_call(
+        MirIntrinsic::TensorLift(MirLiftOp::Neg),
+        vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+        Some(MirPlace::local(MirLocalId(1))),
+        lanes,
+    );
+    let bytes = lower_device_statement(&types, vec![local(0, lanes), local(1, lanes)], statement);
+    let symbol = &crate::abi::device::TENSOR_ARITHMETIC;
+    assert!(
+        names(&bytes, symbol.name),
+        "{} widens before negating",
+        symbol.name
+    );
+    assert!(crate::abi::device::collects_tensors(symbol));
+}
+
 /// A mask select crosses one dedicated bridge entry: the mask carries its handle, each
 /// branch a tensor of the same shape or a broadcast scalar cell, and the entry collects
 /// tensors so operand roots are published before the call.

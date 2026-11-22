@@ -53,6 +53,9 @@ use radix_runtime_contract::tensor::{
 
 mod blocks;
 
+#[cfg(test)]
+mod store_trap_test;
+
 use super::clif_jit::{FailureRendering, run_device_image};
 use super::clif_registry::{RootStack, Tensor, TensorRegistry};
 use super::device::SessionKernelDispatcher;
@@ -3059,41 +3062,42 @@ fn lift_result_value(arena: &Arena, kind: i64, float: Option<f64>, int: Option<i
             };
             Value::Float(value)
         }
-        device::TENSOR_KIND_I8 | device::TENSOR_KIND_I16 | device::TENSOR_KIND_U16 => {
+        device::TENSOR_KIND_I8
+        | device::TENSOR_KIND_I16
+        | device::TENSOR_KIND_U16
+        | device::DENSE_KIND_U8
+        | device::DENSE_KIND_U32
+        | device::DENSE_KIND_U64
+        | device::DENSE_KIND_I32
+        | device::DENSE_KIND_I64 => {
             let (low, high, name) = match kind {
                 device::TENSOR_KIND_I8 => (i128::from(i8::MIN), i128::from(i8::MAX), "i8"),
                 device::TENSOR_KIND_I16 => (i128::from(i16::MIN), i128::from(i16::MAX), "i16"),
-                _ => (0, i128::from(u16::MAX), "u16"),
+                device::TENSOR_KIND_U16 => (0, i128::from(u16::MAX), "u16"),
+                device::DENSE_KIND_U8 => (0, i128::from(u8::MAX), "u8"),
+                device::DENSE_KIND_U32 => (0, i128::from(u32::MAX), "u32"),
+                device::DENSE_KIND_U64 => (0, i128::from(u64::MAX), "u64"),
+                device::DENSE_KIND_I32 => (i128::from(i32::MIN), i128::from(i32::MAX), "i32"),
+                device::DENSE_KIND_I64 => (i128::from(i64::MIN), i128::from(i64::MAX), "i64"),
+                _ => trap(arena, "tensor lift element type mismatch"),
             };
             let value = exact();
+            // WHY: the declared width applies at this finished-cell store and only here, so
+            // a value outside the slot reports the store identity naming the slot's type
+            // (unary minus over u8 lanes traps as `-200 does not fit in `u8``), while the
+            // exact envelope itself was already checked by the widening arithmetic.
             if !(low..=high).contains(&value) {
                 trap(
                     arena,
                     &format!("{value} does not fit in `{name}` (tensor element)"),
                 );
             }
-            Value::Int(i64::try_from(value).unwrap_or_else(|_| overflow()))
+            if kind == device::DENSE_KIND_U64 {
+                Value::UInt(u64::try_from(value).unwrap_or_else(|_| overflow()))
+            } else {
+                Value::Int(i64::try_from(value).unwrap_or_else(|_| overflow()))
+            }
         }
-        device::DENSE_KIND_I32 => match i32::try_from(exact()) {
-            Ok(narrow) => Value::Int(i64::from(narrow)),
-            Err(_) => overflow(),
-        },
-        device::DENSE_KIND_I64 => match i64::try_from(exact()) {
-            Ok(narrow) => Value::Int(narrow),
-            Err(_) => overflow(),
-        },
-        device::DENSE_KIND_U8 => match u8::try_from(exact()) {
-            Ok(narrow) => Value::Int(i64::from(narrow)),
-            Err(_) => overflow(),
-        },
-        device::DENSE_KIND_U32 => match u32::try_from(exact()) {
-            Ok(narrow) => Value::Int(i64::from(narrow)),
-            Err(_) => overflow(),
-        },
-        device::DENSE_KIND_U64 => match u64::try_from(exact()) {
-            Ok(narrow) => Value::UInt(narrow),
-            Err(_) => overflow(),
-        },
         _ => trap(arena, "tensor lift element type mismatch"),
     }
 }
