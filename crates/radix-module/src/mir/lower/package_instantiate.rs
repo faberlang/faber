@@ -20,15 +20,9 @@ pub use radix_mir_lower::lower::package_instantiate::*;
 /// Parent test scope; these names do not introduce another lowering context.
 pub use super::*;
 /// Shared type/shape substitution helpers owned by `radix_mir::generic`.
-pub use radix_mir::generic::{
-    MirShapeBindings, bind_generic_type_witness_with_shapes, canonical_index, function_contains_shape_size,
-    instantiate_existing_generic_type, instantiate_generic_type_with_shapes, substitute_shape_size_constants,
-    substitute_tensor_from_flat_shape_size_constants,
-};
-/// Exported callable/device contracts used to model package imports in tests.
-pub use radix_semantic::file_interface::{
-    FileExportKind, FileInterface, InterfaceDeviceContract, InterfaceDeviceRole, InterfaceDeviceVisibility,
-};
+pub use radix_mir::generic::{MirShapeBindings, function_contains_shape_size};
+/// Exported callable contracts used to model package imports in tests.
+pub use radix_semantic::file_interface::FileInterface;
 /// Standard map used to assemble package metadata fixtures.
 pub use std::collections::HashMap;
 

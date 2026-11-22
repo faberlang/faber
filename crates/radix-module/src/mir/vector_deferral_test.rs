@@ -6,7 +6,7 @@
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzeRequest, Config, Session};
-use crate::mir::{BufferHost, RunSourceError, dump_analyzed_unit, run_source};
+use crate::mir::dump_analyzed_unit;
 
 fn session() -> Session {
     Session::new(

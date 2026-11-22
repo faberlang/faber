@@ -8,7 +8,7 @@
 //! because its nested twin is otherwise indistinguishable from authored
 //! `√ x.sqrt()`.
 
-use crate::test_support::{AnalyzedFixture, analyze_ok, analyze_source, issue};
+use crate::test_support::{AnalyzedFixture, analyze_ok, analyze_source, assert_accepts, issue};
 use radix_hir::{HirExpression, HirExpressionKind, HirItemKind, HirStatementKind};
 
 /// The return expression of the first function item.
@@ -163,7 +163,7 @@ fn math_atom_lowers_to_its_digits_with_a_glyph_id() {
 
 #[test]
 fn math_atom_rounds_into_a_decimal_slot_where_a_long_literal_cannot() {
-    analyze_ok("functio f() → d64 {\n    redde π\n}");
+    assert_accepts("functio f() → d64 {\n    redde π\n}");
     let written = first_issue("functio f() → d64 {\n    redde 3.14159265358979323846264338328\n}");
     assert_eq!(written.as_deref(), Some("decimal_literal_out_of_range"));
 }

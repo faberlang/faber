@@ -31,9 +31,9 @@
 
 use faber_cli::exit_status;
 use radix::module::codegen::Target;
-use radix::module::driver::{
-    Config, FrontmatterError, Session, peel_raw_source, split_frontmatter,
-};
+#[cfg(feature = "hir-faber")]
+use radix::module::driver::FrontmatterError;
+use radix::module::driver::{Config, Session, peel_raw_source, split_frontmatter};
 use std::fs;
 use std::io::Read;
 use std::num::NonZeroU32;

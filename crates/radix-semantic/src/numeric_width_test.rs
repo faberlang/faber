@@ -161,9 +161,9 @@ fn tensor_element_conversion_rejects_cross_family_sized_pair() {
 
 #[test]
 fn list_bits_sugar_is_interchangeable_with_long_types() {
-    use crate::test_support::analyze_ok_la;
+    use crate::test_support::assert_accepts_la;
     for marker in ["b8", "b16", "b32", "b64"] {
-        analyze_ok_la(&format!(
+        assert_accepts_la(&format!(
             "genus Box {{ sit l{marker} data }}\n\
              functio short(lista<{marker}> x) → l{marker} {{ redde x }}\n\
              functio long(l{marker} x) → lista<{marker}> {{ redde x }}\n\
@@ -179,9 +179,9 @@ fn list_bits_sugar_is_interchangeable_with_long_types() {
 
 #[test]
 fn list_bits_sugar_does_not_reserve_value_identifiers() {
-    use crate::test_support::analyze_ok_la;
+    use crate::test_support::assert_accepts_la;
     for name in ["lb8", "lb16", "lb32", "lb64"] {
-        analyze_ok_la(&format!(
+        assert_accepts_la(&format!(
             "functio {name}(numerus x) → numerus {{ redde x }}\n\
              functio probe(numerus {name}) → numerus {{ redde {name} }}\n\
              functio indexed(lista<numerus> {name}) → numerus {{ redde {name}[0] }}\n\
@@ -218,13 +218,13 @@ fn non_list_bits_prefixes_are_unknown_types() {
 
 #[test]
 fn bits_markers_resolve_as_bare_markers_and_stay_apart_from_numbers() {
-    use crate::test_support::{analyze_ok, analyze_source};
+    use crate::test_support::{analyze_source, assert_accepts};
     for marker in ["b8", "b16", "b32", "b64"] {
         assert!(
             is_numeric_width_type_sugar(marker),
             "{marker} is bare marker sugar"
         );
-        analyze_ok(&format!(
+        assert_accepts(&format!(
             "functio f({marker} x) → {marker} {{\n    redde x\n}}\n"
         ));
     }

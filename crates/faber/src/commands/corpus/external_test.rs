@@ -1,8 +1,10 @@
 use super::judge_run_output;
 use crate::commands::corpus::fixture::Fixture;
+#[cfg(all(feature = "hir-go", feature = "hir-rust"))]
+use crate::commands::corpus::judge_reject_tokens;
 use crate::commands::corpus::summary_status;
 use crate::commands::corpus::{
-    CASE_TIMEOUT_SECS, Case, Expected, Outcome, TargetExpectation, judge_reject_tokens, load_suite,
+    CASE_TIMEOUT_SECS, Case, Expected, Outcome, TargetExpectation, load_suite,
 };
 use std::collections::BTreeMap;
 use std::fs;

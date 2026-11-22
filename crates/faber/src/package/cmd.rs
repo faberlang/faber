@@ -107,6 +107,14 @@ pub(super) mod build_layout {
     }
 }
 /// Command-local layout discovery, including relocation for manifestless files.
+#[cfg(any(
+    feature = "hir-rust",
+    feature = "hir-ts",
+    feature = "hir-go",
+    feature = "hir-c",
+    feature = "hir-python",
+    feature = "mir-wasm"
+))]
 pub(super) use build_layout::discover_build_layout;
 
 /// Report an internal compiler-output mismatch and terminate with the software-error class.

@@ -66,8 +66,6 @@ use crate::diagnostics::Diagnostic;
 use crate::driver::{AnalyzedModule, Session};
 use crate::mir::{KernelLowering, lower_analyzed_unit};
 use crate::program::analyze_prepared_program_name;
-#[cfg(test)]
-use radix_mir_values::Value;
 use radix_mir_values::{Host, RunnerError};
 
 /// Failure transport for source execution, before caller-owned diagnostic rendering.
