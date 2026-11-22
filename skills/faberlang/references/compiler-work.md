@@ -117,6 +117,32 @@ Smallest proof first, then widen:
 Validate both directions: valid exempla still flow through, and malformed input
 reports the right diagnostics and continues safely.
 
+### 7. Fan out
+
+When the work is one fix per crate or per emitter, run the units in parallel
+under the `parallel` skill (`skills/parallel/`). Four facts about this tree
+decide how the units must be cut and what has to be in their briefs.
+
+- **Emitter assertions are split across two crates.** The emitted-text and
+  pipeline assertions live in `crates/mir-emit-harness/src/`
+  (`llvm_text_test.rs`, `wasm_text_test.rs`, `wgsl_text_test.rs` and the
+  `*_pipeline_test.rs` cases); the program-level ones that route and delegate
+  live in `crates/radix-module/` (`src/backend_smoke_test.rs`,
+  `src/mir/fmir_target_delegation_test.rs`). One emitter change therefore
+  touches both crates: give a lane both, and never two lanes either one.
+- **The root `Cargo.lock` is shared.** Any dependency edit rewrites it, so it is
+  never a lane's file in a shared checkout. Either cut lanes so no unit changes
+  dependencies, or give the pool shape one clone per lane.
+- **Socket-binding tests are load-sensitive.** `crates/faber-leaf/` (tcp, http,
+  websocket, `error_test.rs`) and
+  `crates/radix-module/src/mir/runner/http_route_test.rs` bind ports; when a
+  dozen lanes run at once, treat a failure there as suspect, report it, and
+  re-run it on an idle machine before calling it a regression.
+- **Record the baseline first.** Run the crate's tests once before the first
+  lane and paste the failing set into every brief
+  (`skills/parallel/scripts/lane-brief.md`, Baseline). Every lane otherwise spends its first
+  move re-diagnosing the same pre-existing failure as its own.
+
 ## What to inspect
 
 - token consumption and lookahead clarity
