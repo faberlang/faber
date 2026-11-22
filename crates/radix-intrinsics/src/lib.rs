@@ -228,16 +228,15 @@ pub fn lookup_namespace_method_by_name(
 #[must_use]
 pub fn receivers_for_type(ty: &Type) -> &'static [IntrinsicReceiver] {
     match ty {
-        Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. } => {
-            &[IntrinsicReceiver::Lista]
-        }
-        Type::Queue(_) | Type::BoundedQueue { .. } => &[IntrinsicReceiver::Queue],
-        Type::Stack(_) | Type::BoundedStack { .. } => &[IntrinsicReceiver::Stack],
         // Byte buffers share list method identities. Their unsigned-byte element and capacity
         // constraints are interpreted by typechecking, not encoded as separate method tables.
-        Type::Primitive(Primitive::Octeti) | Type::BoundedOcteti { .. } => {
-            &[IntrinsicReceiver::Lista]
-        }
+        Type::Array(_)
+        | Type::BoundedArray { .. }
+        | Type::RangedArray { .. }
+        | Type::Primitive(Primitive::Octeti)
+        | Type::BoundedOcteti { .. } => &[IntrinsicReceiver::Lista],
+        Type::Queue(_) | Type::BoundedQueue { .. } => &[IntrinsicReceiver::Queue],
+        Type::Stack(_) | Type::BoundedStack { .. } => &[IntrinsicReceiver::Stack],
         Type::Map(_, _) => &[IntrinsicReceiver::Tabula],
         Type::Set(_) => &[IntrinsicReceiver::Copia],
         Type::Primitive(Primitive::Textus) | Type::BoundedTextus { .. } => {

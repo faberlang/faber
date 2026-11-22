@@ -872,9 +872,10 @@ fn layout_kind_for_type(
         // Fallthrough law: every sized-numeric combination resolves through a
         // named arm or errors loudly; nothing reaches `OpaqueHandle` silently.
         Type::SizedNumeric(prim, width) => sized_numeric_layout(*prim, *width),
-        Type::ModularWord(width) | Type::SaturatingWord(width) => int_layout(*width),
         // A ranged integer is stored in its width; the range is a store rule.
-        Type::RangedInt { width, .. } => int_layout(*width),
+        Type::ModularWord(width) | Type::SaturatingWord(width) | Type::RangedInt { width, .. } => {
+            int_layout(*width)
+        }
         // A bN is an unsigned N-bit scalar with the size and alignment of uN.
         Type::Bits(width) => bits_layout(*width),
         // A policy-float cell has the layout of the bare float of its width;

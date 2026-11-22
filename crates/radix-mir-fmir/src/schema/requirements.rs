@@ -107,7 +107,7 @@ pub const fn cuda_ptx_compatibility_rows() -> &'static [ArtifactCompatibilityRow
 
 /// The FMIR default table: Metal macos-arm64, the concrete CUDA PTX targets,
 /// and AMD gfx942. Caller-assembled leaf tables use the same CUDA vocabulary,
-/// so offline sm_80 and driver-selected targets survive decoding unchanged.
+/// so offline `sm_80` and driver-selected targets survive decoding unchanged.
 #[must_use]
 pub fn default_compatibility_table() -> ArtifactCompatibilityTable {
     const METAL_INPUT: ArtifactCompatibilityRow = ArtifactCompatibilityRow {

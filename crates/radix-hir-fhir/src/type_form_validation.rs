@@ -433,13 +433,11 @@ fn collect_named_type_defs(artifact: &HirArtifact) -> FxHashSet<radix_types::Def
         for (_, export) in &interface.exports {
             match export {
                 crate::artifact::FileExportSnapshot::Struct { def_id, .. }
+                | crate::artifact::FileExportSnapshot::Enum { def_id, .. }
                 | crate::artifact::FileExportSnapshot::Type {
                     def_id: Some(def_id),
                     ..
                 } => {
-                    defs.insert(*def_id);
-                }
-                crate::artifact::FileExportSnapshot::Enum { def_id, .. } => {
                     defs.insert(*def_id);
                 }
                 crate::artifact::FileExportSnapshot::Function(_)
@@ -1598,10 +1596,8 @@ fn validate_type_form(
             // further presentation fact there. Other slots still fail closed.
             let legal = match root_slot {
                 radix_hir::HirTypeSlot::Declared | radix_hir::HirTypeSlot::DiscardBinding => true,
-                radix_hir::HirTypeSlot::Parameter(_) => {
-                    matches!(form.head, radix_hir::HirTypeFormHead::Infer)
-                }
-                radix_hir::HirTypeSlot::AscriptionTarget
+                radix_hir::HirTypeSlot::Parameter(_)
+                | radix_hir::HirTypeSlot::AscriptionTarget
                 | radix_hir::HirTypeSlot::ClosureParameter(_) => {
                     matches!(form.head, radix_hir::HirTypeFormHead::Infer)
                 }

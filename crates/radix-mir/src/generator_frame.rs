@@ -268,6 +268,11 @@ pub fn analyze_generator(function: &MirFunction) -> GeneratorFramePlan {
 ///
 /// Returns an error when the caller's field names do not match the analyzed
 /// plan or a retained slot has no type. No I/O or target decision occurs here.
+///
+/// # Errors
+///
+/// Returns a [`GeneratorFrameError`] for a field-count, field-name, or
+/// untyped-slot mismatch between the function and its frame layout.
 pub fn lower_generator(
     function: &MirFunction,
     layout: &GeneratorFrameLayout,

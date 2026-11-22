@@ -14,9 +14,6 @@ implicit_hasher = "allow"
 must_use_candidate = "allow"
 # Operator ruling 2026-11-02: too_many_lines is off workspace-wide, like the two above; its findings are not debt.
 too_many_lines = "allow"
-# Structural (mirrors radix-module): grouped match arms name shared
-# MIR-classification invariants.
-match_same_arms = "allow"
 
 [dependencies]
 radix-types = { path = "../radix-types" }

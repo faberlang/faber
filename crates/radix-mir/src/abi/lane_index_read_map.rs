@@ -809,8 +809,7 @@ fn axis_offset(sym: &Sym, axis: usize, dims: &[Sym]) -> Option<i64> {
     let (base, offset) = match sym {
         Sym::Const(_) => return None,
         Sym::Add(lhs, rhs) => match (lhs.as_ref(), rhs.as_ref()) {
-            (Sym::Const(value), other) => (other, *value),
-            (other, Sym::Const(value)) => (other, *value),
+            (Sym::Const(value), other) | (other, Sym::Const(value)) => (other, *value),
             _ => return None,
         },
         _ => (sym, 0i64),
