@@ -38,7 +38,8 @@ use crate::{
 use radix_hir::DefId;
 use radix_lexer::Span;
 use radix_types::{
-    IndexExpr, IndexId, Primitive, RuntimeExtentId, SemanticMutability, Type, TypeId, TypeTable,
+    AppliedArg, IndexExpr, IndexId, Primitive, RuntimeExtentId, SemanticMutability, Type, TypeId,
+    TypeTable,
 };
 
 impl Validator<'_, '_> {
@@ -657,11 +658,12 @@ impl Validator<'_, '_> {
     /// Each typed argument is then accepted by the first matching rule, in
     /// order: an explicit `nil` constant standing for an omitted optional
     /// parameter; a `TensorShapeCheck`-witnessed tensor argument; a
-    /// formal-axis wildcard match; and, for argument 0, a receiver that
-    /// instantiates the method's `self` class. Anything else must bind the
-    /// formal type's generic witnesses (`bind_generic_type_witness`, which
-    /// also reports the mismatch) and be assignable to the instantiated
-    /// formal type.
+    /// formal-axis wildcard match; a size-generic class argument whose
+    /// formal's applied size names one of its own field axes; and, for
+    /// argument 0, a receiver that instantiates the method's `self` class.
+    /// Anything else must bind the formal type's generic witnesses
+    /// (`bind_generic_type_witness`, which also reports the mismatch) and be
+    /// assignable to the instantiated formal type.
     ///
     /// `generic_bindings` and `shape_bindings` accumulate across arguments
     /// and outlive this call: the statement walk reuses them for the
@@ -724,6 +726,13 @@ impl Validator<'_, '_> {
                 if self.call_argument_matches_parameter_axes(
                     scope,
                     args,
+                    expected.ty,
+                    arg_ty,
+                    u32::try_from(index).unwrap_or(u32::MAX),
+                ) {
+                    continue;
+                }
+                if self.call_argument_matches_field_axis_formal(
                     expected.ty,
                     arg_ty,
                     u32::try_from(index).unwrap_or(u32::MAX),
@@ -807,6 +816,78 @@ impl Validator<'_, '_> {
             return false;
         };
         matches!(types.get(peel(*base)), Type::Struct(def) if def == expected_def)
+    }
+
+    /// A size-generic class formal whose applied size names a field axis of
+    /// this very argument is dependent on the aggregate it receives: the
+    /// callee's instance resolves that size by reading the passed aggregate's
+    /// own field at run time, so the argument's applied size is accepted
+    /// without static index equality. This is the aggregate counterpart of
+    /// the formal-axis wildcard for direct tensor axes; a size witnessed
+    /// through another parameter's fields has no by-construction bridge and
+    /// stays with the ordinary checks.
+    ///
+    /// Aliases and access markers peel away for class identity; the applied
+    /// bases must be the same class with equally many arguments, and every
+    /// argument that is not a bridged size must already compare equal.
+    /// Returns `true` only when at least one size argument needed this
+    /// bridge, so wholly equal pairs keep their ordinary assignability path.
+    fn call_argument_matches_field_axis_formal(
+        &self,
+        expected: MirType,
+        actual: MirType,
+        argument: u32,
+    ) -> bool {
+        let types = self.context.types.as_table();
+        let peel = |mut ty: TypeId| loop {
+            match types.get(ty) {
+                Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+                _ => return ty,
+            }
+        };
+        let (Type::Applied(expected_base, expected_args), Type::Applied(actual_base, actual_args)) = (
+            types.get(peel(expected.semantic_id())),
+            types.get(peel(actual.semantic_id())),
+        ) else {
+            return false;
+        };
+        if !types.equals(*expected_base, *actual_base) || expected_args.len() != actual_args.len() {
+            return false;
+        }
+        let mut bridged = false;
+        for (expected_arg, actual_arg) in expected_args.iter().zip(actual_args) {
+            match (expected_arg, actual_arg) {
+                (AppliedArg::Size(expected_index), AppliedArg::Size(actual_index)) => {
+                    if types.index_equals(*expected_index, *actual_index) {
+                        continue;
+                    }
+                    let IndexExpr::Runtime(RuntimeExtentId::FunctionParameterFieldAxis {
+                        parameter,
+                        ..
+                    }) = types.get_index(*expected_index)
+                    else {
+                        return false;
+                    };
+                    // Only a size this argument itself carries resolves inside the
+                    // callee from its own parameter; another parameter's field axis
+                    // has no by-construction bridge here.
+                    if *parameter != argument {
+                        return false;
+                    }
+                    bridged = true;
+                }
+                (AppliedArg::Type(expected), AppliedArg::Type(actual)) => {
+                    if !types.equals(*expected, *actual) {
+                        return false;
+                    }
+                }
+                // A size argument never bridges to a type argument: the pair is not
+                // the same class application, and the ordinary checks report it.
+                (AppliedArg::Type(_), AppliedArg::Size(_))
+                | (AppliedArg::Size(_), AppliedArg::Type(_)) => return false,
+            }
+        }
+        bridged
     }
 
     /// A `_` extent in a parameter type falls through to the parameter's own

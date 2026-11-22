@@ -6146,6 +6146,150 @@ incipit {
 }
 
 #[test]
+fn generic_size_class_argument_binds_the_caller_size_index() {
+    let source = r#"
+class Session<size C> {
+    mut list<tensor<f32, [C, 4]>> ka
+    mut tensor<f32, [2, C]> sc
+    mut int length
+}
+
+fn feed<size C>(mut Session<size C> s, int n) → int {
+    s.length ← s.length + n
+    return s.length
+}
+
+fn run(int capacity) → void {
+    let size C ← capacity
+    let tensor<f32, [2, C]> sc ← tf32[2, C] {}
+    mut list<tensor<f32, [C, 4]>> ka ← empty
+    for range 0 ‥ 3 let l {
+        let tensor<f32, [C, 4]> k ← tf32[C, 4] {}
+        ka.append(k)
+    }
+    mut Session<size C> s ← Session<size C> { ka = ka, sc = sc, length = 0 }
+    print feed(mut s, 5)
+}
+
+main {
+    run(16)
+}
+"#;
+    let session = Session::new(Config::default());
+    let unit =
+        crate::driver::analyze_source(&session, "generic-size-class-argument.fab", source, AnalyzeRequest::default())
+            .expect("analysis succeeds");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("a size-generic class argument lowers");
+    validate_program(lowered.validated.program(), lowered.validated.validation())
+        .expect("the size-generic class call validates");
+
+    // The call keys `feed` by the caller's runtime size index, so the instance's
+    // class parameter and the passed argument carry the same applied size.
+    assert_eq!(lowered.monomorphizations.len(), 1, "one feed instance");
+    let instance = lowered.monomorphizations[0].function;
+    let functions = &lowered.validated.program().functions;
+    let formal = functions
+        .iter()
+        .find(|function| function.id == instance)
+        .expect("instance body")
+        .params[0]
+        .ty;
+    let types = lowered.validated.validation().types.as_table();
+    let radix_types::Type::Applied(_, formal_args) = types.get(formal.semantic_id()) else {
+        panic!("the instance formal is the size-generic class application");
+    };
+    let [radix_types::AppliedArg::Size(formal_size)] = formal_args.as_slice() else {
+        panic!("the class application carries one size argument");
+    };
+    assert!(
+        matches!(
+            types.get_index(*formal_size),
+            radix_types::IndexExpr::Runtime(radix_types::RuntimeExtentId::ScalarBinding(_))
+        ),
+        "the instance formal carries the caller's own size witness, not the callee's field axis: {:?}",
+        types.get_index(*formal_size)
+    );
+
+    let mut argument_sizes = Vec::new();
+    for function in functions.iter().filter(|function| function.id != instance) {
+        for statement in function.blocks.iter().flat_map(|block| &block.statements) {
+            let MirStatementKind::Call { callee: MirCallee::Function(target), args, .. } = &statement.kind else {
+                continue;
+            };
+            if *target != instance {
+                continue;
+            }
+            let [MirOperand::Place(place), ..] = args.as_slice() else {
+                panic!("the class argument is a place");
+            };
+            let MirPlaceBase::Local(local) = place.base else {
+                panic!("the class argument is a local place");
+            };
+            let argument_ty = function
+                .locals
+                .iter()
+                .find(|decl| decl.id == local)
+                .expect("local declaration")
+                .ty;
+            let radix_types::Type::Applied(_, argument_args) = types.get(argument_ty.semantic_id()) else {
+                panic!("the argument is the same class application");
+            };
+            let [radix_types::AppliedArg::Size(size)] = argument_args.as_slice() else {
+                panic!("the argument carries one size argument");
+            };
+            argument_sizes.push(*size);
+        }
+    }
+    assert_eq!(argument_sizes.len(), 1, "one rewritten feed call");
+    assert!(
+        types.index_equals(argument_sizes[0], *formal_size),
+        "the instance formal and the argument carry the same size index"
+    );
+}
+
+#[test]
+fn generic_size_class_argument_instance_body_uses_the_size() {
+    let source = r#"
+class Session<size C> {
+    mut list<tensor<f32, [C, 4]>> ka
+    mut tensor<f32, [2, C]> sc
+    mut int length
+}
+
+fn feed<size C>(mut Session<size C> s, int n) → int {
+    s.sc ← tf32[2, C] {}
+    s.length ← s.length + n
+    return s.length
+}
+
+fn run(int capacity) → void {
+    let size C ← capacity
+    let tensor<f32, [2, C]> sc ← tf32[2, C] {}
+    mut list<tensor<f32, [C, 4]>> ka ← empty
+    for range 0 ‥ 3 let l {
+        let tensor<f32, [C, 4]> k ← tf32[C, 4] {}
+        ka.append(k)
+    }
+    mut Session<size C> s ← Session<size C> { ka = ka, sc = sc, length = 0 }
+    print feed(mut s, 5)
+}
+
+main {
+    run(16)
+}
+"#;
+    let session = Session::new(Config::default());
+    let unit =
+        crate::driver::analyze_source(&session, "generic-size-class-argument.fab", source, AnalyzeRequest::default())
+            .expect("analysis succeeds");
+    let lowered = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default())
+        .expect("a size-generic class argument whose body uses the size lowers");
+    validate_program(lowered.validated.program(), lowered.validated.validation())
+        .expect("the instance body resolves its size from its own parameter");
+}
+
+#[test]
 fn generic_size_carrier_multiplies_an_explicit_whole_shape() {
     let source = r#"
 functio make<T, magnitudo Figura>(T x) → tensor<T, Figura> {

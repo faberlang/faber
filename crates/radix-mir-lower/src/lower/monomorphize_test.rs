@@ -98,3 +98,31 @@ fn affine_formal_axis_terms_are_stable_formal_carrier_witnesses() {
     assert!(!formal_runtime_witness(&types, local));
     assert!(!formal_runtime_witness(&types, local_offset));
 }
+
+#[test]
+fn field_axis_formal_witnesses_key_by_the_caller_origin() {
+    let mut types = TypeTable::new();
+    let mut interner = radix_lexer::Interner::new();
+    let field = interner.intern("sc");
+    // `C` of `fn feed<size C>(mut Session<size C> s)` is witnessed as the axis of
+    // a tensor field inside the class argument, not a direct parameter axis.
+    let field_axis = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterFieldAxis {
+        parameter: 0,
+        fields: vec![field],
+        axis: 1,
+    }));
+    let direct_axis = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
+        parameter: 0,
+        axis: 0,
+    }));
+    // Both are stable formal carriers, but only the direct axis is bridged to a
+    // caller's runtime argument by the formal-axis wildcard at validation.
+    assert!(formal_runtime_witness(&types, field_axis));
+    assert!(formal_witness_is_field_axis(&types, field_axis));
+    assert!(formal_runtime_witness(&types, direct_axis));
+    assert!(!formal_witness_is_field_axis(&types, direct_axis));
+    // An aggregate-carried size has no such bridge, so a caller-local origin is
+    // never mistaken for the field-axis formal it must be keyed against.
+    let local = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(8))));
+    assert!(!formal_witness_is_field_axis(&types, local));
+}

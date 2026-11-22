@@ -1292,10 +1292,14 @@ impl PackageInstantiate<'_> {
     /// argument vectors. Shape bindings resolve through `parent_shapes` and are canonicalized so
     /// structurally equal arena indices reuse one key.
     ///
-    /// Runtime shapes naming caller-formal parameter axes retain that identity. Other runtime
-    /// extents use the declaration's stable `runtime_witness`, rather than specializing by a local
-    /// runtime value. This helper checks binding availability, not full type concreteness or MIR
-    /// validity. It does not mutate arena contents or create an instance; type arguments retain the
+    /// Runtime shapes naming caller-formal parameter axes retain that identity, as do runtime
+    /// extents bound for a size the callee witnesses through a field axis of its own parameter
+    /// (an aggregate-carried size): no formal-axis wildcard bridges those to a caller's runtime
+    /// origin, so the instance keeps the caller's index to match its argument. Other runtime
+    /// extents use the declaration's stable `runtime_witness`, rather than specializing by a
+    /// local runtime value. This helper checks binding availability, not full type concreteness
+    /// or MIR validity. It does not mutate arena contents or create an instance; type arguments
+    /// retain the
     /// supplied `MirType` identity, while shape canonicalization is structural rather than
     /// algebraic. Traversed index graphs and parent binding chains must be acyclic.
     ///
@@ -1346,6 +1350,16 @@ impl PackageInstantiate<'_> {
                         // Preserve them, as the unit monomorphizer does: replacing them with
                         // the callee's formal witness would give callers with different
                         // parameter slots instance signatures that mismatch their arguments.
+                        Some(bound)
+                    } else if param
+                        .runtime_witness
+                        .is_some_and(|witness| super::monomorphize::formal_witness_is_field_axis(self.types, witness))
+                    {
+                        // The size rides inside an aggregate argument (a size-generic class
+                        // field's tensor axis), so no formal-axis wildcard bridges the caller's
+                        // runtime origin to the callee's witness. Key by the caller's own
+                        // index, matching the unit monomorphizer: the instance parameter then
+                        // carries the same applied size as the argument it receives.
                         Some(bound)
                     } else {
                         param.runtime_witness

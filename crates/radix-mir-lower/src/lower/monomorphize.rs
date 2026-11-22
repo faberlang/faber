@@ -294,6 +294,23 @@ fn formal_runtime_witness(types: &TypeTable, witness: IndexId) -> bool {
     }
 }
 
+/// Whether a formal size witness names a field axis of one of the callee's own
+/// parameters: the size travels inside an aggregate argument (a size-generic
+/// class field's tensor axis) instead of along a direct tensor axis of the
+/// parameter.
+///
+/// WHY: MIR validation bridges a caller's runtime argument to a formal *direct*
+/// axis through the formal-axis wildcard, but an aggregate-carried size has no
+/// such bridge. A call whose size is witnessed this way must therefore key its
+/// instance by the caller's own size index, so the instance parameter carries
+/// exactly the applied size the argument carries.
+pub(super) fn formal_witness_is_field_axis(types: &TypeTable, witness: IndexId) -> bool {
+    matches!(
+        types.get_index(witness),
+        IndexExpr::Runtime(RuntimeExtentId::FunctionParameterFieldAxis { .. })
+    )
+}
+
 /// Convert a formal size witness to the shape expression used at a call boundary.
 fn formal_shape_expr(types: &TypeTable, witness: IndexId) -> Option<MirShapeExpr> {
     match types.get_index(witness) {
@@ -1321,7 +1338,19 @@ impl<'lowerer, 'unit> MonomorphizationState<'lowerer, 'unit> {
                             .runtime_witness
                             .is_some_and(|witness| formal_runtime_witness(self.types(), witness))
                         {
-                            param.runtime_witness
+                            if param
+                                .runtime_witness
+                                .is_some_and(|witness| formal_witness_is_field_axis(self.types(), witness))
+                            {
+                                // The size rides inside an aggregate argument, so no
+                                // formal-axis wildcard can bridge the caller's runtime
+                                // origin to the callee's witness. Key by the caller's
+                                // own index: the instance parameter then carries the
+                                // same applied size as the argument it receives.
+                                Some(bound)
+                            } else {
+                                param.runtime_witness
+                            }
                         } else {
                             None
                         }
@@ -2872,7 +2901,8 @@ fn generic_param_order(hir: &radix_hir::HirModule) -> FxHashMap<DefId, Vec<Order
 /// Binding chains must not contain indirect cycles: only a direct self-binding
 /// is guarded, and indirect cycle freedom is not verified here. Runtime values
 /// are never read; key construction chooses the callee's stable formal witness
-/// for runtime-bearing sizes.
+/// for runtime-bearing sizes, except an aggregate-carried size, whose instance
+/// keeps the caller's own index instead.
 pub(super) fn resolve_parent_shape_binding(
     types: &TypeTable,
     shape: IndexId,

@@ -16,7 +16,7 @@ use handroll::FxHashMap;
 use radix_hir::DefId;
 use radix_lexer::{Span, Symbol};
 use radix_types::{
-    AppliedArg, FuncSig, IndexExpr, NumericWidth, ParamType, Primitive, RuntimeExtentId,
+    AppliedArg, FuncSig, IndexExpr, IndexId, NumericWidth, ParamType, Primitive, RuntimeExtentId,
     SemanticMutability, SemanticParamMode, Type, TypeId, TypeTable,
 };
 
@@ -6501,6 +6501,164 @@ fn dependent_parameter_axes_use_exact_actual_argument_witnesses() {
             "equal actual axes prove the dependent parameter without a runtime guard"
         );
     }
+}
+
+/// Build a caller passing one size-generic class argument to a callee whose
+/// formal is `formal_base` applied to `formal_size`. The caller's argument is
+/// the same-shaped application over `actual_size`.
+fn applied_class_call_program(
+    types: &mut TypeTable,
+    formal_base: DefId,
+    formal_size: IndexId,
+    actual_size: IndexId,
+) -> MirProgram {
+    let nominal = types.intern(Type::Struct(DefId(10)));
+    let formal_nominal = types.intern(Type::Struct(formal_base));
+    let applied = |types: &mut TypeTable, nominal: TypeId, size: IndexId| {
+        MirType::semantic(types.intern(Type::Applied(nominal, vec![AppliedArg::Size(size)])))
+    };
+    let actual = actual_size;
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let caller = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: applied(types, nominal, actual),
+            mutable: false,
+            span: Span::default(),
+        }],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::Call {
+                    destination: None,
+                    callee: MirCallee::Function(MirFunctionId(1)),
+                    args: vec![MirOperand::Place(MirPlace {
+                        base: MirPlaceBase::Local(MirLocalId(0)),
+                        projections: Vec::new(),
+                    })],
+                },
+                span: Span::default(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    let callee = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: applied(types, formal_nominal, formal_size),
+            mode: MirParamMode::Owned,
+            span: Span::default(),
+        }],
+        locals: Vec::new(),
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: Vec::new(),
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(None),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: vacuum,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+    MirProgram {
+        functions: vec![caller, callee],
+    }
+}
+
+#[test]
+fn applied_field_axis_formal_bridges_the_aggregate_argument() {
+    let field_axis = |types: &mut TypeTable, parameter: u32| {
+        types.intern_index(IndexExpr::Runtime(
+            RuntimeExtentId::FunctionParameterFieldAxis {
+                parameter,
+                fields: vec![Symbol(9)],
+                axis: 1,
+            },
+        ))
+    };
+    let runtime_size = |types: &mut TypeTable| {
+        types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(
+            700,
+        ))))
+    };
+
+    // The formal's applied size names this argument's own field axis: the
+    // callee resolves the size from the aggregate it receives, so a runtime
+    // caller index is accepted without static equality.
+    let mut types = TypeTable::new();
+    let formal = field_axis(&mut types, 0);
+    let actual = runtime_size(&mut types);
+    let program = applied_class_call_program(&mut types, DefId(10), formal, actual);
+    assert_eq!(validate(&program, &types).len(), 0);
+
+    // A statically sized aggregate is bridged the same way.
+    let mut types = TypeTable::new();
+    let formal = field_axis(&mut types, 0);
+    let literal = types.intern_index(IndexExpr::Literal(4));
+    let program = applied_class_call_program(&mut types, DefId(10), formal, literal);
+    assert_eq!(validate(&program, &types).len(), 0);
+
+    // A field axis of another parameter has no by-construction bridge.
+    let mut types = TypeTable::new();
+    let formal = field_axis(&mut types, 1);
+    let actual = runtime_size(&mut types);
+    let program = applied_class_call_program(&mut types, DefId(10), formal, actual);
+    assert!(
+        validate(&program, &types)
+            .iter()
+            .any(|message| message.contains("call argument type mismatch"))
+    );
+
+    // A non-field-axis formal size stays with the ordinary equality check.
+    let mut types = TypeTable::new();
+    let formal = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(DefId(
+        701,
+    ))));
+    let actual = runtime_size(&mut types);
+    let program = applied_class_call_program(&mut types, DefId(10), formal, actual);
+    assert!(
+        validate(&program, &types)
+            .iter()
+            .any(|message| message.contains("call argument type mismatch"))
+    );
+
+    // A different class base never bridges, field axis or not.
+    let mut types = TypeTable::new();
+    let formal = field_axis(&mut types, 0);
+    let actual = runtime_size(&mut types);
+    let program = applied_class_call_program(&mut types, DefId(11), formal, actual);
+    assert!(
+        validate(&program, &types)
+            .iter()
+            .any(|message| message.contains("call argument type mismatch"))
+    );
 }
 
 /// Build a one-function program whose block holds a single `TensorSliceNd`
