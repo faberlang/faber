@@ -16,7 +16,8 @@ use radix_lexer::{Interner, Span};
 use radix_mir::*;
 use radix_runtime_contract::trap::text::{LIST_INDEX_OUT_OF_BOUNDS, NEGATIVE_INDEX};
 use radix_types::{
-    FuncSig, NumericWidth, ParamType, Primitive, SemanticParamMode, Type, TypeTable,
+    FuncSig, InstansPrecision, NumericWidth, ParamType, Primitive, SemanticParamMode, Type,
+    TypeTable,
 };
 
 /// The four tests in this executable run concurrently, and each one builds the
@@ -1123,6 +1124,107 @@ fn boxed_collection_record_round_trips_as_the_same_record() {
         String::from_utf8_lossy(&run.stdout),
         "3628800\n1.5\ntrue\n2\n",
         "unboxing the same nominal record must preserve its collection field"
+    );
+}
+
+/// An `est instans` membership test on open data: an instant boxed by conversion answers
+/// true, and a boxed text answers false, at both instant target spellings.
+#[test]
+#[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
+fn instant_type_check_answers_for_boxed_members() {
+    let (mut program, mut types) = fixture(vec![], vec![]);
+    let instant = MirType::semantic(types.primitive(Primitive::Instans));
+    let millis = MirType::semantic(types.intern(Type::SizedInstans(InstansPrecision::Millis)));
+    let text = MirType::semantic(types.primitive(Primitive::Textus));
+    let value = MirType::semantic(types.primitive(Primitive::Valor));
+    let boolean = MirType::semantic(types.primitive(Primitive::Bivalens));
+    let vacuum = MirType::semantic(types.primitive(Primitive::Vacuum));
+    let mut interner = Interner::new();
+    let wire = interner.intern("2024-06-01T12:00:00Z");
+
+    let entry = &mut program.functions[1];
+    entry.locals = [instant, value, boolean, value, boolean]
+        .into_iter()
+        .enumerate()
+        .map(|(id, ty)| MirLocal {
+            id: MirLocalId(u32::try_from(id).expect("five local ids fit")),
+            name: None,
+            ty,
+            mutable: false,
+            span: span(),
+        })
+        .collect();
+    let convert = |source_ty: MirType, target_ty: MirType, arg: MirOperand, into: u32| {
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(into))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Convert(MirConversion {
+                    store: None,
+                    flavor: MirConversionFlavor::Runtime,
+                    source_ty,
+                    target_ty,
+                    params: Vec::new(),
+                    recovery: None,
+                    struct_defaults: Vec::new(),
+                }),
+                args: vec![arg],
+                return_ty: target_ty,
+            },
+        })
+    };
+    let type_check = |target: MirType, arg: MirPlace, into: u32| {
+        statement(MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(into))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::TypeCheck(MirTypeCheckOp {
+                    positive: true,
+                    ty: target,
+                }),
+                args: vec![MirOperand::Place(arg)],
+                return_ty: boolean,
+            },
+        })
+    };
+    let boxed_instant = || MirPlace::local(MirLocalId(1));
+    let boxed_text = || MirPlace::local(MirLocalId(3));
+    entry.blocks[0].statements.extend([
+        convert(
+            text,
+            instant,
+            MirOperand::Constant(MirConstant::String(wire)),
+            0,
+        ),
+        convert(
+            instant,
+            value,
+            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            1,
+        ),
+        type_check(instant, boxed_instant(), 2),
+        nota(MirOperand::Place(MirPlace::local(MirLocalId(2))), vacuum),
+        convert(
+            text,
+            value,
+            MirOperand::Constant(MirConstant::String(wire)),
+            3,
+        ),
+        type_check(instant, boxed_text(), 4),
+        nota(MirOperand::Place(MirPlace::local(MirLocalId(4))), vacuum),
+        type_check(millis, boxed_instant(), 2),
+        nota(MirOperand::Place(MirPlace::local(MirLocalId(2))), vacuum),
+    ]);
+
+    let run = build_and_run("instant-type-check", &program, &types, &mut interner);
+    assert!(
+        run.status.success(),
+        "exit {:?}: {}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "3628800\n1.5\ntrue\ntrue\nfalse\ntrue\n",
+        "the instant tag is tested: an instant box matches, a text box does not, and precision is erased"
     );
 }
 

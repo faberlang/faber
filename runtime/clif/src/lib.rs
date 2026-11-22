@@ -4015,8 +4015,9 @@ pub unsafe extern "C" fn __faber_clif_v1_union_is_struct(
 fn box_open_element(arena: *const Arena, tag: i32, bits: i64) -> (i32, i64) {
     let payload = match tag {
         TAG_OPT => return (tag, bits),
-        TAG_INT | TAG_FLOAT | TAG_FLOAT32 | TAG_BOOL | TAG_TEXT | TAG_CHAR | TAG_STRUCT
-        | TAG_TENSOR_VALUE => (tag, bits),
+        // An instant carrier boxes as its own tag, the same present `ins_box` builds.
+        TAG_INT | TAG_FLOAT | TAG_FLOAT32 | TAG_BOOL | TAG_TEXT | TAG_CHAR | TAG_INS
+        | TAG_STRUCT | TAG_TENSOR_VALUE => (tag, bits),
         TAG_INF => match unsafe { inf::as_i64(bits as *const u8) } {
             Some(integer) => (TAG_INT, integer),
             None => (TAG_INF, bits),

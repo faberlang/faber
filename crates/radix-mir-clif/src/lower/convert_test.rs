@@ -15,7 +15,9 @@ use radix_mir::{
     MirRuntimeCall, MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator,
     MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind,
 };
-use radix_types::{BitsWidth, FloatPolicy, NumericWidth, Primitive, Type, TypeId, TypeTable};
+use radix_types::{
+    BitsWidth, FloatPolicy, InstansPrecision, NumericWidth, Primitive, Type, TypeId, TypeTable,
+};
 
 struct Fixture {
     types: TypeTable,
@@ -42,6 +44,10 @@ impl Fixture {
 
     fn saturating(&mut self, width: NumericWidth) -> TypeId {
         self.types.intern(Type::SaturatingWord(width))
+    }
+
+    fn sized_instans(&mut self, precision: InstansPrecision) -> TypeId {
+        self.types.intern(Type::SizedInstans(precision))
     }
 
     fn bits(&mut self, width: BitsWidth) -> TypeId {
@@ -551,6 +557,22 @@ fn union_targets_test_each_member_and_reject_unlowered_members() {
     );
     let d64 = f.sized(Primitive::Numerus, NumericWidth::D64);
     assert_eq!(member_tests(&f.types, d64), None);
+    // Both instant spellings box with the instant tag; precision is erased, as the
+    // interpreter accepts any instant value for either target.
+    let instant = f.primitive(Primitive::Instans);
+    let millis = f.sized_instans(InstansPrecision::Millis);
+    assert_eq!(
+        member_tests(&f.types, instant),
+        Some(vec![MemberTest::Tag(abi::TAG_INS)])
+    );
+    assert_eq!(
+        member_tests(&f.types, millis),
+        Some(vec![MemberTest::Tag(abi::TAG_INS)])
+    );
+    let with_instant = f.types.intern(Type::Union(vec![instant, text]));
+    let tests = member_tests(&f.types, with_instant).expect("an instant union member tests by tag");
+    assert!(tests.contains(&MemberTest::Tag(abi::TAG_INS)));
+    assert!(tests.contains(&MemberTest::Tag(abi::TAG_TEXT)));
     // A boxed union lowers; a none member would collide with the optional's
     // null and a member outside the subset is refused.
     assert!(rep_of(&f.types, MirType::semantic(mixed)).is_ok());

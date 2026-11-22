@@ -4723,7 +4723,8 @@ pub(crate) enum MemberTest {
 /// members' predicates without deduplication. An empty union produces an empty vector, which the
 /// dynamic test emitter refuses rather than inventing a matching payload.
 /// `None` means a target/member has no implemented tag/definition test, and makes a containing
-/// union untestable too. Integer/float widths and collection element types are deliberately erased.
+/// union untestable too. Integer/float widths, instant precisions and collection element types are
+/// deliberately erased.
 /// Unbounded integers accept both ordinary integer and unbounded-integer tags; decimals have no
 /// supported boxed-membership test. This constructs data only, with no CLIF or runtime effects.
 pub(crate) fn member_tests(table: &TypeTable, target: TypeId) -> Option<Vec<MemberTest>> {
@@ -4754,6 +4755,11 @@ pub(crate) fn member_tests(table: &TypeTable, target: TypeId) -> Option<Vec<Memb
             MemberTest::Tag(abi::TAG_FLOAT)
         }
         Type::Primitive(Primitive::Bivalens) => MemberTest::Tag(abi::TAG_BOOL),
+        // An instant boxes with `TAG_INS` whatever its precision, matching the interpreter's
+        // membership test, which accepts any instant value for either target spelling.
+        Type::Primitive(Primitive::Instans) | Type::SizedInstans(_) => {
+            MemberTest::Tag(abi::TAG_INS)
+        }
         Type::Primitive(Primitive::Textus | Primitive::Ascii) => MemberTest::Tag(abi::TAG_TEXT),
         Type::Array(_) | Type::BoundedArray { .. } => MemberTest::Tag(abi::TAG_LIST),
         Type::Map(..) => MemberTest::Tag(abi::TAG_MAP),
