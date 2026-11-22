@@ -4917,6 +4917,62 @@ fn parses_tacebit_await_discard() {
 }
 
 #[test]
+fn await_binding_initializer_keeps_expression_precedence() {
+    // The binding arrow introduces the whole initializer expression: the
+    // additive operand on its left does not swallow the awaited binding, and
+    // the multiplicative operand on its right groups first.
+    let result =
+        parse_ok_la("functio f() fiet → numerus { figendum numerus n ← 1 + 2 * 3 redde n }");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected function");
+    };
+    let body = func.body.as_ref().expect("body");
+    let StmtKind::Var(decl) = &body.statements[0].kind else {
+        panic!("expected var decl");
+    };
+    assert!(decl.is_await());
+    let init = decl.init.as_deref().expect("initializer");
+    let ExprKind::Binary(add) = &init.kind else {
+        panic!("expected additive initializer, got {:?}", init.kind);
+    };
+    assert!(matches!(add.op, radix_syntax::BinOp::Add));
+    let ExprKind::Binary(mul) = &add.rhs.kind else {
+        panic!(
+            "expected multiplicative right operand, got {:?}",
+            add.rhs.kind
+        );
+    };
+    assert!(matches!(mul.op, radix_syntax::BinOp::Mul));
+}
+
+#[test]
+fn parses_nested_await_binding_inside_conditional_block() {
+    // An await binding is legal at any block depth inside an async function;
+    // a tree-sitter consumer must reach it below the conditional, not only at
+    // the function body's top level.
+    let result = parse_ok_la(
+        "functio f() fiet → numerus { si verum { figendum numerus n ← g() redde n } redde 0 }",
+    );
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Func(func) = &program.statements[0].kind else {
+        panic!("expected function");
+    };
+    let body = func.body.as_ref().expect("body");
+    let StmtKind::Si(si) = &body.statements[0].kind else {
+        panic!("expected conditional");
+    };
+    let IfBody::Block(block) = &si.then else {
+        panic!("expected block body");
+    };
+    let StmtKind::Var(decl) = &block.statements[0].kind else {
+        panic!("expected nested var decl");
+    };
+    assert!(decl.is_await());
+    assert_eq!(decl.await_form, Some(AwaitBindingForm::Morphology));
+}
+
+#[test]
 fn posture_words_remain_legal_identifiers() {
     // fiet/fiunt/fient/figendum/variandum/reddet/tacebit must remain usable as
     // ordinary identifiers outside their grammar slots.
