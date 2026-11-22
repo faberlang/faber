@@ -3,9 +3,10 @@
 //! `const size N = 8` is pre-scanned to a natural literal before signatures and
 //! bodies lower, and a write-once `let size N ← 8` fixes the same snapshot,
 //! so an end naming either resolves to that value and enters the ordinary
-//! concrete ranged path. A witness initialized from a non-literal and every
-//! other value name have no compile-time value there and stay refused as
-//! non-constant.
+//! concrete ranged path. Module statics are also snapshotted for the resolve
+//! pass, so an alias body may name one even though it lowers before HIR. A
+//! witness initialized from a non-literal and every other value name have no
+//! compile-time value there and stay refused as non-constant.
 
 use crate::PassConfig;
 use crate::locale::LocalePack;
@@ -68,16 +69,7 @@ fn block_local_static_size_ends_lower_to_their_snapshot() {
     );
     let parts: Vec<_> = entry_local_tys(&fixture)
         .into_iter()
-        .filter_map(|ty| match fixture.result.types.get(ty) {
-            Type::RangedInt {
-                policy,
-                width,
-                lo,
-                hi,
-                ..
-            } => Some((*policy, *width, *lo, *hi)),
-            _ => None,
-        })
+        .filter_map(|ty| fixture.result.types.ranged_int_parts(ty))
         .collect();
     assert_eq!(
         parts,
@@ -182,18 +174,64 @@ fn bound_not_constant_help_names_the_static_size_form_in_every_pack() {
 }
 
 #[test]
-fn alias_body_size_end_is_still_refused() {
-    // An alias body lowers in the resolve pass, which has no static-size
-    // snapshot, so only a type written at its use site admits a size end today.
+fn alias_body_size_ends_resolve_against_module_static_sizes() {
     let fixture = analyze_en(
-        "const size ROWS = 8\n\ntype Row = trapping<i32, 0 ‥ ROWS>\n\nmain {\n    let Row x ← 3\n    print x\n}\n",
+        "const size ROWS = 8\n\ntype Row = trapping<i32, 0 ‥ ROWS>\ntype Ring = wrapping<u32, 0 ‥ ROWS>\ntype Band = saturating<u32, 1 ‥ ROWS - 1>\n\nmain {\n    let Row row ← 3\n    let Ring ring ← 11\n    let Band band ← 20\n    print row\n    print ring\n    print band\n}\n",
+    );
+    assert!(
+        fixture.is_ok(),
+        "an alias body may name a module static size: {:?}",
+        fixture.diagnostics
+    );
+    let parts: Vec<_> = entry_local_tys(&fixture)
+        .into_iter()
+        .filter_map(|ty| match fixture.result.types.get(ty) {
+            Type::RangedInt {
+                policy,
+                width,
+                lo,
+                hi,
+                ..
+            } => Some((*policy, *width, *lo, *hi)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            (IntPolicy::Trapping, NumericWidth::I32, 0, 7),
+            (IntPolicy::Wrapping, NumericWidth::U32, 0, 7),
+            (IntPolicy::Saturating, NumericWidth::U32, 1, 6),
+        ]
+    );
+}
+
+#[test]
+fn alias_size_parameter_shadowing_a_module_static_stays_refused() {
+    let fixture = analyze_en(
+        "const size ROWS = 8\n\ntype Row<size ROWS> = trapping<i32, 0 ‥ ROWS>\n\nmain {\n    let Row<4> x ← 3\n    print x\n}\n",
     );
     assert!(
         fixture
             .diagnostics
             .iter()
             .any(|diag| diag.issue() == Some("ranged_policy_bound_not_constant")),
-        "alias bodies are not resolved against module static sizes: {:?}",
+        "a generic size parameter must not resolve to the module static: {:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
+fn alias_body_value_name_end_stays_refused() {
+    let fixture = analyze_en(
+        "fn bound(int n) → void {\n    let Row x ← 3\n    print x\n}\n\ntype Row = trapping<i32, 0 ‥ n>\n\nmain {\n    bound(8)\n}\n",
+    );
+    assert!(
+        fixture
+            .diagnostics
+            .iter()
+            .any(|diag| diag.issue() == Some("ranged_policy_bound_not_constant")),
+        "a value name in an alias body stays refused: {:?}",
         fixture.diagnostics
     );
 }

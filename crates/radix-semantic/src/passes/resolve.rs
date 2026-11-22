@@ -217,6 +217,23 @@ pub fn resolve(
         }
     }
 
+    // Alias bodies lower before HIR sees their module, so a static size named
+    // as a range end must be snapshotted here as well as in HIR lowering.
+    let module_static_sizes = program
+        .statements
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            StmtKind::SizeDecl(decl) if decl.is_static => match decl.init.kind {
+                radix_syntax::ExprKind::Literal(radix_syntax::Literal::Int(value)) => {
+                    Some((decl.name.name, value))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    resolver.set_module_static_sizes(module_static_sizes);
+
     // An imported type must be recognizable in annotations before statement
     // traversal, even when the selective import appears later in the source.
     resolve_selective_imports(program, resolver, interner, types, &mut errors);
@@ -2310,8 +2327,8 @@ fn resolve_generic_arg(
         GenericArgExpr::Name(ident) => {
             resolve_named_generic_arg_ident(resolver, interner, ident, errors);
         }
-        // A range bound that is a name is refused when the type lowers
-        // (`ranged_policy_bound_not_constant`); nothing to resolve here.
+        // A range bound that is a name resolves when the type lowers, against
+        // a module static size (`ranged_policy_bound_not_constant` otherwise).
         GenericArgExpr::Range(_) => {}
     }
 }
@@ -4618,14 +4635,30 @@ fn lower_named_type(
     types: &mut TypeTable,
 ) -> Result<TypeId, TypeLowerError> {
     let name_str = interner.resolve(name.name);
+    // A generic size parameter shadows a module static of the same spelling,
+    // and has no snapshot here; leave it refused as non-constant.
+    let static_size = |symbol| {
+        let generic = resolver
+            .lookup(symbol)
+            .and_then(|def_id| resolver.get_symbol(def_id))
+            .is_some_and(|entry| {
+                matches!(entry.kind, SymbolKind::TypeParam | SymbolKind::IndexParam)
+            });
+        if generic {
+            None
+        } else {
+            resolver.module_static_size(symbol)
+        }
+    };
 
     if name_str == "saturatus" {
         let mut ranged_issue = None;
-        if let Some(ty) = crate::numeric_width::lower_ranged_word(
+        if let Some(ty) = crate::numeric_width::lower_ranged_word_with_sizes(
             radix_types::IntPolicy::Saturating,
             params,
             interner,
             types,
+            &mut |ident| static_size(ident.name),
             &mut |issue| {
                 ranged_issue.get_or_insert(issue);
             },
@@ -4657,11 +4690,12 @@ fn lower_named_type(
 
     if name_str == "exactus" {
         let mut ranged_issue = None;
-        if let Some(ty) = crate::numeric_width::lower_ranged_word(
+        if let Some(ty) = crate::numeric_width::lower_ranged_word_with_sizes(
             radix_types::IntPolicy::Trapping,
             params,
             interner,
             types,
+            &mut |ident| static_size(ident.name),
             &mut |issue| {
                 ranged_issue.get_or_insert(issue);
             },
@@ -4693,11 +4727,12 @@ fn lower_named_type(
 
     if name_str == "modulus" {
         let mut ranged_issue = None;
-        if let Some(ty) = crate::numeric_width::lower_ranged_word(
+        if let Some(ty) = crate::numeric_width::lower_ranged_word_with_sizes(
             radix_types::IntPolicy::Wrapping,
             params,
             interner,
             types,
+            &mut |ident| static_size(ident.name),
             &mut |issue| {
                 ranged_issue.get_or_insert(issue);
             },

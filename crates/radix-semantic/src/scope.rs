@@ -1031,6 +1031,9 @@ pub struct Resolver {
     imported_type_def_ids: FxHashSet<DefId>,
     /// Namespace bindings referenced from qualified type paths.
     used_namespaces: FxHashSet<LexSymbol>,
+    /// Module-scope `const size` snapshots, available while declaration types
+    /// lower before HIR. Nested blocks have their own local tables.
+    module_static_sizes: FxHashMap<LexSymbol, u64>,
     /// Resolved relational schema metadata keyed by schema definition
     /// identity. Populated by the resolve pass; the ordered five-field column
     /// metadata is the schema-side admission contract. Runtime-only state,
@@ -1139,6 +1142,7 @@ impl Resolver {
             conversion_rows: FxHashMap::default(),
             imported_type_def_ids: FxHashSet::default(),
             used_namespaces: FxHashSet::default(),
+            module_static_sizes: FxHashMap::default(),
             schemas: FxHashMap::default(),
             locale_pack_type_aliases: FxHashMap::default(),
             value_class_surfaces: FxHashSet::default(),
@@ -1152,6 +1156,16 @@ impl Resolver {
             imported_enum_type_params: FxHashMap::default(),
             imported_contract_roles: FxHashMap::default(),
         }
+    }
+
+    /// Replace the module-scope static-size snapshots visible to declaration types.
+    pub(crate) fn set_module_static_sizes(&mut self, sizes: FxHashMap<LexSymbol, u64>) {
+        self.module_static_sizes = sizes;
+    }
+
+    /// The snapshotted value of a module-scope static size, if one is installed.
+    pub(crate) fn module_static_size(&self, symbol: LexSymbol) -> Option<u64> {
+        self.module_static_sizes.get(&symbol).copied()
     }
 
     /// Record scribe-family surfaces from the active reader pack.
