@@ -21,8 +21,7 @@ class Listener {
         return listener_accept(self)
     }
 
-    @ future
-    fn accept_async() → connection.Socket ⇥ fault.IoFault {
+    fn accept_async() async → connection.Socket ⇥ fault.IoFault {
         return listener_accept(self)
     }
 

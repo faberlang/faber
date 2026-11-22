@@ -6,8 +6,9 @@
 # the `solum:status` tabula (the materializer still cannot return a genus).
 # Top-level path operations proxy norma:fs/path for compatibility.
 #
-# Sync and async wrappers use the same `ad` frame contract; `@ future` marks the
-# async caller posture. Text, bytes, and lines use distinct public operations.
+# Sync and async wrappers use the same `ad` frame contract; the `async`
+# posture word marks the async caller posture. Text, bytes, and lines use
+# distinct public operations.
 
 import from "norma:value" value
 
@@ -64,8 +65,7 @@ fn read_file<T>(string path) → T ⇥ fault.IoFault {
 # Read entire file as text with async caller materialization.
 @ public
 @ radix { param = T, allowed = string, allowed = list<string>, allowed = list<b8> }
-@ future
-fn read_file_async<T>(string path) → T ⇥ fault.IoFault {
+fn read_file_async<T>(string path) async → T ⇥ fault.IoFault {
     return call 'solum:lege' (path) ↦ T
 }
 
@@ -81,9 +81,8 @@ fn read_bytes(string path) → list<b8> ⇥ fault.IoFault {
 }
 
 # Draw entire file as bytes (async route; Faber blocks on the frame)
-@ future
 @ public
-fn read_bytes_async(string path) → list<b8> ⇥ fault.IoFault {
+fn read_bytes_async(string path) async → list<b8> ⇥ fault.IoFault {
     return call 'solum:hauriet' (path) ↦ list<b8>
 }
 
@@ -113,9 +112,8 @@ fn read_lines(string path) → list<string> ⇥ fault.IoFault {
 }
 
 # Pluck lines from file (async route; Faber blocks on the frame)
-@ future
 @ public
-fn read_lines_async(string path) → list<string> ⇥ fault.IoFault {
+fn read_lines_async(string path) async → list<string> ⇥ fault.IoFault {
     return call 'solum:carpiet' (path) ↦ list<string>
 }
 
@@ -131,9 +129,8 @@ fn write_file(string path, string data) → void ⇥ fault.IoFault {
 }
 
 # Write text to file, overwrites existing (async route; Faber blocks)
-@ future
 @ public
-fn write_file_async(string path, string data) → void ⇥ fault.IoFault {
+fn write_file_async(string path, string data) async → void ⇥ fault.IoFault {
     return call 'solum:scribet' ([path, data]) ↦ void
 }
 
@@ -151,8 +148,7 @@ fn write_bytes(string path, list<b8> data) → void ⇥ fault.IoFault {
 
 # Pour bytes to file with async caller materialization.
 @ public
-@ future
-fn write_bytes_async(string path, list<b8> data) → void ⇥ fault.IoFault {
+fn write_bytes_async(string path, list<b8> data) async → void ⇥ fault.IoFault {
     let list<value> args ← [path ↦ value, data ↦ value]
     return call 'solum:funde' (args) ↦ void
 }
@@ -186,9 +182,8 @@ fn append(string path, string data) → void ⇥ fault.IoFault {
 }
 
 # Append text to file (async route; Faber blocks)
-@ future
 @ public
-fn append_async(string path, string data) → void ⇥ fault.IoFault {
+fn append_async(string path, string data) async → void ⇥ fault.IoFault {
     return call 'solum:apponet' ([path, data]) ↦ void
 }
 
@@ -204,9 +199,8 @@ fn exists(string path) → bool {
 }
 
 # Check if path exists (async route; Faber blocks)
-@ future
 @ public
-fn exists_async(string path) → bool {
+fn exists_async(string path) async → bool {
     return call 'solum:exstabit' (path) ↦ bool
 }
 
@@ -270,9 +264,8 @@ fn stat(string path) → FileStatus ⇥ fault.IoFault {
 }
 
 # Get file details (async route; Faber blocks on the same leaf).
-@ future
 @ public
-fn stat_async(string path) → FileStatus ⇥ fault.IoFault {
+fn stat_async(string path) async → FileStatus ⇥ fault.IoFault {
     return status_from(call 'solum:status_async' (path) ↦ value)
 }
 
@@ -288,9 +281,8 @@ fn read_link(string path) → string ⇥ fault.IoFault {
 }
 
 # Follow symlink to get target path (async route; Faber blocks)
-@ future
 @ public
-fn read_link_async(string path) → string ⇥ fault.IoFault {
+fn read_link_async(string path) async → string ⇥ fault.IoFault {
     return call 'solum:sequetur' (path) ↦ string
 }
 
@@ -313,9 +305,8 @@ fn delete(string path) → void ⇥ fault.IoFault {
 }
 
 # Delete file (async route; Faber blocks)
-@ future
 @ public
-fn delete_async(string path) → void ⇥ fault.IoFault {
+fn delete_async(string path) async → void ⇥ fault.IoFault {
     return call 'solum:delet' (path) ↦ void
 }
 
@@ -331,9 +322,8 @@ fn copy(string source, string destination) → void ⇥ fault.IoFault {
 }
 
 # Copy file (async route; Faber blocks)
-@ future
 @ public
-fn copy_async(string source, string destination) → void ⇥ fault.IoFault {
+fn copy_async(string source, string destination) async → void ⇥ fault.IoFault {
     return call 'solum:copy_async' ([source, destination]) ↦ void
 }
 
@@ -349,9 +339,8 @@ fn rename(string source, string destination) → void ⇥ fault.IoFault {
 }
 
 # Rename or move file (async route; Faber blocks)
-@ future
 @ public
-fn rename_async(string source, string destination) → void ⇥ fault.IoFault {
+fn rename_async(string source, string destination) async → void ⇥ fault.IoFault {
     return call 'solum:renominabit' ([source, destination]) ↦ void
 }
 
@@ -367,9 +356,8 @@ fn touch(string path) → void ⇥ fault.IoFault {
 }
 
 # Touch file - create or update mtime (async route; Faber blocks)
-@ future
 @ public
-fn touch_async(string path) → void ⇥ fault.IoFault {
+fn touch_async(string path) async → void ⇥ fault.IoFault {
     return call 'solum:tanget' (path) ↦ void
 }
 
@@ -392,9 +380,8 @@ fn create_dir(string path) → void ⇥ fault.IoFault {
 }
 
 # Create directory (async route; Faber blocks)
-@ future
 @ public
-fn create_dir_async(string path) → void ⇥ fault.IoFault {
+fn create_dir_async(string path) async → void ⇥ fault.IoFault {
     return call 'solum:creabit' (path) ↦ void
 }
 
@@ -410,9 +397,8 @@ fn list_dir(string path) → list<string> ⇥ fault.IoFault {
 }
 
 # List directory contents (async route; Faber blocks)
-@ future
 @ public
-fn list_dir_async(string path) → list<string> ⇥ fault.IoFault {
+fn list_dir_async(string path) async → list<string> ⇥ fault.IoFault {
     return call 'solum:enumerabit' (path) ↦ list<string>
 }
 
@@ -428,9 +414,8 @@ fn remove_tree(string path) → void ⇥ fault.IoFault {
 }
 
 # Prune directory tree (async route; Faber blocks)
-@ future
 @ public
-fn remove_tree_async(string path) → void ⇥ fault.IoFault {
+fn remove_tree_async(string path) async → void ⇥ fault.IoFault {
     return call 'solum:amputabit' (path) ↦ void
 }
 

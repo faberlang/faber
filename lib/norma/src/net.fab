@@ -27,8 +27,7 @@ fn listen(int port) → listener.Listener ⇥ fault.IoFault {
 }
 
 @ public
-@ future
-fn listen_async(int port) → listener.Listener ⇥ fault.IoFault {
+fn listen_async(int port) async → listener.Listener ⇥ fault.IoFault {
     let int id ← call 'caelum:auscultabit' (port) ↦ int
     return listener.Listener { id = id }
 }
@@ -46,8 +45,7 @@ fn connect(string host, int port, bool secure optional coalesce false) → conne
 }
 
 @ public
-@ future
-fn connect_async(string host, int port, bool secure optional coalesce false) → connection.Socket ⇥ fault.IoFault {
+fn connect_async(string host, int port, bool secure optional coalesce false) async → connection.Socket ⇥ fault.IoFault {
     let int id ← call 'caelum:nectet' ([host ↦ value, port ↦ value, secure ↦ value]) ↦ int
     return connection.Socket { id = id }
 }

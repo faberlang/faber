@@ -152,12 +152,11 @@ fn active() → int {
 # Why: The host holds the request for `ms` milliseconds before responding,
 # so the caller's materialization blocks for the delay. No callback
 # registration, no Faber-side timing — the host is the event edge.
-# Both postures share `tempus:dormiet`; `@ future` is caller posture, not a
-# second route.
+# Both postures share `tempus:dormiet`; the `async` posture is caller
+# posture, not a second route.
 
 @ public
-@ future
-fn sleep_async(int ms) → void {
+fn sleep_async(int ms) async → void {
     return call 'tempus:dormiet' (ms) ↦ void
 }
 

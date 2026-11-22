@@ -24,8 +24,7 @@ class Socket {
         return socket_read(self, n)
     }
 
-    @ future
-    fn read_bytes_async(int n optional) → list<b8> ∪ none ⇥ fault.IoFault {
+    fn read_bytes_async(int n optional) async → list<b8> ∪ none ⇥ fault.IoFault {
         return socket_read(self, n)
     }
 
@@ -33,8 +32,7 @@ class Socket {
         return socket_write(self, data)
     }
 
-    @ future
-    fn write_bytes_async(list<b8> data) → void ⇥ fault.IoFault {
+    fn write_bytes_async(list<b8> data) async → void ⇥ fault.IoFault {
         return socket_write(self, data)
     }
 

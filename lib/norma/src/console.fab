@@ -82,8 +82,7 @@ fn write_bytes(list<b8> data) → void ⇥ fault.IoFault {
 
 # Pour bytes to stdout (async route; Faber blocks)
 @ public
-@ future
-fn write_bytes_async(list<b8> data) → void ⇥ fault.IoFault {
+fn write_bytes_async(list<b8> data) async → void ⇥ fault.IoFault {
     return call 'consolum:funde' (data ↦ value) ↦ void
 }
 

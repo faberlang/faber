@@ -5,8 +5,9 @@
 #
 # Every verb blocks on its `ad` frame response. Async is host-side plumbing:
 # the gateway decides how long to hold a request; Faber's posture is uniform.
-# There is no `@ future` — sync/async is a route-naming distinction, not a
-# Faber-side marker. Sync and async verbs name distinct `processus:*` routes.
+# There is no `async` posture word — sync/async is a route-naming
+# distinction, not a Faber-side marker. Sync and async verbs name distinct
+# `processus:*` routes.
 # `spawn` returns a `Subprocess` built in Norma from the child pid.
 # Drifted annotation state is not preserved: the live surface is @ public.
 #
