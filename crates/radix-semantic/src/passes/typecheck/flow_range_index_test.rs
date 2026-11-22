@@ -733,3 +733,28 @@ fn a_loop_binding_assigned_in_the_body_loses_its_proof_after_the_loop() {
     );
     assert_eq!(proofs(&source), vec![false]);
 }
+
+#[test]
+fn a_ranged_cell_index_ending_at_the_axis_extent_is_proven() {
+    let parameter = r"
+functio read(tensor<f32, [8]> table, exactus<i32, 0 ‥ 8> row) → f32 {
+    redde table[row]
+}
+";
+    assert_eq!(proofs(parameter), vec![true]);
+
+    let local = r"
+functio read(tensor<f32, [8]> table) → f32 {
+    sit exactus<i32, 0 ‥ 8> row ← 3
+    redde table[row]
+}
+";
+    assert_eq!(proofs(local), vec![true]);
+
+    let too_wide = r"
+functio read(tensor<f32, [8]> table, exactus<i32, 0 ‥ 16> row) → f32 {
+    redde table[row]
+}
+";
+    assert_eq!(proofs(too_wide), vec![false]);
+}

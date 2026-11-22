@@ -1457,10 +1457,13 @@ pub fn is_integer_index_vector(types: &TypeTable, ty: TypeId) -> bool {
 
 /// Whether a scalar has a plain integer representation usable at an `i64` index boundary.
 ///
-/// Accepts bare `numerus` and sized `numerus` except `u64`, `d64`, and `inf`; assumes
-/// primitive/width combinations were validated at construction. Aliases are peeled, but
-/// ranged/policy cells and access wrappers are not. Returns `false` for other carriers
-/// without checking actual values; an in-range `u64` value still fails this type gate.
+/// Accepts bare `numerus`, sized `numerus`, and ranged integer cells, except a `u64`,
+/// `d64`, or `inf` carrier width; assumes primitive/width combinations were validated
+/// at construction. A ranged cell keeps its plain width carrier and its declared range
+/// bounds every value a store admits, so it is as usable at the `i64` boundary as that
+/// width alone. Aliases are peeled, but policy words and access wrappers are not.
+/// Returns `false` for other carriers without checking actual values; an in-range
+/// `u64` value still fails this type gate.
 ///
 /// # Panics
 ///
@@ -1470,7 +1473,7 @@ pub fn is_integer_index_scalar(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
         Type::Primitive(Primitive::Numerus) => true,
         // `u64` and `inf` do not fit the `i64` index boundary.
-        Type::SizedNumeric(Primitive::Numerus, width) => {
+        Type::SizedNumeric(Primitive::Numerus, width) | Type::RangedInt { width, .. } => {
             *width != NumericWidth::U64 && !width.is_decimal() && !width.is_unbounded()
         }
         Type::Alias(_, inner) => is_integer_index_scalar(types, *inner),

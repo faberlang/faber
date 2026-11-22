@@ -381,6 +381,13 @@ impl TypeChecker<'_> {
         // A fact the flow holds beats the binding's own name: that only
         // restates the value, and would displace a literal ceiling a
         // consumer compares against an extent.
+        // A ranged cell's declared interval is absolute and exact, and it is
+        // combined in by `range_of_expr`. Its own binding key is the weakest
+        // upper relation, so adding it here would crowd out that literal
+        // ceiling and hide a proof against an extent.
+        if self.ranged_cell_bounds(binding.ty).is_some() {
+            return fact;
+        }
         let own = Endpoint::new(BoundKey::Binding(def_id), false);
         IntRange {
             lo: fact.lo.or_else(|| Some(own.clone())),
@@ -422,7 +429,13 @@ impl TypeChecker<'_> {
         let HirExpressionKind::Path(def_id) = &expr.kind else {
             return None;
         };
-        let ty = self.resolve_inferred_type(self.lookup_binding(*def_id)?.ty);
+        self.ranged_cell_bounds(self.lookup_binding(*def_id)?.ty)
+    }
+
+    /// The declared inclusive interval of a ranged integer cell, peeling an
+    /// alias or access marker. Other carriers have no declared cell range.
+    fn ranged_cell_bounds(&self, ty: TypeId) -> Option<(i128, i128)> {
+        let ty = self.resolve_inferred_type(ty);
         let ty = self.types.peel_access_marker(ty).1;
         match self.types.get(ty) {
             Type::RangedInt { lo, hi, .. } => Some((*lo, *hi)),

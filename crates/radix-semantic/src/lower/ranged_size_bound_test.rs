@@ -162,3 +162,30 @@ fn alias_body_size_end_is_still_refused() {
         fixture.diagnostics
     );
 }
+
+#[test]
+fn a_ranged_cell_indexes_a_tensor_coordinate_slot() {
+    let fixture = analyze_en(
+        "fn fetch(trapping<i32, 0 ‥ 4> row, tensor<f32, [4, 16]> table) → f32 {\n    return table[[row, 1]]\n}\n\nmain {\n    print 0\n}\n",
+    );
+    assert!(
+        fixture.is_ok(),
+        "a ranged cell is an integer coordinate slot: {:?}",
+        fixture.diagnostics
+    );
+}
+
+#[test]
+fn a_non_integer_coordinate_slot_stays_refused() {
+    let fixture = analyze_en(
+        "fn fetch(string row, tensor<f32, [4, 16]> table) → f32 {\n    return table[[row, 1]]\n}\n\nmain {\n    print 0\n}\n",
+    );
+    assert!(
+        fixture
+            .diagnostics
+            .iter()
+            .any(|diag| diag.issue() == Some("tensor_bracket_slot_integer_or_range")),
+        "a non-integer coordinate must stay refused: {:?}",
+        fixture.diagnostics
+    );
+}
