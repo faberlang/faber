@@ -2,6 +2,7 @@
 locale = "en"
 term = "mut-tensor-kernel-output"
 kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "annotation", "annotation_sugar", "kernel_decl", "generic_params", "size_param_list", "size_param", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "shape_suffix", "figura", "figura_list", "varia_decl", "fixum_decl", "itera_stmt", "itera_clause", "itera_binding", "apud_clause", "filum_clause", "expression", "assignment", "place", "range_expr", "range_tail", "call_expr", "call_suffix", "argument_list", "argument", "call_marker", "member_suffix", "array_literal", "typed_constructor", "reducta_expr", "reducta_op", "reducta_body", "additive_expr", "multiplicative_expr", "literal", "redde_stmt", "nota_stmt", "incipit_stmt"]
 category = "kernel"
 canonical = false
 summary = "a kernel writes its result back to the caller through a mut tensor output parameter, which the TypeScript emitter emits rather than refuses."

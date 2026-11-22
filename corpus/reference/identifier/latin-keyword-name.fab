@@ -2,6 +2,7 @@
 locale = "en"
 grammar = ["incipit_stmt", "sit_decl", "nota_stmt"]
 term = "latin-keyword-identifier"
+kind = "concept"
 category = "identifier"
 summary = "A Latin keyword spelling remains an ordinary identifier outside keyword position."
 
