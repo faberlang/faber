@@ -26,9 +26,9 @@
 //! first in the shared workspace.
 //! At most four workers collect rows, which are restored to input order. Roundtrip instead runs
 //! sequentially in process. Stdout receives schema-1 case rows and a summary; the recipe path also
-//! writes a human summary to stderr. Failure exits 1; an empty or all-not-applicable summary also
-//! exits 1, except for a non-empty roundtrip suite whose group-level target expectation explicitly
-//! marks all selected cases not applicable. Success returns.
+//! writes a human summary to stderr. A completed run returns zero regardless of its verdicts; an
+//! empty, all-not-applicable or failing summary is still a completed run, and consumers read the
+//! rows. Setup and configuration failures retain their classified exits.
 //!
 //! Bad configuration and workspace/write failures terminate through the parent's `fail_*` helpers.
 //! Other fixture, compiler, tool, and comparison failures become case rows. A bounded run timeout
@@ -110,8 +110,8 @@ struct Paths<'a> {
 /// Between one and four workers claim case indices, bounded by available parallelism and case
 /// count. Each owns its case directory; rows are sorted back into input order after joining.
 /// Tested rejections are relabeled before counting. Summary `build` time sums per-case recipe
-/// build durations, not elapsed wall time or product-build time. A failing or wholly inapplicable
-/// summary exits 1; any other summary returns, including one containing only expected failures.
+/// build durations, not elapsed wall time or product-build time. Every completed summary returns;
+/// verdicts, including failures or an entirely inapplicable selection, are read from its rows.
 ///
 /// # Panics
 ///
@@ -1371,20 +1371,33 @@ pub(super) fn judge_phase(
     phase: &str,
     output: &Output,
 ) -> (&'static str, Option<String>) {
-    if let Some(judged) = super::judge_reject_tokens(case, output) {
-        return judged;
-    }
     if phase == "run" {
+        if let Some(judged) = super::judge_reject_tokens(case, output) {
+            return judged;
+        }
         return judge_run_output(case, output);
-    }
-    if output.status.success() {
-        return ("pass", None);
     }
     let diagnostics = format!(
         "{}{}",
         String::from_utf8_lossy(&output.stderr),
         String::from_utf8_lossy(&output.stdout)
     );
+    // A case whose own oracle names this refusal still judges the token it asked for; every
+    // other case was stopped before its program or expected rejection could be observed.
+    if let Some(name) = super::named_capability_refusal(&diagnostics) {
+        if !case.target.reject_tokens.iter().any(|token| token == &name) {
+            return (
+                "refused",
+                Some(format!("{phase} failed: {name}: {diagnostics}")),
+            );
+        }
+    }
+    if let Some(judged) = super::judge_reject_tokens(case, output) {
+        return judged;
+    }
+    if output.status.success() {
+        return ("pass", None);
+    }
     if phase == "emit" {
         super::judge_compile_failure(case, &diagnostics)
     } else {

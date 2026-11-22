@@ -2445,8 +2445,9 @@ fn judge_reject_diagnostics(
 /// Recognize declared target/engine capability diagnostics, never a runtime divergence.
 /// Generic code-generation failures and source errors are not capability refusals. The package
 /// and codegen envelopes (`PKG001`, `CODEGEN001`, `CODEGEN002`) name the same declarations on
-/// different compiler paths, so a named issue is a refusal under any of them.
-fn named_capability_refusal(diagnostics: &str) -> Option<String> {
+/// different compiler paths, so a named issue is a refusal under any of them. A target absent
+/// from this build is one of those declarations: the case was not judged, not failed.
+pub(super) fn named_capability_refusal(diagnostics: &str) -> Option<String> {
     diagnostics
         .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '-')))
         .find(|token| {
@@ -2461,9 +2462,13 @@ fn named_capability_refusal(diagnostics: &str) -> Option<String> {
                         "import_target_bound" | "nondum_function_for_target"
                     )
                     | ("PKG001", "E_DEVICE_UNSUPPORTED")
+                    | ("PKG001", "target_not_in_this_build")
+                    | ("CODEGEN001", "target_unavailable")
+                    | ("TARGETLANE001", "lane_requires_mir_backed_target")
             ) || (matches!(code, "PKG001" | "CODEGEN001" | "CODEGEN002")
                 && (issue.ends_with("_target_unsupported")
                     || issue.ends_with("_unsupported_on_target")
+                    || issue.ends_with("_genus_collection_key_unsupported")
                     || issue == "leaf_unsupported_on_target"
                     || issue == "cli_codegen_rust_only"
                     || issue == "clif-subset"

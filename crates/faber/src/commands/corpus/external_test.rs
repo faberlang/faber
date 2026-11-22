@@ -279,6 +279,46 @@ fn emit_and_build_modes_do_not_claim_to_judge_runtime_output() {
 }
 
 #[test]
+fn build_phase_judges_a_named_target_refusal_as_refused() {
+    let diagnostics =
+        "error[PKG001:target_not_in_this_build]: target `ts` is not compiled into this faber build";
+    assert_eq!(
+        super::judge_phase(
+            &case(Outcome::Pass, None),
+            "build",
+            &run_output(1, "", diagnostics)
+        ),
+        (
+            "refused",
+            Some(format!(
+                "build failed: PKG001:target_not_in_this_build: {diagnostics}"
+            ))
+        )
+    );
+    assert_eq!(
+        super::judge_phase(
+            &case(Outcome::Pass, None),
+            "build",
+            &run_output(1, "", "plain tool failure")
+        ),
+        ("fail", Some("build failed: plain tool failure".to_owned()))
+    );
+    let mut rejects = case(Outcome::Rejects, None);
+    rejects.target.rejects = true;
+    rejects.target.reject_tokens = vec!["SEM011:tensor_scalar_index_rank".to_owned()];
+    assert_eq!(
+        super::judge_phase(&rejects, "build", &run_output(1, "", diagnostics)),
+        (
+            "refused",
+            Some(format!(
+                "build failed: PKG001:target_not_in_this_build: {diagnostics}"
+            ))
+        ),
+        "a target absent from the build stopped the case before its expected rejection"
+    );
+}
+
+#[test]
 fn stale_build_pin_reports_the_run_phase_outcome() {
     let mut case = case(Outcome::Pass, None);
     assert_eq!(
@@ -477,6 +517,10 @@ fn api_emit_failure_judges_a_rejects_row_on_diagnostic_identity() {
         ("SEM017", "import_target_bound"),
         ("SEM017", "nondum_function_for_target"),
         ("PKG001", "E_DEVICE_UNSUPPORTED"),
+        ("PKG001", "target_not_in_this_build"),
+        ("CODEGEN001", "target_unavailable"),
+        ("TARGETLANE001", "lane_requires_mir_backed_target"),
+        ("CODEGEN001", "ts_genus_collection_key_unsupported"),
         ("PKG001", "leaf_unsupported_on_target"),
         ("PKG001", "clif-subset"),
         ("CODEGEN001", "clif-subset"),
