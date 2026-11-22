@@ -52,27 +52,58 @@ Agreement is stated per horizon, never as bit identity:
 - Geometry and scales: f64 columns, bit-exact against the trace.
 - Initial state: relative RMS ~1e-7 (f32 storage noise in the trace's SI
   profile columns).
-- Per-step dt: at f32 rounding level (1e-8..3e-7 relative) while the two
-  computes share the event phase; `clip_remaining_f32` narrows the
-  remaining time to f32 and can land one f32 ulp short of a diagnostic or
-  snapshot event, then catch up with a femtosecond step — the f64 baseline
-  clips exactly onto the event. Those catch-up rows are clip semantics, not
-  solver disagreement; after each event the two computes carry a phase
-  difference of order one dt.
-- Diagnostics at equal event times: relative deviations start at ~1e-6 and
-  grow through the starting-shock transient; individual excursions occur
-  where an observable passes near zero (thrust during shock passage).
-- End state at equal step count: chaotic amplification of the f32-vs-f64
-  seed dominates — relative RMS on the profiles grows from ~1e-4..5e-3 at
-  100 steps to ~1e-3..2e-2 at 1000 steps, with terminal observables at
-  ~1e-3..3e-2. The growth is smooth across the diagnostic sequence (no
-  discontinuous jumps), which is the evidence that the port is faithful
-  and the divergence is precision seeding, not a formula defect.
+- Per-step dt against the independently evolved f64 baseline: on the regenerated
+  128-cell, 1000-step trace, the relative-error median/p90/worst are
+  `1.960e-7 / 5.965e-7 / 5.208e-4` on CPU and
+  `1.686e-7 / 7.144e-7 / 8.355e-4` on Metal. The larger tail reflects CFL
+  choices after the f32 and f64 states diverge; it is not the event-clip
+  conversion error. Every clip uses an f32 device dt, so the state update can
+  undershoot an arbitrary f64 event remainder by at most one f32 ulp. After
+  an unretried clipped step, only the accepted f64 clock is snapped to the
+  exact event target; the time-history trace records that clock independently
+  from its f32 dt. This clock-only correction is preferable to rounding the
+  device dt upward (which could advance the state past the event) or requiring
+  f64 device arithmetic (unsupported on Metal). It preserves exact diagnostic
+  and snapshot clocks without a femtosecond catch-up step; the bounded
+  one-ulp state/clock discrepancy is included in the f32 tolerance. The f64
+  baseline clips both its state update and clock exactly to the event.
+- Diagnostics at equal event times: 19 rows (including the initial row)
+  compare at exactly matching event clocks. The worst relative deviation is
+  3.057e-2 on CPU and 4.529e-2 on Metal; the largest individual excursions
+  occur when thrust passes near zero during shock passage.
+- End state at equal step count: on this 1000-step segment, profile relative
+  RMS stays below `3.1e-6` for every reported field on both devices; terminal
+  residual, mass-flow and thrust deviations stay below `4e-6`. The f32-vs-f64
+  precision and device arithmetic differences still preclude bit identity.
 
-`bench_nozzle.py agreement-smoke` additionally reproduces the suite smoke's
-quantized oracle rows from the baseline: every row matches byte-for-byte
-except quantities sitting on a rounding boundary, which match within one
-quantized unit.
+The historical traced segment had 17 femtosecond catch-up rows in 1000 steps
+and a 1.56% end-clock phase difference; the unbatched Metal path was reported
+at about 16 ms per step. After clock snapping, the regenerated smoke oracle
+still matches 13 of 14 rows byte-for-byte, with the remaining row within one
+quantized unit. The medium traces contain 0 catch-up rows and all 18
+noninitial diagnostic event clocks occur exactly in the accepted-time
+history; the segment-end clock is `1.8e-3 s`, exactly equal to the f64
+baseline's event time. The historical Metal timing and fresh-process wall
+receipts below are not a paired kernel-timing comparison: current wall time
+includes package startup and compilation.
+
+| Device | Run | Wall time / accepted step | Relative dt error (median / p90 / worst) | Equal-event diagnostic rows / worst relative deviation |
+|---|---:|---:|---:|---:|
+| CPU (`--threads 2`) | 1000 steps, 128 cells | 6.28 s / 6.28 ms | 1.960e-7 / 5.965e-7 / 5.208e-4 | 19 / 3.057e-2 |
+| Metal | 1000 steps, 128 cells | 5.31 s / 5.31 ms | 1.686e-7 / 7.144e-7 / 8.355e-4 | 19 / 4.529e-2 |
+
+These are one fresh-process wall-time receipts (`faber 1.19.1` on an Apple
+M5 Max); the per-step number is wall time divided by 1000, not isolated kernel
+time. The timing includes CLI/package startup and compilation, so it is a
+receipt for this run, not a cross-branch speedup claim. The agreement check
+also reports geometry bit-exact, endpoint profile RMS below `3.1e-6`, and
+terminal observable deviations below `4e-6` for both devices.
+
+`bench_nozzle.py agreement-trace` checks all accepted-step dt rows, requires
+zero femtosecond catch-ups, verifies each recorded diagnostic/snapshot event
+clock occurs in the accepted-time history, and compares diagnostics at equal
+event times. The state update still has the explicitly bounded one-ulp f32
+clip undershoot described above; the clock itself is not phase-shifted.
 
 ## Harness
 

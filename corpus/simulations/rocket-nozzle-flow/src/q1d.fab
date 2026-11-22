@@ -171,7 +171,7 @@ fn run_case(
     emit_trace_header(input_case, normalized, cells)
     emit_run_summary(result, start_time, start_rejected_attempts, normalized)
     emit_convergence(result, normalized)
-    emit_time_history(result, start_time, start_accepted_steps, normalized, input_case.numerics.cfl)
+    emit_time_history(result, start_accepted_steps, normalized, input_case.numerics.cfl)
     emit_diagnostics(result, normalized)
     emit_terminal_measure(result, normalized)
     emit_snapshot_budgets(result, normalized, input_case)
@@ -276,17 +276,15 @@ fn emit_convergence(device_step.CaseBatchResult result, q1d_case.NormalizedCase 
 
 fn emit_time_history(
         device_step.CaseBatchResult result,
-    f64 start_time,
     int start_accepted_steps,
     q1d_case.NormalizedCase normalized,
     float cfl
 ) → void {
     print "time_history,accepted_step,time_s,time_over_t0,dt_s,dt_over_t0,cfl,retries"
-    mut f64 clock ← start_time
     for range 0 ‥ result.accepted_dt.length() let step {
         let f32 dt32 ← result.accepted_dt[step]
         let f64 dt ← dt32 ↦ f64
-        clock ← clock + dt
+        let f64 clock ← result.accepted_times[step]
         print "time_history,§,§,§,§,§,§,§"(
             start_accepted_steps + step + 1,
             clock * normalized.scales.time_s,
@@ -358,20 +356,22 @@ fn emit_snapshot_budgets(
     for range 0 ‥ snapshot_count - 1 let interval {
         let f64 interval_start ← result.snapshot_times[interval]
         let f64 interval_end ← result.snapshot_times[interval + 1]
-        mut f64 interval_clock ← interval_start
         mut list<f32> interval_dt ← empty
         mut list<f32> interval_diagnostics ← empty
-        while step_cursor ≺ result.accepted_dt.length() and interval_clock ≺ interval_end {
+        while step_cursor ≺ result.accepted_dt.length()
+            and result.accepted_times[step_cursor] ≤ interval_end {
             let f32 accepted_dt ← result.accepted_dt[step_cursor]
             interval_dt.append(accepted_dt)
             let int diagnostic_offset ← step_cursor * 14
             for range 0 ‥ 14 let slot {
                 interval_diagnostics.append(result.boundary_diagnostics[diagnostic_offset + slot])
             }
-            interval_clock ← interval_clock + (accepted_dt ↦ f64)
             step_cursor ← step_cursor + 1
         }
-        if interval_dt.length() ≡ 0 or interval_clock ≢ interval_end {
+        if interval_dt.length() ≡ 0 {
+            throw "q1d.snapshot_interval_step_partition_mismatch"
+        }
+        if result.accepted_times[step_cursor - 1] ≢ interval_end {
             throw "q1d.snapshot_interval_step_partition_mismatch"
         }
         let f64 scaled_start_s ← interval_start * normalized.scales.time_s

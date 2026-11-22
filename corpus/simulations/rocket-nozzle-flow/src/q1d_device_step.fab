@@ -81,6 +81,9 @@ class CaseBatchResult {
     mut f64 mass_flow_relative_change
     mut f64 thrust_relative_change
     mut list<f32> accepted_dt
+    # Accepted host-clock values include exact event snaps; they are not
+    # reconstructible by summing the f32 device timesteps.
+    mut list<f64> accepted_times
     mut list<int> retry_counts
     mut list<f32> boundary_diagnostics
     mut list<f64> diagnostic_times
@@ -108,7 +111,7 @@ fn fresh_case_run_seed() → CaseRunSeed {
 }
 
 fn empty_case_batch_result() → CaseBatchResult {
-    return CaseBatchResult { complete = false, termination = "running", classification = "not_converged", issue = "", accepted_steps = 0, rejected_attempts = 0, segment_accepted_steps = 0, reached_time = 0.0, residual_initial = 0.0, residual_final = 0.0, residual_ratio = 0.0, residual_ratio_status = "not_assessed", terminal_residual = 0.0, terminal_mass_flow = 0.0, terminal_thrust = 0.0, steady_assessed = false, steady_passed = false, steady_window_start = 0.0, steady_window_end = 0.0, mass_flow_relative_change = 0.0, thrust_relative_change = 0.0, accepted_dt = empty, retry_counts = empty, boundary_diagnostics = empty, diagnostic_times = empty, diagnostic_residuals = empty, diagnostic_mass_flow = empty, diagnostic_thrust = empty, snapshot_times = empty, snapshot_density = empty, snapshot_momentum_x = empty, snapshot_total_energy = empty, seed = fresh_case_run_seed() }
+    return CaseBatchResult { complete = false, termination = "running", classification = "not_converged", issue = "", accepted_steps = 0, rejected_attempts = 0, segment_accepted_steps = 0, reached_time = 0.0, residual_initial = 0.0, residual_final = 0.0, residual_ratio = 0.0, residual_ratio_status = "not_assessed", terminal_residual = 0.0, terminal_mass_flow = 0.0, terminal_thrust = 0.0, steady_assessed = false, steady_passed = false, steady_window_start = 0.0, steady_window_end = 0.0, mass_flow_relative_change = 0.0, thrust_relative_change = 0.0, accepted_dt = empty, accepted_times = empty, retry_counts = empty, boundary_diagnostics = empty, diagnostic_times = empty, diagnostic_residuals = empty, diagnostic_mass_flow = empty, diagnostic_thrust = empty, snapshot_times = empty, snapshot_density = empty, snapshot_momentum_x = empty, snapshot_total_energy = empty, seed = fresh_case_run_seed() }
 }
 
 fn batch_result(bool complete, int accepted_steps, f32 requested_dt, f32 last_trial_dt, int last_retries, list<f32> accepted_dt, list<int> retry_counts, list<f32> boundary_diagnostics, string issue) → StepBatchResult {
@@ -866,8 +869,11 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                     q1d_step.copy_component(stride_backup_momentum, mut momentum_x)
                     q1d_step.copy_component(stride_backup_energy, mut total_energy)
                 }
+                mut f64 accepted_clock ← time
                 for range 0 ‥ replay_steps let i {
+                    accepted_clock ← accepted_clock + (logged_dt[i] ↦ f64)
                     result.accepted_dt.append(logged_dt[i])
+                    result.accepted_times.append(accepted_clock)
                     result.retry_counts.append(0)
                     for range 0 ‥ 14 let slot {
                         result.boundary_diagnostics.append(logged_flux[i * 14 + slot])
@@ -1093,8 +1099,9 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                                             }
                                             elif decision.action ≡ "accept" {
                                                 let f64 next_time ← time + (decision.dt ↦ f64)
-                                                # The clipped f32 step may undershoot the f64 event by one ulp.
-                                                # Snap only when this candidate was accepted without a retry.
+                                                # The device state update must use f32; an arbitrary f64 event remainder
+                                                # may not be representable. Snap only the host clock, and only after an
+                                                # unretried clip, so the next step does not become a catch-up microstep.
                                                 mut f64 accepted_time ← next_time
                                                 if event_clipped and decision.dt ≡ clipped_event_dt {
                                                     accepted_time ← clipped_event_time
@@ -1117,6 +1124,7 @@ fn advance_case_batch<size N, size F>(mut tensor<f32, [N]> density, mut tensor<f
                                                     q1d_step.copy_component(candidate_momentum, mut momentum_x)
                                                     q1d_step.copy_component(candidate_energy, mut total_energy)
                                                     result.accepted_dt.append(decision.dt)
+                                                    result.accepted_times.append(accepted_time)
                                                     result.retry_counts.append(decision.retries)
                                                     for range 0 ‥ 14 let slot {
                                                         result.boundary_diagnostics.append(diagnostics[[slot]])

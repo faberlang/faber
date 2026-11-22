@@ -249,26 +249,55 @@ def mode_agreement_trace(trace_path: Path, steps: int, cells: int) -> None:
             abs(host_volume - float(norm.source_geometry.cell_volume[cell])) / host_volume,
         )
 
-    # per-step dt history (f32 there, f64 here). Faber's event clip narrows
-    # the remaining time to f32 and can land an f32 ulp short of the event,
-    # then catch up with a femtosecond step; the f64 baseline clips exactly.
-    # Those catch-up rows are phase noise, not solver disagreement, and are
-    # reported separately from the non-clip steps.
+    # per-step dt history (f32 there, f64 here). Device states still consume a
+    # narrowed f32 event clip, but the accepted host clock is snapped to the
+    # exact event target. That can leave a sub-ulp state/clock difference; it
+    # must not create a femtosecond follow-up step or a missed event clock.
     history = trace["time_history"][1:]
     if len(history) != steps:
         raise SystemExit(f"time_history rows {len(history)} != steps {steps}")
     dt_faber = np.array([float(l.split(",")[4]) for l in history])
     dt_base = np.array([float(d) for d in result.accepted_dt]) * time_scale
-    catch_up = dt_faber < 1e-12
+    tiny_steps = dt_faber < 1e-12
+    if tiny_steps.any():
+        raise SystemExit(
+            f"femtosecond event catch-up steps remain: {int(tiny_steps.sum())}"
+        )
     rel_dt = np.abs(dt_faber - dt_base) / dt_faber
-    ordinary = rel_dt[~catch_up]
     clock_faber = float(history[-1].split(",")[2])
     clock_base = result.reached_time * time_scale
 
-    # diagnostic rows are recorded at the same event times in both computes,
-    # so they compare trajectories at equal sim time (step-count comparisons
-    # carry clip-phase differences of order one dt).
+    history_clocks = {float(line.split(",")[3]) for line in history}
+    event_clocks = {
+        float(line.split(",")[2])
+        for line in trace["diagnostic"]
+        if not line.startswith("diagnostic,time_s")
+    }
+    event_clocks.update(
+        float(line.split(",")[3])
+        for line in trace.get("snapshot", [])
+        if not line.startswith("snapshot,index,time_s")
+    )
+    missed_event_clocks = sorted(t for t in event_clocks if t > 0.0 and t not in history_clocks)
+    if missed_event_clocks:
+        raise SystemExit(
+            f"event clocks absent from accepted history: {missed_event_clocks[:5]}"
+        )
+
+    # Compare diagnostics at their event times; the baseline also clips in f64.
+    # Step-count comparisons remain sensitive to f32-versus-f64 state evolution.
     diag_lines = [l for l in trace["diagnostic"] if not l.startswith("diagnostic,time_s")]
+    if len(diag_lines) != len(result.diagnostic_times):
+        raise SystemExit(
+            f"equal-event diagnostic counts {len(diag_lines)} != {len(result.diagnostic_times)}"
+        )
+    for line, baseline_time in zip(diag_lines, result.diagnostic_times):
+        faber_time = float(line.split(",")[2])
+        if faber_time != baseline_time:
+            raise SystemExit(
+                f"diagnostic event clock differs from f64 baseline: "
+                f"Faber {faber_time:.17g}, baseline {baseline_time:.17g}"
+            )
     worst_diag = 0.0
     compared_diagnostics = 0
     for line in diag_lines:
@@ -289,6 +318,11 @@ def mode_agreement_trace(trace_path: Path, steps: int, cells: int) -> None:
             abs(residual_t - residual_b) / residual_t,
             abs(mdot_t - mdot_b) / mdot_t if mdot_t != 0.0 else 0.0,
             abs(thrust_t - thrust_b) / thrust_t if thrust_t != 0.0 else 0.0,
+        )
+
+    if compared_diagnostics != len(diag_lines):
+        raise SystemExit(
+            f"equal-event diagnostic matches {compared_diagnostics} != {len(diag_lines)}"
         )
 
     # endpoint profiles (SI): per-field error norms relative to the field's
@@ -350,13 +384,17 @@ def mode_agreement_trace(trace_path: Path, steps: int, cells: int) -> None:
     print(f"trace: {trace_path}  steps={steps} cells={cells}")
     print(f"geometry host f64: worst relative {worst_geometry:.3e}")
     print(
-        f"per-step dt (non-catch-up steps, n={len(ordinary)}): median {np.median(ordinary):.3e} "
-        f"p90 {np.percentile(ordinary, 90):.3e} worst {ordinary.max():.3e}"
+        f"per-step dt (all accepted steps, n={len(rel_dt)}): median {np.median(rel_dt):.3e} "
+        f"p90 {np.percentile(rel_dt, 90):.3e} worst {rel_dt.max():.3e}"
     )
-    print(f"femtosecond event catch-up steps in trace: {int(catch_up.sum())}")
+    print(f"femtosecond event catch-up steps in trace: {int(tiny_steps.sum())}")
+    print(
+        f"event clocks in accepted history: {len(event_clocks)}; "
+        f"missed {len(missed_event_clocks)}; diagnostic clocks exact vs f64 baseline"
+    )
     print(
         f"clock at segment end: faber {clock_faber:.9e} baseline {clock_base:.9e} "
-        f"rel {abs(clock_faber-clock_base)/clock_faber:.3e} (clip phase)"
+        f"rel {abs(clock_faber-clock_base)/clock_faber:.3e} (f32 state-step rounding)"
     )
     print(
         f"diagnostics at equal event times (n={compared_diagnostics}): worst relative {worst_diag:.3e}"

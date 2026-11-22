@@ -290,7 +290,12 @@ fn interval_budget(list<f32> accepted_dt_over_t0, list<f32> boundary_diagnostics
     let f64 integrated_dt_seconds ← compensated_value(accepted_duration_sum)
     let f64 duration_scale ← interval_start_s.abs() + interval_end_s.abs() + integrated_dt_seconds.abs()
     let f64 accepted_step_count ← accepted_dt_over_t0.length() ↦ f64
-    let f64 duration_tolerance ← 4.0 * 2.220446049250313e-16 * (accepted_step_count + 1.0) * duration_scale
+    # Summed f32 device steps can be shorter than the exact event-clock
+    # interval by at most one f32 ulp per clipped remainder. Keep the dt used
+    # by the RK state/budget calculations, but allow that bounded clock-only
+    # snap in addition to f64 summation error.
+    let f64 duration_tolerance ← 1.1920928955078125e-7 * duration
+        + 4.0 * 2.220446049250313e-16 * (accepted_step_count + 1.0) * duration_scale
     if not positive_finite(duration) or not finite_f64(integrated_dt_seconds) or not finite_f64(duration_tolerance) or (duration - integrated_dt_seconds).abs() ≻ duration_tolerance then return invalid_budget_interval("q1d_report.accepted_dt_clock_mismatch", interval_start_s, interval_end_s)
     let f64 mass_floor ← 1e-12 * mdot_choked_kg_s * duration
     let f64 energy_floor ← 1e-12 * mdot_choked_kg_s * cp_T0_J_kg * duration
