@@ -198,6 +198,8 @@ numerus = "numerus"
 modulus = "modulus_t"
 saturatus = "saturatus"
 exactus = "exactus"
+# Float value class for `is` (`x is finite` / `x not is finite`); not a type.
+finitus = "finitus"
 fractus = "fractus"
 bivalens = "bivalens"
 # Null type (D23.2). The value literal is `nulla`, so `nihil` names only the
@@ -2959,6 +2961,10 @@ help = "iniectionem ut sententiam propriam scribe; '⇜' rem tradit nec quicquam
 [diagnostics.SEM011]
 message = "invalid operand types"
 help = "use compatible operand types"
+
+[diagnostics.SEM011.issues.est_finite_requires_float]
+message = "`est finitus` operandus fractus requirit, inventus `{type}`"
+help = "proba scalarem fractum per `x est finitus` aut `x non est finitus`"
 
 [diagnostics.SEM011.issues.glyph_rounding_tensor_unsupported]
 message = "signa rotundandi nondum ad valores tensoris pertinent"

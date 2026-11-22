@@ -1447,6 +1447,19 @@ fn register_locale_pack_type_spellings(
         interner.intern(canonical);
     }
     for binding in pack.types.values() {
+        if matches!(binding.kind, TypeBindingKind::ValueClass) {
+            // The lexer interns a reader type spelling under its Latin
+            // identity, so record the registry key as well as the surface.
+            let name = interner.intern(&binding.key);
+            resolver.record_value_class_surface(name);
+            for spelling in std::iter::once(binding.canonical.as_str())
+                .chain(binding.aliases.iter().map(String::as_str))
+            {
+                let name = interner.intern(spelling);
+                resolver.record_value_class_surface(name);
+            }
+            continue;
+        }
         // Frame and edge-policy names resolve in type position through the
         // parser/lowerer. They stay ordinary value identifiers: a user
         // `fn send` or `fn wrap` must not collide with a type alias.
@@ -1482,7 +1495,8 @@ fn register_locale_pack_type_spellings(
                 | TypeBindingKind::Erratum
                 | TypeBindingKind::Trapped
                 | TypeBindingKind::Frame(_)
-                | TypeBindingKind::TensorEdgePolicy(_) => None,
+                | TypeBindingKind::TensorEdgePolicy(_)
+                | TypeBindingKind::ValueClass => None,
             };
             let symbol = scope::Symbol {
                 def_id: resolver.fresh_builtin_def_id(),

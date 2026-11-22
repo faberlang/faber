@@ -2282,6 +2282,13 @@ pub enum HirExpressionKind {
 
         /// Resolved target type whose Valor variant is being checked.
         ty: TypeId,
+
+        /// `Some` for the float value-class target `finite` (la `finitus`),
+        /// which is not a type: it carries the lowercased `abs` method symbol,
+        /// and typecheck rewrites the test to `x.abs() ≺ ∞`. `ty` is then the
+        /// error type and carries no meaning.
+        #[serde(default)]
+        finite_abs: Option<Symbol>,
     },
 
     /// Copy-into: `target ⇇ value` (U+21C7).

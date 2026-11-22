@@ -1108,6 +1108,7 @@ fn latin_type_surface(kind: TypeBindingKind) -> &'static str {
         // stays `erratum` under the en surface `error`.
         TypeBindingKind::Trapped => "trapped",
         TypeBindingKind::Frame(kind) => kind.latin(),
+        TypeBindingKind::ValueClass => "finitus",
     }
 }
 
@@ -1321,6 +1322,9 @@ pub enum TypeBindingKind {
     /// `meus`/`tuus` directional views). The view rows also spell the sermo
     /// view methods `s.meus<T>()` / `s.tuus<T>()`.
     Frame(FrameTypeKind),
+    /// Float value class tested by `is` (en `finite`, la `finitus`). The row
+    /// names the class, never a type: it is legal only as an `est` target.
+    ValueClass,
 }
 
 /// The four conversation-family type identities behind
@@ -1870,6 +1874,7 @@ fn insert_latin_extra_types(types: &mut BTreeMap<String, TypeBinding>) {
         ("scrinium", TypeBindingKind::Frame(FrameTypeKind::Scrinium)),
         ("meus", TypeBindingKind::Frame(FrameTypeKind::Meus)),
         ("tuus", TypeBindingKind::Frame(FrameTypeKind::Tuus)),
+        ("finitus", TypeBindingKind::ValueClass),
     ] {
         types.insert(
             key.to_owned(),
@@ -3398,6 +3403,7 @@ fn type_binding_kind_for_key(key: &str) -> Option<TypeBindingKind> {
         "scrinium" => return Some(TypeBindingKind::Frame(FrameTypeKind::Scrinium)),
         "meus" => return Some(TypeBindingKind::Frame(FrameTypeKind::Meus)),
         "tuus" => return Some(TypeBindingKind::Frame(FrameTypeKind::Tuus)),
+        "finitus" => return Some(TypeBindingKind::ValueClass),
         _ => {}
     }
     primitive_type_specs()

@@ -1974,6 +1974,9 @@ mod optional_list_literal_test;
 mod union_pattern_test;
 
 #[cfg(test)]
+#[path = "est_finite_test.rs"]
+mod est_finite_test;
+#[cfg(test)]
 #[path = "est_type_target_test.rs"]
 mod est_type_target_test;
 

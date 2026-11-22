@@ -189,6 +189,8 @@ numerus = "số"
 modulus = "môđun_kiểu"
 saturatus = "bão_hòa"
 exactus = "chính_xác"
+# Float value class for `is` (`x is finite` / `x not is finite`); not a type.
+finitus = "hữu_hạn"
 fractus = "thập_phân"
 bivalens = "logic"
 nihil = "hư_không"
@@ -2363,6 +2365,10 @@ help = "thêm phương thức {method} với chữ ký mà {contract} khai báo,
 [diagnostics.SEM011]
 message = "kiểu toán hạng không hợp lệ"
 help = "dùng các kiểu toán hạng tương thích"
+
+[diagnostics.SEM011.issues.est_finite_requires_float]
+message = "phép thử hữu hạn cần toán hạng số thực, nhưng là `{type}`"
+help = "dùng `x is finite` hoặc `x not is finite` cho số thực vô hướng"
 
 [diagnostics.SEM011.issues.ranged_list_length_out_of_range]
 message = "độ dài của danh sách này nằm ngoài phạm vi độ dài danh sách"

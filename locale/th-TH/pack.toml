@@ -189,6 +189,8 @@ numerus = "จํานวน"
 modulus = "ค่ามอดุลัส"
 saturatus = "อิ่มตัว"
 exactus = "แม่นยำ"
+# Float value class for `is` (`x is finite` / `x not is finite`); not a type.
+finitus = "จำกัด"
 fractus = "เศษ"
 bivalens = "ตรรกะ"
 nihil = "ไม่มี"
@@ -2342,6 +2344,10 @@ help = "เพิ่ม method {method} ที่มีลายเซ็นต�
 [diagnostics.SEM011]
 message = "ชนิดตัวถูกดำเนินการไม่ถูกต้อง"
 help = "ใช้ชนิดตัวถูกดำเนินการที่เข้ากันได้"
+
+[diagnostics.SEM011.issues.est_finite_requires_float]
+message = "การทดสอบค่าจำกัดต้องใช้ตัวดำเนินการทศนิยม พบ `{type}`"
+help = "ใช้ `x is finite` หรือ `x not is finite` กับสเกลาร์ทศนิยม"
 
 [diagnostics.SEM011.issues.ranged_list_length_out_of_range]
 message = "ความยาวของรายการนี้อยู่นอกช่วงความยาวรายการ"

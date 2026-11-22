@@ -189,6 +189,8 @@ numerus = "عدد"
 modulus = "نوع_حلقة"
 saturatus = "مشبع"
 exactus = "دقيق"
+# Float value class for `is` (`x is finite` / `x not is finite`); not a type.
+finitus = "منته"
 fractus = "كسر"
 bivalens = "منطقي"
 nihil = "لاشيء"
@@ -2327,6 +2329,10 @@ help = "أضف method {method} بالتوقيع الذي يعلنه {contract}،
 [diagnostics.SEM011]
 message = "أنواع operands غير صالحة"
 help = "استخدم أنواع operands متوافقة"
+
+[diagnostics.SEM011.issues.est_finite_requires_float]
+message = "اختبار القيمة المنتهية يتطلب معاملًا عائمًا، وُجد `{type}`"
+help = "استخدم `x is finite` أو `x not is finite` لقيمة عائمة قياسية"
 
 [diagnostics.SEM011.issues.ranged_list_length_out_of_range]
 message = "طول هذه القائمة خارج نطاق طول القائمة"

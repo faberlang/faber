@@ -696,6 +696,7 @@ impl Emitter<'_> {
                 positive,
                 expr: subject,
                 ty,
+                ..
             } if matches!(
                 self.types.get(*ty),
                 radix_types::Type::Primitive(radix_types::Primitive::Nihil)
@@ -709,6 +710,7 @@ impl Emitter<'_> {
                 positive,
                 expr: subject,
                 ty,
+                ..
             } => self.payload_type_test(*positive, subject, *ty),
             HirExpressionKind::Field(base, name) => self.field_read(base, *name),
             HirExpressionKind::Call(callee, type_args, args, arm) => {

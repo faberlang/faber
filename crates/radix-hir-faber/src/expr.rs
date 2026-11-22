@@ -1361,6 +1361,7 @@ impl super::FaberCodegen<'_> {
                 positive,
                 expr: operand,
                 ty,
+                ..
             } => {
                 // Precedence matches `HirBinOp::Is` (4) — both spell `est`
                 // and bind at the same relational level. Negation is the

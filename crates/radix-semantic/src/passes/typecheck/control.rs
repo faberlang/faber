@@ -879,7 +879,10 @@ impl TypeChecker<'_> {
         if let Some(guard) = self.guard_refinement(cond) {
             return guard;
         }
-        if let HirExpressionKind::TypeCheck { positive, expr, ty } = &cond.kind {
+        if let HirExpressionKind::TypeCheck {
+            positive, expr, ty, ..
+        } = &cond.kind
+        {
             // A type test against the null type is the null-presence probe:
             // `x non est nihil` narrows the taken branch, `x est nihil` the
             // fallthrough. Every other target is a member test.

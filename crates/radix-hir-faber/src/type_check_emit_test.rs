@@ -84,6 +84,7 @@ fn render_element_type_test(use_alias_form: bool) -> String {
             positive: true,
             expr: Box::new(element),
             ty: target_ty,
+            finite_abs: None,
         },
         ty: Some(bool_ty),
         span: Span::default(),

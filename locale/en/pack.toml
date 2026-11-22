@@ -203,6 +203,8 @@ numerus = "int"
 modulus = "wrapping_ty"
 saturatus = "saturating"
 exactus = "trapping"
+# Float value class for `is` (`x is finite` / `x not is finite`); not a type.
+finitus = "finite"
 fractus = "float"
 bivalens = "bool"
 # Null type (D23.2); the null value literal is `null` in [keywords] above.
@@ -3322,6 +3324,10 @@ help = "write the sink as its own statement; '⇜' delivers an item and yields n
 [diagnostics.SEM011]
 message = "invalid operand types"
 help = "use compatible operand types"
+
+[diagnostics.SEM011.issues.est_finite_requires_float]
+message = "`is finite` requires a float operand, found `{type}`"
+help = "test a float scalar with `x is finite` or `x not is finite`"
 
 [diagnostics.SEM011.issues.glyph_rounding_tensor_unsupported]
 message = "the rounding glyphs do not apply to tensor values yet"

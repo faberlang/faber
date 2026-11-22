@@ -1235,6 +1235,9 @@ pub struct Resolver {
     /// excluded from import snapshots: schemas are source-level declarations
     /// of the analyzed unit.
     schemas: FxHashMap<DefId, crate::SchemaDef>,
+    /// Reader-locale pack value-class surfaces (`finite` / `finitus`). These
+    /// name no type: the only legal position is the right side of `est`.
+    value_class_surfaces: FxHashSet<LexSymbol>,
     /// Reader-locale pack `[types]` surfaces registered as builtin `TypeAlias`
     /// defs. These identities are not HIR items, so `NameCatalog` and imported
     /// type-paths miss them unless emit admits this map.
@@ -1336,6 +1339,7 @@ impl Resolver {
             used_namespaces: FxHashSet::default(),
             schemas: FxHashMap::default(),
             locale_pack_type_aliases: FxHashMap::default(),
+            value_class_surfaces: FxHashSet::default(),
             shadowed_builtins: FxHashMap::default(),
             scribe_family_surfaces: FxHashSet::default(),
             tuple_element_labels: FxHashMap::default(),
@@ -5031,6 +5035,17 @@ impl Resolver {
     #[must_use]
     pub fn schema_def(&self, def_id: DefId) -> Option<&crate::SchemaDef> {
         self.schemas.get(&def_id)
+    }
+
+    /// Record one locale-pack value-class surface (`finite`, `finitus`).
+    pub fn record_value_class_surface(&mut self, name: LexSymbol) {
+        self.value_class_surfaces.insert(name);
+    }
+
+    /// Whether a source spelling names a locale-pack value class.
+    #[must_use]
+    pub fn is_value_class_surface(&self, name: LexSymbol) -> bool {
+        self.value_class_surfaces.contains(&name)
     }
 
     /// Record one locale-pack `[types]` surface as a builtin `TypeAlias` def.

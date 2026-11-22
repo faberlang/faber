@@ -203,7 +203,7 @@ pub trait HirExpressionLoweringVisitor {
             HirExpressionKind::ReturnAwait(inner) => self.visit_return_await_expr(inner, expr),
             HirExpressionKind::Throw(value) => self.visit_throw_expr(value, expr),
             HirExpressionKind::Panic(value) => self.visit_panic_expr(value, expr),
-            HirExpressionKind::TypeCheck { positive, expr: inner, ty } => {
+            HirExpressionKind::TypeCheck { positive, expr: inner, ty, .. } => {
                 self.visit_type_check_expr(*positive, *ty, inner, expr)
             }
             other => self.visit_unsupported_expr(other, expr),

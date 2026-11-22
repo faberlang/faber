@@ -189,6 +189,8 @@ numerus = "整數"
 modulus = "模數类型"
 saturatus = "飽和"
 exactus = "精確"
+# Float value class for `is` (`x is finite` / `x not is finite`); not a type.
+finitus = "有限"
 fractus = "小數"
 bivalens = "布林"
 nihil = "無"
@@ -2367,6 +2369,10 @@ help = "新增簽章符合契約宣告的 {method} 方法，或移除 {implet}"
 [diagnostics.SEM011]
 message = "運算元型別無效"
 help = "使用相容的運算元型別"
+
+[diagnostics.SEM011.issues.est_finite_requires_float]
+message = "有限值測試需要浮點運算元，實際為 `{type}`"
+help = "用 `x is finite` 或 `x not is finite` 測試浮點純量"
 
 [diagnostics.SEM011.issues.ranged_list_length_out_of_range]
 message = "該列表的長度超出列表長度範圍"

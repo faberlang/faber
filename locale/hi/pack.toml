@@ -189,6 +189,8 @@ numerus = "संख्या"
 modulus = "मॉड्यूल_टाइप"
 saturatus = "संतृप्त"
 exactus = "सटीक"
+# Float value class for `is` (`x is finite` / `x not is finite`); not a type.
+finitus = "परिमित"
 fractus = "भिन्न"
 bivalens = "तार्किक"
 nihil = "कुछनहीं"
@@ -2342,6 +2344,10 @@ help = "contract द्वारा घोषित signature वाली {meth
 [diagnostics.SEM011]
 message = "ऑपरेंड प्रकार अमान्य हैं"
 help = "संगत ऑपरेंड प्रकारों का उपयोग करें"
+
+[diagnostics.SEM011.issues.est_finite_requires_float]
+message = "परिमित परीक्षण के लिए फ़्लोट ऑपरेंड चाहिए, मिला `{type}`"
+help = "`x is finite` या `x not is finite` से फ़्लोट स्केलर जाँचें"
 
 [diagnostics.SEM011.issues.ranged_list_length_out_of_range]
 message = "इस सूची की लंबाई सूची-लंबाई रेंज से बाहर है"

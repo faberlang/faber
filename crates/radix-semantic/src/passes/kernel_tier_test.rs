@@ -199,3 +199,94 @@ fn the_other_locale_word_is_not_a_tier() {
     let unit = analyze_source_la("@ nucleum relaxed\nfunctio k(f32 x) → f32 { redde x }\n");
     assert!(issues(&unit).contains(&"unknown_nucleum_tier".to_owned()));
 }
+
+/// The IEEE tests `x ≢ x` and `x is finite` survive every kernel tier on every
+/// target. No tier (including relaxed/unsafe) may fold either away: NaN makes
+/// `x ≢ x` true and `x is finite` false, and both are source-visible.
+#[test]
+fn ieee_self_comparison_and_finite_survive_every_tier_and_target() {
+    for target in Target::ALL {
+        for (tier, annotation) in [
+            (KernelTier::Default, ""),
+            (KernelTier::Relaxed, " relaxed"),
+            (KernelTier::Unsafe, " unsafe"),
+        ] {
+            let source = format!(
+                r#"@ kernel{annotation}
+@ public
+fn probe(f64 x) → bool {{ return x ≢ x or x not is finite }}
+main {{ }}
+"#
+            );
+            let mut config = PassConfig::for_target(*target);
+            config.locale_pack = Some(
+                LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+                    .expect("load English locale pack"),
+            );
+            let fixture = analyze_source_with_config(&source, config);
+            assert!(
+                fixture.is_ok(),
+                "{target:?} {tier:?}: {:?}",
+                fixture.diagnostics
+            );
+            assert_eq!(tier_of(&fixture, "probe"), tier);
+            let hir = fixture.hir.as_ref().expect("hir");
+            let probe = hir
+                .items
+                .iter()
+                .find_map(|item| match &item.kind {
+                    radix_hir::HirItemKind::Function(function) if function.is_kernel => {
+                        Some(function.as_ref())
+                    }
+                    _ => None,
+                })
+                .expect("probe");
+            let returned = probe
+                .body
+                .as_ref()
+                .expect("body")
+                .statements
+                .iter()
+                .find_map(|statement| match &statement.kind {
+                    radix_hir::HirStatementKind::Redde(Some(expression)) => Some(expression),
+                    _ => None,
+                })
+                .expect("return");
+            let radix_hir::HirExpressionKind::Binary(
+                radix_hir::HirBinOp::Or,
+                self_comparison,
+                finite,
+            ) = &returned.kind
+            else {
+                panic!(
+                    "{target:?} {tier:?}: unexpected return shape {:?}",
+                    returned.kind
+                );
+            };
+            assert!(
+                matches!(
+                    self_comparison.kind,
+                    radix_hir::HirExpressionKind::Binary(
+                        radix_hir::HirBinOp::StrictNotEq | radix_hir::HirBinOp::NotEq,
+                        ..
+                    )
+                ),
+                "{target:?} {tier:?}: x ≢ x was folded into {:?}",
+                self_comparison.kind
+            );
+            assert!(
+                matches!(
+                    finite.kind,
+                    radix_hir::HirExpressionKind::Unary(
+                        radix_hir::HirUnOp::Not,
+                        ref inner
+                    ) if matches!(
+                        inner.kind,
+                        radix_hir::HirExpressionKind::Binary(radix_hir::HirBinOp::Lt, ..)
+                    )
+                ),
+                "{target:?} {tier:?}: the finite test was folded"
+            );
+        }
+    }
+}

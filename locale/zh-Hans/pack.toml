@@ -189,6 +189,8 @@ numerus = "整数"
 modulus = "模数类型"
 saturatus = "饱和"
 exactus = "精确"
+# Float value class for `is` (`x is finite` / `x not is finite`); not a type.
+finitus = "有限"
 fractus = "小数"
 bivalens = "布尔"
 nihil = "无"
@@ -2375,6 +2377,10 @@ help = "添加签名符合 {contract} 所声明的 {method} method，或移除 {
 [diagnostics.SEM011]
 message = "无效 operand 类型"
 help = "使用兼容的 operand 类型"
+
+[diagnostics.SEM011.issues.est_finite_requires_float]
+message = "有限值测试需要浮点操作数，实际为 `{type}`"
+help = "用 `x is finite` 或 `x not is finite` 测试浮点标量"
 
 [diagnostics.SEM011.issues.ranged_list_length_out_of_range]
 message = "该列表的长度超出列表长度范围"

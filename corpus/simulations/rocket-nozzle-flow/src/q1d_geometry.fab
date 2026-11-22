@@ -71,7 +71,7 @@ fn axial_bounds(list<case_data.ContourNode> nodes) → AxialBounds ⇥ string {
     let f64 x_end ← last_node.x_m ↦ f64
     let f64 span ← x_end - x_start
 
-    if span ≤ 0.0 or not finite_f64(span) {
+    if span ≤ 0.0 or span not is finite {
         throw "Q1DGEOM invalid_axial_bounds"
     }
 
@@ -90,7 +90,7 @@ fn build_faces(list<case_data.ContourNode> nodes, int cells, AxialBounds bounds)
         let f64 radius ← radius_at(nodes, x)
         let f64 area ← PI * radius * radius
 
-        if area ≤ 0.0 or not finite_f64(area) {
+        if area ≤ 0.0 or area not is finite {
             throw "Q1DGEOM invalid_face_area"
         }
 
@@ -115,13 +115,13 @@ fn build_cells(list<case_data.ContourNode> nodes, int cells, list<f64> face_x) �
         let f64 right ← face_x[index + 1]
         let CellIntegral integral ← integrate_cell(nodes, left, right, first_segment)
 
-        if integral.volume ≤ 0.0 or not finite_f64(integral.volume) {
+        if integral.volume ≤ 0.0 or integral.volume not is finite {
             throw "Q1DGEOM nonpositive_cell_volume"
         }
 
         let f64 center ← integral.first_moment / integral.volume
 
-        if not finite_f64(center) or center ≺ left or center ≻ right {
+        if center not is finite or center ≺ left or center ≻ right {
             throw "Q1DGEOM invalid_volume_centroid"
         }
 
@@ -146,7 +146,7 @@ fn validate_nodes(list<case_data.ContourNode> nodes) → void ⇥ string {
         let f64 radius ← node.radius_m ↦ f64
         let f64 slope ← node.dr_dx ↦ f64
 
-        if not finite_f64(x) or not finite_f64(radius) or not finite_f64(slope) {
+        if x not is finite or radius not is finite or slope not is finite {
             throw "Q1DGEOM non_finite_contour_node"
         }
 
@@ -164,12 +164,6 @@ fn validate_nodes(list<case_data.ContourNode> nodes) → void ⇥ string {
     return
 }
 
-fn finite_f64(f64 number) → bool {
-    let u64 bits ← (number ↦ b64) ↦ u64
-    let u64 exponent ← bits ⇒ 52 ∧ 2047 ∷ u64
-    return exponent ≢ 2047 ∷ u64
-}
-
 fn radius_at(list<case_data.ContourNode> nodes, f64 x) → f64 ⇥ string {
     let int segment_count ← nodes.length() - 1
 
@@ -183,7 +177,7 @@ fn radius_at(list<case_data.ContourNode> nodes, f64 x) → f64 ⇥ string {
     let case_data.ContourNode last ← nodes[nodes.length() - 1]
     let f64 radius ← last.radius_m ↦ f64
 
-    if radius ≤ 0.0 or not finite_f64(radius) {
+    if radius ≤ 0.0 or radius not is finite {
         throw "Q1DGEOM nonpositive_interpolated_radius"
     }
 
@@ -214,7 +208,7 @@ fn radius_on_segment(list<case_data.ContourNode> nodes, int segment, f64 x) → 
     let f64 h11 ← t3 - t2
     let f64 radius ← h00 * r0 + h10 * h * m0 + h01 * r1 + h11 * h * m1
 
-    if radius ≤ 0.0 or not finite_f64(radius) {
+    if radius ≤ 0.0 or radius not is finite {
         throw "Q1DGEOM nonpositive_interpolated_radius"
     }
 
@@ -295,7 +289,7 @@ fn area_on_segment(list<case_data.ContourNode> nodes, int segment, f64 x) → f6
     let f64 radius ← radius_on_segment(nodes, segment, x)
     let f64 area ← PI * radius * radius
 
-    if area ≤ 0.0 or not finite_f64(area) {
+    if area ≤ 0.0 or area not is finite {
         throw "Q1DGEOM invalid_area_integrand"
     }
 
