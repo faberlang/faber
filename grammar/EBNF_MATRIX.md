@@ -36,7 +36,7 @@ pages of the documentation site.
 | rust | 593 | 593 | 100% |
 | go | 529 | 593 | 89% |
 | ts | 593 | 593 | 100% |
-| faber | 593 | 593 | 100% |
+| faber | 602 | 602 | 100% |
 
 **Systems lane (MIR → device/IR artifacts)**
 
@@ -49,7 +49,7 @@ pages of the documentation site.
 | wgsl-text | 5 | 598 | 1% |
 | sexp-struct | 557 | 598 | 93% |
 | sexp | 553 | 598 | 92% |
-| interpreter | 520 | 598 | 87% |
+| interpreter | 529 | 607 | 87% |
 
 ## Keywords — application lane
 
@@ -233,6 +233,9 @@ pages of the documentation site.
 | <a id=""></a>`⊥` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`⊻` | ✓ | ✓ | ✓ | ✓ |
 | <a id=""></a>`✓` | ✓ | ✓ | ✓ | ✓ |
+| <a id="saturating-w-0-rows"></a>`saturating<W, 0 ‥ ROWS>` | — | — | — | ✓ |
+| <a id="trapping-w-0-rows"></a>`trapping<W, 0 ‥ ROWS>` | — | — | — | ✓ |
+| <a id="wrapping-w-0-rows"></a>`wrapping<W, 0 ‥ ROWS>` | — | — | — | ✓ |
 
 ## Keywords — systems lane
 
@@ -416,6 +419,9 @@ pages of the documentation site.
 | <a id=""></a>`⊥` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`⊻` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
 | <a id=""></a>`✓` | ✓ | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ | ✓ |
+| <a id="saturating-w-0-rows"></a>`saturating<W, 0 ‥ ROWS>` | — | — | — | — | — | — | — | ✓ |
+| <a id="trapping-w-0-rows"></a>`trapping<W, 0 ‥ ROWS>` | — | — | — | — | — | — | — | ✓ |
+| <a id="wrapping-w-0-rows"></a>`wrapping<W, 0 ‥ ROWS>` | — | — | — | — | — | — | — | ✓ |
 
 ## Types, intrinsics & meta
 
