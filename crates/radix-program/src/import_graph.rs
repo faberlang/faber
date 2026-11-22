@@ -192,8 +192,8 @@ pub fn build_mount_plan(
     }
 }
 
-/// Find the loaded module behind a local wildcard alias, appending a diagnostic on refusal.
-/// `None` prevents just this mount from contributing while other mounts are checked.
+/// Find the loaded module behind a local module import binding, appending a diagnostic on
+/// refusal. `None` prevents just this mount from contributing while other mounts are checked.
 fn resolve_mount_module<'a>(
     mount: &MountSpec,
     imports: &ImportAliases,
@@ -201,10 +201,10 @@ fn resolve_mount_module<'a>(
     entry_path: &Path,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<&'a PackageFile> {
-    if imports.named_aliases.contains(&mount.alias) {
+    if imports.aliased_bindings.contains(&mount.alias) {
         diagnostics.push(
             crate::package_diagnostic_error(format!(
-                "@ imperia target '{}' must be a wildcard import alias, not a named import",
+                "@ imperia target '{}' must name a module import binding (sit nomen or inferred), not a value member under an explicit alias",
                 mount.alias
             ))
             .with_file(entry_path.display().to_string())
@@ -215,10 +215,10 @@ fn resolve_mount_module<'a>(
         return None;
     }
 
-    let Some(module_path) = imports.wildcard_aliases.get(&mount.alias) else {
+    let Some(module_path) = imports.module_aliases.get(&mount.alias) else {
         diagnostics.push(
             crate::package_diagnostic_error(format!(
-                "@ imperia target '{}' does not name a package-local wildcard import alias",
+                "@ imperia target '{}' does not name a package-local module import binding",
                 mount.alias
             ))
             .with_file(entry_path.display().to_string())
@@ -242,17 +242,21 @@ fn resolve_mount_module<'a>(
     Some(*module_file)
 }
 
-/// Local aliases usable by mounts, plus named aliases retained to diagnose the wrong import kind.
-#[derive(Default)]
+/// Local module bindings usable by mounts, plus explicit-alias value bindings retained to
+/// diagnose the wrong import kind.
+#[derive(Default, Debug)]
 struct ImportAliases {
-    wildcard_aliases: BTreeMap<String, PathBuf>,
-    named_aliases: BTreeSet<String>,
+    module_aliases: BTreeMap<String, PathBuf>,
+    aliased_bindings: BTreeSet<String>,
 }
 
 /// Index untargeted local imports with the same candidate resolver used for local graph edges.
 /// Missing candidates and resolution errors are ignored here; package loading diagnoses them.
-/// Repeated wildcard aliases replace their previous target. Selective member imports create no
-/// namespace alias. This deliberately omits provider resolution, including provider self-imports.
+/// Repeated module bindings replace their previous target. A module binding (`sit nomen`, or the
+/// inferred default) binds the module namespace exactly as a wildcard import does and may mount;
+/// a named import under an explicit alias binds one exported value and may not. Selective member
+/// imports create no namespace alias. This deliberately omits provider resolution, including
+/// provider self-imports.
 fn import_aliases(spec: &PackageSpec, file: &PackageFile) -> ImportAliases {
     let mut aliases = ImportAliases::default();
     for stmt in &file.program.statements {
@@ -268,16 +272,21 @@ fn import_aliases(spec: &PackageSpec, file: &PackageFile) -> ImportAliases {
         };
         match &decl.kind {
             ImportKind::Wildcard { alias } => {
-                aliases.wildcard_aliases.insert(
+                aliases.module_aliases.insert(
                     file.interner.resolve(alias.name).to_owned(),
                     normalize_path(&target),
                 );
             }
             ImportKind::Named { name, alias, .. } => {
                 let visible = alias.as_ref().unwrap_or(name);
-                aliases
-                    .named_aliases
-                    .insert(file.interner.resolve(visible.name).to_owned());
+                let binding = file.interner.resolve(visible.name).to_owned();
+                if alias.is_none() {
+                    aliases
+                        .module_aliases
+                        .insert(binding, normalize_path(&target));
+                } else {
+                    aliases.aliased_bindings.insert(binding);
+                }
             }
             // Selective members are value bindings, not namespace aliases usable for mounts.
             ImportKind::Selective { .. } => {}

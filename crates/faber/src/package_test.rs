@@ -6456,6 +6456,82 @@ main args args {}
 }
 
 #[test]
+fn check_package_accepts_let_module_binding_mount_target() {
+    let dir = test_temp_dir("cli-mount-let-binding");
+    fs::write(
+        dir.join("main.fab"),
+        r#"
+import from "./jobs" let jobs
+
+@ cli "tool"
+@ commands "jobs" ex jobs
+main args args {}
+"#,
+    )
+    .expect("write entry");
+    fs::write(
+        dir.join("jobs.fab"),
+        r#"
+@ command "run"
+fn run() args args {
+  print "running"
+}
+"#,
+    )
+    .expect("write jobs");
+
+    let diagnostics = check_with_faber_seams(&Config::default(), &dir);
+
+    assert!(
+        !diagnostics.iter().any(Diagnostic::is_error),
+        "expected let-bound module import to mount, got {:?}",
+        diagnostics
+            .iter()
+            .map(|diag| (diag.code, diag.issue()))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn check_package_accepts_inferred_module_binding_mount_target() {
+    // The canonical re-emitter writes a module binding whose name matches the
+    // path-derived default as a bare import; the mount must accept that form too.
+    let dir = test_temp_dir("cli-mount-inferred-binding");
+    fs::write(
+        dir.join("main.fab"),
+        r#"
+import from "./jobs"
+
+@ cli "tool"
+@ commands "jobs" ex jobs
+main args args {}
+"#,
+    )
+    .expect("write entry");
+    fs::write(
+        dir.join("jobs.fab"),
+        r#"
+@ command "run"
+fn run() args args {
+  print "running"
+}
+"#,
+    )
+    .expect("write jobs");
+
+    let diagnostics = check_with_faber_seams(&Config::default(), &dir);
+
+    assert!(
+        !diagnostics.iter().any(Diagnostic::is_error),
+        "expected inferred module import to mount, got {:?}",
+        diagnostics
+            .iter()
+            .map(|diag| (diag.code, diag.issue()))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn compile_package_rejects_mounted_global_options() {
     let dir = test_temp_dir("cli-mount-global");
     fs::write(

@@ -636,3 +636,52 @@ fn provider_specifier_invalid_diagnostic_carries_issue_and_reason() {
         Some("module path must not contain empty, dot, or dot-dot segments")
     );
 }
+
+// ── import_aliases: which imports can back a mount target ──────────────────
+
+#[test]
+fn import_aliases_module_bindings_mount_aliased_values_do_not() {
+    let root = temp_root("mount-aliases");
+    fs::write(root.join("jobs.fab"), "functio f() → vacuum { tacet }\n").unwrap();
+    let from_file = root.join("main.fab");
+    let package = spec(root.clone(), from_file.clone());
+
+    let aliases = import_aliases(
+        &package,
+        &parse_file(from_file.clone(), "importa ex \"./jobs\" sit jobs\n"),
+    );
+    assert!(aliases.module_aliases.contains_key("jobs"), "{aliases:?}");
+    assert!(!aliases.aliased_bindings.contains("jobs"), "{aliases:?}");
+
+    // The canonical re-emitter omits the binding when it matches the path-derived
+    // default, so the inferred form must classify the same way.
+    let aliases = import_aliases(
+        &package,
+        &parse_file(from_file.clone(), "importa ex \"./jobs\"\n"),
+    );
+    assert!(aliases.module_aliases.contains_key("jobs"), "{aliases:?}");
+    assert!(!aliases.aliased_bindings.contains("jobs"), "{aliases:?}");
+
+    let aliases = import_aliases(
+        &package,
+        &parse_file(from_file.clone(), "importa ex \"./jobs\" * ut jobs\n"),
+    );
+    assert!(aliases.module_aliases.contains_key("jobs"), "{aliases:?}");
+
+    // An explicit alias binds one exported value, never the module namespace.
+    let aliases = import_aliases(
+        &package,
+        &parse_file(from_file.clone(), "importa ex \"./jobs\" f ut jobs\n"),
+    );
+    assert!(!aliases.module_aliases.contains_key("jobs"), "{aliases:?}");
+    assert!(aliases.aliased_bindings.contains("jobs"), "{aliases:?}");
+
+    let aliases = import_aliases(
+        &package,
+        &parse_file(from_file.clone(), "importa ex \"./jobs\" sit { f }\n"),
+    );
+    assert!(!aliases.module_aliases.contains_key("jobs"), "{aliases:?}");
+    assert!(!aliases.aliased_bindings.contains("jobs"), "{aliases:?}");
+
+    let _ = fs::remove_dir_all(&root);
+}
