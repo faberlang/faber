@@ -44,6 +44,7 @@ pub(crate) mod float_sum {
         pub use crate::magnus::Magnus;
     }
 }
+mod producer;
 // Public so the ABI layer (`crates/radix-mir-clif`) can reach it without an
 // export of its own: `-D warnings` treats an unreachable `pub` item in a
 // private module as dead code.
@@ -176,7 +177,8 @@ pub unsafe fn run_program(arguments: Vec<String>, incipit: Incipit) -> i32 {
 }
 
 /// Run `body` under the run setup and teardown `run_program` gives a program: record the
-/// arguments, reset conversation and leaf execution state, install a fresh root arena for `body`,
+/// arguments, reset conversation, producer and leaf execution state, install
+/// a fresh root arena for `body`,
 /// then release everything and flush stdout once `body` hands back its result.
 ///
 /// This is the entry for an embedder that reads a result out of the arena before it is released
@@ -195,14 +197,16 @@ pub unsafe fn with_run_arena<R>(
     let _ = CONTEXT.set(Context {
         arguments: arguments.clone(),
     });
-    // One program, one run, one root arena: fresh conversations, fresh leaf
-    // execution state (a prior in-process run's entropy seed, argv and
-    // stream handles never cross), a fresh arena installed for the incipit,
+    // One program, one run, one root arena: fresh conversations, fresh
+    // producers, fresh leaf execution state (a prior in-process run's entropy
+    // seed, argv, stream handles and parked producer threads never cross), a
+    // fresh arena installed for the incipit,
     // and everything released when it hands back the status. A trap path
     // exits the process, whose kernel reclaims the chunks — the same law the
     // linked C route runs under. `processus:argumenta` reads the installed
     // argv, the same crossing the runner's `install_argv` makes.
     sermo::reset_conversations();
+    producer::reset_producers();
     faber_leaf::reset_execution_state();
     faber_leaf::process::install_argv(arguments);
     let arena = Arena::new();
@@ -212,6 +216,7 @@ pub unsafe fn with_run_arena<R>(
     // arena. Remove every process-global reference before releasing it, and
     // close stateful leaves at this same run boundary.
     sermo::reset_conversations();
+    producer::reset_producers();
     faber_leaf::reset_execution_state();
     drop(arena);
     flush();

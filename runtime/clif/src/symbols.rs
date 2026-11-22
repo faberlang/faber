@@ -7,7 +7,7 @@
 //! with both (`radix-mir-clif/tests/abi_symbols.rs`).
 
 use crate as root;
-use crate::{dec, format_rt, inf, ins, regex_rt, sermo, tensor};
+use crate::{dec, format_rt, inf, ins, producer, regex_rt, sermo, tensor};
 
 macro_rules! sym {
     ($module:ident, $name:ident) => {
@@ -273,6 +273,10 @@ pub fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
         sym!(sermo, __faber_clif_v1_sermo_set_opener_i64),
         sym!(sermo, __faber_clif_v1_sermo_set_opener_nil),
         sym!(sermo, __faber_clif_v1_sermo_set_opener_valor),
+        sym!(producer, __faber_clif_v1_producer_finish),
+        sym!(producer, __faber_clif_v1_producer_next),
+        sym!(producer, __faber_clif_v1_producer_start),
+        sym!(producer, __faber_clif_v1_producer_yield),
         sym!(tensor, __faber_clif_v1_tensor_create),
         sym!(tensor, __faber_clif_v1_tensor_get),
         sym!(tensor, __faber_clif_v1_tensor_index),

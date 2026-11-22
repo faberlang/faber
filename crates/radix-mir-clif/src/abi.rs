@@ -1936,6 +1936,42 @@ pub const SERMO_FAULT_PATH: RuntimeSymbol = RuntimeSymbol {
     params: &[I64, Ptr],
     ret: Some(Ptr),
 };
+/// Start a resumable producer: (body, environment) -> one-based handle, or 0 for a null body or a
+/// thread the host cannot spawn. The body is an `(env) -> i64` function that runs once on the
+/// producer's own thread, parks until the consumer's first [`PRODUCER_NEXT`], and hands values back
+/// through [`PRODUCER_YIELD`]; it ends by returning `0` for normal completion or any other value as
+/// its error payload. Exactly one side runs at a time (a rendezvous hand-off), so producer and
+/// consumer effects interleave as lazy evaluation would order them.
+pub const PRODUCER_START: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_producer_start",
+    params: &[Ptr, Ptr],
+    ret: Some(I64),
+};
+/// Resume a producer one step: (handle, value out cell) -> 1 with the yielded value written to the
+/// cell, 0 when the producer completed normally or the handle names no live producer (fail
+/// closed), -1 with the producer's error payload written to the cell. A done or error outcome
+/// frees the handle; later reads answer 0.
+pub const PRODUCER_NEXT: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_producer_next",
+    params: &[I64, Ptr],
+    ret: Some(I8),
+};
+/// Hand one value to the consumer from inside a producer body and suspend until its next
+/// [`PRODUCER_NEXT`]: (value) -> 1 once the body resumed, 0 when this thread runs no producer (the
+/// value is dropped). After a [`PRODUCER_FINISH`] abandoned the producer this call never returns;
+/// its thread parks forever and no further producer effect runs.
+pub const PRODUCER_YIELD: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_producer_yield",
+    params: &[I64],
+    ret: Some(I8),
+};
+/// Cancel a producer the consumer abandons (an early `break`) and free its handle: (handle) ->
+/// unit. Every later [`PRODUCER_NEXT`] on the handle answers 0.
+pub const PRODUCER_FINISH: RuntimeSymbol = RuntimeSymbol {
+    name: "__faber_clif_v1_producer_finish",
+    params: &[I64],
+    ret: None,
+};
 
 /// Device-session bridge imports for JIT execution of kernel packages (surface H).
 ///
@@ -2839,6 +2875,10 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     SERMO_CLOSE_ERROR,
     SERMO_FAULT_KIND,
     SERMO_FAULT_PATH,
+    PRODUCER_START,
+    PRODUCER_NEXT,
+    PRODUCER_YIELD,
+    PRODUCER_FINISH,
     // The host-tensor surface the runtime archive exports for the object
     // route (the JIT bridge serves the same names from the embedder's table).
     device::TENSOR_CREATE,
