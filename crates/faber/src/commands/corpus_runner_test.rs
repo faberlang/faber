@@ -2,7 +2,8 @@ use super::fixture::Fixture;
 use super::{
     Case, ChildError, DrainMessage, Expected, Outcome, TargetExpectation, collect_drains,
     judge_case_output, judge_pass, parse_case, parse_source_case, run_bounded, run_case,
-    runner_lower_args, runner_run_args, runner_run_args_with_output_dir, single_case,
+    runner_lower_args, runner_run_args, runner_run_args_for_threads,
+    runner_run_args_with_output_dir, single_case, thread_outputs_disagree,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -29,6 +30,8 @@ fn case(args: &[&str]) -> Case {
             phase: None,
             args: None,
             device_mode: None,
+            engine: None,
+            threads: None,
             reason: None,
             timeout_secs: None,
             rejects: false,
@@ -132,6 +135,93 @@ fn corpus_identical_exit_code_never_yields_a_mismatch_reason() {
     assert_eq!(
         judge_pass(&case, None, None, &output_with_raw_status(0)),
         ("pass", None)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn runner_cpu_thread_sweep_passes_device_and_each_count_and_names_divergence() {
+    let dir = tempfile::tempdir().expect("case directory");
+    let input = dir.path().join("main.fab");
+    fs::write(&input, "main {}\n").expect("write case input");
+    let faber = dir.path().join("fake-faber");
+    fs::write(
+        &faber,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PWD/argv\"\nprintf '%s\\n' \"$5\"\n",
+    )
+    .expect("write runner stand-in");
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&faber, fs::Permissions::from_mode(0o755)).expect("make executable");
+    let mut test_case = case(&[]);
+    test_case.dir = dir.path().to_path_buf();
+    test_case.input = input;
+    test_case.target.threads = Some(vec![1, 2]);
+    test_case.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: Some(Fixture::text("1\n")),
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: None,
+        check_only: false,
+    });
+
+    let row = run_case(&test_case, &faber);
+    assert_eq!(row["status"], "fail", "{row}");
+    assert_eq!(row["thread_counts"], serde_json::json!([1, 2]));
+    assert_eq!(row["thread_count"], 2);
+    assert!(
+        row["reason"].as_str().unwrap().contains("thread count 2"),
+        "{row}"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("argv")).expect("captured args"),
+        format!(
+            "run\n--device\ncpu\n--threads\n2\n{}\n",
+            test_case.input.display()
+        )
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn runner_thread_output_comparison_checks_status_and_exact_stream_bytes() {
+    let output = |status, stdout: &[u8]| Output {
+        status: ExitStatus::from_raw(status << 8),
+        stdout: stdout.to_vec(),
+        stderr: Vec::new(),
+    };
+    let baseline = output(0, b"ok\n");
+    let mut runner = output(0, b"ok\n");
+    runner.stderr = b"engine: cpu\nkernels: 1\nwarning\n".to_vec();
+    let mut emitted = output(0, b"ok\n");
+    emitted.stderr = b"warning\n".to_vec();
+    assert!(!thread_outputs_disagree(&runner, &emitted));
+    assert!(thread_outputs_disagree(&baseline, &output(0, b"bad\n")));
+    assert!(thread_outputs_disagree(&baseline, &output(1, b"ok\n")));
+}
+
+#[test]
+fn case_target_cpu_engine_defaults_to_the_standard_thread_sweep() {
+    let cases = tempfile::tempdir().expect("cases");
+    let file = cases.path().join("cpu.fab");
+    fs::write(
+        &file,
+        "+++ toml\n[case.targets.interpreter]\nengine = 'cpu'\n+++ faber\nmain {}\n",
+    )
+    .expect("write CPU case");
+    let case = parse_source_case(&file, cases.path(), "interpreter", &BTreeMap::new())
+        .expect("CPU target pin");
+    assert_eq!(case.target.threads, Some(vec![1, 2, 3, 7, 8]));
+}
+
+#[test]
+fn runner_cpu_thread_args_select_cpu_device_and_threads() {
+    let mut configured = case(&[]);
+    configured.target.threads = Some(vec![1, 2, 3, 7, 8]);
+    assert_eq!(
+        runner_run_args_for_threads(&configured, None, Some(7)),
+        ["run", "--device", "cpu", "--threads", "7", "/d/main.fab"]
     );
 }
 

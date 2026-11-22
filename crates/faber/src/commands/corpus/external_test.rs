@@ -29,6 +29,8 @@ fn case(outcome: Outcome, phase: Option<&str>) -> Case {
             phase: phase.map(str::to_owned),
             args: None,
             device_mode: None,
+            engine: None,
+            threads: None,
             reason: None,
             timeout_secs: None,
             rejects: false,
@@ -1105,6 +1107,96 @@ fn successful_api_emission_proceeds_to_the_runtime_oracle() {
     assert_eq!(row["status"], "pass", "{row}");
     assert_eq!(row["emit_command"]["api_target"], "go");
     assert!(row["command"]["argv"].is_array(), "{row}");
+}
+
+#[cfg(unix)]
+#[test]
+fn external_cpu_thread_sweep_passes_each_count_and_fails_on_disagreement() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("external case");
+    let input = dir.path().join("input.fab");
+    std::fs::write(&input, "main {}\n").expect("write source");
+    let faber = dir.path().join("fake-faber");
+    std::fs::write(
+        &faber,
+        "#!/bin/sh\nif [ \"$1\" = run ]; then printf '%s\\n' \"$5\"; else printf source; fi\n",
+    )
+    .expect("write emitter stand-in");
+    std::fs::set_permissions(&faber, std::fs::Permissions::from_mode(0o755))
+        .expect("make emitter executable");
+
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.dir = dir.path().to_path_buf();
+    test_case.input = input;
+    test_case.target.threads = Some(vec![1, 2]);
+    test_case.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: None,
+        stderr: None,
+        stdout_contains: Some("1".to_owned()),
+        stderr_contains: None,
+        check_only: false,
+    });
+    let mut recipe = external_recipe();
+    recipe.extension = Some("src".to_owned());
+    recipe.run = vec![
+        "/bin/sh".to_owned(),
+        "-c".to_owned(),
+        "printf '%s\\n' \"$2\"".to_owned(),
+        "unused".to_owned(),
+    ];
+    let suite = dir.path();
+    let mut build_ms = 0.0;
+    let row = super::run_case(
+        &test_case,
+        0,
+        "custom",
+        "external",
+        &recipe,
+        &faber,
+        suite,
+        &suite.join("workspace"),
+        std::time::Instant::now(),
+        &mut build_ms,
+    );
+    assert_eq!(row["status"], "fail", "{row}");
+    assert_eq!(row["thread_counts"], serde_json::json!([1, 2]));
+    assert_eq!(row["thread_count"], 2);
+    assert!(
+        row["reason"].as_str().unwrap().contains("thread count 2"),
+        "{row}"
+    );
+    let argv = row["command"]["argv"].as_array().expect("run argv");
+    assert!(argv.iter().any(|argument| argument == "--threads"));
+    assert!(argv.iter().any(|argument| argument == "1"));
+
+    recipe.run = vec!["printf".to_owned(), "wrong".to_owned()];
+    let runner_disagreement = super::run_case(
+        &test_case,
+        0,
+        "custom",
+        "external",
+        &recipe,
+        &faber,
+        suite,
+        &suite.join("workspace"),
+        std::time::Instant::now(),
+        &mut build_ms,
+    );
+    assert_eq!(
+        runner_disagreement["status"], "fail",
+        "{runner_disagreement}"
+    );
+    assert_eq!(runner_disagreement["thread_count"], 1);
+    assert!(
+        runner_disagreement["reason"]
+            .as_str()
+            .unwrap()
+            .contains("thread count 1 disagrees with runner"),
+        "{runner_disagreement}"
+    );
 }
 
 #[test]

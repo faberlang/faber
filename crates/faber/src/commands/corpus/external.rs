@@ -899,46 +899,164 @@ fn run_case(
         return row;
     }
     row["phase"] = json!("run");
-    let running = Instant::now();
     // A linked package artifact is a binary, not a source file the recipe's
     // `run` command understands, so it runs through `package_run` when the
     // recipe provides one.
-    let mut run_recipe = if package_linked && !recipe.package_run.is_empty() {
+    let run_recipe = if package_linked && !recipe.package_run.is_empty() {
         recipe.package_run.clone()
     } else {
         recipe.run.clone()
     };
-    let file_output = match super::FileOutputs::prepare(case) {
-        Ok(outputs) => outputs,
-        Err(reason) => {
-            row["reason"] = json!(reason);
-            return row;
-        }
-    };
-    run_recipe.extend(file_output.args(case));
-    let run = run_command_with_error(
-        &run_recipe,
-        &paths,
-        &case_dir,
-        case.stdin.as_ref(),
-        case.timeout,
+    let thread_counts = case.target.threads.clone().map_or_else(
+        || vec![None],
+        |counts| counts.into_iter().map(Some).collect(),
     );
-    row["timing_ms"]["run"] = json!(ms(running));
-    let (argv, mut output) = match run {
-        Ok(item) => item,
-        Err(error) => {
-            record_run_error(case, error, &mut row);
-            return row;
+    if case.target.threads.is_some() {
+        row["thread_counts"] = json!(case.target.threads);
+    }
+    let running = Instant::now();
+    let mut runs = Vec::with_capacity(thread_counts.len());
+    for threads in thread_counts {
+        let file_output = match super::FileOutputs::prepare(case) {
+            Ok(outputs) => outputs,
+            Err(reason) => {
+                row["reason"] = json!(reason);
+                return row;
+            }
+        };
+        let mut command_recipe = run_recipe.clone();
+        if let Some(threads) = threads {
+            command_recipe.push("--threads".to_owned());
+            command_recipe.push(threads.to_string());
         }
-    };
-    normalize_stdout_lines(&mut output, &recipe.stdout_lines);
+        command_recipe.extend(file_output.args(case));
+        let run = run_command_with_error(
+            &command_recipe,
+            &paths,
+            &case_dir,
+            case.stdin.as_ref(),
+            case.timeout,
+        );
+        let (argv, mut output) = match run {
+            Ok(item) => item,
+            Err(error) => {
+                record_run_error(case, error, &mut row);
+                if let Some(threads) = threads {
+                    row["reason"] = json!(format!(
+                        "thread count {threads}: {}",
+                        row["reason"]
+                            .as_str()
+                            .unwrap_or("external target run failed")
+                    ));
+                    row["thread_count"] = json!(threads);
+                }
+                return row;
+            }
+        };
+        normalize_stdout_lines(&mut output, &recipe.stdout_lines);
+        if let Some(threads) = threads {
+            let runner_files = match super::FileOutputs::prepare(case) {
+                Ok(files) => files,
+                Err(reason) => {
+                    row["reason"] = json!(format!("thread count {threads}: {reason}"));
+                    row["thread_count"] = json!(threads);
+                    return row;
+                }
+            };
+            let runner_args =
+                super::runner_run_args_for_threads(case, runner_files.dir(), Some(threads));
+            let mut runner = Command::new(faber);
+            runner.args(&runner_args).current_dir(&case.dir);
+            let runner_stdin = match stdin_stream(case.stdin.as_ref()) {
+                Ok(stdin) => stdin,
+                Err(error) => {
+                    row["status"] = json!("fail");
+                    row["reason"] = json!(format!(
+                        "thread count {threads}: cannot read runner stdin fixture: {error}"
+                    ));
+                    row["thread_count"] = json!(threads);
+                    return row;
+                }
+            };
+            let runner_output = match run_bounded(&mut runner, runner_stdin, case.timeout) {
+                Ok(output) => output,
+                Err(error) => {
+                    row["status"] = json!("fail");
+                    row["reason"] = json!(format!(
+                        "thread count {threads}: runner reference failed: {}",
+                        error.describe("CPU device")
+                    ));
+                    row["thread_count"] = json!(threads);
+                    return row;
+                }
+            };
+            let mut runner_output = runner_output;
+            normalize_stdout_lines(&mut runner_output, &recipe.stdout_lines);
+            let (runner_status, runner_reason) = runner_files.judge(case, "pass", None);
+            if runner_status != "pass" || super::thread_outputs_disagree(&runner_output, &output) {
+                row["status"] = json!("fail");
+                row["reason"] = json!(format!(
+                    "thread count {threads} disagrees with runner{}",
+                    runner_reason
+                        .map(|reason| format!(": {reason}"))
+                        .unwrap_or_default()
+                ));
+                row["thread_count"] = json!(threads);
+                row["command"] = json!({"argv":argv,"cwd":case_dir});
+                row["exit"] = json!(output.status.code());
+                return row;
+            }
+        }
+        runs.push((threads, argv, output, file_output));
+    }
+    row["timing_ms"]["run"] = json!(ms(running));
+    let (first_threads, argv, output, file_output) = &runs[0];
+    let mut failure_threads = *first_threads;
     row["command"] = json!({"argv":argv,"cwd":case_dir});
     row["exit"] = json!(output.status.code());
     let comparing = Instant::now();
-    let (status, reason) = judge_phase(case, "run", &output);
-    let (status, reason) = file_output.judge(case, status, reason);
+    let (mut status, mut reason) = judge_phase(case, "run", output);
+    let (judged, judged_reason) = file_output.judge(case, status, reason);
+    status = judged;
+    reason = judged_reason;
+    if let Some(threads) = first_threads
+        && status != "pass"
+    {
+        reason = Some(format!(
+            "thread count {threads}: {}",
+            reason.unwrap_or_else(|| "run did not pass".to_owned())
+        ));
+    }
+    for (threads, _, candidate, candidate_files) in runs.iter().skip(1) {
+        let Some(threads) = threads else { continue };
+        if super::thread_outputs_disagree(output, candidate) {
+            status = "fail";
+            failure_threads = Some(*threads);
+            reason = Some(format!(
+                "thread count {threads} disagrees with thread count {}",
+                first_threads.unwrap_or(0)
+            ));
+            break;
+        }
+        let (candidate_status, candidate_reason) = judge_phase(case, "run", candidate);
+        let (candidate_status, candidate_reason) =
+            candidate_files.judge(case, candidate_status, candidate_reason);
+        if candidate_status != "pass" {
+            status = candidate_status;
+            failure_threads = Some(*threads);
+            reason = Some(format!(
+                "thread count {threads}: {}",
+                candidate_reason.unwrap_or_else(|| "run did not pass".to_owned())
+            ));
+            break;
+        }
+    }
     row["status"] = json!(status);
     row["reason"] = json!(reason);
+    if case.target.threads.is_some() {
+        row["thread_count"] = json!(failure_threads);
+        row["thread_counts"] = json!(case.target.threads);
+    }
     lower_library_detour(case, faber, &mut row, true);
     row["timing_ms"]["compare"] = json!(ms(comparing));
     row

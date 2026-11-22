@@ -28,6 +28,8 @@ fn base_case() -> Case {
             phase: None,
             args: None,
             device_mode: None,
+            engine: None,
+            threads: None,
             reason: None,
             timeout_secs: None,
             rejects: false,

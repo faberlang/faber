@@ -22,6 +22,9 @@ pub(super) mod shared;
 mod canonical;
 #[cfg(feature = "mir-clif")]
 mod clif_jit;
+#[cfg(test)]
+#[path = "corpus/cpu_threads_test.rs"]
+mod cpu_threads_test;
 mod external;
 #[cfg(test)]
 #[path = "corpus/file_oracle_test.rs"]
@@ -72,6 +75,8 @@ const PACKAGE_MANIFEST: &str = "faber.toml";
 /// Default wall-clock bound, in seconds, for a case child; individual run pins may override it.
 /// Setup uses at least this bound, while process cleanup can add drain grace.
 const CASE_TIMEOUT_SECS: u64 = 120;
+/// CPU kernel thread-count sweep used by case targets with `engine = "cpu"` and no explicit list.
+const DEFAULT_CPU_THREADS: [u32; 5] = [1, 2, 3, 7, 8];
 /// Bound for one suite-level step shared by every case: a batched Cargo build or a
 /// target prepare command. Those compile many members at once and legitimately outlast
 /// a single case.
@@ -372,6 +377,10 @@ struct Expected {
 struct TargetOptions {
     args: Option<Vec<String>>,
     device_mode: Option<crate::cli::DeviceMode>,
+    /// Per-target CPU worker count sweep. An explicit CPU engine without a list uses the
+    /// corpus defaults; `None` leaves the target's ordinary invocation unchanged.
+    engine: Option<String>,
+    threads: Option<Vec<u32>>,
     timeout_secs: Option<u64>,
 }
 
@@ -380,6 +389,8 @@ impl From<TargetOptions> for TargetExpectation {
         Self {
             args: options.args,
             device_mode: options.device_mode,
+            engine: options.engine,
+            threads: options.threads,
             timeout_secs: options.timeout_secs,
             ..Self::pass()
         }
@@ -394,6 +405,9 @@ struct TargetExpectation {
     phase: Option<String>,
     args: Option<Vec<String>>,
     device_mode: Option<crate::cli::DeviceMode>,
+    engine: Option<String>,
+    /// Explicit thread list, or the corpus defaults when `engine = "cpu"`.
+    threads: Option<Vec<u32>>,
     reason: Option<String>,
     timeout_secs: Option<u64>,
     rejects: bool,
@@ -408,6 +422,8 @@ impl TargetExpectation {
             phase: None,
             args: None,
             device_mode: None,
+            engine: None,
+            threads: None,
             reason: None,
             timeout_secs: None,
             rejects: false,
@@ -1568,14 +1584,35 @@ fn resolve_case(
         sections,
     } = spec;
     // Target options affect invocation only. Every case uses its own oracle.
-    let mut expectation = targets
-        .remove(target)
-        .or_else(|| {
-            (target == "clif-jit")
-                .then(|| targets.remove("interpreter"))
-                .flatten()
-        })
-        .unwrap_or_else(TargetExpectation::pass);
+    let target_pin = targets.remove(target);
+    let interpreter_pin = (target != "interpreter")
+        .then(|| targets.remove("interpreter"))
+        .flatten();
+    let inherited_clif_pin = target == "clif-jit" && target_pin.is_none();
+    let mut expectation = target_pin.unwrap_or_else(|| {
+        if inherited_clif_pin {
+            interpreter_pin
+                .clone()
+                .unwrap_or_else(TargetExpectation::pass)
+        } else {
+            TargetExpectation::pass()
+        }
+    });
+    if inherited_clif_pin && expectation.engine.as_deref() == Some("cpu") {
+        expectation.engine = None;
+        expectation.threads = None;
+    }
+    if !matches!(
+        target,
+        "interpreter" | "clif-jit" | "rust" | "canonical" | "gpu" | "roundtrip" | "mir"
+    ) && let Some(mut interpreter_pin) = interpreter_pin
+        && interpreter_pin.engine.as_deref() == Some("cpu")
+    {
+        expectation.engine.get_or_insert_with(|| "cpu".to_owned());
+        if expectation.threads.is_none() {
+            expectation.threads = interpreter_pin.threads.take();
+        }
+    }
     if !diagnostics.is_empty() {
         expectation.outcome = Outcome::Rejects;
         expectation.rejects = true;
@@ -1587,6 +1624,44 @@ fn resolve_case(
     if expectation.device_mode.is_some() && !runs_program_in_memory(target) {
         return Err(format!(
             "{id}: device_mode is supported only by the runner and clif-jit targets"
+        ));
+    }
+    match (expectation.engine.as_deref(), expectation.threads.take()) {
+        (Some("cpu"), explicit) => {
+            let threads = explicit.unwrap_or_else(|| DEFAULT_CPU_THREADS.to_vec());
+            if threads.is_empty() || threads.contains(&0) {
+                return Err(format!(
+                    "{id}: CPU thread counts must be positive and non-empty"
+                ));
+            }
+            let mut unique = threads.clone();
+            unique.sort_unstable();
+            unique.dedup();
+            if unique.len() != threads.len() {
+                return Err(format!(
+                    "{id}: CPU thread counts must not contain duplicates"
+                ));
+            }
+            expectation.threads = Some(threads);
+        }
+        (Some(engine), _) => {
+            return Err(format!(
+                "{id}: unsupported target engine {engine:?}; expected \"cpu\""
+            ));
+        }
+        (None, Some(_)) => {
+            return Err(format!("{id}: threads requires engine = \"cpu\""));
+        }
+        (None, None) => {}
+    }
+    if expectation.threads.is_some()
+        && matches!(
+            target,
+            "clif-jit" | "rust" | "canonical" | "gpu" | "roundtrip" | "mir"
+        )
+    {
+        return Err(format!(
+            "{id}: CPU thread sweeps are not supported by the {target} target"
         ));
     }
     let base_values = base_expect.unwrap_or_default();
@@ -1767,20 +1842,46 @@ fn relative_path(root: &Path, path: &Path) -> Result<PathBuf, String> {
     Ok(root.join(path))
 }
 
+pub(super) fn thread_outputs_disagree(left: &Output, right: &Output) -> bool {
+    left.status.success() != right.status.success()
+        || left.status.code() != right.status.code()
+        || left.stdout != right.stdout
+        || without_engine_route_lines(&left.stderr) != without_engine_route_lines(&right.stderr)
+}
+
 /// Arguments after the `faber` executable for one runner-target case.
 ///
-/// The runner forwards a case's optional `[targets.interpreter].device_mode` to compiler invocations;
-/// absent that setting, the CLI's explicit-mode default is left intact.
+/// The runner forwards a case's optional `[targets.interpreter].device_mode` to compiler invocations.
+/// A CPU engine pin instead selects `--device cpu --threads N` for each configured count.
 fn runner_run_args(case: &Case) -> Vec<String> {
     runner_run_args_with_output_dir(case, None)
 }
 
 fn runner_run_args_with_output_dir(case: &Case, output_dir: Option<&Path>) -> Vec<String> {
-    let mut args = vec![
-        "run".to_owned(),
-        "--device".to_owned(),
-        "interpreter".to_owned(),
-    ];
+    runner_run_args_for_threads(
+        case,
+        output_dir,
+        case.target
+            .threads
+            .as_ref()
+            .and_then(|items| items.first())
+            .copied(),
+    )
+}
+
+fn runner_run_args_for_threads(
+    case: &Case,
+    output_dir: Option<&Path>,
+    threads: Option<u32>,
+) -> Vec<String> {
+    let mut args = vec!["run".to_owned(), "--device".to_owned()];
+    if let Some(threads) = threads {
+        args.push("cpu".to_owned());
+        args.push("--threads".to_owned());
+        args.push(threads.to_string());
+    } else {
+        args.push("interpreter".to_owned());
+    }
     append_device_mode_args(&mut args, case);
     args.push(case.input.display().to_string());
     if !case.args.is_empty() {
@@ -1926,40 +2027,60 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         .as_ref()
         .and_then(|item| item.stderr.as_ref())
         .map(Fixture::read);
-    let file_output = match FileOutputs::prepare(case) {
-        Ok(outputs) => outputs,
-        Err(reason) => return case_error(case, &reason, started),
-    };
-    let stdin = match stdin_stream(case.stdin.as_ref()) {
-        Ok(stream) => stream,
-        Err(error) => {
-            return case_error(
-                case,
-                &format!("cannot read stdin fixture: {error}"),
-                started,
-            );
-        }
-    };
+    let thread_counts = case.target.threads.clone().map_or_else(
+        || vec![None],
+        |counts| counts.into_iter().map(Some).collect(),
+    );
     let read_ms = ms(reading);
-    let run_args = runner_run_args_with_output_dir(case, file_output.dir());
-    let mut argv = vec![faber.display().to_string()];
-    argv.extend(run_args.iter().cloned());
-    let mut command = Command::new(faber);
-    command.args(&run_args).current_dir(&case.dir);
     let running = Instant::now();
-    let output = match run_bounded(&mut command, stdin, case.timeout) {
-        Ok(output) => output,
-        Err(error) if error.is_timeout() => {
-            let (status, reason) = judge_run_timeout(case, error.describe("interpreter"));
-            return json!({
-                "schema": 1, "type": "case", "case": case.id, "target": "interpreter",
-                "status": status, "phase": "run", "reason": reason,
-                "timing_ms": {"read": read_ms, "run": ms(running), "compare": 0.0, "total": ms(started)}
-            });
+    let mut runs = Vec::with_capacity(thread_counts.len());
+    for threads in thread_counts {
+        let file_output = match FileOutputs::prepare(case) {
+            Ok(outputs) => outputs,
+            Err(reason) => return case_error(case, &reason, started),
+        };
+        let stdin = match stdin_stream(case.stdin.as_ref()) {
+            Ok(stream) => stream,
+            Err(error) => {
+                return case_error(
+                    case,
+                    &format!("cannot read stdin fixture: {error}"),
+                    started,
+                );
+            }
+        };
+        let run_args = runner_run_args_for_threads(case, file_output.dir(), threads);
+        let mut argv = vec![faber.display().to_string()];
+        argv.extend(run_args.iter().cloned());
+        let mut command = Command::new(faber);
+        command.args(&run_args).current_dir(&case.dir);
+        match run_bounded(&mut command, stdin, case.timeout) {
+            Ok(output) => runs.push((threads, argv, output, file_output)),
+            Err(error) if error.is_timeout() => {
+                let count = threads.map_or_else(|| "default".to_owned(), |count| count.to_string());
+                let (status, reason) = judge_run_timeout(
+                    case,
+                    format!("thread count {count}: {}", error.describe("CPU device")),
+                );
+                return json!({
+                    "schema": 1, "type": "case", "case": case.id, "target": "interpreter",
+                    "status": status, "phase": "run", "reason": reason,
+                    "thread_count": threads,
+                    "timing_ms": {"read": read_ms, "run": ms(running), "compare": 0.0, "total": ms(started)}
+                });
+            }
+            Err(error) => {
+                let count = threads.map_or_else(|| "default".to_owned(), |count| count.to_string());
+                return case_error(
+                    case,
+                    &format!("thread count {count}: {}", error.describe("interpreter")),
+                    started,
+                );
+            }
         }
-        Err(error) => return case_error(case, &error.describe("interpreter"), started),
-    };
+    }
     let run_ms = ms(running);
+    let (first_threads, argv, output, file_output) = &runs[0];
     let comparing = Instant::now();
     // A library-shaped case has no entry function, so the runner has nothing to
     // start from. Its standard is the runner's equivalent of "it builds": the
@@ -1975,7 +2096,7 @@ fn run_case(case: &Case, faber: &Path) -> Value {
     } else {
         None
     };
-    let (status, reason) = match (&library, outcome) {
+    let (mut status, mut reason) = match (&library, outcome) {
         (Some((_, lowered)), Judged::Pass) => judge_lower_pass(lowered),
         (Some((_, lowered)), Judged::Rejects) => {
             let (status, reason) = judge_case_output(case, expected_stdout.as_ref(), lowered);
@@ -1992,7 +2113,54 @@ fn run_case(case: &Case, faber: &Path) -> Value {
             (status, reason)
         }
     };
-    let (status, reason) = file_output.judge(case, status, reason);
+    let mut failure_threads = *first_threads;
+    let (judged, judged_reason) = file_output.judge(case, status, reason);
+    status = judged;
+    reason = judged_reason;
+    if let Some(threads) = first_threads
+        && status != "pass"
+    {
+        reason = Some(format!(
+            "thread count {threads}: {}",
+            reason.unwrap_or_else(|| "run did not pass".to_owned())
+        ));
+    }
+    for (threads, _, candidate, candidate_files) in runs.iter().skip(1) {
+        let Some(threads) = threads else { continue };
+        if thread_outputs_disagree(output, candidate) {
+            status = "fail";
+            failure_threads = Some(*threads);
+            reason = Some(format!(
+                "thread count {threads} disagrees with thread count {}",
+                first_threads.unwrap_or(0)
+            ));
+            break;
+        }
+        let (candidate_status, candidate_reason) = match (&library, outcome) {
+            (Some((_, lowered)), Judged::Pass) => judge_lower_pass(lowered),
+            (Some((_, lowered)), Judged::Rejects) => {
+                judge_case_output(case, expected_stdout.as_ref(), lowered)
+            }
+            (None, Judged::Pass) => judge_pass(
+                case,
+                expected_stdout.as_ref(),
+                expected_stderr.as_ref(),
+                candidate,
+            ),
+            (None, Judged::Rejects) => judge_case_output(case, expected_stdout.as_ref(), candidate),
+        };
+        let (candidate_status, candidate_reason) =
+            candidate_files.judge(case, candidate_status, candidate_reason);
+        if candidate_status != "pass" {
+            status = candidate_status;
+            failure_threads = Some(*threads);
+            reason = Some(format!(
+                "thread count {threads}: {}",
+                candidate_reason.unwrap_or_else(|| "run did not pass".to_owned())
+            ));
+            break;
+        }
+    }
     let compare_ms = ms(comparing);
     let mut row = json!({
         "schema": 1,
@@ -2005,6 +2173,10 @@ fn run_case(case: &Case, faber: &Path) -> Value {
         "exit": output.status.code(),
         "timing_ms": {"read": read_ms, "run": run_ms, "compare": compare_ms, "total": ms(started)}
     });
+    if case.target.threads.is_some() {
+        row["thread_count"] = json!(failure_threads);
+        row["thread_counts"] = json!(case.target.threads);
+    }
     if let Some((lower_args, lowered)) = &library {
         let mut lower_argv = vec![faber.display().to_string()];
         lower_argv.extend(lower_args.iter().cloned());
