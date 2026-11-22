@@ -2,10 +2,10 @@
 //!
 //! The index data model is owned by `radix-types`; this module re-exports it
 //! without introducing another ID namespace. HIR type lowering calls the local
-//! helpers to substitute an alias's type parameters and to give supported
-//! bounded-capacity holes a fresh identity at each use. Resolution also uses
-//! freshening before HIR exists. Index constraint solving belongs to `index_infer`
-//! and `index_unify`, not to these rebuilding walks.
+//! helpers to substitute an alias's type parameters and to give every stored
+//! index inference hole in an alias body a fresh identity at each use.
+//! Resolution also uses freshening before HIR exists. Index constraint solving
+//! belongs to `index_infer` and `index_unify`, not to these rebuilding walks.
 //!
 //! Inputs are type/index IDs and symbols from the supplied `TypeTable` and its
 //! interner. Rebuilt carriers are interned in that same mutable table; existing
@@ -37,8 +37,8 @@ use radix_lexer::Symbol;
 /// A mapped parameter returns its replacement directly, without recursively
 /// substituting within that replacement; `vars` therefore describes simultaneous
 /// substitution, not a sequence of rewrite rules. Unhandled carriers return
-/// their original ID. The interval arm uses the default-step constructor rather
-/// than preserving the original step.
+/// their original ID. The interval arm retains the stored step id, except that
+/// a literal-1 step canonicalizes to the shared step-one entry.
 ///
 /// # Panics
 ///
@@ -92,8 +92,8 @@ pub(crate) fn substitute_alias_params(
             let fields = fields
                 .into_iter()
                 .map(|(name, field)| (name, substitute_alias_params(types, field, vars)))
-                .collect::<FxHashMap<_, _>>();
-            types.intern(Type::Record(fields))
+                .collect::<Vec<_>>();
+            types.record(fields)
         }
         Type::Set(inner) => {
             let inner = substitute_alias_params(types, inner, vars);
@@ -205,68 +205,242 @@ pub(crate) fn substitute_alias_params(
                 .into_iter()
                 .map(|element| substitute_alias_params(types, element, vars))
                 .collect();
-            types.intern(Type::Tuple(elements))
+            types.tuple(elements)
         }
         _ => ty,
     }
 }
 
-/// Rebuild supported bounded carriers with independent capacity inference holes.
+/// Rebuild a type so every stored index inference hole gets a fresh identity.
 ///
-/// Alias use sites share an interned body. A direct `IndexExpr::Infer` capacity
-/// must be freshened so solving one use of an alias such as `ascii<_>` does not
-/// constrain every other use. Each visited capacity occurrence gets its own
-/// variable and index entry in `types`; non-hole capacities retain their IDs.
-/// There is deliberately no old-to-new variable map: repeated occurrences of
-/// one stored hole become independent holes, not a shared new constraint.
-/// Solved substitutions are not consulted; freshening tests the stored node.
+/// Alias use sites share one interned body. A stored `IndexExpr::Infer` hole
+/// must be freshened before the body reaches a use, or solving one use of an
+/// alias such as `ascii<_>`, `queue<numerus, _>` or `tensor<numerus, _>`
+/// constrains every other use. The walk rebuilds each type-valued carrier it
+/// meets and freshens holes in every index-valued position: capacities, shapes,
+/// widths, interval steps, tuple dimensions and applied size arguments,
+/// including holes nested inside compound index terms. There is deliberately
+/// no old-to-new variable map: repeated occurrences of one stored hole become
+/// independent holes, not a shared new constraint. Solved substitutions are
+/// not consulted; freshening tests the stored node. Non-hole terms and leaf
+/// carriers retain their original IDs.
 ///
-/// The walk handles bounded ASCII, text, bytes, and arrays, plus element types
-/// of ranged arrays and alias bodies. Ranged-array bounds are retained. All
-/// other carriers are returned unchanged; it does not search arbitrary nested
-/// types or holes inside compound index expressions. The result belongs to the
-/// same type arena, whose allocations are the only effect.
+/// Type-level holes (`Type::Infer` and its union and marker twins) are not
+/// freshened here: their variables come from the lowering context's
+/// definition space, which this pure table walk does not carry.
+///
+/// The result belongs to the same type arena, whose allocations are the only
+/// effect.
 ///
 /// # Panics
 ///
-/// Panics if a traversed type or capacity index ID is outside `types`.
-pub fn freshen_bounded_capacity_holes(types: &mut TypeTable, ty: TypeId) -> TypeId {
+/// Panics if a traversed type or index ID is outside `types`.
+pub fn freshen_alias_index_holes(types: &mut TypeTable, ty: TypeId) -> TypeId {
     match types.get(ty).clone() {
-        Type::BoundedAscii { capacity } => {
-            let capacity = freshen_index_infer(types, capacity);
-            types.bounded_ascii(capacity)
-        }
-        Type::BoundedTextus { capacity } => {
-            let capacity = freshen_index_infer(types, capacity);
-            types.bounded_textus(capacity)
-        }
-        Type::BoundedOcteti { capacity } => {
-            let capacity = freshen_index_infer(types, capacity);
-            types.bounded_octeti(capacity)
+        Type::Array(inner) => {
+            let inner = freshen_alias_index_holes(types, inner);
+            types.array(inner)
         }
         Type::BoundedArray { element, capacity } => {
-            let element = freshen_bounded_capacity_holes(types, element);
-            let capacity = freshen_index_infer(types, capacity);
+            let element = freshen_alias_index_holes(types, element);
+            let capacity = freshen_index_holes(types, capacity);
             types.bounded_array(element, capacity)
         }
         Type::RangedArray { element, min, max } => {
-            let element = freshen_bounded_capacity_holes(types, element);
+            let element = freshen_alias_index_holes(types, element);
             types.ranged_array(element, min, max)
         }
+        Type::Queue(inner) => {
+            let inner = freshen_alias_index_holes(types, inner);
+            types.queue(inner)
+        }
+        Type::BoundedQueue { element, capacity } => {
+            let element = freshen_alias_index_holes(types, element);
+            let capacity = freshen_index_holes(types, capacity);
+            types.bounded_queue(element, capacity)
+        }
+        Type::Stack(inner) => {
+            let inner = freshen_alias_index_holes(types, inner);
+            types.stack(inner)
+        }
+        Type::BoundedStack { element, capacity } => {
+            let element = freshen_alias_index_holes(types, element);
+            let capacity = freshen_index_holes(types, capacity);
+            types.bounded_stack(element, capacity)
+        }
+        Type::BoundedAscii { capacity } => {
+            let capacity = freshen_index_holes(types, capacity);
+            types.bounded_ascii(capacity)
+        }
+        Type::BoundedTextus { capacity } => {
+            let capacity = freshen_index_holes(types, capacity);
+            types.bounded_textus(capacity)
+        }
+        Type::BoundedOcteti { capacity } => {
+            let capacity = freshen_index_holes(types, capacity);
+            types.bounded_octeti(capacity)
+        }
+        Type::Map(key, value) => {
+            let key = freshen_alias_index_holes(types, key);
+            let value = freshen_alias_index_holes(types, value);
+            types.map(key, value)
+        }
+        Type::Ledger(key, value) => {
+            let key = freshen_alias_index_holes(types, key);
+            let value = freshen_alias_index_holes(types, value);
+            types.ledger(key, value)
+        }
+        Type::Record(fields) => {
+            let fields = fields
+                .into_iter()
+                .map(|(name, field)| (name, freshen_alias_index_holes(types, field)))
+                .collect::<Vec<_>>();
+            types.record(fields)
+        }
+        Type::Set(inner) => {
+            let inner = freshen_alias_index_holes(types, inner);
+            types.set(inner)
+        }
+        Type::Promissum(inner) => {
+            let inner = freshen_alias_index_holes(types, inner);
+            types.promissum(inner)
+        }
+        Type::PromissumFailable(success, alternate) => {
+            let success = freshen_alias_index_holes(types, success);
+            let alternate = freshen_alias_index_holes(types, alternate);
+            types.promissum_failable(success, alternate)
+        }
+        Type::Cursor(inner) => {
+            let inner = freshen_alias_index_holes(types, inner);
+            types.cursor(inner)
+        }
+        Type::AsyncCursor(item, alternate) => {
+            let item = freshen_alias_index_holes(types, item);
+            let alternate = freshen_alias_index_holes(types, alternate);
+            types.async_cursor(item, alternate)
+        }
+        Type::Tensor(element, shape) => {
+            let element = freshen_alias_index_holes(types, element);
+            let shape = freshen_index_holes(types, shape);
+            types.tensor_with_shape(element, shape)
+        }
+        Type::Vector(element, width) => {
+            let element = freshen_alias_index_holes(types, element);
+            let width = freshen_index_holes(types, width);
+            types.vector_with_width(element, width)
+        }
+        Type::Matrix(element, shape) => {
+            let element = freshen_alias_index_holes(types, element);
+            let shape = freshen_index_holes(types, shape);
+            types.matrix_with_shape(element, shape)
+        }
+        Type::Sparsa(element, shape) => {
+            let element = freshen_alias_index_holes(types, element);
+            let shape = freshen_index_holes(types, shape);
+            types.sparsa_with_shape(element, shape)
+        }
+        Type::Atomic(inner) => {
+            let inner = freshen_alias_index_holes(types, inner);
+            types.atomic(inner)
+        }
+        Type::Intervallum(inner, step) => {
+            let inner = freshen_alias_index_holes(types, inner);
+            let step = freshen_index_holes(types, step);
+            types.intervallum_with_step(inner, step)
+        }
+        Type::Option(inner) => {
+            let inner = freshen_alias_index_holes(types, inner);
+            types.option(inner)
+        }
+        Type::Ref(mode, inner) => {
+            let inner = freshen_alias_index_holes(types, inner);
+            types.reference(mode, inner)
+        }
         Type::Alias(def, inner) => {
-            let inner = freshen_bounded_capacity_holes(types, inner);
+            let inner = freshen_alias_index_holes(types, inner);
             types.intern(Type::Alias(def, inner))
+        }
+        Type::Func(sig) => {
+            let params = sig
+                .params
+                .into_iter()
+                .map(|param| crate::ParamType {
+                    ty: freshen_alias_index_holes(types, param.ty),
+                    ..param
+                })
+                .collect();
+            let ret = freshen_alias_index_holes(types, sig.ret);
+            let err = sig.err.map(|err| freshen_alias_index_holes(types, err));
+            types.function(crate::FuncSig {
+                params,
+                ret,
+                err,
+                ..sig
+            })
+        }
+        Type::Applied(base, args) => {
+            let base = freshen_alias_index_holes(types, base);
+            let args = args
+                .into_iter()
+                .map(|arg| match arg {
+                    radix_types::AppliedArg::Type(ty) => {
+                        radix_types::AppliedArg::Type(freshen_alias_index_holes(types, ty))
+                    }
+                    radix_types::AppliedArg::Size(size) => {
+                        radix_types::AppliedArg::Size(freshen_index_holes(types, size))
+                    }
+                })
+                .collect();
+            types.intern(Type::Applied(base, args))
+        }
+        Type::Union(members) => {
+            let members = members
+                .into_iter()
+                .map(|member| freshen_alias_index_holes(types, member))
+                .collect();
+            types.intern(Type::Union(members))
+        }
+        Type::Intersection(members) => {
+            let members = members
+                .into_iter()
+                .map(|member| freshen_alias_index_holes(types, member))
+                .collect();
+            types.intern(Type::Intersection(members))
+        }
+        Type::Tuple(elements) => {
+            let elements = elements
+                .into_iter()
+                .map(|element| freshen_alias_index_holes(types, element))
+                .collect();
+            types.tuple(elements)
         }
         _ => ty,
     }
 }
 
-/// Replace a root hole only; symbolic capacities and their children are shared.
-fn freshen_index_infer(types: &mut TypeTable, id: IndexId) -> IndexId {
-    if matches!(types.get_index(id), IndexExpr::Infer(_)) {
-        let var = types.fresh_index_infer_var();
-        types.intern_index(IndexExpr::Infer(var))
-    } else {
-        id
+/// Freshen every inference hole in an index term, preserving term structure.
+fn freshen_index_holes(types: &mut TypeTable, id: IndexId) -> IndexId {
+    match types.get_index(id).clone() {
+        IndexExpr::Infer(_) => {
+            let var = types.fresh_index_infer_var();
+            types.intern_index(IndexExpr::Infer(var))
+        }
+        IndexExpr::Tuple(dims) => {
+            let dims = dims
+                .into_iter()
+                .map(|dim| freshen_index_holes(types, dim))
+                .collect();
+            types.intern_index(IndexExpr::Tuple(dims))
+        }
+        IndexExpr::Affine { base, offset } => {
+            let base = freshen_index_holes(types, base);
+            types.intern_index(IndexExpr::Affine { base, offset })
+        }
+        IndexExpr::Divide { numerator, divisor } => {
+            let numerator = freshen_index_holes(types, numerator);
+            types.intern_index(IndexExpr::Divide { numerator, divisor })
+        }
+        // Literal, Param, Runtime, LengthRange and Unspecified carry no holes.
+        _ => id,
     }
 }

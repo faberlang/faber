@@ -1,12 +1,42 @@
-//! Tests for index expression interning and variable identity.
+//! Tests for index expression interning, variable identity, and the
+//! alias-use index-hole freshening walk.
 //!
 //! These tests prove that `IndexExpr` values are interned as distinct `IndexIds`,
-//! that `IndexVars` track identity correctly, and that tuple and literal
-//! expressions round-trip through the `TypeTable`.
+//! that `IndexVars` track identity correctly, that tuple and literal
+//! expressions round-trip through the `TypeTable`, and that each use of an
+//! alias body receives inference holes independent of every other use.
 
 use super::{IndexExpr, IndexVar};
+use crate::index::freshen_alias_index_holes;
+use crate::test_support::{AnalyzedFixture, analyze_ok};
 use crate::{Primitive, Type, TypeTable};
+use radix_hir::{HirItemKind, HirStatementKind};
 use radix_lexer::Symbol;
+
+/// Types of the first function's body locals, in source order.
+///
+/// The alias-use proof needs locals inside a function body, not the entry
+/// block, so the declared types can unify against differently-bounded
+/// parameters.
+fn function_local_tys(unit: &AnalyzedFixture) -> Vec<crate::TypeId> {
+    let hir = unit.hir.as_ref().expect("HIR");
+    let item = hir
+        .items
+        .iter()
+        .find(|item| matches!(item.kind, HirItemKind::Function(_)))
+        .expect("function item");
+    let HirItemKind::Function(function) = &item.kind else {
+        panic!("expected function item, got {item:?}");
+    };
+    let body = function.body.as_ref().expect("function body");
+    body.statements
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            HirStatementKind::Local(local) => local.ty,
+            _ => None,
+        })
+        .collect()
+}
 
 #[test]
 fn intern_index_returns_stable_ids() {
@@ -106,4 +136,142 @@ fn infer_index_vars_equal_by_id() {
     let v1 = types.intern_index(IndexExpr::Infer(IndexVar(1)));
     assert!(types.index_equals(v0a, v0b));
     assert!(!types.index_equals(v0a, v1));
+}
+
+#[test]
+fn freshen_gives_each_use_independent_capacity_holes() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Numerus);
+    let stored = types.fresh_index_infer_var();
+    let stored_hole = types.intern_index(IndexExpr::Infer(stored));
+
+    let queue = types.bounded_queue(element, stored_hole);
+    let stack = types.bounded_stack(element, stored_hole);
+
+    for body in [queue, stack] {
+        let use_a = freshen_alias_index_holes(&mut types, body);
+        let use_b = freshen_alias_index_holes(&mut types, body);
+        let capacity_var = |ty| match types.get(ty) {
+            Type::BoundedQueue { capacity, .. } | Type::BoundedStack { capacity, .. } => {
+                match types.get_index(*capacity) {
+                    IndexExpr::Infer(var) => *var,
+                    other => panic!("expected Infer capacity, got {other:?}"),
+                }
+            }
+            other => panic!("expected a bounded carrier, got {other:?}"),
+        };
+        let (a, b) = (capacity_var(use_a), capacity_var(use_b));
+        assert_ne!(a, b, "each use must receive its own hole");
+        assert_ne!(a, stored);
+        assert_ne!(b, stored);
+        assert_eq!(capacity_var(body), stored, "stored body keeps its hole");
+    }
+}
+
+#[test]
+fn freshen_reaches_shape_and_dimension_holes() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Numerus);
+    let stored = types.fresh_index_infer_var();
+    let hole = types.intern_index(IndexExpr::Infer(stored));
+    let four = types.intern_index(IndexExpr::Literal(4));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![hole, four]));
+    let tensor = types.tensor_with_shape(element, shape);
+
+    let use_a = freshen_alias_index_holes(&mut types, tensor);
+    let use_b = freshen_alias_index_holes(&mut types, tensor);
+    let dims = |ty| match types.get(ty) {
+        Type::Tensor(_, shape) => match types.get_index(*shape) {
+            IndexExpr::Tuple(dims) => dims.clone(),
+            other => panic!("expected Tuple shape, got {other:?}"),
+        },
+        other => panic!("expected Tensor, got {other:?}"),
+    };
+    let (a, b) = (dims(use_a), dims(use_b));
+
+    assert!(matches!(types.get_index(a[0]), IndexExpr::Infer(_)));
+    assert!(matches!(types.get_index(b[0]), IndexExpr::Infer(_)));
+    assert!(
+        !types.index_equals(a[0], b[0]),
+        "dimension holes differ per use"
+    );
+    assert!(
+        !types.index_equals(a[0], hole),
+        "use differs from the stored hole"
+    );
+    assert_eq!(a[1], four, "non-hole dimensions retain their id");
+    assert_eq!(b[1], four);
+}
+
+#[test]
+fn freshen_keeps_carriers_without_holes() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Numerus);
+    let capacity = types.intern_index(IndexExpr::Literal(8));
+    let queue = types.bounded_queue(element, capacity);
+    assert_eq!(freshen_alias_index_holes(&mut types, queue), queue);
+
+    let axis = types.intern_index(IndexExpr::Param(Symbol(3)));
+    let tensor = types.tensor_with_shape(element, axis);
+    assert_eq!(freshen_alias_index_holes(&mut types, tensor), tensor);
+}
+
+#[test]
+fn queue_and_stack_alias_uses_solve_independently() {
+    for source in [
+        r"typus Q = queue<numerus, _>
+
+functio f(queue<numerus, magnitudo 4> a, queue<numerus, magnitudo 2> b) → vacuum {
+    sit Q x ← a
+    sit Q y ← b
+}",
+        r"typus S = stack<numerus, _>
+
+functio f(stack<numerus, magnitudo 4> a, stack<numerus, magnitudo 2> b) → vacuum {
+    sit S x ← a
+    sit S y ← b
+}",
+    ] {
+        let unit = analyze_ok(source);
+        let local_tys = function_local_tys(&unit);
+        assert_eq!(local_tys.len(), 2, "both uses must lower as locals");
+        let solved = local_tys.iter().map(|ty| match unit.types.get(*ty) {
+            Type::Alias(_, inner) => unit.types.get(*inner),
+            other => other,
+        });
+        for (ty, expected) in solved.zip([4u64, 2]) {
+            assert!(
+                matches!(ty, Type::BoundedQueue { capacity, .. } | Type::BoundedStack { capacity, .. }
+                    if matches!(unit.types.get_index(*capacity), IndexExpr::Literal(value) if *value == expected)),
+                "use must solve its own capacity to {expected}, got {ty:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn container_alias_element_holes_solve_independently() {
+    let unit = analyze_ok(
+        r"typus W = lista<ascii<_>>
+
+functio f(ascii<magnitudo 1> a, ascii<magnitudo 2> b) → vacuum {
+    sit W x ← [a]
+    sit W y ← [b]
+}",
+    );
+    let local_tys = function_local_tys(&unit);
+    assert_eq!(local_tys.len(), 2, "both uses must lower as locals");
+    for (ty, expected) in local_tys.iter().zip([1u64, 2]) {
+        let array = match unit.types.get(*ty) {
+            Type::Alias(_, inner) => unit.types.get(*inner),
+            other => other,
+        };
+        assert!(
+            matches!(array, Type::Array(element)
+                if matches!(unit.types.get(*element),
+                    Type::BoundedAscii { capacity } if matches!(unit.types.get_index(*capacity),
+                        IndexExpr::Literal(value) if *value == expected))),
+            "element hole must solve to ascii<{expected}>, got {array:?}"
+        );
+    }
 }

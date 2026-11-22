@@ -4593,9 +4593,10 @@ fn lower_applied_arg(
 ///
 /// Builtin families must run before general nominal lookup: capacity, precision,
 /// range policy, and interval-step slots are not interchangeable type arguments.
-/// A resolved alias keeps its identity around its body; supported bounded carriers
-/// freshen direct capacity holes through `freshen_bounded_capacity_holes`, not arbitrary
-/// nested inference variables. A still-untyped alias yields `UnboundAlias` for fixed-point
+/// A resolved alias keeps its identity around its body; every stored index
+/// inference hole in that body freshens per use through
+/// `freshen_alias_index_holes`, so one use's solve cannot lock another. A
+/// still-untyped alias yields `UnboundAlias` for fixed-point
 /// retry. Nominal applications retain ordered argument tags without substituting the body,
 /// applying declaration defaults, or checking all generic bounds here. After the builtin
 /// special cases, the type-only argument guard rejects explicit size/range arguments even
@@ -4927,7 +4928,7 @@ fn lower_named_type(
         SymbolKind::Interface => types.intern(Type::Interface(def_id)),
         SymbolKind::TypeAlias => match symbol.ty {
             Some(alias_ty) => {
-                let body = crate::index::freshen_bounded_capacity_holes(types, alias_ty);
+                let body = crate::index::freshen_alias_index_holes(types, alias_ty);
                 types.intern(Type::Alias(def_id, body))
             }
             None => return Err(TypeLowerError::UnboundAlias),

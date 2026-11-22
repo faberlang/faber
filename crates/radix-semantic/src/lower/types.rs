@@ -955,7 +955,7 @@ impl Lowerer<'_> {
             crate::SymbolKind::Interface => self.types.intern(Type::Interface(def_id)),
             crate::SymbolKind::TypeAlias => {
                 if let Some(resolved) = symbol_ty {
-                    let body = crate::index::freshen_bounded_capacity_holes(self.types, resolved);
+                    let body = crate::index::freshen_alias_index_holes(self.types, resolved);
                     self.types.intern(Type::Alias(def_id, body))
                 } else {
                     self.error("missing_resolved_type_alias");
