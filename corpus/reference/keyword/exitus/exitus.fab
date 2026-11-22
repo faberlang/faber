@@ -13,6 +13,7 @@ no_expected = "prints-nothing"
 
 [case.expect]
 check_only = true
+exit = 1
 
 +++ faber
 # =============================================================================

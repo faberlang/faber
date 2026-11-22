@@ -13,6 +13,7 @@ ruling = "2eecb23a"
 
 [case.expect]
 check_only = true
+exit_nonzero = true
 
 +++ faber
 # =============================================================================
