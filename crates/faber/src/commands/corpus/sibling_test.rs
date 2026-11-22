@@ -1,4 +1,7 @@
-use super::{publish_module_items, references_module, resolve_module, valid_module_name};
+use super::{
+    defines_module_inline, publish_module_items, references_module, resolve_module,
+    valid_module_name,
+};
 use std::path::Path;
 
 #[test]
@@ -25,6 +28,14 @@ fn detects_exact_crate_module_paths() {
         "constantia"
     ));
     assert!(!references_module("other::constantia::BASE;", "constantia"));
+}
+
+#[test]
+fn detects_modules_the_emitter_already_defined_inline() {
+    let code = "pub mod time {\n    pub fn now() {}\n}\nfn main() {}\n";
+    assert!(defines_module_inline(code, "time"));
+    assert!(!defines_module_inline(code, "consolex"));
+    assert!(!defines_module_inline("mod time;\n", "time"));
 }
 
 #[test]

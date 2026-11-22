@@ -60,6 +60,12 @@ pub(super) fn stage_rust_modules(
             if !references_module(&rust_code, &name) {
                 continue;
             }
+            // The emitter inlines resolved imports into the unit it emits, so a
+            // reference to an already-defined module must not also become a
+            // sibling file and a `mod name;` declaration.
+            if defines_module_inline(&rust_code, &name) {
+                continue;
+            }
             if let Some(previous) = modules.get(&name) {
                 if previous != &imported_path {
                     return Err(format!(
@@ -230,6 +236,19 @@ fn publish_module_items(source: &str) -> String {
         .join("\n");
     published.push('\n');
     published
+}
+
+/// Whether emitted Rust already defines a root module inline.
+///
+/// The single-file emitter recursively inlines local and `norma:` imports, so
+/// staging one of those again would declare the same Rust module twice.
+fn defines_module_inline(rust_code: &str, module: &str) -> bool {
+    let block = format!("mod {module} {{");
+    let public_block = format!("pub mod {module} {{");
+    rust_code
+        .lines()
+        .map(str::trim_start)
+        .any(|line| line.starts_with(&block) || line.starts_with(&public_block))
 }
 
 /// Match only an actual root module path in Rust output, not a similarly prefixed identifier.
