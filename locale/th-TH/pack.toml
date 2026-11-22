@@ -5067,4 +5067,6 @@ help = 'นำค่า `{vel}` ออก เพราะใช้ได้เ�
 [diagnostics.SEM010.issues.reducta_identity_type_mismatch]
 message = 'ค่า `{vel}` ไม่ตรงกับชนิดผลลัพธ์ของการลดค่า'
 help = 'ใช้ค่า `{vel}` ที่มีชนิดตรงกับผลลัพธ์ของการลดค่า'
-
+[diagnostics.SEM010.issues.bounded_ascii_requires_explicit_text_conversion]
+message = "ค่า ASCII แบบจำกัดที่ยาวกว่าหนึ่งอักขระต้องแปลงเป็นข้อความอย่างชัดเจน"
+help = "แปลงค่าด้วย `↦ string` ก่อนส่งให้พารามิเตอร์ข้อความ"

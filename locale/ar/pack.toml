@@ -5060,4 +5060,6 @@ help = 'أزل قيمة `{vel}`؛ فهذا الخيار متاح فقط لاخت
 [diagnostics.SEM010.issues.reducta_identity_type_mismatch]
 message = 'قيمة `{vel}` لا تطابق نوع نتيجة الاختزال'
 help = 'استخدم قيمة `{vel}` من نوع نتيجة الاختزال.'
-
+[diagnostics.SEM010.issues.bounded_ascii_requires_explicit_text_conversion]
+message = "تتطلب قيم ASCII المحدودة التي تتجاوز محرفًا واحدًا تحويلًا صريحًا إلى نص"
+help = "حوّل القيمة صراحةً باستخدام `↦ string` قبل تمريرها إلى وسيط نصي"

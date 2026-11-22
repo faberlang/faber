@@ -6645,4 +6645,6 @@ help = "fill the empty buckets with `{vel} {singula} v`, or declare the result's
 [diagnostics.SEM010.issues.reducta_group_key_not_integer]
 message = "a grouped reduction key must be an integer"
 help = "return an integer key from the grouping expression"
-
+[diagnostics.SEM010.issues.bounded_ascii_requires_explicit_text_conversion]
+message = "bounded ASCII values wider than one character need an explicit text conversion"
+help = "convert the value explicitly with `↦ string` before passing it to a text parameter"

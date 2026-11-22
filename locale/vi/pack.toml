@@ -5056,4 +5056,6 @@ help = 'Bỏ giá trị `{vel}`; chỉ các phép rút gọn `{maxima}`, `{minim
 [diagnostics.SEM010.issues.reducta_identity_type_mismatch]
 message = 'Giá trị `{vel}` không khớp với kiểu kết quả của phép rút gọn'
 help = 'Dùng giá trị `{vel}` có kiểu kết quả của phép rút gọn.'
-
+[diagnostics.SEM010.issues.bounded_ascii_requires_explicit_text_conversion]
+message = "giá trị ASCII có giới hạn dài hơn một ký tự cần được chuyển đổi tường minh sang văn bản"
+help = "chuyển đổi giá trị bằng `↦ string` trước khi truyền vào tham số văn bản"

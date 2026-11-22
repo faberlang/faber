@@ -1815,13 +1815,21 @@ impl TypeChecker<'_> {
         (symbol.kind == crate::SymbolKind::Enum).then(|| self.types.intern(Type::Enum(*def_id)))
     }
 
+    fn bounded_ascii_text_conversion_required(&self, ty: TypeId, expected: TypeId) -> bool {
+        let actual = self.peel_nominal_aliases(self.resolve_inferred_type(ty));
+        let expected = self.peel_nominal_aliases(self.resolve_inferred_type(expected));
+        matches!(self.types.get(expected), Type::Primitive(Primitive::Textus))
+            && matches!(self.types.get(actual), Type::BoundedAscii { capacity }
+                if matches!(self.types.get_index(*capacity), crate::IndexExpr::Literal(width) if *width > 1))
+    }
+
     /// Unify a synthesized expression type with the expected type, keeping
     /// access-marker facts intact: when either side carries a marker, the
     /// carrier assign checks payload compatibility and the synthesized type
     /// is returned unchanged (a `ref` path keeps its marker fact); otherwise
-    /// the ordinary assignment unification applies and reports
-    /// `expression_type_mismatch` on failure. Both types must be valid in the
-    /// checker's arena; unification can bind holes and append diagnostics.
+    /// the ordinary assignment unification applies and reports a named type
+    /// mismatch on failure. Both types must be valid in the checker's arena;
+    /// unification can bind holes and append diagnostics.
     /// A marked mismatch can still return `ty`, so the result is not a success
     /// flag. This does not insert a store/conversion or annotate a HIR node.
     pub(super) fn unify_expected(
@@ -1840,13 +1848,18 @@ impl TypeChecker<'_> {
             .peel_access_marker(self.resolve_inferred_type(expected))
             .0
             .is_some();
+        let mismatch_issue = if self.bounded_ascii_text_conversion_required(ty, expected) {
+            super::call::ISSUE_BOUNDED_ASCII_REQUIRES_TEXT_CONVERSION
+        } else {
+            ISSUE_EXPRESSION_TYPE_MISMATCH
+        };
         if src_marked || dest_marked {
             // Keep the synthesized type so a `ref` Path retains its fact;
             // payload compatibility is checked separately.
-            self.unify_carrier_assign(ty, expected, span, ISSUE_EXPRESSION_TYPE_MISMATCH);
+            self.unify_carrier_assign(ty, expected, span, mismatch_issue);
             ty
         } else {
-            self.unify_assign_issue(ty, expected, span, ISSUE_EXPRESSION_TYPE_MISMATCH)
+            self.unify_assign_issue(ty, expected, span, mismatch_issue)
         }
     }
 

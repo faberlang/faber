@@ -5049,4 +5049,6 @@ help = '請移除 `{vel}` 值；只有 `{maxima}`、`{minima}`、`{argmaxima}` �
 [diagnostics.SEM010.issues.reducta_identity_type_mismatch]
 message = '`{vel}` 值與歸約結果型別不相符'
 help = '請使用與歸約結果型別相符的 `{vel}` 值。'
-
+[diagnostics.SEM010.issues.bounded_ascii_requires_explicit_text_conversion]
+message = "超過一個字元的有界 ASCII 值必須明確轉換為文字"
+help = "傳給文字參數前，請使用 `↦ string` 明確轉換該值"

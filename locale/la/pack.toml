@@ -6079,4 +6079,6 @@ help = "imple situlas vacuas per `{vel} {singula} v`, aut cellas exitus `T ∪ {
 [diagnostics.SEM010.issues.reducta_group_key_not_integer]
 message = "clavis reductionis gregatae integer esse debet"
 help = "clavem integram e sententia gregationis redde"
-
+[diagnostics.SEM010.issues.bounded_ascii_requires_explicit_text_conversion]
+message = "valores ASCII finiti uno caractere latiores ad textum convertendi sunt"
+help = "valorem per `↦ textus` converte antequam parametris textus tradatur"

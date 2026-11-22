@@ -5056,4 +5056,6 @@ help = '请移除 `{vel}` 值；只有 `{maxima}`、`{minima}`、`{argmaxima}` �
 [diagnostics.SEM010.issues.reducta_identity_type_mismatch]
 message = '`{vel}` 值与归约结果类型不匹配'
 help = '请使用与归约结果类型匹配的 `{vel}` 值。'
-
+[diagnostics.SEM010.issues.bounded_ascii_requires_explicit_text_conversion]
+message = "超过一个字符的有界 ASCII 值必须显式转换为文本"
+help = "传给文本参数前，请使用 `↦ string` 显式转换该值"

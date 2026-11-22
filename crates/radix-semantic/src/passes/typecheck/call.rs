@@ -56,6 +56,8 @@ enum DirectionalViewKind {
 const ISSUE_ASCII_LITERAL_TEMPLATE_APPLICATION: &str = "ascii_literal_template_application";
 /// A checked argument cannot be stored in its declared parameter slot.
 const ISSUE_ARGUMENT_TYPE_MISMATCH: &str = "argument_type_mismatch";
+pub(super) const ISSUE_BOUNDED_ASCII_REQUIRES_TEXT_CONVERSION: &str =
+    "bounded_ascii_requires_explicit_text_conversion";
 /// A mutable scalar argument must match the borrowed cell's declared type exactly.
 const ISSUE_MUT_ARGUMENT_TYPE_MISMATCH: &str = "mut_argument_type_mismatch";
 /// A numeric collection was passed to a scalar user function without supported lifting.
@@ -636,7 +638,14 @@ impl TypeChecker<'_> {
                 }
             }
             let errors_before_unify = self.errors.len();
-            self.unify_carrier_assign(arg_ty, param.ty, arg.span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+            let bounded_ascii_text_refusal = self.errors[errors_before..]
+                .iter()
+                .any(|error| error.issue() == Some(ISSUE_BOUNDED_ASCII_REQUIRES_TEXT_CONVERSION));
+            // A named text-slot refusal was already emitted while checking the argument in its
+            // expected-type context; do not add the generic argument mismatch as a cascade.
+            if !bounded_ascii_text_refusal {
+                self.unify_carrier_assign(arg_ty, param.ty, arg.span, ISSUE_ARGUMENT_TYPE_MISMATCH);
+            }
             // Only add the cell-exactness diagnostic once ordinary carrier compatibility holds;
             // otherwise it would duplicate an already sufficient argument mismatch.
             if self.errors.len() == errors_before_unify {

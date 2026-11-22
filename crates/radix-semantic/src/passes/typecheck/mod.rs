@@ -2025,6 +2025,10 @@ mod sermo_view_locale_test;
 mod pin_store_test;
 
 #[cfg(test)]
+#[path = "bounded_text_argument_test.rs"]
+mod bounded_text_argument_test;
+
+#[cfg(test)]
 #[path = "sink_method_test.rs"]
 mod sink_method_test;
 

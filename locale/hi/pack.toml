@@ -5067,4 +5067,6 @@ help = '`{vel}` मान हटाएँ; यह केवल `{maxima}`, `{min
 [diagnostics.SEM010.issues.reducta_identity_type_mismatch]
 message = '`{vel}` मान reduction के परिणाम प्रकार से मेल नहीं खाता'
 help = 'Reduction के परिणाम प्रकार वाला `{vel}` मान दें।'
-
+[diagnostics.SEM010.issues.bounded_ascii_requires_explicit_text_conversion]
+message = "एक वर्ण से बड़ी सीमित ASCII मानों को पाठ में स्पष्ट रूप से बदलना आवश्यक है"
+help = "पाठ पैरामीटर में देने से पहले मान को `↦ string` से स्पष्ट रूप से बदलें"
