@@ -9,8 +9,11 @@ file and the repo disagree, the repo wins: `grammar/EBNF.md` (generated from
 is a highlighting consumer and never grammar truth.
 
 **Glyph law:** arrows mark runtime effects or typed boundaries. `←` stores,
-`↤` converts then stores, `↦` converts, `→` appears only in a return clause or
-function type (`"5" → int` is a parse error), `⇥` names the error channel type.
+`↢` awaits then stores (an await-directed declaration initializer only:
+`let T x ↢ future`; it is not an expression operator, and `↤` is refused on
+awaited bindings), `↤` converts then stores, `↦` converts, `→` appears only in a
+return clause or function type (`"5" → int` is a parse error), `⇥` names the
+error channel type.
 `=` and `:` state compile-time facts or labels, never a runtime store. There is
 no `x += 1`, no `x++`, no `x = 5` statement; the only runtime store is `←`, with
 postfix `↑` / `↓` as statements (not expressions).
