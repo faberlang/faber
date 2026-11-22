@@ -4238,6 +4238,11 @@ mod gather_intrinsic_tests;
 
 #[cfg(test)]
 #[cfg(feature = "device")]
+#[path = "scaled_cross_entropy_ad_test.rs"]
+mod scaled_cross_entropy_ad_test;
+
+#[cfg(test)]
+#[cfg(feature = "device")]
 #[path = "gt19_ad_acceptance_test.rs"]
 mod gt19_ad_acceptance_tests;
 

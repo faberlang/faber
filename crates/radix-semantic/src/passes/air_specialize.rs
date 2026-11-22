@@ -31,8 +31,8 @@ use crate::{
 use handroll::{FxHashMap, FxHashSet};
 use radix_hir::visit::{HirVisitor, HirVisitorMut, walk_expr, walk_expr_mut};
 use radix_hir::{
-    DefId, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem, HirItemKind, HirLocal,
-    HirModule, HirParam, HirStatement, HirTypeParam,
+    DefId, HirExpression, HirExpressionKind, HirFunction, HirId, HirItem, HirItemKind, HirLiteral,
+    HirLocal, HirModule, HirParam, HirStatement, HirTypeParam,
 };
 use radix_lexer::{Interner, Span, Symbol};
 
@@ -263,6 +263,8 @@ fn specialize_with_requests(
         } else {
             let instance = ids.next_def();
             let (type_map, index_map) = binding_maps(&bindings);
+            let size_values =
+                concrete_size_values(&template.function.type_params, &bindings, types);
             let mut function = template.function.clone();
             function.type_params.clear();
             // Clearing the binders makes this clone eligible for the concrete-only unroll
@@ -272,6 +274,7 @@ fn specialize_with_requests(
                 &mut function,
                 &type_map,
                 &index_map,
+                &size_values,
                 types,
                 interner,
                 &mut ids,
@@ -782,10 +785,50 @@ fn binding_maps(
 /// Substitute the callable signature, then rewrite supported body type slots and HIR identities.
 /// Generic parameters have already been cleared. Parameter/local `DefId`s and spans are retained;
 /// this is not definition rebinding or a rerun of typechecking and its semantic side tables.
+/// Compile-time integer value of a concrete `magnitudo` binding, when the witness
+/// is a single evaluable dimension (not a whole-shape tuple). `None` leaves the
+/// reference untouched, so symbolic or shape witnesses keep today's behavior.
+fn concrete_size_value(index: IndexId, types: &TypeTable) -> Option<u64> {
+    match radix_types::evaluate_index_dimension(index, types) {
+        Ok(Some(value)) => Some(value),
+        _ => None,
+    }
+}
+
+/// Compile-time integer value of every `magnitudo` parameter of the template,
+/// keyed by the parameter's own `DefId` — the identity a body's `Path` uses to
+/// read the size as a value.
+///
+/// Only single evaluable dimensions are listed. A whole-shape witness
+/// (`magnitudo Figura`) is not one integer, and an unevaluable witness never
+/// reaches instance substitution.
+fn concrete_size_values(
+    params: &[HirTypeParam],
+    bindings: &[ResolvedGenericBinding],
+    types: &TypeTable,
+) -> FxHashMap<DefId, u64> {
+    let mut values = FxHashMap::default();
+    for param in params
+        .iter()
+        .filter(|param| param.kind == radix_syntax::GenericParamKind::Magnitudo)
+    {
+        let Some(binding) = bindings.iter().find(|binding| binding.name == param.name) else {
+            continue;
+        };
+        if let GenericWitness::Magnitudo(index) = binding.witness
+            && let Some(value) = concrete_size_value(index, types)
+        {
+            values.insert(param.def_id, value);
+        }
+    }
+    values
+}
+
 fn substitute_function(
     function: &mut HirFunction,
     type_map: &FxHashMap<Symbol, TypeId>,
     index_map: &FxHashMap<Symbol, IndexId>,
+    size_values: &FxHashMap<DefId, u64>,
     types: &mut TypeTable,
     interner: &mut Interner,
     ids: &mut IdAllocator,
@@ -805,6 +848,7 @@ fn substitute_function(
     let mut rewriter = InstanceRewriter {
         type_map,
         index_map,
+        size_values,
         types,
         interner,
         next_hir: &mut ids.next_hir_id,
@@ -820,6 +864,12 @@ struct InstanceRewriter<'a> {
     type_map: &'a FxHashMap<Symbol, TypeId>,
     /// Size and shape witnesses in the same index arena as the rewritten types.
     index_map: &'a FxHashMap<Symbol, IndexId>,
+    /// Concrete integer value of every single-dimension `magnitudo` parameter,
+    /// keyed by the parameter's `DefId`. A body reading a size as a value
+    /// (`N ↦ f32`, `0 ‥ N`) lowers to the instance's literal, the same value the
+    /// substituted tensor shapes carry; an instance that kept the template's
+    /// symbolic `Path` would have no AIR carrier for it.
+    size_values: &'a FxHashMap<DefId, u64>,
     /// Extended with rewritten structural types and substituted index expressions.
     types: &'a mut TypeTable,
     /// Extended only when a size witness needs a concrete generic-argument spelling.
@@ -834,6 +884,16 @@ impl HirVisitorMut for InstanceRewriter<'_> {
         expr.ty = expr.ty.map(|ty| {
             substitute_type(ty, self.type_map, self.index_map, self.types, self.interner)
         });
+        // A size parameter read as a value becomes the instance's integer
+        // literal. The clone is concrete: every listed size has one evaluable
+        // value, and the substituted type slots above already carry it. The
+        // expression keeps its checked type (a size read is an integer), so
+        // the surrounding typechecked tree stays coherent.
+        if let HirExpressionKind::Path(def_id) = expr.kind
+            && let Some(&value) = self.size_values.get(&def_id)
+        {
+            expr.kind = HirExpressionKind::Literal(HirLiteral::Int(value));
+        }
         match &mut expr.kind {
             HirExpressionKind::Call(_, type_args, _, _)
             | HirExpressionKind::MethodCall(_, _, type_args, _, _) => {

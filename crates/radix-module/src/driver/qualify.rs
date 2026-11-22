@@ -165,7 +165,18 @@ pub fn qualify_for_target(
         float_literal_fold::fold(&mut unit.hir, &unit.types, &unit.interner);
         // Host float expressions compute in `f64` and round once at the store; device
         // callables keep per-operation rounding, and the evaluation view sees the same form.
-        float_widen::widen(&mut unit.hir, &mut unit.types, &unit.interner, &helpers);
+        // AIR-lane functions are device callables for this purpose: they lower through
+        // the AIR subset, which carries no runtime conversion, so a widened tree's
+        // `↦ f64` lifts and `↦ f32` store could never lower. Keeping their authored
+        // per-operation rounding is the only form the lane can execute.
+        let mut device_callables = helpers;
+        device_callables.extend(
+            unit.radix_lanes
+                .iter()
+                .filter(|(_, lane)| *lane == crate::driver::RadixLane::Air)
+                .map(|(def_id, _)| def_id),
+        );
+        float_widen::widen(&mut unit.hir, &mut unit.types, &unit.interner, &device_callables);
     }
     praefixum::evaluate(unit, name, body, config.defer_imported_praefixum)
 }

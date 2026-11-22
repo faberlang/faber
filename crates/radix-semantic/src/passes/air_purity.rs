@@ -566,7 +566,14 @@ impl AirPurityChecker<'_> {
                 // conversion needs an escaping runtime check even within a try region.
                 // An implicit store gets a distinct cause because range analysis failed
                 // to prove that the destination can hold the value without such a check.
-                if recovery.is_none() {
+                // A compile-time integer into a sized numeric cell is the one
+                // recovery-less exception: its value is known here, so AIR
+                // lowering folds it to a literal (`N ↦ f32`, the size scaling
+                // of a differentiable loss, arrives as a literal after
+                // instance specialization) and no runtime check exists to
+                // demand. The lowering folds exactly this pair; anything else
+                // it still refuses by name.
+                if recovery.is_none() && !self.const_numeric_conversio(source, target) {
                     let issue = if implicit.is_some() {
                         "air_store_not_proven"
                     } else {
@@ -755,6 +762,29 @@ impl AirPurityChecker<'_> {
             return false;
         };
         binary_range(op, a, b).is_some_and(|result| !range::fits_container(result))
+    }
+
+    /// Whether a recovery-less conversion folds at lowering time: the source's
+    /// integer value is known now ([`const_int_value`]) and the destination is
+    /// a float cell. A size read as a loss scale (`N ↦ f32`) is the admitting
+    /// case; an integer destination keeps needing an inline default (its
+    /// runtime range check is not folded away). The AIR lowering
+    /// (`radix-module`) folds the same pair to a literal, and each side fails
+    /// closed alone.
+    fn const_numeric_conversio(
+        &self,
+        source: &HirExpression,
+        target: &radix_hir::HirConversioTarget,
+    ) -> bool {
+        let radix_hir::HirConversioTarget::Type(ty) = target else {
+            return false;
+        };
+        let float = match self.types.get(*ty) {
+            Type::Primitive(Primitive::Fractus) => true,
+            Type::SizedNumeric(Primitive::Fractus, width) => !width.is_unbounded(),
+            _ => false,
+        };
+        float && const_int_value(source).is_some()
     }
 
     /// Constant singleton or supported declared integer-width range, refined by binary arithmetic.
