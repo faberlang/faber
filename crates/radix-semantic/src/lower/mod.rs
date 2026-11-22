@@ -943,8 +943,9 @@ impl<'a> Lowerer<'a> {
         self.local_static_sizes.pop();
     }
 
-    /// Record a block-local `const size N = 3` literal in the innermost scope,
-    /// so a later ranged-policy end can resolve its snapshot. No scope is a no-op.
+    /// Record a block-local size declaration's literal snapshot in the innermost
+    /// scope, so a later ranged-policy end can resolve it. Both `const size N = 3`
+    /// and the write-once `let size N ← 3` fix the value. No scope is a no-op.
     pub(super) fn record_local_static_size(&mut self, name: Symbol, value: u64) {
         if let Some(scope) = self.local_static_sizes.last_mut() {
             scope.insert(name, value);

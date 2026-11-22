@@ -1,9 +1,11 @@
-//! A module-scope static size may end a ranged-policy range.
+//! A size declaration with a literal value may end a ranged-policy range.
 //!
 //! `const size N = 8` is pre-scanned to a natural literal before signatures and
-//! bodies lower, so an end naming it resolves to that snapshot and enters the
-//! ordinary concrete ranged path. A `let size` witness and every other value
-//! name have no compile-time value there and stay refused as non-constant.
+//! bodies lower, and a write-once `let size N ← 8` fixes the same snapshot,
+//! so an end naming either resolves to that value and enters the ordinary
+//! concrete ranged path. A witness initialized from a non-literal and every
+//! other value name have no compile-time value there and stay refused as
+//! non-constant.
 
 use crate::PassConfig;
 use crate::locale::LocalePack;
@@ -87,10 +89,43 @@ fn block_local_static_size_ends_lower_to_their_snapshot() {
 }
 
 #[test]
+fn literal_let_size_witness_ends_lower_to_their_snapshot() {
+    let fixture = analyze_en(
+        "main {\n    let size ROWS ← 8\n    let trapping<i32, 0 ‥ ROWS> row ← 3\n    let wrapping<u32, 0 ‥ ROWS> ring ← 11\n    let saturating<u32, 1 … ROWS - 1> interior ← 20\n    print row\n    print ring\n    print interior\n}\n",
+    );
+    assert!(
+        fixture.is_ok(),
+        "a write-once witness with a literal value must check: {:?}",
+        fixture.diagnostics
+    );
+    let parts: Vec<_> = entry_local_tys(&fixture)
+        .into_iter()
+        .filter_map(|ty| match fixture.result.types.get(ty) {
+            Type::RangedInt {
+                policy,
+                width,
+                lo,
+                hi,
+                ..
+            } => Some((*policy, *width, *lo, *hi)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            (IntPolicy::Trapping, NumericWidth::I32, 0, 7),
+            (IntPolicy::Wrapping, NumericWidth::U32, 0, 7),
+            (IntPolicy::Saturating, NumericWidth::U32, 1, 7),
+        ]
+    );
+}
+
+#[test]
 fn value_name_and_runtime_witness_ends_stay_refused() {
     for source in [
         "fn bound(int n) → void {\n    let saturating<u32, 0 ‥ n> x ← 1\n    print x\n}\n\nmain {\n    bound(8)\n}\n",
-        "main {\n    let size N ← 8\n    let trapping<i32, 0 ‥ N> x ← 1\n    print x\n}\n",
+        "main {\n    let int n ← 8\n    let size N ← n\n    let trapping<i32, 0 ‥ N> x ← 1\n    print x\n}\n",
     ] {
         let fixture = analyze_en(source);
         assert!(
@@ -98,7 +133,7 @@ fn value_name_and_runtime_witness_ends_stay_refused() {
                 .diagnostics
                 .iter()
                 .any(|diag| diag.issue() == Some("ranged_policy_bound_not_constant")),
-            "a non-static end must stay refused: {:?}",
+            "a non-literal end must stay refused: {:?}",
             fixture.diagnostics
         );
     }

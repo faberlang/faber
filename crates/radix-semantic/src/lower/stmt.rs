@@ -165,8 +165,10 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
             // values, they do not need an explicit lift in annotation extents.
             lowerer.figura_extent_admissible_locals.insert(def_id);
             let init = lowerer.lower_expr(&decl.init);
-            if let (true, radix_syntax::ExprKind::Literal(radix_syntax::Literal::Int(value))) =
-                (decl.is_static, &decl.init.kind)
+            // A size witness is write-once, so a literal initializer fixes the
+            // snapshot whether the declaration is `const size` or `let size`.
+            if let radix_syntax::ExprKind::Literal(radix_syntax::Literal::Int(value)) =
+                &decl.init.kind
             {
                 lowerer.record_local_static_size(decl.name.name, *value);
             }

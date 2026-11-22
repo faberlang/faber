@@ -1473,10 +1473,12 @@ impl Lowerer<'_> {
     /// report its first width-lowering issue, if any. A range after the width
     /// (`saturating<u32, 0‥8>`) takes the ranged path, and a range end may name
     /// a static size (`const size N = 8`), at module scope or in an enclosing
-    /// block, which resolves to that declaration's natural literal. A local or
-    /// generic binding of the same name shadows that declaration, and a size
-    /// parameter, a `let size` witness, and every other value name have no
-    /// compile-time value here and stay refused as non-constant.
+    /// block, or a write-once size declaration with a literal initializer
+    /// (`let size N ← 8`), which resolves to that declaration's natural literal.
+    /// A local or generic binding of the same name shadows that declaration, and
+    /// a size parameter, a witness initialized from a non-literal, and every
+    /// other value name have no compile-time value here and stay refused as
+    /// non-constant.
     fn lower_word_type(
         &mut self,
         params: &[GenericArgExpr],
