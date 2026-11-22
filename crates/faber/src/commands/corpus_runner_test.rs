@@ -611,6 +611,28 @@ fn a_missing_bare_input_is_a_load_error() {
     assert!(single(&dir.path().join("missing.fab")).is_err());
 }
 
+#[test]
+fn a_bare_package_case_reads_its_manifest_args() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let package = dir.path().join("a1-rowops");
+    fs::create_dir_all(package.join("src")).expect("package dirs");
+    fs::write(package.join("faber.toml"), SMOKE_MANIFEST).expect("manifest");
+    fs::write(
+        package.join("src").join("main.fab"),
+        "+++ toml\n[case]\nargs = [\"header\"]\n+++ faber\nmain {\n}\n+++ text stdout\n\n",
+    )
+    .expect("entry");
+    fs::write(
+        package.join("case.toml"),
+        "version = 1\ninput = \".\"\nargs = [\"6\"]\n",
+    )
+    .expect("case manifest");
+    let case = single(&package).expect("a bare package manifest is its case");
+    assert_eq!(case.id, "a1-rowops");
+    assert_eq!(case.dir, package);
+    assert_eq!(case.args, ["6"], "the manifest args, not the entry header");
+}
+
 /// A suite-shaped tree holding one file `cases/<sub>/<name>.fab`: returns the temp dir, the cases
 /// root, and the file, which `parse_source_case` takes.
 fn source_in_suite(sub: &str, name: &str, source: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {

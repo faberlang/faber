@@ -761,13 +761,36 @@ pub(super) fn cmd_corpus(args: &CorpusArgs) {
 /// Build the one-case "suite" for a bare input (no `corpus.toml`). The case is judged like a
 /// single-file suite case: its stream sections are its oracle and stdin, a missing section is not
 /// checked, and with no `[case]` header it pins an ordinary `pass` with the default runner bound,
-/// an empty argv, and exit 0. A package input takes its sections from its entry unit.
+/// an empty argv, and exit 0. A package input carrying a `case.toml` loads that manifest exactly
+/// as a suite case, so its declared args and target pins apply; a package without one takes its
+/// sections from its entry unit.
 ///
 /// `input` must be absolute (the command absolutizes it first). A package whose entry cannot be
 /// discovered returns a classified diagnostic, and so does an input that does not exist; a file
 /// with no parent is a configuration error. Only `interpreter` and `clif-jit` reach here, so the
-/// header's `[case.targets]` is read for `target` with the usual `clif-jit` fallback.
+/// header's or manifest's target pins are read for `target` with the usual `clif-jit` fallback.
 fn single_case(input: &Path, target: &str) -> Result<Case, SuiteError> {
+    let manifest_path = input.join(CASE_MANIFEST);
+    if input.is_dir() && manifest_path.is_file() {
+        let text = fs::read_to_string(&manifest_path).map_err(|error| {
+            SuiteError::with_status(
+                exit_status::NO_INPUT,
+                format!("cannot read {}: {error}", manifest_path.display()),
+            )
+        })?;
+        let cases_root = input
+            .parent()
+            .ok_or_else(|| format!("input has no parent: {}", input.display()))?;
+        return Ok(parse_case(
+            &text,
+            &manifest_path,
+            cases_root,
+            target,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            None,
+        )?);
+    }
     let unit = if input.exists() {
         section_unit(input)?
     } else {
@@ -1338,7 +1361,8 @@ fn parse_source_case(
 
 /// The spec of a package case: the directory `package`, beneath `cases_root`, holds a
 /// `faber.toml` and is the case's input and working directory. Its entry unit's `[case]` header and
-/// sections supply everything a `case.toml` would, exactly as for a bare package input
+/// sections supply everything a `case.toml` would. A package directory that carries a
+/// `case.toml` is loaded as a manifest case instead, both here and for a bare input
 /// (`single_case`).
 ///
 /// # Errors

@@ -159,6 +159,52 @@ fn corpus_judges_a_package_directory_by_its_entry_sections() {
     assert_eq!(records(&output.stdout)[0]["reason"], "stdout mismatch");
 }
 
+#[cfg(feature = "mir-clif")]
+#[test]
+fn corpus_runs_a_package_case_with_its_manifest_args_on_clif_jit() {
+    let temp = tempfile::tempdir().expect("temporary package directory");
+    let src = temp.path().join("src");
+    fs::create_dir(&src).expect("create source directory");
+    fs::write(
+        src.join("main.fab"),
+        "+++ faber\n@ cli { name = \"args-probe\" }\n@ operand { type = int, binding = n }\nmain args argv {\n    print argv.n\n}\n\n+++ text stdout\n7\n",
+    )
+    .expect("write entry source");
+    fs::write(
+        temp.path().join("faber.toml"),
+        "[package]\nname = \"args-probe\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .expect("write package manifest");
+    fs::write(
+        temp.path().join("case.toml"),
+        "version = 1\ninput = \".\"\nargs = [\"7\"]\n",
+    )
+    .expect("write case manifest");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+        .args(["corpus", "--target", "clif-jit"])
+        .arg(temp.path())
+        .output()
+        .expect("run corpus package");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let rows = records(&output.stdout);
+    assert_eq!(
+        rows[0]["status"],
+        "pass",
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let argv = rows[0]["command"]["argv"].as_array().expect("case argv");
+    assert!(
+        argv.iter().any(|arg| arg == "7"),
+        "the declared argument is forwarded: {argv:?}"
+    );
+}
+
 #[cfg(feature = "interpreter")]
 #[test]
 fn corpus_suite_rooted_input_uses_its_own_sections_and_original_working_directory() {
