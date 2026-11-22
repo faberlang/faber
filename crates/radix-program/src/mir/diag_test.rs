@@ -136,3 +136,49 @@ fn diagnostics_in_a_file_with_frontmatter_report_the_physical_line() {
         "the span indexes the raw file"
     );
 }
+
+/// The unwitnessed runtime generic shape refusal keeps its compact identity but
+/// must still print its message: an issue'd `PKG001` diagnostic renders prose
+/// only through its own locale-pack issue row, and the corpus case for this
+/// refusal reads the sentence from stderr. The lowering side proves the
+/// monomorphizer emits exactly this identity (`runtime_shape_test.rs`); this
+/// test pins the other half of the chain, the rendered row.
+#[test]
+fn runtime_generic_shape_refusal_renders_its_message_through_the_pack_row() {
+    // The exact `MirError::validation` output for this refusal: the message is
+    // `invalid MIR: {what}` and the issue is `mir_lower_issue("invalid_mir", what)`.
+    let source = "first line\nsecond line\nthird line\n";
+    let path: PathBuf = std::env::temp_dir().join(format!(
+        "faber-diag-runtime-shape-row-{}.fab",
+        std::process::id()
+    ));
+    std::fs::write(&path, source).expect("write fixture source");
+    let diagnostic = mir_error_diag(
+        &path,
+        MirError {
+            message: "invalid MIR: runtime generic shape has no stable formal carrier witness"
+                .to_owned(),
+            issue: "invalid_mir_runtime_generic_shape_has_no_stable_formal_carrier_witness"
+                .to_owned(),
+            span: Span::new(11, 17),
+            definition_span: None,
+        },
+    );
+    std::fs::remove_file(&path).expect("remove fixture source");
+
+    assert_eq!(diagnostic.code, Some("PKG001"));
+    assert_eq!(
+        arg(&diagnostic, "issue"),
+        Some("invalid_mir_runtime_generic_shape_has_no_stable_formal_carrier_witness")
+    );
+    let pack = radix_module::locale::LocalePack::from_toml_path(
+        radix_module::locale::workspace_locale_pack_path("en"),
+    )
+    .expect("the installed en pack should load");
+    let rendered = radix_module::diagnostics::render_plain_with_pack(&diagnostic, &pack)
+        .expect("the pack row should render");
+    assert!(
+        rendered.contains("runtime generic shape has no stable formal carrier witness"),
+        "the refusal's sentence must reach the rendered report:\n{rendered}"
+    );
+}

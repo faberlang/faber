@@ -5819,6 +5819,11 @@ help = "compilator C unitatem emissam reppulit; detail est exitus ipsius compila
 message = "{step} cum '{compiler}' defecit: {detail}"
 help = "compilator C binarium nectere non potuit; detail est exitus ipsius nectentis"
 
+# Recusatio demissionis MIR; ratio in pack en nota est.
+[diagnostics.PKG001.issues.invalid_mir_runtime_generic_shape_has_no_stable_formal_carrier_witness]
+message = "MIR invalidum: figura generica temporis currentis testimonium formale stabile portatoris non habet"
+help = "magnitudines temporis currentis apud vocationem expresse trade, ut `conv<magnitudo A, magnitudo B>(raw)`, aut functioni parametrum quod dimensionem portat da; dimension generis reditus sola portator non est"
+
 # Advice rows (info severity, never an error): "serialized by the backend".
 # `faber check --device D [--partitions N]` names each kernel D runs
 # serialized; `kernel`, `entry`, `device`, `partitions` and `reason` are args.

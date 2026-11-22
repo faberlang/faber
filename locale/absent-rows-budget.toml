@@ -11,10 +11,13 @@
 # en/la carry the issue row, translated packs budget the absent translation.
 # 2026-11-12: diagnostic rows for LOCALE003, SEM060-SEM064 and WARN018-WARN033
 # were translated in the remaining packs; budgets now reflect the smaller debt.
+# 2026-11-22: +2 each for the PKG001.invalid_mir_runtime_generic_shape_has_no_
+# stable_formal_carrier_witness row (MIR-lowering refusal, message + help);
+# en/la carry it, translated packs keep the compact identity until translated.
 [budget]
-ar = 747
-hi = 748
-"th-TH" = 748
-vi = 749
-"zh-Hans" = 754
-"zh-Hant" = 756
+ar = 749
+hi = 750
+"th-TH" = 750
+vi = 751
+"zh-Hans" = 756
+"zh-Hant" = 758

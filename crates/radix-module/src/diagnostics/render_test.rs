@@ -130,6 +130,9 @@ fn en_pkg001_issue_rows_render_with_raising_site_arguments() {
             "device_target_limit" | "device_runtime_failure" => &["device", "reason"],
             "c_runtime_unavailable" => &["detail"],
             "c_compile_failed" | "c_link_failed" => &["step", "compiler", "detail"],
+            // The MIR-lowering refusal row restates the producer message; its
+            // raising site passes only the issue identity.
+            "invalid_mir_runtime_generic_shape_has_no_stable_formal_carrier_witness" => &[],
             "evm_unsupported" => &["shape", "reason"],
             other => panic!("add the raising-site arguments for PKG001.{other}"),
         };

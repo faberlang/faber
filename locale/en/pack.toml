@@ -6444,6 +6444,14 @@ help = "the C compiler rejected the emitted unit; the detail is the compiler's o
 message = "{step} with '{compiler}' failed: {detail}"
 help = "the C compiler could not link the binary; the detail is the linker's own output"
 
+# MIR-lowering refusal row. An issue'd PKG001 diagnostic renders its message
+# only through its own issue row, so a refusal whose message the corpus oracle
+# reads from stderr needs one. The row's args: none; it restates the producer
+# message of `MirError::validation`.
+[diagnostics.PKG001.issues.invalid_mir_runtime_generic_shape_has_no_stable_formal_carrier_witness]
+message = "invalid MIR: runtime generic shape has no stable formal carrier witness"
+help = "pass the run-time sizes as explicit size arguments at the call, such as `conv<size A, size B>(raw)`, or give the callable a parameter that carries the extent; the extent in the result type alone is not a carrier"
+
 # Advice rows (info severity, never an error): "serialized by the backend".
 # `faber check --device D [--partitions N]` names each kernel D runs
 # serialized; `kernel`, `entry`, `device`, `partitions` and `reason` are args.
