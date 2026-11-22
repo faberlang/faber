@@ -54,7 +54,9 @@ pub mod module {
     /// Cranelift object/JIT selection, JIT image ownership, and runtime symbol bindings from
     /// [`radix_module`]. A JIT output must remain alive while its compiled program runs.
     #[cfg(feature = "mir-clif")]
-    pub use radix_module::{ClifEngine, ClifJitOutput, ClifRuntimeTable};
+    pub use radix_module::{
+        ClifEngine, ClifJitOutput, ClifRuntimeTable, install_clif_runtime, installed_clif_runtime,
+    };
     /// Compiler entry/result types and output carriers from [`radix_module`], configuration
     /// and warning policy from [`radix_module::driver`], and diagnostic catalog lookup from
     /// [`radix_module::diagnostics`]. An absent output denotes failure; warnings alone need

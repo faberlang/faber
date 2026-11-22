@@ -407,6 +407,32 @@ impl ClifRuntimeTable {
     }
 }
 
+/// Runtime symbol table installed by the process that links a CLIF runtime.
+///
+/// `radix-module` has no crate edge to any `runtime/*` crate, so the binary that
+/// links the runtime registers its table here once at startup; build-time
+/// `praefixum` evaluation reads it for the in-process JIT image. Code and data
+/// behind the addresses must stay alive for as long as an image uses them. The
+/// first installation wins; later calls are ignored.
+#[cfg(feature = "mir-clif")]
+static CLIF_RUNTIME: std::sync::OnceLock<ClifRuntimeTable> = std::sync::OnceLock::new();
+
+/// Register the runtime symbol table for in-process CLIF JIT execution.
+///
+/// Intended for the product binary, which links the runtime; this crate never
+/// links one itself. Nothing is validated, and the first call wins.
+#[cfg(feature = "mir-clif")]
+pub fn install_clif_runtime(table: ClifRuntimeTable) {
+    CLIF_RUNTIME.get_or_init(|| table);
+}
+
+/// The installed runtime symbol table, when the process registered one.
+#[cfg(feature = "mir-clif")]
+#[must_use]
+pub fn installed_clif_runtime() -> Option<&'static ClifRuntimeTable> {
+    CLIF_RUNTIME.get()
+}
+
 /// Experimental Metal Shading Language source output.
 #[cfg(feature = "mir-metal")]
 pub struct MetalTextOutput {

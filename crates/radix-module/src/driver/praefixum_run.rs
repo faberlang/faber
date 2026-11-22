@@ -255,7 +255,12 @@ pub fn run_linked_function(
         return Err(unsupported("no lowered body".to_owned()));
     };
     let result_ty = function.return_ty;
-    let runtime = faber_rt_clif::runtime_symbols();
+    // A process that links a CLIF runtime registers its table at startup; this crate has no
+    // `runtime/*` edge for its own tests, so the direct binding remains the fallback there.
+    let runtime = match crate::installed_clif_runtime() {
+        Some(table) => table.symbols(),
+        None => faber_rt_clif::runtime_symbols(),
+    };
     let image = radix_mir_clif::emit_jit_value(validated, interner, &runtime, function_id).map_err(|error| {
         if error.shape == radix_mir_clif::NO_VALUE_SHAPE {
             invalid("praefixum_no_result", span)
