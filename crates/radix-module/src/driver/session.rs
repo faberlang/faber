@@ -181,11 +181,6 @@ pub struct Config {
     /// admits proved ordinary functions as private device variants.
     pub device_mode: DeviceMode,
 
-    /// When true, `llvm-text` emit for modules with device roles writes the
-    /// NVVM device module (kernel bodies, `; @nucleum device-entry`) instead
-    /// of the host-partition CPU stub. Used by the `--cuda-descriptor` emit route.
-    pub emit_nvvm_device_module: bool,
-
     /// Import path templates for `§name/rest` validation and resolution.
     ///
     /// Package mode populates this from `[paths.templates]` (values are package-root
@@ -281,7 +276,6 @@ impl Default for Config {
             no_fuse: false,
             kernel_lowering: KernelLowering::Device,
             device_mode: DeviceMode::Explicit,
-            emit_nvvm_device_module: false,
             import_path_templates: None,
             complexity_budget: None,
             kernel_complexity_budget: None,
@@ -501,16 +495,6 @@ impl Config {
     #[must_use]
     pub fn with_device_mode(mut self, mode: DeviceMode) -> Self {
         self.device_mode = mode;
-        self
-    }
-
-    /// Emit the NVVM device module from `llvm-text` when device roles exist.
-    ///
-    /// Default `llvm-text` keeps the host-partition CPU representation. This selects the
-    /// device-side output without changing target identity or enabling a backend feature.
-    #[must_use]
-    pub fn with_nvvm_device_module(mut self) -> Self {
-        self.emit_nvvm_device_module = true;
         self
     }
 

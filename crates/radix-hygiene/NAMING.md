@@ -53,7 +53,7 @@ existing `production_hygiene_budgets` pattern.
    (`en`), with an explicit `locale` header, so the fixture says which surface it is.
 4. Test helpers are ordinary identifiers (R1). `emit_filum_with_target` becomes
    `emit_thread_kernel_with_target`; it is never a third name beside
-   `emit_cuda_device_artifact`.
+   `emit_llvm_text_probe`.
 
 ## R3. Diagnostics
 

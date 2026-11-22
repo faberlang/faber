@@ -1176,8 +1176,8 @@ pub struct DeviceRunPhases {
     /// Host time of the image build spent emitting the backend artifact, in
     /// nanoseconds.
     pub image_emission_ns: u64,
-    /// Image-build wall time spent compiling the emitted NVVM module to PTX, in nanoseconds;
-    /// zero when no PTX compilation occurs, including Metal and CPU images.
+    /// Image-build wall time spent compiling a backend artifact to PTX, in nanoseconds;
+    /// zero when no PTX compilation occurs, including Metal, CPU, and KIR-printed PTX images.
     pub image_ptx_compile_ns: u64,
     /// Exclusive source-kernel construction windows; shared work and emission are separate.
     pub image_kernel_construction_ns: std::collections::BTreeMap<String, u64>,

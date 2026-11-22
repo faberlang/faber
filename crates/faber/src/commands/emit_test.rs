@@ -54,7 +54,6 @@ fn emit_command(input: &Path, target: Target) -> EmitCommand {
         package: false,
         target,
         reflection: false,
-        cuda_descriptor: None,
         output: None,
         diagnostic_mode: DiagnosticMode::Normal,
         diagnostics_locale_pack: None,

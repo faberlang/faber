@@ -442,29 +442,6 @@ fn reject_in_memory_engine(target: Option<crate::cli::FaberCliTarget>) {
     exit_status::exit_usage();
 }
 
-#[cfg(faber_nvvm_emit)]
-fn validate_cuda_descriptor_request(command: &EmitCommand) {
-    if command.cuda_descriptor.is_none() {
-        return;
-    }
-    if command.target.as_str() != "llvm-text" {
-        eprintln!("error: --cuda-descriptor requires --target llvm-text");
-        exit_status::exit_usage();
-    }
-    if command.input.is_empty() || command.input[0] == "-" {
-        eprintln!("error: --cuda-descriptor requires a file input (stdin cannot be re-read)");
-        exit_status::exit_usage();
-    }
-    if package::use_package_compiler_for_emit_from_args(
-        command.target,
-        &command.input,
-        command.package,
-    ) {
-        eprintln!("error: --cuda-descriptor requires a single-file input");
-        exit_status::exit_usage();
-    }
-}
-
 /// Install library lookup policy before invoking an admitted handler. Individual arms adapt
 /// product arguments to typed services and retain their own feature, input-shape, and exit policy.
 /// The embedded fallback is not installed here: only command paths that have admitted input and
@@ -590,13 +567,7 @@ fn dispatch(command: Command) {
                 diagnostics_locale: args.diagnostics_locale,
                 output_mode: radix::module::codegen::OutputMode::Application,
                 module_name: None,
-                #[cfg(faber_nvvm_emit)]
-                cuda_descriptor: args.cuda_descriptor,
-                #[cfg(not(faber_nvvm_emit))]
-                cuda_descriptor: None,
             };
-            #[cfg(faber_nvvm_emit)]
-            validate_cuda_descriptor_request(&emit_command);
             // Availability is not a routing decision: even a known target can be absent from this
             // binary. Refuse it before choosing Faber-source, package, or single-file emission.
             if !package::target_gate::target_compiled_in(emit_command.target) {

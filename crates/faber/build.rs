@@ -32,13 +32,6 @@ mod build_env;
 const LOCALES: &[&str] = &["ar", "en", "hi", "la", "th-TH", "vi", "zh-Hans", "zh-Hant"];
 
 fn main() {
-    // Keep the optional NVVM CLI path on a product-owned cfg instead of leaking the backend
-    // feature spelling through the CLI source surface.
-    println!("cargo:rustc-check-cfg=cfg(faber_nvvm_emit)");
-    if env::var_os("CARGO_FEATURE_MIR_LLVM").is_some() {
-        println!("cargo:rustc-cfg=faber_nvvm_emit");
-    }
-
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let locale_root = manifest_dir.join("../../locale");

@@ -40,9 +40,9 @@ radix-hir-faber = { path = "../radix-hir-faber", optional = true }
 radix-types = { path = "../radix-types" }
 radix-mir = { path = "../radix-mir" }
 radix-mir-fmir = { path = "../radix-mir-fmir" }
-# Differentiable-GPU campaign (S1-6): the S1-3 device-artifact emitters (Metal
-# MSL + CUDA NVVM/PTX) the faber device-program constructor consumes through
-# the shared radix-mir surface. Build-time only — never a runtime dependency.
+# Differentiable-GPU campaign (S1-6): the Metal MSL device-artifact emitter the
+# faber device-program constructor consumes through the shared radix-mir
+# surface. Build-time only — never a runtime dependency.
 # DDPP1-U2 (C2 feature isolation): gated `optional`, pulled only by `mir-metal`.
 radix-mir-clif = { path = "../radix-mir-clif", optional = true }
 # DDPP1-U2 (C2 feature isolation): gated `optional`, pulled only by `mir-llvm`.

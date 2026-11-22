@@ -3950,7 +3950,7 @@ fn tiny_linear_device_two_matmul_metal_route_prints_the_reference_fixture() {
     assert_metal_route_matches_reference_fixture("tiny-linear-device-two-matmul");
 }
 
-/// CUDA runs the matmul and the fused bias add as one NVVM kernel that stores
+/// CUDA runs the matmul and the fused bias add as one PTX kernel that stores
 /// `x·W + b` into the output parameter `y`. The out-parameter form used to
 /// store the raw accumulator, so CUDA printed `x·W`.
 #[test]
@@ -3964,7 +3964,7 @@ fn tiny_linear_device_relu_cuda_route_prints_the_reference_fixture() {
     assert_cuda_route_matches_reference_fixture("tiny-linear-device-relu");
 }
 
-/// Two matmuls run as one NVVM kernel per matmul; the final one stores
+/// Two matmuls run as one PTX kernel per matmul; the final one stores
 /// `(x·W)·V + b` into the output parameter `y`.
 #[test]
 fn tiny_linear_device_two_matmul_cuda_route_prints_the_reference_fixture() {

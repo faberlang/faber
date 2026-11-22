@@ -20,8 +20,8 @@
 //! SIMD/parallel reduction instead of the scalar interpreter fold; they obey
 //! the device contract's magnitude-scaled reduction tolerance, not bit equality.
 //!
-//! TARGET: this module serves the CPU device engine; GPU lane emitters
-//! (Metal, NVVM) are separate backends with their own fault channels.
+//! TARGET: this module serves the CPU device engine; GPU lane paths (KIR on
+//! Metal and NVPTX) are separate backends with their own fault channels.
 
 pub mod abi;
 mod grouped;

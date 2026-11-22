@@ -328,68 +328,6 @@ fn compile_wgsl_with_library_bindings(
     result
 }
 
-/// Build the product's NVVM module session using the same reader fallback as ordinary emission.
-#[cfg(faber_nvvm_emit)]
-fn cuda_descriptor_session(
-    command: &EmitCommand,
-    code_pack: Option<&radix::module::locale::LocalePack>,
-) -> radix::module::Session {
-    let mut config = emit_locale_base()
-        .with_target(command.target)
-        .with_output_mode(command.output_mode)
-        .with_dev_locale_root();
-    if let Some(name) = command.module_name.as_deref() {
-        config = config.with_module_name(Some(name.to_owned()));
-    }
-    if let Some(pack) = code_pack {
-        config = if command.locale.is_some() {
-            config.with_resolved_locale_pack(pack.clone())
-        } else {
-            config.with_locale_pack(pack.clone())
-        };
-    }
-    radix::module::Session::new(config.with_nvvm_device_module())
-}
-
-/// Compile an LLVM device module with NVVM lowering enabled for descriptor sidecars.
-#[cfg(faber_nvvm_emit)]
-fn compile_cuda_descriptor_emit(
-    command: &EmitCommand,
-    code_pack: Option<&radix::module::locale::LocalePack>,
-) -> radix::CompileResult {
-    let (_, source) = super::read_source(&command.input);
-    let session = cuda_descriptor_session(command, code_pack);
-    radix::program::compile_prepared_program_path(&session, Path::new(&command.input[0]), &source)
-}
-
-/// Generate and write the NVVM kernel descriptor JSON beside the successful LLVM emit.
-#[cfg(faber_nvvm_emit)]
-fn write_cuda_descriptor_sidecar(
-    command: &EmitCommand,
-    code_pack: Option<&radix::module::locale::LocalePack>,
-    descriptor_path: &Path,
-) {
-    let (name, source) = super::read_source(&command.input);
-    let session = cuda_descriptor_session(command, code_pack);
-    match radix::driver::cuda_kernel_descriptor_json(&session, &name, &source) {
-        Ok(json) => {
-            faber_cli::postprocess::write_text_artifact(descriptor_path, &format!("{json}\n"))
-        }
-        Err(diagnostics) => {
-            for diagnostic in &diagnostics {
-                if diagnostic.is_error() {
-                    eprintln!("{}", radix::module::diagnostics::render_plain(diagnostic));
-                }
-            }
-            eprintln!(
-                "error: failed to write CUDA kernel descriptor to '{}'",
-                descriptor_path.display()
-            );
-            faber_cli::exit_status::exit_data_error();
-        }
-    }
-}
-
 /// Compile the normal single-file emitter, including the import-analysis retry used by `emit`.
 fn compile_regular_single_file_emit(
     command: &EmitCommand,
@@ -484,18 +422,6 @@ pub fn cmd_emit_with_locale(command: EmitCommand, format: bool, linter: bool) {
         return;
     }
 
-    #[cfg(faber_nvvm_emit)]
-    let result = if let Some(diagnostic) = typescript_test_only_source_diagnostic(&command) {
-        radix::CompileResult {
-            output: None,
-            diagnostics: vec![diagnostic],
-        }
-    } else if command.cuda_descriptor.is_some() {
-        compile_cuda_descriptor_emit(&command, code_pack.as_ref())
-    } else {
-        compile_regular_single_file_emit(&command, code_pack.as_ref(), &locale_base)
-    };
-    #[cfg(not(faber_nvvm_emit))]
     let result = if let Some(diagnostic) = typescript_test_only_source_diagnostic(&command) {
         radix::CompileResult {
             output: None,
@@ -515,11 +441,6 @@ pub fn cmd_emit_with_locale(command: EmitCommand, format: bool, linter: bool) {
         eprintln!("compilation failed");
         faber_cli::exit_status::exit_data_error();
     };
-
-    #[cfg(faber_nvvm_emit)]
-    if let Some(descriptor_path) = command.cuda_descriptor.as_deref() {
-        write_cuda_descriptor_sidecar(&command, code_pack.as_ref(), descriptor_path);
-    }
 
     if command.reflection {
         #[cfg(not(feature = "run"))]

@@ -460,7 +460,6 @@ pub fn compile_analyzed(session: &Session, name: &str, source: &str, analyzed: A
         session.config.module_name.as_deref(),
         session.config.no_fuse,
         session.config.device_mode,
-        session.config.emit_nvvm_device_module,
         &session.config.target_bindings,
         session.config.host_worker_count,
         #[cfg(feature = "mir-clif")]
@@ -946,7 +945,6 @@ fn generate_output(
     module_name: Option<&str>,
     no_fuse: bool,
     device_mode: DeviceMode,
-    emit_nvvm_device_module: bool,
     target_bindings: &TargetBindings,
     host_worker_count: Option<HostWorkerCount>,
     #[cfg(feature = "mir-clif")] clif_engine: &crate::ClifEngine,
@@ -995,7 +993,7 @@ fn generate_output(
             // The LLVM text target lowers the modular-word family
             // (modulus<u8|u16|u32|u64>) as unsigned integral scalars. All
             // other unsupported targets keep the gate.
-            generate_llvm_text_output(analysis, no_fuse, device_mode, emit_nvvm_device_module)
+            generate_llvm_text_output(analysis, no_fuse, device_mode)
         }
         #[cfg(not(feature = "mir-llvm"))]
         Target::MirLlvm => Err(unavailable_target_spanned(Target::MirLlvm)),
@@ -1284,18 +1282,15 @@ fn imported_entry_error_spanned(error: &radix_mir::device::MirImportedEntryError
     SpannedCodegenError { message: error.message(), args: vec![DiagnosticArg::new("issue", error.issue())], span: None }
 }
 
-/// Lower validated MIR and select host-partition or NVVM device text emission.
+/// Lower validated MIR and select host or host-partition LLVM text emission.
 ///
 /// Imported entry roles join local roles before selection. Host partitions retain
-/// the complete visibility metadata required for launch admission; device-module
-/// emission forwards only synthetic metadata so private named helpers cannot
-/// regain launch visibility through their composition roles.
+/// the complete visibility metadata required for launch admission.
 #[cfg(feature = "mir-llvm")]
 fn generate_llvm_text_output(
     analysis: &mut AnalyzedModule,
     no_fuse: bool,
     device_mode: DeviceMode,
-    emit_nvvm_device_module: bool,
 ) -> Result<crate::Output, SpannedCodegenError> {
     prepare_mir_lowering_interner(analysis);
     let local_device_roles = crate::mir::device_entry_roles_from_hir(&analysis.hir, &analysis.interner);
@@ -1306,21 +1301,9 @@ fn generate_llvm_text_output(
     let device_roles =
         merged_target_entry_roles(local_device_roles, &mir).map_err(|error| imported_entry_error_spanned(&error))?;
     // Default LLVM emission is a CPU module. With device roles it must emit
-    // a host partition, not device bodies masquerading as CPU functions. The
-    // explicit device-module option instead pairs NVVM text with its descriptor.
-    let code = if emit_nvvm_device_module || device_roles.is_empty() {
-        // Named NVVM entries use the launch-filtered role map. Retain only
-        // source-less closure metadata so private named helpers cannot regain
-        // entry status through their composition role.
-        let llvm_metadata = mir
-            .device_function_metadata
-            .iter()
-            .filter(|(_, metadata)| metadata.origin == crate::mir::MirFunctionOrigin::SyntheticKernelClosure)
-            .map(|(function, metadata)| (*function, *metadata))
-            .collect::<crate::mir::MirDeviceFunctionMetadataMap>();
+    // a host partition, not device bodies masquerading as CPU functions.
+    let code = if device_roles.is_empty() {
         crate::mir::emit_llvm_text_probe(crate::mir::LlvmEmitRequest {
-            device_roles: Some(device_roles),
-            device_function_metadata: Some(llvm_metadata),
             ..crate::mir::LlvmEmitRequest::new(&mir.validated, &mir.interner)
         })
         .map_err(llvm_text_codegen_error)?
@@ -1409,60 +1392,6 @@ fn generate_clif_output(
             Ok(crate::Output::ClifJit(crate::ClifJitOutput { program }))
         }
     }
-}
-
-/// Build pretty-printed NVVM kernel-descriptor JSON from one source module.
-///
-/// Requires exactly `Target::MirLlvm`, not the host alias. Re-analyzes `source`
-/// with an empty import contract, lowers it with the session's fusion policy,
-/// and merges local and carried imported device-entry roles before descriptor
-/// construction. This shares the LLVM device-module lowering path but does not
-/// require `emit_nvvm_device_module` to be set. Pair it with that emission mode
-/// when the descriptor must describe an emitted device module.
-///
-/// Returns JSON in memory; it writes no sidecar and invokes no device tools.
-/// Reader-pack loading, embeds, and build-time evaluation can still occur in
-/// the front half. Analysis warnings are not returned separately on success,
-/// and this helper does not apply the compilation warning-promotion boundary.
-///
-/// # Errors
-///
-/// Returns diagnostics for the wrong session target, analysis/lowering failures,
-/// imported-entry admission or descriptor-construction failures (including no
-/// kernel-role entries), or JSON serialization failure.
-#[cfg(feature = "mir-llvm")]
-#[cfg(feature = "mir-core")]
-pub fn cuda_kernel_descriptor_json(session: &Session, name: &str, source: &str) -> Result<String, Vec<Diagnostic>> {
-    if session.config.target != Target::MirLlvm {
-        return Err(vec![codegen_diagnostic(
-            name,
-            "CUDA_DESCRIPTOR_TARGET",
-            "--cuda-descriptor requires the llvm-text target",
-        )]);
-    }
-
-    let mut analysis = analyze_source(session, name, source, AnalyzeRequest::default())?;
-
-    // Mirror the llvm-text emit path exactly (generate_llvm_text_output) so
-    // the descriptor is built from the same MIR snapshot as the emitted code.
-    prepare_mir_lowering_interner(&mut analysis);
-    let local_device_roles = crate::mir::device_entry_roles_from_hir(&analysis.hir, &analysis.interner);
-    let mir = match lower_mir_with_context_for_target(&mut analysis, session.config.no_fuse, session.config.device_mode)
-    {
-        Ok(mir) => mir,
-        Err(err) => return Err(compile_codegen_error(analysis, name, source, err).diagnostics),
-    };
-    // Match the text path's merged entry set, not only local annotations.
-    let device_roles = merged_target_entry_roles(local_device_roles, &mir).map_err(|error| {
-        vec![codegen_diagnostic(name, "CUDA_DESCRIPTOR_BUILD", error.message()).with_arg("issue", error.issue())]
-    })?;
-
-    let mut device = crate::mir::MirDeviceContext::from_hir_roles(device_roles);
-    device.attach_program(mir.validated.program());
-    let descriptor = radix_mir_llvm::nvvm_kernel_descriptor(&mir.validated, &mir.interner, &device)
-        .map_err(|error| vec![codegen_diagnostic(name, "CUDA_DESCRIPTOR_BUILD", error.message)])?;
-    serde_json::to_string_pretty(&descriptor)
-        .map_err(|error| vec![codegen_diagnostic(name, "CUDA_DESCRIPTOR_SERIALIZE", error.to_string())])
 }
 
 /// Derive a typed host/device partition and call-site record as pretty JSON.
@@ -4283,16 +4212,6 @@ mod device_entry_gate_tests;
 mod device_orphan_admission_tests;
 
 #[cfg(test)]
-#[cfg(feature = "mir-llvm")]
-#[path = "nvvm_device_emit_test.rs"]
-mod nvvm_device_emit_tests;
-
-#[cfg(test)]
-#[cfg(feature = "mir-llvm")]
-#[path = "rope_nvvm_reachability_test.rs"]
-mod rope_nvvm_reachability_tests;
-
-#[cfg(test)]
 #[cfg(feature = "hir-faber")]
 #[path = "locale_fanout_test.rs"]
 mod locale_fanout_tests;
@@ -4336,16 +4255,6 @@ mod rope_norm_intrinsic_tests;
 #[cfg(feature = "device")]
 #[path = "rope_half_intrinsic_test.rs"]
 mod rope_half_intrinsic_tests;
-
-#[cfg(test)]
-#[cfg(feature = "mir-llvm")]
-#[path = "causal_softmax_nvvm_reachability_test.rs"]
-mod causal_softmax_nvvm_reachability_tests;
-
-#[cfg(test)]
-#[cfg(feature = "mir-llvm")]
-#[path = "batched_matmul_nvvm_reachability_test.rs"]
-mod batched_matmul_nvvm_reachability_tests;
 
 #[cfg(test)]
 #[path = "default_code_locale_test.rs"]

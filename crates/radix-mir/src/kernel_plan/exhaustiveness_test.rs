@@ -13,8 +13,8 @@
 //!
 //! Match-family sites a new variant must visit in the same change:
 //! python lower (`radix-mir-python/src/lower.rs`), dump (`dump.rs` /
-//! collection-op dump arms), wasm `import_names` (`radix-mir-wasm`), nvvm
-//! (`radix-mir-llvm/src/nvvm/`), distributed validate
+//! collection-op dump arms), wasm `import_names` (`radix-mir-wasm`), KIR
+//! lowering (`radix-kir-lower`), distributed validate
 //! (`distributed/validate_test.rs`), pipeline `shape_name` /
 //! [`crate::device_program_plans::RecipeKind`].
 

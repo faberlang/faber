@@ -154,20 +154,6 @@ fn compile_analyzed_promotes_denied_warning_before_codegen() {
     assert_eq!(denied.severity, Severity::Error);
 }
 
-#[cfg(feature = "mir-llvm")]
-#[test]
-fn cuda_descriptor_rejects_non_llvm_target_before_analysis() {
-    let session = Session::new(
-        Config::default()
-            .with_latin_locale()
-            .with_target(Target::HirRust),
-    );
-    let diagnostics = super::cuda_kernel_descriptor_json(&session, "descriptor.fab", "not parsed").unwrap_err();
-
-    assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, Some("CUDA_DESCRIPTOR_TARGET"));
-}
-
 #[test]
 fn diagnostic_line_adjustment_uses_only_complete_utf8_prefixes() {
     let mut diagnostic = Diagnostic::error("failure");

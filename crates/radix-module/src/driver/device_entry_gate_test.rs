@@ -6,9 +6,8 @@
 //! row, while the composition path (`device_roles_from_hir`) still
 //! classifies it as a device function.
 
-use super::compile;
 use crate::codegen::Target;
-use crate::driver::{AnalyzeRequest, Config, ModuleCompileRequest, Session, analyze_source};
+use crate::driver::{AnalyzeRequest, analyze_source};
 use crate::mir::{MirDeviceRole, device_entry_roles_from_hir, device_roles_from_hir};
 use crate::test_support::test_session;
 
@@ -79,32 +78,5 @@ fn composition_roles_keep_the_private_helper_classified() {
         roles.get(&private),
         Some(&MirDeviceRole::Kernel),
         "private helpers stay device functions for the composition path"
-    );
-}
-
-#[cfg(feature = "mir-llvm")]
-#[test]
-fn nvvm_emit_produces_exactly_one_entry_row_for_the_pair() {
-    let session = Session::new(
-        Config::default()
-            .with_target(Target::MirLlvm)
-            .with_dev_locale_root()
-            .with_nvvm_device_module(),
-    );
-    let result = compile(&session, "entry-pair.fab", PUBLIC_PRIVATE_PAIR, ModuleCompileRequest::default());
-    assert!(result.success(), "compile failed: {:?}", result.diagnostics);
-    let Some(crate::Output::LlvmText(output)) = result.output else {
-        panic!("expected llvm-text output");
-    };
-    assert_eq!(
-        output.code.matches("@nucleum device-entry").count(),
-        1,
-        "expected exactly one entry row (public kernel only):\n{}",
-        output.code
-    );
-    assert!(
-        !output.code.contains("ptr @hidden_helper, !\"kernel\""),
-        "private helper must not appear in the NVVM kernel annotations:\n{}",
-        output.code
     );
 }

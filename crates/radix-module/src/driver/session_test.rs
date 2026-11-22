@@ -25,7 +25,6 @@ fn config_default_values_are_stable() {
         "default config should discover the workspace language packs when present"
     );
     assert!(config.locale_pack.is_none());
-    assert!(!config.emit_nvvm_device_module);
 }
 
 #[test]
@@ -105,12 +104,6 @@ fn session_re_wrap_shares_run_memos_but_new_sessions_do_not() {
         &independent.memos.import_targets
     ));
     assert_eq!(wrapped.config.target, Target::HirTypeScript);
-}
-
-#[test]
-fn config_builder_enables_nvvm_device_module() {
-    let config = Config::new().with_nvvm_device_module();
-    assert!(config.emit_nvvm_device_module);
 }
 
 #[test]

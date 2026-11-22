@@ -96,10 +96,6 @@ pub struct EmitCommand {
     /// without reflection data must be rejected by the consuming route.
     pub reflection: bool,
 
-    /// Requested NVVM kernel descriptor JSON sidecar path (`llvm-text` only).
-    /// `None` requests no sidecar; this carrier does not enforce target pairing.
-    pub cuda_descriptor: Option<PathBuf>,
-
     /// Destination override for artifact output, including text or reflection
     /// on routes that support it. `None` leaves normal stdout/output policy in
     /// place; binary serialization and writing belong to product postprocessing.

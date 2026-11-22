@@ -81,8 +81,8 @@ Common flows:
     A device-capable package declares at least one `@ kernel` function; a
     `[device]` manifest table is configuration, not a requirement. `metal` and
     `cuda` run the program on the MIR runner and launch each kernel in process
-    on the selected GPU: Metal source for Apple GPUs, or PTX that `clang`
-    (NVPTX target) builds from the NVVM emitter for the NVIDIA driver. The run
+    on the selected GPU: Metal source for Apple GPUs, or PTX printed by the KIR
+    PTX printer for the NVIDIA driver. The run
     prints the selected device first. A kernel the backend cannot lower fails
     at its call, naming the function. Explicit GPU requests never silently
     fall back; failures carry stable codes (E_DEVICE_UNAVAILABLE: no runtime
