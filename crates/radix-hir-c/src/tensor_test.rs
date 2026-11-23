@@ -255,6 +255,33 @@ fn tensor_element_lists_refuse_other_operations_by_name() {
         ),
     );
     assert!(nested.contains("list of lists of tensors"), "{nested}");
+    // The runner's copy boundary duplicates every tensor in the list, so the
+    // shallow list copy (which would alias) is refused rather than emitted.
+    let copy = rejected_construct(
+        "tensor_list_copy.fab",
+        &format!("{list}    mut list<tf32[1, 2]> ys ← copy xs\n    print ys.length()\n}}"),
+    );
+    assert!(copy.contains("copy of a list of tensors"), "{copy}");
+    let iteration = rejected_construct(
+        "tensor_list_iteration.fab",
+        &format!("{list}    for from xs let item {{\n        print item.length()\n    }}\n}}"),
+    );
+    assert!(
+        iteration.contains("iteration over a list of tensors"),
+        "{iteration}"
+    );
+    let sink = rejected_construct(
+        "tensor_list_sink.fab",
+        &format!("{list}    mut list<tf32[1, 2]> ys ← [g]\n    ys ⇜ g\n}}"),
+    );
+    assert!(sink.contains("sink into a list of tensors"), "{sink}");
+}
+
+#[test]
+fn a_tensor_list_element_passed_to_a_function_aliases_its_storage() {
+    let body = "fn corner(tf32[2, 2] t) → f32 {\n    return t[[1, 1]]\n}\nmain {\n    let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]\n    let list<f32> other ← [4.0, 3.0, 2.0, 1.0]\n    mut tf32[2, 2] g ← flat ↦ tensor<f32, [2, 2]>\n    let tf32[2, 2] fresh ← other ↦ tensor<f32, [2, 2]>\n    let list<tf32[2, 2]> xs ← [g, fresh]\n    print corner(xs[0])\n    g[[1, 1]] ← 7.0\n    print corner(xs[0])\n    print g[[1, 1]]\n}";
+    // The default `faber run` route prints the same lines for this source.
+    assert_eq!(crate::test_support::run_c(body), "4.0\n7.0\n7.0\n");
 }
 
 #[test]
