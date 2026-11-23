@@ -40,6 +40,8 @@ pub mod entry_exit;
 pub mod frame;
 /// Resolved byte-order hint classification and first-match selection.
 pub mod hints;
+/// Target-neutral host-emission policy and worker counts.
+pub mod host_emission;
 /// Target-neutral policy for emitted host-program worker counts.
 pub mod host_worker_count;
 /// Compiler-inserted spellings and per-function temporary allocation.
@@ -76,6 +78,8 @@ pub mod text_literal;
 pub mod unbounded_gate;
 /// Shared construction of target-specific unsupported-form errors.
 pub mod unsupported;
+/// Target-neutral generated-host emission policy.
+pub use host_emission::{HostEmissionOptions, HostEnvironment};
 /// Target-neutral generated-host worker policy.
 pub use host_worker_count::HostWorkerCount;
 /// Literal payload decoding, owned by [`text_literal`].

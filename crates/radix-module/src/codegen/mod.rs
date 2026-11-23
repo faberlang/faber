@@ -278,7 +278,9 @@ pub use needs::{GoNeeds, collect_go_needs};
 pub use needs::{RustNeeds, collect_rust_needs};
 /// Shared writer, HIR emitter trait, and structured error API from `radix-codegen-shared`.
 /// The trait constructs a target artifact; it does not build or execute it.
-pub use radix_codegen_shared::{CodeWriter, Codegen, CodegenError, HostWorkerCount};
+pub use radix_codegen_shared::{
+    CodeWriter, Codegen, CodegenError, HostEmissionOptions, HostEnvironment, HostWorkerCount,
+};
 
 /// A valid feature this target has not implemented yet, named by its stable issue.
 pub(crate) fn not_yet(message: impl Into<String>, issue: &'static str) -> CodegenError {
@@ -424,13 +426,13 @@ pub fn generate_from_analyzed_with_worker_count(
     module_name: Option<&str>,
     host_worker_count: Option<crate::driver::HostWorkerCount>,
 ) -> Result<crate::Output, CodegenError> {
-    generate_from_analyzed_with_worker_count_and_options(
+    generate_from_analyzed_with_host(
         target,
         analysis,
         surface,
         output_mode,
         module_name,
-        host_worker_count,
+        HostEmissionOptions::process(host_worker_count),
     )
 }
 
@@ -450,14 +452,25 @@ pub fn generate_from_analyzed_with_options(
     generate_from_analyzed_with_worker_count(target, analysis, surface, output_mode, module_name, None)
 }
 
-fn generate_from_analyzed_with_worker_count_and_options(
+/// Emit analyzed HIR with output-mode, module name, and host emission policy.
+///
+/// The host policy is target-neutral at this boundary; only the selected leaf
+/// interprets it. A browser host is currently available only for TypeScript.
+///
+/// # Errors
+///
+/// Returns `CodegenError` when analyzed HIR is rejected, the target is unavailable
+/// or requires another driver path, a browser host is requested for a non-TypeScript
+/// target, or analysis/provider or leaf emission fails.
+pub fn generate_from_analyzed_with_host(
     target: Target,
     analysis: &dyn CodegenAnalysis,
     #[cfg_attr(not(feature = "hir-faber"), allow(unused_variables))] surface: &KeywordSurface<'_>,
     output_mode: OutputMode,
     module_name: Option<&str>,
-    host_worker_count: Option<crate::driver::HostWorkerCount>,
+    host: HostEmissionOptions,
 ) -> Result<crate::Output, CodegenError> {
+    let HostEmissionOptions { worker_count: host_worker_count, environment: host_environment } = host;
     // Omitted declarations must not hide recovery HIR from admission. Type guards
     // likewise use the original arena rather than a reachability-filtered type set.
     radix_codegen_shared::reject_hir_errors(analysis.hir())?;
@@ -468,6 +481,16 @@ fn generate_from_analyzed_with_worker_count_and_options(
     reject_unsupported_leaves(analysis, target)?;
     if !target.is_available() {
         return Err(unavailable_target_error(target));
+    }
+    // `ts` is the canonical TypeScript label; only that leaf has a browser profile.
+    if host_environment == HostEnvironment::Browser && target.as_str() != "ts" {
+        return Err(CodegenError {
+            message: format!("target `{target}` cannot emit a browser host program"),
+            args: vec![
+                DiagnosticArg::new("issue", "host_environment_unsupported"),
+                DiagnosticArg::new("target", target.to_string()),
+            ],
+        });
     }
     // Declaration-only `@ nondum` functions have nothing to emit. The Faber
     // re-emitter below reads the full module so the declaration survives.
@@ -497,11 +520,12 @@ fn generate_from_analyzed_with_worker_count_and_options(
                 r#gen.set_library_registry(analysis.libraries());
                 r#gen.set_gpu_builtins(&ts_gpu_builtins(analysis.gpu_builtins()));
                 r#gen.set_intrinsic_surface(&ts_surface);
+                r#gen.set_host_environment(host_environment);
                 r#gen.set_ordo_order_rows(&analysis.tensor_edge_policies().ordo_order.comparisons);
                 register_cross_file_defids(&mut r#gen, hir, analysis.resolver(), analysis.libraries());
                 let output = r#gen.generate(hir, analysis.types(), &module_interner)?;
                 let code = match host_worker_count {
-                    Some(count) => ts::with_host_worker_count(output.code, count),
+                    Some(count) => ts::with_host_worker_count_for(output.code, count, host_environment),
                     None => output.code,
                 };
                 Ok(crate::Output::TypeScript(crate::TypeScriptOutput { code }))
