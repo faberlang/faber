@@ -185,6 +185,10 @@ mod swift_contract_call_label_test;
 #[path = "swift_record_hole_test.rs"]
 mod swift_record_hole_test;
 
+#[cfg(all(test, feature = "hir-swift"))]
+#[path = "swift_package_member_test.rs"]
+mod swift_package_member_test;
+
 #[cfg(all(
     test,
     feature = "hir-rust",
