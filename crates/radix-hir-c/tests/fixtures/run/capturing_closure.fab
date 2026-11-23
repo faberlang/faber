@@ -2,8 +2,7 @@
 locale = "en"
 
 +++ faber
-# A closure that reads an enclosing binding needs a closure struct this subset
-# does not emit, so it is rejected by name.
+# An immutable enclosing binding is copied into the closure's arena environment.
 
 main {
     let int n ← 3

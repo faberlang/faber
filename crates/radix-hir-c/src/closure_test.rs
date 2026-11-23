@@ -2,7 +2,7 @@
 //! (code plus environment). A closure over immutable enclosing bindings copies them into an
 //! environment; one over a mutable binding is refused by name.
 
-use crate::test_support::{emitted, program, rejected};
+use crate::test_support::{emitted, program, rejected, run_c};
 
 #[test]
 fn a_nullary_void_closure_requests_the_runtime_header() {
@@ -15,6 +15,42 @@ fn a_nullary_void_closure_requests_the_runtime_header() {
     assert!(code.contains("((faber_fn){"), "{code}");
     assert!(code.contains(", NULL}"), "{code}");
     assert!(code.contains("#include \"faber.h\""), "{code}");
+}
+
+#[test]
+fn a_closure_captures_an_immutable_enclosing_binding_by_value() {
+    let source =
+        "main {\n    let int n ← 3\n    let (int) → int add ← int x ∴ x + n\n    print add(1)\n}";
+    let code = program(
+        "immutable-capture.fab",
+        &crate::test_support::inline(source),
+    );
+    assert!(code.contains("((faber_fn){"), "{code}");
+    assert!(code.contains(", faber_t"), "{code}");
+    assert!(
+        code.contains("faber_alloc(faber_a, sizeof *faber_t"),
+        "{code}"
+    );
+    assert!(code.contains("->c0 = l_n;"), "{code}");
+    assert_eq!(run_c(source), "4\n");
+}
+
+#[test]
+fn a_composed_closure_captures_both_function_values() {
+    let code = program(
+        "composed-capture.fab",
+        &crate::test_support::inline(
+            "fn compose((int) → int first, (int) → int second) → (int) → int {\n    return int x → int ∴ second(first(x))\n}\nmain {\n    let (int) → int shift ← int x ∴ x + 7\n    let (int) → int scale ← int x ∴ x * 2\n    let (int) → int combined ← compose(shift, scale)\n    print combined(3)\n}",
+        ),
+    );
+    assert!(code.contains("((faber_fn){"), "{code}");
+    assert!(code.contains(", faber_t"), "{code}");
+    assert!(
+        code.contains("faber_alloc(faber_a, sizeof *faber_t"),
+        "{code}"
+    );
+    assert!(code.contains("->c0 = p_first;"), "{code}");
+    assert!(code.contains("->c1 = p_second;"), "{code}");
 }
 
 #[test]
