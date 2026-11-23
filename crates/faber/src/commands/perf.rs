@@ -1,36 +1,42 @@
 //! Per-directory performance manifest loading, release builds, and interleaved comparisons for
 //! `faber perf`.
 //!
-//! `perf.toml` is a strict version-1 manifest with `cases_dir` (relative root for package/input
-//! paths), `[baseline]`, `[[variant]]`, `[input]`, `[sizes.smoke|medium|large]`, `[check]`, and
-//! `[timing]`; unknown keys are rejected. `[baseline]` requires `setup` and `run` shell commands;
-//! setup is invoked once per scenario and must be idempotent, while run receives `{input}`,
-//! `{output}`, and `{size}` substitutions. `[[variant]]` requires a unique `name`, a relative Faber
-//! package `directory`, and a `device` of `cpu` or `gpu`; optional `build_flags` is an array of
-//! extra arguments to `faber build` (which always gets `--release`).
-//! `[input]` requires exactly one of `command` or `file`: command generates `{input}` and accepts
-//! `{output}` and `{size}`, while file is copied to a temporary input. `[sizes.smoke]`,
-//! `[sizes.medium]`, and `[sizes.large]` each require a `parameters` string. It is made available
-//! as `{size}` and is split on whitespace into Faber executable arguments. `[check]` requires a
-//! command that compares `{output}` with `{reference}` for `{input}`; `{size}` is also available.
-//! `{size_name}`, `{scratch}`, and `{root}` are also available to shell commands for selecting
-//! scenario-specific helpers and temporary files. Shell commands also receive the path to the
-//! running Faber executable in `FABER_BIN`, so baseline setup can build a baseline package.
+//! Each benchmark scenario is described by a `[perf]` table in its `case.toml` (with `version = 1`
+//! and optional `cases_dir`, defaulting to `.`) containing `[perf.baseline]`, `[[perf.variant]]`,
+//! `[perf.input]`, `[perf.sizes.smoke|medium|large]`, `[perf.check]`, and `[perf.timing]`; unknown
+//! keys are rejected. `[perf.baseline]` requires `setup` and `run` shell commands; setup is invoked
+//! once per scenario and must be idempotent, while run receives `{input}`, `{output}`, and `{size}`
+//! substitutions. `[[perf.variant]]` requires a unique `name`, a relative Faber package `directory`,
+//! and a `device` of `cpu`, `gpu`, `metal`, or `cuda`; optional `build_flags` is an array of extra
+//! arguments to `faber build` (which always gets `--release`), and optional `mode` selects
+//! `"build-rust"` (default) or `"run-device"`.
+//! `[perf.input]` requires exactly one of `command` or `file`: command generates `{input}` and
+//! accepts `{output}` and `{size}`, while file is copied to a temporary input. `[perf.sizes.smoke]`,
+//! `[perf.sizes.medium]`, and `[perf.sizes.large]` each require a `parameters` string. It is made
+//! available as `{size}` and is split on whitespace into Faber executable arguments. `[perf.check]`
+//! requires a command that compares `{output}` with `{reference}` for `{input}`; `{size}` is also
+//! available. `{size_name}`, `{scratch}`, and `{root}` are also available to shell commands for
+//! selecting scenario-specific helpers and temporary files. Shell commands also receive the path to
+//! the running Faber executable in `FABER_BIN`, so baseline setup can build a baseline package.
 //! Temporary build copies retain only the entry's first Faber code section, so accompanying test
-//! and golden-output sections do not create duplicate package sections in the benchmark executable. `[timing]` requires nonnegative `warmups` and positive `repetitions`; `--reps` overrides the
-//! latter. All commands run from the scenario directory through `/bin/sh`; paths substituted into
-//! command strings are shell-quoted. Build scratch and generated package copies live under TMPDIR.
+//! and golden-output sections do not create duplicate package sections in the benchmark executable.
+//! `[perf.timing]` requires nonnegative `warmups` and positive `repetitions`; `--reps` overrides
+//! the latter. All commands run from the scenario directory through `/bin/sh`; paths substituted
+//! into command strings are shell-quoted. Build scratch and generated package copies live under
+//! TMPDIR.
 //!
-//! A directory containing `perf.toml` runs that scenario; a parent directory discovers every
-//! descendant manifest. Setup runs once, variants compile in release, and each warm-up and measured
-//! repetition executes baseline and selected variants in fresh processes in a rotating interleaved
-//! order. Warm-ups are discarded. Every generated output, including warm-ups and the reference,
-//! is checked outside its timed interval. Check failures are reported in the table and make the
-//! command fail; timing values are observations and never gate success. JSON output is JSONL, one
-//! row per variant, and carries all samples, summary statistics, commit, host, and start load. The
-//! manifest loader, directory walker, bounded process-group runner, and JSONL writer are shared
-//! with `faber corpus`; timing, the comparison table, and performance-specific ratio summaries are
-//! owned by `faber perf`.
+//! A directory containing a `case.toml` with `[perf]` runs that scenario; a parent directory
+//! discovers every descendant scenario manifest, while a corpus suite without `[perf.baseline]`
+//! (such as `corpus/bench`) or a single `.fab` file runs cross-target timing via `corpus.toml` and
+//! `+++ toml` `[perf]` sections. Setup runs once, variants compile in release, and each warm-up and
+//! measured repetition executes baseline and selected variants in fresh processes in a rotating
+//! interleaved order. Warm-ups are discarded. Every generated output, including warm-ups and the
+//! reference, is checked outside its timed interval. Check failures are reported in the table and
+//! make the command fail; timing values are observations and never gate success. JSON output is
+//! JSONL, one row per variant, and carries all samples, summary statistics, commit, host, and start
+//! load. The manifest loader, directory walker, bounded process-group runner, and JSONL writer are
+//! shared with `faber corpus`; timing, the comparison table, and performance-specific ratio
+//! summaries are owned by `faber perf`.
 
 use super::corpus::shared::{self, ChildError, directory_entries, parse_toml, run_bounded};
 use crate::cli::PerfArgs;
@@ -45,14 +51,55 @@ use std::time::Instant;
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
+    #[serde(default = "default_version")]
     version: u32,
+    #[serde(default = "default_cases_dir")]
     cases_dir: PathBuf,
+    #[serde(default = "default_protocol")]
+    protocol: String,
     baseline: Baseline,
     variant: Vec<Variant>,
     input: Input,
     sizes: BTreeMap<String, Size>,
     check: Check,
     timing: Timing,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CaseManifestWithPerf {
+    version: u32,
+    #[serde(default, rename = "id")]
+    _id: Option<String>,
+    #[serde(default, rename = "category")]
+    _category: Option<String>,
+    #[serde(default, rename = "input")]
+    _input: Option<PathBuf>,
+    #[serde(default, rename = "args")]
+    _args: Vec<String>,
+    #[serde(default, rename = "skip_targets")]
+    _skip_targets: Vec<String>,
+    #[serde(default, rename = "expect")]
+    _expect: Option<toml::Value>,
+    #[serde(default = "default_cases_dir")]
+    cases_dir: PathBuf,
+    perf: Manifest,
+}
+
+fn default_version() -> u32 {
+    1
+}
+
+fn default_cases_dir() -> PathBuf {
+    PathBuf::from(".")
+}
+
+fn default_protocol() -> String {
+    "wall".to_owned()
+}
+
+fn default_variant_mode() -> String {
+    "build-rust".to_owned()
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -70,6 +117,8 @@ struct Variant {
     #[serde(default)]
     build_flags: Vec<String>,
     device: String,
+    #[serde(default = "default_variant_mode")]
+    mode: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -131,8 +180,14 @@ struct JsonRow<'a> {
 }
 
 /// Parse and reject malformed or incomplete scenario manifests before performing any effects.
+/// Expects a `case.toml` manifest carrying a `[perf]` table.
 fn parse_manifest(text: &str) -> Result<Manifest, String> {
-    let manifest: Manifest = parse_toml(text, "invalid perf.toml")?;
+    let wrapper: CaseManifestWithPerf = parse_toml(text, "invalid case.toml [perf] manifest")?;
+    let mut manifest = wrapper.perf;
+    manifest.version = wrapper.version;
+    if manifest.cases_dir == PathBuf::from(".") && wrapper.cases_dir != PathBuf::from(".") {
+        manifest.cases_dir = wrapper.cases_dir;
+    }
     validate_manifest(&manifest)?;
     Ok(manifest)
 }
@@ -140,8 +195,14 @@ fn parse_manifest(text: &str) -> Result<Manifest, String> {
 fn validate_manifest(manifest: &Manifest) -> Result<(), String> {
     if manifest.version != 1 {
         return Err(format!(
-            "unsupported perf.toml version {}",
+            "unsupported case.toml version {}",
             manifest.version
+        ));
+    }
+    if !matches!(manifest.protocol.as_str(), "wall" | "window_ns") {
+        return Err(format!(
+            "unsupported perf protocol {:?} (expected \"wall\" or \"window_ns\")",
+            manifest.protocol
         ));
     }
     validate_cases_dir(&manifest.cases_dir)?;
@@ -165,9 +226,15 @@ fn validate_manifest(manifest: &Manifest) -> Result<(), String> {
             ));
         }
         validate_relative_path(&variant.directory, "variant.directory")?;
-        if !matches!(variant.device.as_str(), "cpu" | "gpu") {
+        if !matches!(variant.device.as_str(), "cpu" | "gpu" | "metal" | "cuda") {
             return Err(format!(
-                "variant {} device must be cpu or gpu",
+                "variant {} device must be cpu, gpu, metal, or cuda",
+                variant.name
+            ));
+        }
+        if !matches!(variant.mode.as_str(), "build-rust" | "run-device") {
+            return Err(format!(
+                "variant {} mode must be build-rust or run-device",
                 variant.name
             ));
         }
@@ -243,20 +310,46 @@ pub(super) fn cmd_perf(args: &PerfArgs) {
 }
 
 fn run_perf(args: &PerfArgs) -> Result<(), String> {
+    if !args.compare.is_empty() {
+        return run_compare_receipts(&args.compare[0], &args.compare[1]);
+    }
+    let directory = args
+        .directory
+        .as_ref()
+        .ok_or_else(|| "a scenario directory, corpus suite, or .fab file is required".to_owned())?;
     if let Some(provider) = args.on {
-        return run_remote_perf(args, provider);
+        return run_remote_perf(args, directory, provider);
     }
     let root = std::env::current_dir().map_err(|error| error.to_string())?;
-    let manifests = discover_manifests(&args.directory)?;
+    let resolved = if directory.is_absolute() {
+        directory.clone()
+    } else {
+        root.join(directory)
+    };
+    let manifests = discover_manifests(directory).unwrap_or_default();
     if manifests.is_empty() {
+        if resolved.extension().is_some_and(|ext| ext == "fab")
+            || resolved.join("corpus.toml").is_file()
+        {
+            return run_corpus_perf(args, directory, &root);
+        }
         return Err(format!(
-            "no perf.toml found under {}",
-            args.directory.display()
+            "no case.toml [perf], corpus.toml, or .fab input found under {}",
+            directory.display()
         ));
     }
     let commit = git_value(&root, &["rev-parse", "HEAD"]).unwrap_or_else(|_| "unknown".to_owned());
     let host = host_name();
     let load_average = host_load_average();
+    if let Some(gate) = args.max_load {
+        if let Some(&load_1m) = load_average.first() {
+            if load_1m > gate {
+                return Err(format!(
+                    "refuse: 1-minute load average {load_1m:.2} exceeds --max-load {gate:.2}"
+                ));
+            }
+        }
+    }
     let mut results = Vec::new();
     let mut json_rows: Vec<serde_json::Value> = Vec::new();
     for manifest_path in manifests {
@@ -297,7 +390,8 @@ fn run_perf(args: &PerfArgs) -> Result<(), String> {
             size,
             args.reps
                 .map_or(manifest.timing.repetitions, |value| value as usize),
-            manifest.timing.warmups,
+            args.warmup
+                .map_or(manifest.timing.warmups, |value| value as usize),
             &commit,
             &host,
             &load_average,
@@ -329,7 +423,11 @@ fn run_perf(args: &PerfArgs) -> Result<(), String> {
     Ok(())
 }
 
-fn run_remote_perf(args: &PerfArgs, provider: crate::cli::PerfRemote) -> Result<(), String> {
+fn run_remote_perf(
+    args: &PerfArgs,
+    directory: &Path,
+    provider: crate::cli::PerfRemote,
+) -> Result<(), String> {
     let root = std::env::current_dir().map_err(|error| error.to_string())?;
     let helper = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripta/perf_remote.py");
     let mut command = Command::new("python3");
@@ -341,7 +439,7 @@ fn run_remote_perf(args: &PerfArgs, provider: crate::cli::PerfRemote) -> Result<
             crate::cli::PerfRemote::Droplet => "droplet",
         })
         .arg("--directory")
-        .arg(&args.directory)
+        .arg(directory)
         .arg("--size")
         .arg(&args.size)
         .current_dir(&root);
@@ -373,6 +471,13 @@ fn run_remote_perf(args: &PerfArgs, provider: crate::cli::PerfRemote) -> Result<
     }
 }
 
+fn has_perf_section(path: &Path) -> bool {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| toml::from_str::<toml::Value>(&text).ok())
+        .is_some_and(|val| val.get("perf").is_some())
+}
+
 fn discover_manifests(path: &Path) -> Result<Vec<PathBuf>, String> {
     let root = if path.is_absolute() {
         path.to_path_buf()
@@ -381,8 +486,8 @@ fn discover_manifests(path: &Path) -> Result<Vec<PathBuf>, String> {
             .map_err(|error| error.to_string())?
             .join(path)
     };
-    if root.join("perf.toml").is_file() {
-        return Ok(vec![root.join("perf.toml")]);
+    if root.join("case.toml").is_file() && has_perf_section(&root.join("case.toml")) {
+        return Ok(vec![root.join("case.toml")]);
     }
     let mut found = Vec::new();
     discover_under(&root, &mut found)?;
@@ -393,6 +498,8 @@ fn discover_manifests(path: &Path) -> Result<Vec<PathBuf>, String> {
 fn discover_under(root: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
     let entries =
         directory_entries(root).map_err(|error| format!("{}: {error}", root.display()))?;
+    let has_case_perf =
+        root.join("case.toml").is_file() && has_perf_section(&root.join("case.toml"));
     for entry in entries {
         let path = entry.path();
         let name = entry.file_name();
@@ -401,7 +508,7 @@ fn discover_under(root: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
         }
         if path.is_dir() {
             discover_under(&path, found)?;
-        } else if name == "perf.toml" {
+        } else if name == "case.toml" && has_case_perf {
             found.push(path);
         }
     }
@@ -472,49 +579,57 @@ fn run_scenario(
         let package = scratch.path().join("packages").join(&variant.name);
         copy_package(&source, &package)?;
         strip_auxiliary_entry_sections(&source, &package)?;
-        let mut command = Command::new(&compiler);
-        command
-            .arg("build")
-            .arg(&package)
-            .arg("--target")
-            .arg("rust")
-            .arg("--release");
-        command.args(&variant.build_flags);
-        command.current_dir(repo_root);
-        command.env("CARGO_TARGET_DIR", scratch.path().join("cargo-target"));
-        let output = run_bounded(&mut command, Stdio::null(), Duration::from_secs(600)).map_err(
-            |error| describe_child(&error, &format!("release build for {}", variant.name)),
-        )?;
-        require_success(&output, &format!("release build for {}", variant.name))?;
-        let cargo_toml = fs::read_to_string(package.join("target/faber/Cargo.toml"))
-            .map_err(|error| format!("{} generated no Cargo manifest: {error}", variant.name))?;
-        let cargo_value: toml::Value =
-            toml::from_str(&cargo_toml).map_err(|error| error.to_string())?;
-        let binary_name = cargo_value
-            .get("package")
-            .and_then(|value| value.get("name"))
-            .and_then(toml::Value::as_str)
-            .ok_or_else(|| format!("{} generated package has no name", variant.name))?;
-        let executable_name = if cfg!(windows) {
-            format!("{binary_name}.exe")
+        if variant.mode == "run-device" {
+            built.push(((*variant).clone(), package));
         } else {
-            binary_name.to_owned()
-        };
-        let binary = package.join("target/release").join(executable_name);
-        if !binary.is_file() {
-            return Err(format!(
-                "release build for {} did not create {}",
-                variant.name,
-                binary.display()
-            ));
+            let mut command = Command::new(&compiler);
+            command
+                .arg("build")
+                .arg(&package)
+                .arg("--target")
+                .arg("rust")
+                .arg("--release");
+            command.args(&variant.build_flags);
+            command.current_dir(repo_root);
+            command.env("CARGO_TARGET_DIR", scratch.path().join("cargo-target"));
+            let output = run_bounded(&mut command, Stdio::null(), Duration::from_secs(600))
+                .map_err(|error| {
+                    describe_child(&error, &format!("release build for {}", variant.name))
+                })?;
+            require_success(&output, &format!("release build for {}", variant.name))?;
+            let cargo_toml =
+                fs::read_to_string(package.join("target/faber/Cargo.toml")).map_err(|error| {
+                    format!("{} generated no Cargo manifest: {error}", variant.name)
+                })?;
+            let cargo_value: toml::Value =
+                toml::from_str(&cargo_toml).map_err(|error| error.to_string())?;
+            let binary_name = cargo_value
+                .get("package")
+                .and_then(|value| value.get("name"))
+                .and_then(toml::Value::as_str)
+                .ok_or_else(|| format!("{} generated package has no name", variant.name))?;
+            let executable_name = if cfg!(windows) {
+                format!("{binary_name}.exe")
+            } else {
+                binary_name.to_owned()
+            };
+            let binary = package.join("target/release").join(executable_name);
+            if !binary.is_file() {
+                return Err(format!(
+                    "release build for {} did not create {}",
+                    variant.name,
+                    binary.display()
+                ));
+            }
+            built.push(((*variant).clone(), binary));
         }
-        built.push(((*variant).clone(), binary));
     }
 
     // One untimed baseline run establishes the independent reference file. Its output is also checked.
     run_one(
         "baseline",
         &manifest.baseline.run,
+        &manifest.protocol,
         scenario_root,
         scratch.path(),
         &input_path,
@@ -562,6 +677,7 @@ fn run_scenario(
                 run_one(
                     "baseline",
                     &manifest.baseline.run,
+                    &manifest.protocol,
                     scenario_root,
                     scratch.path(),
                     &input_path,
@@ -572,12 +688,15 @@ fn run_scenario(
                     true,
                 )?
             } else {
-                let (_, binary) = built
+                let (variant, artifact_path) = built
                     .iter()
                     .find(|(variant, _)| variant.name == participant)
                     .ok_or_else(|| format!("unknown participant {participant}"))?;
-                run_binary(
-                    binary,
+                run_variant(
+                    &compiler,
+                    variant,
+                    artifact_path,
+                    &manifest.protocol,
                     &input_path,
                     &output_path,
                     scenario_root,
@@ -654,10 +773,39 @@ fn generate_input(
     Ok(())
 }
 
+fn extract_window_seconds(stdout: &[u8]) -> Option<f64> {
+    let text = String::from_utf8_lossy(stdout);
+    let mut windows_ns = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("gpu-perf: window_ns ") {
+            if let Ok(ns) = rest.trim().parse::<f64>() {
+                windows_ns.push(ns / 1_000_000_000.0);
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("gpu-perf: result ") {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(rest.trim()) {
+                if let Some(arr) = val.get("windows_ns").and_then(serde_json::Value::as_array) {
+                    for item in arr {
+                        if let Some(ns) = item.as_f64() {
+                            windows_ns.push(ns / 1_000_000_000.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if windows_ns.is_empty() {
+        None
+    } else {
+        Some(median(&windows_ns))
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_one(
     label: &str,
     template: &str,
+    protocol: &str,
     scenario: &Path,
     scratch: &Path,
     input: &Path,
@@ -672,42 +820,90 @@ fn run_one(
         template, scenario, scratch, input, output, output, size_name, parameters, root,
     )?;
     require_success(&child, &format!("{label} run"))?;
-    let elapsed = started.elapsed().as_secs_f64();
+    let wall_elapsed = started.elapsed().as_secs_f64();
     if !output.is_file() {
         return Err(format!(
             "{label} command did not create {}",
             output.display()
         ));
     }
+    let elapsed = if protocol == "window_ns" {
+        let file_bytes = fs::read(output).unwrap_or_default();
+        extract_window_seconds(&child.stdout)
+            .or_else(|| extract_window_seconds(&file_bytes))
+            .unwrap_or(wall_elapsed)
+    } else {
+        wall_elapsed
+    };
     if timed { Ok(elapsed) } else { Ok(0.0) }
 }
 
-fn run_binary(
-    binary: &Path,
+#[allow(clippy::too_many_arguments)]
+fn run_variant(
+    compiler: &Path,
+    variant: &Variant,
+    artifact_or_package: &Path,
+    protocol: &str,
     input: &Path,
     output: &Path,
     scenario: &Path,
     scratch: &Path,
 ) -> Result<f64, String> {
-    let args = fs::read_to_string(input).map_err(|error| error.to_string())?;
+    let raw_args = fs::read_to_string(input).map_err(|error| error.to_string())?;
+    let sanitized_args: Vec<String> = raw_args
+        .replace("{output}", &output.to_string_lossy())
+        .replace("{out}", &output.to_string_lossy())
+        .replace("{input}", &input.to_string_lossy())
+        .split_whitespace()
+        .map(|tok| {
+            if let Some((_, val)) = tok.split_once('=') {
+                if !tok.starts_with('-') {
+                    return val.to_owned();
+                }
+            }
+            tok.to_owned()
+        })
+        .collect();
     let started = Instant::now();
-    let mut command = Command::new(binary);
+    let mut command = if variant.mode == "run-device" {
+        let mut cmd = Command::new(compiler);
+        let device = match variant.device.as_str() {
+            "gpu" => "metal",
+            other => other,
+        };
+        cmd.arg("run")
+            .arg("--device")
+            .arg(device)
+            .args(&variant.build_flags)
+            .arg(artifact_or_package)
+            .arg("--");
+        cmd
+    } else {
+        Command::new(artifact_or_package)
+    };
     command
-        .args(args.split_whitespace())
+        .args(&sanitized_args)
         .current_dir(scenario)
         .env("CARGO_TARGET_DIR", scratch.join("cargo-target"));
     let result = run_bounded(&mut command, Stdio::null(), Duration::from_secs(120))
-        .map_err(|error| describe_child(&error, &format!("variant {}", binary.display())))?;
-    let elapsed = started.elapsed().as_secs_f64();
+        .map_err(|error| describe_child(&error, &format!("variant {}", variant.name)))?;
+    let wall_elapsed = started.elapsed().as_secs_f64();
     if !result.status.success() {
         return Err(format!(
             "variant {} failed ({}): {}",
-            binary.display(),
+            variant.name,
             result.status,
             String::from_utf8_lossy(&result.stderr)
         ));
     }
-    fs::write(output, result.stdout).map_err(|error| error.to_string())?;
+    if !output.is_file() {
+        fs::write(output, &result.stdout).map_err(|error| error.to_string())?;
+    }
+    let elapsed = if protocol == "window_ns" {
+        extract_window_seconds(&result.stdout).unwrap_or(wall_elapsed)
+    } else {
+        wall_elapsed
+    };
     Ok(elapsed)
 }
 
@@ -1011,6 +1207,658 @@ fn host_load_average() -> Vec<f64> {
         }
     }
     Vec::new()
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+struct SuitePerfDefaults {
+    warmups: Option<usize>,
+    repetitions: Option<usize>,
+    targets: Option<Vec<String>>,
+    threads: Option<Vec<u32>>,
+}
+
+fn load_suite_perf_defaults(input: &Path) -> SuitePerfDefaults {
+    let corpus_toml = if input.join("corpus.toml").is_file() {
+        input.join("corpus.toml")
+    } else {
+        return SuitePerfDefaults::default();
+    };
+    fs::read_to_string(corpus_toml)
+        .ok()
+        .and_then(|text| toml::from_str::<toml::Value>(&text).ok())
+        .and_then(|val| val.get("perf").cloned())
+        .and_then(|perf| perf.try_into::<SuitePerfDefaults>().ok())
+        .unwrap_or_default()
+}
+
+fn run_corpus_perf(args: &PerfArgs, input: &Path, root: &Path) -> Result<(), String> {
+    let resolved = if input.is_absolute() {
+        input.to_path_buf()
+    } else {
+        root.join(input)
+    };
+    let defaults = load_suite_perf_defaults(&resolved);
+    let is_suite = resolved.join("corpus.toml").is_file();
+    let targets = if !args.targets.is_empty() {
+        args.targets.clone()
+    } else if let Some(suite_targets) = defaults.targets {
+        suite_targets
+    } else if is_suite {
+        vec![
+            "c".to_owned(),
+            "rust".to_owned(),
+            "clif-jit".to_owned(),
+            "clif".to_owned(),
+            "go".to_owned(),
+            "swift".to_owned(),
+            "ts".to_owned(),
+            "python".to_owned(),
+        ]
+    } else {
+        vec!["clif-jit".to_owned(), "rust".to_owned()]
+    };
+    let thread_counts = if !args.threads.is_empty() {
+        args.threads.clone()
+    } else if let Some(suite_threads) = defaults.threads {
+        suite_threads
+    } else if is_suite {
+        vec![1, 8]
+    } else {
+        Vec::new()
+    };
+    let warmups = args
+        .warmup
+        .map(|w| w as usize)
+        .or(defaults.warmups)
+        .unwrap_or(1);
+    let repetitions = args
+        .reps
+        .map(|r| r as usize)
+        .or(defaults.repetitions)
+        .unwrap_or(5);
+    let cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let max_load = args
+        .max_load
+        .unwrap_or_else(|| (cpus as f64 / 2.0).max(2.0));
+    let load_start = host_load_average().first().copied();
+    if let Some(load) = load_start {
+        if load > max_load {
+            return Err(format!(
+                "refuse: load average {load:.2} is above the gate {max_load:.2}"
+            ));
+        }
+    }
+    let commit = git_value(root, &["rev-parse", "HEAD"]).unwrap_or_else(|_| "unknown".to_owned());
+    let dirty = git_value(root, &["status", "--porcelain"])
+        .map(|s| !s.is_empty())
+        .unwrap_or(false);
+    let host = host_name();
+    let compiler = std::env::current_exe().map_err(|error| error.to_string())?;
+    let mut columns = Vec::new();
+    for target in &targets {
+        columns.push(target.clone());
+        if target == "clif-jit" {
+            for count in &thread_counts {
+                columns.push(format!("clif-jit@{count}"));
+            }
+        }
+    }
+    let mut case_order: Vec<String> = Vec::new();
+    let mut results: BTreeMap<String, BTreeMap<String, serde_json::Value>> = BTreeMap::new();
+    for target in &targets {
+        let rows = query_corpus_rows(&compiler, input, target, args, root)?;
+        for row in rows {
+            let case = row
+                .get("case")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("case")
+                .to_owned();
+            if !case_order.contains(&case) {
+                case_order.push(case.clone());
+            }
+            let status = row
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("fail");
+            if status != "pass" {
+                let cell = serde_json::json!({
+                    "status": status,
+                    "reason": row.get("reason").cloned().unwrap_or(serde_json::Value::Null),
+                });
+                results
+                    .entry(case)
+                    .or_default()
+                    .insert(target.clone(), cell);
+                continue;
+            }
+            let Some(cmd_obj) = row.get("command") else {
+                let cell = serde_json::json!({
+                    "status": "untimed",
+                    "reason": "the row records no run command",
+                });
+                results
+                    .entry(case)
+                    .or_default()
+                    .insert(target.clone(), cell);
+                continue;
+            };
+            match time_recorded_command(cmd_obj, warmups, repetitions, root) {
+                Ok((samples_ms, verified_stdout)) => {
+                    let med = (median(&samples_ms) * 1000.0).round() / 1000.0;
+                    let rounded: Vec<f64> = samples_ms
+                        .iter()
+                        .map(|s| (s * 1000.0).round() / 1000.0)
+                        .collect();
+                    let cell = serde_json::json!({
+                        "status": "pass",
+                        "samples_ms": rounded,
+                        "median_ms": med,
+                    });
+                    results
+                        .entry(case.clone())
+                        .or_default()
+                        .insert(target.clone(), cell);
+                    if target == "clif-jit" {
+                        for &count in &thread_counts {
+                            let col_name = format!("clif-jit@{count}");
+                            let t_cell = time_threaded_clif_jit(
+                                cmd_obj,
+                                count,
+                                &verified_stdout,
+                                warmups,
+                                repetitions,
+                                root,
+                            );
+                            results
+                                .entry(case.clone())
+                                .or_default()
+                                .insert(col_name, t_cell);
+                        }
+                    }
+                }
+                Err(reason) => {
+                    let cell = serde_json::json!({
+                        "status": "error",
+                        "reason": reason,
+                    });
+                    results
+                        .entry(case)
+                        .or_default()
+                        .insert(target.clone(), cell);
+                }
+            }
+        }
+    }
+    let load_end = host_load_average().first().copied();
+    if let Some(load) = load_end {
+        if load > max_load {
+            return Err(format!(
+                "refuse: end load average {load:.2} is above the gate {max_load:.2}"
+            ));
+        }
+    }
+    print!(
+        "{}",
+        render_corpus_perf_table(&case_order, &columns, &results)
+    );
+    if let Some(json_path) = &args.json {
+        let payload = serde_json::json!({
+            "schema": 2,
+            "faber": compiler.to_string_lossy(),
+            "repeat": repetitions,
+            "warmup": warmups,
+            "targets": targets,
+            "threads": thread_counts,
+            "git": { "head": commit, "dirty": dirty },
+            "host": { "node": host, "system": std::env::consts::OS, "cpus": cpus },
+            "max_load": max_load,
+            "load": { "start": load_start, "end": load_end },
+            "results": results,
+        });
+        let text = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
+        if let Some(parent) = json_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(json_path, format!("{text}\n")).map_err(|e| e.to_string())?;
+    }
+    let settled = ["pass", "refused", "not-applicable"];
+    let any_failed = results.values().any(|row| {
+        row.values().any(|cell| {
+            let st = cell
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("error");
+            !settled.contains(&st)
+        })
+    });
+    if any_failed {
+        return Err("one or more target benchmark cells failed".to_owned());
+    }
+    Ok(())
+}
+
+fn query_corpus_rows(
+    compiler: &Path,
+    input: &Path,
+    target: &str,
+    args: &PerfArgs,
+    root: &Path,
+) -> Result<Vec<serde_json::Value>, String> {
+    let mut cmd = Command::new(compiler);
+    cmd.arg("corpus")
+        .arg(input)
+        .arg("--target")
+        .arg(target)
+        .current_dir(root);
+    for d in &args.domain {
+        cmd.arg("--domain").arg(d);
+    }
+    for c in &args.category {
+        cmd.arg("--category").arg(c);
+    }
+    for c in &args.case {
+        cmd.arg("--case").arg(c);
+    }
+    let output = run_bounded(&mut cmd, Stdio::null(), Duration::from_secs(600))
+        .map_err(|e| describe_child(&e, &format!("corpus build/verify on {target}")))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut rows = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('{') {
+            continue;
+        }
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            if val.get("type").and_then(serde_json::Value::as_str) == Some("case") {
+                rows.push(val);
+            }
+        }
+    }
+    if rows.is_empty() {
+        return Err(format!(
+            "corpus {target}: produced no case rows ({})",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(rows)
+}
+
+fn time_recorded_command(
+    command: &serde_json::Value,
+    warmup: usize,
+    repeat: usize,
+    root: &Path,
+) -> Result<(Vec<f64>, Vec<u8>), String> {
+    let argv = command
+        .get("argv")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| "missing argv in recorded command".to_owned())?
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if argv.is_empty() {
+        return Err("empty argv in recorded command".to_owned());
+    }
+    let cwd = command
+        .get("cwd")
+        .and_then(serde_json::Value::as_str)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.to_path_buf());
+    let mut expected: Option<Vec<u8>> = None;
+    let mut samples = Vec::with_capacity(repeat);
+    for index in 0..(warmup + repeat) {
+        let mut child = Command::new(&argv[0]);
+        child.args(&argv[1..]).current_dir(&cwd);
+        let started = Instant::now();
+        let output = run_bounded(&mut child, Stdio::null(), Duration::from_secs(120))
+            .map_err(|e| describe_child(&e, &argv[0]))?;
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        if !output.status.success() {
+            return Err(format!(
+                "exit {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        if let Some(ref exp) = expected {
+            if &output.stdout != exp {
+                return Err("stdout changed between runs".to_owned());
+            }
+        } else {
+            expected = Some(output.stdout);
+        }
+        if index >= warmup {
+            samples.push(elapsed_ms);
+        }
+    }
+    Ok((samples, expected.unwrap_or_default()))
+}
+
+fn time_threaded_clif_jit(
+    command: &serde_json::Value,
+    count: u32,
+    verified_stdout: &[u8],
+    warmup: usize,
+    repeat: usize,
+    root: &Path,
+) -> serde_json::Value {
+    let Some(argv_arr) = command.get("argv").and_then(serde_json::Value::as_array) else {
+        return serde_json::json!({ "status": "untimed", "reason": "missing argv" });
+    };
+    let argv: Vec<String> = argv_arr
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    if argv.len() < 4 || argv[1] != "run" || argv[2] != "--target" || argv[3] != "clif-jit" {
+        return serde_json::json!({
+            "status": "untimed",
+            "reason": "the clif-jit command has an unexpected shape",
+        });
+    }
+    let mut rest = Vec::new();
+    let mut skip = false;
+    for arg in &argv[4..] {
+        if skip {
+            skip = false;
+            continue;
+        }
+        if arg == "--device" {
+            skip = true;
+            continue;
+        }
+        if arg.starts_with("--device=") {
+            continue;
+        }
+        rest.push(arg.clone());
+    }
+    let mut threaded_argv = vec![
+        argv[0].clone(),
+        "run".to_owned(),
+        "--target".to_owned(),
+        "clif-jit".to_owned(),
+        "--device".to_owned(),
+        "cpu".to_owned(),
+        "--threads".to_owned(),
+        count.to_string(),
+    ];
+    threaded_argv.extend(rest);
+    let threaded = serde_json::json!({
+        "argv": threaded_argv,
+        "cwd": command.get("cwd").cloned().unwrap_or(serde_json::Value::Null),
+    });
+    match time_recorded_command(&threaded, warmup, repeat, root) {
+        Ok((samples_ms, stdout)) => {
+            if stdout != verified_stdout {
+                return serde_json::json!({
+                    "status": "error",
+                    "reason": format!("output differs from the verified clif-jit run at {count} threads"),
+                });
+            }
+            let med = (median(&samples_ms) * 1000.0).round() / 1000.0;
+            let rounded: Vec<f64> = samples_ms
+                .iter()
+                .map(|s| (s * 1000.0).round() / 1000.0)
+                .collect();
+            serde_json::json!({
+                "status": "pass",
+                "samples_ms": rounded,
+                "median_ms": med,
+            })
+        }
+        Err(reason) => serde_json::json!({ "status": "error", "reason": reason }),
+    }
+}
+
+fn render_corpus_perf_table(
+    cases: &[String],
+    columns: &[String],
+    results: &BTreeMap<String, BTreeMap<String, serde_json::Value>>,
+) -> String {
+    let name_width = cases
+        .iter()
+        .map(String::len)
+        .max()
+        .unwrap_or(4)
+        .max("geomean ratio".len());
+    let mut out = format!("{:<width$}", "case", width = name_width);
+    for col in columns {
+        out.push_str(&format!("{col:>18}"));
+    }
+    out.push('\n');
+    out.push_str(&"-".repeat(name_width + 18 * columns.len()));
+    out.push('\n');
+    let mut ratios: BTreeMap<String, Vec<f64>> =
+        columns.iter().map(|c| (c.clone(), Vec::new())).collect();
+    for case in cases {
+        let cells = results.get(case);
+        let fastest = cells
+            .and_then(|map| {
+                map.values()
+                    .filter_map(|c| c.get("median_ms").and_then(serde_json::Value::as_f64))
+                    .reduce(f64::min)
+            })
+            .filter(|&v| v > 0.0);
+        out.push_str(&format!("{case:<width$}", width = name_width));
+        for col in columns {
+            let cell = cells.and_then(|m| m.get(col));
+            let text = if let Some(med) =
+                cell.and_then(|c| c.get("median_ms").and_then(serde_json::Value::as_f64))
+            {
+                let ratio = fastest.map_or(1.0, |f| med / f);
+                if let Some(vec) = ratios.get_mut(col) {
+                    vec.push(ratio);
+                }
+                format!("{med:.1} ({ratio:.1}x)")
+            } else {
+                cell.and_then(|c| c.get("status").and_then(serde_json::Value::as_str))
+                    .unwrap_or("-")
+                    .to_owned()
+            };
+            out.push_str(&format!("{text:>18}"));
+        }
+        out.push('\n');
+    }
+    out.push_str(&format!("{:<width$}", "geomean ratio", width = name_width));
+    for col in columns {
+        let vals = ratios.get(col).map(Vec::as_slice).unwrap_or(&[]);
+        if vals.is_empty() {
+            out.push_str(&format!("{:>18}", "-"));
+        } else {
+            let mean = (vals.iter().map(|v| v.ln()).sum::<f64>() / vals.len() as f64).exp();
+            let count = if vals.len() == cases.len() {
+                String::new()
+            } else {
+                format!(" ({}/{})", vals.len(), cases.len())
+            };
+            out.push_str(&format!("{:>18}", format!("{mean:.2}x{count}")));
+        }
+    }
+    out.push('\n');
+    out
+}
+
+fn dispersion_pct(samples: &[f64]) -> Result<f64, String> {
+    if samples.len() < 3 {
+        return Err(format!(
+            "comparisons require at least 3 samples per row (got {})",
+            samples.len()
+        ));
+    }
+    let med = median(samples);
+    if med <= 0.0 {
+        return Err("median must be positive".to_owned());
+    }
+    let p25 = percentile(samples, 0.25);
+    let p75 = percentile(samples, 0.75);
+    Ok((p75 - p25) / med * 100.0)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct CompareRowVerdict {
+    key: String,
+    base_median: f64,
+    cand_median: f64,
+    gain_pct: f64,
+    threshold_pct: f64,
+    verdict: &'static str,
+}
+
+fn compare_sample_maps(
+    base_rows: &BTreeMap<String, Vec<f64>>,
+    cand_rows: &BTreeMap<String, Vec<f64>>,
+) -> Result<(Vec<CompareRowVerdict>, bool), String> {
+    if base_rows.is_empty() {
+        return Err("receipt contains no comparable timed rows".to_owned());
+    }
+    let mut verdicts = Vec::new();
+    let mut any_gain = false;
+    let mut any_regression = false;
+    for (key, b_samples) in base_rows {
+        let Some(c_samples) = cand_rows.get(key) else {
+            return Err(format!("candidate receipt is missing row {key:?}"));
+        };
+        let b_med = median(b_samples);
+        let c_med = median(c_samples);
+        let gain_pct = (b_med - c_med) / b_med * 100.0;
+        let nb = dispersion_pct(b_samples)?;
+        let nc = dispersion_pct(c_samples)?;
+        let threshold_pct = nb.max(nc);
+        let verdict = if gain_pct >= 10.0 && gain_pct > threshold_pct {
+            any_gain = true;
+            "gain"
+        } else if -gain_pct > threshold_pct {
+            any_regression = true;
+            "regression"
+        } else {
+            "within-noise"
+        };
+        verdicts.push(CompareRowVerdict {
+            key: key.clone(),
+            base_median: b_med,
+            cand_median: c_med,
+            gain_pct,
+            threshold_pct,
+            verdict,
+        });
+    }
+    Ok((verdicts, any_gain && !any_regression))
+}
+
+fn extract_receipt_rows(path: &Path) -> Result<(String, BTreeMap<String, Vec<f64>>), String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut rows = BTreeMap::new();
+    let mut host = String::from("unknown");
+    if let Ok(doc) = serde_json::from_str::<serde_json::Value>(&text) {
+        if let Some(h) = doc
+            .get("host")
+            .and_then(|h| h.get("node").or(Some(h)))
+            .and_then(serde_json::Value::as_str)
+        {
+            host = h.to_owned();
+        }
+        if let Some(arr) = doc.get("results").and_then(serde_json::Value::as_array) {
+            for item in arr {
+                let case = item
+                    .get("case")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("case");
+                let target = item
+                    .get("target")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("target");
+                if let Some(reps) = item.get("rep_ms").and_then(serde_json::Value::as_array) {
+                    let vals: Vec<f64> =
+                        reps.iter().filter_map(serde_json::Value::as_f64).collect();
+                    if !vals.is_empty() {
+                        rows.insert(format!("{case}/{target}"), vals);
+                    }
+                }
+            }
+        } else if let Some(map) = doc.get("results").and_then(serde_json::Value::as_object) {
+            for (case, targets) in map {
+                if let Some(tmap) = targets.as_object() {
+                    for (target, cell) in tmap {
+                        if let Some(samples) =
+                            cell.get("samples_ms").and_then(serde_json::Value::as_array)
+                        {
+                            let vals: Vec<f64> = samples
+                                .iter()
+                                .filter_map(serde_json::Value::as_f64)
+                                .collect();
+                            if !vals.is_empty() {
+                                rows.insert(format!("{case}/{target}"), vals);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let row: serde_json::Value = serde_json::from_str(trimmed)
+                .map_err(|e| format!("{}: invalid JSONL: {e}", path.display()))?;
+            if let Some(h) = row.get("host").and_then(serde_json::Value::as_str) {
+                host = h.to_owned();
+            }
+            let scenario = row
+                .get("scenario")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("scenario");
+            let variant = row
+                .get("variant")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("variant");
+            if let Some(samples) = row
+                .get("samples_seconds")
+                .and_then(serde_json::Value::as_array)
+            {
+                let vals: Vec<f64> = samples
+                    .iter()
+                    .filter_map(serde_json::Value::as_f64)
+                    .map(|s| s * 1000.0)
+                    .collect();
+                if !vals.is_empty() {
+                    rows.insert(format!("{scenario}/{variant}"), vals);
+                }
+            }
+        }
+    }
+    Ok((host, rows))
+}
+
+fn run_compare_receipts(base_path: &Path, cand_path: &Path) -> Result<(), String> {
+    let (base_host, base_rows) = extract_receipt_rows(base_path)?;
+    let (cand_host, cand_rows) = extract_receipt_rows(cand_path)?;
+    if base_host != cand_host {
+        return Err(format!(
+            "refuse: different hosts ({base_host} vs {cand_host})"
+        ));
+    }
+    let (verdicts, keep) = compare_sample_maps(&base_rows, &cand_rows)?;
+    println!(
+        "{:<28} {:>10} {:>10} {:>8} {:>8}  verdict",
+        "row", "base ms", "cand ms", "gain %", "noise %"
+    );
+    for v in &verdicts {
+        println!(
+            "{:<28} {:>10.3} {:>10.3} {:>+8.1} {:>8.1}  {}",
+            v.key, v.base_median, v.cand_median, v.gain_pct, v.threshold_pct, v.verdict
+        );
+    }
+    println!("\nverdict: {}", if keep { "KEEP" } else { "DISCARD" });
+    if keep {
+        Ok(())
+    } else {
+        Err("candidate discarded (no row cleared the 10% gain floor without regression)".to_owned())
+    }
 }
 
 #[cfg(test)]

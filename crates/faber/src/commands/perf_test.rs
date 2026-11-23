@@ -4,25 +4,29 @@ use std::process::Command;
 
 const VALID: &str = r#"
 version = 1
+id = "sample"
+input = "faber"
+
+[perf]
 cases_dir = "."
-[baseline]
+[perf.baseline]
 setup = "echo setup"
 run = "echo run"
-[[variant]]
+[[perf.variant]]
 name = "one"
 directory = "faber"
 device = "cpu"
-[input]
+[perf.input]
 command = "printf '%s\\n' {size} > {output}"
-[sizes.smoke]
+[perf.sizes.smoke]
 parameters = "1"
-[sizes.medium]
+[perf.sizes.medium]
 parameters = "2"
-[sizes.large]
+[perf.sizes.large]
 parameters = "3"
-[check]
+[perf.check]
 command = "cmp {output} {reference}"
-[timing]
+[perf.timing]
 warmups = 1
 repetitions = 3
 "#;
@@ -48,12 +52,90 @@ fn cli_parses_perf_options() {
     let Some(crate::cli::Command::Perf(args)) = cli.command else {
         panic!("expected perf arguments");
     };
-    assert_eq!(args.directory, std::path::PathBuf::from("performance"));
+    assert_eq!(
+        args.directory,
+        Some(std::path::PathBuf::from("performance"))
+    );
     assert_eq!(args.size, "smoke");
     assert_eq!(args.variant.as_deref(), Some("scalar"));
     assert_eq!(args.reps, Some(2));
     assert_eq!(args.json, Some(std::path::PathBuf::from("perf.jsonl")));
     assert_eq!(args.on, Some(crate::cli::PerfRemote::Runpod));
+}
+
+#[test]
+fn cli_parses_compare_and_corpus_perf_options() {
+    let compare_cli =
+        crate::cli::Cli::try_parse_from(["faber", "perf", "--compare", "base.json", "cand.json"])
+            .expect("perf --compare arguments");
+    let Some(crate::cli::Command::Perf(compare_args)) = compare_cli.command else {
+        panic!("expected perf arguments");
+    };
+    assert_eq!(compare_args.directory, None);
+    assert_eq!(
+        compare_args.compare,
+        vec![
+            std::path::PathBuf::from("base.json"),
+            std::path::PathBuf::from("cand.json")
+        ]
+    );
+
+    let corpus_cli = crate::cli::Cli::try_parse_from([
+        "faber",
+        "perf",
+        "corpus/bench",
+        "--targets",
+        "clif-jit,c",
+        "--threads",
+        "1,8",
+        "--domain",
+        "numerics",
+        "--case",
+        "integer-loop",
+        "--warmup",
+        "1",
+        "--reps",
+        "5",
+        "--max-load",
+        "4.0",
+    ])
+    .expect("corpus perf arguments");
+    let Some(crate::cli::Command::Perf(c_args)) = corpus_cli.command else {
+        panic!("expected perf arguments");
+    };
+    assert_eq!(c_args.targets, vec!["clif-jit", "c"]);
+    assert_eq!(c_args.threads, vec![1, 8]);
+    assert_eq!(c_args.domain, vec!["numerics"]);
+    assert_eq!(c_args.case, vec!["integer-loop"]);
+    assert_eq!(c_args.warmup, Some(1));
+    assert_eq!(c_args.max_load, Some(4.0));
+}
+
+#[test]
+fn compare_sample_maps_judges_gain_noise_and_regression() {
+    let mut base = std::collections::BTreeMap::new();
+    base.insert(
+        "integer-loop/clif-jit".to_owned(),
+        vec![100.0, 101.0, 100.0, 99.0, 100.0],
+    );
+    let mut cand_gain = std::collections::BTreeMap::new();
+    cand_gain.insert(
+        "integer-loop/clif-jit".to_owned(),
+        vec![80.0, 81.0, 80.0, 79.0, 80.0],
+    );
+    let (verdicts, keep) = super::compare_sample_maps(&base, &cand_gain).expect("valid compare");
+    assert!(keep);
+    assert_eq!(verdicts[0].verdict, "gain");
+
+    let mut cand_flat = std::collections::BTreeMap::new();
+    cand_flat.insert(
+        "integer-loop/clif-jit".to_owned(),
+        vec![98.0, 99.0, 98.0, 97.0, 98.0],
+    );
+    let (verdicts_flat, keep_flat) =
+        super::compare_sample_maps(&base, &cand_flat).expect("valid flat compare");
+    assert!(!keep_flat);
+    assert_eq!(verdicts_flat[0].verdict, "within-noise");
 }
 
 #[test]
@@ -78,22 +160,71 @@ fn manifest_parses_all_declared_keys_and_optional_build_flags() {
 }
 
 #[test]
+fn case_toml_with_perf_section_parses_and_extracts_window_ns() {
+    let case_toml = r#"
+version = 1
+id = "01-saxpy"
+category = "elementwise"
+input = "faber"
+args = ["-", "1", "1", "0", "32"]
+
+[expect]
+check_only = true
+
+[perf]
+protocol = "window_ns"
+[perf.baseline]
+setup = "echo setup"
+run = "echo run"
+[[perf.variant]]
+name = "metal-lane"
+directory = "faber"
+device = "metal"
+mode = "run-device"
+[perf.input]
+command = "printf '%s\\n' {size} > {output}"
+[perf.sizes.smoke]
+parameters = "1024"
+[perf.sizes.medium]
+parameters = "65536"
+[perf.sizes.large]
+parameters = "1048576"
+[perf.check]
+command = "cmp {output} {reference}"
+[perf.timing]
+warmups = 1
+repetitions = 3
+"#;
+    let manifest = parse_manifest(case_toml).expect("valid case.toml with [perf]");
+    assert_eq!(manifest.protocol, "window_ns");
+    assert_eq!(manifest.variant[0].device, "metal");
+    assert_eq!(manifest.variant[0].mode, "run-device");
+
+    let stdout = b"gpu-perf: first_rep_ns 500000\ngpu-perf: window_ns 200000000\ngpu-perf: window_ns 400000000\n";
+    let window_s = super::extract_window_seconds(stdout).expect("window_ns parsed");
+    assert!((window_s - 0.3).abs() < 1e-9);
+}
+
+#[test]
 fn every_documented_performance_scenario_has_a_valid_manifest() {
-    let performance =
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../performance");
+    let bench_gpu =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/bench-gpu");
     let mut scenario_count = 0;
-    for entry in std::fs::read_dir(&performance).expect("performance directory") {
+    for entry in std::fs::read_dir(&bench_gpu).expect("corpus/bench-gpu directory") {
         let scenario = entry.expect("scenario entry").path();
-        if !scenario.join("README.md").is_file() {
+        if !scenario.is_dir() {
+            continue;
+        }
+        let manifest_path = scenario.join("case.toml");
+        if !manifest_path.is_file() {
+            assert!(
+                !scenario.join("README.md").is_file(),
+                "documented scenario {} must have case.toml",
+                scenario.display()
+            );
             continue;
         }
         scenario_count += 1;
-        let manifest_path = scenario.join("perf.toml");
-        assert!(
-            manifest_path.is_file(),
-            "documented scenario {} must have perf.toml",
-            scenario.display()
-        );
         let text = std::fs::read_to_string(&manifest_path).expect("scenario manifest");
         let manifest = parse_manifest(&text).expect("valid scenario manifest");
         let cases_root = scenario.join(&manifest.cases_dir);
@@ -112,8 +243,9 @@ fn every_documented_performance_scenario_has_a_valid_manifest() {
             assert!(cases_root.join(input).is_file(), "fixed input must exist");
         }
     }
-    let manifests = super::discover_manifests(&performance).expect("manifest discovery");
+    let manifests = super::discover_manifests(&bench_gpu).expect("manifest discovery");
     assert_eq!(manifests.len(), scenario_count);
+    assert_eq!(scenario_count, 22);
 }
 
 #[test]
@@ -124,7 +256,7 @@ fn manifest_rejects_missing_required_keys_and_unknown_keys() {
         "missing baseline run must fail"
     );
 
-    let unknown_root = VALID.replace("[baseline]", "unrecognized = true\n[baseline]");
+    let unknown_root = VALID.replace("[perf.baseline]", "unrecognized = true\n[perf.baseline]");
     assert!(
         parse_manifest(&unknown_root).is_err(),
         "unknown root key must fail"
@@ -139,7 +271,7 @@ fn manifest_rejects_missing_required_keys_and_unknown_keys() {
 
 #[test]
 fn manifest_rejects_incomplete_size_grid_and_unsafe_package_paths() {
-    let missing_large = VALID.replace("[sizes.large]\nparameters = \"3\"\n", "");
+    let missing_large = VALID.replace("[perf.sizes.large]\nparameters = \"3\"\n", "");
     assert!(parse_manifest(&missing_large).is_err());
     let unsafe_path = VALID.replace("directory = \"faber\"", "directory = \"../faber\"");
     assert!(parse_manifest(&unsafe_path).is_err());

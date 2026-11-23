@@ -147,6 +147,9 @@ struct SuiteManifest {
     /// generator reads it; the loader only checks the categories are in the table.
     #[serde(default)]
     product_categories: BTreeMap<String, String>,
+    /// Performance runner configuration ignored by the correctness suite loader.
+    #[serde(default, rename = "perf")]
+    _perf: Option<toml::Value>,
 }
 
 /// One group-level expectation; supported only for the roundtrip no-op declaration.
@@ -270,6 +273,9 @@ struct CaseManifest {
     /// Per-target invocation options (with the `clif-jit` fallback to `interpreter`).
     #[serde(default)]
     targets: BTreeMap<String, TargetOptions>,
+    /// Performance scenario configuration consumed by `faber perf`.
+    #[serde(default, rename = "perf")]
+    _perf: Option<toml::Value>,
 }
 
 /// The `[case]` table of a single-file case's header: what `case.toml` carries, minus the keys

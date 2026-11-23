@@ -229,7 +229,7 @@ pub enum Command {
     /// Verify a corpus case or suite against the sections in its input files
     Corpus(CorpusArgs),
 
-    /// Compare a performance scenario described by its per-directory perf.toml
+    /// Run performance benchmarks on a corpus suite, scenario directory, or .fab file
     Perf(PerfArgs),
 
     /// Show supported targets and current capability notes
@@ -361,7 +361,7 @@ impl Command {
                 args.library.library_home.clone(),
                 Some(PathBuf::from(&args.input)),
             ),
-            Self::Perf(args) => (None, Some(args.directory.clone())),
+            Self::Perf(args) => (None, args.directory.clone()),
             Self::Check(args) => (
                 args.library.library_home.clone(),
                 args.input.first().map(PathBuf::from),
@@ -764,9 +764,9 @@ pub struct BuildArgs {
 /// validates only the selected size/repetition values, not the manifest or package paths.
 #[derive(clap::Args, Debug)]
 pub struct PerfArgs {
-    /// Scenario directory, or a parent directory containing scenarios
-    #[arg(value_name = "DIR")]
-    pub directory: PathBuf,
+    /// Scenario directory, corpus suite directory, or single `.fab` file (required unless `--compare` is used)
+    #[arg(value_name = "DIR", required_unless_present = "compare")]
+    pub directory: Option<PathBuf>,
 
     /// Named size from each selected scenario's manifest
     #[arg(long, default_value = "medium")]
@@ -780,7 +780,39 @@ pub struct PerfArgs {
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     pub reps: Option<u32>,
 
-    /// Write one JSON object per variant to this file
+    /// Override warmup count for target benchmark runs
+    #[arg(long)]
+    pub warmup: Option<u32>,
+
+    /// Targets to benchmark on a corpus suite or `.fab` file (comma list)
+    #[arg(long, value_name = "TARGET,...", value_delimiter = ',')]
+    pub targets: Vec<String>,
+
+    /// CPU worker counts for the `clif-jit` thread axis on target benchmark runs (comma list)
+    #[arg(long, value_name = "N,...", value_delimiter = ',')]
+    pub threads: Vec<u32>,
+
+    /// Filter target benchmark suite cases by domain (comma list)
+    #[arg(long, value_name = "DOMAIN,...", value_delimiter = ',')]
+    pub domain: Vec<String>,
+
+    /// Filter target benchmark suite cases by category (comma list)
+    #[arg(long, value_name = "CATEGORY,...", value_delimiter = ',')]
+    pub category: Vec<String>,
+
+    /// Filter target benchmark suite cases by exact case id (comma list)
+    #[arg(long = "case", value_name = "ID,...", value_delimiter = ',')]
+    pub case: Vec<String>,
+
+    /// Refuse the run above this 1-minute load average
+    #[arg(long)]
+    pub max_load: Option<f64>,
+
+    /// Compare two performance receipt JSON files (`--compare <BASE> <CAND>`)
+    #[arg(long, num_args = 2, value_names = ["BASE", "CAND"], conflicts_with = "directory")]
+    pub compare: Vec<PathBuf>,
+
+    /// Write JSON or JSONL results to this file
     #[arg(long, value_name = "FILE")]
     pub json: Option<PathBuf>,
 
