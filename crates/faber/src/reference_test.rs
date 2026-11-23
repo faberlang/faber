@@ -71,10 +71,10 @@ fn embedded_registry_loads_canonical_and_legacy_entries() {
         registry.entries().len(),
         pack.term_count() + pack.legacy_redirects().len()
     );
-    // 206 explained terms plus 15 legacy redirects (`generis` is retired).
+    // 208 explained terms plus 15 legacy redirects.
     // Pinned in the private workspace only: the public export strips private exempla.
     if crate::explain_test::private_workspace() {
-        assert_eq!(registry.entries().len(), 220);
+        assert_eq!(registry.entries().len(), 223);
     }
     assert!(registry.lookup("functio").is_some());
     assert!(matches!(registry.lookup("=="), Some(Lookup::Legacy { .. })));
@@ -109,6 +109,12 @@ fn audit_finding_topics_resolve_with_current_behavior() {
     let selective = render_plain(&registry.lookup("selective_import").expect("selective"));
     assert!(selective.contains("[071]"));
     assert!(selective.contains("fixum"));
+
+    let fixum = render_plain(&registry.lookup("fixum").expect("fixum resolves"));
+    assert!(fixum.contains("compile-time constant"));
+
+    let cursor = render_plain(&registry.lookup("cursor").expect("cursor resolves"));
+    assert!(cursor.contains("Generator posture word"));
 
     // The first reduction documents first-match semantics.
     let first = render_plain(&registry.lookup("reducta-first").expect("reducta-first"));

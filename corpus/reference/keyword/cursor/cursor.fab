@@ -12,7 +12,7 @@ locale = "en"
 
 +++ faber
 # =============================================================================
-# cursor — Compatibility annotation for stream/generator posture.
+# cursor — Generator posture word for a synchronous stream function.
 # =============================================================================
 #
 # What this teaches:
