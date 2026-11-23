@@ -11,6 +11,27 @@ use super::{
     MirType, Primitive, Span, Symbol, Type, TypeId, TypeTable, filum_term_type, grouped_key_tensor_reads_are_proven,
     i64s_from_literal_index, mir_reduce_op, reduction_coordinate_type,
 };
+use crate::lower::lane_form::grid_result_form;
+
+/// Whether a `FilumReduce` result type has a result cell in its lowering form.
+///
+/// A grid form takes exactly the result cell admitted for a launched whole-grid reduction, so an
+/// optional union, alias, or boolean payload reaches the node rather than being refused after
+/// selection already chose the grid form. Other forms keep their scalar rules, and a tensor result
+/// is admitted only for an explicitly grouped grid reduction.
+fn filum_reduce_result_form(types: &TypeTable, result_ty: TypeId, form: MirFilumForm, grouped_scalar_op: bool) -> bool {
+    let grid = form == MirFilumForm::Grid;
+    if grid && grid_result_form(types, result_ty) {
+        return true;
+    }
+    match types.get(result_ty) {
+        Type::Primitive(Primitive::Fractus | Primitive::Numerus)
+        | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _) => true,
+        Type::Primitive(Primitive::Bivalens) if form != MirFilumForm::Declared => true,
+        Type::Tensor(_, _) if grid && grouped_scalar_op => true,
+        _ => false,
+    }
+}
 
 impl FunctionBuilder<'_> {
     /// Lane width recorded by declared-form distributed reduction nodes.
@@ -44,7 +65,6 @@ impl FunctionBuilder<'_> {
             return None;
         };
         let device_form = form != MirFilumForm::Declared;
-        let grid = form == MirFilumForm::Grid;
         let Some(result_ty) = expr.ty else {
             self.errors
                 .push(MirError::missing_type(expr.span, "filum reduce result type"));
@@ -59,16 +79,11 @@ impl FunctionBuilder<'_> {
             }
             None => (None, Vec::new()),
         };
-        match self.types.get(result_ty) {
-            Type::Primitive(Primitive::Fractus | Primitive::Numerus)
-            | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _) => {}
-            Type::Primitive(Primitive::Bivalens) if device_form => {}
-            Type::Tensor(_, _) if grid && group.is_some() && matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min) => {}
-            _ => {
-                self.errors
-                    .push(MirError::not_yet(expr.span, "filum reduce before numeric scalar MIR lowering"));
-                return None;
-            }
+        let grouped_scalar_op = group.is_some() && matches!(op, Op::Sum | Op::Count | Op::Max | Op::Min);
+        if !filum_reduce_result_form(&self.types, result_ty, form, grouped_scalar_op) {
+            self.errors
+                .push(MirError::not_yet(expr.span, "filum reduce before numeric scalar MIR lowering"));
+            return None;
         }
         let Some(source_ty) = source.ty.map(|ty| self.types.peel_access_marker(ty).1) else {
             self.errors
@@ -603,3 +618,7 @@ impl FunctionBuilder<'_> {
         term_body
     }
 }
+
+#[cfg(test)]
+#[path = "grouped_reduction_test.rs"]
+mod tests;

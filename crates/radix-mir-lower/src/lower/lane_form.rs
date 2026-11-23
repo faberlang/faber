@@ -223,11 +223,12 @@ impl FunctionBuilder<'_> {
 
     /// Whether `region` is a returned ungrouped reduction the body's role cannot carry as a grid.
     ///
-    /// A launched body's grid form returns the reduction's own numeric or boolean scalar through
-    /// the kernel's one result cell, so it needs such a scalar: the grid form carries no optional
-    /// or tuple result, and its term function has no error channel. A body lowered for device
-    /// callers never takes the grid form, because the caller's invocation has no grid for the
-    /// reduction to be and composing one grid into another kernel's lane clashes.
+    /// A launched body's grid form returns the reduction's own scalar through the kernel's one
+    /// result cell, so it needs such a scalar: a numeric or boolean scalar, or an optional numeric
+    /// scalar whose presence the host derives from the source extent. A tuple result has no single
+    /// result cell, and the term function has no error channel. A body lowered for device callers
+    /// never takes the grid form, because the caller's invocation has no grid for the reduction to
+    /// be and composing one grid into another kernel's lane clashes.
     fn returned_reduction_has_no_grid_form(
         &self,
         region: &HirExpression,
@@ -239,13 +240,7 @@ impl FunctionBuilder<'_> {
         }
         match role {
             LaneFormRole::Call => true,
-            LaneFormRole::Launch => !region.ty.is_some_and(|ty| {
-                matches!(
-                    self.normalized_type(ty),
-                    Type::Primitive(Primitive::Fractus | Primitive::Numerus | Primitive::Bivalens)
-                        | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _)
-                )
-            }),
+            LaneFormRole::Launch => !region.ty.is_some_and(|ty| grid_result_form(self.types, ty)),
         }
     }
 
@@ -586,6 +581,31 @@ impl FunctionBuilder<'_> {
     }
 }
 
+/// Whether a launched whole-grid reduction can carry `ty` through the kernel's result cell.
+///
+/// A scalar is admitted directly. An optional scalar is admitted because presence comes from the
+/// reduction's source extent, not from the value; a tuple or tensor still needs a result shape this
+/// grid form does not have. Type aliases are peeled, matching the result-cell admission beside it.
+/// The `FilumReduce` node lowering for the grid form shares this predicate, so selection and
+/// lowering agree on every optional spelling.
+pub(in crate::lower) fn grid_result_form(types: &TypeTable, ty: TypeId) -> bool {
+    fn scalar(types: &TypeTable, ty: TypeId) -> bool {
+        let mut ty = ty;
+        loop {
+            match types.get(ty) {
+                Type::Alias(_, inner) => ty = *inner,
+                Type::Primitive(Primitive::Fractus | Primitive::Numerus | Primitive::Bivalens)
+                | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _) => return true,
+                _ => return false,
+            }
+        }
+    }
+    scalar(types, ty)
+        || types
+            .nullable_inner(ty)
+            .is_some_and(|inner| scalar(types, inner))
+}
+
 /// Recover a tensor local behind a shift-view construction, limes wrapper, or whole-value copy.
 ///
 /// Searches the builder's open-block statements, not a validated dominance/use-def graph. `None`
@@ -841,3 +861,7 @@ impl FunctionBuilder<'_> {
         self.visit_copy_into_expr(contraction.y, &product, expr)
     }
 }
+
+#[cfg(test)]
+#[path = "lane_form_test.rs"]
+mod tests;
