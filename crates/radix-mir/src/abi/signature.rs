@@ -2255,7 +2255,8 @@ impl MirKernelSignature {
         } else if is_vacuum(function.return_ty, validation) || matches!(result_ty, Type::Tensor(..))
         {
             // An ungrouped reduction that returns nothing stores its result through a `mut`
-            // parameter; a tensor result is no scalar reduction's.
+            // parameter; a tensor result is no scalar reduction's. Optional scalar returns use
+            // their non-null value layout, with presence derived from the source extent.
             return Ok(None);
         }
         let builtin_inputs = function
@@ -2283,12 +2284,17 @@ impl MirKernelSignature {
                 "grid reduction return requires read-only input parameters",
             ));
         }
-        let return_element_ty = buffer_element_type(
-            function.return_ty,
-            validation,
-            allow_host_owned_tensor_entry,
-        )?;
-        let return_element_count = buffer_element_count(function.return_ty, validation)?;
+        let result_value_ty = if thread.group.is_none() {
+            validation
+                .types
+                .nullable_inner(function.return_ty.semantic_id())
+                .map_or(function.return_ty, MirType::semantic)
+        } else {
+            function.return_ty
+        };
+        let return_element_ty =
+            buffer_element_type(result_value_ty, validation, allow_host_owned_tensor_entry)?;
+        let return_element_count = buffer_element_count(result_value_ty, validation)?;
         let mut inputs = Vec::with_capacity(params.len());
         for (binding, param) in params.iter().enumerate() {
             let element_ty =
