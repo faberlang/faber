@@ -208,7 +208,8 @@ class Driver:
         except KeyError as error:
             raise SystemExit(f"--launch uses an unknown placeholder: {error}") from None
         if not any("{" + name + "}" in self.args.launch for name in REQUIRED):
-            raise SystemExit("--launch has no {brief}/{cwd}/{log} placeholder")
+            expected = "/".join("{" + name + "}" for name in REQUIRED)
+            raise SystemExit(f"--launch has no {expected} placeholder")
 
     # -- loop --------------------------------------------------------------
 

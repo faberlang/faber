@@ -145,7 +145,9 @@ A driver that just exited would leave those lanes running detached, still marked
 `running`, and the next start would requeue and relaunch them. `SIGTERM` or `SIGINT` on the
 driver itself is the other case: it leaves the state on disk, so the next start
 requeues every unit that was still running and the restart resumes rather than
-repeats. The driver creates `{cwd}` and nothing else — the template clones if the
+repeats. An interrupt does not use up an attempt: the requeued unit is relaunched
+even if it has reached `--max-attempts`, because the lane was stopped, not failed.
+The driver creates `{cwd}` and nothing else — the template clones if the
 shape calls for a clone.
 
 The driver's exit status tells you how the run ended:

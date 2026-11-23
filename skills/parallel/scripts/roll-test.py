@@ -230,6 +230,21 @@ def interrupt_leaves_state_for_resume() -> None:
         assert unit["attempts"] == 2, unit
 
 
+def launch_template_needs_a_unit_placeholder() -> None:
+    """The template check accepts any required placeholder and names all four."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        briefs = queue(root, 1)
+        driver(root, briefs, "true # {unit}").check_launch_template()
+        try:
+            driver(root, briefs, "true").check_launch_template()
+        except SystemExit as error:
+            message = str(error)
+        else:
+            raise AssertionError("a template with no placeholder was accepted")
+        assert "{unit}" in message, message
+
+
 def main() -> int:
     checks = (
         dry_run_leaves_state_alone,
@@ -237,6 +252,7 @@ def main() -> int:
         deadline_lets_a_lane_finish_inside_the_grace,
         failed_unit_uses_its_attempt_budget,
         interrupt_leaves_state_for_resume,
+        launch_template_needs_a_unit_placeholder,
     )
     for check in checks:
         check()
