@@ -266,6 +266,58 @@ fn gaps_keep_storage_order() {
     );
 }
 
+/// A tensor edge policy slot is compiler metadata that monomorphization can leave on a
+/// reachable body after built-in resolutions have become policy codes. A device route admits
+/// that slot; without a route it keeps the device family refusal, and an atomic slot stays
+/// refused on both because the bridge has no storage contract for it.
+#[test]
+fn device_route_admits_tensor_edge_policy_slots_but_not_atomic_slots() {
+    let mut types = TypeTable::new();
+    let policy = MirType::semantic(types.intern(Type::TensorEdgePolicy(
+        radix_types::BuiltinTensorEdgePolicy::Clamp,
+    )));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, policy)],
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let plain = classify_with_types(&program, &types);
+    assert_eq!(plain.gaps().len(), 1);
+    assert_eq!(plain.gaps()[0].shape(), "device value");
+    assert_eq!(plain.gaps()[0].slug(), SLUG_CLIF_POLICY);
+
+    let route = crate::capability::DeviceRoute::default();
+    let routed = crate::capability::classify_with_types_and_device(&program, &types, &route);
+    assert!(
+        routed.is_capable(),
+        "the route admits the policy slot: {routed:?}"
+    );
+
+    let mut types = TypeTable::new();
+    let atomic = MirType::semantic(types.intern(Type::Atomic(types.primitive(Primitive::Numerus))));
+    let program = single_function(FunctionShape {
+        params: Vec::new(),
+        locals: vec![local(0, atomic)],
+        temps: Vec::new(),
+        statements: Vec::new(),
+        terminator: MirTerminatorKind::Return(None),
+        return_ty: ty(&types, Primitive::Vacuum),
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+    });
+    let routed = crate::capability::classify_with_types_and_device(&program, &types, &route);
+    assert_eq!(routed.gaps().len(), 1);
+    assert_eq!(routed.gaps()[0].shape(), "device value");
+    assert_eq!(routed.gaps()[0].slug(), SLUG_CLIF_POLICY);
+}
+
 #[test]
 fn generic_enum_applications_are_record_values() {
     let mut types = TypeTable::new();

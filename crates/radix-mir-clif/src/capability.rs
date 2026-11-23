@@ -732,9 +732,14 @@ impl<'a> ClifCapability<'a> {
             Type::Tensor(..) => Some(Gap::Policy(
                 "device value (tensor): conversion requires the device bridge".to_owned(),
             )),
-            Type::Atomic(_) | Type::TensorEdgePolicy(_) => {
-                Some(Gap::Policy("device value".to_owned()))
-            }
+            Type::Atomic(_) => Some(Gap::Policy("device value".to_owned())),
+            // A policy slot is compiler metadata, not a device value: monomorphization can leave
+            // one on a reachable body even though built-in resolutions have already become
+            // immediate policy codes. A device route therefore admits the slot; without one the
+            // value still belongs to the device family refusal. Atomic stays refused because it
+            // needs a storage and synchronization contract no route supplies.
+            Type::TensorEdgePolicy(_) if self.device.is_some() => None,
+            Type::TensorEdgePolicy(_) => Some(Gap::Policy("device value".to_owned())),
             Type::Sparsa(element, _) if self.device.is_some() => {
                 crate::lower::tensor_kind_code(self.types, *element)
                     .is_none()
