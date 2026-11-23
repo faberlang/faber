@@ -1299,6 +1299,9 @@ struct BridgeState {
     /// The `(expected, actual)` element counts of the latest flat list that did not fill its
     /// tensor shape, read back by generated code to word the conversion failure.
     flat_failure: Option<(usize, usize)>,
+    /// The message of the latest checked integer narrowing's out-of-range cell, read back by
+    /// generated code to word the conversion failure.
+    narrow_failure: Option<String>,
     /// Dispatch-value metadata for genus and register-vector arguments.
     value_specs: DispatchValueSpecs,
     /// Optional receipt reporter for the completed JIT-host device session.
@@ -1539,6 +1542,7 @@ fn install_bridge_with_build_phases(
             input,
             rendering,
             flat_failure: None,
+            narrow_failure: None,
             value_specs: specs,
             stats_reporter,
             timing: None,
@@ -1571,6 +1575,14 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (
             device::TENSOR_FLAT_FAILURE.name,
             tensor_flat_failure as *const u8,
+        ),
+        (
+            device::TENSOR_NARROW_CHECKED.name,
+            tensor_narrow_checked as *const u8,
+        ),
+        (
+            device::TENSOR_NARROW_FAILURE.name,
+            tensor_narrow_failure as *const u8,
         ),
         (device::TENSOR_FLATTEN.name, tensor_flatten as *const u8),
         (device::TENSOR_LENGTH.name, tensor_length as *const u8),
@@ -3237,6 +3249,63 @@ unsafe extern "C" fn tensor_map(arena: *const Arena, handle: i64, op: i64, kind:
     })
 }
 
+/// One integer-tensor conversion cell, or the message op 104 would trap with. Checked
+/// narrowing records that message instead of trapping; the trapping conversion calls the same
+/// rules so both routes word an out-of-range cell identically.
+fn convert_integer_cell(
+    value: Value,
+    width: radix_types::NumericWidth,
+    low: i128,
+    high: i128,
+) -> Result<Value, String> {
+    use radix_types::NumericWidth;
+    let (exact, source_kind) = match value {
+        Value::Int(v) => (i128::from(v), "numerus"),
+        Value::UInt(v) => (i128::from(v), "numerus"),
+        Value::Float(v) => {
+            let rounded = v.trunc();
+            if !rounded.is_finite() {
+                return Err(radix_runtime_contract::trap::text::conversion_out_of_range(
+                    "fractus", "numerus",
+                ));
+            }
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let exact = if width == NumericWidth::U64 {
+                if !(0.0..18_446_744_073_709_551_616.0).contains(&rounded) {
+                    return Err(radix_runtime_contract::trap::text::conversion_out_of_range(
+                        "fractus", "numerus",
+                    ));
+                }
+                i128::from(rounded as u64)
+            } else {
+                if !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&rounded) {
+                    return Err(radix_runtime_contract::trap::text::conversion_out_of_range(
+                        "fractus", "numerus",
+                    ));
+                }
+                i128::from(rounded as i64)
+            };
+            (exact, "fractus")
+        }
+        _ => return Err("tensor unary element type mismatch".to_owned()),
+    };
+    if !(low..=high).contains(&exact) {
+        return Err(radix_runtime_contract::trap::text::conversion_out_of_range(
+            source_kind,
+            "numerus",
+        ));
+    }
+    if width == NumericWidth::U64 {
+        u64::try_from(exact)
+            .map(Value::UInt)
+            .map_err(|_| "integer tensor conversion unsigned carrier".to_owned())
+    } else {
+        i64::try_from(exact)
+            .map(Value::Int)
+            .map_err(|_| "integer tensor conversion signed carrier".to_owned())
+    }
+}
+
 /// Explicit elementwise numeric conversion to a trapping fixed-width integer tensor.
 /// Widening, float-to-int truncation, and checked narrowing follow the scalar rules:
 /// non-finite floats and out-of-range cells trap rather than wrapping or saturating.
@@ -3270,65 +3339,8 @@ fn tensor_convert_integer(arena: &Arena, handle: i64, code: i64) -> i64 {
         let converted = values
             .into_iter()
             .map(|value| {
-                let (exact, source_kind) = match value {
-                    Value::Int(v) => (i128::from(v), "numerus"),
-                    Value::UInt(v) => (i128::from(v), "numerus"),
-                    Value::Float(v) => {
-                        let rounded = v.trunc();
-                        if !rounded.is_finite() {
-                            trap(
-                                arena,
-                                &radix_runtime_contract::trap::text::conversion_out_of_range(
-                                    "fractus", "numerus",
-                                ),
-                            );
-                        }
-                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                        let exact = if width == NumericWidth::U64 {
-                            if !(0.0..18_446_744_073_709_551_616.0).contains(&rounded) {
-                                trap(
-                                    arena,
-                                    &radix_runtime_contract::trap::text::conversion_out_of_range(
-                                        "fractus", "numerus",
-                                    ),
-                                );
-                            }
-                            i128::from(rounded as u64)
-                        } else {
-                            if !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0)
-                                .contains(&rounded)
-                            {
-                                trap(
-                                    arena,
-                                    &radix_runtime_contract::trap::text::conversion_out_of_range(
-                                        "fractus", "numerus",
-                                    ),
-                                );
-                            }
-                            i128::from(rounded as i64)
-                        };
-                        (exact, "fractus")
-                    }
-                    _ => trap(arena, "tensor unary element type mismatch"),
-                };
-                if !(low..=high).contains(&exact) {
-                    trap(
-                        arena,
-                        &radix_runtime_contract::trap::text::conversion_out_of_range(
-                            source_kind,
-                            "numerus",
-                        ),
-                    );
-                }
-                if width == NumericWidth::U64 {
-                    Value::UInt(u64::try_from(exact).unwrap_or_else(|_| {
-                        trap(arena, "integer tensor conversion unsigned carrier")
-                    }))
-                } else {
-                    Value::Int(i64::try_from(exact).unwrap_or_else(|_| {
-                        trap(arena, "integer tensor conversion signed carrier")
-                    }))
-                }
+                convert_integer_cell(value, width, low, high)
+                    .unwrap_or_else(|message| trap(arena, &message))
             })
             .collect::<Vec<_>>();
         match tensor_value_kind(converted, Some(output_kind), shape, Span::default()) {
@@ -3336,6 +3348,72 @@ fn tensor_convert_integer(arena: &Arena, handle: i64, code: i64) -> i64 {
             Ok(_) => trap(arena, "tensor unary result carrier"),
             Err(error) => trap(arena, &error.message),
         }
+    })
+}
+
+/// Narrow an integer tensor under a new target kind, reporting the first cell that does not fit
+/// instead of trapping: `(handle, element kind code) -> handle`. A fitting tensor returns its
+/// fresh handle; an out-of-range cell returns the zero handle and records the message op 104
+/// would trap with for [`tensor_narrow_failure`].
+///
+/// # Safety
+///
+/// `handle` names a tensor in the bridge registry for the call.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn tensor_narrow_checked(arena: *const Arena, handle: i64, code: i64) -> i64 {
+    use radix_types::NumericWidth;
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    let width = match code {
+        device::TENSOR_KIND_I8 => NumericWidth::I8,
+        device::TENSOR_KIND_I16 => NumericWidth::I16,
+        device::TENSOR_KIND_U16 => NumericWidth::U16,
+        device::DENSE_KIND_I32 => NumericWidth::I32,
+        device::DENSE_KIND_I64 => NumericWidth::I64,
+        device::DENSE_KIND_U8 => NumericWidth::U8,
+        device::DENSE_KIND_U32 => NumericWidth::U32,
+        device::DENSE_KIND_U64 => NumericWidth::U64,
+        _ => trap(arena, "integer tensor conversion kind"),
+    };
+    let (low, high) = width
+        .integer_range()
+        .unwrap_or_else(|| trap(arena, "integer tensor conversion kind"));
+    let output_kind = kind_from_code(arena, code);
+    with_bridge(arena, move |state| {
+        collect_if_due(arena, state, &[handle]);
+        let source = lookup_tensor(arena, state, handle);
+        let (shape, values) = {
+            let source = source.borrow();
+            let values = source
+                .logical_values()
+                .unwrap_or_else(|| trap(arena, "tensor unary layout is invalid"));
+            (source.shape.clone(), values)
+        };
+        let mut converted = Vec::with_capacity(values.len());
+        for value in values {
+            match convert_integer_cell(value, width, low, high) {
+                Ok(value) => converted.push(value),
+                Err(message) => {
+                    state.narrow_failure = Some(message);
+                    return 0;
+                }
+            }
+        }
+        match tensor_value_kind(converted, Some(output_kind), shape, Span::default()) {
+            Ok(Value::Tensor(tensor)) => tensor_handle(state, &tensor),
+            Ok(_) => trap(arena, "tensor unary result carrier"),
+            Err(error) => trap(arena, &error.message),
+        }
+    })
+}
+
+/// The interpreter's wording of the latest checked integer narrowing's out-of-range cell.
+unsafe extern "C" fn tensor_narrow_failure(arena: *const Arena) -> i64 {
+    // SAFETY: the run's root arena pointer, live for the whole call.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        let message = state.narrow_failure.take().unwrap_or_default();
+        text_cell(message.as_bytes())
     })
 }
 
@@ -5217,6 +5295,10 @@ mod route_test;
 #[cfg(test)]
 #[path = "clif_device_edge_test.rs"]
 mod edge_test;
+
+#[cfg(test)]
+#[path = "clif_device_narrow_test.rs"]
+mod narrow_test;
 
 #[cfg(all(feature = "interpreter", test))]
 #[path = "clif_device_test.rs"]
