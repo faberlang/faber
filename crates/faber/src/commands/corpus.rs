@@ -46,6 +46,9 @@ mod standard_targets;
 #[cfg(test)]
 #[path = "corpus/standard_targets_test.rs"]
 mod standard_targets_test;
+#[cfg(test)]
+#[path = "corpus/target_binding_test.rs"]
+mod target_binding_test;
 mod test_section;
 
 use crate::cli::CorpusArgs;
@@ -321,6 +324,8 @@ struct CaseSpec {
     /// Reject-oracle tokens from a single-file header's top-level `diagnostics`
     /// key, in the written order; empty when the header carries no key.
     diagnostics: Vec<String>,
+    /// A source frontmatter `[build].target` limits this case to the declared target.
+    bound_target: Option<String>,
     /// The input header's top-level `category` (reference frontmatter); it becomes the case's
     /// category only in a suite that declares `[domains]` (`CaseOverlay`).
     frontmatter_category: Option<String>,
@@ -914,8 +919,9 @@ fn single_file_spec(
     dir: PathBuf,
     sections: InputSections,
 ) -> Result<CaseSpec, String> {
-    let (header, diagnostics, frontmatter_category) = match sections.header.as_deref() {
-        None => (None, Vec::new(), None),
+    let (header, diagnostics, frontmatter_category, bound_target) = match sections.header.as_deref()
+    {
+        None => (None, Vec::new(), None, None),
         Some(text) => {
             let mut table: toml::Table = toml::from_str(text)
                 .map_err(|error| format!("{id}: invalid header in {}: {error}", input.display()))?;
@@ -925,12 +931,13 @@ fn single_file_spec(
                 .get("category")
                 .and_then(toml::Value::as_str)
                 .map(str::to_owned);
+            let bound_target = frontmatter_build_target(&table);
             let header = table
                 .remove("case")
                 .map(toml::Value::try_into::<CaseHeader>)
                 .transpose()
                 .map_err(|error| format!("{id}: invalid [case] in {}: {error}", input.display()))?;
-            (header, diagnostics, frontmatter_category)
+            (header, diagnostics, frontmatter_category, bound_target)
         }
     };
     let header = header.unwrap_or(CaseHeader {
@@ -958,9 +965,21 @@ fn single_file_spec(
             .map(|(name, options)| (name, options.into()))
             .collect(),
         diagnostics,
+        bound_target,
         frontmatter_category,
         sections,
     })
+}
+
+/// Read the source-owned package target from frontmatter, when it is a string.
+fn frontmatter_build_target(table: &toml::Table) -> Option<String> {
+    let target = table
+        .get("build")
+        .and_then(toml::Value::as_table)
+        .and_then(|build| build.get("target"))
+        .and_then(toml::Value::as_str)?;
+    radix::module::Target::from_import_word(target)?;
+    Some(target.to_owned())
 }
 
 /// The reject-oracle tokens a single-file header declares: the `["CODE:issue", ...]`
@@ -1591,16 +1610,16 @@ fn parse_case(
     };
     let unit = section_unit(&input).map_err(|error| format!("{id}: {error}"))?;
     let sections = read_input_sections(&unit).map_err(|error| format!("{id}: {error}"))?;
-    let diagnostics = sections
-        .header
-        .as_deref()
-        .map(|text| {
-            let table: toml::Table = toml::from_str(text)
-                .map_err(|error| format!("{id}: invalid input header: {error}"))?;
-            header_diagnostics(&table)
-        })
-        .transpose()?
-        .unwrap_or_default();
+    let (diagnostics, bound_target) = if let Some(text) = sections.header.as_deref() {
+        let table: toml::Table =
+            toml::from_str(text).map_err(|error| format!("{id}: invalid input header: {error}"))?;
+        (
+            header_diagnostics(&table)?,
+            frontmatter_build_target(&table),
+        )
+    } else {
+        (Vec::new(), None)
+    };
     resolve_case(
         CaseSpec {
             id,
@@ -1619,6 +1638,7 @@ fn parse_case(
                 .map(|(name, options)| (name, options.into()))
                 .collect(),
             diagnostics,
+            bound_target,
             frontmatter_category: None,
             sections,
         },
@@ -1648,6 +1668,7 @@ fn resolve_case(
         expect: base_expect,
         mut targets,
         diagnostics,
+        bound_target,
         frontmatter_category: _,
         sections,
     } = spec;
@@ -1685,6 +1706,17 @@ fn resolve_case(
         expectation.outcome = Outcome::Rejects;
         expectation.rejects = true;
         expectation.reject_tokens = diagnostics.clone();
+    }
+    if let Some(bound_target) = bound_target.as_deref()
+        && radix::module::Target::from_import_word(bound_target)
+            != radix::module::Target::from_import_word(target)
+    {
+        expectation.outcome = Outcome::NotApplicable;
+        expectation.reason = Some(format!(
+            "case declares build target `{bound_target}`, not `{target}`"
+        ));
+        expectation.rejects = false;
+        expectation.reject_tokens.clear();
     }
     let group_name = group.as_deref().or(suite_group);
     if target == "roundtrip"
