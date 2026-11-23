@@ -2314,14 +2314,17 @@ main {}
         "the stepped range and tensor indexes are proven: {:?}",
         fixture.diagnostics
     );
-    let report = target_row(&fixture, "part_f2", Target::MirMetal);
-    assert!(report.admitted, "{:?}", report.failures);
-    assert!(
-        report.extent_conditions.iter().any(|condition| {
-            condition.minimum == i128::from(i32::MIN) && condition.maximum == i128::from(i32::MAX)
-        }),
-        "generic-to-i32 fits and symbolic address/intermediate fits are launch conditions: {report:?}"
-    );
+    for target in [Target::MirWgsl, Target::MirMetal] {
+        let report = target_row(&fixture, "part_f2", target);
+        assert!(report.admitted, "{target:?}: {:?}", report.failures);
+        assert!(
+            report.extent_conditions.iter().any(|condition| {
+                condition.minimum == i128::from(i32::MIN)
+                    && condition.maximum == i128::from(i32::MAX)
+            }),
+            "generic-to-i32 fits and symbolic address/intermediate fits are launch conditions for {target:?}: {report:?}"
+        );
+    }
 }
 
 #[test]
@@ -2429,15 +2432,17 @@ main {}
         "the end-past-tensor index retains WARN033: {:?}",
         fixture.diagnostics
     );
-    let divisor = target_row(&fixture, "bad_divisor", Target::MirMetal);
-    assert!(
-        divisor.failures.iter().any(|failure| matches!(
-            failure,
-            KernelRequirementFailure::DivideByZeroPossible { .. }
-        )),
-        "an extent outside a lane domain may be zero: {:?}",
-        divisor.failures
-    );
+    for target in [Target::MirWgsl, Target::MirMetal] {
+        let divisor = target_row(&fixture, "bad_divisor", target);
+        assert!(
+            divisor.failures.iter().any(|failure| matches!(
+                failure,
+                KernelRequirementFailure::DivideByZeroPossible { .. }
+            )),
+            "an extent outside a lane domain may be zero on {target:?}: {:?}",
+            divisor.failures
+        );
+    }
 }
 
 #[test]
