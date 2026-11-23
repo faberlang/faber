@@ -113,11 +113,18 @@ fn assert_annotation_refusal(site: &str, family: &str, package: bool, expected: 
     let error = emitter
         .generate(&analyzed.hir, &analyzed.types, &analyzed.interner)
         .expect_err("non-ignorable annotation must refuse emission");
-    for (name, value) in [
-        ("issue", UNSUPPORTED_ISSUE),
-        ("target", "c"),
-        ("construct", expected),
-    ] {
+    let issue = error
+        .args
+        .iter()
+        .find(|arg| arg.name == "issue")
+        .map(|arg| arg.value.as_str())
+        .expect("refusal carries an issue");
+    assert!(
+        issue == UNSUPPORTED_ISSUE
+            || issue == radix_codegen_shared::not_yet_issue(UNSUPPORTED_ISSUE),
+        "not the C leaf's refusal family: {issue}"
+    );
+    for (name, value) in [("target", "c"), ("construct", expected)] {
         assert!(
             error
                 .args

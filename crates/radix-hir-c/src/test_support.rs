@@ -43,7 +43,11 @@ pub(crate) fn rejected_shaped_lift(name: &str, source: &str, expected_issue: &st
                 |arg| arg.value.as_str(),
             )
     };
-    assert_eq!(arg("issue"), expected_issue);
+    assert_eq!(
+        arg("issue"),
+        radix_codegen_shared::not_yet_issue(expected_issue),
+        "a shaped lift is a gap"
+    );
     assert_eq!(arg("target"), "HirC");
     arg("op").to_owned()
 }
@@ -108,7 +112,14 @@ pub(crate) fn rejected_construct(name: &str, source: &str) -> String {
                 |arg| arg.value.clone(),
             )
     };
-    assert_eq!(arg("issue"), UNSUPPORTED_ISSUE);
+    // The leaf's own refusals carry either the permanent identity or its gap
+    // twin; a shared gate's issue would match neither.
+    let issue = arg("issue");
+    assert!(
+        issue == UNSUPPORTED_ISSUE
+            || issue == radix_codegen_shared::not_yet_issue(UNSUPPORTED_ISSUE),
+        "not the C leaf's refusal family: {issue}"
+    );
     assert_eq!(arg("target"), "c");
     arg("construct")
 }

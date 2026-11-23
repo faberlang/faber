@@ -177,7 +177,7 @@ fn integer_tensor_scalar_arithmetic_uses_the_shared_lift_refusal() {
     let op = rejected_shaped_lift(
         "tensor_int_mul.corpus.fab",
         "main {\n    let tensor<int, [2]> a ← empty\n    let tensor<int, [2]> c ← a * 2\n    print c.length()\n}",
-        radix_codegen_shared::tensor_lift_gate::ISSUE,
+        &radix_codegen_shared::not_yet_issue(radix_codegen_shared::tensor_lift_gate::ISSUE),
     );
     assert_eq!(op, "*");
 }

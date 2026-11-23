@@ -194,7 +194,7 @@ fn a_const_data_member_import_stays_a_named_refusal() {
         diagnostic
             .args
             .iter()
-            .any(|arg| arg.name == "issue" && arg.value == "c_target_unsupported"),
+            .any(|arg| arg.name == "issue" && arg.value == "c_target_unsupported_not_yet"),
         "the refusal is named: {diagnostic:#?}"
     );
     assert!(

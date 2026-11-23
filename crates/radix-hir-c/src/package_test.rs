@@ -117,10 +117,9 @@ fn codegen_with_fact<'a>(
 /// The `construct` fact of the leaf rejection `error` carries.
 fn rejected_construct(error: CodegenError) -> String {
     assert!(
-        error
-            .args
-            .iter()
-            .any(|arg| arg.name == "issue" && arg.value == UNSUPPORTED_ISSUE),
+        error.args.iter().any(|arg| arg.name == "issue"
+            && (arg.value == UNSUPPORTED_ISSUE
+                || arg.value == radix_codegen_shared::not_yet_issue(UNSUPPORTED_ISSUE))),
         "rejection must carry the leaf issue: {:?}",
         error.args
     );

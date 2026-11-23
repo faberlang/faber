@@ -110,6 +110,8 @@ mod matrix_test;
 #[cfg(test)]
 mod names_test;
 #[cfg(test)]
+mod not_yet_issue_test;
+#[cfg(test)]
 mod numeric_test;
 #[cfg(test)]
 mod optional_list_test;

@@ -463,7 +463,7 @@ functio stream() fient → numerus {
 ";
 
 /// A decimal method call: checks clean on every target, and the C emitter
-/// refuses it at codegen (`CODEGEN001:c_target_unsupported`) — a refusal only
+/// refuses it at codegen (`CODEGEN001:c_target_unsupported_not_yet`) — a refusal only
 /// the target-refusal step can see, never the analysis pass.
 const CHECK_TARGET_DECIMAL_SOURCE: &str = "\
 +++
@@ -531,7 +531,7 @@ fn check_target_reports_codegen_refusals_analysis_cannot_see() {
     );
     let stderr = String::from_utf8_lossy(&c.stderr);
     assert!(
-        stderr.contains("CODEGEN001:c_target_unsupported"),
+        stderr.contains("CODEGEN001:c_target_unsupported_not_yet"),
         "refusal identity is code+issue, never prose:\n{stderr}"
     );
 

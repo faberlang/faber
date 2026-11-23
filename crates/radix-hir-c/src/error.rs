@@ -84,8 +84,12 @@ pub(crate) fn impossible(construct: &str) -> CodegenError {
 
 /// A valid feature this crate has not implemented yet.
 ///
-/// Builds exactly the value `unsupported` builds.
+/// Builds the value `unsupported` builds, then marks its issue through
+/// [`radix_codegen_shared::not_yet_issue`] so the corpus summary classifies the
+/// refusal as a gap rather than a permanent limit.
 #[must_use]
 pub(crate) fn not_yet(construct: &str) -> CodegenError {
-    unsupported(construct)
+    let mut error = unsupported(construct);
+    radix_codegen_shared::mark_not_yet(&mut error);
+    error
 }

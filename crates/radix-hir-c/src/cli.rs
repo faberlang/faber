@@ -30,10 +30,10 @@ const ISSUE_MOUNTED: &str = "c_cli_mounted_command_unsupported";
 
 /// A valid CLI surface this emitter has not implemented yet.
 fn not_yet(issue: &'static str) -> crate::CodegenError {
-    crate::CodegenError {
-        message: format!("C CLI surface is not supported yet: {issue}"),
-        args: vec![DiagnosticArg::new("issue", issue)],
-    }
+    crate::CodegenError::not_yet(
+        format!("C CLI surface is not supported yet: {issue}"),
+        vec![DiagnosticArg::new("issue", issue)],
+    )
 }
 
 /// One record field: its parsed surface facts and its classified C storage.

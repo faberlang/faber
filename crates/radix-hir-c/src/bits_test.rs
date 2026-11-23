@@ -24,7 +24,12 @@ fn construct_of(error: &CodegenError) -> String {
                 |arg| arg.value.clone(),
             )
     };
-    assert_eq!(arg("issue"), UNSUPPORTED_ISSUE);
+    let issue = arg("issue");
+    assert!(
+        issue == UNSUPPORTED_ISSUE
+            || issue == radix_codegen_shared::not_yet_issue(UNSUPPORTED_ISSUE),
+        "not the C leaf's refusal family: {issue}"
+    );
     assert_eq!(arg("target"), "c");
     arg("construct")
 }

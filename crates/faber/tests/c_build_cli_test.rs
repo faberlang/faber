@@ -178,9 +178,9 @@ fn single_file_emit_keeps_the_c_import_refusal() {
         .iter()
         .find(|diagnostic| diagnostic.code == Some("CODEGEN001"))
         .expect("the refusal is a code-generation diagnostic");
-    assert_eq!(diagnostic.issue(), Some("c_target_unsupported"));
+    assert_eq!(diagnostic.issue(), Some("c_target_unsupported_not_yet"));
     for (name, value) in [
-        ("issue", "c_target_unsupported"),
+        ("issue", "c_target_unsupported_not_yet"),
         ("construct", "import (library modules)"),
         ("target", "c"),
     ] {
