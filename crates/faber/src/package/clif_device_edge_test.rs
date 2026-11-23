@@ -223,3 +223,150 @@ fn coalesce_lift_fills_the_holes_of_an_unresolved_shifted_view() {
     // SAFETY: entry obeys the runtime ABI and does not retain its arena.
     assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
 }
+
+#[test]
+fn resolved_edge_views_read_through_get_flatten_and_materialize() {
+    use radix_mir_values::tensor_edge::{BuiltinEdgePolicy, resolve_builtin};
+
+    unsafe extern "C" fn entry(pointer: *const std::ffi::c_void) -> i32 {
+        // SAFETY: run_program supplies its live root arena.
+        let arena = unsafe { &*pointer.cast::<Arena>() };
+        install_host_tensors(
+            Vec::new(),
+            PathBuf::from("tensor-edge-get-flatten-test"),
+            FailureRendering {
+                mode: radix::services::DiagnosticMode::Normal,
+                pack: None,
+            },
+        );
+        let cells = [1.0, 2.0, 3.0, 4.0].map(Value::Float);
+        let source = Rc::new(RefCell::new(
+            TensorValue::try_contiguous_typed(
+                radix_mir_values::dense::DenseStorage::Values(cells.to_vec()),
+                vec![2, 2],
+            )
+            .expect("typed tensor"),
+        ));
+        let handle = with_bridge(arena, |state| tensor_handle(state, &source));
+        let shift_list = |shift: &[i64]| {
+            let list = faber_rt_clif::__faber_clif_v1_list_new(arena);
+            for offset in shift {
+                // SAFETY: fresh live list handle; the cells are in range.
+                unsafe { push_cell(arena, list, abi::TAG_INT as i32, *offset) };
+            }
+            list
+        };
+        let shifted = |tensor: i64, shift: &[i64]| {
+            // SAFETY: the tensor handle and the fresh list are live for this run.
+            unsafe { tensor_shift(arena, tensor, shift_list(shift)) }
+        };
+        let resolved = |tensor: i64, policy: BuiltinEdgePolicy| {
+            let code = match policy {
+                BuiltinEdgePolicy::Clamp => 0,
+                BuiltinEdgePolicy::Reflect => 1,
+                BuiltinEdgePolicy::Wrap => 2,
+            };
+            // SAFETY: the shifted view handle is live for this run.
+            unsafe { tensor_limes_builtin(arena, tensor, code) }
+        };
+        let expected_cell = |policy: BuiltinEdgePolicy, shift: [i64; 2], index: usize| {
+            let coordinate = [
+                i128::try_from(index / 2).expect("ordinal fits"),
+                i128::try_from(index % 2).expect("ordinal fits"),
+            ];
+            let mapped = resolve_builtin(policy, &coordinate, &shift.map(i128::from), &[2, 2])
+                .expect("a built-in policy always maps");
+            assert_eq!(mapped.len(), 2, "{policy:?} {shift:?}");
+            cells[mapped[0] * 2 + mapped[1]].clone()
+        };
+        let float_bits = |value: &Value| {
+            let Value::Float(bits) = value else {
+                panic!("an edge view cell is a float");
+            };
+            i64::from_ne_bytes(bits.to_bits().to_ne_bytes())
+        };
+
+        // A resolved view reports the same cells through `TensorGet`, `TensorFlatten` and
+        // `TensorMaterialize`, not only through `value_at`.
+        for policy in [
+            BuiltinEdgePolicy::Clamp,
+            BuiltinEdgePolicy::Reflect,
+            BuiltinEdgePolicy::Wrap,
+        ] {
+            for shift in [[-1_i64, 0], [-2, 3], [0, 0], [5, -4], [1, 0], [0, 1]] {
+                let view = resolved(shifted(handle, &shift), policy);
+                // SAFETY: the view and the fresh list are live for this run.
+                let flattened = unsafe { tensor_flatten(arena, view, abi::TAG_FLOAT as i32) };
+                // SAFETY: flatten returns a fresh live list.
+                let flattened = unsafe { list_cells(arena, flattened) };
+                for index in 0..4_usize {
+                    let expected = expected_cell(policy, shift, index);
+                    // `TensorGet` reads one coordinate at the view's own shape.
+                    let coordinate = faber_rt_clif::__faber_clif_v1_list_new(arena);
+                    for axis in [index / 2, index % 2] {
+                        let axis = i64::try_from(axis).expect("ordinal fits");
+                        // SAFETY: fresh live list handle; the cell is in range.
+                        unsafe { push_cell(arena, coordinate, abi::TAG_INT as i32, axis) };
+                    }
+                    // SAFETY: the view and the fresh coordinate list are live for this run.
+                    let read = unsafe { tensor_get(arena, view, coordinate) };
+                    assert_eq!(
+                        read,
+                        float_bits(&expected),
+                        "{policy:?} {shift:?} get {index}"
+                    );
+                    // `TensorFlatten` walks the whole view in logical order.
+                    assert_eq!(
+                        flattened[index],
+                        (abi::TAG_FLOAT as i32, float_bits(&expected)),
+                        "{policy:?} {shift:?} flatten {index}"
+                    );
+                }
+                // `TensorMaterialize` copies the resolved view's storage.
+                // SAFETY: the view handle is live for this run.
+                let materialized = unsafe { tensor_materialize(arena, view) };
+                // SAFETY: materialize and flatten return fresh live handles.
+                let materialized =
+                    unsafe { tensor_flatten(arena, materialized, abi::TAG_FLOAT as i32) };
+                // SAFETY: flatten returns a fresh live list.
+                let materialized = unsafe { list_cells(arena, materialized) };
+                for index in 0..4_usize {
+                    let expected = expected_cell(policy, shift, index);
+                    assert_eq!(
+                        materialized[index],
+                        (abi::TAG_FLOAT as i32, float_bits(&expected)),
+                        "{policy:?} {shift:?} materialize {index}"
+                    );
+                }
+            }
+        }
+
+        // A second shift chains onto a resolved view: the newest displacement resolves while the
+        // earlier one keeps its policy. [[1,2],[3,4]] clamp-shifted(-1,0) is [[1,2],[1,2]], and
+        // wrapping it by (0,1) is [[2,1],[2,1]].
+        let chained = resolved(
+            shifted(
+                resolved(shifted(handle, &[-1, 0]), BuiltinEdgePolicy::Clamp),
+                &[0, 1],
+            ),
+            BuiltinEdgePolicy::Wrap,
+        );
+        // SAFETY: the chained view and the fresh list are live for this run.
+        let chained = unsafe { tensor_flatten(arena, chained, abi::TAG_FLOAT as i32) };
+        // SAFETY: flatten returns a fresh live list.
+        let chained = unsafe { list_cells(arena, chained) };
+        let expected = [2.0, 1.0, 2.0, 1.0].map(Value::Float);
+        for (index, value) in expected.iter().enumerate() {
+            assert_eq!(
+                chained[index],
+                (abi::TAG_FLOAT as i32, float_bits(value)),
+                "chained cell {index}"
+            );
+        }
+
+        BRIDGE.with(|bridge| *bridge.borrow_mut() = None);
+        0
+    }
+    // SAFETY: entry obeys the runtime ABI and does not retain its arena.
+    assert_eq!(unsafe { faber_rt_clif::run_program(Vec::new(), entry) }, 0);
+}
