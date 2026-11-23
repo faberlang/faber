@@ -39,12 +39,13 @@ fn hex_digit_upper(int digit) → string {
 fn hex_value(string c) → int ∪ none {
     let string lower ← "0123456789abcdef"
     let string upper ← "0123456789ABCDEF"
-    mut int digit ← 0
 
-    while digit ≺ 16 {
-        if (lower.slice(digit, digit + 1) ⊥ "") ≡ c or (upper.slice(digit, digit + 1) ⊥ "") ≡ c then return digit
+    for range 0 ‥ lower.length() let digit {
+        if (lower.slice(digit, digit + 1)) ≡ c then return digit
+    }
 
-        digit ← digit + 1
+    for range 0 ‥ upper.length() let digit {
+        if (upper.slice(digit, digit + 1)) ≡ c then return digit
     }
 
     return null

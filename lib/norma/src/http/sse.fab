@@ -190,13 +190,9 @@ fn colon_at(string line) → int {
 }
 
 fn has_nul(string s) → bool {
-    mut int i ← 0
-
-    while i ≺ s.length() {
+    for range 0 ‥ s.length() let i {
         # NUL is valid UTF-8, so the conversion cannot fail; the default only satisfies D17.8.
-        if (s.slice(i, i + 1) ⊥ "") ≡ (|00| ↦ string ⊥ "") then return true
-
-        i ← i + 1
+        if (s.slice(i, i + 1)) ≡ (|00| ↦ string ⊥ "") then return true
     }
 
     return false

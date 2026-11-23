@@ -386,4 +386,18 @@ fn a_loop_over_a_let_bound_text_proves_its_slice() {
     ));
 }
 
+#[test]
+fn a_loop_over_a_let_bound_length_proves_its_slice() {
+    accepted(
+        "functio f(textus s) → textus {\n\
+         varia textus out ← \"\"\n\
+         sit numerus size ← s.longitudo()\n\
+         itera ab 0‥size sit i {\n\
+             out ← out + s.sectio(i, i + 1)\n\
+         }\n\
+         redde out\n\
+         }",
+    );
+}
+
 // ── the map read is unchanged ─────────────────────────────────────────────
