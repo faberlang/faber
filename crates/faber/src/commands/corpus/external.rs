@@ -990,7 +990,15 @@ fn run_case(
                         *build_total_ms += build_ms;
                     }
                 }
-                Err(failed) => return failed,
+                Err(mut failed) => {
+                    // The sweep dies at this count; the row must say which
+                    // one, the way the run-loop failure paths do.
+                    if case.target.threads.is_some() {
+                        failed["thread_count"] = json!(threads);
+                        failed["thread_counts"] = json!(case.target.threads);
+                    }
+                    return failed;
+                }
             }
         }
         let file_output = match super::FileOutputs::prepare(case) {

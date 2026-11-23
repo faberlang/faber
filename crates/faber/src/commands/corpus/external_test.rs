@@ -1319,6 +1319,57 @@ fn external_cpu_thread_sweep_emits_and_builds_each_count_without_run_argv_thread
 }
 
 #[cfg(unix)]
+#[test]
+fn external_cpu_thread_sweep_build_failure_keeps_the_failing_count_on_the_row() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("external case");
+    let input = dir.path().join("input.fab");
+    std::fs::write(&input, "main {}\n").expect("write source");
+    // The stand-in only has to answer the sweep's per-count emit; the build
+    // is what fails, so the row must still say which count died.
+    let faber = dir.path().join("fake-faber");
+    std::fs::write(&faber, "#!/bin/sh\nprintf 'threads %s\\n' \"$5\"\n")
+        .expect("write emitter stand-in");
+    std::fs::set_permissions(&faber, std::fs::Permissions::from_mode(0o755))
+        .expect("make emitter executable");
+
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.dir = dir.path().to_path_buf();
+    test_case.input = input;
+    test_case.target.threads = Some(vec![1, 2]);
+    // `go` keeps the sweep on the emitted-host lane; the build fails before
+    // any run, so the failure row carries the sweep fields the success paths
+    // stamp: the failing count and the full sweep.
+    let mut recipe = external_recipe();
+    recipe.emit = Some("go".to_owned());
+    recipe.extension = Some("src".to_owned());
+    recipe.build = vec!["/bin/sh".to_owned(), "-c".to_owned(), "exit 7".to_owned()];
+    let suite = dir.path();
+    let mut build_ms = 0.0;
+    let row = super::run_case(
+        &test_case,
+        0,
+        "custom",
+        "external",
+        &recipe,
+        &faber,
+        suite,
+        &suite.join("workspace"),
+        std::time::Instant::now(),
+        &mut build_ms,
+    );
+    assert_eq!(row["status"], "fail", "{row}");
+    assert_eq!(row["phase"], "build", "{row}");
+    assert_eq!(row["thread_count"], 1, "{row}");
+    assert_eq!(row["thread_counts"], serde_json::json!([1, 2]), "{row}");
+    assert!(
+        row["reason"].as_str().unwrap().contains("build failed"),
+        "{row}"
+    );
+}
+
+#[cfg(unix)]
 fn probe_invocations(probe: &std::path::Path) -> Vec<String> {
     std::fs::read_to_string(probe)
         .expect("probe log")
