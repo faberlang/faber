@@ -16,10 +16,13 @@ The original source now prints `[4.0, 6.0, 8.0, 10.0]` on reference, CPU and
 Metal. Additional runtime regressions cover repeated reuse and a reader followed
 by an independent overwrite whose declaration appears first in the file.
 
-The simulation retains its original alternating-state layout and materialized
-neighbor tensors as the numerical baseline. That layout is no longer required
-to avoid the original constructor cycle. Its extra storage and transfers remain
-part of measurements; no performance improvement is claimed from this repair.
+The simulation keeps its original alternating-state layout and now binds the
+four periodic neighbor views of each species inside `diffuse`, so no neighbor
+field is materialized (see `PROVENANCE.md`). The earlier materialized-neighbor
+form is retained as a second package, `materialize/`, as the provenance
+baseline. That layout is no longer required to avoid the original constructor
+cycle. The baseline's extra storage and transfers remain part of measurements;
+no performance improvement is claimed from this repair.
 
 ## Kernel-module formatting - resolved
 
