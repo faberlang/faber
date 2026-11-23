@@ -54,3 +54,44 @@ fn explicit_clif_jit_route_admits_a_non_cpu_device_and_names_an_unavailable_one(
             .any(|arg| { arg.name == "device_class" && arg.value == "metal" })
     );
 }
+
+/// The JIT route reports the sources its image carries, so stats rows keep the origin
+/// function rather than only the per-build entry ID.
+#[test]
+fn jit_device_stats_report_image_entry_sources() {
+    let receipt = crate::package::device::DispatcherReceipt {
+        runtime: Default::default(),
+        transfers: Default::default(),
+        transfer_timing: Default::default(),
+        peak_host_transfer_staging_bytes: 0,
+        host_transfer_memory_scope: Default::default(),
+        host_fresh_output_bytes: 0,
+        launch_log: Vec::new(),
+        host_encode_ns: 0,
+        launch_plan_ns: 0,
+        launch_submit_ns: 0,
+        host_blocked_ns: 0,
+        span_avoidable: Vec::new(),
+        kir_launches: Vec::new(),
+        kir_not_yet: Vec::new(),
+        kir_stage_launches: 0,
+        old_path: Vec::new(),
+    };
+    let phases = JitBuildPhases {
+        image_entry_sources: [("k17".to_owned(), "integra".to_owned())]
+            .into_iter()
+            .collect(),
+        ..JitBuildPhases::default()
+    };
+    let reported = Rc::new(RefCell::new(None));
+    let reporter: JitStatsReporter = {
+        let reported = Rc::clone(&reported);
+        Rc::new(move |receipt, _, _| *reported.borrow_mut() = Some(receipt))
+    };
+    emit_jit_device_stats(&reporter, &receipt, None, 0, &phases);
+    let reported = reported.borrow().clone().expect("reported receipt");
+    assert_eq!(
+        reported.image_entry_sources.get("k17").map(String::as_str),
+        Some("integra")
+    );
+}

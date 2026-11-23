@@ -1137,6 +1137,65 @@ fn device_span_stats_appear_only_for_a_spanned_device() {
     assert!(plain.get("span").is_none(), "{plain}");
 }
 
+/// A span entry's `source` names its origin function while `entry` stays a
+/// per-build ID. Unmatched entries have no key, and an artifact written before
+/// the field still decodes.
+#[cfg(feature = "device-runtime")]
+#[test]
+fn device_span_entries_carry_their_origin_source_name() {
+    use radix_device_core::runtime::{SpanEntryStats, SpanStats};
+    let span = SpanStats {
+        partitions: 2,
+        split_launches: 1,
+        entries: vec![
+            SpanEntryStats {
+                entry: "k17".to_owned(),
+                split_launches: 1,
+                ..SpanEntryStats::default()
+            },
+            SpanEntryStats {
+                entry: "k18_combine".to_owned(),
+                split_launches: 1,
+                ..SpanEntryStats::default()
+            },
+        ],
+        ..SpanStats::default()
+    };
+    let sources = std::collections::BTreeMap::from([
+        ("k17".to_owned(), "integra".to_owned()),
+        ("k18_combine".to_owned(), "integra".to_owned()),
+    ]);
+    let metadata = run_stats::DeviceSpanMetadata::from_stats(&span).with_entry_sources(&sources);
+    let value = serde_json::to_value(&metadata).expect("span JSON");
+    assert_eq!(value["entries"][0]["source"], "integra");
+    assert_eq!(value["entries"][1]["source"], "integra");
+    let decoded: run_stats::DeviceSpanMetadata =
+        serde_json::from_value(value).expect("source schema");
+    assert_eq!(decoded, metadata);
+
+    let unmatched = run_stats::DeviceSpanMetadata::from_stats(&SpanStats {
+        partitions: 2,
+        split_launches: 1,
+        entries: vec![SpanEntryStats {
+            entry: "k19".to_owned(),
+            split_launches: 1,
+            ..SpanEntryStats::default()
+        }],
+        ..SpanStats::default()
+    })
+    .with_entry_sources(&sources);
+    let value = serde_json::to_value(&unmatched).expect("span JSON");
+    assert!(value["entries"][0].get("source").is_none(), "{value}");
+
+    let old = serde_json::json!({
+        "partitions": 2, "moved_bytes": 0, "transfers": 0, "replica_write_bytes": 0,
+        "split_launches": 1, "replicated_launches": 0, "first_launches": 0,
+        "entries": [{"entry": "k", "split_launches": 1, "replicated_launches": 0, "first_launches": 0}]
+    });
+    let old: run_stats::DeviceSpanMetadata = serde_json::from_value(old).expect("old artifact");
+    assert!(old.entries[0].source.is_none());
+}
+
 /// The planner audit's stats schema (need, U3): per-kind syncs under
 /// `span.syncs` and per entry, and one `span.avoidable[]` row per classified
 /// (entry, kind) the run synced. Every field name is pinned, and an artifact

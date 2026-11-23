@@ -1051,6 +1051,9 @@ pub(crate) struct DeviceSpanEntryMetadata {
     /// Latest first-partition fallback reason; `None` when none was supplied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) fallback: Option<String>,
+    /// Origin function source name; `entry` remains a per-build ID, not stable identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) source: Option<String>,
     /// The entry's syncs by kind.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) syncs: Vec<DeviceSpanSyncMetadata>,
@@ -1336,7 +1339,9 @@ impl DeviceMetadata {
                 host_to_device_bytes: runtime.host_to_device_bytes,
                 device_to_host_bytes: runtime.device_to_host_bytes,
                 span: runtime.span.as_ref().map(|span| {
-                    DeviceSpanMetadata::from_stats(span).with_avoidable(&receipt.span_avoidable)
+                    DeviceSpanMetadata::from_stats(span)
+                        .with_avoidable(&receipt.span_avoidable)
+                        .with_entry_sources(&receipt.image_entry_sources)
                 }),
                 cpu_partitions: runtime.cpu_partitions.as_ref().map(|coverage| {
                     DeviceCpuPartitionMetadata {
@@ -1510,6 +1515,7 @@ impl DeviceSpanMetadata {
                     replicated_launches: entry.replicated_launches,
                     first_launches: entry.first_launches,
                     fallback: entry.fallback.map(|reason| reason.as_str().to_owned()),
+                    source: None,
                     syncs: entry
                         .syncs
                         .iter()
@@ -1557,6 +1563,22 @@ impl DeviceSpanMetadata {
                     bytes: sync.bytes,
                     blocked_ns: sync.blocked_ns,
                 });
+            }
+        }
+        self
+    }
+
+    /// Join each span entry to its origin function's source name.
+    ///
+    /// The entry spelling is a per-build ID; this row carries the stable attribution a caller
+    /// can match against source. Unmatched entries keep no source rather than inferring one.
+    pub(crate) fn with_entry_sources(
+        mut self,
+        sources: &std::collections::BTreeMap<String, String>,
+    ) -> Self {
+        for entry in &mut self.entries {
+            if let Some(source) = sources.get(&entry.entry) {
+                entry.source = Some(source.clone());
             }
         }
         self

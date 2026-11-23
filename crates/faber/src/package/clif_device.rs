@@ -221,6 +221,7 @@ type JitStatsReporter = Rc<dyn Fn(DeviceRunReceipt, Option<radix_mir_values::Run
 struct JitBuildPhases {
     host_compile_ns: u64,
     image_kernel_construction_ns: std::collections::BTreeMap<String, u64>,
+    image_entry_sources: std::collections::BTreeMap<String, String>,
     prepare_ns: u64,
     package_analysis_ns: u64,
     mir_lowering_ns: u64,
@@ -651,6 +652,7 @@ fn run_bound_clif_jit_on_device(
         },
         image_emission_ns: dispatcher.image_timing.emission_ns,
         image_kernel_construction_ns: dispatcher.image_timing.kernel_construction_ns,
+        image_entry_sources: dispatcher.image_entry_sources.clone(),
         image_ptx_compile_ns: dispatcher.image_timing.ptx_compile_ns,
         metal_library_compile_ns: dispatcher.metal_library_compile_ns,
         metal_pipeline_compile_ns: dispatcher.metal_pipeline_compile_ns,
@@ -5242,6 +5244,7 @@ fn emit_jit_device_stats(
         image_build_ns_per_kernel: phases.image_build_ns_per_kernel,
         image_emission_ns: phases.image_emission_ns,
         image_kernel_construction_ns: phases.image_kernel_construction_ns.clone(),
+        image_entry_sources: phases.image_entry_sources.clone(),
         image_ptx_compile_ns: phases.image_ptx_compile_ns,
         metal_library_compile_ns: phases.metal_library_compile_ns,
         metal_pipeline_compile_ns: phases.metal_pipeline_compile_ns,

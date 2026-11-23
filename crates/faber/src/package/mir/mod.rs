@@ -558,6 +558,8 @@ pub struct DeviceRunReceipt {
     pub mir_lowering_ns: u64,
     /// Exclusive source-kernel construction windows within the final successful image build.
     pub image_kernel_construction_ns: std::collections::BTreeMap<String, u64>,
+    /// Each retained image entry's origin function source name; entries are per-build IDs.
+    pub image_entry_sources: std::collections::BTreeMap<String, String>,
     /// Time spent building the per-kernel device image, in nanoseconds.
     pub image_build_ns: u64,
     /// Emitted device-image kernel-unit count.
@@ -1200,6 +1202,8 @@ pub struct DeviceRunPhases {
     pub image_ptx_compile_ns: u64,
     /// Exclusive source-kernel construction windows; shared work and emission are separate.
     pub image_kernel_construction_ns: std::collections::BTreeMap<String, u64>,
+    /// Each retained image entry's origin function source name; entries are per-build IDs.
+    pub image_entry_sources: std::collections::BTreeMap<String, String>,
     /// Number of emitted kernel units included in the image build.
     pub image_kernel_count: u64,
     /// Amortized image-build time per emitted kernel unit; shared image work is included.
@@ -1241,6 +1245,7 @@ impl DeviceRunPhases {
             mir_lowering_ns: self.mir_lowering_ns,
             image_build_ns: self.image_build_ns,
             image_kernel_construction_ns: self.image_kernel_construction_ns.clone(),
+            image_entry_sources: self.image_entry_sources.clone(),
             image_kernel_count: self.image_kernel_count,
             image_build_ns_per_kernel: self.image_build_ns_per_kernel,
             image_emission_ns: self.image_emission_ns,
@@ -1335,6 +1340,7 @@ pub(crate) struct SessionDispatcher {
     pub(crate) dispatcher: std::rc::Rc<std::cell::RefCell<super::device::SessionKernelDispatcher>>,
     pub(crate) image_build_ns: u64,
     pub(crate) image_timing: super::device::DeviceImageTiming,
+    pub(crate) image_entry_sources: std::collections::BTreeMap<String, String>,
     pub(crate) image_kernel_count: u64,
     pub(crate) metal_library_compile_ns: u64,
     pub(crate) metal_pipeline_compile_ns: u64,
@@ -1432,6 +1438,7 @@ pub(crate) fn session_dispatcher(
             })?;
     let image_build_ns = elapsed_nanoseconds(image_start.elapsed())
         .ok_or_else(|| vec![mir_diag(input, "elapsed duration exceeds u64 nanoseconds")])?;
+    let image_entry_sources = image.entry_sources.clone();
     if image.kernels.is_empty() {
         // Name each refused kernel's width at its source line when the entry
         // is readable, so a target refusal is by name and never a narrowing.
@@ -1822,6 +1829,7 @@ on the CPU device",
         dispatcher,
         image_build_ns,
         image_timing,
+        image_entry_sources,
         image_kernel_count,
         metal_library_compile_ns,
         metal_pipeline_compile_ns,
@@ -1979,6 +1987,7 @@ pub(crate) fn run_dispatched_device_session<H: radix_mir_values::Host + ?Sized>(
         dispatcher,
         image_build_ns,
         image_timing,
+        image_entry_sources,
         image_kernel_count,
         metal_library_compile_ns,
         metal_pipeline_compile_ns,
@@ -2061,6 +2070,7 @@ pub(crate) fn run_dispatched_device_session<H: radix_mir_values::Host + ?Sized>(
         image_build_ns,
         image_emission_ns: image_timing.emission_ns,
         image_kernel_construction_ns: image_timing.kernel_construction_ns,
+        image_entry_sources,
         image_ptx_compile_ns: image_timing.ptx_compile_ns,
         image_kernel_count,
         image_build_ns_per_kernel: if image_kernel_count == 0 {
