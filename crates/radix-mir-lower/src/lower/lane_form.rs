@@ -30,6 +30,12 @@
 //! recipes, launch scheduling, reduction term functions, and ABI resource resolution live
 //! elsewhere.
 //!
+//! The form is chosen per use, not per visibility. [`LaneFormRole::Launch`] is the host's grid, so a
+//! returned ungrouped reduction is that grid's result. [`LaneFormRole::Call`] runs inside another
+//! kernel's invocation, where a whole-grid reduction has no grid to be; the body keeps the
+//! sequential fold, which is what `thread` means under the corpus's own semantics. One definition
+//! with both uses is lowered once per role.
+//!
 //! A second recognized region, executable post-loop work, missing lane type, or unsupported tensor
 //! shape records `MirError`s for the enclosing lowerer. Helpers returning `None` can leave partial
 //! builder state and are not recovery/rollback boundaries. These routines construct MIR and local
@@ -74,6 +80,18 @@ pub const LANE_FORM_NESTED_REDUCE_ISSUE: &str = "lane_form_nested_reduce";
 /// `control::lower_filum_reduce_expr` records this refusal because both ordered lane selection
 /// and the optional result need a device representation. Host folds use a separate path.
 pub const FIRST_REDUCE_DEVICE_ISSUE: &str = "first_reduce_device_unsupported";
+
+/// How the enclosing invocation supplies the grid a returned whole-grid reduction needs.
+///
+/// One definition can have two uses, so the form is decided per use rather than from visibility.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LaneFormRole {
+    /// The host launches this body as a grid, so a returned ungrouped reduction is that grid.
+    Launch,
+    /// Another kernel calls this body inside its own invocation: there is no grid to reduce, and
+    /// the sequential fold is the reduction's meaning.
+    Call,
+}
 
 /// Ensure the semantic `u32` lane/grid word exists before builders borrow the type arena.
 ///
@@ -130,7 +148,7 @@ impl FunctionBuilder<'_> {
     /// and a missing-type error if the lane word is absent. No lane parameter is appended for
     /// those failures. Reductions allow following work; no-ops and valueless returns are ignored
     /// by the post-loop statement check. This is a structural pre-scan, not tensor/rank admission.
-    pub(super) fn prepare_lane_region(&mut self, body: &HirBlock, grid_return: bool) {
+    pub(super) fn prepare_lane_region(&mut self, body: &HirBlock, role: LaneFormRole) {
         if !self.is_device_lowering() {
             return;
         }
@@ -161,7 +179,8 @@ impl FunctionBuilder<'_> {
             }
         };
         let first = selection.expression;
-        if self.returned_reduction_has_no_grid_form(body, first, grid_return) {
+        let returned_reduction = self.returned_ungrouped_reduction(body, first);
+        if self.returned_reduction_has_no_grid_form(first, returned_reduction, role) {
             return;
         }
         // A lane loop that is a matrix product lowers as the whole-tensor product, which
@@ -182,40 +201,52 @@ impl FunctionBuilder<'_> {
             None => self.add_unbound_lane_param(lane_ty, first.span),
         }
         self.lane_region = Some(LaneRegion { id: first.id, lane, coordinate_locals: None, source_local: None });
+        // Record that this body's grid result is a whole-grid reduction, so a device call body can
+        // be lowered for the callers that cannot use that grid.
+        self.returned_grid_reduction = returned_reduction;
     }
 
-    /// Whether `region` is an ungrouped reduction the body returns that the grid form cannot
-    /// carry, so the body keeps its ordinary lowering and the device refuses it by name.
+    /// Whether the body returns `region` and `region` is an ungrouped `thread lane` reduction.
     ///
-    /// The grid form returns the reduction's own numeric or boolean scalar through the kernel's
-    /// one result cell, so it needs a kernel the host launches (`grid_return`: a public kernel
-    /// that cannot fail). A private kernel is a helper another kernel composes, and composing
-    /// one grid into another kernel's lane is a clash, so it keeps the sequential fold. The grid
-    /// form also carries no optional or tuple result, and its term function has no error
-    /// channel. A grouped reduction and a reduction that is stored rather than returned are not
-    /// judged here.
-    fn returned_reduction_has_no_grid_form(&self, body: &HirBlock, region: &HirExpression, grid_return: bool) -> bool {
+    /// A grouped reduction and a reduction that is stored rather than returned are not judged
+    /// here.
+    fn returned_ungrouped_reduction(&self, body: &HirBlock, region: &HirExpression) -> bool {
         use radix_hir::HirStatementKind;
         let returned = body
             .statements
             .iter()
             .any(|statement| matches!(&statement.kind, HirStatementKind::Redde(Some(value)) if value.id == region.id));
-        if !returned {
+        returned
+            && grid_reduction_from_expr(region)
+                .is_some_and(|reduction| matches!(&reduction.kind, HirExpressionKind::Reduction { group: None, .. }))
+    }
+
+    /// Whether `region` is a returned ungrouped reduction the body's role cannot carry as a grid.
+    ///
+    /// A launched body's grid form returns the reduction's own numeric or boolean scalar through
+    /// the kernel's one result cell, so it needs such a scalar: the grid form carries no optional
+    /// or tuple result, and its term function has no error channel. A body lowered for device
+    /// callers never takes the grid form, because the caller's invocation has no grid for the
+    /// reduction to be and composing one grid into another kernel's lane clashes.
+    fn returned_reduction_has_no_grid_form(
+        &self,
+        region: &HirExpression,
+        returned_reduction: bool,
+        role: LaneFormRole,
+    ) -> bool {
+        if !returned_reduction {
             return false;
         }
-        let ungrouped = grid_reduction_from_expr(region)
-            .is_some_and(|reduction| matches!(&reduction.kind, HirExpressionKind::Reduction { group: None, .. }));
-        if !ungrouped {
-            return false;
+        match role {
+            LaneFormRole::Call => true,
+            LaneFormRole::Launch => !region.ty.is_some_and(|ty| {
+                matches!(
+                    self.normalized_type(ty),
+                    Type::Primitive(Primitive::Fractus | Primitive::Numerus | Primitive::Bivalens)
+                        | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _)
+                )
+            }),
         }
-        let scalar = region.ty.is_some_and(|ty| {
-            matches!(
-                self.normalized_type(ty),
-                Type::Primitive(Primitive::Fractus | Primitive::Numerus | Primitive::Bivalens)
-                    | Type::SizedNumeric(Primitive::Fractus | Primitive::Numerus, _)
-            )
-        });
-        !grid_return || !scalar
     }
 
     /// Test exact expression identity against the region selected by `prepare_lane_region`.

@@ -230,3 +230,74 @@ fn legacy_binary_layout_is_rejected_before_policy_field_decode() {
         })
     ));
 }
+
+#[test]
+fn a_kernel_call_body_origin_round_trips_through_the_binary_image() {
+    use radix_hir::DefId;
+    use radix_lexer::Span;
+    use radix_mir::device::{
+        KernelTier, MirDeviceFunctionMetadata, MirDeviceRole, MirRefusedBackends,
+    };
+    use radix_mir::{
+        MirBlock, MirBlockId, MirFunctionId, MirFunctionOrigin, MirFunctionVisibility,
+        MirKernelShaderStage, MirSyntheticFunctionIdentity, MirTerminator, MirTerminatorKind,
+    };
+
+    let mut image = binary_image();
+    let function = |id: u32, source: Option<DefId>, stage: Option<MirKernelShaderStage>| {
+        radix_mir::MirFunction {
+            id: MirFunctionId(id),
+            source,
+            name: None,
+            params: Vec::new(),
+            locals: Vec::new(),
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(None),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: radix_mir::MirType::semantic(radix_types::TypeId(0)),
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            shader_stage: stage,
+            span: Span::default(),
+        }
+    };
+    image.program = MirProgram {
+        functions: vec![
+            function(0, Some(DefId(0)), None),
+            function(1, None, Some(MirKernelShaderStage::Compute)),
+        ],
+    };
+    image.device_function_metadata = vec![crate::schema::FmirDeviceFunctionMetadata {
+        function: MirFunctionId(1),
+        metadata: MirDeviceFunctionMetadata {
+            identity: MirSyntheticFunctionIdentity {
+                parent: MirFunctionId(0),
+                ordinal: 0,
+            },
+            role: MirDeviceRole::Fragment,
+            shader_stage: MirKernelShaderStage::Compute,
+            visibility: MirFunctionVisibility::Private,
+            origin: MirFunctionOrigin::KernelCallBody,
+            lane_domain_local: None,
+            refused_backends: MirRefusedBackends::default(),
+            width_refusal: None,
+            tier: KernelTier::Default,
+        },
+    }];
+
+    let bytes = encode_binary_image(&image).expect("encode image with a call body");
+    let decoded = decode_binary_image(&bytes, "0.79.0").expect("decode admits the call body");
+    assert_eq!(
+        decoded.device_function_metadata[0].metadata.origin,
+        MirFunctionOrigin::KernelCallBody
+    );
+    assert_eq!(decoded.program, image.program);
+}

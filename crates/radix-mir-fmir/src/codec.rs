@@ -179,7 +179,7 @@ fn admit_function_metadata(
     mode: radix_types::DeviceMode,
 ) -> Result<(), FmirImageError> {
     use radix_mir::device::MirDeviceRole;
-    use radix_mir::{MirFunctionOrigin, MirFunctionVisibility};
+    use radix_mir::{MirFunctionOrigin, MirFunctionVisibility, MirKernelShaderStage};
     let invalid = |detail: String| FmirImageError::FunctionMetadataInvalid { detail };
     let functions: std::collections::BTreeMap<_, _> = program
         .functions
@@ -218,6 +218,15 @@ fn admit_function_metadata(
             MirFunctionOrigin::Source => parent.id == function.id && function.source.is_some(),
             MirFunctionOrigin::SyntheticKernelClosure => {
                 parent.id != function.id && function.source.is_none()
+            }
+            // A second lowering of one kernel body for device callers: source-less, private, and
+            // a fragment-role compute body whose parent is the authored kernel.
+            MirFunctionOrigin::KernelCallBody => {
+                parent.id != function.id
+                    && function.source.is_none()
+                    && metadata.visibility == MirFunctionVisibility::Private
+                    && metadata.role == MirDeviceRole::Fragment
+                    && metadata.shader_stage == MirKernelShaderStage::Compute
             }
             MirFunctionOrigin::InferredKernelEntry | MirFunctionOrigin::InferredKernelHelper => {
                 metadata.visibility == MirFunctionVisibility::Private

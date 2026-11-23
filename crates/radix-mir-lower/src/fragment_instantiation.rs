@@ -684,6 +684,13 @@ impl<'a> InstantiationChecker<'a> {
                 None => {}
             }
         }
+        if self
+            .metadata
+            .get(&function.id)
+            .is_some_and(|metadata| metadata.origin == MirFunctionOrigin::KernelCallBody)
+        {
+            return RoleKind::Fragment;
+        }
         // Require explicit origin evidence for a synthetic closure. An absent source or compute
         // stage is not evidence, and inferred helpers below have their own role-bearing origin.
         if self

@@ -67,6 +67,13 @@ pub enum MirFunctionOrigin {
     SyntheticKernelClosure,
     /// A separately proven scalar helper variant; never a launch entry.
     InferredKernelHelper,
+    /// A kernel body lowered again for device callers; never a launch entry.
+    ///
+    /// One definition has two uses with different lane forms: a host launch makes a returned
+    /// whole-grid reduction the grid itself, while a device call runs inside the caller's
+    /// invocation, where that grid has no meaning. The second lowering takes the sequential
+    /// form and device call sites are retargeted to it.
+    KernelCallBody,
     /// A compiled ordinary-function variant selected only under permission.
     InferredKernelEntry,
 }

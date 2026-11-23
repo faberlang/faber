@@ -1536,6 +1536,12 @@ fn role_of(
     }
     if metadata
         .get(&function.id)
+        .is_some_and(|metadata| metadata.origin == MirFunctionOrigin::KernelCallBody)
+    {
+        return RoleKind::Fragment;
+    }
+    if metadata
+        .get(&function.id)
         .is_some_and(|metadata| metadata.origin == MirFunctionOrigin::SyntheticKernelClosure)
     {
         return RoleKind::SyntheticKernel;

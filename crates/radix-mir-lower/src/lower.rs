@@ -84,6 +84,7 @@ mod discerne;
 pub mod expr;
 mod fractus_potentia;
 mod item;
+mod kernel_call_body;
 mod kernel_eligibility;
 /// Device launch-grid lowering for pre-scanned lane loops and whole-grid reductions.
 pub mod lane_form;
@@ -621,6 +622,7 @@ pub fn lower_analyzed_unit(
         closure_environments: Vec::new(),
         device_function_metadata: MirDeviceFunctionMetadataMap::default(),
         kernel_eligibility_rejections: Vec::new(),
+        grid_reduction_launch_bodies: Vec::new(),
         pending_tensor_limes: Arc::new(Mutex::new(Vec::new())),
         deferred_tensor_limes: Vec::new(),
         struct_field_types: None,
@@ -831,9 +833,15 @@ fn apply_device_form_lowering(
         .iter_mut()
         .chain(generic_templates.iter_mut())
     {
-        if function
-            .source
-            .is_some_and(|source| roles.contains_key(&source))
+        // A second lowering of a launched kernel for its device callers takes the device form
+        // too, even though it has no source definition of its own.
+        let call_body = device_function_metadata
+            .get(&function.id)
+            .is_some_and(|row| row.origin == MirFunctionOrigin::KernelCallBody);
+        if call_body
+            || function
+                .source
+                .is_some_and(|source| roles.contains_key(&source))
         {
             radix_mir::device_copy_into::lower_device_copy_into(function);
         }
@@ -1554,6 +1562,9 @@ struct MirLowerer<'a> {
     closure_environments: Vec<MirClosureEnvironment>,
     device_function_metadata: MirDeviceFunctionMetadataMap,
     kernel_eligibility_rejections: Vec<KernelEligibilityRejection>,
+    /// Launched bodies whose grid result is a whole-grid reduction, as `(function, source)`.
+    /// A device call needs a sequential lowering of the same body.
+    grid_reduction_launch_bodies: Vec<(MirFunctionId, DefId)>,
     /// Custom policy callbacks are resolved after all source callables have MIR ids. Nested
     /// builders share this queue; final MIR carries MIDs only.
     pending_tensor_limes: Arc<Mutex<Vec<PendingTensorLimes>>>,
@@ -1600,6 +1611,8 @@ struct CallableLoweringParts {
     closure_environments: Vec<MirClosureEnvironment>,
     device_function_metadata: MirDeviceFunctionMetadataMap,
     lane_domain_local: Option<MirLocalId>,
+    /// Whether the selected lane region is the whole-grid reduction this body returns.
+    returned_grid_reduction: bool,
 }
 
 /// Signature/error/device inputs for one callable; methods add a receiver before declared
@@ -1610,6 +1623,8 @@ struct CallableLoweringConfig<'input> {
     device_role: Option<MirDeviceRole>,
     /// Whether the callable is a public kernel entry: one the host can launch as a grid.
     public_entry: bool,
+    /// How this lowering's invocation supplies the grid a returned whole-grid reduction needs.
+    lane_role: lane_form::LaneFormRole,
     target: CallableLoweringTarget<'input>,
     def_id: DefId,
 }
@@ -1674,6 +1689,7 @@ impl<'a> MirLowerer<'a> {
         if self.options.infer_kernel_helpers && self.options.kernel_lowering == KernelLowering::Device {
             self.lower_inferred_tensor_variants(&body_ctx);
         }
+        self.lower_kernel_call_bodies(&body_ctx);
         self.resolve_pending_tensor_limes();
     }
 
@@ -1896,6 +1912,13 @@ impl<'a> MirLowerer<'a> {
         } else {
             device_role_for_function(function)
         };
+        // The host launches a public infallible kernel as a grid; every other lowering runs inside
+        // a caller's invocation.
+        let lane_role = if is_public_entry(annotations, self.interner) && error_ty.is_none() {
+            lane_form::LaneFormRole::Launch
+        } else {
+            lane_form::LaneFormRole::Call
+        };
         let CallableLoweringParts {
             params,
             locals,
@@ -1906,6 +1929,7 @@ impl<'a> MirLowerer<'a> {
             closure_environments,
             device_function_metadata,
             lane_domain_local,
+            returned_grid_reduction,
         } = self.lower_callable_body(
             body_ctx,
             &CallableLoweringConfig {
@@ -1913,10 +1937,18 @@ impl<'a> MirLowerer<'a> {
                 parent_function_id,
                 device_role,
                 public_entry: is_public_entry(annotations, self.interner),
+                lane_role,
                 target,
                 def_id,
             },
         );
+        // A launched body whose grid result is a whole-grid reduction needs a second, sequential
+        // lowering for any device caller, because the grid does not compose into another kernel's
+        // lane. Record the pair for `lower_kernel_call_bodies`.
+        if returned_grid_reduction && device_role == Some(MirDeviceRole::Kernel) {
+            self.grid_reduction_launch_bodies
+                .push((parent_function_id, def_id));
+        }
         self.errors.extend(errors);
         self.closure_environments.extend(closure_environments);
         self.device_function_metadata
@@ -2058,7 +2090,7 @@ impl<'a> MirLowerer<'a> {
                 }
                 if let Some(body) = function.body.as_ref() {
                     let errors_before = builder.errors.len();
-                    builder.prepare_lane_region(body, config.public_entry && function.err_ty.is_none());
+                    builder.prepare_lane_region(body, config.lane_role);
                     lane_form_failed = builder.errors.len() > errors_before;
                 }
                 if function.nucleum_fragment {
@@ -2075,7 +2107,7 @@ impl<'a> MirLowerer<'a> {
                 }
                 if let Some(body) = method.func.body.as_ref() {
                     let errors_before = builder.errors.len();
-                    builder.prepare_lane_region(body, false);
+                    builder.prepare_lane_region(body, lane_form::LaneFormRole::Call);
                     lane_form_failed = builder.errors.len() > errors_before;
                 }
                 (method.func.body.as_ref(), None)
@@ -2093,6 +2125,7 @@ impl<'a> MirLowerer<'a> {
         let closure_environments = builder.take_closure_environments();
         let device_function_metadata = builder.take_device_function_metadata();
         let lane_domain_local = builder.lane_region.and_then(|region| region.source_local);
+        let returned_grid_reduction = builder.lane_region.is_some() && builder.returned_grid_reduction;
         CallableLoweringParts {
             params: builder.params,
             locals: builder.locals,
@@ -2103,6 +2136,7 @@ impl<'a> MirLowerer<'a> {
             closure_environments,
             device_function_metadata,
             lane_domain_local,
+            returned_grid_reduction,
         }
     }
 
@@ -2929,6 +2963,8 @@ pub struct FunctionBuilder<'a> {
     size_param_sources: FxHashMap<DefId, IndexId>,
     /// The pre-scanned top-level `thread lane` region of a device kernel body.
     lane_region: Option<lane_form::LaneRegion>,
+    /// Whether that region is the whole-grid reduction this body returns as its result.
+    returned_grid_reduction: bool,
     /// Least values that enclosing `si` conditions prove for immutable bindings
     /// while their then-blocks lower; range lowering reads them as bound facts.
     guard_floors: Vec<(DefId, i128)>,
@@ -3005,6 +3041,7 @@ impl<'a> FunctionBuilder<'a> {
             formal_parameter_offset: 0,
             size_param_sources: FxHashMap::default(),
             lane_region: None,
+            returned_grid_reduction: false,
             guard_floors: Vec::new(),
         }
     }

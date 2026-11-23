@@ -126,6 +126,9 @@ mod control_coverage_test;
 #[path = "device_value_join_test.rs"]
 mod device_value_join_test;
 #[cfg(test)]
+#[path = "kernel_call_body_test.rs"]
+mod kernel_call_body_test;
+#[cfg(test)]
 #[path = "kernel_tier_test.rs"]
 mod kernel_tier_test;
 #[cfg(test)]
