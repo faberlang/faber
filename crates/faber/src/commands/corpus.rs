@@ -2435,7 +2435,10 @@ fn judge_output_expectations(
 fn without_engine_route_lines(stderr: &[u8]) -> Vec<u8> {
     let mut filtered = Vec::with_capacity(stderr.len());
     for line in stderr.split_inclusive(|byte| *byte == b'\n') {
-        if !line.starts_with(b"engine: ") && !line.starts_with(b"kernels: ") {
+        if !line.starts_with(b"engine: ")
+            && !line.starts_with(b"device: ")
+            && !line.starts_with(b"kernels: ")
+        {
             filtered.extend_from_slice(line);
         }
     }

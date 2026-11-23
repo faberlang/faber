@@ -579,7 +579,7 @@ fn a_section_only_case_is_a_valid_pass_case() {
 
 #[test]
 fn run_stderr_oracles_ignore_route_report_lines_but_keep_program_output() {
-    let stderr = b"engine: interpreter\nkernels: cpu, 4 workers, 1 partitions\nwarn\n";
+    let stderr = b"engine: interpreter\ndevice: selected backend `cpu` on host (memory budget 900 bytes)\nkernels: cpu, 4 workers, 1 partitions\nwarn\n";
     assert_eq!(
         super::without_engine_route_lines(stderr),
         b"warn\n",
