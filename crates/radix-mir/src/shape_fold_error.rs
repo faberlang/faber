@@ -3,7 +3,7 @@
 //! The category is separate from the explanatory message and does not itself emit a diagnostic;
 //! callers convert a [`ShapeFoldError`] into their own user-facing issue. These are plain data
 //! types with no I/O, no MIR mutation, and no process or device effects. Owners of the rewrite
-//! passes ([`crate::static_shape_fold`], [`crate::tensor_expansion`],
+//! passes (`crate::static_shape_fold`, `crate::tensor_expansion`,
 //! [`crate::kernel_shift_view`]) construct them when a candidate cannot be folded or admitted.
 
 use std::fmt;

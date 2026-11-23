@@ -6,8 +6,8 @@
 //! family, and the decode-GEMV selection flag. They are plain data and pure predicates with no I/O,
 //! no MIR walk, and no validation context. A represented geometry is not proof of backend support.
 //!
-//! Consumers reach the same names through [`crate::kernel_plan`] and
-//! [`crate::device_program_plans`], which re-export this module. `contract.rs` and `signature.rs`
+//! Consumers reach the same names through `crate::kernel_plan` and
+//! `crate::device_program_plans`, which re-export this module. `contract.rs` and `signature.rs`
 //! build ABI facts from them directly.
 
 /// Canonical square matmul tile edge, in elements and lanes per axis.
@@ -151,7 +151,7 @@ fn row_reduction_admission(rows: u64, width: u64) -> Option<RowReductionFacts> {
     })
 }
 
-/// Head-batched attention operation selecting the interpretation of [`crate::kernel_plan::BatchedAttentionPlan`].
+/// Head-batched attention operation selecting the interpretation of `crate::kernel_plan::BatchedAttentionPlan`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchedAttentionKind {
     /// Project the sequence-major hidden state into query heads.
