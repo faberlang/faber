@@ -1,7 +1,7 @@
 +++ toml
 term = "ex"
 kind = "keyword"
-grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "genus_decl", "genus_member", "field_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "typed_constructor", "field_list", "field_init", "field_key", "expression", "literal", "ex_stmt", "extract_fields", "extract_field", "ceteri_field", "assignment", "expr_stmt", "member_suffix", "call_expr", "nota_stmt"]
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "genus_decl", "genus_member", "field_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "typed_constructor", "field_list", "field_init", "field_key", "expression", "literal", "ex_stmt", "extract_fields", "extract_field", "ceteri_field", "object_pattern", "assignment", "expr_stmt", "member_suffix", "call_expr", "nota_stmt"]
 category = "binding"
 canonical = true
 summary = "Extracts fields from a value into local bindings."
@@ -18,7 +18,7 @@ locale = "en"
 #   • Field destructuring — `ex <expr> sit <field>, ...` extracts named fields from genus records into local bindings.
 #   • Aliasing — `ex <expr> sit <field> ut <alias>` renames extracted fields.
 #   • Mutable extraction — `ex <expr> varia <field>, ...` for mutable field bindings.
-#   • Rest pattern — `ex <expr> sit <field>, ceteri <rest>` binds `<rest>` to the whole source value, which still holds every field.
+#   • Rest pattern — `ex <expr> sit <field>, ceteri <rest>` binds `<rest>` to the fields not bound by name, as an anonymous record printed without a genus name (the object pattern `let { <field>, rest <rest> } ← <value>` binds the same remainder).
 #   • Nested paths — `ex <expr>.<field> sit ...` destructures through nested paths.
 #
 # Common mistakes:
@@ -43,7 +43,8 @@ locale = "en"
 #
 # EXPECTED OUTPUT:
 #   objectum.expected — extracted field values, aliased names, mutated varia
-#   bindings, and the rest binding printing the whole source record.
+#   bindings, and the rest binding printing the remaining fields as an
+#   anonymous record.
 
 class Persona {
     mut string nomen
@@ -133,11 +134,13 @@ main {
 
     # --- Rest pattern with ceteri ---
 
-    let _ plenus ← Plenus { signum = 1, nomen = "Gaius", epistula = "g@roma.com", munus = "admin" }
-    let int signum ← plenus.signum
-    let Plenus reliqua ← plenus
+    let Plenus plenus ← Plenus { signum = 1, nomen = "Gaius", epistula = "g@roma.com", munus = "admin" }
+    let {signum, rest reliqua} ← plenus
     print signum
     print reliqua
+    from plenus let munus as officium, rest excerpta
+    print officium
+    print excerpta
 
     # --- Destructura ex nested path ---
 
@@ -167,7 +170,9 @@ localis
 8080
 true
 1
-Plenus { signum = 1, nomen = "Gaius", epistula = "g@roma.com", munus = "admin" }
+{ nomen = "Gaius", epistula = "g@roma.com", munus = "admin" }
+admin
+{ nomen = "Gaius", epistula = "g@roma.com", signum = 1 }
 Claudia
 true
 nigrum

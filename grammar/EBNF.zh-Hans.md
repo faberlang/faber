@@ -1434,7 +1434,7 @@ are always legal.
 | `变量 T b ← a` | SEM065 for a shareable payload; scalars bind by value | accepted — `b` shares `a`; writes through `b` land in `a` |
 | `变量 T b ← 拷贝 a` (en `拷贝`) | accepted — `b` is an independent value | accepted — independent value |
 | `变量 T b ← 拥有 a` (en `拥有`) | accepted as a takeover; a later use of `a` rejects the bind with SEM057 `unmarked_into_own` | same rule |
-| `取自 a 变量 x, 其余 r` (en `from a var x, rest r`) | per binder, the plain-share rule applies to the field's payload: a shareable field of a read-only source is SEM065, scalar fields bind by value; the `其余` binder shares the whole source, so a shareable source is SEM065 too | accepted — each binder shares its field, `其余` shares the whole source; the source evaluates once |
+| `取自 a 变量 x, 其余 r` (en `from a var x, rest r`) | per binder, the plain-share rule applies to the field's payload: a shareable field of a read-only source is SEM065, scalar fields bind by value | accepted — each binder shares its field; the `其余` binder holds the remaining fields as an anonymous record rebuilt from field reads, so it does not trigger SEM065; the source evaluates once |
 
 - An immutable target never triggers SEM065: `设 T b ← a` is accepted for
   every source.
@@ -2696,6 +2696,15 @@ destructure the outer value, then the inner one on another line.
 
 Parameters are not destructured. A pattern in a parameter slot would hide the
 parameter's type from a type-first signature. Destructure in the body.
+
+A rest binding (`其余`, en `rest`) depends on the subject: an array subject
+binds the tail; a labeled tuple subject binds a tuple of the labeled elements
+not bound by name; a genus or record subject binds the fields not bound by
+name as an anonymous record, printed in record form without a genus name
+(`{ name = value, … }`). The genus
+case needs the subject's record type to be known at lowering — from an
+explicit type annotation or a declared callable return; a subject whose type
+is not known binds the whole value unchanged.
 
 ### Control Transfer
 

@@ -196,6 +196,25 @@ fn object_pattern_binds_class_rest_as_a_record() {
 }
 
 #[test]
+fn unannotated_subject_rest_binds_the_whole_subject() {
+    let unit = test_support::analyze_ok_la(
+        "genus Punctum {\n    varia numerus x\n    varia numerus y\n}\nincipit {\n    sit _ p ← Punctum { x = 1, y = 2 }\n    ex p sit x, ceteri r\n}\n",
+    );
+    let locals = entry_locals(&unit);
+    let r = local(&unit, &locals, "r");
+    let Some(HirExpression {
+        kind: HirExpressionKind::Path(_),
+        ..
+    }) = &r.init
+    else {
+        panic!(
+            "rest without a known subject type must read the whole subject, got {:?}",
+            r.init
+        );
+    };
+}
+
+#[test]
 fn applied_generic_class_rest_uses_substituted_field_types() {
     let unit = test_support::analyze_ok_la(
         "genus Capsa<T> {\n    varia numerus x\n    varia T value\n}\ntypus AliaCapsa<T> = Capsa<T>\nincipit {\n    sit AliaCapsa<textus> c ← Capsa<textus> { x = 1, value = \"hello\" }\n    ex c sit x, ceteri r\n    nota r.value\n}\n",
