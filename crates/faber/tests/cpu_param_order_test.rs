@@ -23,6 +23,39 @@ fn has_diagnostic_identity(stderr: &str, identity: &str) -> bool {
     stderr.lines().any(|line| line.starts_with(identity))
 }
 
+/// The CPU run below derives its expectation from the same case, so keep the
+/// declarations and calls it proves in place: dropping an after-output form
+/// must fail here rather than leave a shorter, still-zero golden.
+#[test]
+fn the_case_keeps_both_parameter_orders_for_row_and_lane_kernels() {
+    let source = fs::read_to_string(case()).expect("read the corpus case");
+    for declaration in [
+        "fn rms_scalar_eps<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, f32 eps, mut tensor<f32, [R, C]> o)",
+        "fn rms_scalar_eps_after<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, mut tensor<f32, [R, C]> o, f32 eps)",
+        "fn rms_norm_rows<size T, size D>(tensor<f32, [T, D]> rrx, tensor<f32, [D]> rrw, mut tensor<f32, [T, D]> rro, f32 rreps)",
+        "fn layer_scalar_eps<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, f32 eps, mut tensor<f32, [R, C]> o)",
+        "fn layer_scalar_eps_after<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, mut tensor<f32, [R, C]> o, f32 eps)",
+        "fn lane_scalar_before<size N>(tensor<f32, [N]> a, f32 s, mut tensor<f32, [N]> o)",
+        "fn lane_scalar_after<size N>(tensor<f32, [N]> a, mut tensor<f32, [N]> o, f32 s)",
+    ] {
+        assert!(
+            source.contains(declaration),
+            "the case declares {declaration}"
+        );
+    }
+    for call in [
+        "rms_scalar_eps(x, g, 0.00001, mut o2)",
+        "rms_scalar_eps_after(x, g, mut o8, 0.00001)",
+        "rms_norm_rows(x, g, mut o9, 0.00001)",
+        "layer_scalar_eps(x, g, 0.00001, mut o4)",
+        "layer_scalar_eps_after(x, g, mut o10, 0.00001)",
+        "lane_scalar_before(lane_in, 0.5, mut lane_before)",
+        "lane_scalar_after(lane_in, mut lane_after, 0.5)",
+    ] {
+        assert!(source.contains(call), "the case calls {call}");
+    }
+}
+
 /// The case's row kernels (`rms_scalar_eps_after`, `rms_norm_rows`,
 /// `layer_scalar_eps_after`) and lane kernels (`lane_scalar_after`) put the
 /// scalar after the `mut` output; their before-output siblings do not. Every
