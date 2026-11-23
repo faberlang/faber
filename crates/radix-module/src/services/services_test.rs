@@ -322,8 +322,9 @@ fn cmd_targets_discovery_hides_legacy_scena() {
 fn discoverable_targets_equal_universe_minus_hidden() {
     // P6-3: the discoverable row list is a selection of the variant
     // universe, never an independent enumeration. The delta must be
-    // exactly the deliberately hidden variants — MirAmd (internal until
-    // the leaf proves a truthful baseline, OQ2), MirScena (hidden legacy
+    // exactly the deliberately hidden variants — MirAmd (internal; its
+    // emit leaf is deleted and an AMD launch goes only through KIR),
+    // MirScena (hidden legacy
     // runtime), and MirStepper (no CLI spelling exists; S10-12 removed it
     // from discovery, its capability note keeps steering users at
     // `faber script`/`faber test`). A variant added to `Target::ALL` fails
@@ -438,11 +439,11 @@ fn target_rows_gate_workflows_on_compiled_backend_availability() {
 
 #[test]
 fn amd_target_has_no_discoverable_row_and_gates_workflows() {
-    // AMD-A2 done_when (d): the amd target is the OQ2 INTERNAL variant —
-    // NO discoverable `radix targets` row until the leaf proves a truthful
-    // baseline (deferred target-support-matrix posture). The capability
-    // row exists for exhaustive routing but is gated by `mir-amd`
-    // availability like every other feature-gated target.
+    // The amd target is the OQ2 INTERNAL variant — NO discoverable
+    // `radix targets` row; the capability row exists for exhaustive routing
+    // and is masked like every unavailable target's row. No feature backs it:
+    // the MIR-to-AMDGPU emitter leaf is deleted (an AMD launch goes only
+    // through KIR), so `is_available` is false in every build.
     assert!(
         !discoverable_targets().contains(&crate::codegen::Target::MirAmd),
         "the amd target must not appear in the discoverable target rows (OQ2)"
@@ -450,9 +451,9 @@ fn amd_target_has_no_discoverable_row_and_gates_workflows() {
     let row = target_capabilities(crate::codegen::Target::MirAmd);
     assert!(row.check, "amd check capability is target-neutral");
     if !crate::codegen::Target::MirAmd.is_available() {
-        assert!(!row.build, "amd cannot build when mir-amd is not compiled in");
-        assert!(!row.run, "amd cannot run when mir-amd is not compiled in");
-        assert!(!row.package, "amd cannot package when mir-amd is not compiled in");
+        assert!(!row.build, "amd cannot build while unavailable");
+        assert!(!row.run, "amd cannot run while unavailable");
+        assert!(!row.package, "amd cannot package while unavailable");
     }
 }
 

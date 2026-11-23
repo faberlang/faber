@@ -100,11 +100,13 @@ pub enum Target {
     /// Object output is relocatable; the product links it against the `runtime/clif` archive.
     MirClif,
 
-    /// AMD GPU policy identity (`amd`), omitted from target discovery rows.
+    /// AMD device policy identity (`amd`), omitted from target discovery rows.
     ///
-    /// The module driver refuses dispatch even with `mir-amd` enabled, reporting
-    /// `amdgpu_emit_lane_not_wired`; without it, the refusal is `target_unavailable`.
-    /// Thus [`Target::is_available`] can be true without a working module emission route.
+    /// The MIR-to-AMDGPU emitter leaf is deleted (an AMD launch goes only
+    /// through KIR), so no Cargo feature backs this row and no build reports
+    /// it available; the module driver refuses dispatch with
+    /// `amdgpu_emit_lane_not_wired`. The row stays for the coverage,
+    /// capability, and kernel-requirement tables that index device backends.
     MirAmd,
 
     /// Metal Shading Language source from lowered MIR (`metal-text`), subject to kernel admission.
@@ -502,9 +504,10 @@ impl Target {
     /// Return this crate's Cargo marker feature for a gated target.
     ///
     /// `Some(name)` names the required marker whether or not it is enabled. LLVM text and host
-    /// share `mir-llvm`. `None` means ungated here: the interpreter and three runner-artifact
-    /// identities. It does not mean no product feature is required; package artifacts can still
-    /// require `runner` in the product. This method does not test features or load a backend.
+    /// share `mir-llvm`. `None` means ungated here: the interpreter, the AMD row (its emitter
+    /// leaf is deleted, so no feature names it), and the runner-artifact identities. It does not
+    /// mean no product feature is required; package artifacts can still require `runner` in the
+    /// product. This method does not test features or load a backend.
     #[must_use]
     pub fn required_feature(self) -> Option<&'static str> {
         match self {
@@ -525,24 +528,32 @@ impl Target {
             Target::MirSexp => Some("mir-sexp"),
             Target::MirBasic => Some("mir-basic"),
             Target::MirEvm => Some("mir-evm"),
-            Target::MirAmd => Some("mir-amd"),
             Target::MirWasm => Some("mir-wasm"),
             Target::MirWgsl => Some("mir-wgsl"),
             Target::MirLlvm => Some("mir-llvm"),
             Target::MirClif => Some("mir-clif"),
             // Ungated variants, named (no `_`) so a future variant without
-            // arms here is a compile error, never a silent `None`.
-            Target::MirStepper | Target::MirScena | Target::MirFmir | Target::MirFmirBinary => None,
+            // arms here is a compile error, never a silent `None`. No feature
+            // gates the AMD row either (its emitter leaf is deleted); it joins
+            // this group while `is_available` stays false.
+            Target::MirStepper
+            | Target::MirAmd
+            | Target::MirScena
+            | Target::MirFmir
+            | Target::MirFmirBinary => None,
         }
     }
 
     /// Whether this crate's compiled Cargo feature markers enable the target.
     ///
-    /// Ungated identities always return true. Gated identities use `cfg!` for the feature named
-    /// by [`Target::required_feature`]; consumers must forward their backend features consistently.
-    /// Cargo's unified feature set applies, so the answer is not isolated per consumer. True
-    /// proves neither product command support nor external tool/runtime availability, and AMD
-    /// remains unwired in module dispatch even when its marker is enabled.
+    /// Ungated identities return true unless nothing backs them: the AMD emitter
+    /// row is ungated yet never available, because its emitter leaf is deleted
+    /// and an AMD launch goes only through KIR. Otherwise gated identities use
+    /// `cfg!` for the feature named by [`Target::required_feature`]; consumers
+    /// must forward their backend features consistently. Cargo's unified feature
+    /// set applies, so the answer is not isolated per consumer. True proves
+    /// neither product command support nor external tool/runtime availability,
+    /// and AMD remains unwired in module dispatch.
     #[must_use]
     pub fn is_available(self) -> bool {
         match self {
@@ -563,7 +574,11 @@ impl Target {
             Target::MirSexp => cfg!(feature = "mir-sexp"),
             Target::MirBasic => cfg!(feature = "mir-basic"),
             Target::MirEvm => cfg!(feature = "mir-evm"),
-            Target::MirAmd => cfg!(feature = "mir-amd"),
+            Target::MirAmd => {
+                // The MIR-to-AMDGPU emitter leaf is deleted (an AMD launch goes
+                // only through KIR), so no feature marker backs this row.
+                false
+            }
             Target::MirWasm => cfg!(feature = "mir-wasm"),
             Target::MirWgsl => cfg!(feature = "mir-wgsl"),
             Target::MirLlvm => cfg!(feature = "mir-llvm"),

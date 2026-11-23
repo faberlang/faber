@@ -292,7 +292,7 @@ fn radix_target_capabilities(target: crate::codegen::Target) -> TargetCapabiliti
             build: true,
             run: false,
             package: false,
-            note: "MIR-backed AMDGPU LLVM IR emit for the explicit gfx942 row (mir-amd feature); NOT discoverable until the leaf proves a truthful baseline (OQ2 deferred target-support-matrix posture)",
+            note: "AMD device policy identity; the MIR-to-AMDGPU LLVM IR emit leaf is deleted and an AMD launch goes only through KIR; not a discoverable target row",
         },
         crate::codegen::Target::MirMetal => TargetCapabilities {
             check: true,

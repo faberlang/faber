@@ -794,9 +794,8 @@ impl From<codegen::CodegenError> for SpannedCodegenError {
 }
 
 // Keep the unavailable-target helper when an independently gated dispatch arm
-// can need it; enabling other text emitters does not enable the AMD route.
+// can need it; enabling other text emitters does not enable every target row.
 #[cfg(any(
-    not(feature = "mir-amd"),
     not(feature = "mir-llvm"),
     not(feature = "mir-metal"),
     not(feature = "mir-sexp"),
@@ -1002,22 +1001,15 @@ fn generate_output(
         #[cfg(not(feature = "mir-clif"))]
         Target::MirClif => Err(unavailable_target_spanned(Target::MirClif)),
         Target::MirAmd => {
-            // A compiled-in target identity is not an executable driver route.
-            // Without the feature report unavailability; with it still refuse
-            // explicitly because this driver has no AMD emission integration.
-            #[cfg(not(feature = "mir-amd"))]
-            {
-                Err(unavailable_target_spanned(Target::MirAmd))
-            }
-            #[cfg(feature = "mir-amd")]
-            {
-                let mut error = codegen::not_yet(
-                    "the amdgpu emit lane is not yet wired into the radix driver (the `mir-amd` leaf compiles under the feature; the emit route is a follow-on unit)",
-                    "amdgpu_emit_lane_not_wired",
-                );
-                error.args.push(DiagnosticArg::new("target", "mir-amd"));
-                Err(error.into())
-            }
+            // AMD launches only through KIR: the retired MIR-to-AMDGPU emitter
+            // leaf is deleted, so this driver lane has no amd emit route at
+            // all. The stable lane code keeps the refusal keyed, never prose.
+            let mut error = codegen::not_yet(
+                "the radix driver has no amd emit lane: an AMD launch goes only through KIR",
+                "amdgpu_emit_lane_not_wired",
+            );
+            error.args.push(DiagnosticArg::new("target", Target::MirAmd.to_string()));
+            Err(error.into())
         }
         // A Metal launch goes only through KIR, and the old Metal emitter is
         // reserved for the product's inspection route. This driver lane
@@ -4272,10 +4264,6 @@ mod type_hole_union_deny_tests;
 #[cfg(test)]
 #[path = "member_visibility_deny_test.rs"]
 mod member_visibility_deny_tests;
-
-#[cfg(all(test, feature = "mir-amd"))]
-#[path = "amd_target_test.rs"]
-mod amd_target_tests;
 
 #[cfg(test)]
 #[path = "closure_shared_capture_test.rs"]
