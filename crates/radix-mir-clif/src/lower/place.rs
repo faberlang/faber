@@ -145,7 +145,7 @@ impl FunctionLower<'_, '_> {
             }
         }
         if self.element_read_copies(&container)? {
-            self.write_projected(&container, handle, Rep::List)?;
+            self.write_projected(&container, handle, handle_rep)?;
         }
         Ok(())
     }
