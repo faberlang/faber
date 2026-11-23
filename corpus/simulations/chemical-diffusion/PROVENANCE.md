@@ -15,9 +15,16 @@ pairs alternate between steps. Neither kernel reads a buffer it writes. Generic
 kernel dimensions match the selected grid.
 
 Earlier revisions materialized eight full-field neighbor tensors on the host
-each step and passed them to `diffuse`. The view form computes the same
-`up + down + left + right - 4 * center` sum in the same order, and its output
-is byte-identical to the materialized form. This implementation makes no claim
+each step and passed them to `diffuse`. That form is retained as the
+provenance baseline in `materialize/` (its own package; build it with
+`faber build -t rust --release corpus/simulations/chemical-diffusion/materialize`
+and run the emitted binary, since the clif-jit host engine declines the
+baseline's host-side `TensorShift`/wrap calls),
+and the two packages differ only in where the eight planes are read: the
+baseline materializes them in `advance_one`, the view form binds them inside
+`diffuse`. The view form computes the same
+`up + down + left + right - 4 * center` sum in the same order, so both forms
+produce the same CSV. This implementation makes no claim
 about device residency or transfer elimination; route-specific transfer
 behavior remains subject to measurement.
 
