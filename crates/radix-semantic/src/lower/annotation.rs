@@ -1157,6 +1157,7 @@ impl Lowerer<'_> {
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(..)
             | Type::SizedInstans(_)
             | Type::Struct(_)

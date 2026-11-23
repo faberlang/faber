@@ -281,6 +281,10 @@ impl super::FaberCodegen<'_> {
                 hi,
             } => Self::ranged_int_to_faber(*policy, *width, *lo, *hi, surface),
 
+            Type::WitnessRangedInt { policy, width, .. } => {
+                Self::policy_type_to_faber(*policy, *width, None, surface)
+            }
+
             Type::PolicyFloat(policy, width) => format!(
                 "{}<{}>",
                 surface.type_surface(policy_word_binding(*policy)),
@@ -636,6 +640,12 @@ impl super::FaberCodegen<'_> {
                     surface,
                 ))
             }
+            Type::WitnessRangedInt { policy, width, .. } => Ok(Self::policy_type_to_faber(
+                *policy,
+                *width,
+                self.authored_range(form)?.as_deref(),
+                surface,
+            )),
             Type::PolicyFloat(policy, width) => {
                 Self::expect_no_form_args(form)?;
                 Ok(format!(
@@ -881,6 +891,12 @@ impl super::FaberCodegen<'_> {
                     surface,
                 ))
             }
+            Type::WitnessRangedInt { policy, width, .. } => Ok(Self::policy_type_to_faber(
+                *policy,
+                *width,
+                self.authored_range(form)?.as_deref(),
+                surface,
+            )),
             Type::PolicyFloat(policy, width) => {
                 Self::expect_no_form_args(form)?;
                 Ok(format!(

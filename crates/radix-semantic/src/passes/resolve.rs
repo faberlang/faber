@@ -4659,6 +4659,7 @@ fn lower_named_type(
             interner,
             types,
             &mut |ident| static_size(ident.name),
+            &mut |_| None,
             &mut |issue| {
                 ranged_issue.get_or_insert(issue);
             },
@@ -4696,6 +4697,7 @@ fn lower_named_type(
             interner,
             types,
             &mut |ident| static_size(ident.name),
+            &mut |_| None,
             &mut |issue| {
                 ranged_issue.get_or_insert(issue);
             },
@@ -4733,6 +4735,7 @@ fn lower_named_type(
             interner,
             types,
             &mut |ident| static_size(ident.name),
+            &mut |_| None,
             &mut |issue| {
                 ranged_issue.get_or_insert(issue);
             },

@@ -537,6 +537,7 @@ impl UseVisitor<'_> {
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(_, _)
             | Type::SizedInstans(_)
             | Type::BoundedTextus { .. }

@@ -155,6 +155,7 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
         | Type::ModularWord(_)
         | Type::Bits(_)
         | Type::RangedInt { .. }
+        | Type::WitnessRangedInt { .. }
         | Type::SaturatingWord(_) => Bucket::Physical,
         // MLC-4: `sparsa` with a scalar element and resolvable figura rank
         // resolves a sparse-marker `DeviceView` row.
@@ -211,7 +212,7 @@ fn intended_bucket(ty: &Type, types: &TypeTable) -> Bucket {
     }
 }
 
-/// One representative `Type` per census row (53 rows: 15 Primitive-expanded
+/// One representative `Type` per census row (54 rows: 15 Primitive-expanded
 /// variants + 38 other variants; `Alias` excluded). Nested ids are interned
 /// into `types` so the rows are resolvable.
 fn census_rows(types: &mut TypeTable) -> Vec<Type> {
@@ -226,7 +227,7 @@ fn census_rows(types: &mut TypeTable) -> Vec<Type> {
     let two = types.intern_index(IndexExpr::Literal(2));
     let matrix_shape = types.intern_index(IndexExpr::Tuple(vec![two, two]));
 
-    let mut rows = Vec::with_capacity(51);
+    let mut rows = Vec::with_capacity(52);
     // Physical (14): the five physical primitives, the sized/word numerics,
     // the device-class rows, and the physical aggregates.
     for prim in [
@@ -247,6 +248,12 @@ fn census_rows(types: &mut TypeTable) -> Vec<Type> {
         width: NumericWidth::U32,
         lo: 0,
         hi: 7,
+    });
+    rows.push(Type::WitnessRangedInt {
+        policy: radix_types::IntPolicy::Saturating,
+        width: NumericWidth::U32,
+        lo: two,
+        hi: cap,
     });
     rows.push(Type::Tensor(float64_ty, tensor_shape));
     rows.push(Type::Vector(float64_ty, vector_width));
@@ -333,14 +340,14 @@ fn census_rows(types: &mut TypeTable) -> Vec<Type> {
     ));
     assert_eq!(
         rows.len(),
-        53,
-        "the census has 53 Primitive-expanded rows including the type-only policy marker"
+        54,
+        "the census has 54 Primitive-expanded rows including the type-only policy marker"
     );
     rows
 }
 
 #[test]
-fn pin_table_census_is_53_rows_across_the_four_buckets() {
+fn pin_table_census_is_54_rows_across_the_four_buckets() {
     let mut types = TypeTable::new();
     let rows = census_rows(&mut types);
 
@@ -357,8 +364,8 @@ fn pin_table_census_is_53_rows_across_the_four_buckets() {
         }
     }
     assert_eq!(
-        physical, 20,
-        "physical census rows (MLC-4: +1 sparsa; D11.1: +1 saturatus; d5d00916: +1 ranged integer)"
+        physical, 21,
+        "physical census rows (MLC-4: +1 sparsa; D11.1: +1 saturatus; d5d00916: +1 ranged integer; +1 witness ranged integer)"
     );
     assert_eq!(aggregate, 6, "opaque-aggregate census rows");
     assert_eq!(

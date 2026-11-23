@@ -127,7 +127,7 @@ impl Walk<'_> {
             // lowering exists.
             Type::PolicyFloat(FloatPolicy::Trapping, _) => Some(FAMILY_TRAPPING_FLOAT),
             Type::PolicyFloat(FloatPolicy::Saturating, _) => Some(FAMILY_SATURATING_FLOAT),
-            Type::RangedInt { .. } => Some(FAMILY_RANGED_INT),
+            Type::RangedInt { .. } | Type::WitnessRangedInt { .. } => Some(FAMILY_RANGED_INT),
             Type::Struct(def) => self.nominal(*def, false),
             Type::Enum(def) => self.nominal(*def, true),
             Type::Applied(base, args) => self.family(*base).or_else(|| {

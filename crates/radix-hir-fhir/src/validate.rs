@@ -2831,6 +2831,7 @@ pub(crate) fn validate_referential_integrity(
             | radix_types::Type::Bits(_)
             | radix_types::Type::SaturatingWord(_)
             | radix_types::Type::RangedInt { .. }
+            | radix_types::Type::WitnessRangedInt { .. }
             | radix_types::Type::PolicyFloat(_, _)
             | radix_types::Type::SizedInstans(_)
             | radix_types::Type::Infer(_)

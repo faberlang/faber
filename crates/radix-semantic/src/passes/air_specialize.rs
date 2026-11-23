@@ -689,6 +689,7 @@ fn contains_unresolved_type(
         | Type::ModularWord(_)
         | Type::SaturatingWord(_)
         | Type::RangedInt { .. }
+        | Type::WitnessRangedInt { .. }
         | Type::PolicyFloat(_, _)
         | Type::TensorEdgePolicy(_)
         | Type::SizedInstans(_)

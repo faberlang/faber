@@ -719,6 +719,7 @@ impl TypeTable {
                 | Type::ModularWord(_)
                 | Type::SaturatingWord(_)
                 | Type::RangedInt { .. }
+                | Type::WitnessRangedInt { .. }
                 | Type::PolicyFloat(_, _)
                 | Type::SizedInstans(_)
                 | Type::Struct(_)
@@ -1084,6 +1085,7 @@ impl TypeTable {
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(_, _)
             | Type::SizedInstans(_) => true,
             _ => false,
@@ -1385,6 +1387,53 @@ impl TypeTable {
         })
     }
 
+    /// Allocate a ranged integer cell whose inclusive ends are size-witness
+    /// index terms.
+    ///
+    /// Both ends literal delegates to [`Self::ranged_int`], keeping one concrete
+    /// representation for fully static ranges. Any other pair interns
+    /// [`Type::WitnessRangedInt`]; identity is the policy, width and the two
+    /// index terms compared structurally by [`Self::index_equals`].
+    pub fn witness_ranged_int(
+        &mut self,
+        policy: IntPolicy,
+        width: NumericWidth,
+        lo: IndexId,
+        hi: IndexId,
+    ) -> TypeId {
+        if let (IndexExpr::Literal(lo_value), IndexExpr::Literal(hi_value)) =
+            (self.get_index(lo), self.get_index(hi))
+        {
+            return self.ranged_int(policy, width, i128::from(*lo_value), i128::from(*hi_value));
+        }
+        self.intern(Type::WitnessRangedInt {
+            policy,
+            width,
+            lo,
+            hi,
+        })
+    }
+
+    /// The policy, width and inclusive index ends of a witness ranged integer
+    /// cell, aliases peeled. `None` for concrete ranged cells and every other
+    /// type.
+    #[must_use]
+    pub fn witness_ranged_parts(
+        &self,
+        ty: TypeId,
+    ) -> Option<(IntPolicy, NumericWidth, IndexId, IndexId)> {
+        match self.get(ty) {
+            Type::WitnessRangedInt {
+                policy,
+                width,
+                lo,
+                hi,
+            } => Some((*policy, *width, *lo, *hi)),
+            Type::Alias(_, inner) => self.witness_ranged_parts(*inner),
+            _ => None,
+        }
+    }
+
     /// The policy, width and inclusive range of a ranged integer cell, aliases
     /// peeled. `None` for every other type, including the plain forms.
     #[must_use]
@@ -1554,6 +1603,25 @@ impl TypeTable {
                     hi: bhi,
                 },
             ) => ap == bp && aw == bw && alo == blo && ahi == bhi,
+            (
+                Type::WitnessRangedInt {
+                    policy: ap,
+                    width: aw,
+                    lo: alo,
+                    hi: ahi,
+                },
+                Type::WitnessRangedInt {
+                    policy: bp,
+                    width: bw,
+                    lo: blo,
+                    hi: bhi,
+                },
+            ) => {
+                ap == bp
+                    && aw == bw
+                    && self.index_equals(*alo, *blo)
+                    && self.index_equals(*ahi, *bhi)
+            }
             (Type::PolicyFloat(ap, aw), Type::PolicyFloat(bp, bw)) => ap == bp && aw == bw,
             (Type::SizedInstans(ap), Type::SizedInstans(bp)) => ap == bp,
             // Bare seconds default and explicit `instans<N>` are distinct semantic types.
@@ -2354,6 +2422,20 @@ pub enum Type {
         hi: i128,
     },
 
+    /// Ranged integer cell whose ends name size witnesses instead of literal
+    /// bounds (`trapping<i32, 0 ‥ A>`). The width stays the representation and
+    /// the range is a refinement a store applies inside it. Ends are natural
+    /// index terms and inclusive: the half-open `lo‥hi` is stored with `hi`
+    /// as `Affine { base: hi, offset: -1 }`. A range whose ends both resolve
+    /// to literals is the concrete [`Type::RangedInt`] instead. Constructible
+    /// only through [`TypeTable::witness_ranged_int`].
+    WitnessRangedInt {
+        policy: IntPolicy,
+        width: NumericWidth,
+        lo: IndexId,
+        hi: IndexId,
+    },
+
     /// Policy-carrying float cell (`trapping<W>` or `saturating<W>` with `W`
     /// a float width). One variant for both policies: the policy is data. The
     /// width is always a float width. Constructible
@@ -2505,6 +2587,17 @@ impl Hash for Type {
             Self::Bits(w) => w.hash(state),
             Self::ModularWord(w) | Self::SaturatingWord(w) => w.hash(state),
             Self::RangedInt {
+                policy,
+                width,
+                lo,
+                hi,
+            } => {
+                policy.hash(state);
+                width.hash(state);
+                lo.hash(state);
+                hi.hash(state);
+            }
+            Self::WitnessRangedInt {
                 policy,
                 width,
                 lo,
@@ -3096,6 +3189,7 @@ fn is_numeric_carrier(ty: &Type) -> bool {
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(_, _)
     )
 }
@@ -3219,6 +3313,7 @@ fn type_refs_in_bounds(ty: &Type, types_len: usize, indices_len: usize) -> bool 
         | Type::ModularWord(_)
         | Type::SaturatingWord(_)
         | Type::RangedInt { .. }
+        | Type::WitnessRangedInt { .. }
         | Type::PolicyFloat(_, _)
         | Type::SizedInstans(_)
         | Type::Struct(_)

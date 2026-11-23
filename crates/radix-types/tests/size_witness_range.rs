@@ -70,6 +70,7 @@ fn size_witness_range_resolves_both_affine_ends_for_every_policy() {
                 "B" => Some(8),
                 _ => None,
             },
+            &mut |_| None,
             &mut |issue| panic!("unexpected issue: {issue:?}"),
         )
         .expect("ranged syntax");
@@ -100,6 +101,7 @@ fn size_witness_range_named_inclusive_end_keeps_the_snapshot() {
         &interner,
         &mut types,
         &mut |_| Some(u64::MAX - 1),
+        &mut |_| None,
         &mut |issue| panic!("{issue:?}"),
     )
     .expect("ranged syntax");
@@ -126,6 +128,7 @@ fn size_witness_range_full_width_canonicalizes_after_affine_resolution() {
         &interner,
         &mut types,
         &mut |_| Some(255),
+        &mut |_| None,
         &mut |issue| panic!("{issue:?}"),
     )
     .expect("ranged syntax");
@@ -147,6 +150,7 @@ fn size_witness_range_unresolved_names_stay_refused() {
         &params,
         &interner,
         &mut types,
+        &mut |_| None,
         &mut |_| None,
         &mut |issue| issues.push(issue),
     )
@@ -184,6 +188,7 @@ fn size_witness_range_checks_width_and_endpoint_arithmetic() {
             &interner,
             &mut types,
             &mut |_| Some(snapshot),
+            &mut |_| None,
             &mut |issue| issues.push(issue),
         )
         .expect("ranged syntax");
@@ -203,8 +208,129 @@ fn size_witness_range_non_ranged_path_has_no_effects() {
             &interner,
             &mut types,
             &mut |_| panic!("must not resolve a name"),
+            &mut |_| panic!("must not resolve a size index"),
             &mut |_| panic!("must not report")
         ),
         None
     );
+}
+
+fn name(interner: &mut Interner, text: &str) -> RangeBoundExpr {
+    RangeBoundExpr::Name {
+        name: Ident {
+            name: interner.intern(text),
+            span: Span::default(),
+        },
+        lifted: true,
+        span: Span::default(),
+    }
+}
+
+#[test]
+fn size_index_ends_intern_a_witness_range_with_inclusive_terms() {
+    for policy in [
+        IntPolicy::Trapping,
+        IntPolicy::Wrapping,
+        IntPolicy::Saturating,
+    ] {
+        let mut interner = Interner::new();
+        let symbol = interner.intern("A");
+        let hi = name(&mut interner, "A");
+        let params = args(&mut interner, "i32", literal(0), hi, RangeKind::Exclusive);
+        let mut types = TypeTable::new();
+        let hi_index = types.intern_index(radix_types::IndexExpr::Param(symbol));
+        let ty = lower_ranged_word_with_sizes(
+            policy,
+            &params,
+            &interner,
+            &mut types,
+            &mut |_| None,
+            &mut |_| Some(hi_index),
+            &mut |issue| panic!("unexpected issue: {issue:?}"),
+        )
+        .expect("ranged syntax");
+        let (got_policy, width, got_lo, got_hi) =
+            types.witness_ranged_parts(ty).expect("witness range");
+        assert_eq!(got_policy, policy);
+        assert_eq!(width, NumericWidth::I32);
+        assert_eq!(types.get_index(got_lo), &radix_types::IndexExpr::Literal(0));
+        let radix_types::IndexExpr::Affine { base, offset } = types.get_index(got_hi) else {
+            panic!("exclusive high end should be an affine inclusive term");
+        };
+        assert_eq!(*offset, -1);
+        assert_eq!(
+            types.get_index(*base),
+            &radix_types::IndexExpr::Param(symbol)
+        );
+    }
+}
+
+#[test]
+fn size_value_snapshot_wins_over_a_size_index() {
+    let mut interner = Interner::new();
+    let hi = name(&mut interner, "A");
+    let params = args(&mut interner, "u8", literal(0), hi, RangeKind::Exclusive);
+    let mut types = TypeTable::new();
+    let ty = lower_ranged_word_with_sizes(
+        IntPolicy::Trapping,
+        &params,
+        &interner,
+        &mut types,
+        &mut |_| Some(8),
+        &mut |_| panic!("the static snapshot must win"),
+        &mut |issue| panic!("unexpected issue: {issue:?}"),
+    )
+    .expect("ranged syntax");
+    assert_eq!(
+        types.ranged_int_parts(ty),
+        Some((IntPolicy::Trapping, NumericWidth::U8, 0, 7))
+    );
+}
+
+#[test]
+fn witness_range_checks_its_literal_part_against_the_width() {
+    for (lo, expected) in [
+        (literal(300), WidthLowerIssue::RangedOutsideWidth),
+        (literal(-1), WidthLowerIssue::RangedUnsignedNegative),
+    ] {
+        let mut interner = Interner::new();
+        let hi = name(&mut interner, "A");
+        let params = args(&mut interner, "u8", lo, hi, RangeKind::Inclusive);
+        let mut types = TypeTable::new();
+        let hi_index = types.intern_index(radix_types::IndexExpr::Literal(8));
+        let mut issues = Vec::new();
+        let ty = lower_ranged_word_with_sizes(
+            IntPolicy::Trapping,
+            &params,
+            &interner,
+            &mut types,
+            &mut |_| None,
+            &mut |_| Some(hi_index),
+            &mut |issue| issues.push(issue),
+        )
+        .expect("ranged syntax");
+        assert!(matches!(types.get(ty), Type::Error));
+        assert_eq!(issues, [expected]);
+    }
+}
+
+#[test]
+fn witness_range_structural_equality_uses_index_terms() {
+    let mut interner = Interner::new();
+    let symbol = interner.intern("A");
+    let mut types = TypeTable::new();
+    let zero = types.intern_index(radix_types::IndexExpr::Literal(0));
+    let a1 = types.intern_index(radix_types::IndexExpr::Param(symbol));
+    let a2 = types.intern_index(radix_types::IndexExpr::Param(symbol));
+    let a3 = types.intern_index(radix_types::IndexExpr::Affine {
+        base: zero,
+        offset: 8,
+    });
+    let a = types.witness_ranged_int(IntPolicy::Trapping, NumericWidth::I32, zero, a1);
+    let b = types.witness_ranged_int(IntPolicy::Trapping, NumericWidth::I32, zero, a2);
+    assert!(types.equals(a, b));
+    let c = types.witness_ranged_int(IntPolicy::Trapping, NumericWidth::I32, zero, a3);
+    assert_ne!(types.witness_ranged_parts(a), types.witness_ranged_parts(c));
+    assert!(types.witness_ranged_parts(c).is_some());
+    assert_eq!(types.ranged_int_parts(a), None);
 }

@@ -973,6 +973,7 @@ impl Validator<'_, '_> {
             | Type::Bits(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
+            | Type::WitnessRangedInt { .. }
             | Type::PolicyFloat(_, _)
             | Type::SizedInstans(_)
             | Type::Intervallum(..)

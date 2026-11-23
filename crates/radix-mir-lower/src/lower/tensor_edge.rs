@@ -333,6 +333,7 @@ pub(super) fn portable_tensor_edge_type_identity(
             Box::new(portable_tensor_edge_type_identity(types, interner, *element)?),
             portable_tensor_edge_shape_identity(types, *shape)?,
         ),
+        Type::WitnessRangedInt { .. } => return None,
         Type::SizedNumeric(primitive, width) => MirTensorEdgeTypeIdentity::SizedNumeric(*primitive, *width),
         Type::ModularWord(width) => MirTensorEdgeTypeIdentity::ModularWord(*width),
         Type::SaturatingWord(width) => MirTensorEdgeTypeIdentity::SaturatingWord(*width),

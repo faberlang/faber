@@ -1523,6 +1523,7 @@ impl Lowerer<'_> {
                     None => static_sizes.get(&ident.name).copied(),
                 }
             },
+            &mut |_| None,
             &mut |issue| {
                 ranged_issue.get_or_insert(issue);
             },

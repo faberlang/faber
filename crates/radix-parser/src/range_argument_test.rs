@@ -439,6 +439,7 @@ fn size_witness_range_parsed_affine_ends_lower_with_resolved_snapshots() {
             "B" => Some(8),
             _ => None,
         },
+        &mut |_| None,
         &mut |issue| panic!("unexpected lowering issue: {issue:?}"),
     )
     .expect("ranged syntax");

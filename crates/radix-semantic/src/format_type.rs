@@ -201,6 +201,18 @@ pub fn format_faber_type<F: Fn(DefId) -> String>(
             lo,
             hi,
         } => format!("{}<{}, {lo} … {hi}>", policy.latin(), width.faber_marker()),
+        Type::WitnessRangedInt {
+            policy,
+            width,
+            lo,
+            hi,
+        } => format!(
+            "{}<{}, {} … {}>",
+            policy.latin(),
+            width.faber_marker(),
+            format_capacity(*lo, types, interner),
+            format_capacity(*hi, types, interner)
+        ),
         Type::PolicyFloat(policy, width) => {
             let word = match policy {
                 radix_types::FloatPolicy::Trapping => "exactus",

@@ -390,6 +390,7 @@ fn type_children(ty: &Type) -> Vec<TypeId> {
         | Type::ModularWord(_)
         | Type::SaturatingWord(_)
         | Type::RangedInt { .. }
+        | Type::WitnessRangedInt { .. }
         | Type::PolicyFloat(_, _)
         | Type::TensorEdgePolicy(_)
         | Type::SizedInstans(_)

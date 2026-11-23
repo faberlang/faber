@@ -1311,6 +1311,15 @@ fn canonical_type_shape(analysis: &AnalyzedModule, type_id: TypeId, active: &mut
         Type::RangedInt { policy, width, lo, hi } => {
             format!("ranged-int:{}:{}:{lo}:{hi}", policy.word(), width.faber_marker())
         }
+        Type::WitnessRangedInt { policy, width, lo, hi } => {
+            format!(
+                "witness-ranged-int:{}:{}:{}:{}",
+                policy.word(),
+                width.faber_marker(),
+                crate::semantic::format_figura(*lo, &analysis.types, &analysis.interner),
+                crate::semantic::format_figura(*hi, &analysis.types, &analysis.interner)
+            )
+        }
         Type::Bits(width) => format!("bits:{}", width.faber_marker()),
         Type::SaturatingWord(width) => format!("saturating-word:{}", width.faber_marker()),
         Type::PolicyFloat(policy, width) => {

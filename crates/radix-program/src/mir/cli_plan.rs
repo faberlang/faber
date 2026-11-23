@@ -1917,6 +1917,16 @@ pub(super) fn import_semantic_type_with_nominal(
             lo,
             hi,
         } => target.ranged_int(policy, width, lo, hi),
+        Type::WitnessRangedInt {
+            policy,
+            width,
+            lo,
+            hi,
+        } => {
+            let lo = import_index_expr_with_nominal(source, target, lo, nominal);
+            let hi = import_index_expr_with_nominal(source, target, hi, nominal);
+            target.witness_ranged_int(policy, width, lo, hi)
+        }
         Type::Bits(width) => target.bits(width),
         Type::SaturatingWord(width) => target.intern(Type::SaturatingWord(width)),
         Type::PolicyFloat(policy, width) => target.intern(Type::PolicyFloat(policy, width)),

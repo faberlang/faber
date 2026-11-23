@@ -18,6 +18,7 @@
 //! memoization; there is no file or process I/O here. Invalid arena/interner IDs can panic,
 //! callback panics propagate, and recursive alias queries have no depth guard.
 
+use crate::index::{IndexExpr, IndexId};
 use crate::{FloatPolicy, InferVar, IntPolicy, MarkerFamily, Primitive, Type, TypeId, TypeTable};
 use serde::{Deserialize, Serialize};
 
@@ -938,22 +939,34 @@ pub fn lower_ranged_word(
     types: &mut TypeTable,
     report: &mut dyn FnMut(WidthLowerIssue),
 ) -> Option<TypeId> {
-    lower_ranged_word_with_sizes(policy, params, interner, types, &mut |_| None, report)
+    lower_ranged_word_with_sizes(
+        policy,
+        params,
+        interner,
+        types,
+        &mut |_| None,
+        &mut |_| None,
+        report,
+    )
 }
 
-/// Lower a ranged policy after size witnesses have concrete, snapshotted values.
+/// Lower a ranged policy after size witnesses have concrete snapshots or symbolic
+/// index terms.
 ///
 /// This is the resolved-size counterpart of [`lower_ranged_word`]. `size_value` must
 /// return a natural only for a resolved size witness, never for an ordinary value name,
-/// and must return the same snapshot for repeated references. Names and affine names
-/// use that snapshot; affine addition is checked in the signed endpoint carrier before
-/// range inclusivity and width validation. A missing snapshot reports
-/// `RangedBoundNotConstant`; affine overflow reports `RangedOutsideWidth`.
+/// and must return the same snapshot for repeated references. It is consulted first, so
+/// a static snapshot always wins. `size_index` then supplies the symbolic index term for
+/// a run-time size witness; a name neither callback resolves reports
+/// `RangedBoundNotConstant`.
 ///
-/// Successful endpoints enter the existing concrete ranged type and store paths, with
-/// the same canonicalization as literal ranges. This does not retain dynamic witness
-/// identity or change source-name admission. Empty ranges retain the literal rejection;
-/// runtime-bound and empty-witness types require a separate representation.
+/// Literal and snapshotted ends enter the existing concrete [`Type::RangedInt`] path with
+/// the same canonicalization and range checks as literal ranges. An end resolved through
+/// `size_index` makes the result a [`Type::WitnessRangedInt`], whose ends are inclusive
+/// natural terms (a half-open high end is stored as its `Affine { offset: -1 }`). The
+/// literal parts of either end are still checked against the width at lowering time; a
+/// symbolic part is checked at the store instead. Affine overflow reports
+/// `RangedOutsideWidth`.
 ///
 /// As with [`lower_ranged_word`], no range returns `None` without consulting callbacks.
 /// Invalid ranged syntax reports one issue and returns an error type.
@@ -967,6 +980,7 @@ pub fn lower_ranged_word_with_sizes(
     interner: &radix_lexer::Interner,
     types: &mut TypeTable,
     size_value: &mut dyn FnMut(&radix_syntax::Ident) -> Option<u64>,
+    size_index: &mut dyn FnMut(&radix_syntax::Ident) -> Option<IndexId>,
     report: &mut dyn FnMut(WidthLowerIssue),
 ) -> Option<TypeId> {
     use radix_syntax::{GenericArgExpr, RangeBoundExpr, RangeKind};
@@ -1009,30 +1023,52 @@ pub fn lower_ranged_word_with_sizes(
         }
         Err(_) => return Some(fail(shape_issue, types)),
     };
-    let mut end = |bound: &RangeBoundExpr| match bound {
-        RangeBoundExpr::Literal { value, .. } => Ok(RangeEnd::Value(*value)),
-        RangeBoundExpr::Unbounded { negative: true, .. } => Ok(RangeEnd::NegInf),
-        RangeBoundExpr::Unbounded {
-            negative: false, ..
-        } => Ok(RangeEnd::PosInf),
-        RangeBoundExpr::Name { name, .. } => size_value(name)
-            .map(|value| RangeEnd::Value(i128::from(value)))
-            .ok_or(WidthLowerIssue::RangedBoundNotConstant),
-        RangeBoundExpr::Affine { name, offset, .. } => {
-            let value = size_value(name).ok_or(WidthLowerIssue::RangedBoundNotConstant)?;
-            i128::from(value)
-                .checked_add(*offset)
-                .map(RangeEnd::Value)
-                .ok_or(WidthLowerIssue::RangedOutsideWidth)
+    enum End {
+        Literal(RangeEnd),
+        Witness { base: IndexId, offset: i128 },
+    }
+    let mut end = |bound: &RangeBoundExpr| -> Result<End, WidthLowerIssue> {
+        match bound {
+            RangeBoundExpr::Literal { value, .. } => Ok(End::Literal(RangeEnd::Value(*value))),
+            RangeBoundExpr::Unbounded { negative: true, .. } => Ok(End::Literal(RangeEnd::NegInf)),
+            RangeBoundExpr::Unbounded {
+                negative: false, ..
+            } => Ok(End::Literal(RangeEnd::PosInf)),
+            RangeBoundExpr::Name { name, .. } => {
+                if let Some(value) = size_value(name) {
+                    Ok(End::Literal(RangeEnd::Value(i128::from(value))))
+                } else if let Some(base) = size_index(name) {
+                    Ok(End::Witness { base, offset: 0 })
+                } else {
+                    Err(WidthLowerIssue::RangedBoundNotConstant)
+                }
+            }
+            RangeBoundExpr::Affine { name, offset, .. } => {
+                if let Some(value) = size_value(name) {
+                    i128::from(value)
+                        .checked_add(*offset)
+                        .map(|value| End::Literal(RangeEnd::Value(value)))
+                        .ok_or(WidthLowerIssue::RangedOutsideWidth)
+                } else if let Some(base) = size_index(name) {
+                    Ok(End::Witness {
+                        base,
+                        offset: *offset,
+                    })
+                } else {
+                    Err(WidthLowerIssue::RangedBoundNotConstant)
+                }
+            }
         }
     };
-    let (lo, hi) = match end(&range.lo).and_then(|lo| end(&range.hi).map(|hi| (lo, hi))) {
+    let (mut lo, mut hi) = match end(&range.lo).and_then(|lo| end(&range.hi).map(|hi| (lo, hi))) {
         Ok(ends) => ends,
         Err(issue) => return Some(fail(issue, types)),
     };
     // `inf` has no width to refine; `trapping<inf, -∞…∞>` is bare `inf`.
     if width.is_unbounded() {
-        if lo == RangeEnd::NegInf && hi == RangeEnd::PosInf {
+        if matches!(lo, End::Literal(RangeEnd::NegInf))
+            && matches!(hi, End::Literal(RangeEnd::PosInf))
+        {
             return Some(types.sized_numeric(Primitive::Numerus, NumericWidth::Inf));
         }
         return Some(fail(WidthLowerIssue::RangedWidthUnsupported, types));
@@ -1040,9 +1076,86 @@ pub fn lower_ranged_word_with_sizes(
     if width.is_decimal() {
         return Some(fail(WidthLowerIssue::RangedWidthUnsupported, types));
     }
-    match resolve_ranged_int(width, lo, hi, matches!(range.kind, RangeKind::Inclusive)) {
-        Ok((lo, hi)) => Some(types.ranged_int(policy, width, lo, hi)),
-        Err(issue) => Some(fail(issue, types)),
+    let Some((width_lo, width_hi)) = width.integer_range() else {
+        return Some(fail(WidthLowerIssue::RangedWidthUnsupported, types));
+    };
+    // An absent bound takes the width's own end; the wrong side is outside it.
+    match lo {
+        End::Literal(RangeEnd::NegInf) => lo = End::Literal(RangeEnd::Value(width_lo)),
+        End::Literal(RangeEnd::PosInf) => {
+            return Some(fail(WidthLowerIssue::RangedOutsideWidth, types));
+        }
+        _ => {}
+    }
+    match hi {
+        End::Literal(RangeEnd::PosInf) => hi = End::Literal(RangeEnd::Value(width_hi)),
+        End::Literal(RangeEnd::NegInf) => {
+            return Some(fail(WidthLowerIssue::RangedOutsideWidth, types));
+        }
+        End::Literal(RangeEnd::Value(value)) if !matches!(range.kind, RangeKind::Inclusive) => {
+            hi = match value.checked_sub(1) {
+                Some(value) => End::Literal(RangeEnd::Value(value)),
+                None => return Some(fail(WidthLowerIssue::RangedEmpty, types)),
+            };
+        }
+        End::Witness { base, offset } if !matches!(range.kind, RangeKind::Inclusive) => {
+            hi = match offset.checked_sub(1) {
+                Some(offset) => End::Witness { base, offset },
+                None => return Some(fail(WidthLowerIssue::RangedEmpty, types)),
+            };
+        }
+        _ => {}
+    }
+    let check_literal = |end: &End| -> Result<(), WidthLowerIssue> {
+        let End::Literal(RangeEnd::Value(value)) = end else {
+            return Ok(());
+        };
+        if width_lo == 0 && *value < 0 {
+            return Err(WidthLowerIssue::RangedUnsignedNegative);
+        }
+        if *value < width_lo || *value > width_hi {
+            return Err(WidthLowerIssue::RangedOutsideWidth);
+        }
+        Ok(())
+    };
+    if let Err(issue) = check_literal(&lo).and_then(|()| check_literal(&hi)) {
+        return Some(fail(issue, types));
+    }
+    let to_index = |types: &mut TypeTable, value: i128| -> IndexId {
+        if let Ok(value) = u64::try_from(value) {
+            types.intern_index(IndexExpr::Literal(value))
+        } else {
+            let base = types.intern_index(IndexExpr::Literal(0));
+            types.intern_index(IndexExpr::Affine {
+                base,
+                offset: value,
+            })
+        }
+    };
+    match (lo, hi) {
+        (End::Literal(lo), End::Literal(hi)) => match resolve_ranged_int(width, lo, hi, true) {
+            Ok((lo, hi)) => Some(types.ranged_int(policy, width, lo, hi)),
+            Err(issue) => Some(fail(issue, types)),
+        },
+        (lo, hi) => {
+            let lo = match lo {
+                End::Literal(RangeEnd::Value(value)) => to_index(types, value),
+                End::Witness { base, offset: 0 } => base,
+                End::Witness { base, offset } => {
+                    types.intern_index(IndexExpr::Affine { base, offset })
+                }
+                End::Literal(_) => types.intern_index(IndexExpr::Literal(0)),
+            };
+            let hi = match hi {
+                End::Literal(RangeEnd::Value(value)) => to_index(types, value),
+                End::Witness { base, offset: 0 } => base,
+                End::Witness { base, offset } => {
+                    types.intern_index(IndexExpr::Affine { base, offset })
+                }
+                End::Literal(_) => types.intern_index(IndexExpr::Literal(0)),
+            };
+            Some(types.witness_ranged_int(policy, width, lo, hi))
+        }
     }
 }
 
@@ -1281,7 +1394,7 @@ pub fn effective_width(types: &TypeTable, ty: TypeId) -> Option<NumericWidth> {
         Type::Primitive(Primitive::Fractus) => Some(NumericWidth::F64),
         Type::SizedNumeric(Primitive::Numerus | Primitive::Fractus, width) => Some(*width),
         Type::ModularWord(width) | Type::SaturatingWord(width) => Some(*width),
-        Type::RangedInt { width, .. } => Some(*width),
+        Type::RangedInt { width, .. } | Type::WitnessRangedInt { width, .. } => Some(*width),
         Type::Alias(_, inner) => effective_width(types, *inner),
         _ => None,
     }
@@ -1307,6 +1420,11 @@ pub fn numerus_integer_width(types: &TypeTable, ty: TypeId) -> Option<NumericWid
             Some(*width)
         }
         Type::RangedInt {
+            policy: IntPolicy::Trapping,
+            width,
+            ..
+        }
+        | Type::WitnessRangedInt {
             policy: IntPolicy::Trapping,
             width,
             ..
@@ -1473,7 +1591,9 @@ pub fn is_integer_index_scalar(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
         Type::Primitive(Primitive::Numerus) => true,
         // `u64` and `inf` do not fit the `i64` index boundary.
-        Type::SizedNumeric(Primitive::Numerus, width) | Type::RangedInt { width, .. } => {
+        Type::SizedNumeric(Primitive::Numerus, width)
+        | Type::RangedInt { width, .. }
+        | Type::WitnessRangedInt { width, .. } => {
             *width != NumericWidth::U64 && !width.is_decimal() && !width.is_unbounded()
         }
         Type::Alias(_, inner) => is_integer_index_scalar(types, *inner),
@@ -1695,6 +1815,10 @@ fn is_saturating_word(types: &TypeTable, ty: TypeId) -> bool {
         | Type::RangedInt {
             policy: IntPolicy::Saturating,
             ..
+        }
+        | Type::WitnessRangedInt {
+            policy: IntPolicy::Saturating,
+            ..
         } => true,
         Type::Alias(_, inner) => is_saturating_word(types, *inner),
         _ => false,
@@ -1706,6 +1830,10 @@ fn is_modular_word(types: &TypeTable, ty: TypeId) -> bool {
     match types.get(ty) {
         Type::ModularWord(_)
         | Type::RangedInt {
+            policy: IntPolicy::Wrapping,
+            ..
+        }
+        | Type::WitnessRangedInt {
             policy: IntPolicy::Wrapping,
             ..
         } => true,
