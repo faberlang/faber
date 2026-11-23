@@ -814,7 +814,7 @@ pub fn transformer_shape_signature(
             | MirCollectionOp::TensorRmsNorm
             | MirCollectionOp::TensorCausalMaskedSoftmax
     )
-    .then(|| crate::kernel_plan::transformer_recipe_shape_typed(function, validation, op))
+    .then(|| crate::abi::recipe_shape::transformer_recipe_shape_typed(function, validation, op))
     .flatten()
     .filter(|(dims, _)| {
         dims.iter()
@@ -842,12 +842,14 @@ pub fn transformer_shape_signature(
     } else if let Some((_, axis)) = &runtime_rowop_dims {
         (Vec::new(), *axis)
     } else {
-        crate::kernel_plan::transformer_recipe_shape(function, validation, op).ok_or_else(|| {
-            PlanMappingError::mapping(format!(
-                "transformer recipe {op:?} has no resolvable shape facts \
+        crate::abi::recipe_shape::transformer_recipe_shape(function, validation, op).ok_or_else(
+            || {
+                PlanMappingError::mapping(format!(
+                    "transformer recipe {op:?} has no resolvable shape facts \
                  (axis/epsilon from the const operands, dims from the tensor types)"
-            ))
-        })?
+                ))
+            },
+        )?
     };
     let operand_local = transformer_operand_local(function, op).ok_or_else(|| {
         PlanMappingError::mapping(format!(
@@ -1728,7 +1730,7 @@ pub fn transformer_subchain_signature_for_emission_with_source(
             crate::kernel_plan::causal_softmax_row_reduction_admission
         };
         if let Some((dims, _)) =
-            crate::kernel_plan::transformer_recipe_shape(function, validation, op)
+            crate::abi::recipe_shape::transformer_recipe_shape(function, validation, op)
             && dims.len() == 2
             && admission(dims[0], dims[1]).is_some()
         {

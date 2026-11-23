@@ -26,6 +26,16 @@
 use crate::MirScalarLayout;
 #[allow(unused_imports)] // intra-doc links only; the plan pass lives in build.rs
 use crate::abi::CollectionOpContract;
+use crate::abi::recipe_shape::PlanEpsilon;
+
+/// Kernel admission vocabulary owned by [`crate::abi::kernel_vocabulary`], re-exported here and
+/// through [`crate::kernel_plan`] for the plan builders and their consumers.
+pub use crate::abi::kernel_vocabulary::{
+    BatchedAttentionKind, DECODE_GEMV_SELECTION_ENABLED, GRID_REDUCE_PARTIALS_CAP,
+    GRID_REDUCE_WORKGROUP, GridReducePartialLayout, MATMUL_TILE, ROW_REDUCTION_WORKGROUP_X,
+    RowReductionFacts, TRANSPOSE_WORKGROUP_X, causal_softmax_row_reduction_admission,
+    layernorm_row_reduction_admission, rmsnorm_row_reduction_admission,
+};
 
 /// Conservative 32 KiB ceiling used by static shared-memory checks.
 ///
@@ -35,17 +45,6 @@ pub const WORKGROUP_SHARED_MEMORY_LIMIT_BYTES: u64 = 32 * 1024;
 
 /// Bytes in one f32 shared-memory slot used by the canonical tree and matmul constructors.
 pub const F32_ELEMENT_BYTE_WIDTH: usize = 4;
-
-/// Canonical square matmul tile edge, in elements and lanes per axis.
-///
-/// The ABI matmul contract and default plan constructors use the same 8-by-8 geometry.
-pub const MATMUL_TILE: u32 = 8;
-
-/// Default x-axis lane count for the one-thread-per-output transpose contract.
-///
-/// Transpose needs no shared memory or barriers; its validator accepts any positive lane count,
-/// while construction cross-checks the signature against the resolved ABI contract.
-pub const TRANSPOSE_WORKGROUP_X: u32 = 64;
 
 /// Logical shared-memory identity for a tree reduction's per-lane partials.
 ///
@@ -225,12 +224,6 @@ impl CollectionKernelPlan {
     }
 }
 
-/// Default power-of-two lane count used by both stages of a whole-grid reduction.
-pub const GRID_REDUCE_WORKGROUP: u32 = 256;
-
-/// Default maximum source-workgroup rows in whole-grid-reduction scratch, per output bucket.
-pub const GRID_REDUCE_PARTIALS_CAP: u32 = 1024;
-
 /// Choose source-workgroup rows subject to a cap and a 32-bit flattened lane budget.
 ///
 /// One row uses `workgroup * buckets` lanes. A zero cap, workgroup, or bucket count is treated as
@@ -243,65 +236,6 @@ pub fn grouped_partial_rows(cap: u32, workgroup: u32, buckets: u64) -> u32 {
     let per_row = u64::from(workgroup.max(1)).saturating_mul(buckets.max(1));
     let rows = u64::from(u32::MAX) / per_row;
     u32::try_from(rows).unwrap_or(u32::MAX).clamp(1, cap.max(1))
-}
-
-/// Logical byte fields of a grid-reduction or scan summary record.
-///
-/// Algebraic operators carry only a value. Ordered extrema also carry a `seen` flag; argument
-/// extrema carry source coordinates to break equal-value ties by ascending coordinate. A number
-/// outranks NaN, and NaN outranks an unseen record. [`Self::for_op`] constructs the conventional
-/// layout; public fields still permit other, unvalidated layouts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GridReducePartialLayout {
-    /// Value byte width; `for_op` widens it to at least four for u32 counts/flags. Direct
-    /// construction must preserve the size and overflow requirements of `element_bytes`.
-    pub value_bytes: u32,
-    /// `u32` coordinates carried after the value (the source rank for argmax/argmin, otherwise
-    /// zero).
-    pub coordinates: u8,
-    /// Whether a `u32` `seen` flag follows.
-    pub seen: bool,
-}
-
-impl GridReducePartialLayout {
-    /// Construct summary fields for `op`, a `rank`-axis source, and a value byte width.
-    ///
-    /// The value width is widened to at least four bytes. Only argmax/argmin retain `rank` u32
-    /// coordinates; max/min and both argument extrema retain a u32 `seen` flag. This does not check
-    /// source rank, target alignment, or whether the resulting record size fits u32.
-    #[must_use]
-    pub fn for_op(op: crate::MirReduceOp, value_bytes: u32, rank: u8) -> Self {
-        use crate::MirReduceOp as Op;
-        let ordered = matches!(op, Op::Max | Op::Min | Op::ArgMax | Op::ArgMin);
-        Self {
-            value_bytes: value_bytes.max(4),
-            coordinates: if matches!(op, Op::ArgMax | Op::ArgMin) {
-                rank
-            } else {
-                0
-            },
-            seen: ordered,
-        }
-    }
-
-    /// Return the record size in bytes: value rounded to a multiple of four, coordinates, then
-    /// `seen`.
-    ///
-    /// No stronger target alignment is added. Direct construction with `value_bytes == 0` adds no
-    /// value bytes; this accessor does not impose the four-byte minimum of [`Self::for_op`].
-    /// Callers must ensure the rounded value width plus metadata fits u32 before calling, including
-    /// when static scan validation uses this accessor to compute scratch requirements.
-    ///
-    /// # Panics
-    ///
-    /// Panics on u32 arithmetic overflow when overflow checks are enabled. Without those checks,
-    /// overflow can wrap, so this is not an overflow-detecting allocation helper.
-    #[must_use]
-    pub fn element_bytes(self) -> u32 {
-        self.value_bytes.div_ceil(4) * 4
-            + u32::from(self.coordinates) * 4
-            + if self.seen { 4 } else { 0 }
-    }
 }
 
 /// Sum-reduction facts for one tensor axis resolved from a constant MIR operand.
@@ -441,71 +375,6 @@ pub struct RopePlan {
     pub rotate_half: bool,
 }
 
-/// Lane count of a row-reduction workgroup; one row is reduced by 32 cooperating lanes.
-pub const ROW_REDUCTION_WORKGROUP_X: u32 = 32;
-
-/// Shape and launch facts for one-workgroup-per-row reduction admission.
-///
-/// The ABI contract resolver uses these values to select geometry. They do not include shared
-/// storage, a validated kernel body, or proof of target execution support.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RowReductionFacts {
-    /// Row count (the dispatch extent — one workgroup per row).
-    pub rows: u64,
-    /// Row width (the reduction extent each lane strides over).
-    pub width: u64,
-    /// Lanes per row workgroup (`ROW_REDUCTION_WORKGROUP_X`).
-    pub workgroup_x: u32,
-}
-
-/// Admit a layer-normalization row shape for the 32-lane reduction contract.
-///
-/// Returns `Some` exactly when `rows > 0`, `width >= 32`, and `width` is a multiple of four.
-/// Single-row inputs are allowed. `None` keeps the generic flat launch; this is a geometry choice,
-/// not a diagnostic or a complete normalization-plan validator.
-#[must_use]
-pub fn layernorm_row_reduction_admission(rows: u64, width: u64) -> Option<RowReductionFacts> {
-    row_reduction_admission(rows, width)
-}
-
-/// Admit an RMS-normalization row shape for the 32-lane reduction contract.
-///
-/// Returns `Some` exactly when `rows > 0`, `width >= 32`, and `width` is a multiple of four.
-/// Single-row inputs are allowed. `None` keeps the generic per-element contract; this is a geometry
-/// choice, not a diagnostic or a complete normalization-plan validator.
-#[must_use]
-pub fn rmsnorm_row_reduction_admission(rows: u64, width: u64) -> Option<RowReductionFacts> {
-    row_reduction_admission(rows, width)
-}
-
-/// Admit a causal-softmax shape for the 32-lane reduction contract.
-///
-/// Returns `Some` exactly when `rows > 1`, `cols >= 32`, and `cols` is a multiple of four. A single
-/// row deliberately retains generic per-element geometry. `None` means this optimization is
-/// inapplicable, not that the softmax operation is invalid.
-#[must_use]
-pub fn causal_softmax_row_reduction_admission(rows: u64, cols: u64) -> Option<RowReductionFacts> {
-    if rows <= 1 {
-        return None;
-    }
-    row_reduction_admission(rows, cols)
-}
-
-/// Share the positive-row, minimum-width, and four-element alignment gates.
-///
-/// The width floor gives each lane useful strided work; four-element alignment permits a vectorized
-/// scale pass without a partial vector tail. Causal softmax adds its own row floor.
-fn row_reduction_admission(rows: u64, width: u64) -> Option<RowReductionFacts> {
-    if rows == 0 || width < u64::from(ROW_REDUCTION_WORKGROUP_X) || !width.is_multiple_of(4) {
-        return None;
-    }
-    Some(RowReductionFacts {
-        rows,
-        width,
-        workgroup_x: ROW_REDUCTION_WORKGROUP_X,
-    })
-}
-
 /// Stable softmax of causal score rows, excluding columns above each row's diagonal.
 ///
 /// Row `i` admits `j <= i` and produces zero probability for `j > i`. `dims` determines whether the
@@ -583,24 +452,6 @@ pub struct GroupedMatMulPlan {
     pub workgroup_x: u32,
     /// Workgroup lane count on `y`; must equal `tile`.
     pub workgroup_y: u32,
-}
-
-/// Head-batched attention operation selecting the interpretation of [`BatchedAttentionPlan`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BatchedAttentionKind {
-    /// Project the sequence-major hidden state into query heads.
-    ProjectionQ,
-    /// Project the sequence-major hidden state into key heads.
-    ProjectionK,
-    /// Project the sequence-major hidden state into value heads.
-    ProjectionV,
-    /// Compute grouped query-key dot products and apply the carried score scale.
-    Scores,
-    /// Apply independent causal row softmax to every `(group, head)` row.
-    Softmax,
-    /// Multiply grouped probabilities by values directly into sequence-major hidden storage. The
-    /// output layout is explicit; this recipe does not request a later scatter or permutation.
-    ContextSequenceMajor,
 }
 
 /// Attention facts with explicit head sharing, output strides, and optional decode geometry.
@@ -931,61 +782,6 @@ impl RowShape {
             .enumerate()
             .filter(|(_, dim)| dim.is_runtime())
             .filter_map(|(axis, _)| u32::try_from(axis).ok())
-    }
-}
-
-/// The precision a row operation computes in: `f64` for an `f64` tensor, `f32` for every other
-/// float element (a narrower element widens to `f32`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ComputePrecision {
-    F32,
-    F64,
-}
-
-/// A normalization's epsilon as the plan holds it.
-///
-/// A literal is rounded once, to the program's [`ComputePrecision`]: an `f64` program keeps the
-/// call's value, an `f32` program holds it rounded to `f32`. Every route reads this value, so
-/// routes agree; none rounds it again to a narrower type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlanEpsilon {
-    /// A scalar MIR operand bound at launch.
-    Dynamic,
-    /// A literal in `f32`, as bits.
-    F32(u32),
-    /// A literal in `f64`, as bits.
-    F64(u64),
-}
-
-impl PlanEpsilon {
-    /// The literal `value` in `precision`, rounded once. No admission check: finite and positive
-    /// are the recipe's.
-    #[must_use]
-    #[allow(
-        clippy::cast_possible_truncation,
-        reason = "an f32 program computes with the epsilon rounded once to f32"
-    )]
-    pub fn literal(value: f64, precision: ComputePrecision) -> Self {
-        match precision {
-            ComputePrecision::F32 => Self::F32((value as f32).to_bits()),
-            ComputePrecision::F64 => Self::F64(value.to_bits()),
-        }
-    }
-
-    /// The literal widened exactly to `f64`, or `None` for a dynamic epsilon.
-    #[must_use]
-    pub fn value(self) -> Option<f64> {
-        match self {
-            Self::Dynamic => None,
-            Self::F32(bits) => Some(f64::from(f32::from_bits(bits))),
-            Self::F64(bits) => Some(f64::from_bits(bits)),
-        }
-    }
-
-    /// Whether the epsilon is a scalar operand rather than a literal.
-    #[must_use]
-    pub const fn is_dynamic(self) -> bool {
-        matches!(self, Self::Dynamic)
     }
 }
 

@@ -35,6 +35,13 @@ mod plan;
 mod row_call;
 mod validate;
 
+/// ABI recipe-shape readers shared with the plan builders; owned by
+/// [`crate::abi::recipe_shape`].
+pub use crate::abi::recipe_shape::{
+    ComputePrecision, PlanEpsilon, const_non_negative, layer_norm_const_facts,
+    transformer_operand_dims, transformer_operand_dims_typed, transformer_recipe_shape,
+    transformer_recipe_shape_typed, transformer_statement_args,
+};
 /// Recipe construction and static-check entry points from `build.rs`.
 ///
 /// Includes output-tuple extent checks and operand-fact readers; construction alone is not

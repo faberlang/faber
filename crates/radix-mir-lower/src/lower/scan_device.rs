@@ -177,8 +177,9 @@ impl FunctionBuilder<'_> {
             let group_count = axes
                 .iter()
                 .try_fold(1_u64, |count, axis| count.checked_mul(axis.extent));
-            let summary_count = group_count
-                .and_then(|count| count.checked_mul(u64::from(radix_mir::kernel_plan::GRID_REDUCE_PARTIALS_CAP)));
+            let summary_count = group_count.and_then(|count| {
+                count.checked_mul(u64::from(radix_mir::abi::kernel_vocabulary::GRID_REDUCE_PARTIALS_CAP))
+            });
             if group_count.is_none_or(|count| count > u64::from(u32::MAX))
                 || summary_count.is_none_or(|count| count > u64::from(u32::MAX))
             {

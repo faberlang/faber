@@ -54,6 +54,8 @@ pub use self::mapping::*;
 pub use self::subchain_resolution::*;
 /// Plan-shaped and emission-shaped ABI signatures for decomposition subchains.
 pub use self::subchain_signatures::*;
+/// Kernel admission vocabulary shared with the ABI, owned by [`crate::abi::kernel_vocabulary`].
+pub use crate::abi::kernel_vocabulary::*;
 /// Collection-operation admission and recipe-family classification, owned by
 /// [`crate::collection_recipe_ops`].
 pub use crate::collection_recipe_ops::{

@@ -35,7 +35,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use radix_hir::visit::HirVisitor;
-use radix_mir::kernel_plan::GRID_REDUCE_WORKGROUP;
+use radix_mir::abi::kernel_vocabulary::GRID_REDUCE_WORKGROUP;
 use radix_types::i64s_from_literal_index;
 
 mod checked_access;

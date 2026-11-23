@@ -2079,12 +2079,16 @@ fn transformer_operand_dims_typed_keeps_literal_axes() {
     let function = transformer_function(&mut types, [4, 4], MirCollectionOp::TensorSoftmax, vec![]);
     let validation = MirValidationContext::new(&types);
     let operand = MirOperand::Place(MirPlace::local(MirLocalId(0)));
-    let dims = transformer_operand_dims_typed(&function, &operand, &validation)
-        .expect("the typed helper reads the operand's axes");
+    let dims =
+        crate::abi::recipe_shape::transformer_operand_dims_typed(&function, &operand, &validation)
+            .expect("the typed helper reads the operand's axes");
     assert_eq!(dims, vec![Dim::Literal(4), Dim::Literal(4)]);
-    let (shape, axis) =
-        transformer_recipe_shape_typed(&function, &validation, MirCollectionOp::TensorSoftmax)
-            .expect("the typed softmax shape resolves");
+    let (shape, axis) = crate::abi::recipe_shape::transformer_recipe_shape_typed(
+        &function,
+        &validation,
+        MirCollectionOp::TensorSoftmax,
+    )
+    .expect("the typed softmax shape resolves");
     assert_eq!(shape, dims);
     assert_eq!(axis, 1);
 }

@@ -17,7 +17,11 @@
 //!
 //! `types.rs` owns callable/runtime vocabulary; `signature.rs` recognizes kernel forms and assigns
 //! resources. `resource.rs` resolves element/count/layout facts, while `contract.rs` and
-//! `broadcast.rs` derive collection shape/dispatch obligations. `reflection.rs` assembles those
+//! `broadcast.rs` derive collection shape/dispatch obligations. `kernel_vocabulary.rs` owns the
+//! tile, lane, reduction-layout, row-admission, attention-kind, and decode-selection constants the
+//! signature and contract are built from; `recipe_shape.rs` owns the transformer shape readers,
+//! row-call layout, epsilon representation, and layer-norm admission they share with the plan
+//! builders. `reflection.rs` assembles those
 //! facts for consumers; `launch.rs` projects host descriptors and checks graphics-stage agreement.
 //! `lane_index.rs`, `throw_sites.rs`, and `d64_fault.rs` identify checks/faults that signature and
 //! reflection must enumerate consistently. MIR validation lives in [`crate::validate`]; emitters
@@ -28,8 +32,10 @@ mod checked_sites;
 mod contract;
 mod d64_fault;
 mod error;
+pub mod kernel_vocabulary;
 mod lane_index;
 mod launch;
+pub(crate) mod recipe_shape;
 mod reflection;
 mod resource;
 mod result;

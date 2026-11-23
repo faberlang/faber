@@ -35,7 +35,9 @@ use crate::device_plan_compiler::LibraryOperation;
 use crate::device_program::{
     Binding, BufferRole, DeviceProgram, DeviceProgramError, DeviceResource, KernelUnit,
 };
-use crate::kernel_plan::{BatchedAttentionKind, CollectionKernelPlan, SharedMemoryLayout};
+use crate::kernel_plan::{
+    BatchedAttentionKind, CollectionKernelPlan, DECODE_GEMV_SELECTION_ENABLED, SharedMemoryLayout,
+};
 use crate::layout::MirTensorStorageLayout;
 use crate::{MirKernelDispatchSize, MirKernelWorkgroupCount, MirType, MirWorkgroupSize};
 use std::fmt;
@@ -163,14 +165,6 @@ pub const DECODE_GEMV_UNIFORM: &str = "decode_gemv";
 pub const QUANTIZED_GEMM_ENTRY: &str = "quantized_gemm";
 /// Library entry for a packed GEMV body (M = 1 decode).
 pub const QUANTIZED_GEMV_ENTRY: &str = "quantized_gemv";
-
-/// Whether decode projections (row count `M = 1`) dispatch the GEMV body.
-///
-/// Batched GEMM is the numeric baseline for decode projections; the `M = 1`
-/// GEMV path diverged from that baseline numerically, so selection stays
-/// off until the divergence is root-caused and bitwise identity is proven.
-/// The GEMV bodies remain in the tree; re-enabling is this one flag.
-pub const DECODE_GEMV_SELECTION_ENABLED: bool = false;
 
 /// Target-neutral layout family for a library body bind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

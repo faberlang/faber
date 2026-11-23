@@ -535,7 +535,7 @@ pub(crate) fn scan_node(function: &MirFunction) -> Option<(&MirScanOp, MirLocalI
 pub(crate) fn scan_partial_layout(
     scan: &MirScanOp,
     validation: &MirValidationContext<'_>,
-) -> Result<crate::kernel_plan::GridReducePartialLayout, MirAbiError> {
+) -> Result<crate::abi::kernel_vocabulary::GridReducePartialLayout, MirAbiError> {
     let partial_ty = scan_partial_type(scan, validation)?;
     let value_bytes = match validation.layouts.layout_for_type(partial_ty) {
         Ok(layout) => match layout.kind {
@@ -550,11 +550,13 @@ pub(crate) fn scan_partial_layout(
             ));
         }
     };
-    Ok(crate::kernel_plan::GridReducePartialLayout::for_op(
-        scan.op,
-        value_bytes,
-        scan.rank,
-    ))
+    Ok(
+        crate::abi::kernel_vocabulary::GridReducePartialLayout::for_op(
+            scan.op,
+            value_bytes,
+            scan.rank,
+        ),
+    )
 }
 
 /// Append prefix then summary scratch after the scan's declared resources.
@@ -586,7 +588,7 @@ fn append_scan_scratch_resources(
         u32::try_from(group_count).map_err(|_| MirAbiError::new("scan group count exceeds u32"))?;
     let layout = scan_partial_layout(scan, validation)?;
     let partial_ty = scan_partial_type(scan, validation)?;
-    let blocks_cap = crate::kernel_plan::GRID_REDUCE_PARTIALS_CAP;
+    let blocks_cap = crate::abi::kernel_vocabulary::GRID_REDUCE_PARTIALS_CAP;
     let partial_slots = u64::from(blocks_cap)
         .checked_mul(u64::from(group_count))
         .and_then(|slots| u32::try_from(slots).ok())
@@ -666,7 +668,7 @@ fn scan_partial_type(
 pub(crate) fn grid_reduce_partial_layout(
     thread: &crate::MirFilumReduceOp,
     validation: &MirValidationContext<'_>,
-) -> Result<crate::kernel_plan::GridReducePartialLayout, MirAbiError> {
+) -> Result<crate::abi::kernel_vocabulary::GridReducePartialLayout, MirAbiError> {
     let rank = u8::try_from(thread.coordinates.len())
         .map_err(|_| MirAbiError::new("grid reduce rank exceeds 255"))?;
     let partial_ty = match (thread.group.as_ref(), thread.op) {
@@ -688,11 +690,13 @@ pub(crate) fn grid_reduce_partial_layout(
         },
         Err(_) => 4,
     };
-    Ok(crate::kernel_plan::GridReducePartialLayout::for_op(
-        thread.op,
-        value_bytes,
-        rank,
-    ))
+    Ok(
+        crate::abi::kernel_vocabulary::GridReducePartialLayout::for_op(
+            thread.op,
+            value_bytes,
+            rank,
+        ),
+    )
 }
 
 /// Append dispatcher-owned whole-grid reduction partials after declared data resources.
@@ -719,7 +723,7 @@ fn append_partials_scratch_resource(
                 .try_fold(1_u64, |count, extent| count.checked_mul(*extent))
         })
         .ok_or_else(|| MirAbiError::new("grid reduction bucket count overflows"))?;
-    let partial_slots = u64::from(crate::kernel_plan::GRID_REDUCE_PARTIALS_CAP)
+    let partial_slots = u64::from(crate::abi::kernel_vocabulary::GRID_REDUCE_PARTIALS_CAP)
         .checked_mul(group_count)
         .and_then(|slots| u32::try_from(slots).ok())
         .ok_or_else(|| MirAbiError::new("grid reduction partial slot count overflows u32"))?;
@@ -2188,7 +2192,7 @@ impl MirKernelSignature {
             builtin_inputs,
             called_builtins,
             workgroup: MirWorkgroupSize {
-                x: crate::kernel_plan::GRID_REDUCE_WORKGROUP,
+                x: crate::abi::kernel_vocabulary::GRID_REDUCE_WORKGROUP,
                 y: 1,
                 z: 1,
             },
@@ -2344,7 +2348,7 @@ impl MirKernelSignature {
             builtin_inputs,
             called_builtins: called_builtins_for_function(function),
             workgroup: MirWorkgroupSize {
-                x: crate::kernel_plan::GRID_REDUCE_WORKGROUP,
+                x: crate::abi::kernel_vocabulary::GRID_REDUCE_WORKGROUP,
                 y: 1,
                 z: 1,
             },

@@ -205,7 +205,7 @@ pub enum CollectionOpContract {
     /// documented on the field. Dispatch is flat, with 64 lanes per workgroup when applied.
     BatchedAttention {
         /// Attention step decoded from the explicit kind constant.
-        kind: crate::kernel_plan::BatchedAttentionKind,
+        kind: crate::abi::kernel_vocabulary::BatchedAttentionKind,
         /// Number of KV groups.
         kv_heads: u64,
         /// Query heads per KV group.
@@ -564,8 +564,10 @@ fn apply_launch_contract(contract: CollectionOpContract, signature: &mut MirKern
                 // row count.
                 set_flat_launch(
                     signature,
-                    crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X,
-                    rows.saturating_mul(u64::from(crate::kernel_plan::ROW_REDUCTION_WORKGROUP_X)),
+                    crate::abi::kernel_vocabulary::ROW_REDUCTION_WORKGROUP_X,
+                    rows.saturating_mul(u64::from(
+                        crate::abi::kernel_vocabulary::ROW_REDUCTION_WORKGROUP_X,
+                    )),
                 );
             }
         }
@@ -573,7 +575,7 @@ fn apply_launch_contract(contract: CollectionOpContract, signature: &mut MirKern
             // A flat remap needs one invocation per output element, unlike a tiled matmul grid.
             set_flat_launch(
                 signature,
-                crate::kernel_plan::TRANSPOSE_WORKGROUP_X,
+                crate::abi::kernel_vocabulary::TRANSPOSE_WORKGROUP_X,
                 m.saturating_mul(n),
             );
         }
@@ -581,7 +583,7 @@ fn apply_launch_contract(contract: CollectionOpContract, signature: &mut MirKern
         CollectionOpContract::BatchedTranspose { batch, m, n } => {
             set_flat_launch(
                 signature,
-                crate::kernel_plan::TRANSPOSE_WORKGROUP_X,
+                crate::abi::kernel_vocabulary::TRANSPOSE_WORKGROUP_X,
                 batch.saturating_mul(m).saturating_mul(n),
             );
         }
@@ -595,7 +597,7 @@ fn apply_launch_contract(contract: CollectionOpContract, signature: &mut MirKern
         } => {
             set_flat_launch(
                 signature,
-                crate::kernel_plan::TRANSPOSE_WORKGROUP_X,
+                crate::abi::kernel_vocabulary::TRANSPOSE_WORKGROUP_X,
                 length.saturating_mul(channels),
             );
         }
@@ -604,7 +606,7 @@ fn apply_launch_contract(contract: CollectionOpContract, signature: &mut MirKern
         } => {
             set_flat_launch(
                 signature,
-                crate::kernel_plan::TRANSPOSE_WORKGROUP_X,
+                crate::abi::kernel_vocabulary::TRANSPOSE_WORKGROUP_X,
                 length.saturating_mul(state_dim),
             );
         }
@@ -770,7 +772,7 @@ pub fn collection_op_contract(
                         function,
                         validation,
                         op,
-                        crate::kernel_plan::rmsnorm_row_reduction_admission,
+                        crate::abi::kernel_vocabulary::rmsnorm_row_reduction_admission,
                     ) {
                         return Ok(Some(contract));
                     }
@@ -785,7 +787,7 @@ pub fn collection_op_contract(
                         function,
                         validation,
                         op,
-                        crate::kernel_plan::causal_softmax_row_reduction_admission,
+                        crate::abi::kernel_vocabulary::causal_softmax_row_reduction_admission,
                     ) {
                         return Ok(Some(contract));
                     }
@@ -795,7 +797,7 @@ pub fn collection_op_contract(
                         function,
                         validation,
                         op,
-                        crate::kernel_plan::causal_softmax_row_reduction_admission,
+                        crate::abi::kernel_vocabulary::causal_softmax_row_reduction_admission,
                     ) {
                         return Ok(Some(contract));
                     }
@@ -906,7 +908,7 @@ fn matmul_contract(
         crate::tensor_type::tensor_literal_dims(left_ty, validation).map_err(MirAbiError::new)?;
     let right_dims =
         crate::tensor_type::tensor_literal_dims(right_ty, validation).map_err(MirAbiError::new)?;
-    let tile = u64::from(crate::kernel_plan::MATMUL_TILE);
+    let tile = u64::from(crate::abi::kernel_vocabulary::MATMUL_TILE);
     // Prefix matching shares right-hand weights over any remaining left batch axes. Folding
     // batches into Y reserves a whole padded row-tile span per batch, preserving the 8x8 tile law.
     let batched_rank = left_dims.len() >= 3
@@ -1012,7 +1014,7 @@ fn quantized_matmul_contract(
     validation: &MirValidationContext<'_>,
 ) -> Result<CollectionOpContract, MirAbiError> {
     let (left_dims, right_dims, layout) = packed_rank2_matmul_operands(function, args, validation)?;
-    let tile = u64::from(crate::kernel_plan::MATMUL_TILE);
+    let tile = u64::from(crate::abi::kernel_vocabulary::MATMUL_TILE);
     let m = left_dims[0];
     let n = right_dims[1];
     // M=1 needs only one row of workgroups. Kernel-body selection and specialized thread
@@ -1078,12 +1080,12 @@ fn row_reduction_contract(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
     op: MirCollectionOp,
-    admission: fn(u64, u64) -> Option<crate::kernel_plan::RowReductionFacts>,
+    admission: fn(u64, u64) -> Option<crate::abi::kernel_vocabulary::RowReductionFacts>,
 ) -> Option<CollectionOpContract> {
     // `transformer_recipe_shape` resolves the additive-idiom softmax's elementwise temp
     // (`(x + mask)`) as well as a direct operand. The specialized recipes currently carry
     // rank-2 row facts.
-    let (dims, _) = crate::kernel_plan::transformer_recipe_shape(function, validation, op)?;
+    let (dims, _) = crate::abi::recipe_shape::transformer_recipe_shape(function, validation, op)?;
     if dims.len() != 2 {
         return None;
     }
@@ -1371,9 +1373,9 @@ fn batched_attention_contract(
     }
     let is_projection = matches!(
         kind,
-        crate::kernel_plan::BatchedAttentionKind::ProjectionQ
-            | crate::kernel_plan::BatchedAttentionKind::ProjectionK
-            | crate::kernel_plan::BatchedAttentionKind::ProjectionV
+        crate::abi::kernel_vocabulary::BatchedAttentionKind::ProjectionQ
+            | crate::abi::kernel_vocabulary::BatchedAttentionKind::ProjectionK
+            | crate::abi::kernel_vocabulary::BatchedAttentionKind::ProjectionV
     );
     // Projection GEMV is selected by THIS step's input row count (M), not
     // the seq const (which may be the N+1 conversation position on a
@@ -1391,7 +1393,7 @@ fn batched_attention_contract(
         rows
     } else if matches!(
         kind,
-        crate::kernel_plan::BatchedAttentionKind::ContextSequenceMajor
+        crate::abi::kernel_vocabulary::BatchedAttentionKind::ContextSequenceMajor
     ) {
         attention_query_rows_dim(function, args, validation).unwrap_or(Dim::Literal(seq))
     } else {
@@ -1404,24 +1406,24 @@ fn batched_attention_contract(
         Dim::Runtime => 1,
     };
     let expected = match kind {
-        crate::kernel_plan::BatchedAttentionKind::ProjectionQ => vec![
+        crate::abi::kernel_vocabulary::BatchedAttentionKind::ProjectionQ => vec![
             Dim::Literal(kv_heads),
             Dim::Literal(q_per_kv),
             seq_dim,
             Dim::Literal(head_dim),
         ],
-        crate::kernel_plan::BatchedAttentionKind::ProjectionK
-        | crate::kernel_plan::BatchedAttentionKind::ProjectionV => {
+        crate::abi::kernel_vocabulary::BatchedAttentionKind::ProjectionK
+        | crate::abi::kernel_vocabulary::BatchedAttentionKind::ProjectionV => {
             vec![Dim::Literal(kv_heads), seq_dim, Dim::Literal(head_dim)]
         }
-        crate::kernel_plan::BatchedAttentionKind::Scores
-        | crate::kernel_plan::BatchedAttentionKind::Softmax => vec![
+        crate::abi::kernel_vocabulary::BatchedAttentionKind::Scores
+        | crate::abi::kernel_vocabulary::BatchedAttentionKind::Softmax => vec![
             Dim::Literal(kv_heads),
             Dim::Literal(q_per_kv),
             Dim::Literal(seq),
             Dim::Literal(seq),
         ],
-        crate::kernel_plan::BatchedAttentionKind::ContextSequenceMajor => {
+        crate::abi::kernel_vocabulary::BatchedAttentionKind::ContextSequenceMajor => {
             vec![seq_dim, Dim::Literal(hidden)]
         }
     };
@@ -1446,7 +1448,10 @@ fn batched_attention_contract(
     } else {
         None
     };
-    let scale_bits = if matches!(kind, crate::kernel_plan::BatchedAttentionKind::Scores) {
+    let scale_bits = if matches!(
+        kind,
+        crate::abi::kernel_vocabulary::BatchedAttentionKind::Scores
+    ) {
         #[allow(clippy::cast_possible_truncation)] // WGSL scale carrier is f32
         let value = const_f64(args, kind_index - 1, "attention scale")? as f32;
         if !value.is_finite() || value == 0.0 {
@@ -1478,7 +1483,7 @@ fn batched_attention_contract(
     // be one merely because the plan stores a structural placeholder.
     let output_elements = if is_projection
         && step_rows == Some(Dim::Literal(1))
-        && crate::device_program_plans::DECODE_GEMV_SELECTION_ENABLED
+        && crate::abi::kernel_vocabulary::DECODE_GEMV_SELECTION_ENABLED
     {
         output_elements
             .checked_mul(PROJECTION_GEMV_DISPATCH_LANES)
@@ -1505,19 +1510,40 @@ fn batched_attention_contract(
 /// Unknown codes return `MirAbiError`; only Q/K projections can set the rotate-half flag.
 fn batched_attention_kind(
     kind_value: u64,
-) -> Result<(crate::kernel_plan::BatchedAttentionKind, bool), MirAbiError> {
+) -> Result<(crate::abi::kernel_vocabulary::BatchedAttentionKind, bool), MirAbiError> {
     Ok(match kind_value {
-        0 => (crate::kernel_plan::BatchedAttentionKind::ProjectionQ, false),
-        1 => (crate::kernel_plan::BatchedAttentionKind::ProjectionK, false),
-        2 => (crate::kernel_plan::BatchedAttentionKind::ProjectionV, false),
+        0 => (
+            crate::abi::kernel_vocabulary::BatchedAttentionKind::ProjectionQ,
+            false,
+        ),
+        1 => (
+            crate::abi::kernel_vocabulary::BatchedAttentionKind::ProjectionK,
+            false,
+        ),
+        2 => (
+            crate::abi::kernel_vocabulary::BatchedAttentionKind::ProjectionV,
+            false,
+        ),
         // 6/7 are the same Q/K projection contracts with the explicit
         // Qwen/NeoX rotate-half mapping carried as a plan fact.
-        6 => (crate::kernel_plan::BatchedAttentionKind::ProjectionQ, true),
-        7 => (crate::kernel_plan::BatchedAttentionKind::ProjectionK, true),
-        3 => (crate::kernel_plan::BatchedAttentionKind::Scores, false),
-        4 => (crate::kernel_plan::BatchedAttentionKind::Softmax, false),
+        6 => (
+            crate::abi::kernel_vocabulary::BatchedAttentionKind::ProjectionQ,
+            true,
+        ),
+        7 => (
+            crate::abi::kernel_vocabulary::BatchedAttentionKind::ProjectionK,
+            true,
+        ),
+        3 => (
+            crate::abi::kernel_vocabulary::BatchedAttentionKind::Scores,
+            false,
+        ),
+        4 => (
+            crate::abi::kernel_vocabulary::BatchedAttentionKind::Softmax,
+            false,
+        ),
         5 => (
-            crate::kernel_plan::BatchedAttentionKind::ContextSequenceMajor,
+            crate::abi::kernel_vocabulary::BatchedAttentionKind::ContextSequenceMajor,
             false,
         ),
         other => {
@@ -1683,7 +1709,7 @@ fn grouped_matmul_contract(
             "grouped matmul dispatch contract requires non-zero dimensions",
         ));
     }
-    let tile = u64::from(crate::kernel_plan::MATMUL_TILE);
+    let tile = u64::from(crate::abi::kernel_vocabulary::MATMUL_TILE);
     Ok(CollectionOpContract::GroupedMatMul {
         dispatch_x: n.div_ceil(tile),
         dispatch_y: left_dims[0].div_ceil(tile),
