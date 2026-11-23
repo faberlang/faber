@@ -4,7 +4,7 @@ use super::text;
 use super::{
     ABORT_LINE_PREFIX, ConversionTrap, TRAP_LINE_PREFIX, TRAP_TABLE, Trap, TrapKind,
     abort_exit_class, abort_exit_status, exit_class, exit_status, fault_code_kind, io_fault_kind,
-    trap_line,
+    trap_line, trap_line_with_code,
 };
 use crate::fault_codes::FAULT_CODES;
 
@@ -582,7 +582,39 @@ fn every_family_failure_carries_its_declared_identity() {
     for (what, trap, identity) in familied_traps() {
         assert_eq!(trap.fault_identity(), Some(identity), "{what}");
         assert_eq!(trap.fault_code(), None, "{what}");
+        // With the built-in rows withheld, the line stays the plain prefix
+        // form: no bracketed code may appear before the operator registers
+        // the rows.
+        assert_eq!(
+            trap.line(),
+            format!("{}{}", trap.prefix(), trap.text()),
+            "{what}"
+        );
     }
+}
+
+/// A registered fault code rides the stderr line in brackets. The built-in
+/// rows are withheld today, so the form is pinned through the formatter
+/// directly, with registered codes: one code space, the registry's, and the
+/// same `error` word as the plain line. The code is display-only plumbing:
+/// the exit status never carries it.
+#[test]
+fn the_trap_line_carries_a_registered_code_in_brackets() {
+    assert_eq!(
+        trap_line_with_code("ERR001", "not found"),
+        "error[ERR001]: not found",
+    );
+    let text = "textus to numerus conversion failed";
+    assert_eq!(
+        trap_line_with_code("ERR015", text),
+        format!("error[ERR015]: {text}"),
+    );
+    // One definition of the line word: removing the bracketed code from a
+    // coded line yields exactly the plain trap line.
+    assert_eq!(
+        trap_line_with_code("ERR007", text).replacen("[ERR007]", "", 1),
+        trap_line(text),
+    );
 }
 
 /// The `(family, variant)` pairs declared in `runtime/faults.fab`, parsed

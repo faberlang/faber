@@ -23,10 +23,20 @@
 //! (see `abort_exit_class`); every other failure takes its class from
 //! `TRAP_TABLE`. Output written before the failure is kept.
 //!
-//! When per-issue codes land the trap line becomes `error[F####]: <text>`.
-//! The code travels on stderr and never in the exit status: a POSIX exit
-//! status is 8 bits, so a code such as 912 would arrive as 144 and collide
-//! with real statuses and with the `128+N` signal statuses.
+//! For a built-in family failure whose fault code is registered, the
+//! proposed stderr line is `error[ERRnnn]: <text>` ([`trap_line_with_code`],
+//! [`Trap::line`]). That form is what `docs/design/built-in-error-codes.md`
+//! proposes (status: proposed, awaiting the operator's ruling; that ruling
+//! would also retire the separate `F####` space this module once named), and
+//! no route emits it yet: the built-in family rows are withheld from the
+//! registry (a number is fixed once it is published), so every line rendered
+//! today is the plain `error: <text>` form, and a registered
+//! compiler-managed fault carries its code as the first word of its abort
+//! reason instead (`abort: ERR001 ...`, see `abort_exit_class`). Whichever
+//! form a route renders, the code travels on stderr and never in the exit
+//! status: a POSIX exit status is 8 bits, so a code such as 912 would arrive
+//! as 144 and collide with real statuses and with the `128+N` signal
+//! statuses.
 //!
 //! ## The exit class
 //!
@@ -59,6 +69,20 @@ pub const ABORT_LINE_PREFIX: &str = "abort: ";
 #[must_use]
 pub fn trap_line(text: &str) -> String {
     format!("{TRAP_LINE_PREFIX}{text}")
+}
+
+/// The stderr line (without the newline) of a Faber-raised failure whose
+/// registered fault code is known: the [`TRAP_LINE_PREFIX`] word with the
+/// bracketed `ERRnnn` code, then `text` — `error[ERR001]: not found`. The
+/// code comes from the registry ([`Trap::fault_code`], or a diagnostic's
+/// `fault_family`/`fault_variant` record); a failure with no registered code
+/// prints the plain [`trap_line`] instead. This is the contract-side
+/// formatter for the form `docs/design/built-in-error-codes.md` proposes:
+/// no route emits it yet. The code rides stderr only, never the exit status.
+#[must_use]
+pub fn trap_line_with_code(code: &str, text: &str) -> String {
+    let word = TRAP_LINE_PREFIX.trim_end_matches(": ");
+    format!("{word}[{code}]: {text}")
 }
 
 /// The text of each Faber-raised failure.
@@ -683,10 +707,23 @@ impl Trap {
         }
     }
 
-    /// The complete stderr line (without the newline) of the failure.
+    /// The complete stderr line (without the newline) of the failure: the
+    /// contract-side formatter for the line a route prints, not yet consumed
+    /// by any route — the runner and the emitters render [`trap_line`] from
+    /// the failure text. A failure whose fault code is registered carries
+    /// the code on the line (`error[ERRnnn]: <text>`,
+    /// [`trap_line_with_code`]); with the built-in family rows still
+    /// withheld from the registry, the coded branch returns the plain prefix
+    /// form today. Only the `error` failures name a family, so the coded
+    /// form never applies to the fatal aborts (`mori`, a failed `adfirma`):
+    /// they keep their [`ABORT_LINE_PREFIX`] line. The lookup stands so the
+    /// surfaces that adopt this formatter need no rework when the rows land.
     #[must_use]
     pub fn line(&self) -> String {
-        format!("{}{}", self.prefix(), self.text())
+        match self.fault_code() {
+            Some(code) => trap_line_with_code(code, &self.text()),
+            None => format!("{}{}", self.prefix(), self.text()),
+        }
     }
 
     /// The fault identity of the failure: the `(family, variant)` pair as
