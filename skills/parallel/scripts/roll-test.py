@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Focused checks for the rolling driver: dry-run purity, the stop clock and
-the interrupt path.
+"""Focused checks for the rolling driver: dry-run purity, the stop clock, the
+attempt budget and the interrupt path.
 
     python3 skills/parallel/scripts/roll-test.py
 """
@@ -141,6 +141,24 @@ def deadline_lets_a_lane_finish_inside_the_grace() -> None:
         assert "grace expired" not in log, log
 
 
+def failed_unit_uses_its_attempt_budget() -> None:
+    """A non-zero exit returns the unit to pending until --max-attempts is spent."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        briefs = queue(root, 1)
+        launch = "if [ -f ok ]; then exit 0; fi; touch ok; exit 1 # {brief}"
+        status = driver(root, briefs, launch, "--max-attempts", "2",
+                        concurrency=1).run()
+
+        assert status == 0, f"expected the retry to finish, got {status}"
+        unit = state_of(root)["units"]["01-unit1"]
+        assert unit["status"] == "done", unit
+        assert unit["attempts"] == 2, unit
+        log = (root / "roll.log").read_text()
+        assert "exit=1 status=pending" in log, log
+        assert "start slot=1 attempt=2" in log, log
+
+
 def interrupt_leaves_state_for_resume() -> None:
     """SIGTERM leaves running units on disk, and the next start requeues them."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -217,6 +235,7 @@ def main() -> int:
         dry_run_leaves_state_alone,
         deadline_reaps_then_stops_the_lanes,
         deadline_lets_a_lane_finish_inside_the_grace,
+        failed_unit_uses_its_attempt_budget,
         interrupt_leaves_state_for_resume,
     )
     for check in checks:
