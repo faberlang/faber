@@ -5,6 +5,8 @@
 //! exclusions, and ceilings: [`collect_production_files`] supplies reusable [`SourceFile`] snapshots
 //! to [`count_budgets`], [`scan_command_new`], and [`scan_tool_env_reads`]. Callers enforce the results
 //! with [`assert_budgets`] or their own assertions; the companion-module assertion is a separate call.
+//! Workspace-wide checks read each member's `hygiene.toml` policy file through
+//! [`parse_member_hygiene`] and [`check_workspace_budgets`].
 //!
 //! A snapshot must keep its original and scrubbed text character-aligned, with matching line breaks.
 //! Scans are lexical approximations: they do not resolve Rust names, expand macros, or evaluate build
@@ -17,8 +19,9 @@
 //! assertion functions panic on violations. No files are written, processes launched, environment
 //! variables read, or compiler diagnostics emitted here.
 //!
-//! The integration tests in `tests/hygiene.rs` and `tests/env_var_scan.rs` exercise scanner behavior;
-//! consumers such as `crates/radix-hir-c/tests/hygiene.rs` choose their own production budgets.
+//! The integration tests in `tests/hygiene.rs`, `tests/env_var_scan.rs`, and
+//! `tests/workspace_budgets.rs` exercise scanner and policy-file behavior; per-member
+//! `hygiene.toml` files choose their own production budgets.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,7 +31,7 @@ use std::path::{Path, PathBuf};
 /// Zero forbids any measured match; a positive value permits existing occurrences up to that value.
 /// Callers maintain the ratchet by lowering ceilings as occurrences disappear. [`assert_budgets`]
 /// checks one observation only and does not enforce monotonicity across runs.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Budgets {
     /// Maximum number of exact `.unwrap()` substrings in scrubbed source.
     pub unwrap: usize,
@@ -222,27 +225,64 @@ pub fn count_budgets(files: &[SourceFile], subtract_self_expect: bool) -> Counts
 ///
 /// Panics on the first exceeded ceiling, naming the pattern, observed count, and permitted maximum.
 pub fn assert_budgets(counts: Counts, budgets: Budgets) {
-    assert_budget(".unwrap()", counts.unwrap, budgets.unwrap);
-    assert_budget(".expect(", counts.expect, budgets.expect);
-    assert_budget("panic!(", counts.panic, budgets.panic);
-    assert_budget("unreachable!(", counts.unreachable, budgets.unreachable);
-    assert_budget("todo!(", counts.todo, budgets.todo);
-    assert_budget(
+    let violations = budget_violations(counts, budgets);
+    assert!(
+        violations.is_empty(),
+        "{}",
+        violations.first().map_or("", String::as_str)
+    );
+}
+
+/// Report every exceeded ceiling in [`Budgets`] field order, without panicking.
+///
+/// Messages match [`assert_budgets`]: `"{name} budget exceeded: found {observed}, max {budget}."`.
+/// An empty vector means every observation is at or below its inclusive ceiling.
+#[must_use]
+pub fn budget_violations(counts: Counts, budgets: Budgets) -> Vec<String> {
+    let mut violations = Vec::new();
+    check_budget(&mut violations, ".unwrap()", counts.unwrap, budgets.unwrap);
+    check_budget(&mut violations, ".expect(", counts.expect, budgets.expect);
+    check_budget(&mut violations, "panic!(", counts.panic, budgets.panic);
+    check_budget(
+        &mut violations,
+        "unreachable!(",
+        counts.unreachable,
+        budgets.unreachable,
+    );
+    check_budget(&mut violations, "todo!(", counts.todo, budgets.todo);
+    check_budget(
+        &mut violations,
         "unimplemented!(",
         counts.unimplemented,
         budgets.unimplemented,
     );
-    assert_budget("let _ =", counts.let_underscore, budgets.let_underscore);
-    assert_budget(
+    check_budget(
+        &mut violations,
+        "let _ =",
+        counts.let_underscore,
+        budgets.let_underscore,
+    );
+    check_budget(
+        &mut violations,
         "inline #[cfg(test)] mod NAME {",
         counts.inline_test_modules,
         budgets.inline_test_modules,
     );
-    assert_budget(
+    check_budget(
+        &mut violations,
         "#[test] in production files",
         counts.test_attr_in_production,
         budgets.test_attr_in_production,
     );
+    violations
+}
+
+fn check_budget(violations: &mut Vec<String>, name: &str, observed: usize, budget: usize) {
+    if observed > budget {
+        violations.push(format!(
+            "{name} budget exceeded: found {observed}, max {budget}."
+        ));
+    }
 }
 
 /// One textual `Command::new` candidate, not proof that a process is spawned or is a toolchain.
@@ -547,6 +587,21 @@ fn is_tool_env_name(name: &str) -> bool {
 /// Panics at the first existing sibling whose source does not match, reporting both paths and an
 /// example of the required wiring. No compiler diagnostic or source rewrite is produced.
 pub fn assert_companion_tests_use_cfg_path_module_convention(files: &[SourceFile]) {
+    let violations = companion_violations(files);
+    assert!(
+        violations.is_empty(),
+        "{}",
+        violations.first().map_or("", String::as_str)
+    );
+}
+
+/// Report every existing companion test whose source lacks the repository wiring.
+///
+/// Paths and messages match [`assert_companion_tests_use_cfg_path_module_convention`]. An empty
+/// vector means every existing sibling already has the convention.
+#[must_use]
+pub fn companion_violations(files: &[SourceFile]) -> Vec<String> {
+    let mut violations = Vec::new();
     for file in files {
         let Some(companion) = companion_test_path(&file.path) else {
             continue;
@@ -557,14 +612,16 @@ pub fn assert_companion_tests_use_cfg_path_module_convention(files: &[SourceFile
 
         let companion_name = companion.file_name().unwrap_or_default().to_string_lossy();
         let expected = format!("#[cfg(test)]\n#[path = \"{companion_name}\"]\nmod tests;");
-        assert!(
-            is_companion_wired(&file.content, &companion_name),
-            "{} has companion test {}, but is missing the repo convention:\n{}",
-            file.path.display(),
-            companion.display(),
-            expected
-        );
+        if !is_companion_wired(&file.content, &companion_name) {
+            violations.push(format!(
+                "{} has companion test {}, but is missing the repo convention:\n{}",
+                file.path.display(),
+                companion.display(),
+                expected
+            ));
+        }
     }
+    violations
 }
 
 /// Check the first exact companion path/module pair and its contiguous preceding attribute stack.
@@ -606,14 +663,6 @@ fn is_test_support_path(path: &Path) -> bool {
 fn companion_test_path(path: &Path) -> Option<PathBuf> {
     let stem = path.file_stem()?.to_string_lossy();
     Some(path.with_file_name(format!("{stem}_test.rs")))
-}
-
-/// Compare an inclusive ceiling and panic with a uniform pattern/count/maximum report on excess.
-fn assert_budget(name: &str, observed: usize, budget: usize) {
-    assert!(
-        observed <= budget,
-        "{name} budget exceeded: found {observed}, max {budget}."
-    );
 }
 
 /// Count non-overlapping exact spellings; all scanner callers supply a nonempty needle.
@@ -1063,6 +1112,387 @@ pub struct WorkspaceMember {
     pub name: String,
     /// The member's directory (the root manifest's `members` entry, joined to the workspace).
     pub dir: PathBuf,
+}
+
+/// One member's `[harness]` policy: a path component that selects test-harness files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HarnessHygiene {
+    /// Path component identifying harness files; matching files leave the production scope.
+    pub component: String,
+    /// File names the harness scope must include.
+    pub must_cover: Vec<String>,
+    /// Inclusive ceilings for the harness scope, in [`Budgets`] field order.
+    pub budgets: Budgets,
+}
+
+/// One workspace member's `hygiene.toml` policy.
+///
+/// Numeric ceilings use the same units as [`Budgets`]. `harness` is `None` when the member has no
+/// `[harness]` table. [`check_workspace_budgets`] applies this policy to the member's `src` tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberHygiene {
+    /// Discount exact `self.expect(` spellings when counting `.expect(`.
+    pub subtract_self_expect: bool,
+    /// Run [`companion_violations`] over the collected source files.
+    pub companion_convention: bool,
+    /// File paths to omit by component-wise `Path::ends_with` matching.
+    pub exclude_path_suffixes: Vec<String>,
+    /// File names the production scope must include.
+    pub must_cover: Vec<String>,
+    /// Inclusive production ceilings.
+    pub budgets: Budgets,
+    /// Optional harness scope, split from production by [`HarnessHygiene::component`].
+    pub harness: Option<HarnessHygiene>,
+}
+
+const MEMBER_HYGIENE_KEYS: [&str; 24] = [
+    "subtract_self_expect",
+    "companion_convention",
+    "exclude_path_suffixes",
+    "must_cover",
+    "budgets.unwrap",
+    "budgets.expect",
+    "budgets.panic",
+    "budgets.unreachable",
+    "budgets.todo",
+    "budgets.unimplemented",
+    "budgets.let_underscore",
+    "budgets.inline_test_modules",
+    "budgets.test_attr_in_production",
+    "harness.component",
+    "harness.must_cover",
+    "harness.budgets.unwrap",
+    "harness.budgets.expect",
+    "harness.budgets.panic",
+    "harness.budgets.unreachable",
+    "harness.budgets.todo",
+    "harness.budgets.unimplemented",
+    "harness.budgets.let_underscore",
+    "harness.budgets.inline_test_modules",
+    "harness.budgets.test_attr_in_production",
+];
+
+const BUDGET_KEYS: [&str; 9] = [
+    "unwrap",
+    "expect",
+    "panic",
+    "unreachable",
+    "todo",
+    "unimplemented",
+    "let_underscore",
+    "inline_test_modules",
+    "test_attr_in_production",
+];
+
+/// Parse one member's `hygiene.toml` text.
+///
+/// The parser is deliberately strict and hand-written: unknown, duplicate, missing, or mistyped keys
+/// are errors, as are unknown tables. Keys are the schema's dot-separated spellings (for example
+/// `budgets.unwrap` and `harness.budgets.expect`). `#` comments and blank lines are ignored; arrays
+/// may span lines. No TOML dependency is used.
+///
+/// # Errors
+///
+/// Returns a message naming the offending table or key when the text does not match the schema.
+pub fn parse_member_hygiene(text: &str) -> Result<MemberHygiene, String> {
+    let mut entries: Vec<(String, String)> = Vec::new();
+    let mut section = "";
+    let mut lines = text.lines();
+    while let Some(raw) = lines.next() {
+        let line = strip_toml_comment(raw).trim().to_owned();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            let header = line
+                .strip_prefix('[')
+                .and_then(|rest| rest.strip_suffix(']'))
+                .map(str::trim)
+                .ok_or_else(|| format!("malformed table header {line}"))?;
+            match header {
+                "budgets" => section = "budgets",
+                "harness" => section = "harness",
+                "harness.budgets" => section = "harness.budgets",
+                _ => return Err(format!("unknown table [{header}]")),
+            }
+            continue;
+        }
+        let (key, value) = line
+            .split_once('=')
+            .ok_or_else(|| format!("malformed line {line}"))?;
+        let key = key.trim();
+        let mut value = value.trim().to_owned();
+        if value.starts_with('[') {
+            while !value.contains(']') {
+                let next = lines
+                    .next()
+                    .ok_or_else(|| format!("{key}: unterminated array"))?;
+                value.push(' ');
+                value.push_str(strip_toml_comment(next).trim());
+            }
+        }
+        let full = if section.is_empty() {
+            key.to_owned()
+        } else {
+            format!("{section}.{key}")
+        };
+        if entries.iter().any(|(name, _)| name == &full) {
+            return Err(format!("duplicate key {full}"));
+        }
+        entries.push((full, value));
+    }
+
+    for (key, _) in &entries {
+        if !MEMBER_HYGIENE_KEYS.contains(&key.as_str()) {
+            return Err(format!("unknown key {key}"));
+        }
+    }
+
+    let subtract_self_expect = parse_hygiene_bool(&entries, "subtract_self_expect")?;
+    let companion_convention = parse_hygiene_bool(&entries, "companion_convention")?;
+    let exclude_path_suffixes = parse_hygiene_string_array(&entries, "exclude_path_suffixes")?;
+    let must_cover = optional_hygiene_string_array(&entries, "must_cover")?;
+    let budgets = parse_hygiene_budgets(&entries, "budgets.")?;
+
+    let has_harness = entries.iter().any(|(key, _)| key.starts_with("harness."));
+    let harness = if has_harness {
+        let component = parse_hygiene_string(&entries, "harness.component")?;
+        let must_cover = optional_hygiene_string_array(&entries, "harness.must_cover")?;
+        let budgets = parse_hygiene_budgets(&entries, "harness.budgets.")?;
+        Some(HarnessHygiene {
+            component,
+            must_cover,
+            budgets,
+        })
+    } else {
+        None
+    };
+
+    Ok(MemberHygiene {
+        subtract_self_expect,
+        companion_convention,
+        exclude_path_suffixes,
+        must_cover,
+        budgets,
+        harness,
+    })
+}
+
+/// Read and parse `<dir>/hygiene.toml`.
+///
+/// # Errors
+///
+/// Returns a message naming the file when it cannot be read, or the parser's key error.
+pub fn read_member_hygiene(dir: &Path) -> Result<MemberHygiene, String> {
+    let path = dir.join("hygiene.toml");
+    let text =
+        fs::read_to_string(&path).map_err(|err| format!("read {}: {err}", path.display()))?;
+    parse_member_hygiene(&text).map_err(|err| format!("parse {}: {err}", path.display()))
+}
+
+/// Check every workspace member's `hygiene.toml` policy against its `src` tree.
+///
+/// Reports every violation rather than stopping at the first. A missing or unparsable policy, an
+/// empty production scan, an empty harness scope, a missing `must_cover` file name, and every
+/// exceeded budget are violations. Messages are prefixed with the member name, or
+/// `"<member name> (harness): "` for the harness scope. When `companion_convention` is true, the
+/// companion check runs over the files collected before the harness split.
+///
+/// The empty-production scan is a tightening: a member whose `src` tree yields no files fails
+/// instead of passing vacuously. Exclusions and `subtract_self_expect` come from the policy file.
+#[must_use]
+pub fn check_workspace_budgets(workspace: &Path) -> Vec<String> {
+    let members = match workspace_members(workspace) {
+        Ok(members) => members,
+        Err(err) => return vec![err],
+    };
+    let mut violations = Vec::new();
+    for member in &members {
+        let hygiene = match read_member_hygiene(&member.dir) {
+            Ok(hygiene) => hygiene,
+            Err(err) => {
+                violations.push(format!("{}: {err}", member.name));
+                continue;
+            }
+        };
+        let config = ScanConfig {
+            source_roots: vec![member.dir.join("src")],
+            exclude_path_suffixes: hygiene.exclude_path_suffixes.clone(),
+            subtract_self_expect: hygiene.subtract_self_expect,
+            check_companion_convention: hygiene.companion_convention,
+        };
+        let files = collect_production_files(&config);
+        if hygiene.companion_convention {
+            for violation in companion_violations(&files) {
+                violations.push(format!("{}: {violation}", member.name));
+            }
+        }
+
+        let (harness_files, production) = match &hygiene.harness {
+            Some(harness) => files.into_iter().partition(|file| {
+                file.path
+                    .components()
+                    .any(|component| component.as_os_str() == harness.component.as_str())
+            }),
+            None => (Vec::new(), files),
+        };
+        check_member_scope(
+            &mut violations,
+            &member.name,
+            None,
+            &production,
+            hygiene.budgets,
+            &hygiene.must_cover,
+            hygiene.subtract_self_expect,
+        );
+        if let Some(harness) = &hygiene.harness {
+            check_member_scope(
+                &mut violations,
+                &member.name,
+                Some("harness"),
+                &harness_files,
+                harness.budgets,
+                &harness.must_cover,
+                hygiene.subtract_self_expect,
+            );
+        }
+    }
+    violations
+}
+
+fn check_member_scope(
+    violations: &mut Vec<String>,
+    member: &str,
+    scope: Option<&str>,
+    files: &[SourceFile],
+    budgets: Budgets,
+    must_cover: &[String],
+    subtract_self_expect: bool,
+) {
+    let prefix = match scope {
+        Some(scope) => format!("{member} ({scope}): "),
+        None => format!("{member}: "),
+    };
+    if files.is_empty() {
+        let name = scope.unwrap_or("production");
+        violations.push(format!("{prefix}{name} scan is empty"));
+        return;
+    }
+    for name in must_cover {
+        if !files.iter().any(|file| file.path.ends_with(name)) {
+            violations.push(format!("{prefix}must_cover missing {name}"));
+        }
+    }
+    let counts = count_budgets(files, subtract_self_expect);
+    for violation in budget_violations(counts, budgets) {
+        violations.push(format!("{prefix}{violation}"));
+    }
+}
+
+fn strip_toml_comment(line: &str) -> &str {
+    let mut in_string = false;
+    let mut escaped = false;
+    for (index, ch) in line.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+        } else if ch == '"' {
+            in_string = true;
+        } else if ch == '#' {
+            return &line[..index];
+        }
+    }
+    line
+}
+
+fn parse_hygiene_entry<'a>(entries: &'a [(String, String)], key: &str) -> Result<&'a str, String> {
+    entries
+        .iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.as_str())
+        .ok_or_else(|| format!("missing key {key}"))
+}
+
+fn parse_hygiene_bool(entries: &[(String, String)], key: &str) -> Result<bool, String> {
+    match parse_hygiene_entry(entries, key)? {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err(format!("{key}: expected boolean")),
+    }
+}
+
+fn parse_hygiene_usize(entries: &[(String, String)], key: &str) -> Result<usize, String> {
+    parse_hygiene_entry(entries, key)?
+        .parse()
+        .map_err(|_| format!("{key}: expected integer"))
+}
+
+fn parse_hygiene_string(entries: &[(String, String)], key: &str) -> Result<String, String> {
+    let value = parse_hygiene_entry(entries, key)?;
+    value
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{key}: expected string"))
+}
+
+fn parse_hygiene_string_array(
+    entries: &[(String, String)],
+    key: &str,
+) -> Result<Vec<String>, String> {
+    let value = parse_hygiene_entry(entries, key)?;
+    let inner = value
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .ok_or_else(|| format!("{key}: expected string array"))?;
+    let mut items = Vec::new();
+    let mut parts = inner.split('"');
+    while let Some(prefix) = parts.next() {
+        if prefix.trim().trim_matches(',').is_empty() {
+            if let Some(item) = parts.next() {
+                items.push(item.to_owned());
+            } else {
+                break;
+            }
+        } else {
+            return Err(format!("{key}: expected string array"));
+        }
+    }
+    Ok(items)
+}
+
+fn optional_hygiene_string_array(
+    entries: &[(String, String)],
+    key: &str,
+) -> Result<Vec<String>, String> {
+    if entries.iter().any(|(name, _)| name == key) {
+        parse_hygiene_string_array(entries, key)
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+fn parse_hygiene_budgets(entries: &[(String, String)], prefix: &str) -> Result<Budgets, String> {
+    let mut values = [0usize; 9];
+    for (value, key) in values.iter_mut().zip(BUDGET_KEYS) {
+        *value = parse_hygiene_usize(entries, &format!("{prefix}{key}"))?;
+    }
+    Ok(Budgets {
+        unwrap: values[0],
+        expect: values[1],
+        panic: values[2],
+        unreachable: values[3],
+        todo: values[4],
+        unimplemented: values[5],
+        let_underscore: values[6],
+        inline_test_modules: values[7],
+        test_attr_in_production: values[8],
+    })
 }
 
 /// The members of the Cargo workspace rooted at `workspace`, read from the manifests themselves.

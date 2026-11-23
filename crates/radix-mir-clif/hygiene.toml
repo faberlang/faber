@@ -1,0 +1,19 @@
+subtract_self_expect = false
+companion_convention = false
+exclude_path_suffixes = []
+
+[budgets]
+unwrap = 0
+# WHY: minted at #970 baseline; ratchet down only.
+expect = 90
+panic = 0
+# WHY: minted at #970 baseline; ratchet down only.
+unreachable = 1
+todo = 0
+unimplemented = 0
+# WHY: minted at #970 baseline; ratchet down only.
+let_underscore = 3
+# WHY: minted at #970 baseline; ratchet down only.
+inline_test_modules = 3
+# WHY: minted at #970 baseline; ratchet down only.
+test_attr_in_production = 3

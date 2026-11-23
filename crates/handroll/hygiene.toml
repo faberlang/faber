@@ -1,0 +1,24 @@
+subtract_self_expect = false
+companion_convention = true
+exclude_path_suffixes = [
+]
+
+[budgets]
+    # WHY: minted at D-03 baseline; frozen, not audited here.
+unwrap = 0
+    # WHY: minted at D-03 baseline; frozen, not audited here.
+expect = 0
+    # WHY: minted at D-03 baseline; frozen, not audited here.
+panic = 0
+    # WHY: minted at D-03 baseline; frozen, not audited here.
+unreachable = 0
+todo = 0
+unimplemented = 0
+    # WHY: minted at D-03 baseline; frozen, not audited here.
+let_underscore = 0
+    # WHY: D03-HANDROLL extracts both inline test modules (entropy, sha256);
+    # minted at observed, lowered to 0 by this unit.
+inline_test_modules = 0
+    # WHY: U5a extracts lib.rs `manifest_is_std_only` into the lib_test.rs
+    # companion (D-03 convention), closing the D03-HANDROLL residual: 0.
+test_attr_in_production = 0

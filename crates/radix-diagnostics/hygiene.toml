@@ -1,0 +1,23 @@
+subtract_self_expect = false
+companion_convention = false
+exclude_path_suffixes = [
+]
+
+[budgets]
+    # WHY: minted at D-03 baseline; frozen, not audited here.
+unwrap = 0
+    # WHY: minted at D-03 baseline; frozen, not audited here.
+expect = 0
+    # WHY: minted at D-03 baseline; frozen, not audited here.
+panic = 0
+    # WHY: minted at D-03 baseline; frozen, not audited here.
+unreachable = 0
+todo = 0
+unimplemented = 0
+    # WHY: minted at D-03 baseline; frozen, not audited here.
+let_underscore = 0
+    # D03-DIAGNOSTICS extracts lib.rs's `smoke_tests` inline module to
+    # lib_test.rs; zero inline modules remain in this crate.
+inline_test_modules = 0
+    # No production #[test] remains after the extraction.
+test_attr_in_production = 0
