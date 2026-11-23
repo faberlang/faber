@@ -166,6 +166,9 @@ pub enum WidthLowerIssue {
     /// A range after a store policy's width has an end that is a name (a size
     /// or a constant); only integer literals and `∞` fold at compile time.
     RangedBoundNotConstant,
+    /// A range end names an ordinary run-time value rather than a size
+    /// witness; the value needs a `let size N ← n` declaration to name it.
+    RangedBoundValueName,
     /// A range follows a bare width marker (`u8<0‥8>`): the policy word is
     /// mandatory, so the edge behaviour is always visible.
     RangedPolicyWordRequired,
@@ -226,6 +229,8 @@ impl WidthLowerIssue {
     pub const UNSUPPORTED_TRAPPING_WORD_WIDTH: &str = "unsupported_trapping_word_width";
     /// Diagnostic key for a nonliteral ranged-integer endpoint.
     pub const RANGED_BOUND_NOT_CONSTANT: &str = "ranged_policy_bound_not_constant";
+    /// Diagnostic key for a value binding used as a ranged-integer endpoint.
+    pub const RANGED_BOUND_VALUE_NAME: &str = "ranged_policy_bound_value_name";
     /// Diagnostic key for a value range written without its policy word.
     pub const RANGED_POLICY_WORD_REQUIRED: &str = "ranged_policy_word_required";
     /// Diagnostic key for a ranged-policy argument shape other than width then range.
@@ -277,6 +282,7 @@ impl WidthLowerIssue {
             Self::TrappingWordShape => Self::TRAPPING_WORD_WIDTH_SHAPE,
             Self::TrappingWordUnsupported => Self::UNSUPPORTED_TRAPPING_WORD_WIDTH,
             Self::RangedBoundNotConstant => Self::RANGED_BOUND_NOT_CONSTANT,
+            Self::RangedBoundValueName => Self::RANGED_BOUND_VALUE_NAME,
             Self::RangedPolicyWordRequired => Self::RANGED_POLICY_WORD_REQUIRED,
             Self::RangedArity => Self::RANGED_ARITY,
             Self::RangedEmpty => Self::RANGED_EMPTY,
@@ -1786,9 +1792,24 @@ fn same_family_widths(
 /// Panics if a visited type ID is outside `types`. Alias chains must terminate.
 #[must_use]
 pub fn is_numeric_assignable(types: &TypeTable, from: TypeId, to: TypeId) -> bool {
+    // A witness destination is free only from the same witness: its symbolic
+    // ends are not a static interval, so any other value lands through a store
+    // that applies the range at run time.
+    if let Some((policy, width, lo, hi)) = types.witness_ranged_parts(to) {
+        return types.witness_ranged_parts(from).is_some_and(
+            |(from_policy, from_width, from_lo, from_hi)| {
+                from_policy == policy
+                    && from_width == width
+                    && types.index_equals(lo, from_lo)
+                    && types.index_equals(hi, from_hi)
+            },
+        );
+    }
     // A ranged destination takes a value without a check only from a ranged
     // cell of the same policy and width whose range it contains; every other
-    // value lands through a store that applies the range.
+    // value lands through a store that applies the range. A witness source is
+    // not a static range, so it falls through to the width rule below and is
+    // free into a plain slot whose width covers it.
     if let Some((policy, width, lo, hi)) = types.ranged_int_parts(to) {
         return types.ranged_int_parts(from).is_some_and(
             |(from_policy, from_width, from_lo, from_hi)| {

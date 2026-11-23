@@ -686,6 +686,11 @@ impl<'a> ClifCapability<'a> {
             {
                 None
             }
+            // A witness-ended range needs a run-time range check the host backend does not
+            // generate yet; decline by name rather than carrying the bare width.
+            Type::WitnessRangedInt { .. } => Some(Gap::not_yet(
+                "witness-ended ranged integer store".to_owned(),
+            )),
             Type::RangedInt { width, lo, hi, .. }
                 if width.integer_range().is_some()
                     && i64::try_from(*lo).is_ok()

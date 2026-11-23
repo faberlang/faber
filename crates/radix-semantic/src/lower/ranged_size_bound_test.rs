@@ -114,43 +114,157 @@ fn literal_let_size_witness_ends_lower_to_their_snapshot() {
 }
 
 #[test]
-fn value_name_and_runtime_witness_ends_stay_refused() {
+fn runtime_size_witness_ends_lower_to_a_witness_range() {
+    let fixture = analyze_en(
+        "main {\n    let int n ← 8\n    let size N ← n\n    let trapping<i32, 0 ‥ N> x ← 1\n    print x\n}\n",
+    );
+    assert!(
+        fixture.is_ok(),
+        "a run-time size witness may end a range: {:?}",
+        fixture.diagnostics
+    );
+    let witness = entry_local_tys(&fixture)
+        .into_iter()
+        .find_map(|ty| fixture.result.types.witness_ranged_parts(ty))
+        .expect("a witness-ended ranged cell");
+    assert_eq!(witness.0, IntPolicy::Trapping);
+    assert_eq!(witness.1, NumericWidth::I32);
+}
+
+#[test]
+fn value_name_end_is_refused_by_name_with_the_size_witness_fix() {
     for source in [
         "fn bound(int n) → void {\n    let saturating<u32, 0 ‥ n> x ← 1\n    print x\n}\n\nmain {\n    bound(8)\n}\n",
-        "main {\n    let int n ← 8\n    let size N ← n\n    let trapping<i32, 0 ‥ N> x ← 1\n    print x\n}\n",
+        "fn bound(int n) → void {\n    let trapping<i32, 0 ‥ n - 1> x ← 1\n    print x\n}\n\nmain {\n    bound(8)\n}\n",
     ] {
         let fixture = analyze_en(source);
         assert!(
             fixture
                 .diagnostics
                 .iter()
-                .any(|diag| diag.issue() == Some("ranged_policy_bound_not_constant")),
-            "a non-literal end must stay refused: {:?}",
+                .any(|diag| diag.issue() == Some("ranged_policy_bound_value_name")),
+            "an ordinary value end has its own issue: {:?}",
             fixture.diagnostics
+        );
+    }
+    let diagnostic = radix_diagnostics::Diagnostic::error("SEM008")
+        .with_code("SEM008")
+        .with_arg("issue", "ranged_policy_bound_value_name");
+    for locale in ["en", "la", "th-TH", "hi", "vi", "ar", "zh-Hant", "zh-Hans"] {
+        let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path(locale))
+            .expect("installed locale pack");
+        let rendered = pack
+            .render_diagnostic_text(&diagnostic)
+            .expect("diagnostic template")
+            .expect("SEM008 row");
+        let help = rendered.help.expect("help text");
+        assert!(
+            help.contains("let size N ← n"),
+            "locale {locale} should name the size witness form: {help}"
         );
     }
 }
 
 #[test]
-fn module_static_size_shadowed_by_a_local_or_generic_stays_refused() {
-    for source in [
-        // An ordinary parameter shadows the module static.
-        "const size ROWS = 8\n\nfn bound(int ROWS) → void {\n    let trapping<i32, 0 ‥ ROWS> x ← 1\n    print x\n}\n\nmain {\n    bound(3)\n}\n",
-        // A run-time size witness shadows it.
-        "const size ROWS = 8\n\nmain {\n    let int n ← 3\n    let size ROWS ← n\n    let trapping<i32, 0 ‥ ROWS> x ← 1\n    print x\n}\n",
-        // A generic size parameter shadows it.
-        "const size ROWS = 8\n\nfn bound<size ROWS>(trapping<i32, 0 ‥ ROWS> row) → void {\n    print row\n}\n\nmain {\n    bound(3)\n}\n",
-    ] {
-        let fixture = analyze_en(source);
-        assert!(
-            fixture
-                .diagnostics
-                .iter()
-                .any(|diag| diag.issue() == Some("ranged_policy_bound_not_constant")),
-            "a shadowing binding must not resolve to the module static: {:?}",
-            fixture.diagnostics
-        );
+fn other_nonconstant_ends_keep_the_not_constant_issue() {
+    // A call expression is not a value-name end, and stays refused. The range
+    // grammar does not admit a call here, so the refusal is a parse/lowering
+    // issue rather than the new did-you-mean.
+    let call = analyze_en(
+        "fn bound(list<int> xs) → void {\n    let trapping<i32, 0 ‥ xs.len()> x ← 1\n    print x\n}\n\nmain {\n    bound([1])\n}\n",
+    );
+    assert!(
+        call.is_err(),
+        "a call is not a range end: {:?}",
+        call.diagnostics
+    );
+    assert!(
+        !call
+            .diagnostics
+            .iter()
+            .any(|diag| diag.issue() == Some("ranged_policy_bound_value_name")),
+        "a call is not an ordinary value name: {:?}",
+        call.diagnostics
+    );
+
+    // A size name that is out of scope is not a declared witness here.
+    let out_of_scope = analyze_en(
+        "fn pick<size A>() → trapping<i32, 0 ‥ B> {\n    let trapping<i32, 0 ‥ A> x ← 1\n    print x\n    return 0\n}\n\nmain {\n    print 0\n}\n",
+    );
+    assert!(
+        out_of_scope
+            .diagnostics
+            .iter()
+            .any(|diag| diag.issue() == Some("ranged_policy_bound_not_constant")),
+        "an out-of-scope size keeps the not-constant issue: {:?}",
+        out_of_scope.diagnostics
+    );
+    assert!(
+        !out_of_scope
+            .diagnostics
+            .iter()
+            .any(|diag| diag.issue() == Some("ranged_policy_bound_value_name")),
+        "an out-of-scope size is not an ordinary value name: {:?}",
+        out_of_scope.diagnostics
+    );
+}
+
+#[test]
+fn size_parameter_ends_check_in_every_policy() {
+    let fixture = analyze_en(
+        "fn keep_trapping<size A>(trapping<i32, 0 ‥ A> row, tensor<f32, [A, 16]> table) → f32 {\n    return table[[row, 1]]\n}\n\nfn keep_wrapping<size B>(wrapping<u32, 0 ‥ B> row, tensor<f32, [B, 16]> table) → f32 {\n    return 0.0\n}\n\nfn keep_saturating<size C>(saturating<u32, 1 … C - 1> row, tensor<f32, [C, 16]> table) → f32 {\n    return 0.0\n}\n\nmain {\n    print 0\n}\n",
+    );
+    assert!(
+        fixture.is_ok(),
+        "size parameters may end a range in every policy: {:?}",
+        fixture.diagnostics
+    );
+    let hir = fixture.result.hir.as_ref().expect("hir");
+    let mut found = Vec::new();
+    for item in &hir.items {
+        if let radix_hir::HirItemKind::Function(function) = &item.kind {
+            if let Some((policy, width, _, _)) = function
+                .params
+                .first()
+                .and_then(|param| fixture.result.types.witness_ranged_parts(param.ty))
+            {
+                found.push((function.name, policy, width));
+            }
+        }
     }
+    assert_eq!(found.len(), 3, "three witness-ended fetch signatures");
+    let policies: Vec<_> = found
+        .iter()
+        .map(|(_, policy, width)| (*policy, *width))
+        .collect();
+    assert!(policies.contains(&(IntPolicy::Trapping, NumericWidth::I32)));
+    assert!(policies.contains(&(IntPolicy::Wrapping, NumericWidth::U32)));
+    assert!(policies.contains(&(IntPolicy::Saturating, NumericWidth::U32)));
+}
+
+#[test]
+fn module_static_size_shadowed_by_a_value_or_a_witness() {
+    // An ordinary parameter shadows the module static and is a value name.
+    let value = analyze_en(
+        "const size ROWS = 8\n\nfn bound(int ROWS) → void {\n    let trapping<i32, 0 ‥ ROWS> x ← 1\n    print x\n}\n\nmain {\n    bound(3)\n}\n",
+    );
+    assert!(
+        value
+            .diagnostics
+            .iter()
+            .any(|diag| diag.issue() == Some("ranged_policy_bound_value_name")),
+        "an ordinary parameter is a value name, not the module static: {:?}",
+        value.diagnostics
+    );
+    // A run-time size witness shadows it as a witness.
+    let witness = analyze_en(
+        "const size ROWS = 8\n\nmain {\n    let int n ← 3\n    let size ROWS ← n\n    let trapping<i32, 0 ‥ ROWS> x ← 1\n    print x\n}\n",
+    );
+    assert!(
+        witness.is_ok(),
+        "a run-time witness shadows the module static: {:?}",
+        witness.diagnostics
+    );
 }
 
 #[test]
@@ -207,16 +321,16 @@ fn alias_body_size_ends_resolve_against_module_static_sizes() {
 }
 
 #[test]
-fn alias_size_parameter_shadowing_a_module_static_stays_refused() {
+fn alias_size_parameter_resolves_to_its_witness() {
     let fixture = analyze_en(
-        "const size ROWS = 8\n\ntype Row<size ROWS> = trapping<i32, 0 ‥ ROWS>\n\nmain {\n    let Row<4> x ← 3\n    print x\n}\n",
+        "const size ROWS = 8\n\ntype Row<size N> = trapping<i32, 0 ‥ N>\n\nfn keep<size A>(Row<A> row) → Row<A> {\n    return row\n}\n\nmain {\n    print 0\n}\n",
     );
     assert!(
-        fixture
+        !fixture
             .diagnostics
             .iter()
             .any(|diag| diag.issue() == Some("ranged_policy_bound_not_constant")),
-        "a generic size parameter must not resolve to the module static: {:?}",
+        "a generic size parameter is a witness, not the module static: {:?}",
         fixture.diagnostics
     );
 }

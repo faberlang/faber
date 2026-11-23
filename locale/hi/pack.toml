@@ -1285,6 +1285,14 @@ help = "पहले नीति शब्द लिखें, जैसे sat
 message = "रेंज का सिरा पूर्णांक लिटरल, ∞, या स्थिर size होना चाहिए"
 help = "पूर्णांक, अनंत चिह्न (-∞ केवल निचले सिरे पर), या स्थिर size जैसे const size N = 8 लिखें; रनटाइम मान अभी रेंज का सिरा नहीं बन सकता"
 
+[diagnostics.SEM008.issues.ranged_policy_bound_value_name]
+message = "रेंज का सिरा साधारण मान का नाम नहीं ले सकता"
+help = "मान के लिए आकार-साक्षी घोषित करें, जैसे `let size N ← n`, और रेंज का सिरा N रखें"
+
+[diagnostics.SEM008.issues.ranged_witness_store_not_built]
+message = "आकार-साक्षी पर समाप्त रेंज का स्टोर लोअरिंग अभी नहीं है"
+help = "जब तक साक्षी-अंत वाली स्टोर लोअरिंग न हो, शाब्दिक सिरों या स्थैतिक आकार वाली रेंज उपयोग करें"
+
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "रेंज वाली स्टोर नीति चौड़ाई और फिर एक रेंज लेती है"
 help = "policy<W, lo ‥ hi> लिखें, जैसे saturating<u32, 0 ‥ 8>"

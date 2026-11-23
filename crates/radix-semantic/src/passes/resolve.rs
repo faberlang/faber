@@ -4651,6 +4651,33 @@ fn lower_named_type(
         }
     };
 
+    // A lexical or resolved `magnitudo` parameter names a symbolic end. Intern
+    // its term before the ranged lowering call so the callback never needs the
+    // mutable type table; a literal snapshot still wins in `size_value`.
+    let mut size_indices = Vec::new();
+    if let [_, GenericArgExpr::Range(range)] = params {
+        for bound in [&range.lo, &range.hi] {
+            let name = match bound {
+                radix_syntax::RangeBoundExpr::Name { name, .. }
+                | radix_syntax::RangeBoundExpr::Affine { name, .. } => name,
+                _ => continue,
+            };
+            let is_index_param = resolver
+                .lookup(name.name)
+                .and_then(|def_id| resolver.get_symbol(def_id))
+                .is_some_and(|entry| entry.kind == SymbolKind::IndexParam);
+            if is_index_param {
+                size_indices.push((name.name, types.intern_index(IndexExpr::Param(name.name))));
+            }
+        }
+    }
+    let mut size_index = |ident: &radix_syntax::Ident| {
+        size_indices
+            .iter()
+            .find(|(name, _)| *name == ident.name)
+            .map(|(_, index)| *index)
+    };
+
     if name_str == "saturatus" {
         let mut ranged_issue = None;
         if let Some(ty) = crate::numeric_width::lower_ranged_word_with_sizes(
@@ -4659,7 +4686,7 @@ fn lower_named_type(
             interner,
             types,
             &mut |ident| static_size(ident.name),
-            &mut |_| None,
+            &mut size_index,
             &mut |issue| {
                 ranged_issue.get_or_insert(issue);
             },
@@ -4697,7 +4724,7 @@ fn lower_named_type(
             interner,
             types,
             &mut |ident| static_size(ident.name),
-            &mut |_| None,
+            &mut size_index,
             &mut |issue| {
                 ranged_issue.get_or_insert(issue);
             },
@@ -4735,7 +4762,7 @@ fn lower_named_type(
             interner,
             types,
             &mut |ident| static_size(ident.name),
-            &mut |_| None,
+            &mut size_index,
             &mut |issue| {
                 ranged_issue.get_or_insert(issue);
             },

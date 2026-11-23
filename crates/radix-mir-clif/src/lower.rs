@@ -350,6 +350,11 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
         ) => Ok(Rep::Opt),
         Type::Primitive(Primitive::Instans) | Type::SizedInstans(_) => Ok(Rep::Ins),
         Type::Primitive(Primitive::Vacuum | Primitive::Numquam) => Ok(Rep::Unit),
+        // A witness-ended range has no host carrier yet: its ends are run-time
+        // values, so the bare width would erase the range.
+        Type::WitnessRangedInt { .. } => {
+            Err(Decline::not_yet("witness-ended ranged integer store"))
+        }
         Type::RangedInt { width, lo, hi, .. }
             if width.integer_range().is_some()
                 && i64::try_from(*lo).is_ok()

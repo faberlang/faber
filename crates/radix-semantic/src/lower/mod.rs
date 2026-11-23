@@ -253,6 +253,11 @@ pub struct Lowerer<'a> {
     /// `local_scopes`. A name resolves here only while no outer local shadows it.
     local_static_sizes: Vec<FxHashMap<Symbol, u64>>,
 
+    /// Declared `let size`/`const size` bindings by definition identity. These
+    /// are the runtime witnesses a ranged-policy end may name; an ordinary value
+    /// binding is not a size term even when it is otherwise extent-admissible.
+    size_witness_locals: FxHashSet<radix_hir::DefId>,
+
     /// Figura recursion inside a tuple/width extent position. Bare value
     /// names are refused only at this depth; a root-position name keeps the
     /// whole-shape list reading.
@@ -401,6 +406,7 @@ impl<'a> Lowerer<'a> {
             current_span: Span::default(),
             local_scopes: Vec::new(),
             local_static_sizes: Vec::new(),
+            size_witness_locals: FxHashSet::default(),
             local_types: FxHashMap::default(),
             destructure_struct_shapes: FxHashMap::default(),
             destructure_callable_returns: FxHashMap::default(),

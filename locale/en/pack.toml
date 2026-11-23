@@ -1953,7 +1953,15 @@ help = "write the policy word first, such as saturating<u32, 0 ‥ 8>, trapping<
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "a range end must be an integer literal, ∞, or a static size"
-help = "use an integer value, an infinity marker (`-∞` only at the low end), or a static size such as `const size N = 8`; a run-time value cannot end a range yet"
+help = "use an integer value, an infinity marker (`-∞` only at the low end), a static size such as `const size N = 8`, or a run-time witness such as `let size N ← n`"
+
+[diagnostics.SEM008.issues.ranged_policy_bound_value_name]
+message = "a range end cannot name an ordinary value"
+help = "declare a size witness for the value, such as `let size N ← n`, and end the range with N"
+
+[diagnostics.SEM008.issues.ranged_witness_store_not_built]
+message = "a range ended by a size witness has no store lowering yet"
+help = "use a range with literal ends or a static size until witness-ended store lowering exists"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "a ranged store policy takes the width and then one range"

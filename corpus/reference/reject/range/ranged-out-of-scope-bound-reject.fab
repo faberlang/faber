@@ -1,0 +1,36 @@
++++ toml
+term = "‥"
+kind = "reject"
+grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "param_list", "parameter", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "return_clause", "expression", "literal", "nota_stmt"]
+category = "arithmetic"
+canonical = false
+summary = "A size name outside the function's size parameters is not a witness and stays non-constant."
+syntax = "fn pick<size A>() → trapping<i32, 0 ‥ B> — rejected"
+related = ["trapping<W, lo ‥ hi>", "let size N ← n"]
+locale = "en"
+no_expected = "rejects"
+diagnostic = "SEM008:ranged_policy_bound_not_constant"
+
+[case.expect]
+check_only = true
+
++++ faber
+# =============================================================================
+# ‥ — an out-of-scope size is not a witness
+# =============================================================================
+# This exemplum intentionally fails to compile.
+#
+# What this teaches:
+#   • A range end may name a size parameter (`<size A>`) or a declared
+#     `let size N ← n` witness. A name that is neither has no symbolic term,
+#     so it stays the non-constant end.
+
+fn pick<size A>() → trapping<i32, 0 ‥ B> {
+    let trapping<i32, 0 ‥ A> x ← 1
+    print x
+    return 0
+}
+
+main {
+    print 0
+}

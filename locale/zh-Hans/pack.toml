@@ -1318,6 +1318,14 @@ help = "先写策略词，例如 saturating<u32, 0 ‥ 8>、trapping<i32, -2 ‥
 message = "范围端点必须是整数字面量、∞ 或静态 size"
 help = "写出整数、无穷符号（-∞ 仅限低端），或静态 size，例如 const size N = 8；运行时值目前不能作为范围端点"
 
+[diagnostics.SEM008.issues.ranged_policy_bound_value_name]
+message = "范围端点不能命名普通值"
+help = "为该值声明大小见证，例如 `let size N ← n`，再以 N 作为范围端点"
+
+[diagnostics.SEM008.issues.ranged_witness_store_not_built]
+message = "以大小见证结尾的范围尚无存储降级"
+help = "在有见证结尾的存储降级之前，请使用字面端点或静态大小的范围"
+
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "带范围的存储策略接受一个宽度，然后是一个范围"
 help = "写成 policy<W, lo ‥ hi>，例如 saturating<u32, 0 ‥ 8>"

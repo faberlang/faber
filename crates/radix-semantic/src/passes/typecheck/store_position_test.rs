@@ -712,3 +712,80 @@ fn container_store_narrowing_shape_mismatch_is_rejected() {
                   redde s\n}\n";
     assert_rejected(source);
 }
+
+// ---------------------------------------------------------------------------
+// Witness-ended ranges: the same witness is free, every other store is checked
+// ---------------------------------------------------------------------------
+
+/// Analyze an English source and collect its implicit stores.
+fn stores_of_en(source: &str) -> Vec<Store> {
+    let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .expect("installed English locale pack"),
+    );
+    let result = test_support::analyze_source_with_config(source, config);
+    assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
+    let hir = result.hir.as_ref().expect("hir");
+    let mut collector = Collector::default();
+    walk_program(&mut collector, hir);
+    collector.stores
+}
+
+fn kinds_en(source: &str) -> Vec<HirStoreKind> {
+    stores_of_en(source)
+        .iter()
+        .map(|store| store.site.kind)
+        .collect()
+}
+
+#[test]
+fn the_same_size_witness_store_is_free() {
+    let source = "fn keep<size A>(trapping<i32, 0 ‥ A> row) → trapping<i32, 0 ‥ A> {\n\
+                  let trapping<i32, 0 ‥ A> same ← row\n\
+                  return same\n}\n\nmain {\n    print 0\n}\n";
+    assert!(
+        kinds_en(source).is_empty(),
+        "the same witness needs no check"
+    );
+}
+
+#[test]
+fn a_different_size_witness_store_is_checked() {
+    let source = "fn move<size A, size B>(trapping<i32, 0 ‥ A> row) → trapping<i32, 0 ‥ B> {\n\
+                  let trapping<i32, 0 ‥ B> other ← row\n\
+                  return other\n}\n\nmain {\n    print 0\n}\n";
+    assert_eq!(kinds_en(source), vec![HirStoreKind::Declaration]);
+}
+
+#[test]
+fn a_plain_value_into_a_size_witness_store_is_checked() {
+    let source = "fn put<size A>(int n) → trapping<i32, 0 ‥ A> {\n\
+                  return n\n}\n\nmain {\n    print 0\n}\n";
+    assert_eq!(kinds_en(source), vec![HirStoreKind::Return]);
+}
+
+#[test]
+fn a_size_witness_into_a_covering_plain_store_is_free() {
+    let source = "fn widen<size A>(trapping<i32, 0 ‥ A> row) → int {\n\
+                  return row\n}\n\nmain {\n    print 0\n}\n";
+    assert!(
+        kinds_en(source).is_empty(),
+        "the plain slot's width covers the witness width"
+    );
+}
+
+#[test]
+fn a_local_size_witness_shadowing_a_size_parameter_is_a_different_witness() {
+    let source = "fn shadow<size A>(trapping<i32, 0 ‥ A> outer, int n) → void {\n\
+                  let size A ← n\n\
+                  let trapping<i32, 0 ‥ A> inner ← 2\n\
+                  let trapping<i32, 0 ‥ A> copy ← outer\n\
+                  print inner\n\
+                  print copy\n}\n\nmain {\n    print 0\n}\n";
+    assert_eq!(
+        kinds_en(source),
+        vec![HirStoreKind::Declaration, HirStoreKind::Declaration],
+        "the local witness shadows the size parameter, so the copy is checked"
+    );
+}

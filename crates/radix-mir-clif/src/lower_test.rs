@@ -6,7 +6,7 @@ use crate::lower::{ProgramInput, lower_program};
 use crate::{StructMeta, emit_program};
 use radix_lexer::{Interner, Span};
 use radix_mir::*;
-use radix_types::{BitsWidth, NumericWidth, Primitive, Type, TypeTable};
+use radix_types::{BitsWidth, IndexExpr, IntPolicy, NumericWidth, Primitive, Type, TypeTable};
 
 fn sample_span() -> Span {
     Span::default()
@@ -5187,4 +5187,18 @@ fn explicit_numeric_tensor_conversions_lower_through_tensor_map() {
             "explicit numeric tensor conversion must lower through TENSOR_MAP"
         );
     }
+}
+
+#[test]
+fn a_witness_ended_range_declines_by_name() {
+    let mut types = TypeTable::new();
+    let zero = types.intern_index(IndexExpr::Literal(0));
+    let n = types.intern_index(IndexExpr::Param(radix_lexer::Symbol(1)));
+    let witness = types.witness_ranged_int(IntPolicy::Trapping, NumericWidth::I32, zero, n);
+    let error = crate::lower::rep_of(&types, MirType::semantic(witness))
+        .expect_err("a witness-ended range has no host carrier yet");
+    assert!(
+        error.shape.contains("witness-ended ranged integer store"),
+        "decline names the construct: {error:?}"
+    );
 }

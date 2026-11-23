@@ -164,6 +164,7 @@ pub fn lower_stmt(lowerer: &mut Lowerer, stmt: &Stmt) -> HirStatement {
             // Declared sizes are already size terms. Unlike ordinary scalar
             // values, they do not need an explicit lift in annotation extents.
             lowerer.figura_extent_admissible_locals.insert(def_id);
+            lowerer.size_witness_locals.insert(def_id);
             let init = lowerer.lower_expr(&decl.init);
             // A size witness is write-once, so a literal initializer fixes the
             // snapshot whether the declaration is `const size` or `let size`.

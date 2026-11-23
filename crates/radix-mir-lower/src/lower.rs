@@ -583,6 +583,7 @@ pub fn lower_analyzed_unit(
     }
     // The layout table is rebuilt after monomorphization's shape finalization so it covers the
     // concrete shapes/type graph the instances carry.
+    reject_witness_ranged_types(&types)?;
     prepare_mir_lowering_interner(&mut interner);
     // Descriptor defaults let CLI records lower without parsed argv. Adapter temps take priority,
     // then parsed fields keyed by record type, then these defaults.
@@ -777,6 +778,28 @@ fn attach_backend_refusals(
         row.refused_backends = refused;
         row.width_refusal = width_refusal;
     }
+}
+
+/// Refuse a witness-ended ranged integer before any body lowers: no MIR backend
+/// applies a run-time range end yet, so emitting the bare width would erase it.
+fn reject_witness_ranged_types(types: &TypeTable) -> Result<(), Vec<MirError>> {
+    let witness = (0..types.type_count()).any(|index| {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "TypeId is u32 by design; type_count is bounded by u32::MAX"
+        )]
+        let ty = radix_types::TypeId(index as u32);
+        matches!(types.get(ty), Type::WitnessRangedInt { .. })
+    });
+    if witness {
+        return Err(vec![MirError {
+            message: "a range ended by a size witness has no store lowering yet".to_owned(),
+            issue: "ranged_witness_store_not_built".to_owned(),
+            span: Span::default(),
+            definition_span: None,
+        }]);
+    }
+    Ok(())
 }
 
 /// Reconstruct an independent arena, reporting corrupt snapshots before any body is lowered.
@@ -3319,3 +3342,7 @@ fn scribe_kind_name(kind: HirScribeKind) -> &'static str {
 #[cfg(test)]
 #[path = "lower/aggregate_test.rs"]
 mod aggregate_tests;
+
+#[cfg(test)]
+#[path = "lower/witness_ranged_gate_test.rs"]
+mod witness_ranged_gate_test;

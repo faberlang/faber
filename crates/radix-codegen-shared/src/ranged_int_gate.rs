@@ -16,6 +16,7 @@ use radix_target::Target;
 use radix_types::{Type, TypeTable};
 
 const ISSUE: &str = "ranged_policy_target_unsupported";
+const WITNESS_ISSUE: &str = "ranged_witness_store_not_built";
 
 /// Find the lowest arena-indexed `RangedInt`, returning only its diagnostic policy and width.
 ///
@@ -45,6 +46,26 @@ fn first_ranged_int(types: &TypeTable) -> Option<(&'static str, &'static str)> {
 /// module's type table names a ranged integer and `target` has no store
 /// lowering for it.
 pub fn reject_ranged_int_type(types: &TypeTable, target: Target) -> Result<(), CodegenError> {
+    // A witness-ended range needs a run-time range check at the store, which no
+    // target lowers yet; refuse it by name before the target policy can admit it
+    // as an ordinary ranged store.
+    if (0..types.type_count()).any(|index| {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "TypeId is u32 by design; type_count is bounded by u32::MAX"
+        )]
+        let ty = radix_types::TypeId(index as u32);
+        matches!(types.get(ty), Type::WitnessRangedInt { .. })
+    }) {
+        return Err(CodegenError::not_yet(
+            "a range ended by a size witness has no store lowering yet",
+            vec![
+                DiagnosticArg::new("issue", WITNESS_ISSUE),
+                DiagnosticArg::new("type", "policy<W, lo ‥ witness>"),
+                DiagnosticArg::new("target", format!("{target:?}")),
+            ],
+        ));
+    }
     if target.lowers_ranged_int() {
         return Ok(());
     }

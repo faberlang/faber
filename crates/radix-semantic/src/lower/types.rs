@@ -1500,6 +1500,69 @@ impl Lowerer<'_> {
         let local_scopes = &self.local_scopes;
         let local_static_sizes = &self.local_static_sizes;
         let type_param_scopes = &self.type_param_scopes;
+        let size_witness_locals = &self.size_witness_locals;
+        // Intern each candidate symbolic end once, keyed by the binding it
+        // resolves to: a lexical `magnitudo` parameter becomes its `Param`
+        // term under its name, and a declared `let size`/`const size` binding
+        // becomes the runtime scalar binding the shape path already uses under
+        // its `DefId`. Keying a local witness by name would give an inner
+        // shadowing witness the outer binding's index. A literal snapshot still
+        // wins in `size_value`.
+        let mut local_size_indices: FxHashMap<radix_hir::DefId, IndexId> = FxHashMap::default();
+        for scope in local_scopes {
+            for (_, def_id) in scope {
+                if size_witness_locals.contains(def_id) {
+                    local_size_indices.entry(*def_id).or_insert_with(|| {
+                        self.types.intern_index(IndexExpr::Runtime(
+                            radix_types::RuntimeExtentId::ScalarBinding(*def_id),
+                        ))
+                    });
+                }
+            }
+        }
+        let mut param_size_indices: FxHashMap<radix_hir::DefId, IndexId> = FxHashMap::default();
+        for layer in type_param_scopes {
+            for (name, (def_id, kind)) in layer {
+                if *kind == GenericParamKind::Magnitudo {
+                    param_size_indices
+                        .entry(*def_id)
+                        .or_insert_with(|| self.types.intern_index(IndexExpr::Param(*name)));
+                }
+            }
+        }
+        let has_value_name_end = match params {
+            [_, GenericArgExpr::Range(range)] => [&range.lo, &range.hi].iter().any(|bound| {
+                let ident = match bound {
+                    RangeBoundExpr::Name { name, .. } | RangeBoundExpr::Affine { name, .. } => name,
+                    _ => return false,
+                };
+                let local = local_scopes
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.get(&ident.name).copied());
+                matches!(local, Some(def_id) if !size_witness_locals.contains(&def_id))
+            }),
+            _ => false,
+        };
+        let size_index = |ident: &Ident| -> Option<IndexId> {
+            let local = local_scopes
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(&ident.name).copied());
+            if let Some(def_id) = local {
+                return size_witness_locals
+                    .contains(&def_id)
+                    .then(|| local_size_indices.get(&def_id).copied())
+                    .flatten();
+            }
+            let (def_id, kind) = type_param_scopes
+                .iter()
+                .rev()
+                .find_map(|layer| layer.get(&ident.name).copied())?;
+            (kind == GenericParamKind::Magnitudo)
+                .then(|| param_size_indices.get(&def_id).copied())
+                .flatten()
+        };
         if let Some(ty) = crate::numeric_width::lower_ranged_word_with_sizes(
             policy,
             params,
@@ -1523,8 +1586,17 @@ impl Lowerer<'_> {
                     None => static_sizes.get(&ident.name).copied(),
                 }
             },
-            &mut |_| None,
+            &mut |ident| size_index(ident),
             &mut |issue| {
+                let issue = if matches!(
+                    issue,
+                    crate::numeric_width::WidthLowerIssue::RangedBoundNotConstant
+                ) && has_value_name_end
+                {
+                    crate::numeric_width::WidthLowerIssue::RangedBoundValueName
+                } else {
+                    issue
+                };
                 ranged_issue.get_or_insert(issue);
             },
         ) {

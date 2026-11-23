@@ -1314,6 +1314,14 @@ help = "先寫策略詞，例如 saturating<u32, 0 ‥ 8>、trapping<i32, -2 ‥
 message = "範圍端點必須是整數字面量、∞ 或靜態 size"
 help = "寫出整數、無限符號（-∞ 僅限低端），或靜態 size，例如 const size N = 8；執行期值目前不能作為範圍端點"
 
+[diagnostics.SEM008.issues.ranged_policy_bound_value_name]
+message = "範圍端點不能命名一般值"
+help = "為該值宣告大小見證，例如 `let size N ← n`，再以 N 作為範圍端點"
+
+[diagnostics.SEM008.issues.ranged_witness_store_not_built]
+message = "以大小見證結尾的範圍尚無儲存降級"
+help = "在有見證結尾的儲存降級之前，請使用字面端點或靜態大小的範圍"
+
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "帶範圍的儲存策略接受一個寬度，然後是一個範圍"
 help = "寫成 policy<W, lo ‥ hi>，例如 saturating<u32, 0 ‥ 8>"

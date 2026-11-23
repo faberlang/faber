@@ -1306,6 +1306,14 @@ help = "viết từ chính sách trước, ví dụ saturating<u32, 0 ‥ 8>, tr
 message = "đầu mút của phạm vi phải là số nguyên literal, ∞, hoặc size tĩnh"
 help = "viết số nguyên, dấu vô cực (-∞ chỉ ở đầu thấp), hoặc size tĩnh như const size N = 8; giá trị lúc chạy chưa thể làm đầu mút phạm vi"
 
+[diagnostics.SEM008.issues.ranged_policy_bound_value_name]
+message = "một đầu của khoảng không thể đặt tên một giá trị thường"
+help = "khai báo một nhân chứng kích thước cho giá trị, như `let size N ← n`, rồi dùng N làm đầu khoảng"
+
+[diagnostics.SEM008.issues.ranged_witness_store_not_built]
+message = "khoảng kết thúc bằng nhân chứng kích thước chưa có hạ tầng lưu trữ"
+help = "dùng khoảng có đầu bằng chữ hoặc kích thước tĩnh cho đến khi có hạ tầng lưu trữ kết thúc bằng nhân chứng"
+
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "chính sách lưu có phạm vi nhận chiều rộng rồi đến một phạm vi"
 help = "viết policy<W, lo ‥ hi>, ví dụ saturating<u32, 0 ‥ 8>"

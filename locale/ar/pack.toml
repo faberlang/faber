@@ -1270,6 +1270,14 @@ help = "اكتب كلمة السياسة أولًا، مثل saturating<u32, 0 �
 message = "يجب أن يكون طرف النطاق عددًا صحيحًا حرفيًا أو ∞ أو size ثابتًا"
 help = "اكتب عددًا صحيحًا، أو علامة اللانهاية (-∞ في الطرف الأدنى فقط)، أو size ثابتًا مثل const size N = 8؛ لا يمكن لقيمة وقت التشغيل أن تكون طرف نطاق بعد"
 
+[diagnostics.SEM008.issues.ranged_policy_bound_value_name]
+message = "لا يمكن لطرف النطاق أن يسمّي قيمة عادية"
+help = "عرّف شاهد حجم للقيمة، مثل `let size N ← n`، ثم استخدم N طرفًا للنطاق"
+
+[diagnostics.SEM008.issues.ranged_witness_store_not_built]
+message = "النطاق المنتهي بشاهد حجم لا يملك تخفيض تخزين بعد"
+help = "استخدم نطاقًا بطرفين حرفيين أو حجم ثابت إلى أن يوجد تخفيض تخزين ينتهي بشاهد"
+
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "تأخذ سياسة التخزين ذات النطاق العرض ثم نطاقًا واحدًا"
 help = "اكتب policy<W, lo ‥ hi>، مثل saturating<u32, 0 ‥ 8>"

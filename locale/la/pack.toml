@@ -1652,7 +1652,15 @@ help = "scribe verbum modi primum, ut saturatus<u32, 0 ‥ 8>, exactus<i32, -2 �
 
 [diagnostics.SEM008.issues.ranged_policy_bound_not_constant]
 message = "finis ambitus numerus integer litteralis, ∞, aut magnitudo stativa esse debet"
-help = "scribe numerum integrum, signum infinitum (-∞ tantum in fine infimo), aut magnitudinem stativam ut const size N = 8; valor temporis cursus finis ambitus esse nondum potest"
+help = "scribe numerum integrum, signum infinitum (-∞ tantum in fine infimo), magnitudinem stativam ut const size N = 8, aut testem temporis cursus ut `let size N ← n`"
+
+[diagnostics.SEM008.issues.ranged_policy_bound_value_name]
+message = "finis ambitus valorem ordinarium nominare non potest"
+help = "declara magnitudinem testem pro valore, ut `let size N ← n`, et finem ambitus N scribe"
+
+[diagnostics.SEM008.issues.ranged_witness_store_not_built]
+message = "ambitus cuius finis magnitudinem testem nominat nullam condendi rationem nondum habet"
+help = "ambitu finium litteralium aut magnitudinis stativae utere, donec ratio condendi fines testes adsit"
 
 [diagnostics.SEM008.issues.ranged_policy_arity]
 message = "modus condendi cum ambitu latitudinem et deinde unum ambitum accipit"

@@ -137,6 +137,10 @@ pub(super) struct IntSlot {
     /// Whether the type is a ranged cell (`policy<W, lo‥hi>`), even if its bounds happen
     /// to equal the carrier's full range. Ranged wrapping cells cannot use word-ring marking.
     pub(super) ranged: bool,
+    /// Inclusive symbolic ends when the range names size witnesses. The `range`
+    /// above stays the width's full range; a witness slot accepts no constant at
+    /// compile time and every store into it is checked against these ends at run time.
+    pub(super) witness: Option<(radix_types::IndexId, radix_types::IndexId)>,
 }
 
 impl IntSlot {
@@ -1102,6 +1106,7 @@ impl TypeChecker<'_> {
         // `store_narrowing_target`, which answers it before this lookup.
         let width_range = shape.width.integer_range()?;
         let ranged_parts = self.types.ranged_int_parts(ty);
+        let witness_parts = self.types.witness_ranged_parts(ty);
         let range = ranged_parts.map_or(width_range, |(_, _, lo, hi)| (lo, hi));
         Some((
             ty,
@@ -1109,7 +1114,8 @@ impl TypeChecker<'_> {
                 family: shape.family,
                 width: shape.width,
                 range,
-                ranged: ranged_parts.is_some(),
+                ranged: ranged_parts.is_some() || witness_parts.is_some(),
+                witness: witness_parts.map(|(_, _, lo, hi)| (lo, hi)),
             },
         ))
     }
@@ -1208,6 +1214,11 @@ impl TypeChecker<'_> {
     ) -> Option<TypeId> {
         let exact = const_int_exact(expr)?;
         let (slot_int_ty, slot) = self.store_int_target(slot_ty)?;
+        // A witness range's ends are run-time values, so no constant proves it
+        // fits here: leave the store to the checked runtime path.
+        if slot.witness.is_some() {
+            return None;
+        }
         let big_literal =
             |e: &HirExpression| matches!(e.kind, HirExpressionKind::Literal(HirLiteral::BigInt(_)));
         let literal_shaped = big_literal(expr)

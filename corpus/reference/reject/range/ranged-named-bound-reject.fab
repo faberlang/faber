@@ -4,12 +4,12 @@ kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "range_argument", "range_glyph", "range_bound", "width_type_sugar", "expression", "literal", "call_expr", "call_suffix", "argument_list", "argument", "nota_stmt"]
 category = "arithmetic"
 canonical = false
-summary = "A value name is not a range end: use an integer literal, ∞, or a module-scope static size."
+summary = "A value name is not a range end: declare a `let size N ← n` witness, or use an integer literal, ∞, or a static size."
 syntax = "saturating<u32, 0 ‥ n> — rejected"
 related = ["saturating<W, lo ‥ hi>", "trapping<W, lo ‥ hi>", "wrapping<W, lo ‥ hi>"]
 locale = "en"
 no_expected = "rejects"
-diagnostic = "SEM008:ranged_policy_bound_not_constant"
+diagnostic = "SEM008:ranged_policy_bound_value_name"
 
 [case.expect]
 check_only = true
@@ -21,15 +21,13 @@ check_only = true
 # This exemplum intentionally fails to compile.
 #
 # What this teaches:
-#   • The checker can only prove that a range fits its width when both ends are
-#     known at check time. A run-time value name as an end parses and is refused
-#     by name; a module-scope `const size N = 8` is the static size form, and its
-#     value resolves to the natural literal the range needs.
+#   • A run-time value name is not a range end. Declare a size witness
+#     (`let size N ← n`) and end the range with N; a module-scope
+#     `const size N = 8` is the static size form.
 #
 # Common mistakes:
-#   • Writing the extent of a run-time buffer as an end (`0‥n`); spell a
-#     literal end or a module-scope `const size` size, or keep the value in a
-#     wider cell and check it explicitly.
+#   • Writing the extent of a run-time buffer as an end (`0‥n`); declare
+#     `let size N ← n` and write `0‥N`, or spell a literal or static size end.
 
 fn bound(int n) → void {
     let saturating<u32, 0 ‥ n> x ← 1

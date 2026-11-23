@@ -495,7 +495,8 @@ impl TypeChecker<'_> {
             }),
             // A ranged cell is a value of its width in its policy's family:
             // reads compute as the width, and only a store applies the range.
-            Type::RangedInt { policy, width, .. } => Some(NumericShape {
+            Type::RangedInt { policy, width, .. }
+            | Type::WitnessRangedInt { policy, width, .. } => Some(NumericShape {
                 prim: Primitive::Numerus,
                 width: *width,
                 family: match policy {

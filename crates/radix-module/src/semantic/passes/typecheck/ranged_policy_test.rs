@@ -374,6 +374,19 @@ fn launch(saturating<u32, 0‥8> lane) → void {
     assert_issue(&diagnostics, "nucleum_ranged_policy_not_built");
 }
 
+#[test]
+fn a_kernel_refuses_a_witness_ended_range_by_name() {
+    let diagnostics = english(
+        r"
+@ kernel
+@ public
+fn launch<size A>(trapping<i32, 0‥A> lane) → void {
+}
+",
+    );
+    assert_issue(&diagnostics, "nucleum_ranged_policy_not_built");
+}
+
 #[cfg(feature = "hir-rust")]
 fn rust_code(source: &str) -> String {
     let result = crate::Compiler::new(
