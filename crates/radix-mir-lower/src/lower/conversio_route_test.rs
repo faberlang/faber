@@ -279,9 +279,8 @@ fn explicit_conversion_inside_a_trap_uses_the_checker_selected_thrown_type() {
     );
 }
 
-/// A tensor-valued authored conversion inside a trap uses the checker's `vacuum` thrown
-/// payload and failable helper route. The CLIF backend's unit-payload representation remains
-/// a separate code-generation limitation.
+/// A tensor-valued authored conversion inside a trap uses the checker's `textus` thrown
+/// payload and failable helper route.
 #[test]
 fn tensor_conversion_inside_a_trap_uses_the_checker_selected_thrown_type() {
     let mut types = TypeTable::new();
@@ -290,7 +289,7 @@ fn tensor_conversion_inside_a_trap_uses_the_checker_selected_thrown_type() {
     let shape = types.intern_index(IndexExpr::Literal(2));
     let source_ty = types.intern(Type::Tensor(source_element, shape));
     let target_ty = types.intern(Type::Tensor(target_element, shape));
-    let error_ty = types.primitive(Primitive::Vacuum);
+    let error_ty = types.primitive(Primitive::Textus);
     let trapped_def = DefId(80);
     let trapped_base = types.intern(Type::Enum(trapped_def));
     let trapped_ty = types.intern(Type::Applied(

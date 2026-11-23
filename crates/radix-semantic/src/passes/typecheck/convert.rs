@@ -1279,7 +1279,9 @@ impl TypeChecker<'_> {
             self.note_conversion_recovery_checked(recovery, target_resolved);
         } else {
             self.check_conversion_propagation_channel(source_ty, target_resolved, span);
-            if self.numeric_conversion_can_fail(source, source_ty, target_resolved, params) {
+            if self.numeric_conversion_can_fail(source, source_ty, target_resolved, params)
+                || self.tensor_conversion_can_fail(source, source_ty, target_resolved, params)
+            {
                 self.check_text_failure_channel(source_ty, target_resolved, span);
             }
         }
@@ -4150,6 +4152,8 @@ impl TypeChecker<'_> {
     /// own carrier bound. Returns `false` when either type has no `NumericFact`,
     /// so this predicate is not a total proof of numeric infallibility. Policy
     /// targets are handled before this query, and hint admission is separate.
+    /// A tensor pair has no `NumericFact` itself; `tensor_conversion_can_fail`
+    /// applies this predicate to its element pair.
     fn numeric_conversion_can_fail(
         &self,
         source: &HirExpression,
@@ -4244,6 +4248,29 @@ impl TypeChecker<'_> {
                     .is_some_and(|(value, (lo, hi))| (lo..=hi).contains(&value));
                 !fits
             }
+        }
+    }
+
+    /// Whether a tensor-to-tensor `↦` can fail on its element conversion.
+    ///
+    /// A tensor source has no static magnitude, so the element pair alone
+    /// decides: the pair delegates to `numeric_conversion_can_fail`, which
+    /// applies the same width, signedness and range rules a scalar pair does.
+    /// Any other pair, including a non-tensor one, is not failable here.
+    fn tensor_conversion_can_fail(
+        &self,
+        source: &HirExpression,
+        source_ty: TypeId,
+        target_resolved: TypeId,
+        params: &[Symbol],
+    ) -> bool {
+        let source_ty = self.peel_alias_chain(self.resolve_inferred_type(source_ty));
+        let target_ty = self.peel_alias_chain(target_resolved);
+        match (self.types.get(source_ty), self.types.get(target_ty)) {
+            (Type::Tensor(from_elem, _), Type::Tensor(to_elem, _)) => {
+                self.numeric_conversion_can_fail(source, *from_elem, *to_elem, params)
+            }
+            _ => false,
         }
     }
 

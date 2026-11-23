@@ -13,6 +13,8 @@
 use crate::test_support::{
     self, analyze_source_la, assert_accepts_la, assert_rejects_with_issue_la,
 };
+use crate::types::{Primitive, Type};
+use radix_types::{IndexExpr, NumericWidth};
 
 const ISSUE: &str = "failable_conversio_requires_handler";
 const CALL_ISSUE: &str = "failable_call_requires_handler";
@@ -203,4 +205,153 @@ fn float_into_policy_word_types_the_catch_binding_as_text() {
             rejected.diagnostics
         );
     }
+}
+
+// --- tensor element narrowing (need 724) ---------------------------------
+
+/// Destructure `trapped<R, T>` into its two slots.
+fn trapped_slots(
+    result: &test_support::AnalyzedFixture,
+    ty: crate::TypeId,
+) -> (crate::TypeId, crate::TypeId) {
+    let Type::Applied(base, args) = result.types.get(ty).clone() else {
+        panic!(
+            "expected the tagged trapped application, got {:?}",
+            result.types.get(ty)
+        );
+    };
+    assert!(
+        matches!(result.types.get(base), Type::Enum(_)),
+        "the trapped application's base must be the builtin genus"
+    );
+    let [
+        radix_types::AppliedArg::Type(success),
+        radix_types::AppliedArg::Type(error),
+    ] = args[..]
+    else {
+        panic!("trapped takes exactly two type arguments");
+    };
+    (success, error)
+}
+
+fn is_tensor_of(
+    result: &test_support::AnalyzedFixture,
+    ty: crate::TypeId,
+    width: NumericWidth,
+) -> bool {
+    let Type::Tensor(element, shape) = result.types.get(ty) else {
+        return false;
+    };
+    let extent_is_two = match result.types.get_index(*shape) {
+        IndexExpr::Tuple(parts) if parts.len() == 1 => {
+            matches!(result.types.get_index(parts[0]), IndexExpr::Literal(2))
+        }
+        _ => false,
+    };
+    extent_is_two
+        && matches!(
+            result.types.get(*element),
+            Type::SizedNumeric(Primitive::Numerus, found) if *found == width
+        )
+}
+
+fn is_primitive(
+    result: &test_support::AnalyzedFixture,
+    ty: crate::TypeId,
+    primitive: Primitive,
+) -> bool {
+    matches!(result.types.get(ty), Type::Primitive(found) if *found == primitive)
+}
+
+#[test]
+fn tensor_narrowing_inside_trap_accumulates_a_textus_channel() {
+    // A tensor element narrowing is failable exactly like its scalar pair, so
+    // the trap captures it as a `textus` member rather than an empty channel.
+    let result = analyze_source_la(concat!(
+        "incipit {\n",
+        "    sit tensor<i16, [2]> wide ← [1, 2] ↦ tensor<i16, [2]>\n",
+        "    sit _ r ← capta { wide ↦ tensor<i8, [2]> }\n",
+        "    nota r\n",
+        "}\n",
+    ));
+    assert!(
+        !result.diagnostics.iter().any(|diag| diag.is_error()),
+        "a trapped tensor narrowing checks green: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        !result.diagnostics.iter().any(|diag| !diag.is_error()
+            && test_support::issue(diag) == Some("trap_error_channel_empty")),
+        "the failable narrowing fills the channel: {:?}",
+        result.diagnostics
+    );
+    let tys = test_support::entry_local_tys(&result);
+    let (success, error) = trapped_slots(&result, tys[1]);
+    assert!(
+        is_tensor_of(&result, success, NumericWidth::I8),
+        "R must be the written tensor<i8, [2]> target, got {:?} / {:?}",
+        result.types.get(success),
+        result.types.get(error)
+    );
+    assert!(
+        is_primitive(&result, error, Primitive::Textus),
+        "T must be the conversion's text payload"
+    );
+}
+
+#[test]
+fn tensor_widening_inside_trap_keeps_the_channel_empty() {
+    // Widening cannot fail, so the trap's T slot stays `numquam` and the
+    // empty-channel warning still fires.
+    let result = analyze_source_la(concat!(
+        "incipit {\n",
+        "    sit tensor<i8, [2]> narrow ← [1, 2] ↦ tensor<i8, [2]>\n",
+        "    sit _ r ← capta { narrow ↦ tensor<i16, [2]> }\n",
+        "    nota r\n",
+        "}\n",
+    ));
+    assert!(
+        !result.diagnostics.iter().any(|diag| diag.is_error()),
+        "an infallible trap body is legal, only warned: {:?}",
+        result.diagnostics
+    );
+    assert!(
+        result.diagnostics.iter().any(|diag| !diag.is_error()
+            && test_support::issue(diag) == Some("trap_error_channel_empty")),
+        "expected the empty-channel warning for the infallible widening: {:?}",
+        result.diagnostics
+    );
+    let tys = test_support::entry_local_tys(&result);
+    let (success, error) = trapped_slots(&result, tys[1]);
+    assert!(
+        is_tensor_of(&result, success, NumericWidth::I16),
+        "got {:?}",
+        result.types.get(success)
+    );
+    assert!(
+        is_primitive(&result, error, Primitive::Numquam),
+        "the empty error channel types as numquam"
+    );
+}
+
+#[test]
+fn unhandled_tensor_narrowing_outside_main_needs_a_handler() {
+    assert_rejects_with_issue_la(
+        concat!(
+            "functio g(tensor<i16, [2]> wide) → vacuum {\n",
+            "    sit tensor<i8, [2]> narrow ← wide ↦ tensor<i8, [2]>\n",
+            "    nota narrow\n",
+            "}\n",
+        ),
+        ISSUE,
+    );
+}
+
+#[test]
+fn tensor_narrowing_is_accepted_under_a_declared_text_channel() {
+    assert_accepts_la(concat!(
+        "functio g(tensor<i16, [2]> wide) → tensor<i8, [2]> ⇥ textus {\n",
+        "    redde wide ↦ tensor<i8, [2]>\n",
+        "}\n",
+    ));
 }
