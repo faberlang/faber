@@ -163,7 +163,7 @@ impl Emitter<'_> {
         }
         for ty in &facts.local_types {
             if !matches!(
-                classify(self.types, *ty)?,
+                classify(self.type_view(), *ty)?,
                 Ty::Float | Ty::Float32 | Ty::Int | Ty::Sized(_) | Ty::Bool
             ) {
                 return Err(not_yet(
@@ -196,7 +196,7 @@ impl Emitter<'_> {
         }
         let result_ty = expression
             .ty
-            .map(|ty| classify(self.types, ty))
+            .map(|ty| classify(self.type_view(), ty))
             .transpose()?
             .ok_or_else(|| unsupported("grid reduction without a result type"))?;
         if arg {

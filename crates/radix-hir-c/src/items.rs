@@ -455,14 +455,33 @@ impl Emitter<'_> {
         for item in &hir.items {
             match &item.kind {
                 HirItemKind::Struct(genus) => {
-                    if let Some(annotation) = item.annotations.iter().find(|a| {
-                        !self.ignorable_annotation(a)
-                            && self.names.resolve_symbol(a.family) != "json"
-                    }) {
+                    let instantiated = self
+                        .instances
+                        .iter()
+                        .any(|(_, key, _)| key.base == item.def_id);
+                    if (genus.type_params.is_empty() || instantiated)
+                        && let Some(annotation) = item.annotations.iter().find(|a| {
+                            !self.ignorable_annotation(a)
+                                && self.names.resolve_symbol(a.family) != "json"
+                        })
+                    {
                         return Err(self.annotation_refusal(annotation));
                     }
-                    self.collect_genus(item.def_id, genus)?;
-                    order.push(item.def_id);
+                    if genus.type_params.is_empty() {
+                        self.collect_genus(item.def_id, genus, None)?;
+                        order.push(item.def_id);
+                    } else {
+                        for (synthetic, key, subst) in self.instances.iter() {
+                            if key.base == item.def_id {
+                                self.collect_genus(
+                                    item.def_id,
+                                    genus,
+                                    Some((synthetic, subst.to_vec())),
+                                )?;
+                                order.push(synthetic);
+                            }
+                        }
+                    }
                 }
                 HirItemKind::Enum(declaration) => {
                     if let Some(annotation) = item
@@ -550,6 +569,9 @@ impl Emitter<'_> {
                 // use of the type is rejected where it is used.
                 | HirItemKind::Schema(_) => {}
                 HirItemKind::Struct(genus) => {
+                    if !genus.type_params.is_empty() && !genus.methods.is_empty() {
+                        return Err(not_yet("method of a generic genus"));
+                    }
                     for method in &genus.methods {
                         self.signature(method.def_id, &method.func, Some(item.def_id), false)?;
                         functions.push((method.def_id, &method.func));
@@ -723,7 +745,7 @@ impl Emitter<'_> {
         let Some(ty) = constant.ty.or(constant.value.ty) else {
             return Err(unsupported("module constant without a resolved type"));
         };
-        let class = classify(self.types, ty)?;
+        let class = classify(self.type_view(), ty)?;
         let value = self.expr(&constant.value)?;
         if value.value != Value::from(class) || (class == Ty::Int && value.constant.is_none()) {
             return Err(unsupported("module constant without a folded value"));
@@ -809,7 +831,7 @@ impl Emitter<'_> {
             if is_void_or_none(self.types, err_ty) {
                 return Err(not_yet("void or none error channel type"));
             }
-            let class = classify(self.types, err_ty)?;
+            let class = classify(self.type_view(), err_ty)?;
             if !self.c_type(class)?.ends_with('*') {
                 return Err(not_yet("scalar error channel type"));
             }
@@ -868,7 +890,7 @@ impl Emitter<'_> {
         let Some(ret_ty) = function.ret_ty else {
             return Err(unsupported("function without a resolved return type"));
         };
-        let ret = returns(self.types, ret_ty)?;
+        let ret = returns(self.type_view(), ret_ty)?;
         // The result type is spelled in the prototype, so a program whose
         // only use of `bool` or `int64_t` is a signature still needs the header.
         if let Some(class) = ret {
@@ -935,10 +957,10 @@ impl Emitter<'_> {
         param: &radix_hir::HirParam,
     ) -> Result<(Ty, bool, Omission), CodegenError> {
         // A `ref`/`mut` scalar parameter is a pointer to the caller's cell.
-        let pointee = crate::ty::classify_ref(self.types, param.ty)?;
+        let pointee = crate::ty::classify_ref(self.type_view(), param.ty)?;
         let class = match pointee {
             Some(class) => class,
-            None => classify(self.types, param.ty)?,
+            None => classify(self.type_view(), param.ty)?,
         };
         // Bare `optional` needs none-capable storage; a defaulted slot keeps payload storage
         // because emit_call fills it in the caller before the callee receives the argument.

@@ -378,15 +378,15 @@ impl Emitter<'_> {
         if let Some(precision) = target_precision {
             return self.instans_conversion(source, precision, source_precision, recovery);
         }
-        if let Ty::Matrix(element, rows, columns) = classify(self.types, target)? {
+        if let Ty::Matrix(element, rows, columns) = classify(self.type_view(), target)? {
             return self.matrix_conversion(source, element, rows, columns);
         }
         let source_is_tensor = source
             .ty
-            .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Tensor(_))));
-        let target_is_tensor = matches!(classify(self.types, target), Ok(Ty::Tensor(_)));
+            .is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Tensor(_))));
+        let target_is_tensor = matches!(classify(self.type_view(), target), Ok(Ty::Tensor(_)));
         if target_is_tensor && !source_is_tensor {
-            let Ty::Tensor(elem) = classify(self.types, target)? else {
+            let Ty::Tensor(elem) = classify(self.type_view(), target)? else {
                 return Err(not_yet("tensor conversion target"));
             };
             return self.tensor_from_list(source, target, elem);
@@ -394,7 +394,7 @@ impl Emitter<'_> {
         if source_is_tensor || target_is_tensor {
             return Err(not_yet("tensor conversion outside the C carrier subset"));
         }
-        if let Ok(Ty::Vector(element, width)) = classify(self.types, target) {
+        if let Ok(Ty::Vector(element, width)) = classify(self.type_view(), target) {
             return self.vector_conversion(source, (element, width), params, recovery);
         }
         if let Some(capacity) = self.bounded_byte_capacity(target)? {
@@ -407,7 +407,7 @@ impl Emitter<'_> {
                     "bounded octeti conversion without a source type",
                 ));
             };
-            let source_class = classify(self.types, source_ty)?;
+            let source_class = classify(self.type_view(), source_ty)?;
             return self.scalar_to_bounded_bytes(&value, source_class, capacity, params);
         }
         if source
@@ -423,7 +423,7 @@ impl Emitter<'_> {
             let Value::List(elem) = value.value else {
                 return Err(not_yet("conversion to a bounded list from a non-list"));
             };
-            if classify(self.types, element)? != elem.ty() {
+            if classify(self.type_view(), element)? != elem.ty() {
                 return Err(unsupported(
                     "conversion to a bounded list of another element class",
                 ));
@@ -475,8 +475,8 @@ impl Emitter<'_> {
                 match (source_elem, target_elem) {
                     (Some(source_elem), Some(target_elem)) => matches!(
                         (
-                            classify(self.types, source_elem).ok(),
-                            classify(self.types, target_elem).ok(),
+                            classify(self.type_view(), source_elem).ok(),
+                            classify(self.type_view(), target_elem).ok(),
                         ),
                         (Some(Ty::Bits(BitsWidth::B32)), Some(Ty::Float32),)
                             | (Some(Ty::Float32), Some(Ty::Bits(BitsWidth::B32)),)
@@ -505,13 +505,13 @@ impl Emitter<'_> {
         }
         if let Some(source_ty) = source.ty
             && is_byte_list_type(self.types, source_ty)
-            && byte_scalar_decode(classify(self.types, target)?, "faber_bytes_bits").is_some()
+            && byte_scalar_decode(classify(self.type_view(), target)?, "faber_bytes_bits").is_some()
         {
             return self.bytes_to_scalar(source, target, params, recovery);
         }
-        let class = classify(self.types, target)?;
+        let class = classify(self.type_view(), target)?;
         if let (Some(source_ty), Ty::List(target_elem)) = (source.ty, class)
-            && let Ty::Vector(element, width) = classify(self.types, source_ty)?
+            && let Ty::Vector(element, width) = classify(self.type_view(), source_ty)?
         {
             if target_elem != crate::vector::list_element(element) {
                 return Err(unsupported("vector to list element mismatch"));
@@ -522,7 +522,10 @@ impl Emitter<'_> {
             return self.regex_conversion(source, recovery);
         }
         let value = self.store_source(source, class)?;
-        let source_class = source.ty.map(|ty| classify(self.types, ty)).transpose()?;
+        let source_class = source
+            .ty
+            .map(|ty| classify(self.type_view(), ty))
+            .transpose()?;
         if value.value == Value::Inf && class == Ty::List(Elem::Bits(BitsWidth::B8)) {
             return self.magnus_to_bytes(&value, params);
         }
@@ -1811,7 +1814,7 @@ impl Emitter<'_> {
         params: &[Symbol],
         recovery: Option<&HirExpression>,
     ) -> Result<Operand, CodegenError> {
-        let class = classify(self.types, target)?;
+        let class = classify(self.type_view(), target)?;
         let Some((width, _)) = byte_scalar_decode(class, "faber_bytes_bits") else {
             return Err(not_yet(
                 "byte list to scalar conversion outside endian widths",

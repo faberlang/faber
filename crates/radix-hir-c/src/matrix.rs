@@ -219,7 +219,8 @@ impl Emitter<'_> {
                     (rows, inner)
                 };
                 if let Some(ty) = result_ty
-                    && classify(self.types, ty)? != Ty::Matrix(left_element, out_rows, out_columns)
+                    && classify(self.type_view(), ty)?
+                        != Ty::Matrix(left_element, out_rows, out_columns)
                 {
                     return Err(unsupported("matrix operator result shape mismatch"));
                 }
@@ -297,7 +298,7 @@ impl Emitter<'_> {
                 "matrix method without a resolved receiver type",
             ));
         };
-        let Ty::Matrix(element, rows, columns) = classify(self.types, receiver_ty)? else {
+        let Ty::Matrix(element, rows, columns) = classify(self.type_view(), receiver_ty)? else {
             return Err(not_yet("matrix method receiver type"));
         };
         if args
@@ -350,7 +351,8 @@ impl Emitter<'_> {
                 let Some(result_ty) = expr.ty else {
                     return Err(unsupported("matrix apply without a result type"));
                 };
-                let Ty::Vector(result_element, result_width) = classify(self.types, result_ty)?
+                let Ty::Vector(result_element, result_width) =
+                    classify(self.type_view(), result_ty)?
                 else {
                     return Err(unsupported("matrix apply result type is not a vector"));
                 };
@@ -410,7 +412,7 @@ impl Emitter<'_> {
             return Err(unsupported("matrix inverse without a result type"));
         };
         let Ty::Opt(Inner::Matrix(out_element, out_rows, out_columns)) =
-            classify(self.types, result_ty)?
+            classify(self.type_view(), result_ty)?
         else {
             return Err(unsupported(
                 "matrix inverse result is not an optional matrix",

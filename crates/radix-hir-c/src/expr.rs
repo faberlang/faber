@@ -397,7 +397,7 @@ impl Emitter<'_> {
                 recovery,
                 ..
             } => {
-                if classify(self.types, *target)? == Ty::Regex && *failable {
+                if classify(self.type_view(), *target)? == Ty::Regex && *failable {
                     self.regex_conversion(source, recovery.as_deref())
                 } else {
                     Err(not_yet("registered conversion function"))
@@ -460,7 +460,7 @@ impl Emitter<'_> {
             let Some(ty) = expr.ty else {
                 return Err(unsupported("function value without a resolved type"));
             };
-            let Ty::Func(id) = classify(self.types, ty)? else {
+            let Ty::Func(id) = classify(self.type_view(), ty)? else {
                 return Err(unsupported("function value of another class"));
             };
             self.called.insert(def_id);
@@ -490,37 +490,43 @@ impl Emitter<'_> {
         literal: &HirLiteral,
     ) -> Result<Operand, CodegenError> {
         if let HirLiteral::JsonValor(value) = literal
-            && let Some(Ty::Valor) = expr.ty.map(|ty| classify(self.types, ty)).transpose()?
+            && let Some(Ty::Valor) = expr
+                .ty
+                .map(|ty| classify(self.type_view(), ty))
+                .transpose()?
         {
             return self.valor_json_literal(value);
         }
         if expr
             .ty
-            .is_some_and(|ty| classify(self.types, ty).is_ok_and(|class| class == Ty::Valor))
+            .is_some_and(|ty| classify(self.type_view(), ty).is_ok_and(|class| class == Ty::Valor))
         {
             return self.valor_typed_literal(literal);
         }
         // `{ "k": v }` ascribed to a map is a JSON object: build the
         // map, not a dynamic value.
         if let HirLiteral::JsonValor(value) = literal
-            && let Some(Ty::Map(k, v)) = expr.ty.map(|ty| classify(self.types, ty)).transpose()?
+            && let Some(Ty::Map(k, v)) = expr
+                .ty
+                .map(|ty| classify(self.type_view(), ty))
+                .transpose()?
         {
             return self.map_json_literal(k, v, value);
         }
         // An integer literal typed as a float is that float (`1` in a
         // `float` slot is `1.0`); typecheck admits no other crossing.
-        let float_class = expr.ty.and_then(|ty| classify(self.types, ty).ok());
+        let float_class = expr.ty.and_then(|ty| classify(self.type_view(), ty).ok());
         let as_inf = matches!(float_class, Some(Ty::Inf));
         let as_float = matches!(float_class, Some(Ty::Float | Ty::Float32));
         let as_float32 = matches!(float_class, Some(Ty::Float32));
-        let as_decimal = expr
-            .ty
-            .is_some_and(|ty| classify(self.types, ty).is_ok_and(|class| class == Ty::Decimal));
+        let as_decimal = expr.ty.is_some_and(|ty| {
+            classify(self.type_view(), ty).is_ok_and(|class| class == Ty::Decimal)
+        });
         match literal {
             HirLiteral::Ascii(symbol)
                 if expr
                     .ty
-                    .is_some_and(|ty| classify(self.types, ty).ok() == Some(Ty::Char)) =>
+                    .is_some_and(|ty| classify(self.type_view(), ty).ok() == Some(Ty::Char)) =>
             {
                 let raw = self.names.resolve_symbol(*symbol);
                 let decoded = radix_codegen_shared::unescape_faber_text(raw);
@@ -574,7 +580,11 @@ impl Emitter<'_> {
                 else_block: Some(else_block),
             } => self.conditional(expr, cond, then_block, else_block),
             HirExpressionKind::Vacua => {
-                match expr.ty.map(|ty| classify(self.types, ty)).transpose()? {
+                match expr
+                    .ty
+                    .map(|ty| classify(self.type_view(), ty))
+                    .transpose()?
+                {
                     Some(Ty::Set(elem)) => self.empty_set(elem),
                     Some(Ty::Map(k, v)) => self.empty_map(k, v),
                     Some(Ty::Tensor(elem)) => self.empty_tensor(expr, elem),
@@ -589,7 +599,11 @@ impl Emitter<'_> {
             HirExpressionKind::Reduction { filum: Some(_), .. } => self.grid_float_reduction(expr),
             HirExpressionKind::Reduction { .. } => self.range_sum_reduction(expr),
             HirExpressionKind::Array(elements) => {
-                match expr.ty.map(|ty| classify(self.types, ty)).transpose()? {
+                match expr
+                    .ty
+                    .map(|ty| classify(self.type_view(), ty))
+                    .transpose()?
+                {
                     Some(Ty::Vector(element, width)) => {
                         self.vector_literal(elements, element, width)
                     }
@@ -603,17 +617,21 @@ impl Emitter<'_> {
             HirExpressionKind::ReadLine(line) => self.read_line(expr, *line),
             HirExpressionKind::Index(base, index) => {
                 if base.ty.is_some_and(|ty| {
-                    classify(self.types, ty).is_ok_and(|class| class == Ty::Valor)
+                    classify(self.type_view(), ty).is_ok_and(|class| class == Ty::Valor)
                 }) {
                     return Err(not_yet("indexing a valor value"));
                 }
-                if let Some(Ty::Tensor(elem)) =
-                    base.ty.map(|ty| classify(self.types, ty)).transpose()?
+                if let Some(Ty::Tensor(elem)) = base
+                    .ty
+                    .map(|ty| classify(self.type_view(), ty))
+                    .transpose()?
                 {
                     return self.tensor_index_read(base, index, elem);
                 }
-                if let Some(Ty::Vector(element, width)) =
-                    base.ty.map(|ty| classify(self.types, ty)).transpose()?
+                if let Some(Ty::Vector(element, width)) = base
+                    .ty
+                    .map(|ty| classify(self.type_view(), ty))
+                    .transpose()?
                 {
                     return self.vector_read(base, index, element, width);
                 }
@@ -632,7 +650,10 @@ impl Emitter<'_> {
                 _ => Err(not_yet("value-side copy or own marker")),
             },
             HirExpressionKind::Format { value, .. } => {
-                let value_class = value.ty.map(|ty| classify(self.types, ty)).transpose()?;
+                let value_class = value
+                    .ty
+                    .map(|ty| classify(self.type_view(), ty))
+                    .transpose()?;
                 if matches!(value_class, Some(Ty::Decimal)) {
                     Err(not_yet("decimal format operator"))
                 } else {
@@ -669,6 +690,17 @@ impl Emitter<'_> {
                     .iter()
                     .map(|(symbol, value)| (*symbol, value))
                     .collect::<Vec<_>>();
+                if self.instances.is_generic(*def_id) {
+                    let ty = expr.ty.ok_or_else(|| {
+                        unsupported("generic genus construction without an analyzed type")
+                    })?;
+                    let Ty::Genus(instance) = classify(self.type_view(), ty)? else {
+                        return Err(unsupported(
+                            "generic genus construction without an analyzed instance",
+                        ));
+                    };
+                    return self.construct(instance, &given, None);
+                }
                 if self.variant(*def_id).is_some() {
                     return self.construct_variant(*def_id, &given);
                 }
@@ -678,7 +710,7 @@ impl Emitter<'_> {
                 target,
                 entries: Some(entries),
                 ..
-            } => match classify(self.types, *target)? {
+            } => match classify(self.type_view(), *target)? {
                 Ty::Genus(def_id) => self.construct_entries(def_id, entries),
                 Ty::Record(id) => self.construct_record(id, entries),
                 Ty::Map(k, v) => self.map_entries(k, v, entries),
@@ -743,7 +775,7 @@ impl Emitter<'_> {
         source: &HirExpression,
         target: radix_types::TypeId,
     ) -> Result<Operand, CodegenError> {
-        let class = classify(self.types, target)?;
+        let class = classify(self.type_view(), target)?;
         if let Ty::Matrix(element, rows, columns) = class
             && let HirExpressionKind::Array(elements) = &source.kind
         {
@@ -807,7 +839,10 @@ impl Emitter<'_> {
                 ));
             }
         }
-        let class = receiver.ty.map(|ty| classify(self.types, ty)).transpose()?;
+        let class = receiver
+            .ty
+            .map(|ty| classify(self.type_view(), ty))
+            .transpose()?;
         if matches!(class, Some(Ty::Valor)) {
             return Err(not_yet("valor method outside the conversion subset"));
         }
@@ -892,7 +927,7 @@ impl Emitter<'_> {
         let Some(ty) = expr.ty else {
             return Err(unsupported("conditional without a resolved type"));
         };
-        let class = classify(self.types, ty)?;
+        let class = classify(self.type_view(), ty)?;
         let test = self.expr(cond)?;
         if test.value != Value::Truth {
             if matches!(test.value, Value::Vector(..)) {
@@ -1131,7 +1166,7 @@ impl Emitter<'_> {
         let right_modular =
             right_element.is_some_and(|element| matches!(element, TensorElem::Modular(_)));
         let scalar_modular = |ty: Option<radix_types::TypeId>| {
-            ty.is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Modular(_))))
+            ty.is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Modular(_))))
         };
         let modular_origin = left_modular
             || right_modular
@@ -1410,7 +1445,7 @@ impl Emitter<'_> {
         let Some(ty) = expr.ty else {
             return Err(unsupported("call default without a resolved type"));
         };
-        let class = classify(self.types, ty)?;
+        let class = classify(self.type_view(), ty)?;
         self.support.need(Helper::Trap);
         let channel = format!("faber_c{}", self.temps);
         self.temps += 1;
@@ -1490,8 +1525,8 @@ impl Emitter<'_> {
         if type_args.len() != 1 {
             return Err(not_yet("generic or propagating call"));
         }
-        let class = classify(self.types, type_args[0])?;
-        if returns(self.types, type_args[0])? != Some(class) {
+        let class = classify(self.type_view(), type_args[0])?;
+        if returns(self.type_view(), type_args[0])? != Some(class) {
             return Err(not_yet("generic identity with a void-like type"));
         }
         let key = (def_id, type_args[0]);
@@ -1609,7 +1644,7 @@ impl Emitter<'_> {
             if arg.name.is_some() || arg.spread {
                 return Err(not_yet("named or spread argument"));
             }
-            let class = classify(self.types, param.ty)?;
+            let class = classify(self.type_view(), param.ty)?;
             let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
             match arg.marker {
                 Some(radix_hir::HirArgMarker::Ref | radix_hir::HirArgMarker::Mut) if !shared => {
@@ -1640,7 +1675,7 @@ impl Emitter<'_> {
             .map(|operand| operand.text.clone())
             .collect();
         let call = self.indirect_call(id, name, &arguments)?;
-        let ret = returns(self.types, ret_ty)?;
+        let ret = returns(self.type_view(), ret_ty)?;
         let value = ret.map_or(Value::Void, Value::from);
         let text = wrap(&prelude, &call);
         // A boolean result carries its own parentheses like every truth operand.
@@ -1749,7 +1784,7 @@ impl Emitter<'_> {
         let Some(ty) = expr.ty else {
             return Err(unsupported("input read without a resolved type"));
         };
-        if classify(self.types, ty)? != Ty::Opt(Inner::Text) {
+        if classify(self.type_view(), ty)? != Ty::Opt(Inner::Text) {
             return Err(not_yet("input read into a slot that is not string ∪ none"));
         }
         self.support.need(Helper::Arena);
@@ -1876,13 +1911,13 @@ impl Emitter<'_> {
                     radix_types::SemanticParamMode::Ref | radix_types::SemanticParamMode::MutRef
                 );
                 let pointee = if borrowed {
-                    crate::ty::classify_ref(self.types, param.ty)?
+                    crate::ty::classify_ref(self.type_view(), param.ty)?
                 } else {
                     None
                 };
                 let class = match pointee {
                     Some(class) => class,
-                    None => classify(self.types, param.ty)?,
+                    None => classify(self.type_view(), param.ty)?,
                 };
                 if borrowed
                     && pointee.is_none()
@@ -1909,7 +1944,7 @@ impl Emitter<'_> {
             .collect::<Result<Vec<bool>, CodegenError>>()?;
         let ret = import
             .ret
-            .map(|ty| crate::ty::returns(self.types, ty))
+            .map(|ty| crate::ty::returns(self.type_view(), ty))
             .transpose()?
             .flatten();
         if let Some(class) = ret {
@@ -2695,7 +2730,7 @@ impl Emitter<'_> {
     /// Return the list element class; `None` covers a missing type, failed
     /// classification, or a supported non-list type. No diagnostic is emitted here.
     fn list_element(&self, ty: Option<radix_types::TypeId>) -> Option<Elem> {
-        match classify(self.types, ty?).ok()? {
+        match classify(self.type_view(), ty?).ok()? {
             Ty::List(elem) => Some(elem),
             _ => None,
         }
@@ -2704,7 +2739,7 @@ impl Emitter<'_> {
     /// Return the set element class. No diagnostic is emitted for failed classification or
     /// for a supported non-set type.
     fn set_element(&self, ty: Option<radix_types::TypeId>) -> Option<Elem> {
-        match classify(self.types, ty?).ok()? {
+        match classify(self.type_view(), ty?).ok()? {
             Ty::Set(elem) => Some(elem),
             _ => None,
         }
@@ -2759,7 +2794,7 @@ impl Emitter<'_> {
         };
         let suffix = suffix.as_str();
         let result_is_list = ty.is_some_and(|ty| {
-            classify(self.types, ty).is_ok_and(|class| matches!(class, Ty::List(_)))
+            classify(self.type_view(), ty).is_ok_and(|class| matches!(class, Ty::List(_)))
         });
         // Whole-list equality is one `bool` over the element equality; the
         // lifted comparison is a list of `bool`.
@@ -2975,7 +3010,7 @@ impl Emitter<'_> {
     fn unary(&mut self, op: HirUnOp, operand: &HirExpression) -> Result<Operand, CodegenError> {
         let bits_width = operand
             .ty
-            .and_then(|ty| match classify(self.types, ty).ok()? {
+            .and_then(|ty| match classify(self.type_view(), ty).ok()? {
                 Ty::Bits(width) => Some(width),
                 _ => None,
             });
@@ -2992,7 +3027,7 @@ impl Emitter<'_> {
         crate::ty::refuse_bits_operand(self.types, operand.ty, "bitwise operator on raw bits")?;
         let wide = operand.ty.is_some_and(|ty| {
             self.modular_mode == ModularMode::PreserveWide
-                && matches!(classify(self.types, ty), Ok(Ty::Modular(_)))
+                && matches!(classify(self.type_view(), ty), Ok(Ty::Modular(_)))
         });
         let inner = self.expr(operand)?;
         if matches!(inner.value, Value::Vector(..)) {
@@ -3115,13 +3150,15 @@ impl Emitter<'_> {
         if matches!(op, HirBinOp::InRange | HirBinOp::NotInRange) {
             return self.range_membership(op == HirBinOp::NotInRange, left, right);
         }
-        let left_bits = left.ty.and_then(|ty| match classify(self.types, ty).ok()? {
-            Ty::Bits(width) => Some(width),
-            _ => None,
-        });
+        let left_bits = left
+            .ty
+            .and_then(|ty| match classify(self.type_view(), ty).ok()? {
+                Ty::Bits(width) => Some(width),
+                _ => None,
+            });
         let right_bits = right
             .ty
-            .and_then(|ty| match classify(self.types, ty).ok()? {
+            .and_then(|ty| match classify(self.type_view(), ty).ok()? {
                 Ty::Bits(width) => Some(width),
                 _ => None,
             });
@@ -3220,7 +3257,7 @@ impl Emitter<'_> {
         // when an unstored expression checks its result bounds: its zero divisor
         // must trap as the modular failure the runner reports.
         let modular = |t: Option<radix_types::TypeId>| {
-            t.is_some_and(|t| matches!(classify(self.types, t), Ok(Ty::Modular(_))))
+            t.is_some_and(|t| matches!(classify(self.type_view(), t), Ok(Ty::Modular(_))))
         };
         let word_route = self.word_routes.get(&expression_id).copied();
         let modular_result = modular(ty);
@@ -3273,7 +3310,7 @@ impl Emitter<'_> {
     fn has_modular_origin(&self, expr: &HirExpression) -> bool {
         if expr
             .ty
-            .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Modular(_))))
+            .is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Modular(_))))
         {
             return true;
         }
@@ -3286,7 +3323,7 @@ impl Emitter<'_> {
     fn has_nested_modular_origin(&self, expr: &HirExpression) -> bool {
         let nested = |expr: &HirExpression| {
             expr.ty
-                .is_some_and(|ty| matches!(classify(self.types, ty), Ok(Ty::Modular(_))))
+                .is_some_and(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Modular(_))))
                 || self.has_nested_modular_origin(expr)
         };
         match &expr.kind {
@@ -3370,7 +3407,7 @@ impl Emitter<'_> {
                 (Some(width), None) => {
                     let count_is_integer = right.ty.is_some_and(|ty| {
                         matches!(
-                            classify(self.types, ty),
+                            classify(self.type_view(), ty),
                             Ok(Ty::Int | Ty::Sized(_) | Ty::Modular(_) | Ty::Saturating(_))
                         )
                     });
@@ -4013,7 +4050,7 @@ impl Emitter<'_> {
         slot: radix_types::TypeId,
         site: &HirStoreSite,
     ) -> Result<Operand, CodegenError> {
-        let class = classify(self.types, slot)?;
+        let class = classify(self.type_view(), slot)?;
         let value = self.store_source(source, class)?;
         self.store(value, class, site)
     }
@@ -4217,7 +4254,7 @@ impl Emitter<'_> {
         };
         let result = expression
             .ty
-            .map(|ty| classify(self.types, ty))
+            .map(|ty| classify(self.type_view(), ty))
             .transpose()?
             .ok_or_else(|| unsupported("tensor arg-extremum without a result type"))?;
         let optional = match result {

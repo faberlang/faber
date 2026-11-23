@@ -1,0 +1,86 @@
+//! Regression coverage for concrete generic-genus collection and classification.
+
+use crate::test_support::{compile_c, emitted};
+use radix_module::driver::{AnalyzeRequest, Config, ModuleImportContract, Session, analyze_source};
+
+#[test]
+fn collected_synthetic_ids_fit_the_sixteen_bit_genus_payload() {
+    let source = crate::test_support::inline(
+        "class Box<T> { mut T value }\nmain { let Box<int> value ← Box<int> { value = 1 } }",
+    );
+    let session = Session::new(Config::default().with_dev_locale_root());
+    let analyzed = analyze_source(
+        &session,
+        "instance-id.fab",
+        &source,
+        AnalyzeRequest {
+            cli_program: None,
+            contract: ModuleImportContract::default(),
+        },
+    )
+    .unwrap_or_else(|diagnostics| panic!("analysis failed: {diagnostics:?}"));
+    let instances = crate::instance::InstanceTable::collect(&analyzed.hir, &analyzed.types)
+        .expect("one applied generic genus fits the instance ID window");
+    for (id, _, _) in instances.iter() {
+        assert!(id.0 <= 0xffff, "synthetic ID {} exceeds Elem payload", id.0);
+    }
+}
+
+#[test]
+fn two_generic_genus_applications_emit_distinct_structs() {
+    let code = emitted(
+        "class Box<T> {\n    mut T value\n}\nmain {\n    let Box<int> number ← Box<int> { value = 4 }\n    let Box<string> text ← Box<string> { value = \"x\" }\n    print number.value\n    print text.value\n}",
+    );
+    assert!(code.contains("g_Box_0"), "{code}");
+    assert!(code.contains("g_Box_1"), "{code}");
+    assert!(code.contains("int64_t m_value;"), "{code}");
+    assert!(code.contains("char *m_value;"), "{code}");
+}
+
+#[test]
+fn repeated_application_and_alias_argument_reuse_one_struct() {
+    let code = emitted(
+        "type Count = int\nclass Box<T> {\n    mut T value\n}\nmain {\n    let Box<int> first ← Box<int> { value = 1 }\n    let Box<int> second ← Box<int> { value = 2 }\n    let Box<Count> third ← Box<Count> { value = 3 }\n    print first.value, second.value, third.value\n}",
+    );
+    assert_eq!(code.matches("typedef struct g_Box_").count(), 1, "{code}");
+}
+
+#[test]
+fn generic_genus_method_refusal_has_construct_identity() {
+    let result = compile_c(
+        "generic-method.fab",
+        "+++ toml\nlocale = \"en\"\n+++ faber\nclass Box<T> {\n    mut T value\n    fn get() → T { return self.value }\n}\nmain { }\n",
+    );
+    assert!(result.output.is_none());
+    let diagnostic = result
+        .diagnostics
+        .iter()
+        .find(|d| d.code == Some("CODEGEN001"))
+        .unwrap();
+    assert!(
+        diagnostic
+            .args
+            .iter()
+            .any(|arg| arg.name == "construct" && arg.value == "method of a generic genus"),
+        "{:?}",
+        diagnostic.args
+    );
+}
+
+#[test]
+fn an_unapplied_generic_genus_is_not_collected() {
+    let code = emitted("class Box<T> {\n    mut T value\n}\nmain { print 1 }");
+    assert!(!code.contains("g_Box"), "{code}");
+}
+
+#[test]
+fn a_list_of_an_applied_genus_uses_its_synthetic_identity() {
+    let code = emitted(
+        "class Box<T> {\n    mut T value\n}\nmain {\n    let Box<int> value ← Box<int> { value = 9 }\n    let list<Box<int>> values ← [value]\n    print values[0]!.value\n}",
+    );
+    assert!(
+        code.contains("FABER_LIST_FAMILY(g_Box_0, faber_elem_g_Box_0, NULL)"),
+        "{code}"
+    );
+    assert!(code.contains("faber_list_g_Box_0"), "{code}");
+}

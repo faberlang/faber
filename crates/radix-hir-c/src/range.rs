@@ -342,7 +342,7 @@ impl Emitter<'_> {
             .into_iter()
             .flatten()
             .filter_map(|expression| expression.ty)
-            .any(|ty| matches!(classify(self.types, ty), Ok(Ty::Inf)));
+            .any(|ty| matches!(classify(self.type_view(), ty), Ok(Ty::Inf)));
         let start = self.range_bound(out, start, &start_name, magnus)?;
         let end = self.range_bound(out, end, &end_name, magnus)?;
         let (step_text, stride, step_fits) = match step {

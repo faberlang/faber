@@ -254,7 +254,7 @@ impl Emitter<'_> {
         else {
             return Err(unsupported("local without a resolved type"));
         };
-        let class = classify(self.types, ty)?;
+        let class = classify(self.type_view(), ty)?;
         if local.size == radix_hir::HirLocalSize::Runtime && class != Ty::Int {
             return Err(not_yet("runtime size lift without a plain integer C cell"));
         }
@@ -685,7 +685,7 @@ impl Emitter<'_> {
         self.line(out, &format!("faber_chan {channel} = {{false, NULL}};"));
         let channel_type = catch
             .binding_ty
-            .and_then(|ty| classify(self.types, ty).ok());
+            .and_then(|ty| classify(self.type_view(), ty).ok());
         self.channels.push(channel.clone());
         self.channel_types.insert(channel.clone(), channel_type);
         let body_result = self.block_contents(out, body);
@@ -737,7 +737,7 @@ impl Emitter<'_> {
                 return Ok(());
             }
         }
-        let class = classify(self.types, ty)?;
+        let class = classify(self.type_view(), ty)?;
         self.need_class(class);
         let c_type = self.c_type(class)?;
         let Some(kind) = self.names.binding_kind(catch.binding_def_id) else {
@@ -1158,7 +1158,7 @@ impl Emitter<'_> {
         };
         element.map_or_else(
             || Ok(fallback.ty()),
-            |element| classify(self.types, element),
+            |element| classify(self.type_view(), element),
         )
     }
 
@@ -1878,15 +1878,19 @@ impl Emitter<'_> {
             return Ok(());
         }
         if let HirExpressionKind::Index(base, index) = &place.kind {
-            if let Some(Ty::Tensor(elem)) =
-                base.ty.map(|ty| classify(self.types, ty)).transpose()?
+            if let Some(Ty::Tensor(elem)) = base
+                .ty
+                .map(|ty| classify(self.type_view(), ty))
+                .transpose()?
             {
                 let line = self.tensor_index_write(base, index, value, elem)?;
                 self.line(out, &line);
                 return Ok(());
             }
-            if let Some(Ty::Vector(element, width)) =
-                base.ty.map(|ty| classify(self.types, ty)).transpose()?
+            if let Some(Ty::Vector(element, width)) = base
+                .ty
+                .map(|ty| classify(self.type_view(), ty))
+                .transpose()?
             {
                 let line = self.vector_write(base, index, value, element, width)?;
                 self.line(out, &line);
@@ -1998,7 +2002,7 @@ impl Emitter<'_> {
             radix_types::Type::Primitive(radix_types::Primitive::Ascii)
             | radix_types::Type::BoundedAscii { .. }
             | radix_types::Type::BoundedTextus { .. } => false,
-            _ => classify(self.types, ty).is_ok_and(|class| {
+            _ => classify(self.type_view(), ty).is_ok_and(|class| {
                 !matches!(class, Ty::Genus(_) | Ty::Opt(crate::ty::Inner::Genus(_)))
             }),
         }
@@ -2041,14 +2045,14 @@ impl Emitter<'_> {
             // so their source type, not the carrier, selects hexadecimal.
             let bits_width = arg
                 .ty
-                .and_then(|ty| classify(self.types, ty).ok())
+                .and_then(|ty| classify(self.type_view(), ty).ok())
                 .and_then(|class| match class {
                     Ty::Bits(width) => Some(width),
                     _ => None,
                 });
             let char_value = arg
                 .ty
-                .and_then(|ty| classify(self.types, ty).ok())
+                .and_then(|ty| classify(self.type_view(), ty).ok())
                 .is_some_and(|class| class == Ty::Char);
             let (spec, text) = if let Some(width) = bits_width {
                 self.support.need_ints();

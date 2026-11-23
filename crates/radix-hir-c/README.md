@@ -123,7 +123,7 @@ report. It checks the runtime first: `faber.h` compiles on its own and
 other float widths (`f16`, `bf16`), policy floats, absent
 options, sized integers, `inf`, text comparison, nested lists,
 other list methods,
-`ref` / `mut` on scalars, generic genera,
+`ref` / `mut` on scalars, generic genera with methods, size arguments and nested applications of generic genera,
 contracts, shorthand object-literal fields,
 bitwise operators, shifts, other `for` loops (lockstep, map and text sources),
 generic functions, async generators, async methods, failable async functions, unawaited future values, awaited calls outside the local finite-async subset, graphics-stage/device fragments,

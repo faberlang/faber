@@ -252,7 +252,7 @@ impl Emitter<'_> {
                 Ok(Field {
                     name: name.clone(),
                     c_name,
-                    ty: classify(self.types, *ty)?,
+                    ty: classify(self.type_view(), *ty)?,
                     default: None,
                     sponte: false,
                     json_key: name,
@@ -527,10 +527,10 @@ impl Emitter<'_> {
         }
         slots.push("void *".to_owned());
         for param in &sig.params {
-            let class = classify(self.types, param.ty)?;
+            let class = classify(self.type_view(), param.ty)?;
             slots.push(self.c_type(class)?);
         }
-        let ret = returns(self.types, sig.ret)?;
+        let ret = returns(self.type_view(), sig.ret)?;
         let ret_text = match ret {
             Some(ty) => self.c_type(ty)?,
             None => "void".to_owned(),
@@ -582,12 +582,20 @@ impl Emitter<'_> {
         &mut self,
         def_id: DefId,
         genus: &HirStruct,
+        instance: Option<(DefId, Vec<(radix_lexer::Symbol, radix_types::TypeId)>)>,
     ) -> Result<(), CodegenError> {
-        if !genus.type_params.is_empty() {
+        if !genus.type_params.is_empty() && instance.is_none() {
             return Err(not_yet("generic genus"));
         }
         let name = self.names.resolve_symbol(genus.name).to_owned();
-        let c_name = self.items_scope.claim(&format!("g_{name}"));
+        let (layout_id, layout_name, subst) = match instance {
+            Some((synthetic, subst)) => {
+                let number = self.instances.number(synthetic).unwrap_or(0);
+                (synthetic, format!("{name}_{number}"), Some(subst))
+            }
+            None => (def_id, name.clone(), None),
+        };
+        let c_name = self.items_scope.claim(&format!("g_{layout_name}"));
         let mut members = Namer::program_scope();
         let mut fields = Vec::with_capacity(genus.fields.len());
         let mut consts = Vec::new();
@@ -608,8 +616,14 @@ impl Emitter<'_> {
                     return Err(not_yet("class constant without a value"));
                 };
                 let field_name = self.names.resolve_symbol(field.name).to_owned();
-                let ty = classify(self.types, field.ty)?;
-                let c_name = self.items_scope.claim(&format!("k_{name}_{field_name}"));
+                let view = match subst.as_deref() {
+                    Some(subst) => self.type_view().substituted(subst),
+                    None => self.type_view(),
+                };
+                let ty = classify(view, field.ty)?;
+                let c_name = self
+                    .items_scope
+                    .claim(&format!("k_{layout_name}_{field_name}"));
                 consts.push((
                     field_name,
                     ClassConst {
@@ -622,7 +636,11 @@ impl Emitter<'_> {
                 continue;
             }
             let field_name = self.names.resolve_symbol(field.name).to_owned();
-            let declared = classify(self.types, field.ty)?;
+            let view = match subst.as_deref() {
+                Some(subst) => self.type_view().substituted(subst),
+                None => self.type_view(),
+            };
+            let declared = classify(view, field.ty)?;
             let ty = if field.sponte {
                 match crate::ty::Inner::from_ty(declared) {
                     Some(inner) => Ty::Opt(inner),
@@ -662,7 +680,7 @@ impl Emitter<'_> {
             methods.push((method_name, method.def_id));
         }
         self.genera.insert(
-            def_id,
+            layout_id,
             Genus {
                 c_name,
                 name,

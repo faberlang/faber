@@ -40,6 +40,7 @@ mod genus;
 mod grid;
 mod helpers;
 mod host_worker_count;
+mod instance;
 mod items;
 mod leaf_routes;
 mod list;
@@ -91,6 +92,8 @@ mod enumeration_test;
 #[cfg(test)]
 mod float32_test;
 #[cfg(test)]
+mod generic_genus_test;
+#[cfg(test)]
 mod genus_list_test;
 #[cfg(test)]
 mod instans_test;
@@ -141,6 +144,12 @@ use radix_hir::{
 use radix_lexer::Interner;
 use radix_types::TypeTable;
 use std::fmt::Write as _;
+
+impl Emitter<'_> {
+    pub(crate) fn type_view(&self) -> crate::ty::TypeView<'_> {
+        crate::ty::TypeView::new(self.types, self.instances)
+    }
+}
 
 /// Owned source artifact from the C implementation of `Codegen`.
 ///
@@ -631,12 +640,15 @@ impl CCodegen<'_> {
             radix_codegen_shared::unsupported::Target::HirC,
             |expr| c_supports_shaped_lift(types, self.names.interner(), expr),
         )?;
+        // The instance arena is complete before declaration collection or expression typing.
+        let instances = instance::InstanceTable::collect(hir, types)?;
         // Boxing a captured `mut` local changes its declaration, so the decision is made
         // before any body (and therefore any declaration) is emitted.
         let captured_cells = closure::closure_captured_defs(hir);
         Emitter {
             names: &self.names,
             types,
+            instances: &instances,
             scope: Namer::program_scope(),
             items_scope: Namer::program_scope(),
             locals: FxHashMap::default(),
@@ -722,6 +734,8 @@ pub(crate) struct Emitter<'a> {
     names: &'a NameCatalog<'a>,
     /// Semantic types referenced by this pass's HIR and imported signatures.
     types: &'a TypeTable,
+    /// Concrete generic genus applications reached in the module's type arena.
+    instances: &'a instance::InstanceTable,
     /// Names claimed in the function being written; reset per function.
     scope: Namer,
     /// File-scope names: functions (`f_`) and constants (`k_`).
@@ -1193,7 +1207,7 @@ impl Emitter<'_> {
                     _ => Vec::new(),
                 };
                 for field in fields {
-                    if let Ok(class) = classify(self.types, field) {
+                    if let Ok(class) = classify(self.type_view(), field) {
                         self.need_class(class);
                     }
                 }
@@ -1246,11 +1260,11 @@ impl Emitter<'_> {
                 self.support.need(crate::helpers::Helper::Types);
                 if let radix_types::Type::Func(sig) = self.types.get(radix_types::TypeId(id)) {
                     for param in &sig.params {
-                        if let Ok(class) = crate::ty::classify(self.types, param.ty) {
+                        if let Ok(class) = crate::ty::classify(self.type_view(), param.ty) {
                             self.need_class(class);
                         }
                     }
-                    if let Ok(Some(ret)) = crate::ty::returns(self.types, sig.ret) {
+                    if let Ok(Some(ret)) = crate::ty::returns(self.type_view(), sig.ret) {
                         self.need_class(ret);
                     }
                 }

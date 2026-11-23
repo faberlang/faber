@@ -173,7 +173,12 @@ impl Emitter<'_> {
             .iter()
             .zip(&operands)
             .map(|(arg, operand)| {
-                if arg.ty.map(|ty| classify(self.types, ty)).transpose()? == Some(Ty::Char) {
+                if arg
+                    .ty
+                    .map(|ty| classify(self.type_view(), ty))
+                    .transpose()?
+                    == Some(Ty::Char)
+                {
                     self.support.need(Helper::TextAlloc);
                     Ok(format!(
                         "faber_char_text(faber_a, (uint32_t)({}))",

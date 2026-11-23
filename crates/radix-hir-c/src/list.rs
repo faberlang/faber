@@ -90,7 +90,7 @@ impl Emitter<'_> {
         let Some(ty) = expr.ty else {
             return Err(unsupported("list without a resolved type"));
         };
-        match classify(self.types, ty)? {
+        match classify(self.type_view(), ty)? {
             Ty::List(elem) => Ok(elem),
             _ => Err(not_yet("collection that is not a list")),
         }
@@ -1041,7 +1041,7 @@ impl Emitter<'_> {
                 "keyed in-place sort selector with the wrong arity",
             ));
         }
-        let key_class = classify(self.types, signature.ret)?;
+        let key_class = classify(self.type_view(), signature.ret)?;
         let key_elem = match key_class {
             Ty::Int => Elem::Int,
             Ty::Text => Elem::Text,
@@ -1146,7 +1146,9 @@ impl Emitter<'_> {
             radix_types::Type::Func(sig) => sig.params.len(),
             _ => return Err(unsupported("higher-order argument without a signature")),
         };
-        let call_result = result_ty.map(|ty| classify(self.types, ty)).transpose()?;
+        let call_result = result_ty
+            .map(|ty| classify(self.type_view(), ty))
+            .transpose()?;
         self.support.need_ints();
         let (result_class, text) = match op {
             IntrinsicMirKind::HigherOrderAll | IntrinsicMirKind::HigherOrderAny => {
@@ -1327,14 +1329,14 @@ impl Emitter<'_> {
             .ok_or_else(|| unsupported("keyed sort source without a resolved type"))?;
         let element_type = sort_element_type(self.types, source_type)
             .ok_or_else(|| unsupported("keyed sort of a value that is not a list or set"))?;
-        let (Ty::List(elem) | Ty::Set(elem)) = classify(self.types, source_type)? else {
+        let (Ty::List(elem) | Ty::Set(elem)) = classify(self.type_view(), source_type)? else {
             return Err(unsupported(
                 "keyed sort of a value that is not a list or set",
             ));
         };
         let key_type = sort_body_return_type(body)
             .ok_or_else(|| unsupported("keyed sort body without a resolved return"))?;
-        let key_class = classify(self.types, key_type)?;
+        let key_class = classify(self.type_view(), key_type)?;
         // Integer keys of any width compare by exact value in a signed 64-bit cell. Analysis can
         // narrow a key such as `x % 20011` to `u16`, so a sized key is as admissible as `int`.
         // `u64` does not fit that cell and stays refused.
@@ -1356,7 +1358,7 @@ impl Emitter<'_> {
             return Err(not_yet("keyed sort of a nested list"));
         }
 
-        let param_type = classify(self.types, element_type)?;
+        let param_type = classify(self.type_view(), element_type)?;
         let param = HirParam {
             def_id: binding,
             name,
@@ -1376,7 +1378,7 @@ impl Emitter<'_> {
         if self.has_closure_capture(std::slice::from_ref(&param), &callback_body) {
             return Err(not_yet("capturing closure"));
         }
-        let ret = crate::ty::returns(self.types, key_type)?
+        let ret = crate::ty::returns(self.type_view(), key_type)?
             .ok_or_else(|| unsupported("keyed sort key without a return class"))?;
 
         self.need_class(param_type);

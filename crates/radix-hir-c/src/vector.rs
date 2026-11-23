@@ -268,7 +268,7 @@ impl Emitter<'_> {
                 "bounded list capacity does not match vector width",
             ));
         }
-        if classify(self.types, *source_element)? != element.ty() {
+        if classify(self.type_view(), *source_element)? != element.ty() {
             return Err(unsupported(
                 "bounded list element does not match vector element",
             ));
@@ -430,7 +430,7 @@ impl Emitter<'_> {
         let Some(source_ty) = source.ty else {
             return Err(unsupported("vector conversion without a source type"));
         };
-        let source_class = classify(self.types, source_ty)?;
+        let source_class = classify(self.type_view(), source_ty)?;
         match source_class {
             Ty::Vector(source_element, source_width) if source_width == target_width => {
                 if source_element == target_element {

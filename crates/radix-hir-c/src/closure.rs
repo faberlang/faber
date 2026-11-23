@@ -178,7 +178,7 @@ impl Emitter<'_> {
         let Some(ty) = expr.ty else {
             return Err(unsupported("closure without a resolved type"));
         };
-        let Ty::Func(id) = classify(self.types, ty)? else {
+        let Ty::Func(id) = classify(self.type_view(), ty)? else {
             return Err(unsupported("closure of another class"));
         };
         let captures = self.closure_captures(params, body)?;
@@ -186,9 +186,9 @@ impl Emitter<'_> {
         // The result is the closure's own `→ T`, or the function type's result
         // when the compact form left it out (`int x ∴ x * 2`).
         let ret = match ret {
-            Some(ret_ty) => returns(self.types, ret_ty)?,
+            Some(ret_ty) => returns(self.type_view(), ret_ty)?,
             None => match self.types.get(radix_types::TypeId(id)) {
-                radix_types::Type::Func(sig) => returns(self.types, sig.ret)?,
+                radix_types::Type::Func(sig) => returns(self.type_view(), sig.ret)?,
                 _ => return Err(unsupported("closure without a signature")),
             },
         };
@@ -396,10 +396,10 @@ impl Emitter<'_> {
             if param.optional {
                 return Err(not_yet("optional closure parameter"));
             }
-            let pointee = crate::ty::classify_ref(self.types, param.ty)?;
+            let pointee = crate::ty::classify_ref(self.type_view(), param.ty)?;
             let class = match pointee {
                 Some(class) => class,
-                None => classify(self.types, param.ty)?,
+                None => classify(self.type_view(), param.ty)?,
             };
             let shared = matches!(class, Ty::List(_) | Ty::Tensor(_) | Ty::Genus(_));
             match param.mode {

@@ -70,7 +70,7 @@ impl Emitter<'_> {
         let Some(ty) = expr.ty else {
             return Err(unsupported("optional chaining without a resolved type"));
         };
-        let Ty::Opt(inner) = classify(self.types, ty)? else {
+        let Ty::Opt(inner) = classify(self.type_view(), ty)? else {
             return Err(unsupported("optional chaining that is not an optional"));
         };
         let n = self.temps;
@@ -230,7 +230,7 @@ impl Emitter<'_> {
         let Some(ty) = expr.ty else {
             return Err(unsupported("null without a resolved optional type"));
         };
-        let class = classify(self.types, ty)?;
+        let class = classify(self.type_view(), ty)?;
         self.none_of(class)
     }
 
@@ -305,7 +305,7 @@ impl Emitter<'_> {
         subject: &HirExpression,
         ty: radix_types::TypeId,
     ) -> Result<Operand, CodegenError> {
-        let target = classify(self.types, ty)?;
+        let target = classify(self.type_view(), ty)?;
         let value = self.optional_subject(subject)?;
         let Value::Opt(inner) = value.value else {
             return Err(not_yet("type test"));

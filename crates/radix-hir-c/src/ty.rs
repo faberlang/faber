@@ -23,10 +23,61 @@
 //! There is no file I/O, tool execution, or diagnostic rendering here.
 
 use crate::error::{impossible, not_yet};
+use crate::instance::{InstanceKey, InstanceTable, peel_alias};
 use radix_codegen_shared::CodegenError;
+use std::ops::Deref;
+use std::sync::OnceLock;
+
+/// Type arena plus concrete generic-genus identities and an active field substitution.
+#[derive(Clone, Copy)]
+pub(crate) struct TypeView<'a> {
+    pub(crate) table: &'a TypeTable,
+    pub(crate) instances: &'a InstanceTable,
+    pub(crate) subst: Option<&'a [(radix_lexer::Symbol, TypeId)]>,
+}
+
+impl Deref for TypeView<'_> {
+    type Target = TypeTable;
+    fn deref(&self) -> &Self::Target {
+        self.table
+    }
+}
+
+pub(crate) trait IntoTypeView<'a> {
+    fn into_type_view(self) -> TypeView<'a>;
+}
+impl<'a> IntoTypeView<'a> for TypeView<'a> {
+    fn into_type_view(self) -> TypeView<'a> {
+        self
+    }
+}
+impl<'a> IntoTypeView<'a> for &'a TypeTable {
+    fn into_type_view(self) -> TypeView<'a> {
+        static EMPTY: OnceLock<InstanceTable> = OnceLock::new();
+        TypeView {
+            table: self,
+            instances: EMPTY.get_or_init(InstanceTable::default),
+            subst: None,
+        }
+    }
+}
+impl<'a> TypeView<'a> {
+    pub(crate) fn new(table: &'a TypeTable, instances: &'a InstanceTable) -> Self {
+        Self {
+            table,
+            instances,
+            subst: None,
+        }
+    }
+    pub(crate) fn substituted(mut self, subst: &'a [(radix_lexer::Symbol, TypeId)]) -> Self {
+        self.subst = Some(subst);
+        self
+    }
+}
+
 use radix_types::{
-    BitsWidth, DefId, FuncSig, IndexExpr, NumericWidth, Primitive, SemanticMutability, Type,
-    TypeId, TypeTable,
+    AppliedArg, BitsWidth, DefId, FuncSig, IndexExpr, NumericWidth, Primitive, SemanticMutability,
+    Type, TypeId, TypeTable,
 };
 
 /// Integer storage widths other than the signed 64-bit `Ty::Int` cell.
@@ -497,7 +548,7 @@ impl Elem {
             }
             base => {
                 let payload = base.payload();
-                if payload >> 24 != 0 {
+                if payload >> 16 != 0 {
                     return None;
                 }
                 Some(base.tag() | (payload << 8))
@@ -720,7 +771,8 @@ fn map_elem(ty: Ty) -> Option<Elem> {
 ///
 /// # Panics
 /// Panics if any visited type ID is outside `types`.
-pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError> {
+pub(crate) fn classify<'a>(types: impl IntoTypeView<'a>, ty: TypeId) -> Result<Ty, CodegenError> {
+    let types = types.into_type_view();
     match types.get(ty) {
         // A copy wrapper changes duplication at the binding/call site, not the
         // callee's stored class, so it can share alias unwrapping here.
@@ -789,7 +841,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         // for conversions and append checks, not by a distinct list family.
         Type::BoundedOcteti { .. } => Ok(Ty::List(Elem::Bits(BitsWidth::B8))),
         Type::Array(inner) | Type::Queue(inner) | Type::BoundedArray { element: inner, .. }
-            if radix_types::effective_instans_precision(types, *inner).is_some() =>
+            if radix_types::effective_instans_precision(types.table, *inner).is_some() =>
         {
             Err(not_yet("list of instants"))
         }
@@ -894,7 +946,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 .ok()
                 .and_then(vector_elem)
                 .ok_or_else(|| not_yet("vector element type outside the C carrier family"))?;
-            let width = vector_width(types, *width)
+            let width = vector_width(types.table, *width)
                 .filter(|width| *width > 0)
                 .ok_or_else(|| not_yet("vector width outside the fixed C carrier family"))?;
             Ok(Ty::Vector(element, width))
@@ -905,7 +957,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
                 .and_then(tensor_elem)
                 .filter(|elem| matches!(elem, TensorElem::Float | TensorElem::Float32))
                 .ok_or_else(|| not_yet("matrix element type outside the C carrier family"))?;
-            let (rows, columns) = matrix_shape(types, *shape)
+            let (rows, columns) = matrix_shape(types.table, *shape)
                 .ok_or_else(|| not_yet("matrix shape outside the fixed C carrier family"))?;
             Ok(Ty::Matrix(element, rows, columns))
         }
@@ -933,7 +985,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
             Err(not_yet("union type"))
         }
         Type::Option(inner)
-            if radix_types::effective_instans_precision(types, *inner).is_some() =>
+            if radix_types::effective_instans_precision(types.table, *inner).is_some() =>
         {
             Err(not_yet("optional instant type"))
         }
@@ -945,6 +997,40 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
         // now (the C spelling needs the emitter), and the id lets a mismatched
         // signature fail a store check.
         Type::Func(sig) => classify_func(types, sig, ty.0),
+        Type::Param(symbol) => {
+            if let Some((_, replacement)) = types
+                .subst
+                .and_then(|subst| subst.iter().find(|(name, _)| name == symbol))
+            {
+                classify(types, *replacement)
+            } else {
+                Err(not_yet("generic type"))
+            }
+        }
+        Type::Applied(base, args) => {
+            let base = peel_alias(types.table, *base);
+            if let Type::Struct(base_id) = types.get(base)
+                && types.instances.is_generic(*base_id)
+            {
+                let mut concrete = Vec::with_capacity(args.len());
+                for arg in args {
+                    let AppliedArg::Type(arg) = arg else {
+                        return Err(not_yet("generic genus application"));
+                    };
+                    concrete.push(peel_alias(types.table, *arg));
+                }
+                let key = InstanceKey {
+                    base: *base_id,
+                    args: concrete,
+                };
+                return types
+                    .instances
+                    .get(&key)
+                    .map(Ty::Genus)
+                    .ok_or_else(|| not_yet("generic genus application"));
+            }
+            Err(not_yet("generic type"))
+        }
         other => Err(not_yet(describe(other))),
     }
 }
@@ -960,7 +1046,7 @@ pub(crate) fn classify(types: &TypeTable, ty: TypeId) -> Result<Ty, CodegenError
 /// # Errors
 /// Rejects unsupported signature effects and propagates parameter/result class
 /// rejections. This helper does not check defaults, argument markers, or call arity.
-fn classify_func(types: &TypeTable, sig: &FuncSig, id: u32) -> Result<Ty, CodegenError> {
+fn classify_func<'a>(types: TypeView<'a>, sig: &FuncSig, id: u32) -> Result<Ty, CodegenError> {
     if !sig.type_params.is_empty() || sig.err.is_some() || sig.is_async || sig.is_generator {
         return Err(not_yet("function value outside the subset"));
     }
@@ -986,7 +1072,11 @@ fn classify_func(types: &TypeTable, sig: &FuncSig, id: u32) -> Result<Ty, Codege
 ///
 /// # Panics
 /// Panics if a visited type ID is outside `types`.
-pub(crate) fn classify_ref(types: &TypeTable, ty: TypeId) -> Result<Option<Ty>, CodegenError> {
+pub(crate) fn classify_ref<'a>(
+    types: impl IntoTypeView<'a>,
+    ty: TypeId,
+) -> Result<Option<Ty>, CodegenError> {
+    let types = types.into_type_view();
     match types.get(ty) {
         Type::Alias(_, inner) => classify_ref(types, *inner),
         Type::Ref(SemanticMutability::Copy, _) => Ok(None),
@@ -1030,7 +1120,11 @@ pub(crate) fn read_class(types: &TypeTable, ty: TypeId) -> Option<Ty> {
 ///
 /// # Panics
 /// Panics if a visited type ID is outside `types`.
-pub(crate) fn returns(types: &TypeTable, ty: TypeId) -> Result<Option<Ty>, CodegenError> {
+pub(crate) fn returns<'a>(
+    types: impl IntoTypeView<'a>,
+    ty: TypeId,
+) -> Result<Option<Ty>, CodegenError> {
+    let types = types.into_type_view();
     match types.get(ty) {
         Type::Alias(_, inner) => returns(types, *inner),
         // `→ none` names a function that returns nothing, and `→ never` one
@@ -1274,3 +1368,7 @@ fn describe(ty: &Type) -> &'static str {
         _ => "type outside the scalar subset",
     }
 }
+
+#[cfg(test)]
+#[path = "ty_test.rs"]
+mod ty_test;

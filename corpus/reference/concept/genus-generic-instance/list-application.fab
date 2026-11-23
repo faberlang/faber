@@ -1,0 +1,27 @@
++++ toml
+term = "list of a generic genus instance"
+kind = "concept"
+grammar = ["fab_file", "program", "statement", "statement_core", "genus_decl", "genus_member", "genus_field_decl", "generic_params", "generic_param", "type_annotation", "owned_type", "base_type", "type_arguments", "typed_constructor", "field_list", "field_init", "field_key", "sit_decl", "incipit_stmt", "redde_stmt", "expression", "nota_stmt"]
+category = "generic"
+canonical = false
+summary = "Lists use the concrete layout identity of an applied generic genus."
+syntax = "list<Box<int>>"
+related = ["generic", "genus", "lista"]
+locale = "en"
+
++++ faber
+class Box<T> {
+    mut T value
+}
+
+main {
+    let Box<int> one ← Box<int> { value = 9 }
+    let Box<int> two ← Box<int> { value = 12 }
+    let list<Box<int>> boxes ← [one, two]
+    print boxes[0]!.value
+    print boxes[1]!.value
+}
+
++++ text stdout
+9
+12

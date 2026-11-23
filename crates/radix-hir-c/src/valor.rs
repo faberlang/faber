@@ -105,7 +105,7 @@ impl Emitter<'_> {
             let item = self.expr(expression)?;
             let source = expression
                 .ty
-                .map(|ty| crate::ty::classify(self.types, ty))
+                .map(|ty| crate::ty::classify(self.type_view(), ty))
                 .transpose()?;
             let item = if item.value == Value::Valor {
                 item
