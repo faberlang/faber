@@ -1086,6 +1086,27 @@ fn an_explicit_fault_reports_the_lowest_lane_and_stops_the_chunk() {
 }
 
 #[test]
+fn i64_max_plus_one_at_a_trapping_store_takes_the_fatal_arithmetic_status() {
+    let mut k = KernelBuilder::new("one_past_i64_max");
+    let out = k.buffer("out", ScalarType::I64, Access::Write);
+    k.store_with(
+        out.at(lit_u32(0)),
+        add(
+            lit_int(ScalarType::I64, i128::from(i64::MAX)),
+            lit_int(ScalarType::I64, 1),
+        ),
+        AccessWidth::W1,
+        StorePolicy::Trapping,
+    );
+    let program = one_stage(k.finish(), Launch::linear(Size::lit(1), Size::lit(1)));
+    let memory = Memory::new().with_buffer("out", Buffer::zeroed(ScalarType::I64, 1));
+    let (_, execution) = oracle(&program, &memory);
+    assert_eq!(execution.fault.expect("the i64 landing faults").lane, 0);
+    let got = native(&program, &memory, &[(0, 1)]);
+    assert_eq!(got.status, [abi::STATUS_FATAL, 0, abi::FATAL_ARITHMETIC]);
+}
+
+#[test]
 fn a_trapping_store_and_a_zero_divisor_are_fatal_arithmetic_at_their_lane() {
     let mut k = KernelBuilder::new("traps");
     k.lane_domain();

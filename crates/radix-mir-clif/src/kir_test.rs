@@ -18,6 +18,39 @@ fn copy_program(target: &Target) -> Program {
     p.build()
 }
 
+fn wide_intermediate_program(target: &Target) -> Program {
+    use radix_kir::build::expr::lit_int;
+    use radix_kir::ir::{ArithOp, Expr};
+
+    let mut k = KernelBuilder::new("wide_intermediate");
+    let a = k.scalar("a", ScalarType::I64);
+    let out = k.buffer("out", ScalarType::I64, Access::Write);
+    let sum = Expr::arith(ArithOp::Add, a, lit_int(ScalarType::I64, 1));
+    let value = Expr::arith(ArithOp::Div, sum, lit_int(ScalarType::I64, 2));
+    k.store(out.at(lit_u32(0)), value);
+    let mut p = ProgramBuilder::new("t", target, KernelTier::Default);
+    p.stage(k.finish(), Launch::linear(Size::lit(1), Size::lit(1)));
+    p.build()
+}
+
+#[test]
+fn a_signed_word_intermediate_outside_i64_is_refused_by_capability_name() {
+    use radix_kir::capability::Feature;
+
+    let target = Target::cranelift();
+    match ClifPrinter.print(&wide_intermediate_program(&target), &target) {
+        Err(PrintError::Refused { missing }) => assert!(
+            missing
+                .missing
+                .iter()
+                .any(|requirement| requirement.feature == Feature::WideIntegerCarrier),
+            "{}",
+            missing.render()
+        ),
+        other => panic!("expected wide-carrier refusal, got {other:?}"),
+    }
+}
+
 #[test]
 fn a_valid_program_prints() {
     let target = Target::cranelift();
