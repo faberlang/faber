@@ -7,7 +7,6 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [dev-dependencies]
-radix-hygiene = { path = "../radix-hygiene" }
 
 # Bundled into the faber core-support archive, which ships crate roots
 # without the radix workspace root manifest. Keep lints self-contained so

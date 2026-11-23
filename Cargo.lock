@@ -619,7 +619,6 @@ dependencies = [
  "radix",
  "radix-codegen-shared",
  "radix-hir-faber",
- "radix-hygiene",
  "radix-mir",
  "radix-mir-clif",
  "radix-mir-fmir",
@@ -654,7 +653,6 @@ version = "0.1.0"
 dependencies = [
  "httparse",
  "libc",
- "radix-hygiene",
  "rusqlite",
  "rustls",
  "rustls-pemfile",
@@ -807,9 +805,6 @@ dependencies = [
 [[package]]
 name = "handroll"
 version = "0.1.0"
-dependencies = [
- "radix-hygiene",
-]
 
 [[package]]
 name = "hash32"
@@ -1106,7 +1101,6 @@ name = "proba"
 version = "0.1.0"
 dependencies = [
  "radix",
- "radix-hygiene",
 ]
 
 [[package]]
@@ -1178,7 +1172,6 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 name = "radix"
 version = "0.84.0"
 dependencies = [
- "radix-hygiene",
  "radix-module",
  "radix-program",
 ]
@@ -1186,9 +1179,6 @@ dependencies = [
 [[package]]
 name = "radix-abi"
 version = "0.84.0"
-dependencies = [
- "radix-hygiene",
-]
 
 [[package]]
 name = "radix-codegen-shared"
@@ -1197,7 +1187,6 @@ dependencies = [
  "handroll",
  "radix-diagnostics",
  "radix-hir",
- "radix-hygiene",
  "radix-lexer",
  "radix-runtime-contract",
  "radix-target",
@@ -1208,7 +1197,6 @@ dependencies = [
 name = "radix-diagnostics"
 version = "0.84.0"
 dependencies = [
- "radix-hygiene",
  "serde",
 ]
 
@@ -1218,7 +1206,6 @@ version = "0.84.0"
 dependencies = [
  "handroll",
  "postcard",
- "radix-hygiene",
  "radix-lexer",
  "radix-syntax",
  "radix-types",
@@ -1234,7 +1221,6 @@ dependencies = [
  "radix-codegen-shared",
  "radix-diagnostics",
  "radix-hir",
- "radix-hygiene",
  "radix-intrinsics",
  "radix-lexer",
  "radix-module",
@@ -1251,7 +1237,6 @@ dependencies = [
  "radix-codegen-shared",
  "radix-diagnostics",
  "radix-hir",
- "radix-hygiene",
  "radix-intrinsics",
  "radix-lexer",
  "radix-parser",
@@ -1268,7 +1253,6 @@ dependencies = [
  "handroll",
  "postcard",
  "radix-hir",
- "radix-hygiene",
  "radix-lexer",
  "radix-syntax",
  "radix-types",
@@ -1284,7 +1268,6 @@ version = "0.1.0"
 name = "radix-intrinsics"
 version = "0.84.0"
 dependencies = [
- "radix-hygiene",
  "radix-types",
 ]
 
@@ -1295,7 +1278,6 @@ dependencies = [
  "handroll",
  "proptest",
  "radix-diagnostics",
- "radix-hygiene",
  "serde",
  "unicode-ident",
  "unicode-normalization",
@@ -1308,7 +1290,6 @@ version = "0.84.0"
 dependencies = [
  "handroll",
  "radix-hir",
- "radix-hygiene",
  "radix-lexer",
  "radix-runtime-contract",
  "radix-types",
@@ -1342,7 +1323,6 @@ dependencies = [
  "handroll",
  "postcard",
  "radix-hir",
- "radix-hygiene",
  "radix-lexer",
  "radix-mir",
  "radix-types",
@@ -1359,7 +1339,6 @@ dependencies = [
  "handroll",
  "radix-codegen-shared",
  "radix-hir",
- "radix-hygiene",
  "radix-lexer",
  "radix-mir",
  "radix-runtime-contract",
@@ -1378,7 +1357,6 @@ dependencies = [
  "radix-codegen-shared",
  "radix-diagnostics",
  "radix-hir",
- "radix-hygiene",
  "radix-intrinsics",
  "radix-lexer",
  "radix-mir",
@@ -1407,7 +1385,6 @@ dependencies = [
  "radix-hir-c",
  "radix-hir-faber",
  "radix-hir-fhir",
- "radix-hygiene",
  "radix-intrinsics",
  "radix-lexer",
  "radix-mir",
@@ -1434,7 +1411,6 @@ name = "radix-parser"
 version = "0.84.0"
 dependencies = [
  "radix-diagnostics",
- "radix-hygiene",
  "radix-lexer",
  "radix-syntax",
  "radix-target",
@@ -1449,7 +1425,6 @@ dependencies = [
  "handroll",
  "postcard",
  "radix-codegen-shared",
- "radix-hygiene",
  "radix-mir",
  "radix-mir-clif",
  "radix-mir-fmir",
@@ -1467,9 +1442,6 @@ dependencies = [
 [[package]]
 name = "radix-runtime-contract"
 version = "0.84.0"
-dependencies = [
- "radix-hygiene",
-]
 
 [[package]]
 name = "radix-semantic"
@@ -1481,7 +1453,6 @@ dependencies = [
  "radix-diagnostics",
  "radix-hir",
  "radix-hir-fhir",
- "radix-hygiene",
  "radix-intrinsics",
  "radix-lexer",
  "radix-parser",
@@ -1499,7 +1470,6 @@ dependencies = [
 name = "radix-syntax"
 version = "0.84.0"
 dependencies = [
- "radix-hygiene",
  "radix-lexer",
  "serde",
 ]
@@ -1507,16 +1477,12 @@ dependencies = [
 [[package]]
 name = "radix-target"
 version = "0.84.0"
-dependencies = [
- "radix-hygiene",
-]
 
 [[package]]
 name = "radix-types"
 version = "0.84.0"
 dependencies = [
  "handroll",
- "radix-hygiene",
  "radix-lexer",
  "radix-syntax",
  "rand 0.8.8",

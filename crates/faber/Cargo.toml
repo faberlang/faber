@@ -24,10 +24,6 @@ path = "tests/main.rs"
 name = "corpus_cli"
 path = "tests/corpus_cli.rs"
 
-[[test]]
-name = "hygiene"
-path = "tests/hygiene.rs"
-
 [dependencies]
 # Private compiler workspace (local org layout). Not published with this crate.
 radix = { path = "../radix", default-features = false }
@@ -106,7 +102,6 @@ radix-semantic = { path = "../radix-semantic" }
 [target.'cfg(target_os = "macos")'.dependencies]
 
 [dev-dependencies]
-radix-hygiene = { path = "../radix-hygiene" }
 
 [features]
 default = ["run", "prebuilt-clif-runtime"]

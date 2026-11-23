@@ -19,7 +19,6 @@ radix-types = { path = "../radix-types" }
 unicode-width = "0.2"
 
 [dev-dependencies]
-radix-hygiene = { path = "../radix-hygiene" }
 radix-parser = { path = "../radix-parser" }
 
 [lints.clippy]

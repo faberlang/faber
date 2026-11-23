@@ -26,12 +26,6 @@ implicit_hasher = "allow"
 # explicit-signature style; separate from the pedantic debt this scope cleared.
 too_many_arguments = "allow"
 
-# The hygiene scan is its own target, so `cargo test --test hygiene` (CI and the
-# per-change proof) runs it by name.
-[[test]]
-name = "hygiene"
-path = "tests/hygiene.rs"
-
 # The full-compile benchmark also times the in-process scripting path
 # (`radix_module::mir::run_source`, the runner lane); a core-only build excludes it.
 [dependencies]
@@ -72,7 +66,6 @@ wait-timeout = "0.2"
 tempfile = { version = "3", optional = true }
 
 [dev-dependencies]
-radix-hygiene = { path = "../radix-hygiene" }
 tempfile = "3"
 # Build-time `praefixum` evaluation runs the lowered MIR on the Cranelift JIT in this process,
 # which needs the runtime's symbols and host calls. This crate never links a `runtime/*` crate, so

@@ -18,5 +18,4 @@ unicode-script = "0.5"
 workspace = true
 
 [dev-dependencies]
-radix-hygiene = { path = "../radix-hygiene" }
 proptest = "1.11.0"

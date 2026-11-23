@@ -111,7 +111,7 @@ the root, and clippy pedantic is denied workspace-wide.
 | `faber-leaf` | native effect leaves (fs, stdio, process, clock, entropy, tcp, http, websocket) |
 | `proba` | proba inventory and MIR-runner case execution (`faber test`) |
 | `handroll` | std-only, zero-dependency primitives (entropy, sha256, the `Magnus` bignum) |
-| `radix-hygiene` | the production-code hygiene budget scanner used by each crate's `tests/hygiene.rs` |
+| `radix-hygiene` | the production-code hygiene budget scanner; each crate's `hygiene.toml` sets its ceilings, enforced by one workspace-wide test |
 
 Crate layout moves. Search the live tree before trusting this table;
 `references/source-map.md` lists first stops per concern.
@@ -277,10 +277,12 @@ silence.
 - Grammar is law: check `grammar/EBNF.md` and the nearest `corpus/` exempla
   before inventing a rule. Preserve explicit syntactic distinctions in the AST.
 - Malformed input yields diagnostics and forward motion, never a panic or hang.
-- Production code obeys the hygiene budgets: each crate's `tests/hygiene.rs`
+- Production code obeys the hygiene budgets: each crate's `hygiene.toml`
   gives monotonic ceilings for `unwrap`, `expect`, `panic!`, `todo!` and
   similar, and requires tests in companion `_test.rs` files, not inline modules.
-  Lowering a budget is fine; raising one needs a stated reason.
+  One workspace-wide test (`cargo test -p radix-hygiene --test workspace_budgets`)
+  reads every member's `hygiene.toml`, so a crate adds no hygiene test of its
+  own. Lowering a budget is fine; raising one needs a stated reason.
 - Fix the phase that is wrong. A later phase compensating for an earlier one is
   a defect.
 - Width limits apply only at the store: integer arithmetic is exact inside the

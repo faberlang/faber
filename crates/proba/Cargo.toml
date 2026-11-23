@@ -11,6 +11,3 @@ radix = { path = "../radix", default-features = false }
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-radix-hygiene = { path = "../radix-hygiene" }

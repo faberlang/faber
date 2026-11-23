@@ -7,8 +7,5 @@ license = "MIT OR Apache-2.0"
 # std-only, zero dependencies — enforced by manifest_is_std_only (U5a).
 [dependencies]
 
-[dev-dependencies]
-radix-hygiene = { path = "../radix-hygiene" }
-
 [lints]
 workspace = true

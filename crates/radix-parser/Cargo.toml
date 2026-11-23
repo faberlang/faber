@@ -13,9 +13,6 @@ radix-diagnostics = { path = "../radix-diagnostics" }
 radix-types = { path = "../radix-types" }
 radix-target = { path = "../radix-target" }
 
-[dev-dependencies]
-radix-hygiene = { path = "../radix-hygiene" }
-
 [lints.clippy]
 # Group first at lower priority so per-lint allows below win package-wide.
 pedantic = { level = "deny", priority = -1 }

@@ -21,7 +21,6 @@ radix-syntax = { path = "../radix-syntax" }
 radix-types = { path = "../radix-types" }
 
 [dev-dependencies]
-radix-hygiene = { path = "../radix-hygiene" }
 # The pinned-output and rejection tests compile Faber source through the
 # module compiler. Cargo allows this dev-dependency cycle (radix-module
 # depends on this crate through its default-off `hir-c` feature). `mir-core`

@@ -28,5 +28,3 @@ mir-core = ["radix-module/mir-core"]
 interpreter = ["mir-core", "radix-module/interpreter", "radix-program/interpreter"]
 hir-c = ["radix-module/hir-c", "radix-program/hir-c"]
 
-[dev-dependencies]
-radix-hygiene = { path = "../radix-hygiene" }

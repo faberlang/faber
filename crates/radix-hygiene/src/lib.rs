@@ -19,9 +19,10 @@
 //! assertion functions panic on violations. No files are written, processes launched, environment
 //! variables read, or compiler diagnostics emitted here.
 //!
-//! The integration tests in `tests/hygiene.rs`, `tests/env_var_scan.rs`, and
-//! `tests/workspace_budgets.rs` exercise scanner and policy-file behavior; per-member
-//! `hygiene.toml` files choose their own production budgets.
+//! The integration tests in `tests/scanner.rs`, `tests/env_var_scan.rs`,
+//! `tests/lint_suppressions.rs`, and `tests/workspace_budgets.rs` exercise scanner and
+//! policy-file behavior; per-member `hygiene.toml` files choose their own production
+//! budgets, and `tests/workspace_budgets.rs` enforces every one of them.
 
 use std::fs;
 use std::path::{Path, PathBuf};

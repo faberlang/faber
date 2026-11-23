@@ -17,6 +17,3 @@ too_many_lines = "allow"
 
 [dependencies]
 radix-types = { path = "../radix-types" }
-
-[dev-dependencies]
-radix-hygiene = { path = "../radix-hygiene" }

@@ -1,37 +1,10 @@
+//! Scanner behaviour: source scrubbing, inline-test counting, and the
+//! workspace-wide diagnostic-text assertion scan.
+
 #![allow(clippy::absurd_extreme_comparisons)]
 
-use radix_hygiene::{Budgets, ScanConfig, assert_budgets};
 use std::fs;
 use std::path::Path;
-
-fn config() -> ScanConfig {
-    ScanConfig {
-        source_roots: vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")],
-        exclude_path_suffixes: Vec::new(),
-        subtract_self_expect: true,
-        check_companion_convention: false,
-    }
-}
-
-const BUDGETS: Budgets = Budgets {
-    unwrap: 0,
-    expect: 0,
-    panic: 0,
-    unreachable: 0,
-    todo: 0,
-    unimplemented: 0,
-    let_underscore: 0,
-    inline_test_modules: 0,
-    test_attr_in_production: 0,
-};
-
-#[test]
-fn production_hygiene_budgets() {
-    let cfg = config();
-    let files = radix_hygiene::collect_production_files(&cfg);
-    let counts = radix_hygiene::count_budgets(&files, cfg.subtract_self_expect);
-    assert_budgets(counts, BUDGETS);
-}
 
 fn count_inline(src: &str) -> usize {
     radix_hygiene::count_inline_test_modules(&radix_hygiene::scrub_rust_source(src))
@@ -549,7 +522,7 @@ fn is_rust_test_file(path: &Path) -> bool {
 /// triggers the scan is deleted, not kept as a precaution.
 fn diagnostic_text_assertion_allowlisted(root: &Path, path: &Path) -> bool {
     let rel = display_relative(root, path);
-    rel == "crates/radix-hygiene/tests/hygiene.rs"
+    rel == "crates/radix-hygiene/tests/scanner.rs"
         // Renderer contract: diagnostic render tests and pack-template
         // interpolation (issue-vs-code fallback, localized row resolution).
         || rel == "crates/radix-module/src/diagnostics/render_test.rs"

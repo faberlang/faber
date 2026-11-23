@@ -19,5 +19,4 @@ workspace = true
 
 
 [dev-dependencies]
-radix-hygiene = { path = "../radix-hygiene" }
 serde_json = "1"

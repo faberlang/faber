@@ -24,7 +24,6 @@ regex-syntax = "0.8"
 stacker = "0.1"
 
 [dev-dependencies]
-radix-hygiene = { path = "../radix-hygiene" }
 radix-syntax = { path = "../radix-syntax" }
 
 [lints.clippy]
