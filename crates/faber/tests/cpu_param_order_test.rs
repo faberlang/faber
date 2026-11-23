@@ -68,6 +68,19 @@ fn scalar_after_output_runs_on_the_cpu_device() {
         radix::module::driver::SectionStream::Stdout,
     )
     .expect("the case carries a stdout golden");
+    // Every form prints its mismatch count against the f64 reference, so an
+    // empty or shorter golden would let the comparison below pass while
+    // proving nothing.
+    let golden: Vec<&str> = expected.lines().collect();
+    assert_eq!(
+        golden.len(),
+        35,
+        "the case prints one reference line per form and shape: {expected:?}"
+    );
+    assert!(
+        golden.iter().all(|line| *line == "0"),
+        "every form matches its reference: {expected:?}"
+    );
     let output = Command::new(env!("CARGO_BIN_EXE_faber"))
         .args(["run", "--target", "clif-jit", "--device", "cpu"])
         .arg(case())
