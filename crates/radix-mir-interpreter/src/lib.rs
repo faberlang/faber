@@ -180,7 +180,6 @@ use radix_mir::{
     MirType, MirUnOp, MirValidationContext, MirValue, MirValueId, MirValueKind, ValidatedMir,
 };
 use radix_runtime_contract::display_tokens::DisplayTokens;
-use radix_runtime_contract::trap::text as trap_text;
 use radix_types::{IndexExpr, NumericWidth, Primitive, RuntimeExtentId, Type, TypeId, TypeTable};
 use regex_program::RegexProgram;
 use std::cell::RefCell;

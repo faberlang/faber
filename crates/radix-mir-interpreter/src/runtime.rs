@@ -95,11 +95,10 @@ use radix_runtime_contract::tensor::{
     ERR_MATMUL_INNER_DIMENSION, ERR_MATMUL_RECEIVER_RANK, ERR_PONDE_INVALID_INDEX,
     tensor_dim_non_negative, tensor_flat_offset, tensor_shape_element_count,
 };
+use radix_runtime_contract::trap::Trap;
 use radix_runtime_contract::trap::text::{
-    ASSERTION_FAILED, BOUNDED_COLLECTION_PUSH_AT_CAPACITY, BYTES_INDEX_TRAP, INTERVAL_STEP,
-    LIST_INDEX_OUT_OF_BOUNDS, MAP_MISSING_KEY, NUMERUS_OVERFLOW, RANGE_STEP,
-    TEXT_INDEX_OUT_OF_BOUNDS, UNWRAP_OF_NIHIL, list_window_outside, text_window_outside,
-    window_inside,
+    ASSERTION_FAILED, BOUNDED_COLLECTION_PUSH_AT_CAPACITY, INTERVAL_STEP, NUMERUS_OVERFLOW,
+    RANGE_STEP, UNWRAP_OF_NIHIL, list_window_outside, text_window_outside, window_inside,
 };
 use radix_types::{
     IndexExpr, IndexId, MirMathFunction, NumericWidth, Primitive, Type, TypeId, TypeTable,
@@ -540,6 +539,13 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                                 span,
                                 list_window_outside(start, end, items.len()),
                                 "runner_list_window_out_of_bounds",
+                            )
+                            .with_fault_identity(
+                                &Trap::ListWindowOutOfBounds {
+                                    start,
+                                    end,
+                                    len: items.len(),
+                                },
                             ),
                             start,
                             end,
@@ -588,7 +594,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                                 span,
                                 BOUNDED_COLLECTION_PUSH_AT_CAPACITY,
                                 "runner_collection_push_capacity",
-                            ));
+                            )
+                            .with_fault_identity(&Trap::BoundedCollectionPushAtCapacity));
                         }
                         cell.borrow_mut().push(item);
                         Ok(Value::Unit)
@@ -615,7 +622,8 @@ impl<H: super::Host + ?Sized> Runner<'_, H> {
                                 span,
                                 BOUNDED_COLLECTION_PUSH_AT_CAPACITY,
                                 "runner_collection_push_capacity",
-                            ));
+                            )
+                            .with_fault_identity(&Trap::BoundedCollectionPushAtCapacity));
                         }
                         bytes.push(byte_from_value(&item, span)?);
                         // bytes owns its bytes, so place receivers need write-back for mutation to

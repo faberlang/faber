@@ -1,9 +1,11 @@
 //! Place reads and writes: locals, temps, base places, projections, and proven
 //! collection indexes.
 
+use radix_runtime_contract::trap::Trap;
+
 use super::{
     Host, MirLocalId, MirPlace, MirPlaceBase, MirProjection, MirTempId, MirValueId, Runner,
-    RunnerError, Span, Value, round_f64_to_f32, trap_text, value, write_slot,
+    RunnerError, Span, Value, round_f64_to_f32, value, write_slot,
 };
 
 impl<H: Host + ?Sized> Runner<'_, H> {
@@ -230,7 +232,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
             radix_mir::MirProjection::ProvenIndex(index) if matches!(value, Value::Array(_)) => {
                 let index = self.eval_operand(index, span)?;
                 let Some(at) = value::proven_position(&index) else {
-                    return Err(RunnerError::internal(span, trap_text::NEGATIVE_INDEX));
+                    return Err(RunnerError::trap(span, &Trap::NegativeIndex));
                 };
                 let Value::Array(cell) = value else {
                     return Err(RunnerError::internal(span, "index write on non-array"));
@@ -247,7 +249,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                         {
                             let mut borrow = cell.borrow_mut();
                             let slot = borrow.get_mut(idx).ok_or_else(|| {
-                                RunnerError::internal(span, trap_text::LIST_INDEX_OUT_OF_BOUNDS)
+                                RunnerError::trap(span, &Trap::ListIndexOutOfBounds)
                             })?;
                             *slot = assigned;
                         }
@@ -258,7 +260,7 @@ impl<H: Host + ?Sized> Runner<'_, H> {
                         {
                             let mut borrow = lanes.borrow_mut();
                             let slot = borrow.get_mut(idx).ok_or_else(|| {
-                                RunnerError::internal(span, trap_text::LIST_INDEX_OUT_OF_BOUNDS)
+                                RunnerError::trap(span, &Trap::ListIndexOutOfBounds)
                             })?;
                             *slot = assigned;
                         }

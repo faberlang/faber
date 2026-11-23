@@ -1,13 +1,14 @@
 //! Collection helpers: capacity, map snapshots, indexing, argument decoding,
 //! element-count checks, containment, and set algebra.
 
+use radix_runtime_contract::trap::Trap;
+
 use super::{
-    BYTES_INDEX_TRAP, ERR_ACCIPE_INVALID_INDEX, ERR_ELEMENT_COUNT_OVERFLOW, IndexExpr,
-    LIST_INDEX_OUT_OF_BOUNDS, MAP_MISSING_KEY, MirCollectionOp, MirOperand, MirPlaceBase,
-    MirProjection, MirType, Primitive, Rc, RefCell, Runner, RunnerError, Span,
-    TEXT_INDEX_OUT_OF_BOUNDS, TensorValue, Type, TypeId, Value, as_text_str, byte_from_value,
-    index_failure, shape_element, tensor_dim_non_negative, tensor_shape_element_count,
-    text_window_outside, values_equal, window_bounds, window_failure, window_inside, window_step,
+    ERR_ACCIPE_INVALID_INDEX, ERR_ELEMENT_COUNT_OVERFLOW, IndexExpr, MirCollectionOp, MirOperand,
+    MirPlaceBase, MirProjection, MirType, Primitive, Rc, RefCell, Runner, RunnerError, Span,
+    TensorValue, Type, TypeId, Value, as_text_str, byte_from_value, index_failure, shape_element,
+    tensor_dim_non_negative, tensor_shape_element_count, text_window_outside, values_equal,
+    window_bounds, window_failure, window_inside, window_step,
 };
 
 impl<H: crate::Host + ?Sized> Runner<'_, H> {
@@ -223,7 +224,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                         .collect::<Result<Vec<_>, _>>()?;
                     let Some((start, end)) = window_inside(start, end, bytes.len()) else {
                         return Err(window_failure(
-                            RunnerError::internal(span, BYTES_INDEX_TRAP),
+                            RunnerError::trap(span, &Trap::BytesIndexOutOfBounds),
                             start,
                             end,
                             bytes.len(),
@@ -238,7 +239,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 let items = cell.borrow();
                 items.get(idx).cloned().ok_or_else(|| {
                     index_failure(
-                        RunnerError::internal(span, LIST_INDEX_OUT_OF_BOUNDS),
+                        RunnerError::trap(span, &Trap::ListIndexOutOfBounds),
                         idx,
                         items.len(),
                     )
@@ -250,7 +251,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 let lanes = lanes.borrow();
                 lanes.get(idx).cloned().ok_or_else(|| {
                     index_failure(
-                        RunnerError::internal(span, LIST_INDEX_OUT_OF_BOUNDS),
+                        RunnerError::trap(span, &Trap::ListIndexOutOfBounds),
                         idx,
                         lanes.len(),
                     )
@@ -277,7 +278,8 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                                 span,
                                 text_window_outside(start, end, len),
                                 "runner_text_range_out_of_bounds",
-                            ),
+                            )
+                            .with_fault_identity(&Trap::TextWindowOutOfBounds { start, end, len }),
                             start,
                             end,
                             len,
@@ -302,7 +304,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     Ok(Value::Ascii(byte))
                 } else {
                     Err(index_failure(
-                        RunnerError::internal(span, TEXT_INDEX_OUT_OF_BOUNDS),
+                        RunnerError::trap(span, &Trap::TextIndexOutOfBounds),
                         idx,
                         1,
                     ))
@@ -312,7 +314,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 if let Some((start, end)) = window_bounds(index, span)? {
                     let Some((start, end)) = window_inside(start, end, bytes.len()) else {
                         return Err(window_failure(
-                            RunnerError::internal(span, BYTES_INDEX_TRAP),
+                            RunnerError::trap(span, &Trap::BytesIndexOutOfBounds),
                             start,
                             end,
                             bytes.len(),
@@ -329,7 +331,7 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                     .map(|byte| Value::Int(i64::from(*byte)))
                     .ok_or_else(|| {
                         index_failure(
-                            RunnerError::internal(span, BYTES_INDEX_TRAP),
+                            RunnerError::trap(span, &Trap::BytesIndexOutOfBounds),
                             idx,
                             bytes.len(),
                         )
@@ -340,14 +342,14 @@ impl<H: crate::Host + ?Sized> Runner<'_, H> {
                 cell.borrow()
                     .get(&key)
                     .cloned()
-                    .ok_or_else(|| RunnerError::internal(span, MAP_MISSING_KEY))
+                    .ok_or_else(|| RunnerError::trap(span, &Trap::MapMissingKey))
             }
             Value::Ledger(cell) => {
                 let key = index.to_key(span)?;
                 cell.borrow()
                     .get(&key)
                     .cloned()
-                    .ok_or_else(|| RunnerError::internal(span, MAP_MISSING_KEY))
+                    .ok_or_else(|| RunnerError::trap(span, &Trap::MapMissingKey))
             }
             // This value-level read cannot execute MIR custom edge callbacks.
             Value::Tensor(tensor) => {
