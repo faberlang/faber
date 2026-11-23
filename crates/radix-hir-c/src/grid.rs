@@ -115,7 +115,7 @@ impl HirVisitor for TermFacts {
 }
 
 impl Emitter<'_> {
-    /// Lower an admitted float grid reduction to one typed callback and one block dispatch.
+    /// Lower an admitted grid reduction to one typed callback and one block dispatch.
     pub(crate) fn grid_float_reduction(
         &mut self,
         expression: &HirExpression,
@@ -134,8 +134,15 @@ impl Emitter<'_> {
         else {
             return Err(not_yet("grid reduction outside the C floating subset"));
         };
-        if !matches!(op, HirReductionOp::Sum | HirReductionOp::Product)
-            || group.is_some()
+        if !matches!(
+            op,
+            HirReductionOp::Sum
+                | HirReductionOp::Product
+                | HirReductionOp::Max
+                | HirReductionOp::Min
+                | HirReductionOp::ArgMax
+                | HirReductionOp::ArgMin
+        ) || group.is_some()
             || filum.is_none()
             || identity.is_some()
             || coordinates.is_empty()
@@ -165,16 +172,40 @@ impl Emitter<'_> {
             }
         }
         let source_value = self.expr(source)?;
-        let Value::Tensor(elem @ (TensorElem::Float | TensorElem::Float32)) = source_value.value
-        else {
-            return Err(not_yet("grid reduction source outside f32/f64"));
+        let Value::Tensor(elem) = source_value.value else {
+            return Err(not_yet("grid reduction source outside a numeric tensor"));
         };
+        if !matches!(
+            elem,
+            TensorElem::Float | TensorElem::Float32 | TensorElem::Int | TensorElem::Sized(_)
+        ) {
+            return Err(not_yet("grid reduction source outside a numeric tensor"));
+        }
+        let elem_ty = elem.ty();
+        let is_float = matches!(elem, TensorElem::Float | TensorElem::Float32);
+        let ordered = matches!(
+            op,
+            HirReductionOp::Max
+                | HirReductionOp::Min
+                | HirReductionOp::ArgMax
+                | HirReductionOp::ArgMin
+        );
+        let arg = matches!(op, HirReductionOp::ArgMax | HirReductionOp::ArgMin);
+        if *op == HirReductionOp::Product && !is_float {
+            return Err(not_yet("integer grid product outside the C exact fold"));
+        }
         let result_ty = expression
             .ty
             .map(|ty| classify(self.types, ty))
             .transpose()?
             .ok_or_else(|| unsupported("grid reduction without a result type"))?;
-        if result_ty != elem.ty() {
+        if arg {
+            // An arg-extremum names a position: one integer index over a rank-one
+            // source. A rank-two source's coordinate tuple keeps the named refusal.
+            if !matches!(result_ty, Ty::Int | Ty::Sized(_)) {
+                return Err(not_yet("grid arg-extremum result outside an integer index"));
+            }
+        } else if result_ty != elem_ty {
             return Err(unsupported(
                 "grid reduction source and result type mismatch",
             ));
@@ -198,7 +229,7 @@ impl Emitter<'_> {
         captures.sort_by_key(|id| id.0);
         let outer_locals = std::mem::take(&mut self.locals);
         let outer_scope = std::mem::replace(&mut self.scope, Namer::program_scope());
-        let outer_returns = std::mem::replace(&mut self.returns, Returns::Value(result_ty));
+        let outer_returns = std::mem::replace(&mut self.returns, Returns::Value(elem_ty));
         let outer_current = self.current.take();
         let outer_loops = std::mem::take(&mut self.loops);
         let outer_depth = std::mem::take(&mut self.depth);
@@ -298,18 +329,111 @@ impl Emitter<'_> {
         self.fac_exits = outer_exits;
         result?;
         helper.push_str("    faber_trap(\"grid term ended without a return\");\n}\n");
-        self.grid_reduction_helpers.push(context_decl + &helper);
-        let product = if *op == HirReductionOp::Product {
-            "true"
+        let mut support = String::new();
+        let mut needs_store = false;
+        let (reduce_name, term_name) = if ordered {
+            // An ordered fold carries the value and the winning index. Strict value
+            // comparison plus the lower-index tie rule makes the result independent of
+            // the block count, and a number beats NaN exactly as the fold law says.
+            let record = format!("faber_grid_ordered_{id}");
+            let combine = format!("faber_grid_combine_{id}");
+            writeln!(
+                support,
+                "typedef struct {record} {{\n    {scalar} value;\n    int64_t index;\n    bool seen;\n}} {record};"
+            )
+            .ok();
+            let extremum = if matches!(op, HirReductionOp::Max | HirReductionOp::ArgMax) {
+                ">"
+            } else {
+                "<"
+            };
+            writeln!(
+                support,
+                "static {record} {combine}({record} a, {record} b) {{\n    if (!a.seen) return b;\n    if (!b.seen) return a;"
+            )
+            .ok();
+            if is_float {
+                writeln!(
+                    support,
+                    "    bool a_nan = isnan(a.value);\n    bool b_nan = isnan(b.value);\n    if (a_nan != b_nan) return a_nan ? b : a;"
+                )
+                .ok();
+            }
+            writeln!(
+                support,
+                "    if (a.value == b.value) return a.index <= b.index ? a : b;\n    return a.value {extremum} b.value ? a : b;\n}}"
+            )
+            .ok();
+            writeln!(
+                support,
+                "FABER_GRID_REDUCE(ordered_{id}, {record}, {combine}, (({record}){{0}}), true)"
+            )
+            .ok();
+            writeln!(
+                support,
+                "static {record} faber_grid_ordered_term_{id}(void *opaque, size_t linear) {{\n    {record} out = {{ {helper_name}(opaque, linear), (int64_t)linear, true }};\n    return out;\n}}"
+            )
+            .ok();
+            needs_store = true;
+            (
+                format!("ordered_{id}"),
+                format!("faber_grid_ordered_term_{id}"),
+            )
+        } else if is_float {
+            let kind = if *op == HirReductionOp::Product {
+                "product"
+            } else {
+                "sum"
+            };
+            (format!("{marker}_{kind}"), helper_name.clone())
         } else {
-            "false"
+            // An integer sum folds exactly in the checked exact carrier: a step that
+            // leaves the integer envelope traps, and only the store narrows the result.
+            writeln!(
+                support,
+                "static faber_i128 faber_grid_exact_term_{id}(void *opaque, size_t linear) {{\n    return (faber_i128){helper_name}(opaque, linear);\n}}"
+            )
+            .ok();
+            needs_store = true;
+            (
+                "exact_sum".to_owned(),
+                format!("faber_grid_exact_term_{id}"),
+            )
+        };
+        let mut emitted = context_decl + &helper;
+        emitted.push_str(&support);
+        self.grid_reduction_helpers.push(emitted);
+        let call = format!(
+            "faber_grid_reduce_{reduce_name}({term_name}, &ctx_{id}, faber_tensor_{marker}_length(faber_grid_tensor_{id}), faber_generated_worker_count())"
+        );
+        let (result_text, result_value) = match op {
+            HirReductionOp::ArgMax | HirReductionOp::ArgMin => (
+                format!(
+                    "(__extension__ ({{ faber_grid_ordered_{id} faber_grid_result_{id} = {call}; faber_grid_result_{id}.index; }}))"
+                ),
+                Value::Int,
+            ),
+            HirReductionOp::Max | HirReductionOp::Min => (
+                format!(
+                    "(__extension__ ({{ faber_grid_ordered_{id} faber_grid_result_{id} = {call}; faber_grid_result_{id}.value; }}))"
+                ),
+                Value::from(elem_ty),
+            ),
+            HirReductionOp::Sum | HirReductionOp::Product if is_float => {
+                (call, Value::from(result_ty))
+            }
+            _ => (call, Value::Exact),
         };
         let text = format!(
-            "(__extension__ ({{ faber_tensor_{marker} faber_grid_tensor_{id} = {}; {context_name} ctx_{id} = {{ {} }}; faber_grid_reduce_{marker}({helper_name}, &ctx_{id}, faber_tensor_{marker}_length(faber_grid_tensor_{id}), {product}, faber_generated_worker_count()); }}))",
+            "(__extension__ ({{ faber_tensor_{marker} faber_grid_tensor_{id} = {}; {context_name} ctx_{id} = {{ {} }}; {result_text}; }}))",
             source_value.text,
             initializers.join(", ")
         );
-        Ok(Operand::new(text, Value::from(result_ty)).with_effect(true))
+        let operand = Operand::new(text, result_value).with_effect(true);
+        if needs_store {
+            return self.store_value(operand, result_ty);
+        }
+        Ok(operand)
     }
 }
 

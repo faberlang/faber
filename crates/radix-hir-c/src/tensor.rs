@@ -8,11 +8,11 @@ use crate::Emitter;
 use crate::error::{impossible, not_yet, unsupported};
 use crate::expr::{Operand, Value, wrap};
 use crate::helpers::Helper;
-use crate::ty::{Elem, TensorElem, Ty};
+use crate::ty::{Elem, IntWidth, TensorElem, Ty};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{HirArrayElement, HirBinOp, HirCallArg, HirExpression, HirExpressionKind};
 use radix_intrinsics::IntrinsicMirKind;
-use radix_types::{IndexExpr, IndexId, MirCollectionOp, RuntimeExtentId, Type, TypeId};
+use radix_types::{BitsWidth, IndexExpr, IndexId, MirCollectionOp, RuntimeExtentId, Type, TypeId};
 use std::fmt::Write as _;
 
 /// A tensor coordinate source: either an inline tuple or a runtime integer list.
@@ -486,7 +486,21 @@ impl Emitter<'_> {
                 elem.marker()
             ),
         );
-        Ok(Operand::new(text, Value::from(elem.ty())).with_effect(effect))
+        // A sized cell is a C `intN_t`/`uintN_t`; widen it to the value carrier the
+        // arithmetic and `print` take.
+        let (text, value) = match elem {
+            TensorElem::Bool => (text, Value::Truth),
+            TensorElem::Sized(IntWidth::U64)
+            | TensorElem::Modular(IntWidth::U64)
+            | TensorElem::Bits(BitsWidth::B64) => (format!("((faber_i128){text})"), Value::Exact),
+            TensorElem::Int
+            | TensorElem::Sized(_)
+            | TensorElem::Modular(_)
+            | TensorElem::Bits(_) => (format!("((int64_t){text})"), Value::Int),
+            TensorElem::Float => (text, Value::Float),
+            TensorElem::Float32 => (text, Value::Float32),
+        };
+        Ok(Operand::new(text, value).with_effect(effect))
     }
 
     /// Lower tensor bracket write. This form traps and never writes outside storage.

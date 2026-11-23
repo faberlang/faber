@@ -176,17 +176,169 @@ main { }
 }
 
 #[test]
-fn unverified_exact_ties_are_rejected_instead_of_using_a_float_fold() {
-    for op in ["argmax", "argmin", "max", "min"] {
-        let ty = if op.starts_with("arg") { "i32" } else { "f32" };
-        let source = format!(
-            "kernel total(tensor<f32, [4]> xs) → {ty} {{\n    return reduce via {op} from xs at [i] thread lane let x {{ return x }}\n}}\nmain {{ }}"
-        );
+fn integer_grid_sum_and_ordered_extrema_fold_at_every_worker_count() {
+    let source = r#"
+@ public
+kernel total(tensor<i32, [4]> xs) → i32 {
+    return reduce via sum from xs at [i] thread lane let x { return x }
+}
+@ public
+kernel top_index(tensor<f32, [4]> xs) → i32 {
+    return reduce via argmax from xs at [i] thread lane let x { return x }
+}
+@ public
+kernel top_value(tensor<f32, [4]> xs) → f32 {
+    return reduce via max from xs at [i] thread lane let x { return x }
+}
+@ public
+kernel bottom_index(tensor<f32, [4]> xs) → i32 {
+    return reduce via argmin from xs at [i] thread lane let x { return x }
+}
+@ public
+kernel bottom_value(tensor<f32, [4]> xs) → f32 {
+    return reduce via min from xs at [i] thread lane let x { return x }
+}
+main {
+    mut tensor<i32, [4]> ints ← ti32[4] {}
+    ints[[0]] ← 1
+    ints[[1]] ← 2
+    ints[[2]] ← 3
+    ints[[3]] ← 4
+    mut tensor<f32, [4]> xs ← tf32[4] {}
+    xs[[0]] ← 1.0
+    xs[[1]] ← 5.0
+    xs[[2]] ← 5.0
+    xs[[3]] ← -2.0
+    print total(ints)
+    print top_index(xs)
+    print top_value(xs)
+    print bottom_index(xs)
+    print bottom_value(xs)
+}
+"#;
+    for workers in [1, 2, 7] {
         assert_eq!(
-            crate::test_support::rejected(&source),
-            "grid reduction outside the C floating subset"
+            run_c_with_worker_count(
+                source,
+                HostWorkerCount::Fixed(NonZeroU32::new(workers).unwrap())
+            ),
+            "10\n1\n5.0\n3\n-2.0\n",
+            "exact and ordered grid folds with {workers} workers"
         );
     }
+}
+
+#[test]
+fn integer_and_ordered_corpus_programs_keep_their_exact_output() {
+    let integer_sum = r#"
+@ public
+kernel grid_sum(tensor<i32, [32, 40]> grid, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via sum from grid at [i, j] thread lane let v {
+        return v
+    }
+}
+
+main {
+    mut tensor<i32, [32, 40]> grid ← ti32[32, 40] {}
+    mut tensor<i32, [1]> out ← ti32[1] {}
+
+    for range 0 ‥ 32 let i {
+        for range 0 ‥ 40 let j {
+            grid[[i, j]] ← (i * 40 + j + 3) % 17 - 8
+        }
+    }
+
+    grid_sum(grid, mut out)
+
+    print out[[0]]
+}
+"#;
+    let ordered = r#"
+@ public
+kernel top_index(tensor<f32, [2048]> values, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmax from values at [i] thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel top_value(tensor<f32, [2048]> values, mut tensor<f32, [1]> out) → void {
+    out[0] ← reduce via max from values at [i] thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel bottom_index(tensor<f32, [2048]> values, mut tensor<i32, [1]> out) → void {
+    out[0] ← reduce via argmin from values at [i] thread lane let v {
+        return v
+    }
+}
+
+@ public
+kernel bottom_value(tensor<f32, [2048]> values, mut tensor<f32, [1]> out) → void {
+    out[0] ← reduce via min from values at [i] thread lane let v {
+        return v
+    }
+}
+
+main {
+    mut tensor<f32, [2048]> values ← tf32[2048] {}
+    mut tensor<i32, [1]> arg_top ← ti32[1] {}
+    mut tensor<f32, [1]> max_top ← tf32[1] {}
+    mut tensor<i32, [1]> arg_bottom ← ti32[1] {}
+    mut tensor<f32, [1]> min_bottom ← tf32[1] {}
+
+    for range 0 ‥ 2048 let i {
+        values[[i]] ← 0.0
+    }
+
+    values[[1023]] ← 9.0
+    values[[1500]] ← 9.0
+    values[[2047]] ← 9.0
+    values[[1024]] ← -9.0
+    values[[2000]] ← -9.0
+
+    top_index(values, mut arg_top)
+    top_value(values, mut max_top)
+    bottom_index(values, mut arg_bottom)
+    bottom_value(values, mut min_bottom)
+
+    print arg_top[0]
+    print max_top[0]
+    print arg_bottom[0]
+    print min_bottom[0]
+}
+"#;
+    for workers in [1, 2, 7] {
+        let worker_count = HostWorkerCount::Fixed(NonZeroU32::new(workers).unwrap());
+        assert_eq!(
+            run_c_with_worker_count(integer_sum, worker_count),
+            "-15\n",
+            "integer corpus grid sum with {workers} workers"
+        );
+        assert_eq!(
+            run_c_with_worker_count(ordered, worker_count),
+            "1023\n9.0\n1024\n-9.0\n",
+            "ordered corpus grid folds with {workers} workers"
+        );
+    }
+}
+
+#[test]
+fn grid_reduction_outside_the_exact_fold_keeps_named_refusals() {
+    assert_eq!(
+        crate::test_support::rejected(
+            "kernel total(tensor<i32, [4]> xs) → i32 {\n    return reduce via product from xs at [i] thread lane let x { return x }\n}\nmain { }"
+        ),
+        "integer grid product outside the C exact fold"
+    );
+    assert_eq!(
+        crate::test_support::rejected(
+            "kernel total(tensor<f32, [4]> xs) → bool {\n    return reduce via all from xs at [i] thread lane let x { return x ≻ 0.0 }\n}\nmain { }"
+        ),
+        "grid reduction outside the C floating subset"
+    );
 }
 
 #[test]

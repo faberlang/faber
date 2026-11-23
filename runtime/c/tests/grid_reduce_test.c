@@ -70,13 +70,13 @@ int main(void) {
                 }
                 expected = i <= 1024 ? block : expected + block;
             }
-            sum = faber_grid_reduce_f32(term32, &ctx, (int64_t)length, false, workers[w]);
+            sum = faber_grid_reduce_f32_sum(term32, &ctx, (int64_t)length, workers[w]);
             assert(memcmp(&sum, &expected, sizeof(sum)) == 0);
             for (i = 0; i < length; i++) {
                 assert(atomic_load(&visits[i]) == 1);
                 atomic_store(&visits[i], 0);
             }
-            assert(faber_grid_reduce_f64(term64, &ctx, (int64_t)length, true, workers[w]) ==
+            assert(faber_grid_reduce_f64_product(term64, &ctx, (int64_t)length, workers[w]) ==
                    (length % 2 == 0 ? 1.0 : 2.0));
             for (i = 0; i < length; i++) assert(atomic_load(&visits[i]) == 1);
             free(visits);
@@ -88,7 +88,7 @@ int main(void) {
         grid_test_context ctx = {2051, visits};
         for (i = 0; i < 2051; i++) atomic_init(&visits[i], 0);
         fail_threads = true;
-        (void)faber_grid_reduce_f32(term32, &ctx, 2051, false, 4);
+        (void)faber_grid_reduce_f32_sum(term32, &ctx, 2051, 4);
         assert(false);
     }
     return 0;

@@ -1,13 +1,18 @@
 /* Canonical QK1 grid fold: one worker dispatch evaluates terms and folds each fixed
  * 1,024-lane block left-to-right, then the caller folds partials in block order.
  * No per-lane buffer, second team, shared arena, or worker-dependent arithmetic order.
- * Only read-only, non-failable callbacks are admitted by the emitter. */
+ * Only read-only, non-failable callbacks are admitted by the emitter.
+ *
+ * The fold's combine law is a callback, so an exact integer sum (checked addition in
+ * the exact carrier) and an ordered extremum (value plus index, ties to the lower
+ * index) run through the same dispatch as the float sum and product. A fold with no
+ * identity traps on an empty source instead of inventing a value. */
 #ifndef FABER_GRID_REDUCE_H
 #define FABER_GRID_REDUCE_H
 #include <pthread.h>
 #include <stdatomic.h>
 
-#define FABER_GRID_REDUCE(NAME, TYPE)                                                                \
+#define FABER_GRID_REDUCE(NAME, TYPE, COMBINE, IDENTITY, EMPTY_TRAPS)                                \
     typedef struct faber_grid_reduce_##NAME##_work {                                                 \
         TYPE (*term)(void *, size_t);                                                                \
         void *context;                                                                               \
@@ -15,7 +20,6 @@
         size_t length;                                                                               \
         size_t blocks;                                                                               \
         atomic_size_t next;                                                                          \
-        bool product;                                                                                \
     } faber_grid_reduce_##NAME##_work;                                                               \
     static inline __attribute__((unused)) void *faber_grid_reduce_##NAME##_worker(void *opaque) {    \
         faber_grid_reduce_##NAME##_work *work = opaque;                                              \
@@ -29,16 +33,14 @@
             if (end > work->length) end = work->length;                                              \
             value = work->term(work->context, start);                                                \
             for (index = start + 1; index < end; index++) {                                          \
-                TYPE term = work->term(work->context, index);                                        \
-                value = work->product ? (TYPE)(value * term)                                         \
-                                      : (TYPE)(value + term);                                        \
+                value = COMBINE(value, work->term(work->context, index));                            \
             }                                                                                        \
             work->partials[block] = value;                                                           \
         }                                                                                            \
         return NULL;                                                                                 \
     }                                                                                                \
     static inline __attribute__((unused)) TYPE faber_grid_reduce_##NAME(                             \
-        TYPE (*term)(void *, size_t), void *context, int64_t length, bool product, unsigned int requested_workers) { \
+        TYPE (*term)(void *, size_t), void *context, int64_t length, unsigned int requested_workers) { \
         size_t count;                                                                                \
         size_t blocks;                                                                               \
         size_t worker_count;                                                                         \
@@ -52,7 +54,10 @@
         if (length < 0 || term == NULL) {                                                            \
             faber_trap("grid reduction invalid term callback");                                      \
         }                                                                                            \
-        if (length == 0) return product ? (TYPE)1.0 : (TYPE)0.0;                                     \
+        if (length == 0) {                                                                           \
+            if (EMPTY_TRAPS) faber_trap("grid reduction over no elements");                          \
+            return (TYPE)(IDENTITY);                                                                 \
+        }                                                                                            \
         count = (size_t)length;                                                                      \
         blocks = count / 1024 + (count % 1024 != 0);                                                 \
         if (blocks > SIZE_MAX / sizeof(TYPE)) faber_trap("out of memory");                           \
@@ -70,7 +75,6 @@
         work.partials = partials;                                                                    \
         work.length = count;                                                                         \
         work.blocks = blocks;                                                                        \
-        work.product = product;                                                                      \
         atomic_init(&work.next, 0);                                                                  \
         for (index = 0; index + 1 < worker_count; index++) {                                         \
             if (pthread_create(&threads[index], NULL,                                                \
@@ -98,20 +102,24 @@
             }                                                                                        \
         }                                                                                            \
         free(threads);                                                                               \
-        result = product ? (TYPE)1.0 : (TYPE)0.0;                                                    \
+        result = (TYPE)(IDENTITY);                                                                   \
         for (index = 0; index < blocks; index++) {                                                   \
-            result = first ? partials[index]                                                         \
-                           : (product ? (TYPE)(result * partials[index])                             \
-                                      : (TYPE)(result + partials[index]));                           \
+            result = first ? partials[index] : COMBINE(result, partials[index]);                     \
             first = false;                                                                           \
         }                                                                                            \
         free(partials);                                                                              \
         return result;                                                                               \
     }
 
-FABER_GRID_REDUCE(f32, float)
-FABER_GRID_REDUCE(f64, double)
+static inline __attribute__((unused)) float faber_grid_add_f32(float a, float b) { return a + b; }
+static inline __attribute__((unused)) float faber_grid_mul_f32(float a, float b) { return a * b; }
+static inline __attribute__((unused)) double faber_grid_add_f64(double a, double b) { return a + b; }
+static inline __attribute__((unused)) double faber_grid_mul_f64(double a, double b) { return a * b; }
 
-#undef FABER_GRID_REDUCE
+FABER_GRID_REDUCE(f32_sum, float, faber_grid_add_f32, 0.0f, false)
+FABER_GRID_REDUCE(f32_product, float, faber_grid_mul_f32, 1.0f, false)
+FABER_GRID_REDUCE(f64_sum, double, faber_grid_add_f64, 0.0, false)
+FABER_GRID_REDUCE(f64_product, double, faber_grid_mul_f64, 1.0, false)
+FABER_GRID_REDUCE(exact_sum, faber_i128, faber_add, INT64_C(0), false)
 
 #endif
