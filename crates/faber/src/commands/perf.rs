@@ -9,7 +9,10 @@
 //! substitutions. `[[perf.variant]]` requires a unique `name`, a relative Faber package `directory`,
 //! and a `device` of `cpu`, `gpu`, `metal`, or `cuda`; optional `build_flags` is an array of extra
 //! arguments to `faber build` (which always gets `--release`), and optional `mode` selects
-//! `"build-rust"` (default) or `"run-device"`.
+//! `"build-rust"` (default) or `"run-device"`. `[[perf.twin]]` declares an optional timed
+//! reference implementation with a unique `name` and a `run` shell command; twins join the same
+//! interleaved order, obey the same window rules, are checked against the same reference, and
+//! report their own raw samples beside each variant's `ratios` (variant median / twin median).
 //! `[perf.input]` requires exactly one of `command` or `file`: command generates `{input}` and
 //! accepts `{output}` and `{size}`, while file is copied to a temporary input. `[perf.sizes.smoke]`,
 //! `[perf.sizes.medium]`, and `[perf.sizes.large]` each require a `parameters` string. It is made
@@ -64,6 +67,8 @@ struct Manifest {
     protocol: String,
     baseline: Baseline,
     variant: Vec<Variant>,
+    #[serde(default)]
+    twin: Vec<Twin>,
     input: Input,
     sizes: BTreeMap<String, Size>,
     check: Check,
@@ -128,6 +133,13 @@ struct Variant {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Twin {
+    name: String,
+    run: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Input {
     command: Option<String>,
     file: Option<PathBuf>,
@@ -158,6 +170,15 @@ struct WindowSample {
     windows_s: Vec<f64>,
 }
 
+#[derive(Clone, Debug, Default)]
+struct TwinResult {
+    name: String,
+    samples: Vec<f64>,
+    windows_seconds: Vec<Vec<f64>>,
+    first_rep_seconds: Vec<Option<f64>>,
+    passed: bool,
+}
+
 #[derive(Clone, Debug)]
 struct ProcessSample {
     seconds: f64,
@@ -182,6 +203,8 @@ struct ScenarioResult {
     windows_seconds: Vec<Vec<f64>>,
     baseline_windows_seconds: Vec<Vec<f64>>,
     first_rep_seconds: Vec<Option<f64>>,
+    ratios: BTreeMap<String, f64>,
+    twins: Vec<TwinResult>,
     baseline_timed: bool,
     passed: bool,
     commit: String,
@@ -206,6 +229,17 @@ struct GitJson<'a> {
 }
 
 #[derive(Serialize)]
+struct TwinJson<'a> {
+    name: &'a str,
+    samples_seconds: &'a [f64],
+    windows_seconds: &'a [Vec<f64>],
+    first_rep_seconds: &'a [Option<f64>],
+    median_seconds: Option<f64>,
+    ratio_to_baseline: Option<f64>,
+    check: &'static str,
+}
+
+#[derive(Serialize)]
 struct JsonRow<'a> {
     schema: u32,
     scenario: &'a str,
@@ -223,6 +257,8 @@ struct JsonRow<'a> {
     p10_seconds: f64,
     p90_seconds: f64,
     ratio_to_baseline: Option<f64>,
+    ratios: &'a BTreeMap<String, f64>,
+    twins: Vec<TwinJson<'a>>,
     check: &'static str,
     commit: &'a str,
     git: GitJson<'a>,
@@ -290,6 +326,31 @@ fn validate_manifest(manifest: &Manifest) -> Result<(), String> {
                 "variant {} mode must be build-rust or run-device",
                 variant.name
             ));
+        }
+    }
+    let mut twin_names = BTreeSet::new();
+    for twin in &manifest.twin {
+        if twin.name.trim().is_empty()
+            || !twin.name.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '-' | '_')
+            })
+            || !twin_names.insert(&twin.name)
+        {
+            return Err(format!("twin name is empty or duplicated: {:?}", twin.name));
+        }
+        if twin.name == "baseline"
+            || manifest
+                .variant
+                .iter()
+                .any(|variant| variant.name == twin.name)
+        {
+            return Err(format!(
+                "twin name collides with the baseline or a variant: {:?}",
+                twin.name
+            ));
+        }
+        if twin.run.trim().is_empty() {
+            return Err(format!("twin {} run must not be empty", twin.name));
         }
     }
     if manifest.input.command.is_some() == manifest.input.file.is_some() {
@@ -722,6 +783,11 @@ fn run_scenario(
         .iter()
         .map(|(variant, _)| (variant.name.clone(), true))
         .collect();
+    let mut twin_checks: BTreeMap<String, bool> = manifest
+        .twin
+        .iter()
+        .map(|twin| (twin.name.clone(), true))
+        .collect();
     let mut baseline_samples = Vec::with_capacity(repetitions);
     let mut baseline_windows_seconds = Vec::with_capacity(repetitions);
     let mut variant_samples: BTreeMap<String, Vec<f64>> = built
@@ -736,15 +802,28 @@ fn run_scenario(
         .iter()
         .map(|(variant, _)| (variant.name.clone(), Vec::with_capacity(repetitions)))
         .collect();
-    let participants = built
+    let mut twin_samples: BTreeMap<String, Vec<f64>> = manifest
+        .twin
         .iter()
-        .map(|(variant, _)| variant.name.as_str())
-        .collect::<Vec<_>>();
+        .map(|twin| (twin.name.clone(), Vec::with_capacity(repetitions)))
+        .collect();
+    let mut twin_windows: BTreeMap<String, Vec<Vec<f64>>> = manifest
+        .twin
+        .iter()
+        .map(|twin| (twin.name.clone(), Vec::with_capacity(repetitions)))
+        .collect();
+    let mut twin_first_rep: BTreeMap<String, Vec<Option<f64>>> = manifest
+        .twin
+        .iter()
+        .map(|twin| (twin.name.clone(), Vec::with_capacity(repetitions)))
+        .collect();
     let mut names = vec!["baseline".to_owned()];
-    names.extend(participants.iter().map(|name| (*name).to_owned()));
+    names.extend(built.iter().map(|(variant, _)| variant.name.clone()));
+    names.extend(manifest.twin.iter().map(|twin| twin.name.clone()));
     for index in 0..(warmups + repetitions) {
         for participant in interleaved_order(&names, index) {
             let is_baseline = participant == "baseline";
+            let twin = manifest.twin.iter().find(|twin| twin.name == participant);
             let output_path = scratch
                 .path()
                 .join(format!("run-{index}-{participant}.out"));
@@ -761,6 +840,20 @@ fn run_scenario(
                     &size.parameters,
                     repo_root,
                     baseline_timed,
+                )?
+            } else if let Some(twin) = twin {
+                run_one(
+                    &twin.name,
+                    &twin.run,
+                    &manifest.protocol,
+                    scenario_root,
+                    scratch.path(),
+                    &input_path,
+                    &output_path,
+                    size_name,
+                    &size.parameters,
+                    repo_root,
+                    manifest.protocol == "window_ns",
                 )?
             } else {
                 let (variant, artifact_path) = built
@@ -791,6 +884,10 @@ fn run_scenario(
             )?;
             if is_baseline {
                 baseline_checks_ok &= passed;
+            } else if twin.is_some() {
+                if let Some(checks) = twin_checks.get_mut(&participant) {
+                    *checks &= passed;
+                }
             } else if let Some(checks) = variant_checks.get_mut(&participant) {
                 *checks &= passed;
             }
@@ -804,6 +901,23 @@ fn run_scenario(
                         if manifest.protocol == "window_ns" {
                             baseline_windows_seconds.push(sample.windows_s);
                         }
+                    }
+                } else if twin.is_some() {
+                    let sample = sample
+                        .ok_or_else(|| format!("twin {participant} produced no process sample"))?;
+                    twin_samples
+                        .get_mut(&participant)
+                        .ok_or_else(|| "missing twin samples".to_owned())?
+                        .push(sample.seconds);
+                    if manifest.protocol == "window_ns" {
+                        twin_windows
+                            .get_mut(&participant)
+                            .ok_or_else(|| "missing twin windows".to_owned())?
+                            .push(sample.windows_s);
+                        twin_first_rep
+                            .get_mut(&participant)
+                            .ok_or_else(|| "missing twin first-rep samples".to_owned())?
+                            .push(sample.first_rep_s);
                     }
                 } else {
                     let sample = sample.ok_or_else(|| {
@@ -827,8 +941,21 @@ fn run_scenario(
             }
         }
     }
+    let twin_results: Vec<TwinResult> = manifest
+        .twin
+        .iter()
+        .map(|twin| TwinResult {
+            name: twin.name.clone(),
+            samples: twin_samples.remove(&twin.name).unwrap_or_default(),
+            windows_seconds: twin_windows.remove(&twin.name).unwrap_or_default(),
+            first_rep_seconds: twin_first_rep.remove(&twin.name).unwrap_or_default(),
+            passed: twin_checks.remove(&twin.name).unwrap_or(false),
+        })
+        .collect();
     let mut results = Vec::new();
     for (variant, _) in built {
+        let samples = variant_samples.remove(&variant.name).unwrap_or_default();
+        let ratios = twin_ratios(&samples, &twin_results);
         results.push(ScenarioResult {
             name: scenario_root
                 .file_name()
@@ -838,12 +965,18 @@ fn run_scenario(
             variant: variant.name.clone(),
             size: size_name.to_owned(),
             baseline_samples: baseline_samples.clone(),
-            samples: variant_samples.remove(&variant.name).unwrap_or_default(),
+            samples,
             windows_seconds: variant_windows.remove(&variant.name).unwrap_or_default(),
             baseline_windows_seconds: baseline_windows_seconds.clone(),
             first_rep_seconds: variant_first_rep.remove(&variant.name).unwrap_or_default(),
+            ratios,
+            twins: twin_results.clone(),
             baseline_timed,
-            passed: baseline_checks_ok && variant_checks.remove(&variant.name).unwrap_or(false),
+            passed: variant_passed(
+                baseline_checks_ok,
+                variant_checks.remove(&variant.name).unwrap_or(false),
+                &twin_results,
+            ),
             commit: commit.to_owned(),
             git_dirty,
             compiler: compiler_identity.clone(),
@@ -853,6 +986,25 @@ fn run_scenario(
         });
     }
     Ok(results)
+}
+
+/// A variant passes only when the baseline, its own output, and every declared twin pass their
+/// checks; a twin mismatch therefore fails the scenario.
+fn variant_passed(baseline_checks_ok: bool, variant_check: bool, twins: &[TwinResult]) -> bool {
+    baseline_checks_ok && variant_check && twins.iter().all(|twin| twin.passed)
+}
+
+/// Each recorded twin contributes its median beside the variant's median so a report can compare
+/// the same Faber variant against every shipped reference tier.
+fn twin_ratios(variant_samples: &[f64], twins: &[TwinResult]) -> BTreeMap<String, f64> {
+    let variant_median = median_option(variant_samples);
+    twins
+        .iter()
+        .filter_map(|twin| {
+            let twin_median = median_option(&twin.samples)?;
+            Some((twin.name.clone(), variant_median? / twin_median))
+        })
+        .collect()
 }
 
 fn baseline_is_timed(protocol: &str, initial_sample: Option<&ProcessSample>) -> bool {
@@ -1287,6 +1439,25 @@ fn render_table(results: &[ScenarioResult]) -> String {
             ratio_text,
             if result.passed { "PASS" } else { "FAIL" }
         ));
+        for twin in &result.twins {
+            let Some(twin_median) = median_option(&twin.samples) else {
+                continue;
+            };
+            let twin_ratio = base.map_or_else(
+                || "-".to_owned(),
+                |seconds| format!("{:.3}", twin_median / seconds),
+            );
+            table.push_str(&format!(
+                "| {}/{} (twin) | {:.6} | {:.6} | {:.6} | {} | {} |\n",
+                result.name,
+                twin.name,
+                twin_median,
+                percentile(&twin.samples, 0.1),
+                percentile(&twin.samples, 0.9),
+                twin_ratio,
+                if twin.passed { "PASS" } else { "FAIL" }
+            ));
+        }
     }
     table
 }
@@ -1298,6 +1469,24 @@ fn median_option(values: &[f64]) -> Option<f64> {
 fn json_row<'a>(result: &'a ScenarioResult, device: &'a str) -> JsonRow<'a> {
     let baseline_median = median_option(&result.baseline_samples);
     let variant_median = median(&result.samples);
+    let twins = result
+        .twins
+        .iter()
+        .map(|twin| {
+            let twin_median = median_option(&twin.samples);
+            TwinJson {
+                name: &twin.name,
+                samples_seconds: &twin.samples,
+                windows_seconds: &twin.windows_seconds,
+                first_rep_seconds: &twin.first_rep_seconds,
+                median_seconds: twin_median,
+                ratio_to_baseline: twin_median
+                    .zip(baseline_median)
+                    .map(|(twin_seconds, baseline_seconds)| twin_seconds / baseline_seconds),
+                check: if twin.passed { "pass" } else { "fail" },
+            }
+        })
+        .collect();
     JsonRow {
         schema: 2,
         scenario: &result.name,
@@ -1315,6 +1504,8 @@ fn json_row<'a>(result: &'a ScenarioResult, device: &'a str) -> JsonRow<'a> {
         p10_seconds: percentile(&result.samples, 0.1),
         p90_seconds: percentile(&result.samples, 0.9),
         ratio_to_baseline: baseline_median.map(|baseline| variant_median / baseline),
+        ratios: &result.ratios,
+        twins,
         check: if result.passed { "pass" } else { "fail" },
         commit: &result.commit,
         git: GitJson {

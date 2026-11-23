@@ -1,4 +1,7 @@
-use super::{ScenarioResult, interleaved_order, parse_manifest, percentile, render_table};
+use super::{
+    ScenarioResult, TwinResult, interleaved_order, parse_manifest, percentile, render_table,
+    variant_passed,
+};
 use clap::Parser;
 use std::process::Command;
 
@@ -434,6 +437,8 @@ fn window_protocol_allows_silent_untimed_baseline_without_wall_sample() {
         windows_seconds: vec![vec![0.2, 0.3]],
         baseline_windows_seconds: Vec::new(),
         first_rep_seconds: vec![Some(0.01)],
+        ratios: std::collections::BTreeMap::new(),
+        twins: Vec::new(),
         baseline_timed: false,
         passed: true,
         commit: "head".to_owned(),
@@ -460,6 +465,8 @@ fn percentile_and_table_report_ratio_and_check_verdict() {
         windows_seconds: Vec::new(),
         baseline_windows_seconds: Vec::new(),
         first_rep_seconds: Vec::new(),
+        ratios: std::collections::BTreeMap::new(),
+        twins: Vec::new(),
         baseline_timed: true,
         passed: false,
         commit: "abc".to_owned(),
@@ -505,6 +512,8 @@ fn jsonl_rows_retain_host_load_and_all_measurements() {
         windows_seconds: vec![vec![2.0, 3.0]],
         baseline_windows_seconds: vec![vec![1.0, 2.0]],
         first_rep_seconds: vec![Some(0.1)],
+        ratios: std::collections::BTreeMap::new(),
+        twins: Vec::new(),
         baseline_timed: true,
         passed: true,
         commit: "commit".to_owned(),
@@ -533,4 +542,181 @@ fn jsonl_rows_retain_host_load_and_all_measurements() {
         json["load_average_at_start"],
         serde_json::json!([0.5, 1.0, 1.5])
     );
+}
+
+fn twin_manifest() -> String {
+    format!(
+        "{VALID}\n[[perf.twin]]\nname = \"torch_mps\"\nrun = \"python3 twin/torch_mps.py {{input}} {{output}}\"\n"
+    )
+}
+
+fn fake_twin_result(name: &str, samples: Vec<f64>, passed: bool) -> TwinResult {
+    TwinResult {
+        name: name.to_owned(),
+        samples,
+        windows_seconds: vec![vec![0.1, 0.2]],
+        first_rep_seconds: vec![Some(0.01)],
+        passed,
+    }
+}
+
+fn fake_scenario_result(
+    passed: bool,
+    samples: Vec<f64>,
+    ratios: std::collections::BTreeMap<String, f64>,
+    twins: Vec<TwinResult>,
+) -> ScenarioResult {
+    ScenarioResult {
+        name: "01-saxpy".to_owned(),
+        variant: "metal".to_owned(),
+        size: "smoke".to_owned(),
+        baseline_samples: vec![1.0, 2.0, 3.0],
+        samples,
+        windows_seconds: Vec::new(),
+        baseline_windows_seconds: Vec::new(),
+        first_rep_seconds: Vec::new(),
+        ratios,
+        twins,
+        baseline_timed: true,
+        passed,
+        commit: "commit".to_owned(),
+        git_dirty: false,
+        compiler: super::compiler_identity().expect("compiler identity"),
+        power: super::power_state(),
+        host: "host".to_owned(),
+        load_average: Vec::new(),
+    }
+}
+
+#[test]
+fn manifest_parses_optional_twin_entries() {
+    let manifest = parse_manifest(&twin_manifest()).expect("valid manifest with a twin");
+    assert_eq!(manifest.twin.len(), 1);
+    assert_eq!(manifest.twin[0].name, "torch_mps");
+    assert_eq!(
+        manifest.twin[0].run,
+        "python3 twin/torch_mps.py {input} {output}"
+    );
+
+    let without_twin = parse_manifest(VALID).expect("valid manifest without twins");
+    assert!(without_twin.twin.is_empty());
+}
+
+#[test]
+fn manifest_rejects_unknown_twin_keys_and_duplicate_twin_names() {
+    let unknown_key =
+        twin_manifest().replace("run = \"python3", "tier = \"primary\"\nrun = \"python3");
+    assert!(
+        parse_manifest(&unknown_key).is_err(),
+        "unknown key inside [[perf.twin]] must fail"
+    );
+
+    let duplicate_name = format!(
+        "{}[[perf.twin]]\nname = \"torch_mps\"\nrun = \"echo again\"\n",
+        twin_manifest()
+    );
+    assert!(
+        parse_manifest(&duplicate_name).is_err(),
+        "duplicate twin name must fail"
+    );
+
+    let empty_run = twin_manifest().replace(
+        "run = \"python3 twin/torch_mps.py {input} {output}\"",
+        "run = \" \"",
+    );
+    assert!(
+        parse_manifest(&empty_run).is_err(),
+        "empty twin run must fail"
+    );
+}
+
+#[test]
+fn twin_windows_and_ratios_are_recorded() {
+    let temp = tempfile::tempdir().expect("fake twin directory");
+    let input = temp.path().join("input");
+    let output = temp.path().join("twin.out");
+    std::fs::write(&input, "").expect("input");
+    let script = "printf 'out\\n' > {output}; printf 'gpu-perf: first_rep_ns 2000000\\n'; i=1; while [ $i -le 10 ]; do printf 'gpu-perf: window_ns %s\\n' $((i * 100000000)); i=$((i + 1)); done";
+    let sample = super::run_one(
+        "torch_mps",
+        script,
+        "window_ns",
+        temp.path(),
+        temp.path(),
+        &input,
+        &output,
+        "smoke",
+        "1",
+        temp.path(),
+        true,
+    )
+    .expect("twin windows")
+    .expect("twin sample");
+    assert_eq!(sample.windows_s.len(), 10);
+    assert_eq!(sample.first_rep_s, Some(0.002));
+    assert!((sample.seconds - 0.55).abs() < 1e-9);
+
+    let twin = TwinResult {
+        name: "torch_mps".to_owned(),
+        samples: vec![sample.seconds],
+        windows_seconds: vec![sample.windows_s.clone()],
+        first_rep_seconds: vec![sample.first_rep_s],
+        passed: true,
+    };
+    let ratios = super::twin_ratios(&[1.1], std::slice::from_ref(&twin));
+    assert!((ratios["torch_mps"] - 2.0).abs() < 1e-9);
+
+    let result = fake_scenario_result(true, vec![1.1], ratios, vec![twin]);
+    let json = serde_json::to_value(super::json_row(&result, "metal")).expect("twin JSON row");
+    let ratio = json["ratios"]["torch_mps"].as_f64().expect("ratio");
+    assert!((ratio - 2.0).abs() < 1e-9);
+    assert_eq!(json["twins"][0]["name"], "torch_mps");
+    assert_eq!(
+        json["twins"][0]["windows_seconds"],
+        serde_json::json!([[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]])
+    );
+    assert_eq!(
+        json["twins"][0]["first_rep_seconds"],
+        serde_json::json!([0.002])
+    );
+    assert_eq!(json["twins"][0]["check"], "pass");
+}
+
+#[test]
+fn twin_output_failing_the_check_fails_the_scenario() {
+    let temp = tempfile::tempdir().expect("fake twin directory");
+    let input = temp.path().join("input");
+    let reference = temp.path().join("reference.out");
+    let output = temp.path().join("twin.out");
+    std::fs::write(&input, "").expect("input");
+    std::fs::write(&reference, "expected\n").expect("reference");
+    std::fs::write(&output, "different\n").expect("twin output");
+    let passed = super::check_one(
+        "cmp {output} {reference}",
+        temp.path(),
+        temp.path(),
+        &output,
+        &reference,
+        &input,
+        "smoke",
+        "1",
+        temp.path(),
+    )
+    .expect("twin check");
+    assert!(!passed, "mismatched twin output must fail its check");
+
+    let twin = fake_twin_result("torch_mps", vec![0.5], passed);
+    assert!(
+        !variant_passed(true, true, std::slice::from_ref(&twin)),
+        "a failed twin check must fail the scenario"
+    );
+    let result = fake_scenario_result(
+        variant_passed(true, true, std::slice::from_ref(&twin)),
+        vec![0.5],
+        std::collections::BTreeMap::new(),
+        vec![twin.clone()],
+    );
+    let json = serde_json::to_value(super::json_row(&result, "metal")).expect("twin JSON row");
+    assert_eq!(json["check"], "fail");
+    assert_eq!(json["twins"][0]["check"], "fail");
 }
