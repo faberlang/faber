@@ -7,12 +7,12 @@
 //! returning lowerability gaps for unsupported host-only or device shapes before target-specific
 //! emission. Passing that gate does not prove backend availability or successful device execution.
 //!
-//! `companion` owns the primal-to-derivative relation map; the lossless row and selection types are
-//! defined in `crate::device_semantics`. `fragments` reports calls or symbols left after
-//! composition for role-aware validation and emission guards. Missing roles cannot be reconstructed
-//! by those guards; callers must carry them across lowering and linking. CFG pattern matching lives
-//! in `crate::control`, composition in `radix-mir-lower`, and launch/resource construction in
-//! `crate::device_program`, not in this facade.
+//! `companion` owns the primal-to-derivative relation map and the lossless row and selection types;
+//! `crate::device_semantics` re-exports those types for its sidecar. `fragments` reports calls or
+//! symbols left after composition for role-aware validation and emission guards. Missing roles
+//! cannot be reconstructed by those guards; callers must carry them across lowering and linking.
+//! CFG pattern matching lives in `crate::control`, composition in `radix-mir-lower`, and
+//! launch/resource construction in `crate::device_program`, not in this facade.
 //!
 //! These APIs inspect or construct in-memory facts; they do not launch kernels, invoke toolchains,
 //! or write files. Rejection is returned as gap/error data. Annotation lookups require the matching

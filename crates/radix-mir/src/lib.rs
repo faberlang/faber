@@ -32,7 +32,7 @@
 //! [`elementwise_plan`], [`static_shape_fold`], [`host_partition`],
 //! [`boundary_abi`], [`artifact_completeness`], and [`distributed`]. The vocabulary the
 //! ABI and MIR model depend on stays here: [`shared_gemv`], [`collection_recipe_ops`],
-//! [`abi::kernel_vocabulary`], [`abi::recipe_shape`], [`device::result_aggregation`],
+//! [`abi::kernel_vocabulary`], `abi::recipe_shape`, `device::result_aggregation`,
 //! [`shape_fold_error`], and the kernel entry names in [`names`]. That split is the intended
 //! exception to "radix-mir holds no GPU planning": the planners move, their admission vocabulary
 //! stays with the ABI that constructs signatures from it.
