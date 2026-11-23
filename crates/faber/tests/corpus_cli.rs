@@ -159,6 +159,46 @@ fn corpus_judges_a_package_directory_by_its_entry_sections() {
     assert_eq!(records(&output.stdout)[0]["reason"], "stdout mismatch");
 }
 
+/// The valor-conversio behavior cases that must pass on the Cranelift JIT engine.
+const VALOR_CONVERSIO_CLIF_JIT_CASES: &[&str] = &[
+    "a-boxed-genus-prints-in-declaration-order-and-round-trips",
+    "a-boxed-lista-prints-and-round-trips",
+    "a-boxed-tabula-prints-and-round-trips",
+    "a-boxed-tensor-prints-and-matches-no-type",
+    "a-failed-extraction-takes-the-recovery",
+    "a-genus-nested-in-composites-is-tagged-and-untagged-throughout",
+    "a-tensor-round-trips-through-a-lista-and-a-valor-object",
+    "an-extraction-without-recovery-raises",
+    "valor-lista-to-lista-numerus-preserves-dynamic-strictness-per-element",
+    "valor-tabula-to-tabula-numerus-preserves-dynamic-strictness-per-value",
+];
+
+#[cfg(feature = "mir-clif")]
+#[test]
+fn valor_conversio_cases_pass_on_clif_jit() {
+    let suite =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/behavior/valor-conversio");
+    for case in VALOR_CONVERSIO_CLIF_JIT_CASES {
+        let output = Command::new(env!("CARGO_BIN_EXE_faber"))
+            .args(["corpus", "--target", "clif-jit"])
+            .arg(suite.join(case).join("main.fab"))
+            .output()
+            .expect("run valor-conversio case");
+        assert!(
+            output.status.success(),
+            "{case}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let rows = records(&output.stdout);
+        assert_eq!(
+            rows[0]["status"],
+            "pass",
+            "{case}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+}
+
 #[cfg(feature = "mir-clif")]
 #[test]
 fn corpus_runs_a_package_case_with_its_manifest_args_on_clif_jit() {
