@@ -23,7 +23,7 @@ fn diagnostics(target: Target) -> Vec<(String, String)> {
             diagnostic
                 .args
                 .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "bits_type_unsupported_on_target")
+                .any(|arg| arg.name == "issue" && arg.value == "bits_type_unsupported_on_target_not_yet")
         })
         .map(|diagnostic| {
             let value = |name: &str| {

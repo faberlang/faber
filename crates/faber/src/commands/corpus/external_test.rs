@@ -543,8 +543,8 @@ fn api_emit_failure_judges_a_rejects_row_on_diagnostic_identity() {
         ("PKG001", "clif-subset"),
         ("CODEGEN001", "clif-subset"),
         ("CODEGEN001", "clif-policy"),
-        ("CODEGEN001", "swift_type_unsupported"),
-        ("CODEGEN001", "swift_expr_not_implemented"),
+        ("CODEGEN001", "swift_type_unsupported_not_yet"),
+        ("CODEGEN001", "swift_expr_not_implemented_not_yet"),
         ("CODEGEN001", "emitted_kernel_parallel_lowering_unavailable"),
     ] {
         let named = radix::Diagnostic::error("declined by name")

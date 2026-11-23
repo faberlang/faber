@@ -328,6 +328,44 @@ pub struct CodegenError {
     pub args: Vec<DiagnosticArg>,
 }
 
+/// Suffix that marks an issue slug as a gap rather than a permanent refusal.
+///
+/// WHY: the corpus summary classifies a refusal by this suffix alone, so every
+/// not-yet producer names its gap through [`not_yet_issue`] and no producer
+/// repeats the suffix in its own literal.
+pub const NOT_YET_ISSUE_SUFFIX: &str = "_not_yet";
+
+/// Append [`NOT_YET_ISSUE_SUFFIX`] to an issue slug, once.
+///
+/// A slug that already ends in the suffix is returned unchanged, so a caller
+/// may pass a frozen name through more than one layer without doubling it.
+/// No other part of the slug is rewritten.
+#[must_use]
+pub fn not_yet_issue(issue: impl Into<String>) -> String {
+    let issue = issue.into();
+    if issue.ends_with(NOT_YET_ISSUE_SUFFIX) {
+        issue
+    } else {
+        format!("{issue}{NOT_YET_ISSUE_SUFFIX}")
+    }
+}
+
+/// Name of the named argument that carries a refusal's issue slug.
+const ISSUE_ARG: &str = "issue";
+
+/// Rewrite a built error's `issue` argument through [`not_yet_issue`].
+///
+/// For a crate whose `not_yet` helper wraps one shared constructor: build the
+/// value once, then mark it, so the message keeps the wording the constructor
+/// chose and only the named issue changes.
+pub fn mark_not_yet(error: &mut CodegenError) {
+    for arg in &mut error.args {
+        if arg.name == ISSUE_ARG {
+            arg.value = not_yet_issue(std::mem::take(&mut arg.value));
+        }
+    }
+}
+
 impl CodegenError {
     /// A feature this crate will never support (language rule, target or ABI
     /// limit, or operator ruling).
@@ -340,8 +378,22 @@ impl CodegenError {
     }
 
     /// A valid feature this crate has not implemented yet.
+    ///
+    /// The `issue` argument, when present, is rewritten through
+    /// [`not_yet_issue`] so every gap from this constructor is classified as a
+    /// not-yet refusal. Callers pass the unsuffixed slug.
     #[must_use]
     pub fn not_yet(message: impl Into<String>, args: Vec<DiagnosticArg>) -> Self {
+        let args = args
+            .into_iter()
+            .map(|arg| {
+                if arg.name == ISSUE_ARG {
+                    DiagnosticArg::new(arg.name, not_yet_issue(arg.value))
+                } else {
+                    arg
+                }
+            })
+            .collect();
         Self {
             message: message.into(),
             args,
@@ -426,6 +478,10 @@ pub use tensor_lift_gate::{
 pub use unbounded_gate::{big_literal_unsupported, reject_unbounded_integer};
 /// Recovery-expression checks, owned by [`validation`].
 pub use validation::{find_error_expr_in_program, reject_hir_errors};
+
+#[cfg(test)]
+#[path = "not_yet_issue_test.rs"]
+mod not_yet_issue_test;
 
 #[cfg(test)]
 #[path = "writer_test.rs"]

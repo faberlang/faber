@@ -5,7 +5,7 @@
 //! as comprehensions with the runner's equal-length trap, and the TypeScript
 //! target, which lifts them per element on the Array carrier. Every other
 //! HIR-backed source target rejects them with the named
-//! `lista_lift_unsupported_on_target` diagnostic instead of printing the
+//! `lista_lift_unsupported_on_target_not_yet` diagnostic instead of printing the
 //! scalar operator between a list and a number. `+ -` between two lists and
 //! `+ - * /` against a scalar of the element type keep their own emitters.
 
@@ -16,6 +16,10 @@ const PRELUDE: &str = "sit lista<numerus> a ← [7, 8, 9]
 sit lista<numerus> b ← [2, 3, 4]
 sit lista<u8> bytes ← [1, 2, 3]
 ";
+
+/// The shared gate builds through `CodegenError::not_yet`, so the emitted
+/// issue carries the gap suffix.
+const LISTA_ISSUE: &str = "lista_lift_unsupported_on_target_not_yet";
 
 fn issues(target: Target, body: &str) -> Vec<String> {
     let session = Session::new(
@@ -38,7 +42,7 @@ fn issues(target: Target, body: &str) -> Vec<String> {
 fn rejected_with(target: Target, body: &str) -> bool {
     issues(target, body)
         .iter()
-        .any(|issue| issue == "lista_lift_unsupported_on_target")
+        .any(|issue| issue == LISTA_ISSUE)
 }
 
 const RUNNER_ONLY: &[&str] = &[
@@ -150,12 +154,7 @@ fn python_lowers_the_runner_only_list_forms() {
 fn faber_reemission_keeps_the_runner_only_list_forms() {
     for body in RUNNER_ONLY {
         let found = issues(Target::HirFaber, body);
-        assert!(
-            !found
-                .iter()
-                .any(|issue| issue == "lista_lift_unsupported_on_target"),
-            "`{body}`: {found:?}"
-        );
+        assert!(!found.iter().any(|issue| issue == LISTA_ISSUE), "`{body}`: {found:?}");
     }
 }
 
@@ -164,11 +163,6 @@ fn faber_reemission_keeps_the_runner_only_list_forms() {
 fn list_forms_with_their_own_emitters_are_never_gated() {
     for body in KEPT {
         let found = issues(Target::HirRust, body);
-        assert!(
-            !found
-                .iter()
-                .any(|issue| issue == "lista_lift_unsupported_on_target"),
-            "`{body}`: {found:?}"
-        );
+        assert!(!found.iter().any(|issue| issue == LISTA_ISSUE), "`{body}`: {found:?}");
     }
 }

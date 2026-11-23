@@ -30,10 +30,8 @@ fn other_targets_keep_the_structured_ledger_refusal() {
     ] {
         let error = reject_ledger_type(&types, target).expect_err("target lacks a ledger carrier");
         assert!(
-            error
-                .args
-                .iter()
-                .any(|arg| arg.name == "issue" && arg.value == "ledger_type_unsupported_on_target")
+            error.args.iter().any(|arg| arg.name == "issue"
+                && arg.value == "ledger_type_unsupported_on_target_not_yet")
         );
         assert!(
             error

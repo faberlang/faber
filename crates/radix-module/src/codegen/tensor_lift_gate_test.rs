@@ -15,6 +15,11 @@ const PRELUDE: &str = "sit tensor<f32, [2]> a ← [1.0, 2.0] ↦ tensor<f32, [2]
 sit tensor<f32, [2]> b ← [2.0, 1.0] ↦ tensor<f32, [2]>
 ";
 
+// The shared gate builds through `CodegenError::not_yet`, so each emitted issue
+// carries the gap suffix.
+const TENSOR_ISSUE: &str = "tensor_lift_unsupported_on_target_not_yet";
+const EQUALITY_ISSUE: &str = "tensor_equality_unsupported_on_target_not_yet";
+
 #[cfg(feature = "hir-ts")]
 fn emits(target: Target, body: &str) -> bool {
     let session = Session::new(
@@ -88,7 +93,7 @@ fn shared_gate_defers_tensor_policy_to_owned_emitters_and_keeps_others_gated() {
         .expect("the Swift emitter owns its shaped-lift policy");
     let error = reject_tensor_lift(&hir, &types, &interner, Target::HirHaskell)
         .expect_err("the shared gate still decides for other source emitters");
-    assert_eq!(issue_of(&error), Some("tensor_lift_unsupported_on_target"));
+    assert_eq!(issue_of(&error), Some(TENSOR_ISSUE));
 }
 
 fn issues(target: Target, body: &str) -> Vec<String> {
@@ -112,9 +117,7 @@ fn issues(target: Target, body: &str) -> Vec<String> {
 fn assert_rejected(target: Target, body: &str) {
     let found = issues(target, body);
     assert!(
-        found
-            .iter()
-            .any(|issue| issue == "tensor_lift_unsupported_on_target"),
+        found.iter().any(|issue| issue == TENSOR_ISSUE),
         "{target:?} `{body}` was not rejected with the shared tensor-lift issue: {found:?}"
     );
 }
@@ -159,9 +162,7 @@ fn typescript_admits_the_whole_tensor_lift() {
     for body in LIFTED.iter().chain(TS_LIFTED) {
         let found = issues(Target::HirTypeScript, body);
         assert!(
-            !found
-                .iter()
-                .any(|issue| issue == "tensor_lift_unsupported_on_target"),
+            !found.iter().any(|issue| issue == TENSOR_ISSUE),
             "TypeScript `{body}` is gated: {found:?}"
         );
         assert!(emits(Target::HirTypeScript, body), "TypeScript `{body}` did not emit");
@@ -206,9 +207,7 @@ fn go_rejects_the_lifted_forms() {
     {
         let found = issues(Target::HirGo, body);
         assert!(
-            !found
-                .iter()
-                .any(|issue| issue == "tensor_lift_unsupported_on_target"),
+            !found.iter().any(|issue| issue == TENSOR_ISSUE),
             "Go `{body}` is gated: {found:?}"
         );
         assert!(go_emits(body), "Go `{body}` did not emit");
@@ -223,9 +222,7 @@ fn rust_emits_the_lifted_forms() {
     for body in LIFTED {
         let found = issues(Target::HirRust, body);
         assert!(
-            !found
-                .iter()
-                .any(|issue| issue == "tensor_lift_unsupported_on_target"),
+            !found.iter().any(|issue| issue == TENSOR_ISSUE),
             "Rust `{body}` is refused: {found:?}"
         );
     }
@@ -254,24 +251,14 @@ fn swift_and_haskell_reject_the_lifted_forms() {
 #[test]
 fn faber_reemission_keeps_the_lifted_forms() {
     let found = issues(Target::HirFaber, "sit tensor<bivalens, [2]> r ← a > b");
-    assert!(
-        !found
-            .iter()
-            .any(|issue| issue == "tensor_lift_unsupported_on_target"),
-        "{found:?}"
-    );
+    assert!(!found.iter().any(|issue| issue == TENSOR_ISSUE), "{found:?}");
 }
 
 #[cfg(feature = "hir-ts")]
 #[test]
 fn same_element_tensor_plus_keeps_its_emitter() {
     let found = issues(Target::HirTypeScript, "sit tensor<f32, [2]> r ← a + b");
-    assert!(
-        !found
-            .iter()
-            .any(|issue| issue == "tensor_lift_unsupported_on_target"),
-        "{found:?}"
-    );
+    assert!(!found.iter().any(|issue| issue == TENSOR_ISSUE), "{found:?}");
 }
 
 #[cfg(feature = "hir-rust")]
@@ -291,7 +278,7 @@ fn typescript_still_rejects_coalesce_over_a_shifted_view() {
 
 /// `≡ ≢` between two tensors compare whole values; the runner, the
 /// TypeScript and Go emitters and the Rust runtime are their executors, so
-/// every other HIR-backed target names `tensor_equality_unsupported_on_target`.
+/// every other HIR-backed target names `tensor_equality_unsupported_on_target_not_yet`.
 const WHOLE_EQUALITY: &[&str] = &[
     "sit bivalens r ← a ≡ b",
     "sit bivalens r ← a ≢ b",
@@ -304,9 +291,7 @@ fn typescript_emits_whole_tensor_equality() {
     for body in WHOLE_EQUALITY {
         let found = issues(Target::HirTypeScript, body);
         assert!(
-            !found
-                .iter()
-                .any(|issue| issue == "tensor_equality_unsupported_on_target"),
+            !found.iter().any(|issue| issue == EQUALITY_ISSUE),
             "TypeScript `{body}` is gated: {found:?}"
         );
     }
@@ -319,9 +304,7 @@ fn go_emits_whole_tensor_equality() {
     for body in WHOLE_EQUALITY {
         let found = issues(Target::HirGo, body);
         assert!(
-            !found
-                .iter()
-                .any(|issue| issue == "tensor_equality_unsupported_on_target"),
+            !found.iter().any(|issue| issue == EQUALITY_ISSUE),
             "Go `{body}` is gated: {found:?}"
         );
         assert!(go_emits(body), "Go `{body}` did not emit");
@@ -334,9 +317,7 @@ fn rust_emits_whole_tensor_equality() {
     for body in WHOLE_EQUALITY {
         let found = issues(Target::HirRust, body);
         assert!(
-            !found
-                .iter()
-                .any(|issue| issue == "tensor_equality_unsupported_on_target"),
+            !found.iter().any(|issue| issue == EQUALITY_ISSUE),
             "Rust `{body}` is gated: {found:?}"
         );
     }
@@ -365,11 +346,6 @@ fn swift_and_haskell_never_emit_whole_tensor_equality() {
 fn faber_reemission_keeps_whole_tensor_equality() {
     for body in WHOLE_EQUALITY {
         let found = issues(Target::HirFaber, body);
-        assert!(
-            !found
-                .iter()
-                .any(|issue| issue == "tensor_equality_unsupported_on_target"),
-            "`{body}`: {found:?}"
-        );
+        assert!(!found.iter().any(|issue| issue == EQUALITY_ISSUE), "`{body}`: {found:?}");
     }
 }

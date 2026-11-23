@@ -1202,7 +1202,8 @@ main args args {
 #[test]
 fn python_package_applies_the_single_file_preflight() {
     // The leaf gate is part of the shared preflight: a unit the single-file
-    // python compile refuses (`leaf_unsupported_on_target`, the python target
+    // python compile refuses (`leaf_unsupported_on_target_not_yet`, the python
+    // target
     // declares no leaves) must be refused by package assembly with the same
     // named issue, not reach backend emission and fail on some downstream
     // lowering shape.
@@ -1258,7 +1259,7 @@ main {
         result
             .diagnostics
             .iter()
-            .any(|diag| diag.issue() == Some("leaf_unsupported_on_target")),
+            .any(|diag| diag.issue() == Some("leaf_unsupported_on_target_not_yet")),
         "expected the named leaf-gate refusal, got {:?}",
         result
             .diagnostics

@@ -57,6 +57,6 @@ fn shared_gate_defers_register_policy_to_owned_emitters() {
         refused
             .args
             .iter()
-            .any(|arg| { arg.name == "issue" && arg.value == MATRIX_ISSUE })
+            .any(|arg| { arg.name == "issue" && arg.value == crate::not_yet_issue(MATRIX_ISSUE) })
     );
 }

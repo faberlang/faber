@@ -64,7 +64,10 @@ fn list_window_is_rejected_by_name_on_a_target_without_the_emission() {
     let module = index_module(list, range);
     let target = Target::MirMetal;
     let error = reject_list_window(&module, &types, target).expect_err("list window refused");
-    assert_eq!(issue_of(&error), Some("list_window_unsupported_on_target"));
+    assert_eq!(
+        issue_of(&error),
+        Some("list_window_unsupported_on_target_not_yet")
+    );
     assert!(
         error
             .args

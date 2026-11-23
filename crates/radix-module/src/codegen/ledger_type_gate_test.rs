@@ -25,20 +25,26 @@ fn issues(target: Target) -> Vec<String> {
                 .filter(|arg| arg.name == "issue")
                 .map(|arg| arg.value.clone())
         })
-        .filter(|issue| issue == "ledger_type_unsupported_on_target")
+        .filter(|issue| issue == "ledger_type_unsupported_on_target_not_yet")
         .collect()
 }
 
 #[cfg(feature = "hir-rust")]
 #[test]
 fn rust_emitter_refuses_a_ledger_type() {
-    assert_eq!(issues(Target::HirRust), vec!["ledger_type_unsupported_on_target".to_owned()]);
+    assert_eq!(
+        issues(Target::HirRust),
+        vec!["ledger_type_unsupported_on_target_not_yet".to_owned()]
+    );
 }
 
 #[cfg(feature = "hir-go")]
 #[test]
 fn go_emitter_refuses_a_ledger_type() {
-    assert_eq!(issues(Target::HirGo), vec!["ledger_type_unsupported_on_target".to_owned()]);
+    assert_eq!(
+        issues(Target::HirGo),
+        vec!["ledger_type_unsupported_on_target_not_yet".to_owned()]
+    );
 }
 
 #[cfg(feature = "hir-ts")]
@@ -46,14 +52,17 @@ fn go_emitter_refuses_a_ledger_type() {
 fn typescript_emitter_refuses_a_ledger_type() {
     assert_eq!(
         issues(Target::HirTypeScript),
-        vec!["ledger_type_unsupported_on_target".to_owned()]
+        vec!["ledger_type_unsupported_on_target_not_yet".to_owned()]
     );
 }
 
 #[cfg(feature = "hir-swift")]
 #[test]
 fn swift_emitter_refuses_a_ledger_type() {
-    assert_eq!(issues(Target::HirSwift), vec!["ledger_type_unsupported_on_target".to_owned()]);
+    assert_eq!(
+        issues(Target::HirSwift),
+        vec!["ledger_type_unsupported_on_target_not_yet".to_owned()]
+    );
 }
 
 #[cfg(feature = "mir-clif")]

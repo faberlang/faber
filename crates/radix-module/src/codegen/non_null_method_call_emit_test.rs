@@ -157,7 +157,7 @@ incipit {
         result
             .diagnostics
             .iter()
-            .any(|d| format!("{d:?}").contains("go_non_null_mutating_receiver_unsupported")),
+            .any(|d| format!("{d:?}").contains("go_non_null_mutating_receiver_unsupported_not_yet")),
         "{:?}",
         result.diagnostics
     );

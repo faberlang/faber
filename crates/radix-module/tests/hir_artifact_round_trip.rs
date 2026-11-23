@@ -44,8 +44,8 @@ use radix_module::locale::{KeywordSurface, latin_locale_pack};
 /// and must not be swallowed.
 fn f23_exclusion_issue(fixture_stem: &str, target: Target, err: &CodegenError) -> Option<&'static str> {
     let documented = match (fixture_stem, target) {
-        ("library-import", Target::HirSwift) => "swift_import_unsupported",
-        ("generics", Target::HirSwift) => "swift_type_unsupported",
+        ("library-import", Target::HirSwift) => "swift_import_unsupported_not_yet",
+        ("generics", Target::HirSwift) => "swift_type_unsupported_not_yet",
         _ => return None,
     };
     let issue = err

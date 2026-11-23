@@ -2,8 +2,8 @@
 //! register vector or matrix (`v * s`, `s - m`, `-v`), `÷` and `⤒ ⤓` between
 //! two registers unroll per lane in MIR, so only the MIR-backed targets
 //! execute them. Every HIR-backed source target rejects the form with the
-//! named `vector_lift_unsupported_on_target` (or
-//! `matrix_lift_unsupported_on_target`) diagnostic instead of printing the
+//! named `vector_lift_unsupported_on_target_not_yet` (or
+//! `matrix_lift_unsupported_on_target_not_yet`) diagnostic instead of printing the
 //! scalar operator between an aggregate and a number. Register with register
 //! `+ -` and the `⊙ ⊘` products keep their own emitters and are never gated
 //! here.
@@ -28,8 +28,10 @@ sit matrix<f32, [2, 2]> n ← [[4.0, 3.0], [2.0, 1.0]] ↦ matrix<f32, [2, 2]>
 sit f32 s ← 2.0
 ";
 
-const VECTOR_ISSUE: &str = "vector_lift_unsupported_on_target";
-const MATRIX_ISSUE: &str = "matrix_lift_unsupported_on_target";
+// The shared gate builds through `CodegenError::not_yet`, so each emitted
+// issue carries the gap suffix.
+const VECTOR_ISSUE: &str = "vector_lift_unsupported_on_target_not_yet";
+const MATRIX_ISSUE: &str = "matrix_lift_unsupported_on_target_not_yet";
 
 fn issues(target: Target, body: &str) -> Vec<String> {
     let session = Session::new(

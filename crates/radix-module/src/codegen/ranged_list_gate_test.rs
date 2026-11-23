@@ -28,26 +28,32 @@ fn issues(target: Target) -> Vec<String> {
                 .filter(|arg| arg.name == "issue")
                 .map(|arg| arg.value.clone())
         })
-        .filter(|issue| issue == "ranged_list_target_unsupported")
+        .filter(|issue| issue == "ranged_list_target_unsupported_not_yet")
         .collect()
 }
 
 #[cfg(feature = "hir-go")]
 #[test]
 fn go_emitter_refuses_a_list_length_range() {
-    assert_eq!(issues(Target::HirGo), vec!["ranged_list_target_unsupported".to_owned()]);
+    assert_eq!(issues(Target::HirGo), vec!["ranged_list_target_unsupported_not_yet".to_owned()]);
 }
 
 #[cfg(feature = "hir-ts")]
 #[test]
 fn typescript_emitter_refuses_a_list_length_range() {
-    assert_eq!(issues(Target::HirTypeScript), vec!["ranged_list_target_unsupported".to_owned()]);
+    assert_eq!(
+        issues(Target::HirTypeScript),
+        vec!["ranged_list_target_unsupported_not_yet".to_owned()]
+    );
 }
 
 #[cfg(feature = "hir-swift")]
 #[test]
 fn swift_emitter_refuses_a_list_length_range() {
-    assert_eq!(issues(Target::HirSwift), vec!["ranged_list_target_unsupported".to_owned()]);
+    assert_eq!(
+        issues(Target::HirSwift),
+        vec!["ranged_list_target_unsupported_not_yet".to_owned()]
+    );
 }
 
 #[cfg(feature = "hir-rust")]

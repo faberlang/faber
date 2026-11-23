@@ -58,7 +58,10 @@ fn each_device_or_shader_role_is_rejected_with_named_facts() {
         assert_eq!(
             args_of(&error),
             vec![
-                ("issue", "emitted_kernel_parallel_lowering_unavailable"),
+                (
+                    "issue",
+                    "emitted_kernel_parallel_lowering_unavailable_not_yet"
+                ),
                 ("target", "swift"),
                 ("function", "paint"),
                 ("role", expected_role),

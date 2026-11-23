@@ -69,7 +69,7 @@ fn typescript_and_wasm_reject_fs_by_name() {
     for target in [Target::HirTypeScript, Target::MirWasm] {
         let error =
             reject_unsupported_leaf(&routes, target).expect_err("emit-only target refuses fs");
-        assert_eq!(issue_of(&error), Some("leaf_unsupported_on_target"));
+        assert_eq!(issue_of(&error), Some("leaf_unsupported_on_target_not_yet"));
         assert!(
             error
                 .args

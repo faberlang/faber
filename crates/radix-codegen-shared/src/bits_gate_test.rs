@@ -21,12 +21,9 @@ fn raw_bits_are_admitted_on_the_c_target() {
 
     let error =
         reject_bits_type(&types, Target::HirFhir).expect_err("FHIR has no raw-bits carrier");
-    assert!(
-        error
-            .args
-            .iter()
-            .any(|arg| { arg.name == "issue" && arg.value == "bits_type_unsupported_on_target" })
-    );
+    assert!(error.args.iter().any(|arg| {
+        arg.name == "issue" && arg.value == "bits_type_unsupported_on_target_not_yet"
+    }));
 }
 
 #[test]
@@ -45,7 +42,7 @@ fn width_changing_list_decode_is_refused_by_name() {
     assert_eq!(
         args,
         [
-            ("issue", "bits_conversion_unsupported_on_target"),
+            ("issue", "bits_conversion_unsupported_on_target_not_yet"),
             ("from", "list<b8>"),
             ("to", "list<u16>"),
             ("target", "HirRust"),
@@ -89,7 +86,7 @@ fn list_text_conversion_matches_both_directions_of_bits_and_text() {
     assert_eq!(
         args,
         [
-            ("issue", "bits_conversion_unsupported_on_target"),
+            ("issue", "bits_conversion_unsupported_on_target_not_yet"),
             ("from", "list<b8>"),
             ("to", "string"),
             ("target", "HirGo"),
