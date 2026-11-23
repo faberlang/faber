@@ -194,6 +194,55 @@ impl Tensor {
         }
     }
 
+    /// Narrow one op-104 carrier cell to the target's raw bits, or the message the conversion
+    /// traps with. The checked bridge entry records the same message instead of trapping.
+    fn narrow_integer_cell(
+        &self,
+        raw: i64,
+        target_kind: DenseKind,
+        low: i128,
+        high: i128,
+        is_u64: bool,
+    ) -> Result<u64, String> {
+        let (exact, source_kind) = match self.kind {
+            DenseKind::F32 | DenseKind::F64 => {
+                let rounded = f64::from_bits(raw as u64).trunc();
+                let out_of_range = || trap_text::conversion_out_of_range("fractus", "numerus");
+                if !rounded.is_finite() {
+                    return Err(out_of_range());
+                }
+                let exact = if is_u64 {
+                    if !(0.0..18_446_744_073_709_551_616.0).contains(&rounded) {
+                        return Err(out_of_range());
+                    }
+                    i128::from(rounded as u64)
+                } else {
+                    if !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0)
+                        .contains(&rounded)
+                    {
+                        return Err(out_of_range());
+                    }
+                    i128::from(rounded as i64)
+                };
+                (exact, "fractus")
+            }
+            DenseKind::U64 => (i128::from(raw as u64), "numerus"),
+            DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => {
+                (i128::from(raw), "numerus")
+            }
+            DenseKind::Bool => return Err(trap_text::TENSOR_STORE_ELEMENT_KIND.to_owned()),
+        };
+        if !(low..=high).contains(&exact) {
+            return Err(trap_text::conversion_out_of_range(source_kind, "numerus"));
+        }
+        Ok(match target_kind {
+            DenseKind::I32 => u64::from((exact as i32) as u32),
+            DenseKind::I64 => (exact as i64) as u64,
+            DenseKind::U8 | DenseKind::U32 | DenseKind::U64 => exact as u64,
+            _ => unreachable!(),
+        })
+    }
+
     /// The number of logical cells: dense cells, or the lane-vector count.
     fn logical_len(&self) -> usize {
         match &self.lanes {
@@ -271,6 +320,8 @@ pub(crate) struct TensorHost {
     survivors: usize,
     /// The latest flat-list count mismatch, for the conversion's failure text.
     flat_failure: Option<(usize, usize)>,
+    /// The latest checked integer narrowing's out-of-range message, for its failure text.
+    narrow_failure: Option<String>,
     /// The root frames generated code publishes handles in.
     roots: RootStack,
 }
@@ -284,6 +335,7 @@ impl TensorHost {
             registered_since_collection: 0,
             survivors: 0,
             flat_failure: None,
+            narrow_failure: None,
             roots: RootStack::new(alloc),
         }
     }
@@ -502,6 +554,42 @@ unsafe fn allocator(arena: *const Arena) -> RegionAllocator {
 fn kind_from_code(code: i64) -> DenseKind {
     DenseKind::from_code(code)
         .unwrap_or_else(|| exit_trap(trap_text::clif::TENSOR_ELEMENT_KIND, TrapKind::ProgramLogic))
+}
+
+/// The op-104 integer target as its backing kind, inclusive range, and whether the target is the
+/// exact `u64` whose float source range differs.
+fn integer_narrowing_target(code: i64) -> (DenseKind, i128, i128, bool) {
+    match code {
+        10 => (
+            DenseKind::I64,
+            i128::from(i8::MIN),
+            i128::from(i8::MAX),
+            false,
+        ),
+        11 => (
+            DenseKind::I64,
+            i128::from(i16::MIN),
+            i128::from(i16::MAX),
+            false,
+        ),
+        12 => (DenseKind::I64, 0, i128::from(u16::MAX), false),
+        2 => (
+            DenseKind::I32,
+            i128::from(i32::MIN),
+            i128::from(i32::MAX),
+            false,
+        ),
+        3 => (
+            DenseKind::I64,
+            i128::from(i64::MIN),
+            i128::from(i64::MAX),
+            false,
+        ),
+        4 => (DenseKind::U8, 0, i128::from(u8::MAX), false),
+        5 => (DenseKind::U32, 0, i128::from(u32::MAX), false),
+        6 => (DenseKind::U64, 0, i128::from(u64::MAX), true),
+        _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
+    }
 }
 
 /// One narrow element width's inclusive store range and display name.
@@ -2252,89 +2340,12 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_map(
                 }
             }
             104 => {
-                let (target_kind, low, high, is_u64): (DenseKind, i128, i128, bool) = match code {
-                    10 => (
-                        DenseKind::I64,
-                        i128::from(i8::MIN),
-                        i128::from(i8::MAX),
-                        false,
-                    ),
-                    11 => (
-                        DenseKind::I64,
-                        i128::from(i16::MIN),
-                        i128::from(i16::MAX),
-                        false,
-                    ),
-                    12 => (DenseKind::I64, 0, i128::from(u16::MAX), false),
-                    2 => (
-                        DenseKind::I32,
-                        i128::from(i32::MIN),
-                        i128::from(i32::MAX),
-                        false,
-                    ),
-                    3 => (
-                        DenseKind::I64,
-                        i128::from(i64::MIN),
-                        i128::from(i64::MAX),
-                        false,
-                    ),
-                    4 => (DenseKind::U8, 0, i128::from(u8::MAX), false),
-                    5 => (DenseKind::U32, 0, i128::from(u32::MAX), false),
-                    6 => (DenseKind::U64, 0, i128::from(u64::MAX), true),
-                    _ => exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic),
-                };
+                let (target_kind, low, high, is_u64) = integer_narrowing_target(code);
                 let cells = from_fn(alloc, len, |offset| {
                     let raw = source.load_cell(offset);
-                    let (exact, source_kind) = match source.kind {
-                        DenseKind::F32 | DenseKind::F64 => {
-                            let rounded = f64::from_bits(raw as u64).trunc();
-                            if !rounded.is_finite() {
-                                exit_trap(
-                                    &trap_text::conversion_out_of_range("fractus", "numerus"),
-                                    TrapKind::ProgramLogic,
-                                );
-                            }
-                            let exact = if is_u64 {
-                                if !(0.0..18_446_744_073_709_551_616.0).contains(&rounded) {
-                                    exit_trap(
-                                        &trap_text::conversion_out_of_range("fractus", "numerus"),
-                                        TrapKind::ProgramLogic,
-                                    );
-                                }
-                                i128::from(rounded as u64)
-                            } else {
-                                if !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0)
-                                    .contains(&rounded)
-                                {
-                                    exit_trap(
-                                        &trap_text::conversion_out_of_range("fractus", "numerus"),
-                                        TrapKind::ProgramLogic,
-                                    );
-                                }
-                                i128::from(rounded as i64)
-                            };
-                            (exact, "fractus")
-                        }
-                        DenseKind::U64 => (i128::from(raw as u64), "numerus"),
-                        DenseKind::I32 | DenseKind::I64 | DenseKind::U8 | DenseKind::U32 => {
-                            (i128::from(raw), "numerus")
-                        }
-                        DenseKind::Bool => {
-                            exit_trap(trap_text::TENSOR_STORE_ELEMENT_KIND, TrapKind::ProgramLogic)
-                        }
-                    };
-                    if !(low..=high).contains(&exact) {
-                        exit_trap(
-                            &trap_text::conversion_out_of_range(source_kind, "numerus"),
-                            TrapKind::ProgramLogic,
-                        );
-                    }
-                    match target_kind {
-                        DenseKind::I32 => u64::from((exact as i32) as u32),
-                        DenseKind::I64 => (exact as i64) as u64,
-                        DenseKind::U8 | DenseKind::U32 | DenseKind::U64 => exact as u64,
-                        _ => unreachable!(),
-                    }
+                    source
+                        .narrow_integer_cell(raw, target_kind, low, high, is_u64)
+                        .unwrap_or_else(|message| exit_trap(&message, TrapKind::ProgramLogic))
                 });
                 Tensor {
                     kind: target_kind,
@@ -2348,6 +2359,79 @@ pub unsafe extern "C" fn __faber_clif_v1_tensor_map(
     };
     // SAFETY: live arena; the source handle stays rooted across collection.
     unsafe { register(arena, converted, &[handle]) }
+}
+
+/// Narrow a tensor's integer cells under a new target kind, reporting the first cell that does
+/// not fit instead of trapping: `(handle, element kind code) -> handle`. A fitting tensor returns
+/// its fresh handle; a cell out of range returns the zero handle and records the message op 104
+/// would trap with for [`__faber_clif_v1_tensor_narrow_failure`].
+///
+/// # Safety
+///
+/// `handle` names a live registry tensor for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_narrow_checked(
+    arena: *const Arena,
+    handle: i64,
+    code: i64,
+) -> i64 {
+    let (target_kind, low, high, is_u64) = integer_narrowing_target(code);
+    let (converted, failure) = {
+        // SAFETY: live arena; the handle names a registry tensor.
+        let source = unsafe { host(arena) }.get(handle);
+        let alloc = *source.cells.allocator();
+        let len = source.cells.len();
+        let shape = clone_copy(&source.shape);
+        let mut cells = RegionVec::with_capacity_in(len, alloc);
+        let mut failure = None;
+        for offset in 0..len {
+            match source.narrow_integer_cell(
+                source.load_cell(offset),
+                target_kind,
+                low,
+                high,
+                is_u64,
+            ) {
+                Ok(bits) => cells.push(bits),
+                Err(message) => {
+                    failure = Some(message);
+                    break;
+                }
+            }
+        }
+        (
+            Tensor {
+                kind: target_kind,
+                shape,
+                cells,
+                lanes: None,
+            },
+            failure,
+        )
+    };
+    if let Some(message) = failure {
+        // SAFETY: live arena; the failure word is read before the next run.
+        unsafe { host(arena) }.narrow_failure = Some(message);
+        return 0;
+    }
+    // SAFETY: live arena; the source handle stays rooted across collection.
+    unsafe { register(arena, converted, &[handle]) }
+}
+
+/// The message of the latest checked integer narrowing's out-of-range cell: () -> text handle.
+/// Read only on the failure path, as [`__faber_clif_v1_tensor_flat_failure`] is.
+///
+/// # Safety
+///
+/// `arena` is the live arena for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn __faber_clif_v1_tensor_narrow_failure(arena: *const Arena) -> i64 {
+    // SAFETY: live arena for the call.
+    let message = unsafe { host(arena) }
+        .narrow_failure
+        .take()
+        .unwrap_or_default();
+    text_new(arena, message.as_bytes()) as i64
 }
 
 /// Keep a tensor for the rest of the run: its handle was stored in an aggregate.

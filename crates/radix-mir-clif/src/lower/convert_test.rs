@@ -10,13 +10,14 @@ use crate::lower::{ProgramInput, lower_program_jit, lower_program_jit_value};
 use crate::{StructMeta, abi, emit_program};
 use radix_lexer::{Interner, Span};
 use radix_mir::{
-    MirBinOp, MirBlock, MirBlockId, MirConstant, MirConversion, MirConversionFlavor, MirFunction,
-    MirFunctionId, MirIntrinsic, MirLocal, MirLocalId, MirOperand, MirPlace, MirProgram,
-    MirRuntimeCall, MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator,
+    MirBinOp, MirBlock, MirBlockId, MirCallee, MirConstant, MirConversion, MirConversionFlavor,
+    MirFunction, MirFunctionId, MirIntrinsic, MirLocal, MirLocalId, MirOperand, MirPlace,
+    MirProgram, MirRuntimeCall, MirStatement, MirStatementKind, MirTemp, MirTempId, MirTerminator,
     MirTerminatorKind, MirType, MirValue, MirValueId, MirValueKind,
 };
 use radix_types::{
-    BitsWidth, FloatPolicy, InstansPrecision, NumericWidth, Primitive, Type, TypeId, TypeTable,
+    BitsWidth, FloatPolicy, InstansPrecision, MirCollectionOp, NumericWidth, Primitive, Type,
+    TypeId, TypeTable,
 };
 
 struct Fixture {
@@ -2051,4 +2052,356 @@ fn tensor_integer_conversions_admit_widening_float_to_int_and_checked_narrowing(
     assert_eq!(super::tensor_integer_conversion(&types, ti32, twrap), None);
     assert_eq!(super::tensor_integer_conversion(&types, td64, ti32), None);
     assert_eq!(super::tensor_integer_conversion(&types, tbool, ti32), None);
+}
+
+/// The source handle of a tensor that no checked narrowing can fit (`200` into `i8`).
+const NARROW_OUT_OF_RANGE_HANDLE: i64 = 200;
+/// The source handle of a tensor the checked narrowing stub accepts.
+const NARROW_FITTING_HANDLE: i64 = 201;
+/// Calls to the checked narrowing entry, and the source handle of the latest.
+static NARROW_CHECKED_CALLS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+static NARROW_CHECKED_INPUT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+/// Calls to the narrowing failure-text entry.
+static NARROW_FAILURE_CALLS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+/// The tensor handle the accepted narrowing result carried into the success continuation.
+static NARROW_LENGTH_INPUT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+/// The text handle the error continuation received as its failure payload.
+static NARROW_FAILURE_TEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// The headered text the narrowing failure entry returns, worded by the shared runtime contract.
+static NARROW_FAILURE_MESSAGE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+
+extern "C" fn narrow_checked_stub(_arena: *const std::ffi::c_void, handle: i64, _kind: i64) -> i64 {
+    use std::sync::atomic::Ordering;
+    NARROW_CHECKED_INPUT.store(handle, Ordering::SeqCst);
+    NARROW_CHECKED_CALLS.fetch_add(1, Ordering::SeqCst);
+    if handle == NARROW_OUT_OF_RANGE_HANDLE {
+        0
+    } else {
+        handle + 1
+    }
+}
+
+extern "C" fn narrow_failure_stub(_arena: *const std::ffi::c_void) -> *const u8 {
+    use std::sync::atomic::Ordering;
+    NARROW_FAILURE_CALLS.fetch_add(1, Ordering::SeqCst);
+    let headered = NARROW_FAILURE_MESSAGE.get_or_init(|| {
+        let message =
+            radix_runtime_contract::trap::text::conversion_out_of_range("numerus", "numerus");
+        let mut headered = i64::try_from(message.len())
+            .expect("message length fits i64")
+            .to_ne_bytes()
+            .to_vec();
+        headered.extend_from_slice(message.as_bytes());
+        headered
+    });
+    headered.as_ptr()
+}
+
+extern "C" fn tensor_length_stub(_arena: *const std::ffi::c_void, handle: i64) -> i64 {
+    NARROW_LENGTH_INPUT.store(handle, std::sync::atomic::Ordering::SeqCst);
+    2
+}
+
+/// The root frame the narrowing functions publish tensor handles in.
+static mut NARROW_ROOT_FRAME: [i64; 16] = [0; 16];
+
+extern "C" fn frame_enter_stub(_arena: *const std::ffi::c_void, _count: i64) -> *mut i64 {
+    std::ptr::addr_of_mut!(NARROW_ROOT_FRAME).cast::<i64>()
+}
+
+extern "C" fn frame_leave_stub(_arena: *const std::ffi::c_void, _base: *mut i64) {}
+
+extern "C" fn text_length_stub(_arena: *const std::ffi::c_void, text: *const u8) -> i64 {
+    NARROW_FAILURE_TEXT.store(text as usize, std::sync::atomic::Ordering::SeqCst);
+    i64::try_from(unsafe { *text.cast::<i64>() }).unwrap_or(0)
+}
+
+/// A `tensor<i16,[2]>` -> `tensor<i8,[2]>` conversion inside a `textus` channel, called through a
+/// `TryCall` so a non-failable entry can read the error continuation's payload. The callee takes no
+/// parameters: the source handle is the program's operand, standing in for any host tensor.
+fn checked_tensor_narrowing_program(handle: i64) -> (MirProgram, TypeTable, Interner) {
+    use radix_types::IndexExpr;
+
+    let mut types = TypeTable::new();
+    let i16_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I16);
+    let i8_ty = types.sized_numeric(Primitive::Numerus, NumericWidth::I8);
+    let number = types.primitive(Primitive::Numerus);
+    let text = types.primitive(Primitive::Textus);
+    let two = types.intern_index(IndexExpr::Literal(2));
+    let shape = types.intern_index(IndexExpr::Tuple(vec![two]));
+    let source = MirType::semantic(types.intern(Type::Tensor(i16_ty, shape)));
+    let target = MirType::semantic(types.intern(Type::Tensor(i8_ty, shape)));
+    let text_ty = MirType::semantic(text);
+    let number_ty = MirType::semantic(number);
+
+    let callee = MirFunction {
+        id: MirFunctionId(0),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: vec![MirLocal {
+            id: MirLocalId(0),
+            name: None,
+            ty: target,
+            mutable: false,
+            span: Span::default(),
+        }],
+        temps: Vec::new(),
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![MirStatement {
+                kind: MirStatementKind::RuntimeCall {
+                    destination: Some(MirPlace::local(MirLocalId(0))),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(MirConversion {
+                            store: None,
+                            flavor: MirConversionFlavor::Runtime,
+                            source_ty: source,
+                            target_ty: target,
+                            params: Vec::new(),
+                            recovery: None,
+                            recovery_block: None,
+                            struct_defaults: Vec::new(),
+                        }),
+                        args: vec![MirOperand::Constant(MirConstant::Int(handle))],
+                        return_ty: target,
+                    },
+                },
+                span: Span::default(),
+            }],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(MirPlace::local(
+                    MirLocalId(0),
+                )))),
+                span: Span::default(),
+            },
+            span: Span::default(),
+        }],
+        return_ty: target,
+        error_ty: Some(text_ty),
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+
+    let length = |receiver: MirLocalId| MirStatement {
+        kind: MirStatementKind::RuntimeCall {
+            destination: Some(MirPlace::local(MirLocalId(2))),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::Collection(MirCollectionOp::Length),
+                args: vec![MirOperand::Place(MirPlace::local(receiver))],
+                return_ty: number_ty,
+            },
+        },
+        span: Span::default(),
+    };
+    let entry = MirFunction {
+        id: MirFunctionId(1),
+        source: None,
+        name: None,
+        params: Vec::new(),
+        locals: vec![
+            MirLocal {
+                id: MirLocalId(0),
+                name: None,
+                ty: target,
+                mutable: false,
+                span: Span::default(),
+            },
+            MirLocal {
+                id: MirLocalId(1),
+                name: None,
+                ty: text_ty,
+                mutable: false,
+                span: Span::default(),
+            },
+            MirLocal {
+                id: MirLocalId(2),
+                name: None,
+                ty: number_ty,
+                mutable: false,
+                span: Span::default(),
+            },
+        ],
+        temps: Vec::new(),
+        blocks: vec![
+            MirBlock {
+                id: MirBlockId(0),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::TryCall {
+                        destination: Some(MirPlace::local(MirLocalId(0))),
+                        callee: MirCallee::Function(MirFunctionId(0)),
+                        args: Vec::new(),
+                        ok_block: MirBlockId(1),
+                        error_place: MirPlace::local(MirLocalId(1)),
+                        error_block: MirBlockId(2),
+                    },
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            },
+            MirBlock {
+                id: MirBlockId(1),
+                statements: vec![length(MirLocalId(0))],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        0,
+                    )))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            },
+            MirBlock {
+                id: MirBlockId(2),
+                statements: vec![length(MirLocalId(1))],
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        1,
+                    )))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            },
+        ],
+        return_ty: number_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        shader_stage: None,
+        span: Span::default(),
+    };
+
+    (
+        MirProgram {
+            functions: vec![callee, entry],
+        },
+        types,
+        Interner::new(),
+    )
+}
+
+fn run_checked_tensor_narrowing(handle: i64) -> i32 {
+    let (program, types, interner) = checked_tensor_narrowing_program(handle);
+    let structs = StructMeta::default();
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: Some(MirFunctionId(1)),
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    let runtime = [
+        (
+            abi::SET_DISPLAY_TOKENS.name,
+            (install_display_tokens as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::CALL_ENTER.name,
+            (call_boundary_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::CALL_LEAVE.name,
+            (call_boundary_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::device::TENSOR_NARROW_CHECKED.name,
+            (narrow_checked_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::device::TENSOR_NARROW_FAILURE.name,
+            (narrow_failure_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::device::TENSOR_LENGTH.name,
+            (tensor_length_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::TEXT_LEN.name,
+            (text_length_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::device::FRAME_ENTER.name,
+            (frame_enter_stub as *const ()).cast::<u8>(),
+        ),
+        (
+            abi::device::FRAME_LEAVE.name,
+            (frame_leave_stub as *const ()).cast::<u8>(),
+        ),
+        (abi::TRAP.name, (trap_stub as *const ()).cast::<u8>()),
+    ];
+    let jit = lower_program_jit(&input, &runtime).expect("checked tensor narrowing lowers on JIT");
+    // SAFETY: the fixture's stubs ignore the null arena; every handle is an opaque integer.
+    unsafe { (jit.incipit())(std::ptr::null()) }
+}
+
+#[test]
+fn textus_channel_tensor_narrowing_raises_the_out_of_range_message_on_jit() {
+    use std::sync::atomic::Ordering;
+
+    NARROW_CHECKED_CALLS.store(0, Ordering::SeqCst);
+    NARROW_FAILURE_CALLS.store(0, Ordering::SeqCst);
+    NARROW_FAILURE_TEXT.store(0, Ordering::SeqCst);
+    assert_eq!(
+        run_checked_tensor_narrowing(NARROW_OUT_OF_RANGE_HANDLE),
+        1,
+        "an out-of-range cell returns the textus error status instead of exiting"
+    );
+    assert_eq!(
+        NARROW_CHECKED_INPUT.load(Ordering::SeqCst),
+        NARROW_OUT_OF_RANGE_HANDLE,
+        "the conversion calls the checked narrowing entry with its source handle"
+    );
+    assert_eq!(
+        NARROW_CHECKED_CALLS.load(Ordering::SeqCst),
+        1,
+        "the conversion uses the checked entry once"
+    );
+    assert_eq!(
+        NARROW_FAILURE_CALLS.load(Ordering::SeqCst),
+        1,
+        "the failure path reads the narrowing failure text"
+    );
+    let expected =
+        radix_runtime_contract::trap::text::conversion_out_of_range("numerus", "numerus");
+    let message = NARROW_FAILURE_MESSAGE.get().expect("the failure entry ran");
+    assert_eq!(
+        NARROW_FAILURE_TEXT.load(Ordering::SeqCst),
+        message.as_ptr() as usize,
+        "the raised payload is the failure entry's text handle"
+    );
+    let length = i64::from_ne_bytes(
+        message[..8]
+            .try_into()
+            .expect("the text handle carries an i64 length prefix"),
+    );
+    assert_eq!(
+        u64::try_from(length).expect("a nonnegative prefix"),
+        u64::try_from(expected.len()).expect("message length"),
+    );
+    assert_eq!(&message[8..], expected.as_bytes());
+
+    NARROW_CHECKED_CALLS.store(0, Ordering::SeqCst);
+    NARROW_LENGTH_INPUT.store(0, Ordering::SeqCst);
+    assert_eq!(
+        run_checked_tensor_narrowing(NARROW_FITTING_HANDLE),
+        0,
+        "a fitting tensor takes the success continuation"
+    );
+    assert_eq!(
+        NARROW_LENGTH_INPUT.load(Ordering::SeqCst),
+        NARROW_FITTING_HANDLE + 1,
+        "the success continuation receives the checked entry's narrowed handle"
+    );
+    assert_eq!(
+        NARROW_CHECKED_CALLS.load(Ordering::SeqCst),
+        1,
+        "the fitting conversion also uses the checked entry"
+    );
 }

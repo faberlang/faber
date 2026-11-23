@@ -2449,6 +2449,22 @@ pub mod device {
         params: &[],
         ret: Some(Ptr),
     };
+    /// Narrow a tensor under a new fixed-width integer kind: (source handle, target element kind
+    /// code) -> handle. A fitting tensor returns its fresh handle; the first cell that does not
+    /// fit returns the zero handle and records the message op 104 of [`TENSOR_MAP`] would trap
+    /// with, for [`TENSOR_NARROW_FAILURE`].
+    pub const TENSOR_NARROW_CHECKED: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_narrow_checked",
+        params: &[I64, I64],
+        ret: Some(I64),
+    };
+    /// The message of the latest [`TENSOR_NARROW_CHECKED`] out-of-range cell, as the interpreter
+    /// words it: () -> text handle. Read only on the failure path.
+    pub const TENSOR_NARROW_FAILURE: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_narrow_failure",
+        params: &[],
+        ret: Some(Ptr),
+    };
     /// Create a vector-element tensor by repeating one fill vector: (fill lane list, shape list of
     /// `TAG_INT` cells, lane element kind code, lane count) -> handle. The fill list carries one
     /// tagged scalar cell per lane; every logical cell is an independent copy of that vector, as
@@ -2588,6 +2604,7 @@ pub mod device {
             TENSOR_FROM_BYTES.name,
             TENSOR_FROM_FLAT.name,
             TENSOR_FROM_FLAT_LANES.name,
+            TENSOR_NARROW_CHECKED.name,
             TENSOR_LIFT.name,
             TENSOR_ARITHMETIC.name,
             TENSOR_SELECT.name,
@@ -3144,6 +3161,8 @@ pub const RUNTIME_SYMBOLS: &[RuntimeSymbol] = &[
     device::TENSOR_FLATTEN,
     device::TENSOR_FROM_FLAT,
     device::TENSOR_FLAT_FAILURE,
+    device::TENSOR_NARROW_CHECKED,
+    device::TENSOR_NARROW_FAILURE,
     device::TENSOR_FROM_BYTES,
     device::TENSOR_FILL,
     device::TENSOR_DUPLICATE,

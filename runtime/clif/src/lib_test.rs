@@ -1755,6 +1755,40 @@ fn unsigned_tensor_cells_keep_decimal_display_order_and_sum() {
 }
 
 #[test]
+fn checked_integer_tensor_narrowing_reports_out_of_range_without_trapping() {
+    let arena = crate::test_arena_ptr();
+    let from_integers = |cells: &[(i32, i64)]| unsafe {
+        tensor::__faber_clif_v1_tensor_from_flat(
+            arena,
+            list_new_from(arena, cells),
+            list_new_from(arena, &[(TAG_INT, 2)]),
+            3,
+            0,
+            0,
+            0,
+        )
+    };
+
+    let wide = from_integers(&[(TAG_INT, 200), (TAG_INT, 7)]);
+    assert_eq!(
+        unsafe { tensor::__faber_clif_v1_tensor_narrow_checked(arena, wide, 10) },
+        0,
+        "a cell outside i8 returns the zero handle instead of trapping"
+    );
+    let message = unsafe { tensor::__faber_clif_v1_tensor_narrow_failure(arena) };
+    assert_eq!(
+        text_str(unsafe { text_bytes(message as *const u8) }).as_ref(),
+        radix_runtime_contract::trap::text::conversion_out_of_range("numerus", "numerus").as_str()
+    );
+
+    let fitting = from_integers(&[(TAG_INT, 12), (TAG_INT, -5)]);
+    let narrowed = unsafe { tensor::__faber_clif_v1_tensor_narrow_checked(arena, fitting, 10) };
+    assert_ne!(narrowed, 0, "a fitting tensor returns its fresh handle");
+    let flat = unsafe { tensor::__faber_clif_v1_tensor_flatten(arena, narrowed, TAG_INT) };
+    assert_eq!(list_text(unsafe { list_ref(flat) }), "[12, -5]");
+}
+
+#[test]
 fn maps_compare_without_order_but_ledgers_keep_insertion_order() {
     let arena = crate::test_arena_ptr();
     let first = __faber_clif_v1_map_new(arena, 0);

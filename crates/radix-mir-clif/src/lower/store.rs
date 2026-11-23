@@ -112,10 +112,31 @@ impl FunctionLower<'_, '_> {
             )
         {
             let (handle, _) = self.scalar(argument)?;
-            let operation = self.builder.ins().iconst(types::I64, 104);
             let kind = self.builder.ins().iconst(types::I64, kind);
-            let result = self.call_runtime(&abi::device::TENSOR_MAP, &[handle, operation, kind])?;
-            return self.finish_collection(destination, (result, Rep::Tensor));
+            // Only a channel `raise` accepts (text, or open data) can carry the narrowing's
+            // out-of-range message; every other function keeps the trapping conversion.
+            let checked = matches!(self.error_rep, Some(Rep::Text))
+                || (self.error_rep == Some(Rep::Opt)
+                    && self.error_channel == Some(super::ErrorChannel::OpenData));
+            let result = if checked {
+                let result = self
+                    .call_runtime(&abi::device::TENSOR_NARROW_CHECKED, &[handle, kind])?
+                    .ok_or_else(|| Decline::new("tensor narrowing result"))?;
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let failed = self.builder.ins().icmp(IntCC::Equal, result, zero);
+                self.finish_conversion(
+                    result,
+                    Some((failed, Failure::Call(&abi::device::TENSOR_NARROW_FAILURE))),
+                    None,
+                    Rep::Tensor,
+                    None,
+                )?
+            } else {
+                let operation = self.builder.ins().iconst(types::I64, 104);
+                self.call_runtime(&abi::device::TENSOR_MAP, &[handle, operation, kind])?
+                    .ok_or_else(|| Decline::new("tensor narrowing result"))?
+            };
+            return self.finish_collection(destination, (Some(result), Rep::Tensor));
         }
         if conversion.store.is_none()
             && shape.is_none()
