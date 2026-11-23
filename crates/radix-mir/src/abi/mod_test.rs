@@ -539,6 +539,21 @@ fn multi_input_scalar_return_kernel_synthesizes_single_invocation_signature() {
 }
 
 #[test]
+fn multi_input_return_buffer_kernel_refuses_zero_extent_output() {
+    let mut types = TypeTable::new();
+    let f32 = types.sized_numeric(Primitive::Fractus, NumericWidth::F32);
+    let zero = types.intern_index(IndexExpr::Literal(0));
+    let tensor_zero = MirType::semantic(types.tensor_with_shape(f32, zero));
+    let scalar = MirType::semantic(f32);
+    let validation = validation_with_device_tensor_layouts(&types);
+    let function = multi_input_return_kernel_function(scalar, scalar, tensor_zero);
+
+    let error = MirKernelSignature::storage_buffer_kernel(&function, &validation)
+        .expect_err("zero-extent outputs remain outside the storage-buffer ABI");
+    assert_eq!(error.issue, "mir_kernel_tensor_zero_extent");
+}
+
+#[test]
 fn multi_input_return_buffer_kernel_rejects_mismatched_counts() {
     // C3-a: mismatched element counts reject with the equality law's
     // error instead of silently producing a mismatched-shape signature.
@@ -2569,6 +2584,11 @@ fn device_view_element_count_refuses_zero_and_overflow() {
     let marker_error = device_view_element_count(marker_collision, &validation)
         .expect_err("a literal count cannot collide with the run-time marker");
     assert_eq!(zero_error.issue, "mir_kernel_tensor_zero_extent");
+    assert_eq!(
+        crate::abi::resource::device_view_element_count_allow_empty_or_runtime(zero, &validation),
+        Ok(0),
+        "only the grid-reduction read path opts into empty tensor counts"
+    );
     assert_eq!(
         overflow_error.issue,
         "mir_kernel_tensor_element_count_overflow"

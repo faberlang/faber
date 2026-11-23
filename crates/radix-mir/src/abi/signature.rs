@@ -2285,8 +2285,11 @@ impl MirKernelSignature {
                 validation.types.get(param.ty.semantic_id()),
                 Type::Tensor(..)
             ) {
-                // A source may be runtime shaped: the launch reads its extent from the call.
-                device_view_element_count_or_runtime(param.ty, validation)?
+                // GridReduce input resources are read-only; literal empty sources are represented
+                // by a zero count and handled by the empty-reduction dispatch path.
+                crate::abi::resource::device_view_element_count_allow_empty_or_runtime(
+                    param.ty, validation,
+                )?
             } else {
                 buffer_element_count(param.ty, validation)?
             };

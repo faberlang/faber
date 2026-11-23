@@ -1164,6 +1164,50 @@ impl MirKernelResource {
     }
 }
 
+/// Opt into zero-cell literal tensor counts for read sources of whole-grid reductions only.
+/// Nonliteral dimensions still use the runtime-shaped marker; all other count failures propagate.
+pub(crate) fn device_view_element_count_allow_empty_or_runtime(
+    ty: MirType,
+    validation: &MirValidationContext<'_>,
+) -> Result<u64, MirAbiError> {
+    match device_view_element_count_allow_empty(ty, validation) {
+        Err(error) if error.message == ERR_NON_LITERAL_DIMS => Ok(RUNTIME_SHAPED_ELEMENT_COUNT),
+        other => other,
+    }
+}
+
+fn device_view_element_count_allow_empty(
+    ty: MirType,
+    validation: &MirValidationContext<'_>,
+) -> Result<u64, MirAbiError> {
+    match validation.types.get(ty.semantic_id()) {
+        Type::Tensor(_, shape) => {
+            let dims = match validation.types.get_index(*shape) {
+                IndexExpr::Literal(count) => vec![Dim::Literal(*count)],
+                IndexExpr::Tuple(extents) => extents
+                    .iter()
+                    .map(|&extent| match validation.types.get_index(extent) {
+                        IndexExpr::Literal(count) => Dim::Literal(*count),
+                        _ => Dim::Runtime,
+                    })
+                    .collect(),
+                _ => return Err(MirAbiError::new(ERR_NON_LITERAL_DIMS)),
+            };
+            crate::tensor_type::dims_product_allow_empty(&dims).map_err(|message| {
+                if message == NON_LITERAL_DIM_MESSAGE {
+                    MirAbiError::new(ERR_NON_LITERAL_DIMS)
+                } else {
+                    MirAbiError::new(message)
+                }
+            })
+        }
+        Type::Alias(_, target) => {
+            device_view_element_count_allow_empty(MirType::semantic(*target), validation)
+        }
+        _ => Err(MirAbiError::new(ERR_KERNEL_DEVICE_VIEW_ELEMENT_COUNT)),
+    }
+}
+
 /// Opt into the runtime-shaped marker only for the literal-count reader's nonliteral error.
 /// Lane-form and runtime-extent signatures use this instead of requiring all extents at compile
 /// time. Zero dimensions, overflow, marker collisions, and non-tensor errors still propagate;

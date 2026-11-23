@@ -139,7 +139,16 @@ pub(crate) fn dims_product_checked(dims: &[Dim]) -> Result<u64, &'static str> {
     }
 }
 
-/// Whether the shared kernel ABI admits this scalar as a buffer cell.
+/// Checked element count for a shape whose zero literal extents are permitted. A zero axis makes
+/// the whole literal tensor empty; otherwise the ordinary runtime, overflow, and marker checks
+/// apply. An empty axis list has product one.
+pub(crate) fn dims_product_allow_empty(dims: &[Dim]) -> Result<u64, &'static str> {
+    if dims.iter().any(|dim| matches!(dim, Dim::Literal(0))) {
+        return Ok(0);
+    }
+    dims_product_checked(dims)
+}
+
 ///
 /// This is not a per-target capability check; consumers may impose narrower restrictions.
 /// Booleans keep their one-bit value layout but use a canonical byte per device-buffer cell.
