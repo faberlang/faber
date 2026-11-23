@@ -719,12 +719,7 @@ pub fn cmd_build(command: radix::services::BuildCommand, format: bool, linter: b
             .and_then(|stem| stem.to_str())
             .filter(|stem| !stem.is_empty())
             .unwrap_or("out");
-        match super::clif_build::link_executable(
-            &object.bytes,
-            &command.out_dir,
-            stem,
-            command.release,
-        ) {
+        match super::clif_build::link_executable(&object.bytes, &command.out_dir, stem) {
             Ok(path) => {
                 println!("{}", path.display());
                 return;

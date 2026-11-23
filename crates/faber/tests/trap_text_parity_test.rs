@@ -5,7 +5,7 @@
 //! lanes. Programs cover collection checks, arithmetic, checked stores,
 //! runtime shape checks and a package-raised trap. The test runs each on the
 //! runner (`faber run --device interpreter`) and as a clif native binary
-//! (`faber build -t clif`, which builds the `runtime/clif` archive on first use).
+//! (`faber build -t clif`, which links the runtime archive embedded in Faber).
 //! It compares all program stderr bytes, removing only the runner's route receipt.
 //!
 //! Every child runs in its own process group under a hard per-child budget,
@@ -105,9 +105,8 @@ fn kill_process_group(pid: u32) {
 #[cfg(not(unix))]
 fn kill_process_group(_pid: u32) {}
 
-/// Kill the child's whole process group: a grandchild (the runtime archive's
-/// cargo, the linker) must not outlive the budget and keep holding shared
-/// resources.
+/// Kill the child's whole process group: a grandchild (the system linker)
+/// must not outlive the budget and keep holding shared resources.
 #[cfg(unix)]
 fn kill_child(child: &mut std::process::Child) -> io::Result<()> {
     kill_process_group(child.id());
@@ -263,7 +262,7 @@ fn run_bounded_with_limit(
 }
 
 /// Put the child in its own process group so the budget kill reaches the
-/// cargo and linker descendants, not just the `faber` process.
+/// linker descendants, not just the `faber` process.
 #[cfg(unix)]
 fn spawn_in_own_group(command: &mut Command) {
     use std::os::unix::process::CommandExt;

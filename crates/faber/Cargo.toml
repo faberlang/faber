@@ -88,7 +88,7 @@ radix-runtime-contract = { path = "../radix-runtime-contract" }
 faber-leaf = { path = "../faber-leaf" }
 # `faber run --target clif-jit` runs the program in this process: the CLIF
 # runtime is linked as an rlib and its entry points are registered with the JIT
-# from an explicit table. `faber build --target clif` still links the archive.
+# from an explicit table. `faber build --target clif` uses only its embedded archive.
 faber-host-clif = { path = "../../runtime/clif", optional = true }
 
 # libc: process control and load average (`clif_cases`, `perf`).

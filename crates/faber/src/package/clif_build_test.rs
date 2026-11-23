@@ -2,11 +2,27 @@ use super::*;
 
 #[test]
 fn prebuilt_archive_rides_only_with_the_feature() {
-    // Only `--features prebuilt-clif-runtime` (the release build) embeds one.
+    // The build feature controls whether this faber embeds a runtime archive.
     assert_eq!(
         PREBUILT_CLIF_RUNTIME.is_some(),
         cfg!(feature = "prebuilt-clif-runtime")
     );
+}
+
+#[test]
+fn refuses_when_the_host_archive_is_not_embedded() {
+    let diagnostic = embedded_runtime_for_host(None, "x86_64-unknown-linux-gnu").unwrap_err();
+    assert_eq!(diagnostic.issue(), Some("clif_runtime_archive_unavailable"));
+}
+
+#[test]
+fn refuses_an_embedded_archive_for_another_host() {
+    let diagnostic = embedded_runtime_for_host(
+        Some(("aarch64-apple-darwin", b"archive")),
+        "x86_64-unknown-linux-gnu",
+    )
+    .unwrap_err();
+    assert_eq!(diagnostic.issue(), Some("clif_runtime_archive_unavailable"));
 }
 
 #[test]
