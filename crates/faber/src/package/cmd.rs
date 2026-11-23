@@ -2153,6 +2153,14 @@ pub(super) fn package_compile_result(
             &super::mir::faber_mir_seams(),
         );
     }
+    #[cfg(feature = "mir-sexp")]
+    if target == Target::MirSexp {
+        return radix::program::emit::compile_package_sexp(
+            config,
+            input_path,
+            &super::mir::faber_mir_seams(),
+        );
+    }
     radix::program::emit::compile_package(config, input_path, &super::faber_emission_seams())
 }
 
@@ -2194,7 +2202,7 @@ pub fn compile_clif_package_input(input: &Path) -> CompileResult {
 
 /// Emit Metal Shading Language source from a package entry and its linked imports.
 ///
-/// Requires an absolute `input_path` and a `config` selecting `Target::MirMetal` with the desired
+/// Requires an absolute `input_path` and a `config` selecting the Metal target with the desired
 /// reader locale and analysis policy. Uses interpreted package linking so imported concrete device
 /// instances join the merged program, with check-only CLI planning: emit has no argument vector,
 /// and only the kernels' Metal is printed, so a required `@ operand` receives its typed stand-in
@@ -2424,17 +2432,9 @@ pub fn compile_package_input(
             fail_with_diagnostic(&diag)
         }
     };
-    // The `clif` package lane is the package-MIR object emitter
-    // (`package_compile_result`); the plan-driven package emitter has no
-    // `MirClif` artifact assembly.
-    #[cfg(feature = "mir-clif")]
-    if target == Target::MirClif {
-        return (package_compile_result(&config, &path, target), locale_pack);
-    }
-    (
-        radix::program::emit::compile_package(&config, &path, &super::faber_emission_seams()),
-        locale_pack,
-    )
+    // The package emitter owns target routing, including the `clif` object and
+    // `sexp` merged-program lanes that have no plan-driven package assembly.
+    (package_compile_result(&config, &path, target), locale_pack)
 }
 
 /// Limit permissive checking to undefined names/members and absent imports.

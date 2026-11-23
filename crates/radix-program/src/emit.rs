@@ -795,6 +795,55 @@ pub fn compile_package_clif(
     }
 }
 
+/// Emit one runnable Racket program from linked, validated package MIR.
+///
+/// Supply an absolute source-file, package-directory, or `faber.toml` input and
+/// MIR seams. Preparation uses the interpreted consumer's effective-target policy
+/// and library-body linking, so sibling modules and imported library definitions
+/// arrive in the merged program rather than as separate files the target cannot
+/// assemble.
+///
+/// Success returns exactly one primary S-expression output, no sibling files, and
+/// an empty diagnostic vector. A shape the s-expression emitter refuses is reported
+/// with its category and shape as structured facts, never as a partial program.
+///
+/// # Errors
+///
+/// Returns preparation, analysis, linking, lowering, validation, or emission
+/// diagnostics on failure. A refused shape returns no output.
+///
+/// # Panics
+///
+/// Seam and emitter panics propagate.
+#[cfg(feature = "mir-sexp")]
+#[must_use]
+pub fn compile_package_sexp(
+    config: &Config,
+    input: &Path,
+    mir_seams: &crate::mir::MirSeams,
+) -> CompileResult {
+    let emitted =
+        crate::mir::with_interpreted_lowered_package_mir(config, input, mir_seams, |lowered| {
+            radix_module::mir::emit_sexp_text(&lowered.validated, &lowered.interner)
+                .map(|code| radix_module::Output::Sexp(radix_module::SexpOutput { code }))
+                .map_err(|error| {
+                    vec![
+                        crate::package_diagnostic_error(error.message)
+                            .with_file(input.display().to_string())
+                            .with_arg("issue", error.category)
+                            .with_arg("shape", error.shape),
+                    ]
+                })
+        });
+    match emitted {
+        Ok(Ok(output)) => CompileResult {
+            output: Some(output),
+            diagnostics: Vec::new(),
+        },
+        Ok(Err(diagnostics)) | Err(diagnostics) => compile_failure(diagnostics).compile_result,
+    }
+}
+
 /// Build the full on-disk Wasm module set but return only its entry text.
 /// The builder selects exactly one entry before writing, so an ordinary successful
 /// build has entry text; this adapter's final lookup defensively defaults to empty.

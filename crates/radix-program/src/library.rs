@@ -1526,7 +1526,6 @@ pub fn with_library_cached_analysis_mut<T>(
 ///
 /// Does not load source or sanitize segments. Unchecked modules can return an empty vector;
 /// resolver-produced modules have at least one segment. The caller owns the clone.
-#[cfg(feature = "hir-rust")]
 #[must_use]
 pub fn library_module_segments(import: &LibraryImportBinding) -> Vec<String> {
     import.module.module_path.clone()

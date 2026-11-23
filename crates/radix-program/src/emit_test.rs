@@ -395,14 +395,14 @@ entry = "main.fab"
 
 #[cfg(feature = "mir-sexp")]
 #[test]
-fn sexp_package_build_refuses_package_assembly_by_name() {
-    let dir = temp_dir("sexp-package-refusal");
+fn sexp_package_build_emits_the_merged_program() {
+    let dir = temp_dir("sexp-package-build");
     fs::create_dir_all(dir.join("src")).expect("create src");
     fs::write(
         dir.join("faber.toml"),
         r#"
 [package]
-name = "sexp-package-refusal"
+name = "sexp-package-build"
 
 [paths]
 source = "src"
@@ -410,40 +410,84 @@ entry = "main.fab"
 "#,
     )
     .expect("write manifest");
-    fs::write(dir.join("src/main.fab"), "main { }\n").expect("write entry");
+    fs::write(
+        dir.join("src/util.fab"),
+        "@ public\nfn double(int n) → int {\n    return n * 2\n}\n",
+    )
+    .expect("write sibling");
+    fs::write(
+        dir.join("src/main.fab"),
+        "import from \"./util\" util as u\n\nmain {\n    print u.double(21)\n}\n",
+    )
+    .expect("write entry");
 
-    let result = compile_package(
+    let result = compile_package_sexp(
         &Config::default().with_target(Target::MirSexp),
         &dir,
-        &test_seams(),
+        &crate::test_support::test_mir_seams(),
     );
     assert!(
-        result.output.is_none(),
-        "a partial package artifact is forbidden"
-    );
-    assert!(
-        result.diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == Some("PKG001")
-                && diagnostic.issue() == Some("package_target_unsupported")
-                && diagnostic
-                    .args
-                    .iter()
-                    .any(|arg| arg.name == "target" && arg.value == "sexp")
-        }),
-        "expected a named S-expression package refusal, got {:?}",
+        result.diagnostics.is_empty(),
+        "expected a merged S-expression program, got {:?}",
         result
             .diagnostics
             .iter()
             .map(|diagnostic| (diagnostic.code, diagnostic.issue(), &diagnostic.args))
             .collect::<Vec<_>>()
     );
+    let Some(radix_module::Output::Sexp(sexp)) = result.output else {
+        panic!("expected an S-expression package output");
+    };
+    assert!(
+        sexp.code.contains("double"),
+        "the sibling definition must be in the merged program: {}",
+        sexp.code
+    );
+}
+
+#[cfg(feature = "mir-sexp")]
+#[test]
+fn sexp_package_build_withholds_output_when_a_sibling_cannot_link() {
+    let dir = temp_dir("sexp-package-missing-sibling");
+    fs::create_dir_all(dir.join("src")).expect("create src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "sexp-package-missing-sibling"
+
+[paths]
+source = "src"
+entry = "main.fab"
+"#,
+    )
+    .expect("write manifest");
+    fs::write(
+        dir.join("src/main.fab"),
+        "import from \"./missing\" missing\n\nmain {\n    print missing.value()\n}\n",
+    )
+    .expect("write entry");
+
+    let result = compile_package_sexp(
+        &Config::default().with_target(Target::MirSexp),
+        &dir,
+        &crate::test_support::test_mir_seams(),
+    );
+    assert!(
+        result.output.is_none(),
+        "a failed package link must not leave a partial program"
+    );
+    assert!(
+        !result.diagnostics.is_empty(),
+        "a missing sibling must be reported"
+    );
 }
 
 #[cfg(feature = "hir-haskell")]
 #[test]
 fn compile_package_haskell_declines_by_name() {
-    // The haskell target declines a package by name, like swift, sexp,
-    // llvm and c: imports are rejected by name today
+    // The haskell target declines a package by name, like swift, llvm and c:
+    // imports are rejected by name today
     // (`haskell_target_import_identity_missing`), so sibling units cannot
     // assemble. The plan-gate rejection names the target and that cause —
     // never the removed `package_target_assembly_pending`.
