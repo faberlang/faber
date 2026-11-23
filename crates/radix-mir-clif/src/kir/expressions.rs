@@ -221,6 +221,8 @@ impl Lane<'_, '_> {
                 Ok(Val::scalar(ty, high))
             }
             Expr::Decimal { op, args } => self.decimal(*op, args),
+            Expr::Word { .. } => Err(not_yet("legal word arithmetic")),
+            Expr::Overflows { .. } => Err(not_yet("legal overflow test")),
             Expr::ThreadId(axis) => Ok(self.lane_id(*axis, LaneId::Thread)),
             Expr::GroupId(axis) => Ok(self.lane_id(*axis, LaneId::Group)),
             Expr::GroupSize(axis) => Ok(self.lane_id(*axis, LaneId::Size)),
