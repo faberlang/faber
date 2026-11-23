@@ -321,3 +321,59 @@ fn a_private_reduction_helper_keeps_the_role_of_a_call_body() {
         "a private helper needs no second call lowering: {peaks:#?}"
     );
 }
+
+const PUBLIC_OPTIONAL_REDUCTION_CALLED_FROM_A_LANE: &str = r#"
+@ kernel
+@ public
+fn where_is_peak(tf32[4] a) → i32 ∪ none {
+    return reduce via argmax from a at [i] thread lane let s { return s }
+}
+@ kernel
+@ public
+fn lane_relay(tf32[4] a, mut ti32[4] out) → void {
+    for from a at [i] thread lane let s {
+        out[[i]] ← where_is_peak(a) coalesce 0
+    }
+}
+main {
+    let tf32[4] a ← [3.0, 1.0, 4.0, 2.0] ↦ tf32[4]
+    print where_is_peak(a)
+    mut ti32[4] out ← ti32[4] {}
+    lane_relay(a, mut out)
+    print out[[0]]
+}
+"#;
+
+/// An optional result has no one-cell grid form, so the launch keeps the sequential body
+/// and a device caller composes it without sharing or clashing lanes.
+#[test]
+fn an_optional_reduction_keeps_the_sequential_body_for_both_uses() {
+    let unit = analyze(PUBLIC_OPTIONAL_REDUCTION_CALLED_FROM_A_LANE);
+    match lower_analyzed_unit(
+        unit.application_view(),
+        MirLoweringOptions { kernel_lowering: KernelLowering::Device, ..Default::default() },
+    ) {
+        Ok(lowered) => {
+            let peaks = named(&lowered.validated.program().functions, &lowered.interner, "where_is_peak");
+            assert!(
+                peaks.iter().all(|function| !has_grid_reduction(function)),
+                "an optional result never takes the grid form: {peaks:#?}"
+            );
+            let relays = named(&lowered.validated.program().functions, &lowered.interner, "lane_relay");
+            assert_eq!(relays.len(), 1, "one source lane caller: {relays:#?}");
+            assert_eq!(lane_params(relays[0]), 1, "the caller keeps only its own lane parameter");
+        }
+        Err(errors) => {
+            assert!(
+                !errors
+                    .iter()
+                    .any(|error| error.issue == "nucleum_lane_fragment_clash"),
+                "the optional call body must not be confused with a launch grid: {errors:?}"
+            );
+            assert!(
+                errors.iter().all(|error| !error.issue.is_empty()),
+                "every refusal carries a named issue: {errors:?}"
+            );
+        }
+    }
+}
