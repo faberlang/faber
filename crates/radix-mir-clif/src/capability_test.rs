@@ -659,6 +659,68 @@ fn clif_object_transpose_refuses_instead_of_copying_a_shared_view() {
 }
 
 #[test]
+fn clif_route_admits_builtin_edge_policies_and_refuses_custom_by_name() {
+    let mut types = TypeTable::new();
+    let element = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(element, shape)));
+    let offsets = MirType::semantic(types.array(integer));
+    let vacuum = ty(&types, Primitive::Vacuum);
+    let route = crate::capability::DeviceRoute::default();
+    let classify = |policy: MirEdgePolicy| {
+        let program = single_function(FunctionShape {
+            params: Vec::new(),
+            locals: vec![local(0, tensor), local(1, tensor), local(2, offsets)],
+            temps: Vec::new(),
+            statements: vec![
+                runtime_call(
+                    MirIntrinsic::Collection(MirCollectionOp::TensorShift),
+                    vec![
+                        MirOperand::Place(MirPlace::local(MirLocalId(0))),
+                        MirOperand::Place(MirPlace::local(MirLocalId(2))),
+                    ],
+                    tensor,
+                ),
+                runtime_call(
+                    MirIntrinsic::TensorLimes(policy),
+                    vec![MirOperand::Place(MirPlace::local(MirLocalId(1)))],
+                    tensor,
+                ),
+            ],
+            terminator: MirTerminatorKind::Return(None),
+            return_ty: vacuum,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+        });
+        crate::capability::classify_with_types_and_device(&program, &types, &route)
+    };
+    for policy in [
+        MirBuiltinEdgePolicy::Clamp,
+        MirBuiltinEdgePolicy::Reflect,
+        MirBuiltinEdgePolicy::Wrap,
+    ] {
+        let verdict = classify(MirEdgePolicy::Builtin(policy));
+        assert!(
+            verdict.is_capable(),
+            "the bridge resolves {policy:?}: {verdict:?}"
+        );
+    }
+    // WHY: a custom policy remaps coordinates in MIR callbacks the image cannot call back into,
+    // so the bridge refuses it by name instead of running a different mapping.
+    let verdict = classify(MirEdgePolicy::Custom {
+        policy_def: radix_hir::DefId(7),
+        remap: MirFunctionId(0),
+        transform: None,
+    });
+    assert_eq!(verdict.gaps().len(), 1);
+    assert_eq!(verdict.gaps()[0].shape(), "tensor edge custom policy");
+    assert_eq!(verdict.gaps()[0].slug(), SLUG_CLIF_POLICY);
+}
+
+#[test]
 fn host_tensor_route_admits_construction_element_access_and_sum() {
     let mut types = TypeTable::new();
     let float = types.primitive(Primitive::Fractus);

@@ -2160,6 +2160,22 @@ pub mod device {
         params: &[I64, Ptr],
         ret: Some(I64),
     };
+    /// Embedder-only lazy shift view: (handle, signed shift list) -> handle. The result shares
+    /// the receiver's storage and records the displacement in its logical coordinate space;
+    /// reads then resolve the shift against the receiver's extents at read time.
+    pub const TENSOR_SHIFT: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_shift",
+        params: &[I64, Ptr],
+        ret: Some(I64),
+    };
+    /// Embedder-only resolution of a pending shifted view under one built-in edge policy:
+    /// (handle, policy code 0 clamp / 1 reflect / 2 wrap) -> handle. The resolved view stays
+    /// lazy; only its coordinate lookup changes.
+    pub const TENSOR_LIMES_BUILTIN: RuntimeSymbol = RuntimeSymbol {
+        name: "__faber_clif_v1_tensor_limes_builtin",
+        params: &[I64, I64],
+        ret: Some(I64),
+    };
     /// Embedder-only zero-copy transpose of the last two axes: (handle) -> handle.
     pub const TENSOR_TRANSPOSE: RuntimeSymbol = RuntimeSymbol {
         name: "__faber_clif_v1_tensor_transpose",
@@ -2583,6 +2599,8 @@ pub mod device {
             TENSOR_DUPLICATE.name,
             TENSOR_RESHAPE.name,
             TENSOR_EXPAND.name,
+            TENSOR_SHIFT.name,
+            TENSOR_LIMES_BUILTIN.name,
             TENSOR_TRANSPOSE.name,
             TENSOR_MATERIALIZE.name,
             TENSOR_SLICE_ND.name,

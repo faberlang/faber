@@ -2,12 +2,12 @@
 
 use super::{
     AbiParam, Decline, FuncId, FunctionLower, InstBuilder, IntCC, Linkage, Lowered, MemFlagsData,
-    MemberTest, MirBlockId, MirCallee, MirCollectionOp, MirConstant, MirFunction, MirFunctionId,
-    MirIntrinsic, MirLiftOp, MirLocalId, MirOperand, MirParamMode, MirPlace, MirPlaceBase,
-    MirProviderKind, MirRuntimeCall, MirSermoOp, MirStatementKind, MirTerminatorKind, MirType,
-    Module, ModuleState, NumericWidth, Primitive, Rep, SemanticMutability, Signature, Slot,
-    StackSlot, StackSlotData, StackSlotKind, TryCallInfo, TryTarget, Type, TypeTable, Value, abi,
-    cranelift_error, member_tests, param_value_type, rep_of, resolve, trap_text, types,
+    MemberTest, MirBlockId, MirCallee, MirCollectionOp, MirConstant, MirEdgePolicy, MirFunction,
+    MirFunctionId, MirIntrinsic, MirLiftOp, MirLocalId, MirOperand, MirParamMode, MirPlace,
+    MirPlaceBase, MirProviderKind, MirRuntimeCall, MirSermoOp, MirStatementKind, MirTerminatorKind,
+    MirType, Module, ModuleState, NumericWidth, Primitive, Rep, SemanticMutability, Signature,
+    Slot, StackSlot, StackSlotData, StackSlotKind, TryCallInfo, TryTarget, Type, TypeTable, Value,
+    abi, cranelift_error, member_tests, param_value_type, rep_of, resolve, trap_text, types,
 };
 
 #[derive(Clone, Copy)]
@@ -1349,6 +1349,7 @@ impl FunctionLower<'_, '_> {
                 | MirCollectionOp::TensorCopyInto
                 | MirCollectionOp::TensorReshape
                 | MirCollectionOp::TensorExpand
+                | MirCollectionOp::TensorShift
                 | MirCollectionOp::TensorTranspose
                 | MirCollectionOp::TensorMean
                 | MirCollectionOp::TensorMaterialize
@@ -1417,6 +1418,9 @@ impl FunctionLower<'_, '_> {
                     _ => unreachable!(),
                 };
                 self.tensor_lift(destination, lift, call, &call.args)
+            }
+            MirIntrinsic::TensorLimes(MirEdgePolicy::Builtin(policy)) => {
+                self.tensor_limes_builtin(destination, *policy, &call.args)
             }
             MirIntrinsic::TensorLift(op @ (MirLiftOp::WholeEq | MirLiftOp::WholeNotEq)) => {
                 self.tensor_whole_eq(destination, *op, &call.args)

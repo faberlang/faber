@@ -40,6 +40,9 @@ use radix_mir::{
 use radix_mir_clif::abi::{self, device};
 use radix_mir_values::dense::DenseKind;
 use radix_mir_values::kernel_dispatch::KernelDispatcher;
+use radix_mir_values::tensor_edge::{
+    BuiltinEdgePolicy, RunnerTensorEdgeDescriptor, TensorEdgeResolution,
+};
 use radix_mir_values::value::TensorValue;
 use radix_mir_values::{
     DenseDecodeError, Value, decode_dense_tensor, recoverable_shape_expression_value,
@@ -48,6 +51,7 @@ use radix_mir_values::{
 use radix_runtime_contract::tensor::{
     ERR_ACCIPE_INVALID_INDEX, ERR_CREA_INVALID_SHAPE, ERR_ELEMENT_COUNT_OVERFLOW,
     ERR_INDEX_OUT_OF_BOUNDS, ERR_PONDE_INVALID_INDEX, ERR_TENSOR_COPY_INTO_SHAPE_MISMATCH,
+    ERR_TENSOR_EDGE_NOT_SHIFTED, ERR_TENSOR_EDGE_POLICY_INVALID, ERR_TENSOR_EDGE_RANK_MISMATCH,
     tensor_flat_offset, tensor_shape_element_count,
 };
 
@@ -1579,6 +1583,11 @@ pub(crate) fn bridge_symbols() -> Vec<(&'static str, *const u8)> {
         (device::TENSOR_COPY_INTO.name, tensor_copy_into as *const u8),
         (device::TENSOR_RESHAPE.name, tensor_reshape as *const u8),
         (device::TENSOR_EXPAND.name, tensor_expand as *const u8),
+        (device::TENSOR_SHIFT.name, tensor_shift as *const u8),
+        (
+            device::TENSOR_LIMES_BUILTIN.name,
+            tensor_limes_builtin as *const u8,
+        ),
         (device::TENSOR_TRANSPOSE.name, tensor_transpose as *const u8),
         (device::TENSOR_MEAN.name, tensor_mean as *const u8),
         (
@@ -4280,6 +4289,72 @@ unsafe extern "C" fn tensor_expand(arena: *const Arena, handle: i64, shape: *mut
     })
 }
 
+/// Shift a tensor's logical coordinate space as a lazy view: (handle, signed shift list) -> handle.
+///
+/// The result shares the receiver's storage and records the displacement in its own edge history,
+/// like the runner's `tensor_shift`; nothing is copied or read here. Reads resolve the shift
+/// against the receiver's extents, so an unresolved shift yields optional holes and a resolved one
+/// maps through its policy. A displacement whose rank differs from the receiver's is the runner's
+/// named rank failure.
+///
+/// # Safety
+///
+/// The arena, tensor handle and shift list are live for the call.
+unsafe extern "C" fn tensor_shift(arena: *const Arena, handle: i64, shift: *mut List) -> i64 {
+    // SAFETY: generated code passes its live root arena.
+    let arena = unsafe { &*arena };
+    with_bridge(arena, |state| {
+        collect_if_due(arena, state, &[handle]);
+        // SAFETY: the caller keeps the shift list live for this call.
+        let shift = unsafe { list_cells(arena, shift) }
+            .into_iter()
+            .map(|(tag, bits)| {
+                if tag == abi::TAG_INT as i32 {
+                    i128::from(bits)
+                } else {
+                    trap(arena, ERR_TENSOR_EDGE_RANK_MISMATCH);
+                }
+            })
+            .collect::<Vec<_>>();
+        let source = lookup_tensor(arena, state, handle);
+        let mut view = source.borrow().clone();
+        if shift.len() != view.shape.len() {
+            trap(arena, ERR_TENSOR_EDGE_RANK_MISMATCH);
+        }
+        view.push_edge_shift(RunnerTensorEdgeDescriptor::shifted(shift));
+        tensor_handle(state, &Rc::new(RefCell::new(view)))
+    })
+}
+
+/// Resolve the newest unresolved shift under one built-in edge policy: (handle, policy) -> handle.
+///
+/// Policy codes are `0` clamp, `1` reflect and `2` wrap, the runner's built-in mapping set. The
+/// view stays lazy: only its coordinate lookup changes, so storage and residency are shared with
+/// the receiver exactly as an unresolved shift's are.
+///
+/// # Safety
+///
+/// The arena and tensor handle are live for the call.
+unsafe extern "C" fn tensor_limes_builtin(arena: *const Arena, handle: i64, policy: i64) -> i64 {
+    // SAFETY: generated code passes its live root arena.
+    let arena = unsafe { &*arena };
+    let policy = match policy {
+        0 => BuiltinEdgePolicy::Clamp,
+        1 => BuiltinEdgePolicy::Reflect,
+        2 => BuiltinEdgePolicy::Wrap,
+        _ => trap(arena, ERR_TENSOR_EDGE_POLICY_INVALID),
+    };
+    with_bridge(arena, |state| {
+        collect_if_due(arena, state, &[handle]);
+        let source = lookup_tensor(arena, state, handle);
+        let mut view = source.borrow().clone();
+        if !view.resolve_edge_shift(TensorEdgeResolution::Builtin(policy)) {
+            trap(arena, ERR_TENSOR_EDGE_NOT_SHIFTED);
+        }
+        tensor_handle(state, &Rc::new(RefCell::new(view)))
+    })
+}
+
 /// Transpose the last two axes as a shared-storage view, without a readback.
 ///
 /// # Safety
@@ -5138,6 +5213,10 @@ unsafe extern "C" fn entry_args(arena: *const Arena) -> *mut List {
 #[cfg(test)]
 #[path = "clif_device_route_test.rs"]
 mod route_test;
+
+#[cfg(test)]
+#[path = "clif_device_edge_test.rs"]
+mod edge_test;
 
 #[cfg(all(feature = "interpreter", test))]
 #[path = "clif_device_test.rs"]

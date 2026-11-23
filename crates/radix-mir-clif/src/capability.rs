@@ -34,11 +34,11 @@ use radix_lexer::Interner;
 use radix_mir::visit::MirVisitor;
 use radix_mir::{
     MirAggregate, MirAggregateKind, MirBinOp, MirCallee, MirCollectionOp, MirConstant,
-    MirConversion, MirDeviceBlockOp, MirFunction, MirFunctionId, MirFunctionSignature,
-    MirIntrinsic, MirLiftOp, MirLocal, MirOperand, MirOptionChainLink, MirOptionOp, MirParam,
-    MirPlace, MirProgram, MirProjection, MirProvider, MirProviderKind, MirRuntimeCall, MirSermoOp,
-    MirStatement, MirStatementKind, MirTemp, MirTerminator, MirTerminatorKind, MirType, MirUnOp,
-    MirValue, MirValueKind, ValidatedMir,
+    MirConversion, MirDeviceBlockOp, MirEdgePolicy, MirFunction, MirFunctionId,
+    MirFunctionSignature, MirIntrinsic, MirLiftOp, MirLocal, MirOperand, MirOptionChainLink,
+    MirOptionOp, MirParam, MirPlace, MirProgram, MirProjection, MirProvider, MirProviderKind,
+    MirRuntimeCall, MirSermoOp, MirStatement, MirStatementKind, MirTemp, MirTerminator,
+    MirTerminatorKind, MirType, MirUnOp, MirValue, MirValueKind, ValidatedMir,
 };
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{BitsWidth, Primitive, SemanticMutability, Type, TypeId, TypeTable};
@@ -1883,6 +1883,18 @@ impl MirVisitor for ClifCapability<'_> {
             radix_mir::visit::walk_runtime_call(self, call);
             return;
         }
+        // A user edge policy invokes compiler-visible MIR callbacks from inside a coordinate read;
+        // the host bridge cannot call back into the image, so a custom resolution stays a named
+        // refusal instead of running with a silently different mapping. Built-in policies resolve
+        // in the bridge from the same descriptor helpers the interpreter uses.
+        if matches!(
+            &call.intrinsic,
+            MirIntrinsic::TensorLimes(MirEdgePolicy::Custom { .. })
+        ) {
+            self.record(Gap::Policy("tensor edge custom policy".to_owned()));
+            radix_mir::visit::walk_runtime_call(self, call);
+            return;
+        }
         // Bridge-backed device operations: the tensor collection operations, a byte image decoded
         // to a tensor, a tensor copied out as a list, checked shape obligations. A route is required, and the shape-check descriptor encoding has
         // no opcode for field-axis expressions, so those stay named refusals. Scan and
@@ -1902,6 +1914,7 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorCopyInto
                         | MirCollectionOp::TensorReshape
                         | MirCollectionOp::TensorExpand
+                        | MirCollectionOp::TensorShift
                         | MirCollectionOp::TensorTranspose
                         | MirCollectionOp::TensorMaterialize
                         | MirCollectionOp::TensorShape
@@ -1934,6 +1947,9 @@ impl MirVisitor for ClifCapability<'_> {
                         | MirCollectionOp::TensorMax
                         | MirCollectionOp::TensorMin
                 )
+            ) || matches!(
+                &call.intrinsic,
+                MirIntrinsic::TensorLimes(MirEdgePolicy::Builtin(_))
             ) || matches!(
                 &call.intrinsic,
                 MirIntrinsic::Collection(MirCollectionOp::TensorMath(

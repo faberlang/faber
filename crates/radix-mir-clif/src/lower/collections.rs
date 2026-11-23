@@ -1,10 +1,11 @@
 use super::{
     Decline, FloatCC, FunctionLower, InstBuilder, IntCC, Lowered, MemFlagsData, MirAggregate,
-    MirAggregateFields, MirAggregateItem, MirAggregateKind, MirCollectionOp, MirLiftOp,
-    MirMathFunction, MirNamedOperand, MirOperand, MirPlace, MirProjection, MirRuntimeCall,
-    MirShapeCheck, MirType, Module, NumericWidth, Primitive, Rep, RuntimeSymbol, Type, TypeId,
-    TypeTable, Value, abi, convert, dense_vector_lanes, lift, optional_tensor_kind_code, rep_of,
-    resolve, tensor_kind_code, tensor_store_kind_code, trap_text, types,
+    MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBuiltinEdgePolicy, MirCollectionOp,
+    MirLiftOp, MirMathFunction, MirNamedOperand, MirOperand, MirPlace, MirProjection,
+    MirRuntimeCall, MirShapeCheck, MirType, Module, NumericWidth, Primitive, Rep, RuntimeSymbol,
+    Type, TypeId, TypeTable, Value, abi, convert, dense_vector_lanes, lift,
+    optional_tensor_kind_code, rep_of, resolve, tensor_kind_code, tensor_store_kind_code,
+    trap_text, types,
 };
 
 impl FunctionLower<'_, '_> {
@@ -2725,6 +2726,23 @@ impl FunctionLower<'_, '_> {
                 )?;
                 self.finish_collection(destination, (view, Rep::Tensor))
             }
+            MirCollectionOp::TensorShift => {
+                let [receiver, shift] = args else {
+                    return Err(Decline::new("tensor shift arity"));
+                };
+                let (handle, rep) = self.scalar(receiver)?;
+                if rep != Rep::Tensor {
+                    return Err(Decline::new("tensor shift receiver"));
+                }
+                let (shift, shift_rep) = self.scalar(shift)?;
+                if shift_rep != Rep::List {
+                    return Err(Decline::new("tensor shift offsets"));
+                }
+                let view = self
+                    .call_runtime(&abi::device::TENSOR_SHIFT, &[handle, shift])?
+                    .ok_or_else(|| Decline::new("tensor shift result"))?;
+                self.finish_collection(destination, (Some(view), Rep::Tensor))
+            }
             MirCollectionOp::TensorCopyInto => {
                 let [destination, source] = args else {
                     return Err(Decline::new("tensor copy-into arity"));
@@ -3383,6 +3401,36 @@ impl FunctionLower<'_, '_> {
             equal
         };
         self.define_result(destination, Some(result), Rep::Bool)
+    }
+
+    /// Resolve a pending shifted view under one built-in edge policy.
+    ///
+    /// The resolved view stays lazy: the bridge records the policy on the receiver's edge history,
+    /// so reads map coordinates through the same descriptor helpers the runner uses. A custom
+    /// policy is refused at capability time because it needs compiler-visible callbacks.
+    pub(super) fn tensor_limes_builtin(
+        &mut self,
+        destination: Option<&MirPlace>,
+        policy: MirBuiltinEdgePolicy,
+        args: &[MirOperand],
+    ) -> Lowered<()> {
+        let ([receiver], Some(destination)) = (args, destination) else {
+            return Err(Decline::new("tensor edge resolution shape"));
+        };
+        let (handle, rep) = self.scalar(receiver)?;
+        if rep != Rep::Tensor {
+            return Err(Decline::new("tensor edge resolution receiver"));
+        }
+        let code = match policy {
+            MirBuiltinEdgePolicy::Clamp => 0,
+            MirBuiltinEdgePolicy::Reflect => 1,
+            MirBuiltinEdgePolicy::Wrap => 2,
+        };
+        let code = self.builder.ins().iconst(types::I64, code);
+        let resolved = self
+            .call_runtime(&abi::device::TENSOR_LIMES_BUILTIN, &[handle, code])?
+            .ok_or_else(|| Decline::new("tensor edge resolution result"))?;
+        self.define_result(destination, Some(resolved), Rep::Tensor)
     }
 
     /// Lower unary floating tensor square/cube root through the arithmetic bridge.

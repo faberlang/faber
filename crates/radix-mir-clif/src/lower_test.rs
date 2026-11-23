@@ -4432,6 +4432,56 @@ fn tensor_coalesce_lift_fills_none_cells_through_the_arithmetic_bridge() {
     assert!(crate::abi::device::collects_tensors(symbol));
 }
 
+/// A shift and its built-in edge resolution stay lazy host views: the displacement crosses
+/// the shift entry with its signed list, and `edge<clamp>` resolves the newest optional shift
+/// through the built-in policy entry, so reads apply the runner's descriptor mapping instead of
+/// copying or clamping in generated code.
+#[test]
+fn tensor_shift_and_builtin_edge_resolution_stay_lazy_bridge_views() {
+    let mut types = TypeTable::new();
+    let float = types.primitive(Primitive::Fractus);
+    let integer = types.primitive(Primitive::Numerus);
+    let extent = types.intern_index(radix_types::IndexExpr::Literal(4));
+    let shape = types.intern_index(radix_types::IndexExpr::Tuple(vec![extent]));
+    let tensor = MirType::semantic(types.intern(Type::Tensor(float, shape)));
+    let offsets = MirType::semantic(types.array(integer));
+    let locals = || vec![local(0, tensor), local(1, tensor), local(2, offsets)];
+    let shift = runtime_call(
+        MirIntrinsic::Collection(MirCollectionOp::TensorShift),
+        vec![
+            MirOperand::Place(MirPlace::local(MirLocalId(0))),
+            MirOperand::Place(MirPlace::local(MirLocalId(2))),
+        ],
+        Some(MirPlace::local(MirLocalId(1))),
+        tensor,
+    );
+    let bytes = lower_device_statement(&types, locals(), shift);
+    let symbol = &crate::abi::device::TENSOR_SHIFT;
+    assert!(names(&bytes, symbol.name), "{} shifts a view", symbol.name);
+    assert!(crate::abi::device::collects_tensors(symbol));
+
+    for policy in [
+        MirBuiltinEdgePolicy::Clamp,
+        MirBuiltinEdgePolicy::Reflect,
+        MirBuiltinEdgePolicy::Wrap,
+    ] {
+        let limes = runtime_call(
+            MirIntrinsic::TensorLimes(MirEdgePolicy::Builtin(policy)),
+            vec![MirOperand::Place(MirPlace::local(MirLocalId(0)))],
+            Some(MirPlace::local(MirLocalId(1))),
+            tensor,
+        );
+        let bytes = lower_device_statement(&types, locals(), limes);
+        let symbol = &crate::abi::device::TENSOR_LIMES_BUILTIN;
+        assert!(
+            names(&bytes, symbol.name),
+            "{} resolves {policy:?}",
+            symbol.name
+        );
+        assert!(crate::abi::device::collects_tensors(symbol));
+    }
+}
+
 /// A flat list of optional cells fills a tensor under the optional bridge kind: the
 /// scalar from-flat symbol carries the list handle, so each optional cell crosses for
 /// the bridge to decode, and the lanes symbol must not join.
