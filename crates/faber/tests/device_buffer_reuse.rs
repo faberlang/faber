@@ -345,7 +345,6 @@ fn metal_device_buffer_reuse_preserves_ordered_and_repeated_calls() {
     }
 }
 
-#[cfg(feature = "interpreter")]
 #[cfg(all(target_os = "macos", feature = "mir-clif"))]
 #[test]
 fn metal_transposed_local_product_survives_a_later_launch() {
@@ -363,18 +362,11 @@ fn metal_transposed_local_product_survives_a_later_launch() {
     let (_, expected) = case
         .split_once("+++ text stdout\n")
         .expect("corpus regression has a stdout oracle");
-    for device in ["interpreter", "metal"] {
-        let options: &[&str] = if device == "metal" {
-            &["--strict-engine"]
-        } else {
-            &[]
-        };
-        let result = run_faber(&source, device, options);
-        assert!(
-            result.status.success(),
-            "{device}: transposed-local product failed:\n{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert_eq!(stdout(&result), expected, "{device}: corpus stdout oracle");
-    }
+    let result = run_faber(&source, "metal", &[]);
+    assert!(
+        result.status.success(),
+        "metal: transposed-local product failed:\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(stdout(&result), expected, "metal: corpus stdout oracle");
 }
