@@ -90,6 +90,12 @@ fn a_captured_genus_cell_keeps_its_field_writes() {
 }
 
 #[test]
+fn a_captured_genus_cell_passes_as_a_mut_argument() {
+    let source = "class Counter {\n    mut int n\n}\nfn reset(mut Counter c) → void {\n    c.n ← 0\n}\nmain {\n    mut Counter c ← Counter { n = 7 }\n    let () → void clear ← () → void ∴ do {\n        reset(mut c)\n    }\n    clear()\n    print c.n\n}";
+    assert_eq!(run_c(source), "0\n");
+}
+
+#[test]
 fn a_nested_closure_shares_the_same_cell() {
     let source = "main {\n    mut int n ← 1\n    let () → int step ← () → int ∴ do {\n        let () → void bump ← () → void ∴ do {\n            n ← n + 1\n        }\n        bump()\n        return n\n    }\n    print step()\n    print step()\n    print n\n}";
     assert_eq!(run_c(source), "2\n3\n3\n");
