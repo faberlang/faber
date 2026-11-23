@@ -635,8 +635,10 @@ impl Emitter<'_> {
                 {
                     return self.vector_read(base, index, element, width);
                 }
-                if let Some(Ty::Matrix(element, rows, columns)) =
-                    base.ty.map(|ty| classify(self.types, ty)).transpose()?
+                if let Some(Ty::Matrix(element, rows, columns)) = base
+                    .ty
+                    .map(|ty| classify(self.type_view(), ty))
+                    .transpose()?
                 {
                     return self.matrix_index_read(base, index, element, rows, columns);
                 }
