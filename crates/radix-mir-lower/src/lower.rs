@@ -583,7 +583,7 @@ pub fn lower_analyzed_unit(
     }
     // The layout table is rebuilt after monomorphization's shape finalization so it covers the
     // concrete shapes/type graph the instances carry.
-    reject_witness_ranged_types(&types)?;
+    reject_witness_ranged_stores(&types, unit.hir)?;
     prepare_mir_lowering_interner(&mut interner);
     // Descriptor defaults let CLI records lower without parsed argv. Adapter temps take priority,
     // then parsed fields keyed by record type, then these defaults.
@@ -780,18 +780,36 @@ fn attach_backend_refusals(
     }
 }
 
-/// Refuse a witness-ended ranged integer before any body lowers: no MIR backend
-/// applies a run-time range end yet, so emitting the bare width would erase it.
-fn reject_witness_ranged_types(types: &TypeTable) -> Result<(), Vec<MirError>> {
-    let witness = (0..types.type_count()).any(|index| {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "TypeId is u32 by design; type_count is bounded by u32::MAX"
-        )]
-        let ty = radix_types::TypeId(index as u32);
-        matches!(types.get(ty), Type::WitnessRangedInt { .. })
-    });
-    if witness {
+/// Refuse a store into a witness-ended ranged integer before any body lowers.
+///
+/// Reading a witness-ended cell only carries its width; the missing lowering is
+/// the run-time check at a store, which would otherwise be erased. A function
+/// that only reads such a parameter can therefore lower, while every conversion
+/// that lands a value in a witness-ended slot still declines by name.
+fn reject_witness_ranged_stores(types: &TypeTable, hir: &radix_hir::HirModule) -> Result<(), Vec<MirError>> {
+    struct WitnessStoreScan<'a> {
+        types: &'a TypeTable,
+        found: bool,
+    }
+
+    impl HirVisitor for WitnessStoreScan<'_> {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if self.found {
+                return;
+            }
+            if let HirExpressionKind::Conversio { target: HirConversioTarget::Type(target), .. } = &expr.kind
+                && matches!(self.types.get(*target), Type::WitnessRangedInt { .. })
+            {
+                self.found = true;
+                return;
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let mut scan = WitnessStoreScan { types, found: false };
+    walk_program(&mut scan, hir);
+    if scan.found {
         return Err(vec![MirError {
             message: "a range ended by a size witness has no store lowering yet".to_owned(),
             issue: "ranged_witness_store_not_built".to_owned(),

@@ -2,8 +2,9 @@
 //! whose every index component the checker proved in range lowers to a
 //! `ProvenIndex` projection, and an access nothing proved lowers to `Index`.
 //! No MIR stage derives a proof of its own. A witness-ended ranged cell carries
-//! its checker proof but has no store lowering yet, so its unit still refuses
-//! MIR lowering by name.
+//! its checker proof into a `ProvenIndex` projection when its end is the indexed
+//! axis; a mismatched witness stays a checked `Index`. A store into such a cell
+//! still refuses MIR lowering by name.
 
 use crate::codegen::Target;
 use crate::driver::{AnalyzedModule, Config, Session};
@@ -140,13 +141,9 @@ main {
 }
 "#;
     assert_eq!(checker_proofs(source), vec![true]);
-    // A witness-ended store has no lowering yet, so the proof cannot reach a
-    // MIR projection; the gate must keep refusing it by name.
-    let unit = analyze(source);
-    let Err(errors) = lower_analyzed_unit(unit.application_view(), MirLoweringOptions::default()) else {
-        panic!("witness-ended ranges must not lower before their store lowering exists");
-    };
-    assert_eq!(errors[0].issue, "ranged_witness_store_not_built");
+    // A host tensor coordinate read lowers through `TensorGet`, not a place
+    // projection; the projection half is pinned in `place_test`.
+    index_projections(source);
 }
 
 #[test]
