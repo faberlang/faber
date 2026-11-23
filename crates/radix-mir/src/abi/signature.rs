@@ -1945,9 +1945,12 @@ impl MirKernelSignature {
         // In-place lane storage must remain one physical slot. Other structured result forms
         // precede generic buffers: in particular, tuples must be split into distinct output
         // resources rather than rejected as an aggregate by a single-output constructor.
-        let signature = if let Some(signature) =
-            crate::shared_gemv::signature(function, validation, interner)
-        {
+        let signature = if let Some(signature) = crate::shared_gemv::signature(
+            function,
+            validation,
+            interner,
+            allow_host_owned_tensor_entry,
+        ) {
             signature
         } else if let [field, lane] = function.params.as_slice()
             && is_lane_form(function)

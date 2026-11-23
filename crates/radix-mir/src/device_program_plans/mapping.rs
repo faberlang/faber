@@ -211,8 +211,15 @@ fn kernel_plan_for_function_with_options(
             storage_buffer_limit_error(buffer_count, limit).message,
         ));
     }
-    if let Some(plan) = crate::shared_gemv::shared_input_gemv_plan(function, validation) {
-        let expected = crate::shared_gemv::signature(function, validation, None);
+    // The shared-GEMV cross-check runs under the target-entry policy: a
+    // host-owned host-locus parameter can only appear in a signature that was
+    // built with that opt-in (the no-opt-in constructors refuse the body
+    // outright), and a device-handle body derives the identical signature
+    // under either policy. The equality check below therefore reproduces
+    // exactly the policy the incoming `signature` was built with, and a
+    // signature from any other form fails it as before.
+    if let Some(plan) = crate::shared_gemv::shared_input_gemv_plan(function, validation, true) {
+        let expected = crate::shared_gemv::signature(function, validation, None, true);
         if expected.as_ref().is_some_and(|s| {
             s.workgroup == signature.workgroup
                 && s.dispatch_size == signature.dispatch_size

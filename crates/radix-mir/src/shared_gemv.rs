@@ -90,11 +90,14 @@ fn local(operand: &MirOperand) -> Option<MirLocalId> {
 }
 
 /// Recognize only direct product/forward pairs; an inapplicable shape is not
-/// an error and must keep the existing unfused planner.
+/// an error and must keep the existing unfused planner. `allow_host_owned_tensor_entry`
+/// is the caller's entry policy: host-owned host-locus tensor parameters qualify only
+/// when the caller opted in, matching the ABI constructors that share this recognizer.
 #[must_use]
 pub fn shared_input_gemv_plan(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
+    allow_host_owned_tensor_entry: bool,
 ) -> Option<SharedInputGemvPlan> {
     let [block] = function.blocks.as_slice() else {
         return None;
@@ -117,7 +120,8 @@ pub fn shared_input_gemv_plan(
     };
     let dims = |local| {
         let param = function.params.iter().find(|p| p.local == local)?;
-        let element = buffer_element_type(param.ty, validation, true).ok()?;
+        let element =
+            buffer_element_type(param.ty, validation, allow_host_owned_tensor_entry).ok()?;
         if !matches!(
             validation.layouts.layout_for_type(element).ok()?.kind,
             MirLayoutKind::Scalar(MirScalarLayout::F32)
@@ -207,12 +211,15 @@ pub fn shared_input_gemv_plan(
 
 /// Original-order ABI for an admitted shared-input GEMV body. Counts and names
 /// are taken from the declared parameter types, never from emitted shader text.
+/// `allow_host_owned_tensor_entry` is the caller's entry policy, applied to every
+/// parameter as in the other kernel-signature forms.
 pub(crate) fn signature(
     function: &MirFunction,
     validation: &MirValidationContext<'_>,
     interner: Option<&Interner>,
+    allow_host_owned_tensor_entry: bool,
 ) -> Option<MirKernelSignature> {
-    let plan = shared_input_gemv_plan(function, validation)?;
+    let plan = shared_input_gemv_plan(function, validation, allow_host_owned_tensor_entry)?;
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
     for (binding, param) in function.params.iter().enumerate() {
@@ -231,7 +238,8 @@ pub(crate) fn signature(
             } else {
                 MirKernelResourceAccess::Read
             },
-            element_ty: buffer_element_type(param.ty, validation, true).ok()?,
+            element_ty: buffer_element_type(param.ty, validation, allow_host_owned_tensor_entry)
+                .ok()?,
             element_count: buffer_element_count(param.ty, validation).ok()?,
             source_local: Some(param.local),
             source_name: crate::abi::param_source_name(param, interner),
