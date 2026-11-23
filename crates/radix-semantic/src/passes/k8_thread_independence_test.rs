@@ -5,6 +5,8 @@
 
 use crate::test_support::{analyze_source_for_target_la, analyze_source_la};
 
+use radix_hir::visit::HirVisitorMut;
+use radix_hir::{HirExpression, HirExpressionKind};
 use radix_target::Target;
 
 const ISSUE: &str = "filum_independence_unproven";
@@ -82,6 +84,62 @@ fn own_coordinate_write_accepted() {
     }
     accepted(&source.replace("incipit", "functio host() → vacuum"));
     accepted(&body("grid.ponde([i], value + 1)"));
+}
+
+#[test]
+fn unknown_write_address_is_pinned_for_defensive_hir() {
+    // No source lvalue can produce Deref after typechecking; inject one after a valid analysis
+    // to exercise the pass's defensive HIR fallback without inventing Faber syntax.
+    struct DereferenceAssignmentTarget {
+        injected: bool,
+    }
+
+    impl HirVisitorMut for DereferenceAssignmentTarget {
+        fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+            if !self.injected
+                && let HirExpressionKind::Assign(target, _) = &mut expr.kind
+            {
+                let original = (**target).clone();
+                **target = HirExpression {
+                    id: original.id,
+                    kind: HirExpressionKind::Deref(Box::new(original.clone())),
+                    ty: original.ty,
+                    span: original.span,
+                };
+                self.injected = true;
+            }
+            radix_hir::visit::walk_expr_mut(self, expr);
+        }
+    }
+
+    let mut fixture = analyze_source_la(&body("grid[i] ← value"));
+    assert!(fixture.success(), "{:?}", fixture.diagnostics);
+    let Some(hir) = fixture.result.hir.as_mut() else {
+        panic!("successful analysis must retain HIR");
+    };
+    let mut injector = DereferenceAssignmentTarget { injected: false };
+    injector.visit_program_mut(hir);
+    assert!(
+        injector.injected,
+        "fixture must contain a store in its lane"
+    );
+    let Some(hir) = fixture.result.hir.as_ref() else {
+        panic!("successful analysis must retain HIR");
+    };
+    let findings = super::thread_independence::check(
+        hir,
+        &fixture.result.types,
+        &fixture.interner,
+        Target::HirRust,
+    );
+    assert!(
+        findings.iter().any(|finding| finding.issue() == Some(ISSUE)
+            && finding
+                .args
+                .iter()
+                .any(|arg| arg.name == "reason" && arg.value == "unknown_write_address")),
+        "missing defensive unknown_write_address refusal: {findings:?}"
+    );
 }
 
 #[test]

@@ -1604,6 +1604,9 @@ impl BodyProof<'_> {
                 }
                 self.receiver(object);
             }
+            // Typecheck's `check_lvalue_place` admits only Path, Field, and Index stores, and the
+            // semantic coordinator skips this pass after any such lvalue error. No Faber source
+            // can therefore reach this defensive arm; the direct-HIR test pins its fallback.
             _ => self.decline(target.span, "unknown_write_address"),
         }
     }
