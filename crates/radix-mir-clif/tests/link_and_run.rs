@@ -1968,7 +1968,11 @@ fn power_of_two_division_preserves_signed_floor_results() {
 /// The lowered integer power loop for `(-2).potentia(<exponent>)`: an even
 /// exponent squares the signed base into the unsigned result carrier first,
 /// the same shape `lower_integer_potentia` emits after the carrier split.
-fn integer_power_program(exponent: i64, width: NumericWidth) -> (MirProgram, TypeTable) {
+fn integer_power_program(
+    exponent: i64,
+    width: NumericWidth,
+    base_value: i64,
+) -> (MirProgram, TypeTable) {
     let mut types = TypeTable::new();
     let number = MirType::semantic(types.primitive(Primitive::Numerus));
     let result_ty = MirType::semantic(types.intern(Type::SizedNumeric(Primitive::Numerus, width)));
@@ -2004,11 +2008,11 @@ fn integer_power_program(exponent: i64, width: NumericWidth) -> (MirProgram, Typ
             } else if peel {
                 binary(
                     MirBinOp::Mul,
-                    MirOperand::Constant(MirConstant::Int(-2)),
-                    MirOperand::Constant(MirConstant::Int(-2)),
+                    MirOperand::Constant(MirConstant::Int(base_value)),
+                    MirOperand::Constant(MirConstant::Int(base_value)),
                 )
             } else {
-                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(-2)))
+                MirValueKind::Operand(MirOperand::Constant(MirConstant::Int(base_value)))
             },
         ),
         assign(
@@ -2172,14 +2176,22 @@ fn integer_power_program(exponent: i64, width: NumericWidth) -> (MirProgram, Typ
 #[ignore = "toolchain test: spawns cc; run with scripta/toolchain-tests"]
 fn integer_power_over_a_negative_base_keeps_the_sign_and_the_exact_result() {
     let cases = [
-        (0, NumericWidth::U8, "1\n"),
-        (2, NumericWidth::U64, "4\n"),
-        (3, NumericWidth::I64, "-8\n"),
-        (4, NumericWidth::U64, "16\n"),
-        (6, NumericWidth::U64, "64\n"),
+        (0, NumericWidth::U8, -2, "1\n"),
+        (2, NumericWidth::U64, -2, "4\n"),
+        (3, NumericWidth::I64, -2, "-8\n"),
+        (4, NumericWidth::U64, -2, "16\n"),
+        (6, NumericWidth::U64, -2, "64\n"),
+        // The even-power result fits u64 but not i64, so repeated squaring must keep the exact
+        // intermediate wide until the typed unsigned store.
+        (
+            2,
+            NumericWidth::U64,
+            -3_037_000_500,
+            "9223372037000250000\n",
+        ),
     ];
-    for (exponent, width, expected) in cases {
-        let (program, types) = integer_power_program(exponent, width);
+    for (exponent, width, base, expected) in cases {
+        let (program, types) = integer_power_program(exponent, width, base);
         let run = build_and_run("integer-power", &program, &types, &mut Interner::new());
         assert!(
             run.status.success(),

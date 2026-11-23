@@ -1131,8 +1131,18 @@ impl FunctionLower<'_, '_> {
         division_failure: &'static str,
     ) -> Lowered<(Value, Rep)> {
         // Operand width matters: `(max + 1) % 1000` has a narrow result type but a wide dividend.
-        if wide::arithmetic(op) && (cap || self.is_wide(a) || self.is_wide(b)) {
-            return Ok((self.wide_arithmetic(op, a, b)?, Rep::Int));
+        // Exact integer division can produce `2^63` from two `i64` inputs, so even a
+        // narrow-typed result must stay on the wide path until its typed store checks it.
+        if wide::arithmetic(op)
+            && (cap
+                || self.is_wide(a)
+                || self.is_wide(b)
+                || matches!(op, MirBinOp::Div | MirBinOp::Mod))
+        {
+            return Ok((
+                self.wide_arithmetic_with_message(op, a, b, division_failure)?,
+                Rep::Int,
+            ));
         }
         let compare = |this: &mut Self, cc: IntCC| (this.wide_compare(cc, a, b), Rep::Bool);
         Ok(match op {

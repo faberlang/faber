@@ -1068,6 +1068,17 @@ impl FunctionLower<'_, '_> {
     /// emission failures. Overflow, zero division, and negative shifts are generated runtime traps,
     /// not compiler errors. Comparisons belong to `wide_compare`.
     pub(super) fn wide_arithmetic(&mut self, op: MirBinOp, a: Value, b: Value) -> Lowered<Value> {
+        self.wide_arithmetic_with_message(op, a, b, trap_text::NUMERUS_DIVISION_FAILED)
+    }
+
+    /// Emit integer arithmetic with a caller-selected zero-divisor diagnostic.
+    pub(super) fn wide_arithmetic_with_message(
+        &mut self,
+        op: MirBinOp,
+        a: Value,
+        b: Value,
+        zero_message: &'static str,
+    ) -> Lowered<Value> {
         let (a, b) = (self.widen(a), self.widen(b));
         // `narrow` holds the wide values `widen` produced, so after the two
         // widens it tells whether both operands are mathematically `i64`s.
@@ -1090,7 +1101,7 @@ impl FunctionLower<'_, '_> {
                 if both_narrow {
                     let a64 = self.builder.ins().ireduce(types::I64, a);
                     let b64 = self.builder.ins().ireduce(types::I64, b);
-                    return self.floor_div_exact(a64, b64, remainder);
+                    return self.floor_div_exact(a64, b64, remainder, zero_message);
                 }
                 let (alo, ahi) = self.split_wide(a);
                 let (blo, bhi) = self.split_wide(b);
@@ -1115,10 +1126,16 @@ impl FunctionLower<'_, '_> {
     /// corrects the quotient. Nonzero remainders with opposite operand signs adjust the truncating
     /// quotient/remainder to floor semantics, so the remainder follows the divisor's sign. Zero
     /// division emits a trap; only failure to emit that check returns `Decline`.
-    fn floor_div_exact(&mut self, a: Value, b: Value, remainder: bool) -> Lowered<Value> {
+    fn floor_div_exact(
+        &mut self,
+        a: Value,
+        b: Value,
+        remainder: bool,
+        zero_message: &'static str,
+    ) -> Lowered<Value> {
         let zero = self.builder.ins().iconst(types::I64, 0);
         let is_zero = self.builder.ins().icmp(IntCC::Equal, b, zero);
-        self.trap_if(is_zero, trap_text::NUMERUS_DIVISION_FAILED)?;
+        self.trap_if(is_zero, zero_message)?;
         let minus_one = self.builder.ins().iconst(types::I64, -1);
         let is_minus_one = self.builder.ins().icmp(IntCC::Equal, b, minus_one);
         // Divide by 1 where the divisor is -1: sdiv would trap on i64::MIN,
