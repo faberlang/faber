@@ -2495,6 +2495,10 @@ impl Lowerer<'_> {
     fn lower_est_target_type(&mut self, tc: &radix_syntax::TypeCheckExpr, owner: HirId) -> TypeId {
         if let Some(variant_def) = crate::passes::resolve::est_target_variant(self.resolver, &tc.ty)
         {
+            if let TypeExprKind::Qualified(path, _) = &tc.ty.kind {
+                let path = path.iter().map(|segment| segment.name).collect::<Vec<_>>();
+                self.record_variant_path(variant_def, &path);
+            }
             return self.types.intern(crate::Type::Struct(variant_def));
         }
         self.lower_authored_type(

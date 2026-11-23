@@ -280,8 +280,7 @@ fn execute_roundtrip(_cases: &[Case], target: &str, _discover_ms: f64, _started:
 /// or phase is inherited. Every completed run prints a summary and returns normally.
 #[cfg(feature = "hir-faber")]
 fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: Instant) {
-    use radix::module::driver::reemit_faber;
-    use radix::module::driver::{Config, Session};
+    use radix::module::driver::{AnalyzeRequest, Config, Session, analyze_source, reemit_faber};
     use radix::module::locale::latin_locale_pack;
 
     let first_session = Session::new(Config::default());
@@ -306,6 +305,17 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
             });
             let failure = match first {
                 Err(error) => Some(format!("cannot read source: {error}")),
+                Ok(first)
+                    if first
+                        .diagnostics
+                        .iter()
+                        .any(|diagnostic| diagnostic.is_error()) =>
+                {
+                    Some(format!(
+                        "first Faber compile failed: {}",
+                        emit_diagnostic_summaries(&first.diagnostics)
+                    ))
+                }
                 Ok(first) => match first.output.as_ref() {
                     None => Some(format!(
                         "first Faber compile failed: {}",
@@ -337,18 +347,39 @@ fn execute_roundtrip(cases: &[Case], target: &str, discover_ms: f64, started: In
                     }
                 },
             };
-            let (status, reason) = if let Some(judged) = super::judge_reject_diagnostic_tokens(
-                &case.target.reject_tokens,
-                failure.is_none(),
-                failure.as_deref().unwrap_or_default(),
-            ) {
-                judged
+            let canonical_rejection = if failure.is_none() && !case.target.reject_tokens.is_empty()
+            {
+                match source.as_ref() {
+                    Ok(source) => match analyze_source(
+                        &first_session,
+                        &case.input.display().to_string(),
+                        source,
+                        AnalyzeRequest::default(),
+                    ) {
+                        Err(diagnostics) => super::judge_reject_diagnostic_tokens(
+                            &case.target.reject_tokens,
+                            false,
+                            &emit_diagnostic_summaries(&diagnostics),
+                        ),
+                        Ok(_) => None,
+                    },
+                    Err(_) => None,
+                }
             } else {
-                match failure {
+                None
+            };
+            let (status, reason) = canonical_rejection
+                .or_else(|| {
+                    super::judge_reject_diagnostic_tokens(
+                        &case.target.reject_tokens,
+                        failure.is_none(),
+                        failure.as_deref().unwrap_or_default(),
+                    )
+                })
+                .unwrap_or_else(|| match failure {
                     Some(reason) => super::judge_compile_failure(case, &reason),
                     None => ("pass", None),
-                }
-            };
+                });
             match status {
                 "pass" => passed += 1,
                 "refused" => refused += 1,

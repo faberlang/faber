@@ -43,12 +43,25 @@ fn format_figura_affine_and_exact_division_without_changing_precedence() {
 }
 
 #[test]
-fn format_figura_runtime_extent_fails_closed_instead_of_guessing_a_literal() {
+fn format_figura_parameter_axis_preserves_a_wildcard_extent() {
     let mut types = TypeTable::new();
     let interner = Interner::new();
     let runtime = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis {
         parameter: 0,
         axis: 0,
+    }));
+    assert_eq!(
+        figura(&crate::FaberCodegen::new(&types, &interner), runtime),
+        "_"
+    );
+}
+
+#[test]
+fn format_scalar_expression_extent_fails_closed() {
+    let mut types = TypeTable::new();
+    let interner = Interner::new();
+    let runtime = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarExpression {
+        expression: 0,
     }));
     assert_eq!(
         figura(&crate::FaberCodegen::new(&types, &interner), runtime),

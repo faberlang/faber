@@ -1475,7 +1475,12 @@ pub fn lower(request: LowerRequest<'_>) -> (LoweredProgram, Vec<LowerError>) {
     let hir = lowerer.lower_program(program);
     let errors = lowerer.take_errors();
     let mut presentation = lowerer.presentation;
-    prune_mixed_local_variant_paths(&hir, &mut presentation, &lowerer.local_variant_path_indices);
+    prune_mixed_local_variant_paths(
+        &hir,
+        &mut presentation,
+        &lowerer.local_variant_path_indices,
+        &lowerer.types,
+    );
     (LoweredProgram { hir, presentation }, errors)
 }
 
@@ -1493,6 +1498,7 @@ fn prune_mixed_local_variant_paths(
     hir: &radix_hir::HirModule,
     presentation: &mut HirPresentation,
     local_indices: &[usize],
+    types: &radix_types::TypeTable,
 ) {
     use radix_hir::visit::{HirVisitor, walk_expr, walk_pattern};
     use radix_hir::{HirExpressionKind, HirPattern};
@@ -1501,6 +1507,7 @@ fn prune_mixed_local_variant_paths(
     /// variant patterns, and type-test candidates.
     struct VariantReferenceCounter<'a> {
         tracked: &'a FxHashSet<radix_hir::DefId>,
+        types: &'a radix_types::TypeTable,
         counts: FxHashMap<radix_hir::DefId, usize>,
     }
 
@@ -1515,8 +1522,14 @@ fn prune_mixed_local_variant_paths(
 
     impl HirVisitor for VariantReferenceCounter<'_> {
         fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
-            if let HirExpressionKind::Path(def_id) = &expr.kind {
-                self.count(*def_id);
+            match &expr.kind {
+                HirExpressionKind::Path(def_id) => self.count(*def_id),
+                HirExpressionKind::TypeCheck { ty, .. }
+                    if let radix_types::Type::Struct(def_id) = self.types.get(*ty) =>
+                {
+                    self.count(*def_id);
+                }
+                _ => {}
             }
             walk_expr(self, expr);
         }
@@ -1549,6 +1562,7 @@ fn prune_mixed_local_variant_paths(
     let tracked: FxHashSet<radix_hir::DefId> = qualified.keys().copied().collect();
     let mut counter = VariantReferenceCounter {
         tracked: &tracked,
+        types,
         counts: FxHashMap::default(),
     };
     counter.visit_program(hir);

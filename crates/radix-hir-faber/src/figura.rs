@@ -55,6 +55,7 @@ impl super::FaberCodegen<'_> {
                     .join(", ");
                 format!("[{parts}]")
             }
+            IndexExpr::Runtime(RuntimeExtentId::FunctionParameterAxis { .. }) => "_".to_owned(),
             _ if !self.index_has_runtime(index_id) => self.format_figura_term(index_id, surface),
             IndexExpr::Runtime(_) => {
                 let name = self.format_figura_term(index_id, surface);

@@ -695,13 +695,11 @@ impl Lowerer<'_> {
     /// argument remains positional; that sentinel is recovery, not a fresh inference variable.
     /// Ranges are invalid here and recover as a type error.
     pub(super) fn lower_applied_arg(&mut self, arg: &GenericArgExpr) -> AppliedArg {
-        match arg {
-            GenericArgExpr::Size(_) => self
-                .lower_generic_index_arg(arg)
-                .map(AppliedArg::Size)
-                .unwrap_or_else(|| {
-                    AppliedArg::Size(self.types.intern_index(IndexExpr::Unspecified))
-                }),
+        let lowered = match arg {
+            GenericArgExpr::Size(_) => AppliedArg::Size(
+                self.lower_generic_index_arg(arg)
+                    .unwrap_or_else(|| self.types.intern_index(IndexExpr::Unspecified)),
+            ),
             GenericArgExpr::Type(ty) if matches!(ty.kind, TypeExprKind::Infer) => {
                 AppliedArg::Type(self.lower_nested_type(ty))
             }
@@ -711,28 +709,34 @@ impl Lowerer<'_> {
                     Some(GenericParamKind::Magnitudo)
                 ) =>
             {
-                self.lower_generic_index_arg(arg)
-                    .map(AppliedArg::Size)
-                    .unwrap_or_else(|| {
-                        AppliedArg::Size(self.types.intern_index(IndexExpr::Unspecified))
-                    })
-            }
-            GenericArgExpr::Name(ident) => {
-                if self.is_declared_index_param(ident.name) {
+                AppliedArg::Size(
                     self.lower_generic_index_arg(arg)
-                        .map(AppliedArg::Size)
-                        .unwrap_or_else(|| {
-                            AppliedArg::Size(self.types.intern_index(IndexExpr::Unspecified))
-                        })
-                } else {
-                    AppliedArg::Type(self.lower_generic_type_arg(arg))
-                }
+                        .unwrap_or_else(|| self.types.intern_index(IndexExpr::Unspecified)),
+                )
             }
+            GenericArgExpr::Name(ident) if self.is_declared_index_param(ident.name) => {
+                AppliedArg::Size(
+                    self.lower_generic_index_arg(arg)
+                        .unwrap_or_else(|| self.types.intern_index(IndexExpr::Unspecified)),
+                )
+            }
+            GenericArgExpr::Name(_) => AppliedArg::Type(self.lower_generic_type_arg(arg)),
             GenericArgExpr::Type(ty) => AppliedArg::Type(self.lower_nested_type(ty)),
             GenericArgExpr::Range(_) => {
                 self.error(crate::numeric_width::WidthLowerIssue::RANGED_ARITY);
                 AppliedArg::Type(self.types.intern(Type::Error))
             }
+        };
+        if let AppliedArg::Size(index) = lowered {
+            self.capture_applied_size_form(index);
+        }
+        lowered
+    }
+
+    /// Retain a generic size argument in the enclosing authored type form.
+    fn capture_applied_size_form(&mut self, index: IndexId) {
+        if let Some(frame) = self.form_frames.last_mut() {
+            frame.args.push(radix_hir::HirTypeFormArg::Size(index));
         }
     }
 
@@ -823,43 +827,47 @@ impl Lowerer<'_> {
         params
             .iter()
             .zip(kinds.iter())
-            .map(|(arg, kind)| match kind {
-                GenericParamKind::Typus => match arg {
-                    GenericArgExpr::Size(_) => {
-                        self.error("generic_argument_kind_mismatch");
-                        AppliedArg::Type(self.types.intern(Type::Error))
-                    }
-                    GenericArgExpr::Name(ident) if self.is_declared_index_param(ident.name) => {
-                        self.error("generic_argument_kind_mismatch");
-                        AppliedArg::Type(self.types.intern(Type::Error))
-                    }
-                    _ => AppliedArg::Type(self.lower_generic_type_arg(arg)),
-                },
-                GenericParamKind::Magnitudo => match arg {
-                    GenericArgExpr::Type(ty)
-                        if !matches!(ty.kind, TypeExprKind::Infer)
-                            && !self.type_arg_names_an_index(&ty.kind) =>
-                    {
-                        self.error("generic_argument_kind_mismatch");
-                        AppliedArg::Size(self.types.intern_index(IndexExpr::Unspecified))
-                    }
-                    GenericArgExpr::Name(ident)
-                        if !self.is_declared_index_param(ident.name)
-                            && !matches!(
-                                self.lexical_generic_param_kind(ident.name),
-                                Some(GenericParamKind::Magnitudo)
-                            ) =>
-                    {
-                        self.error("generic_argument_kind_mismatch");
-                        AppliedArg::Size(self.types.intern_index(IndexExpr::Unspecified))
-                    }
-                    _ => self
-                        .lower_generic_index_arg(arg)
-                        .map(AppliedArg::Size)
-                        .unwrap_or_else(|| {
+            .map(|(arg, kind)| {
+                let lowered = match kind {
+                    GenericParamKind::Typus => match arg {
+                        GenericArgExpr::Size(_) => {
+                            self.error("generic_argument_kind_mismatch");
+                            AppliedArg::Type(self.types.intern(Type::Error))
+                        }
+                        GenericArgExpr::Name(ident) if self.is_declared_index_param(ident.name) => {
+                            self.error("generic_argument_kind_mismatch");
+                            AppliedArg::Type(self.types.intern(Type::Error))
+                        }
+                        _ => AppliedArg::Type(self.lower_generic_type_arg(arg)),
+                    },
+                    GenericParamKind::Magnitudo => match arg {
+                        GenericArgExpr::Type(ty)
+                            if !matches!(ty.kind, TypeExprKind::Infer)
+                                && !self.type_arg_names_an_index(&ty.kind) =>
+                        {
+                            self.error("generic_argument_kind_mismatch");
                             AppliedArg::Size(self.types.intern_index(IndexExpr::Unspecified))
-                        }),
-                },
+                        }
+                        GenericArgExpr::Name(ident)
+                            if !self.is_declared_index_param(ident.name)
+                                && !matches!(
+                                    self.lexical_generic_param_kind(ident.name),
+                                    Some(GenericParamKind::Magnitudo)
+                                ) =>
+                        {
+                            self.error("generic_argument_kind_mismatch");
+                            AppliedArg::Size(self.types.intern_index(IndexExpr::Unspecified))
+                        }
+                        _ => AppliedArg::Size(
+                            self.lower_generic_index_arg(arg)
+                                .unwrap_or_else(|| self.types.intern_index(IndexExpr::Unspecified)),
+                        ),
+                    },
+                };
+                if let AppliedArg::Size(index) = lowered {
+                    self.capture_applied_size_form(index);
+                }
+                lowered
             })
             .collect()
     }

@@ -803,7 +803,8 @@ impl super::FaberCodegen<'_> {
                     write_loop_binder_marker(writer, *mutable, surface);
                     writer.write(" ");
                     self.write_destructure_pattern(&binding.pattern, surface, writer);
-                } else {
+                } else if !self.is_synthetic_itera_binder(*binding_name) {
+                    writer.write(" ");
                     write_loop_binder_marker(writer, *mutable, surface);
                     writer.write(" ");
                     writer.write(&self.symbol_to_string(*binding_name));
@@ -843,16 +844,25 @@ impl super::FaberCodegen<'_> {
                     writer.write(&self.symbol_to_string(*coordinate_name));
                     writer.write("]");
                 }
-                writer.write(" ");
-                write_loop_binder_marker(writer, *mutable, surface);
-                writer.write(" ");
-                for (index, (_, binding_name)) in bindings.iter().enumerate() {
-                    if index > 0 {
-                        writer.write(" ");
-                        writer.write(surface.keyword(TokenKind::Et));
-                        writer.write(" ");
+                if bindings
+                    .iter()
+                    .any(|(_, name)| !self.is_synthetic_itera_binder(*name))
+                {
+                    writer.write(" ");
+                    write_loop_binder_marker(writer, *mutable, surface);
+                    writer.write(" ");
+                    for (index, (_, binding_name)) in bindings.iter().enumerate() {
+                        if index > 0 {
+                            writer.write(" ");
+                            writer.write(surface.keyword(TokenKind::Et));
+                            writer.write(" ");
+                        }
+                        if self.is_synthetic_itera_binder(*binding_name) {
+                            writer.write("?");
+                        } else {
+                            writer.write(&self.symbol_to_string(*binding_name));
+                        }
                     }
-                    writer.write(&self.symbol_to_string(*binding_name));
                 }
                 writer.writeln(" {");
                 writer.indented(|writer| {
@@ -881,14 +891,23 @@ impl super::FaberCodegen<'_> {
                     writer.write(" ");
                     self.write_expr(range, names, surface, writer);
                 }
-                writer.write(" ");
-                write_loop_binder_marker(writer, *mutable, surface);
-                writer.write(" ");
-                for (index, (_, binding_name)) in bindings.iter().enumerate() {
-                    if index > 0 {
-                        writer.write(", ");
+                let authored_binding = bindings
+                    .iter()
+                    .any(|(_, name)| !self.is_synthetic_itera_binder(*name));
+                if authored_binding {
+                    writer.write(" ");
+                    write_loop_binder_marker(writer, *mutable, surface);
+                    writer.write(" ");
+                    for (index, (_, binding_name)) in bindings.iter().enumerate() {
+                        if index > 0 {
+                            writer.write(", ");
+                        }
+                        if self.is_synthetic_itera_binder(*binding_name) {
+                            writer.write("?");
+                        } else {
+                            writer.write(&self.symbol_to_string(*binding_name));
+                        }
                     }
-                    writer.write(&self.symbol_to_string(*binding_name));
                 }
                 writer.writeln(" {");
                 writer.indented(|writer| {
@@ -1382,6 +1401,11 @@ impl super::FaberCodegen<'_> {
                     // the potentially different null-value literal spelling.
                     writer
                         .write(surface.type_surface(TypeBindingKind::Primitive(Primitive::Nihil)));
+                } else if let Type::Struct(def_id) = self.types.get(*ty)
+                    && self.variant_def_ids.contains(def_id)
+                    && let Some(spelling) = self.authored_variant_spellings.get(def_id)
+                {
+                    writer.write(spelling);
                 } else {
                     // The target type occurrence belongs to this TypeCheck
                     // node, rather than the operand's expression site.
@@ -1596,6 +1620,14 @@ impl super::FaberCodegen<'_> {
             }
             writer.write("]");
         }
+    }
+
+    /// Recognize the private element binding synthesized for a loop with no authored binder.
+    fn is_synthetic_itera_binder(&self, symbol: Symbol) -> bool {
+        let name = self.interner.resolve(symbol);
+        name.strip_prefix("__itera_element_").is_some_and(|suffix| {
+            !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+        })
     }
 
     /// Emit the optional lane-binder clause; `None` omits the clause entirely.
@@ -2319,9 +2351,9 @@ impl super::FaberCodegen<'_> {
     ///
     /// `variant_def` must be a variant identified by generation's local/imported
     /// variant set. Fields retain order and use optional names with `=`. With no
-    /// fields, a retained imported spelling is emitted as a value path; otherwise
-    /// the `finge` form has no field braces. Import and ambiguity spellings take
-    /// priority over the fallback name table.
+    /// fields, the localized `finge` form has no field braces. Import and ambiguity
+    /// spellings take priority over the fallback name table. Bare variant value
+    /// paths are emitted separately by the `Path` expression arm.
     ///
     /// `finge` construction lowers to a plain call shape
     /// (`Call(Path(variant_def), [], fields)`), so the callee being a variant
@@ -2335,12 +2367,13 @@ impl super::FaberCodegen<'_> {
         surface: &impl KeywordSurface,
         writer: &mut CodeWriter,
     ) {
-        // An imported fieldless variant is authored as a qualified value path,
-        // not a `finge` construction. Keep its exact source path when the HIR
-        // has collapsed the path to the variant `DefId`.
+        // A fieldless construction still needs the localized `finge` keyword;
+        // its retained qualified spelling supplies only the variant path.
         if fields.is_empty()
             && let Some(spelling) = self.authored_variant_spellings.get(&variant_def)
         {
+            writer.write(surface.keyword(TokenKind::Finge));
+            writer.write(" ");
             writer.write(spelling);
             return;
         }

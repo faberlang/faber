@@ -123,6 +123,41 @@ fn declared_forms_match_authored_spelling_and_canonical_witness() {
 }
 
 #[test]
+fn named_type_forms_retain_interleaved_size_arguments() {
+    let fixture = analyze_ok(concat!(
+        "genus Shelf<T, magnitudo N> { varia T item }\n",
+        "functio consume<magnitudo N>(Shelf<numerus, magnitudo N> value) → vacuum {}\n",
+        "incipit {}\n"
+    ));
+    let hir = fixture.result.hir.as_ref().expect("hir");
+    let function = hir
+        .items
+        .iter()
+        .find_map(|item| match &item.kind {
+            HirItemKind::Function(function)
+                if fixture.interner.resolve(function.name) == "consume" =>
+            {
+                Some(function)
+            }
+            _ => None,
+        })
+        .expect("consume function");
+    let parameter = &function.params[0];
+    let site = radix_hir::HirTypeSite {
+        owner: HirOwnerRef::Def(parameter.def_id),
+        slot: HirTypeSlot::Parameter(0),
+    };
+    let form = fixture
+        .result
+        .presentation
+        .authored_type_at(&site)
+        .expect("authored generic type form");
+    assert_eq!(form.args.len(), 2);
+    assert!(matches!(form.args[0], HirTypeFormArg::Type(_)));
+    assert!(matches!(form.args[1], HirTypeFormArg::Size(_)));
+}
+
+#[test]
 fn list_bits_forms_share_witnesses_with_long_spellings() {
     for (marker, width) in [
         ("b8", radix_types::BitsWidth::B8),

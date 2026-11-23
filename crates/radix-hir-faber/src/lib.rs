@@ -82,6 +82,9 @@ mod trivia_test;
 mod type_check_emit_test;
 
 #[cfg(test)]
+mod variant_emit_test;
+
+#[cfg(test)]
 mod wrap_test;
 
 /// Generation context, owned source result, and presentation-free fallback from [`module`].

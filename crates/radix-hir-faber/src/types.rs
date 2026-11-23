@@ -1031,8 +1031,13 @@ impl super::FaberCodegen<'_> {
                 ))
             }
             Type::Tensor(_, shape) => {
-                let elem = self.tensor_element_child(form, *shape, names, surface)?;
-                Ok(self.figura_tensor_head(TensorFamilyKind::Tensor, &elem, *shape, surface))
+                let (element, authored_shape) =
+                    self.tensor_element_child(form, *shape, names, surface)?;
+                let extent = self.format_figura(authored_shape, surface);
+                Ok(format!(
+                    "{}<{element}, {extent}>",
+                    surface.type_surface(TypeBindingKind::TensorFamily(TensorFamilyKind::Tensor)),
+                ))
             }
             Type::Vector(_, width) => {
                 let elem = self.single_type_form_child(form, names, surface)?;
@@ -1321,7 +1326,7 @@ impl super::FaberCodegen<'_> {
             .collect())
     }
 
-    /// Render a tensor's element from its retained `[Type, Size]` argument pair.
+    /// Render a tensor's element and retained extent from its `[Type, Size]` argument pair.
     ///
     /// The size and witness `shape` must have equal Figura spellings, not necessarily equal IDs.
     /// Other argument shapes or a different spelling return a malformed-form error. This does not
@@ -1332,12 +1337,12 @@ impl super::FaberCodegen<'_> {
         shape: IndexId,
         names: &FxHashMap<DefId, Symbol>,
         surface: &impl KeywordSurface,
-    ) -> Result<String, CodegenError> {
+    ) -> Result<(String, IndexId), CodegenError> {
         match form.args.as_slice() {
             [HirTypeFormArg::Type(child), HirTypeFormArg::Size(index)]
                 if self.same_figura(*index, shape, surface) =>
             {
-                self.type_form_to_faber(child, names, surface)
+                Ok((self.type_form_to_faber(child, names, surface)?, *index))
             }
             _ => Err(malformed_type_form(
                 "tensor form requires one type child and one size argument matching its witness"
