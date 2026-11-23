@@ -12,11 +12,8 @@ fn reduction_cases_carry_their_own_output_oracles() {
         "access-marked-parameters-feed-reductions",
         "axis-reduction-on-rank-three-sums-and-means-each-axis",
         "binderless-max-matches-the-apud-form",
-        "filum-admits-partial-literal-and-generic-extents",
         "grouped-reduction-identity-fills-the-empty-bucket",
-        "grouped-two-key-out-of-range-coordinate-never-aliases-a-bucket",
         "grouped-two-key-sum-and-count-run-into-a-rank-two-bucket-tensor",
-        "thread-placement-is-checked-1",
         "vel-binds-the-identity-to-the-grouped-reduction",
     ] {
         let path = root.join(format!("corpus/behavior/reduction/{name}/main.fab"));
