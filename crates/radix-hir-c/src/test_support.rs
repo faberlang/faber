@@ -154,6 +154,30 @@ pub(crate) fn run_c_with_worker_count(
 
 /// Compile and execute an already emitted C program (also used for runtime-only regression tests).
 pub(crate) fn run_c_code(code: &str) -> String {
+    let run = run_c_output(code);
+    assert!(
+        run.status.success(),
+        "generated C program failed with {}:\n{}",
+        run.status,
+        String::from_utf8_lossy(&run.stderr)
+    );
+    String::from_utf8(run.stdout).expect("generated C stdout is UTF-8")
+}
+
+/// Compile and execute a C program expected to fail, returning its stderr.
+pub(crate) fn run_c_failure(body: &str) -> String {
+    let code = program("run-c-failure.fab", &inline(body));
+    let run = run_c_output(&code);
+    assert!(
+        !run.status.success(),
+        "generated C program unexpectedly succeeded with stdout: {}",
+        String::from_utf8_lossy(&run.stdout)
+    );
+    String::from_utf8(run.stderr).expect("generated C stderr is UTF-8")
+}
+
+/// Compile and execute generated C, retaining the process status and streams for assertions.
+fn run_c_output(code: &str) -> std::process::Output {
     let sequence = NEXT_C_PROGRAM.fetch_add(1, Ordering::Relaxed);
     let directory =
         std::env::temp_dir().join(format!("radix-hir-c-{}-{sequence}", std::process::id()));
@@ -183,13 +207,7 @@ pub(crate) fn run_c_code(code: &str) -> String {
         .output()
         .expect("run generated C program");
     let _ = std::fs::remove_dir_all(directory);
-    assert!(
-        run.status.success(),
-        "generated C program failed with {}:\n{}",
-        run.status,
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8(run.stdout).expect("generated C stdout is UTF-8")
+    run
 }
 
 /// Remove recognized literal statics and substitute their quoted C source at uses.

@@ -255,6 +255,9 @@ impl Emitter<'_> {
             return Err(unsupported("local without a resolved type"));
         };
         let class = classify(self.types, ty)?;
+        if local.size == radix_hir::HirLocalSize::Runtime && class != Ty::Int {
+            return Err(not_yet("runtime size lift without a plain integer C cell"));
+        }
         // Copy changes the binding operation, not its cell representation. The
         // declared type carries that marker even when the initializer does not.
         let copy = crate::ty::is_copy_marker(self.types, ty);
@@ -338,6 +341,23 @@ impl Emitter<'_> {
             )
         };
         self.line(out, &line);
+        if local.size == radix_hir::HirLocalSize::Runtime {
+            self.support.need(Helper::Trap);
+            let reason = format!("faber_size_error_{}", self.temps);
+            self.temps += 1;
+            let trap = crate::trap::c_trap(
+                &reason,
+                radix_runtime_contract::trap::TrapKind::ProgramLogic,
+            );
+            self.line(
+                out,
+                &format!(
+                    "if ({name} < 0) {{ char {reason}[96]; \
+                     (void)snprintf({reason}, sizeof {reason}, \
+                     \"size lift must be non-negative: %\" PRId64, {name}); {trap}; }}"
+                ),
+            );
+        }
         if local.mutable {
             self.mutable_defs.insert(local.def_id);
             if cell {

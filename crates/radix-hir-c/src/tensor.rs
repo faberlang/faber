@@ -12,7 +12,7 @@ use crate::ty::{Elem, TensorElem, Ty};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{HirArrayElement, HirBinOp, HirCallArg, HirExpression, HirExpressionKind};
 use radix_intrinsics::IntrinsicMirKind;
-use radix_types::{IndexExpr, MirCollectionOp, Type, TypeId};
+use radix_types::{IndexExpr, IndexId, MirCollectionOp, RuntimeExtentId, Type, TypeId};
 use std::fmt::Write as _;
 
 /// A tensor coordinate source: either an inline tuple or a runtime integer list.
@@ -22,6 +22,70 @@ enum TensorCoordinates {
 }
 
 impl Emitter<'_> {
+    /// Resolve one C-representable tensor axis to a run-time `int64_t` expression.
+    fn extent_text(&self, index: IndexId) -> Result<String, CodegenError> {
+        self.extent_text_at(index, 0)
+    }
+
+    /// Recursive extent renderer with a bound against malformed cyclic index arenas.
+    fn extent_text_at(&self, index: IndexId, depth: usize) -> Result<String, CodegenError> {
+        if depth > self.types.index_count() {
+            return Err(not_yet("tensor shape with cyclic extent"));
+        }
+        match self.types.get_index(index) {
+            IndexExpr::Literal(value) => {
+                let Ok(value) = i64::try_from(*value) else {
+                    // target: C tensor extents are i64
+                    return Err(impossible("tensor dimension outside the C shape range"));
+                };
+                Ok(format!("INT64_C({value})"))
+            }
+            IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(binding)) => {
+                let Some(local) = self.locals.get(binding) else {
+                    return Err(not_yet("tensor extent scalar binding without a C local"));
+                };
+                if !matches!(local.ty, Ty::Int | Ty::Sized(_)) {
+                    return Err(not_yet(
+                        "tensor extent scalar binding without an integer C cell",
+                    ));
+                }
+                let value = if self.ref_params.contains(binding) {
+                    format!("(*{})", local.name)
+                } else {
+                    local.name.clone()
+                };
+                Ok(format!("(int64_t)({value})"))
+            }
+            IndexExpr::Affine { base, offset } => {
+                let base = self.extent_text_at(*base, depth + 1)?;
+                match offset.cmp(&0) {
+                    std::cmp::Ordering::Less => {
+                        Ok(format!("(({base}) - INT64_C({}))", offset.unsigned_abs()))
+                    }
+                    std::cmp::Ordering::Equal => Ok(base),
+                    std::cmp::Ordering::Greater => Ok(format!("(({base}) + INT64_C({offset}))")),
+                }
+            }
+            IndexExpr::Divide { numerator, divisor } => {
+                if *divisor == 0 {
+                    return Err(not_yet("tensor shape division with a zero divisor"));
+                }
+                let numerator = self.extent_text_at(*numerator, depth + 1)?;
+                Ok(format!("(({numerator}) / INT64_C({divisor}))"))
+            }
+            IndexExpr::Runtime(_) => Err(not_yet(
+                "tensor shape runtime extent without a scalar binding",
+            )),
+            IndexExpr::Param(_) => Err(not_yet("tensor shape generic parameter without a C value")),
+            IndexExpr::LengthRange { .. } => {
+                Err(not_yet("tensor shape length range without a C value"))
+            }
+            IndexExpr::Tuple(_) => Err(not_yet("tensor axis with a tuple extent")),
+            IndexExpr::Infer(_) => Err(not_yet("tensor shape inferred extent without a C value")),
+            IndexExpr::Unspecified => Err(not_yet("tensor shape unspecified extent")),
+        }
+    }
+
     /// Copy a flat unbounded numeric list into a tensor with a literal shape.
     /// The semantic conversion has already proven equal element types; this route
     /// checks that carrier fact again and lets the tensor constructor verify the
@@ -96,8 +160,8 @@ impl Emitter<'_> {
         Ok(Operand::new(wrap(&prelude, &text), Value::Tensor(elem)).with_effect(effect))
     }
 
-    /// Construct a zero-initialized tensor with the literal shape of its expression type.
-    /// Dynamic and inferred axes are refused rather than constructing a shape-less value.
+    /// Construct a zero-initialized tensor with the resolved shape of its expression type.
+    /// Axes backed by unsupported runtime origins remain named refusals.
     pub(crate) fn empty_tensor(
         &mut self,
         expr: &HirExpression,
@@ -114,16 +178,10 @@ impl Emitter<'_> {
         };
         let mut dimensions = String::new();
         for axis in axes {
-            let IndexExpr::Literal(dimension) = self.types.get_index(*axis) else {
-                return Err(not_yet("tensor empty value with a non-literal dimension"));
-            };
-            let Ok(dimension) = i64::try_from(*dimension) else {
-                // target: C tensor extents are i64
-                return Err(impossible("tensor dimension outside the C shape range"));
-            };
+            let dimension = self.extent_text(*axis)?;
             write!(
                 dimensions,
-                "{}INT64_C({dimension})",
+                "{}{dimension}",
                 if dimensions.is_empty() { "" } else { ", " }
             )
             .ok();
@@ -145,7 +203,8 @@ impl Emitter<'_> {
     }
 
     /// Lower the synthesized `vacua.crea(fill, extents)` tensor initializer. The claimed
-    /// C carrier shape is static; runtime extents are checked against it before allocation.
+    /// C carrier shape may contain resolved run-time values; the shape guard checks those
+    /// values before allocation.
     fn tensor_construct(
         &mut self,
         receiver: &HirExpression,
@@ -163,14 +222,7 @@ impl Emitter<'_> {
         };
         let mut dimensions = Vec::with_capacity(axes.len());
         for axis in axes {
-            let IndexExpr::Literal(dimension) = self.types.get_index(*axis) else {
-                return Err(not_yet("tensor crea with a non-literal dimension"));
-            };
-            let Ok(dimension) = i64::try_from(*dimension) else {
-                // target: C tensor extents are i64
-                return Err(impossible("tensor dimension outside the C shape range"));
-            };
-            dimensions.push(dimension);
+            dimensions.push(self.extent_text(*axis)?);
         }
         let fill = self.tensor_element(&args[0].expr, elem)?;
         let coordinates = self.tensor_coordinates(&args[1].expr)?;
@@ -213,7 +265,7 @@ impl Emitter<'_> {
         let mismatches = dimensions
             .iter()
             .enumerate()
-            .map(|(axis, dimension)| format!("({indices})[{axis}] != INT64_C({dimension})"))
+            .map(|(axis, dimension)| format!("({indices})[{axis}] != ({dimension})"))
             .collect::<Vec<_>>();
         let guard = std::iter::once(format!("({rank}) != {}", dimensions.len()))
             .chain(mismatches)
@@ -224,14 +276,7 @@ impl Emitter<'_> {
         let shape = if dimensions.is_empty() {
             "NULL".to_owned()
         } else {
-            format!(
-                "(int64_t[]){{{}}}",
-                dimensions
-                    .iter()
-                    .map(|d| format!("INT64_C({d})"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
+            format!("(int64_t[]){{{}}}", dimensions.join(", "))
         };
         let text = format!(
             "(__extension__ ({{ {prelude}if ({guard}) {trap}; \

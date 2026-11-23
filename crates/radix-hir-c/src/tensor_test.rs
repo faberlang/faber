@@ -1,8 +1,31 @@
 //! The C tensor carrier admission boundary and generated family instantiations.
 
 use crate::helpers::{Helper, Support};
-use crate::test_support::{rejected_construct, rejected_shaped_lift};
+use crate::test_support::{rejected_construct, rejected_shaped_lift, run_c_code, run_c_failure};
 use crate::ty::{IntWidth, TensorElem};
+
+#[test]
+fn runtime_size_lift_constructs_empty_and_filled_tensors_with_a_guarded_extent() {
+    let code = crate::test_support::program(
+        "tensor_runtime_extent.fab",
+        &crate::test_support::inline(
+            "main {\n    let int n ← 3\n    let size N ← n\n    let tf32[size N] empty_value ← empty\n    let tf32[size N] made ← tf32[size N] {}\n    print empty_value.length()\n    print made.length()\n}",
+        ),
+    );
+    assert!(
+        code.contains("!= ((int64_t)(l_N))"),
+        "crea must compare the supplied shape with the resolved runtime extent:\n{code}"
+    );
+    assert_eq!(run_c_code(&code), "3\n3\n");
+}
+
+#[test]
+fn runtime_size_lift_rejects_negative_values_on_c() {
+    let stderr = run_c_failure(
+        "fn negative() → int {\n    return -3\n}\nmain {\n    let int n ← negative()\n    let size N ← n\n    print N\n}",
+    );
+    assert_eq!(stderr, "error: size lift must be non-negative: -3\n");
+}
 
 #[test]
 fn tensor_family_instantiations_share_identical_integer_layouts() {
