@@ -957,6 +957,7 @@ impl Emitter<'_> {
 }
 
 /// Append static punctuation and row-major cells for a statically shaped tensor display.
+#[allow(clippy::too_many_arguments)]
 fn append_tensor_text_parts(
     axis: usize,
     dimensions: &[i64],
