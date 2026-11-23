@@ -462,6 +462,7 @@ impl<'a, 'm> Lane<'a, 'm> {
                         },
                     );
                 }
+                Param::Constants { .. } => return Err(not_yet("a KIR constants block parameter")),
             }
         }
         for name in scratch_names {

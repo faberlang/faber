@@ -102,6 +102,9 @@ pub(super) fn native(program: &Program, memory: &Memory, chunks: &[(u32, u32)]) 
                 bytes.extend(stride.to_le_bytes());
                 (bytes, false, None)
             }
+            BindingSource::Param(Param::Constants { .. }) => {
+                panic!("Cranelift lane tests do not bind KIR constants blocks")
+            }
             // A stage that reports a fault site binds the record; the body never touches it
             // (the native boundary writes it from the status).
             BindingSource::FaultRecord => (vec![0u8; 16], false, None),
