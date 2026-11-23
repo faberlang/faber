@@ -1053,7 +1053,7 @@ pub(crate) fn tensor_shape_id(
 /// Whether an expression yields a tensor nobody else holds: the direct result of tensor
 /// arithmetic, which allocates its own storage. A path, call or field read may alias a
 /// stored tensor, so those are never released by the operation that reads them.
-fn is_fresh_tensor(expr: &HirExpression) -> bool {
+pub(crate) fn is_fresh_tensor(expr: &HirExpression) -> bool {
     matches!(
         &expr.kind,
         HirExpressionKind::Binary(

@@ -354,3 +354,26 @@
         }                                                                             \
         return faber_f64_sum_total(&sum);                                             \
     }
+
+/* Copy every element of src into dst's existing storage, keeping dst's identity.
+   Opt-in: only targets that admit the copy-into statement request it. */
+#define FABER_TENSOR_COPY(NAME, ELEM)                                                 \
+    FABER_TENSOR_INLINE void faber_tensor_##NAME##_copy_into(                         \
+        faber_tensor_##NAME dst, faber_tensor_##NAME src, unsigned release) {         \
+        if (dst.storage == NULL || src.storage == NULL) {                             \
+            faber_trap("tensor copy into missing storage");                           \
+        }                                                                             \
+        if (dst.storage->rank != src.storage->rank ||                                 \
+            (dst.storage->rank != 0 &&                                                \
+                memcmp(dst.storage->shape, src.storage->shape,                        \
+                    dst.storage->rank * sizeof(int64_t)) != 0)) {                     \
+            faber_trap("tensor copy into shape mismatch");                            \
+        }                                                                             \
+        if (dst.storage->data != src.storage->data) {                                 \
+            memmove(dst.storage->data, src.storage->data,                             \
+                dst.storage->length * sizeof(ELEM));                                  \
+        }                                                                             \
+        if ((release & 1u) != 0) {                                                    \
+            faber_tensor_##NAME##_release(&src);                                      \
+        }                                                                             \
+    }

@@ -539,6 +539,7 @@ impl Emitter<'_> {
             HirExpressionKind::Block(block) => self.plain_block(out, block),
             HirExpressionKind::Handled { body, catch } => self.handled(out, body, catch),
             HirExpressionKind::SinkInto { sink, item } => self.sink_into(out, sink, item),
+            HirExpressionKind::CopyInto { target, value } => self.copy_into(out, target, value),
             HirExpressionKind::Loop(block) => self.loop_block(out, block),
             HirExpressionKind::Panic(message) => {
                 let message = self.expr(message)?;
@@ -612,6 +613,50 @@ impl Emitter<'_> {
             _ => return Err(not_yet("sink into a place that is not a list or a set")),
         };
         self.line(out, &wrap(&prelude, &call));
+        Ok(())
+    }
+
+    /// Emit `target ⇇ value` as one in-place copy into the target's existing tensor
+    /// storage; the storage identity of the target is preserved, and `value` is
+    /// evaluated exactly once (crates/radix-hir/src/nodes.rs, `CopyInto`). The MIR
+    /// order is target first, then value (crates/radix-mir-lower/src/lower/expr.rs,
+    /// `visit_copy_into_expr`); this emitter sequences the operands the same way
+    /// `sink_into` does, so a side-effecting operand keeps its left-to-right slot.
+    /// A value that is itself fresh tensor arithmetic is released by the copy, the
+    /// same handoff the tensor methods and arithmetic use.
+    ///
+    /// # Errors
+    /// Rejects a target or value that is not a tensor, and mismatched element
+    /// families; propagates operand and sequencing errors.
+    fn copy_into(
+        &mut self,
+        out: &mut String,
+        target: &HirExpression,
+        value: &HirExpression,
+    ) -> Result<(), CodegenError> {
+        let place = self.expr(target)?;
+        let source = self.expr(value)?;
+        let elem = match (&place.value, &source.value) {
+            (Value::Tensor(a), Value::Tensor(b)) if a == b => *a,
+            _ => return Err(not_yet("copy into a place that is not a tensor")),
+        };
+        let mut operands = [place, source];
+        let prelude = self.sequence(&mut operands)?;
+        let [place, source] = operands;
+        self.support.need(Helper::Tensor(elem.family()));
+        self.support.need(Helper::TensorCopy(elem.family()));
+        let release = u8::from(crate::tensor::is_fresh_tensor(value));
+        let call = format!(
+            "faber_tensor_{}_copy_into({}, {}, {release}u);",
+            elem.marker(),
+            place.text,
+            source.text
+        );
+        // Statement position needs no expression wrapper: the sequenced operands are
+        // already consecutive statements, and a wrapped prelude would lose the trailing
+        // separator and trap a failable source's handler jump inside a statement
+        // expression.
+        self.line(out, &format!("{prelude}{call}"));
         Ok(())
     }
 

@@ -59,6 +59,8 @@ pub(crate) enum Helper {
     TensorArith(TensorElem),
     /// The exact whole-tensor sum over a float tensor family.
     TensorSum(TensorElem),
+    /// The opt-in copy-into move over a tensor family: writes into the target's existing storage.
+    TensorCopy(TensorElem),
     /// Canonical blockwise binary32/binary64 grid reductions and their worker dispatch.
     GridReduce,
     /// Host lane-launch chunk pool, per-chunk write logs and their publication.
@@ -208,6 +210,7 @@ impl Helper {
             | Helper::Tensor(_)
             | Helper::TensorArith(_)
             | Helper::TensorSum(_)
+            | Helper::TensorCopy(_)
             | Helper::GridReduce
             | Helper::LaneLaunch => false,
         }
@@ -365,6 +368,13 @@ impl Support {
                 )),
                 Helper::TensorSum(elem) => {
                     out.push_str(&format!("FABER_TENSOR_SUM({})\n", elem.marker()));
+                }
+                Helper::TensorCopy(elem) => {
+                    out.push_str(&format!(
+                        "FABER_TENSOR_COPY({}, {})\n",
+                        elem.marker(),
+                        elem.c_type()
+                    ));
                 }
                 _ => {}
             }

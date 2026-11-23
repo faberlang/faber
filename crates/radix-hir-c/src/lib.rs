@@ -86,6 +86,8 @@ mod control_test;
 #[cfg(test)]
 mod conversio_test;
 #[cfg(test)]
+mod copy_into_test;
+#[cfg(test)]
 mod emit_test;
 #[cfg(test)]
 mod enumeration_test;
