@@ -1042,6 +1042,64 @@ fn grid_reduce_combine_entry_is_the_suffix_convention() {
     );
 }
 
+#[test]
+fn launched_entries_lists_every_stage_name_a_unit_launches() {
+    use crate::kernel_plan::{GridReducePartialLayout, MatMulClass, MatMulDims};
+    use MirKernelResourceAccess::{Read, Write};
+
+    // A plain plan launches its one base entry.
+    assert_eq!(launched_entries(&elementwise()), vec!["k".to_owned()]);
+
+    // A whole-grid reduction adds its combination stage after the base entry.
+    assert_eq!(
+        launched_entries(&grid_reduce_unit()),
+        vec!["k".to_owned(), "k_combine".to_owned()]
+    );
+
+    // A scan adds its summary and output-application stages after the base entry.
+    let scan = unit(
+        CollectionKernelPlan::Scan {
+            source_resource: 0,
+            rank: 1,
+            workgroup: 256,
+            blocks_cap: 1024,
+            group_count: 16_384,
+            partial_layout: GridReducePartialLayout {
+                value_bytes: 4,
+                coordinates: 0,
+                seen: false,
+            },
+            element_bytes: 4,
+            reverse: false,
+        },
+        vec![resource(0, Read, None), resource(1, Write, None)],
+    );
+    assert_eq!(
+        launched_entries(&scan),
+        vec!["k".to_owned(), "k_carries".to_owned(), "k_apply".to_owned()]
+    );
+
+    // A runtime-extent matmul launches one entry per class, `Tiled` first under the base name.
+    let mut runtime = matmul();
+    let mut plan = matmul_plan_of(&runtime);
+    plan.dims = MatMulDims::Runtime {
+        class: MatMulClass::Tiled,
+    };
+    runtime.plan = CollectionKernelPlan::TiledMatMul(plan);
+    assert_eq!(
+        launched_entries(&runtime),
+        vec![
+            "k".to_owned(),
+            "k__one_row".to_owned(),
+            "k__gemv".to_owned(),
+            "k__simdgroup".to_owned()
+        ]
+    );
+
+    // A literal matmul selects its class at build time and keeps the base entry.
+    assert_eq!(launched_entries(&matmul()), vec!["k".to_owned()]);
+}
+
 /// The `MatMulPlan` inside a matmul fixture unit.
 fn matmul_plan_of(unit: &KernelUnit) -> MatMulPlan {
     match &unit.plan {

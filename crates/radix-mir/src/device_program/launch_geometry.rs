@@ -1454,3 +1454,42 @@ pub fn scan_carries_entry(entry: &str) -> String {
 pub fn scan_apply_entry(entry: &str) -> String {
     format!("{entry}_apply")
 }
+
+/// Entry symbols a unit registers and launches, in dispatch order.
+///
+/// The unit entry comes first. A runtime-dimension [`CollectionKernelPlan::TiledMatMul`] expands
+/// to its [`MATMUL_CLASSES`] names instead, whose `Tiled` class is the base entry itself. A
+/// whole-grid reduction then appends its [`grid_reduce_combine_entry`] stage, and a scan appends
+/// its [`scan_carries_entry`] and [`scan_apply_entry`] stages.
+///
+/// This is the naming rule only: it checks no symbol, materializes no entry, and allocates no
+/// scratch. Registration and row attribution must both use this list so the symbols a unit
+/// launches and the names it is credited with cannot drift apart. A KIR-owned unit is the
+/// exception, and it is why callers that register must filter on ownership first: KIR prints its
+/// own program stages and launches them under the unit entry, so it never launches the companion
+/// names returned here.
+#[must_use]
+pub fn launched_entries(unit: &KernelUnit) -> Vec<String> {
+    let combine = matches!(unit.plan, CollectionKernelPlan::GridReduce { .. })
+        .then(|| grid_reduce_combine_entry(&unit.entry));
+    let classes: Vec<String> = match &unit.plan {
+        CollectionKernelPlan::TiledMatMul(plan)
+            if matches!(plan.dims, MatMulDims::Runtime { .. }) =>
+        {
+            MATMUL_CLASSES
+                .iter()
+                .map(|class| matmul_class_entry(&unit.entry, *class))
+                .collect()
+        }
+        _ => vec![unit.entry.clone()],
+    };
+    let scan = if matches!(unit.plan, CollectionKernelPlan::Scan { .. }) {
+        vec![
+            scan_carries_entry(&unit.entry),
+            scan_apply_entry(&unit.entry),
+        ]
+    } else {
+        Vec::new()
+    };
+    classes.into_iter().chain(combine).chain(scan).collect()
+}
