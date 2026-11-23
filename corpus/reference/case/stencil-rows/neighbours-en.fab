@@ -1,0 +1,92 @@
++++ toml
+category = "tensor"
+term = "stencil-rows"
+kind = "case"
+locale = "en"
+grammar = ["fab_file"]
+
+[case.expect]
+exit = 0
+check_only = false
+
++++ faber
+main {
+    mut int rows ← 6
+    mut int cols ← 9
+    mut tensor<i32, [6, 9]> source ← ti32[6, 9] {}
+    mut tensor<i32, [6, 9]> destination ← ti32[6, 9] {}
+
+    for range 1 ‥ (rows - 1) let r {
+        for range 1 ‥ (cols - 1) let c {
+            source[[r, c]] ← (r * 7 + c * 11 + 5) % 97
+        }
+    }
+
+    for range 1 ‥ (rows - 1) let r {
+        for range 1 ‥ (cols - 1) let c {
+            destination[[r, c]] ← (source[[r - 1, c]] + source[[r + 1, c]] + source[[r, c - 1]] + source[[r, c + 1]]) / 4
+        }
+    }
+
+    for range 0 ‥ rows let r {
+        for range 0 ‥ cols let c {
+            print destination[[r, c]]
+        }
+    }
+}
+
++++ text stdout
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0
+16
+27
+35
+43
+52
+60
+43
+0
+0
+25
+41
+52
+63
+74
+85
+45
+0
+0
+30
+48
+59
+70
+81
+43
+50
+0
+0
+23
+39
+47
+56
+40
+48
+2
+0
+0
+0
+0
+0
+0
+0
+0
+0
+0

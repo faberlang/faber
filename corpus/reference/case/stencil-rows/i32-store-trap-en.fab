@@ -1,0 +1,38 @@
++++ toml
+category = "tensor"
+term = "stencil-rows"
+kind = "case"
+locale = "en"
+grammar = ["fab_file"]
+no_expected = "traps-by-design"
+
+[case.expect]
+exit = 70
+check_only = false
+
++++ faber
+main {
+    mut int rows ← 3
+    mut int cols ← 3
+    mut tensor<i32, [3, 3]> source ← ti32[3, 3] {}
+    mut tensor<i32, [3, 3]> destination ← ti32[3, 3] {}
+
+    for range 0 ‥ rows let r {
+        for range 0 ‥ cols let c {
+            source[[r, c]] ← 2147483647
+        }
+    }
+
+    for range 1 ‥ (rows - 1) let r {
+        for range 1 ‥ (cols - 1) let c {
+            let int value ← source[[r - 1, c]] + source[[r + 1, c]]
+            let i32 cell ← value / 2 + source[[r + 1, c]]
+            destination[[r, c]] ← cell
+        }
+    }
+
+    print "unreachable"
+}
+
++++ text stderr
+error: 4294967294 does not fit in `i32` (declaration of `cell`)
